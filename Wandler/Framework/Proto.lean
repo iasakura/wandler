@@ -1,0 +1,178 @@
+/-
+What an application promises, and what it gets: the interface between the framework and the
+applications on top of it.
+
+An application picks a `Proto`: what it says about the HTTP history so far (`acc`), what a
+handler is given with a request (`pre`), and what it owes with a response (`post`). The
+framework never looks inside. It promises to
+
+* call the handler at most once for each request, with `pre`;
+* send the response only after the handler has returned, with `post`;
+* keep the history well-formed (`Wf`).
+
+So nothing about the application's state, or about linearizability, is said here. Those are
+choices of `acc`: if `acc H` implies that `H` is linearizable, every history of the server is.
+
+The theorem that `Serve` keeps these promises is stated in `Wandler/Spec/Serve.lean`.
+-/
+module
+
+public import Perennial.Proof.ProofPrelude
+public import Perennial.Ghost.GhostMap
+public import Wandler.Http.Progress
+public import Wandler.Net.Specs
+public import Wandler.Code.github_com.iasakura.wandler
+public import Wandler.GeneratedProof.github_com.iasakura.wandler
+
+@[expose] public section
+
+noncomputable section
+
+namespace Wandler
+
+open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
+
+/-- The namespace of the framework's invariant. The updates of a `Proto` may open any other. -/
+def httpN : Namespace := nroot.@"wandler.http"
+
+section proto
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
+variable [go_gctx : GoGlobalContext]
+variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
+
+/-- An application, as the framework sees it.
+
+Each update runs at the moment its event happens: `on_req` when the last byte of a request is
+received, before the handler runs; `on_resp` when the last byte of the response is sent, after
+the handler has returned. -/
+structure Proto (GF : BundledGFunctors) [hG : HeapGS .hasLC GF] where
+  /-- What the application knows of the history. -/
+  acc : List Event → IProp GF
+  /-- What the handler is given with the request `i`. It is not persistent in general: a
+  handler that was called twice for one request would need it twice. -/
+  pre : ReqId → Request → IProp GF
+  /-- What the handler must return with the response to `i`. -/
+  post : ReqId → Request → Response → IProp GF
+  /-- A request arrives. -/
+  on_req : ∀ H i r, Wf (H ++ [.req i r]) →
+    ⊢ acc H ={⊤ ∖ ↑httpN}=∗ acc (H ++ [.req i r]) ∗ pre i r
+  /-- The handler's response leaves. -/
+  on_resp : ∀ H i r v, Wf (H ++ [.resp i v]) → .req i r ∈ H →
+    ⊢ acc H -∗ post i r v ={⊤ ∖ ↑httpN}=∗ acc (H ++ [.resp i v])
+  /-- Bytes that are not a request arrive. The handler does not see them. -/
+  on_bad : ∀ H i, Wf (H ++ [.bad i]) → ⊢ acc H ={⊤ ∖ ↑httpN}=∗ acc (H ++ [.bad i])
+  /-- The framework's own answer to them leaves. -/
+  on_refuse : ∀ H i, Wf (H ++ [.resp i .badRequest]) → .bad i ∈ H →
+    ⊢ acc H ={⊤ ∖ ↑httpN}=∗ acc (H ++ [.resp i .badRequest])
+
+/-- `M` has the bytes received and sent on every connection of `h`. -/
+def Tracks (M : GMap Conn (Bytes × Bytes)) (h : List NetEvent) : Prop :=
+  ∀ c, (Fresh h c ∧ M.lookup c = none) ∨
+    (¬ Fresh h c ∧ M.lookup c = some (received c h, sent c h))
+
+/-- The bytes received on `c` are `rs`, those sent are `ss`, and only the owner of this can
+change either. The goroutine that serves `c` owns it. -/
+def ownConn (γ : GName) (c : Conn) (rs ss : Bytes) : IProp GF := c ↪[γ] (rs, ss)
+
+/-- What the invariant holds: the history is well-formed, the application accepts it, and
+every connection has an owner. -/
+def httpState (γ : GName) (X : Proto GF) : IProp GF :=
+  iprop(∃ (h : List NetEvent) (M : GMap Conn (Bytes × Bytes)),
+    tcpHist h ∗ ghostMapAuth γ 1 M ∗ ⌜Tracks M h⌝ ∗ ⌜Wf (httpOf h)⌝ ∗ X.acc (httpOf h))
+
+def httpInvAt (γ : GName) (X : Proto GF) : IProp GF := inv httpN (httpState γ X)
+
+/-- The framework's invariant. -/
+def httpInv (X : Proto GF) : IProp GF := iprop(∃ γ, httpInvAt γ X)
+
+instance httpInvAt_persistent (γ : GName) (X : Proto GF) : Persistent (httpInvAt γ X) := by
+  unfold httpInvAt; infer_instance
+
+instance httpInv_persistent (X : Proto GF) : Persistent (httpInv X) := by
+  unfold httpInv; infer_instance
+
+/-- A server starts from the empty history. -/
+theorem httpInv_alloc (X : Proto GF) :
+    ⊢ tcpHist (GF := GF) [] -∗ X.acc [] ={⊤}=∗ httpInv X := by
+  iintro Hh Hacc
+  imod ghost_map_alloc_empty (GF := GF) (K := Conn) (V := Bytes × Bytes) with ⟨%γ, HM⟩
+  unfold httpInv
+  iexists γ
+  unfold httpInvAt httpState
+  iapply inv_alloc
+  inext
+  iexists [], ∅
+  iframe Hh HM
+  isplitr
+  · ipureintro
+    exact fun c => .inl ⟨by simp [Fresh], rfl⟩
+  isplitr
+  · ipureintro; exact wf_nil
+  · rw [show httpOf [] = [] from rfl]
+    iexact Hacc
+
+/-- What the invariant is for. `tcpHalf (extGlobalGS tcpExt) h` on the left is the network's own
+record: at any moment of any run, the history `h` is well-formed and has every property `Good`
+that the application's `acc` implies. This is the form that an adequacy theorem uses. -/
+theorem httpInv_good (X : Proto GF) (Good : List Event → Prop)
+    (hgood : ∀ H, X.acc H ⊢ ⌜Good H⌝) (h : List NetEvent) :
+    ⊢ httpInv X -∗ tcpHalf (extGlobalGS tcpExt) h ={⊤, ⊤ ∖ ↑httpN}=∗
+      ⌜Wf (httpOf h) ∧ Good (httpOf h)⌝ := by
+  unfold httpInv httpInvAt httpState
+  iintro ⟨%γ, #Hinv⟩ Hnet
+  imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
+    with ⟨⟨%h', %M, >Hh, -, -, >%Hwf, Hacc⟩, -⟩
+  icases tcpHalf_agree _ _ _ $$ Hnet Hh with %Heq
+  subst Heq
+  ihave Hgood : iprop(▷ ⌜Good (httpOf h)⌝) $$ [Hacc]
+  · inext
+    iapply hgood $$ Hacc
+  imod Hgood with %Hgood
+  imodintro
+  ipureintro
+  exact ⟨Hwf, Hgood⟩
+
+end proto
+
+/-! ## Handlers -/
+
+section handler
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
+variable [go_gctx : GoGlobalContext]
+variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
+variable [sem : go.Semantics]
+variable [package_sem : github_com.iasakura.wandler.Assumptions]
+
+open github_com.iasakura (wandler.Field wandler.Request wandler.ResponseWriter)
+
+def Field.toGo (f : Field) : wandler.Field := wandler.Field.mk f.name f.value
+
+/-- `p` points to the request `r`. -/
+def ownRequest (p : Loc) (r : Request) : IProp GF :=
+  iprop(∃ fields : GoSlice,
+    p ↦ wandler.Request.mk r.method r.target fields r.body ∗
+    fields ↦* r.fields.map Field.toGo)
+
+/-- `p` points to a writer that holds the response `v`. -/
+def ownWriter (p : Loc) (v : Response) : IProp GF :=
+  p ↦ wandler.ResponseWriter.mk (W64 v.status) v.body
+
+/-- What a writer holds when the handler is called. -/
+def Response.initial : Response := ⟨200, []⟩
+
+/-- `h.ServeHTTP` answers any request according to `X`. The handler gets the request for good.
+It runs on the goroutine of the connection, and handlers of other connections run at the same
+time, so what they share must come from invariants or locks. -/
+def isHandler (X : Proto GF) (h : GoInterfaceOk) : IProp GF :=
+  iprop(□ ∀ (w : Loc) (p : Loc) (i : ReqId) (r : Request),
+    {{ ownRequest p r ∗ ownWriter w .initial ∗ X.pre i r }}
+      (App (App (Val #(methods h.ty go!"ServeHTTP" h.v)) (Val #w)) (Val #p))
+    {{ (v : Response), RET #(); ownWriter w v ∗ ⌜v.Valid⌝ ∗ X.post i r v }})
+
+instance isHandler_persistent (X : Proto GF) (h : GoInterfaceOk) :
+    Persistent (isHandler X h) := by
+  unfold isHandler; infer_instance
+
+end handler
+
+end Wandler

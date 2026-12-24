@@ -1,0 +1,82 @@
+// Package wandler is an HTTP/1.1 server meant to be verified: a small copy of the shape of
+// net/http (Handler, ResponseWriter, Serve) whose Go code is translated to Lean by goose.
+//
+// What Serve guarantees, for any handler, is stated in Wandler/Framework/Proto.lean and
+// Wandler/Spec.
+package wandler
+
+import "github.com/iasakura/wandler/tcp"
+
+// A Handler answers requests. ServeHTTP is called once for each request, on the goroutine of
+// its connection. The response is sent after it returns.
+type Handler interface {
+	ServeHTTP(w *ResponseWriter, r *Request)
+}
+
+// HandlerFunc is a function as a Handler.
+type HandlerFunc func(w *ResponseWriter, r *Request)
+
+// ServeHTTP calls f.
+func (f HandlerFunc) ServeHTTP(w *ResponseWriter, r *Request) {
+	f(w, r)
+}
+
+// A ResponseWriter collects the response to one request.
+type ResponseWriter struct {
+	status uint64
+	body   string
+}
+
+// WriteHeader sets the status. It is 200 if the handler does not call WriteHeader. The status
+// must be final and allow a body: from 200 to 599, not 204 or 304.
+func (w *ResponseWriter) WriteHeader(status uint64) {
+	if status < 200 || status > 599 || status == 204 || status == 304 {
+		panic("wandler: invalid status")
+	}
+	w.status = status
+}
+
+// Write appends p to the body.
+func (w *ResponseWriter) Write(p string) {
+	w.body = w.body + p
+}
+
+// readSize is the most Serve reads at once.
+const readSize uint64 = 16384
+
+// Serve accepts connections on l and serves each on its own goroutine, forever.
+func Serve(l uint64, h Handler) {
+	for {
+		c := tcp.Accept(l)
+		go serveConn(c, h)
+	}
+}
+
+// serveConn answers the requests that arrive on c one after the other, until the client or
+// the server ends the connection.
+func serveConn(c uint64, h Handler) {
+	buf := ""
+	for {
+		verdict, r, rest := parseRequest(buf)
+		if verdict == needMore {
+			data, ok := tcp.Read(c, readSize)
+			if !ok {
+				break
+			}
+			buf = buf + data
+			continue
+		}
+		if verdict == refused {
+			tcp.Write(c, renderResponse(400, "Bad Request\n", true))
+			break
+		}
+		w := &ResponseWriter{status: 200}
+		h.ServeHTTP(w, r)
+		closing := wantsClose(r)
+		if !tcp.Write(c, renderResponse(w.status, w.body, closing)) || closing {
+			break
+		}
+		buf = rest
+	}
+	tcp.Close(c)
+}

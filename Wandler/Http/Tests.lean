@@ -1,0 +1,62 @@
+/-
+Checked examples: what the definitions of `Wandler/Http` say about concrete bytes. The Go
+parser's tests (`message_test.go`) use the same cases.
+-/
+import Wandler.Http.History
+import Wandler.Http.Render
+
+namespace Wandler.Tests
+
+def get : Bytes := ascii "GET /a HTTP/1.1\r\nHost: x\r\n\r\n"
+def getReq : Request := ⟨ascii "GET", ascii "/a", [⟨ascii "Host", ascii "x"⟩], []⟩
+def ok : Response := ⟨200, ascii "hi"⟩
+
+/-! Requests: read, incomplete, refused. -/
+
+#guard parseRequest get = .done getReq []
+#guard parseRequest (get ++ ascii "GET") = .done getReq (ascii "GET")
+#guard parseRequest (ascii "GET /a HTTP/1.1\r\nHost: x\r\n") = .more
+#guard parseRequest (ascii "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nab") = .more
+
+def refused (s : String) : Bool := parseRequest (ascii s) = .bad
+
+-- request smuggling: two readings of where the body ends
+#guard refused "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\n"
+#guard refused "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n"
+#guard refused "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +3\r\n\r\n"
+#guard refused "GET / HTTP/1.1\r\nHost: x\nX: y\r\n\r\n"
+#guard refused "GET / HTTP/1.1\r\nHost : x\r\n\r\n"
+-- no or two hosts, another version, no target, methods with other framing
+#guard refused "GET / HTTP/1.1\r\n\r\n"
+#guard refused "GET / HTTP/1.1\r\nHost: x\r\nhost: y\r\n\r\n"
+#guard refused "GET / HTTP/1.0\r\nHost: x\r\n\r\n"
+#guard refused "GET  HTTP/1.1\r\nHost: x\r\n\r\n"
+#guard refused "HEAD / HTTP/1.1\r\nHost: x\r\n\r\n"
+
+/-! Histories. -/
+
+/-- One request cut into two reads, and its response. -/
+def simple : List NetEvent :=
+  [.accept 1, .recv 1 (get.take 9), .recv 1 (get.drop 9), .send 1 (ok.render false), .close 1]
+
+#guard httpOf simple = [.req ⟨1, 0⟩ getReq, .resp ⟨1, 0⟩ ok]
+#guard Wf (httpOf simple)
+
+/-- Two requests in one read are two events, and are answered in order. -/
+def pipelined : List NetEvent :=
+  [.accept 1, .recv 1 (get ++ get), .send 1 (ok.render false), .send 1 (ok.render false)]
+
+#guard httpOf pipelined =
+  [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ ok, .resp ⟨1, 1⟩ ok]
+#guard Wf (httpOf pipelined)
+
+-- A server that answers before the request is complete, or twice, or with junk, is caught.
+#guard ¬ Wf (httpOf [.accept 1, .recv 1 (get.take 9), .send 1 (ok.render false)])
+#guard ¬ Wf (httpOf [.accept 1, .recv 1 get, .send 1 (ok.render false), .send 1 (ok.render false)])
+#guard ¬ Wf (httpOf [.accept 1, .recv 1 get, .send 1 (ascii "hello\r\n\r\n")])
+
+-- The order between connections is kept: the response on 1 precedes the request on 2.
+#guard httpOf [.accept 1, .accept 2, .recv 1 get, .send 1 (ok.render true), .recv 2 get] =
+  [.req ⟨1, 0⟩ getReq, .resp ⟨1, 0⟩ ok, .req ⟨2, 0⟩ getReq]
+
+end Wandler.Tests

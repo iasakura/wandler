@@ -1,3 +1,88 @@
 # Wandler
 
 A web framework for Go, to be formally verified.
+
+Wandler copies the shape of `net/http` (`Handler`, `ResponseWriter`, `Serve`). Its Go code is
+translated to Lean 4 by [goose][perennial] and reasoned about in the separation logic Iris, with
+[Perennial][perennial]. The goal is a theorem about the framework that holds for every
+application, and theorems about applications that never mention sockets, bytes or goroutines.
+
+The name is the magic wand (`-∗`) and a handler. It is also German for *converter*, which is what
+a middleware is.
+
+```go
+l, ok := tcp.Listen("localhost:8080")
+if !ok {
+	log.Fatal("cannot listen")
+}
+wandler.Serve(l, wandler.HandlerFunc(func(w *wandler.ResponseWriter, r *wandler.Request) {
+	w.Write("Hello from " + r.Target + "\n")
+}))
+```
+
+## The idea
+
+The framework does not promise linearizability. It promises less, for every application:
+
+* the handler is called at most once for each request;
+* the response leaves after the handler has returned, to the oldest unanswered request of its
+  connection, and at most once;
+* the server sends nothing else.
+
+An application chooses what to say about the whole history of requests and responses
+(`Proto.acc`), and the framework maintains it. Linearizability is one choice, to be derived once
+for all applications whose handlers are logically atomic. Weaker guarantees are others.
+
+The history is not declared by ghost code. It is a function of the bytes received and sent
+(`httpOf`), so the statement can be read, run and tested without Iris.
+
+## Status
+
+| | |
+|---|---|
+| Where a message ends does not depend on how TCP cuts the stream (`parse_append_done`, `parse_append_bad`) | proved |
+| A response the framework writes reads back as itself (`parseResponse_render`) | proved |
+| Clients cannot make a history ill-formed (`wf_recv`) | proved |
+| Specifications of the network operations against the model (`Wandler/Net/Specs.lean`) | proved |
+| Accepting, receiving, responding and closing keep the framework's invariant, and pass `pre` and `post` between it and the connection (`Wandler/Framework/Steps.lean`) | proved |
+| What the invariant gives at any moment (`httpInv_good`), and an example application (`pure_good`) | proved |
+| **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): the loop, the parser and the printer in Go | stated |
+| The Go parser and printer compute the Lean ones | tested, on random input |
+| Linearizability from logically atomic handlers | not started |
+
+So nothing is proved about the Go code yet.
+
+## Layout
+
+| Path | |
+|---|---|
+| `wandler.go`, `message.go` | the server and the HTTP/1.1 parser |
+| `tcp/` | the network, trusted |
+| `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
+| `Wandler/Net/` | the model of the network, and its Iris specifications |
+| `Wandler/Framework/` | `Proto`, the interface between the framework and an application, and the framework's invariant |
+| `Wandler/Spec/` | the specifications of the Go functions |
+| `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
+
+To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl.lean`,
+`Wandler/Framework/Proto.lean` and `Wandler/Spec/Serve.lean`, in this order.
+
+## Limits
+
+The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`, `HEAD`
+and `CONNECT` get a 400. Handlers cannot set header fields or stream a response. There are no
+timeouts. All theorems are about safety: a server that never answers satisfies them.
+
+Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, and that `tcp/tcp.go` does
+nothing that `Wandler/Net/Impl.lean` does not allow.
+
+## Building
+
+```sh
+lake build                    # check the proofs; the first time also builds part of Perennial
+scripts/translate.sh          # after changing Go code: regenerate the Lean translation
+lake build model              # the Lean definitions as a program, for the Go tests
+WANDLER_MODEL=$PWD/.lake/build/bin/model go test .
+```
+
+[perennial]: https://github.com/mit-pdos/perennial

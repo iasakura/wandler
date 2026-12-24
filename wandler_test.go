@@ -1,0 +1,125 @@
+package wandler_test
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/iasakura/wandler"
+	"github.com/iasakura/wandler/tcp"
+)
+
+// serve starts a server for h and returns its address.
+func serve(t *testing.T, h wandler.HandlerFunc) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go wandler.Serve(tcp.AddListener(l), h)
+	return l.Addr().String()
+}
+
+func echo(w *wandler.ResponseWriter, r *wandler.Request) {
+	w.Write(r.Method + " " + r.Target + " " + r.Body)
+}
+
+// The client of net/http understands the server, on many connections at once.
+func TestNetHTTPClient(t *testing.T) {
+	addr := serve(t, echo)
+	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 8}, Timeout: 10 * time.Second}
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Go(func() {
+			for i := range 100 {
+				body := strings.Repeat("x", i*37)
+				target := fmt.Sprintf("/%d/%d", g, i)
+				resp, err := client.Post("http://"+addr+target, "text/plain", strings.NewReader(body))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				got, err := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				if want := "POST " + target + " " + body; err != nil || resp.StatusCode != 200 || string(got) != want {
+					t.Errorf("%s: %d %.40q %v", target, resp.StatusCode, got, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestStatus(t *testing.T) {
+	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		w.WriteHeader(404)
+		w.Write("no ")
+		w.Write("such page")
+	})
+	resp, err := http.Get("http://" + addr + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if got, _ := io.ReadAll(resp.Body); resp.StatusCode != 404 || string(got) != "no such page" {
+		t.Errorf("%d %q", resp.StatusCode, got)
+	}
+}
+
+// talk sends the pieces on one connection and returns everything the server sends.
+func talk(t *testing.T, addr string, pieces ...string) string {
+	t.Helper()
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	for _, p := range pieces {
+		if _, err := io.WriteString(c, p); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	out, err := io.ReadAll(bufio.NewReader(c))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+const last = "GET /last HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+const lastResponse = "HTTP/1.1 200 \r\nContent-Length: 10\r\nConnection: close\r\n\r\nGET /last "
+
+func TestPipelining(t *testing.T) {
+	addr := serve(t, echo)
+	got := talk(t, addr, "POST /1 HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nhiGET /2 HTTP/1.1\r\nHost: x\r\n\r\n"+last)
+	want := "HTTP/1.1 200 \r\nContent-Length: 10\r\n\r\nPOST /1 hi" +
+		"HTTP/1.1 200 \r\nContent-Length: 7\r\n\r\nGET /2 " + lastResponse
+	if got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestSplitAnywhere(t *testing.T) {
+	addr := serve(t, echo)
+	for i := range len(last) {
+		if got := talk(t, addr, last[:i], last[i:]); got != lastResponse {
+			t.Fatalf("split at %d: got %q", i, got)
+		}
+	}
+}
+
+func TestBadRequest(t *testing.T) {
+	addr := serve(t, echo)
+	want := "HTTP/1.1 400 \r\nContent-Length: 12\r\nConnection: close\r\n\r\nBad Request\n"
+	if got := talk(t, addr, "nonsense\r\n\r\n"); got != want {
+		t.Errorf("got %q", got)
+	}
+}

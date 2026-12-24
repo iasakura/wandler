@@ -1,0 +1,308 @@
+/-
+HTTP/1.1 messages: from bytes to requests and responses, and back.
+
+`parse` is the one place that decides where a message ends. It is generic in how the head is
+read (`readHead`), so requests and responses share it. It reads a *prefix* of a stream, so it
+has three answers: `more` (undecided, wait for bytes), `bad`, and `done m rest`. `parse_append`
+says that more bytes never change a decision; everything about how TCP cuts the stream into
+reads rests on that theorem.
+
+The subset: bodies are delimited by `Content-Length` only. `Transfer-Encoding`, repeated
+`Content-Length` or `Host`, bare CR or LF in the head, `HEAD` and `CONNECT` are refused
+(`bad`), never guessed at.
+-/
+module
+
+public import Wandler.Http.Bytes
+
+@[expose] public section
+
+namespace Wandler
+
+/-- The longest head (start line, fields and the blank line) a message may have. -/
+def maxHead : Nat := 65536
+
+/-- The longest request body. -/
+def maxBody : Nat := 1048576
+
+def crlf : Bytes := [13, 10]
+def crlf2 : Bytes := [13, 10, 13, 10]
+
+/-! ## Where a message ends -/
+
+/-- What a prefix of a byte stream starts with. -/
+inductive Parse (α : Type) where
+  | more
+  | bad
+  | done (a : α) (rest : Bytes)
+deriving Repr, DecidableEq
+
+/-- Split at the first empty line (CRLF CRLF). -/
+def splitHead : Bytes → Option (Bytes × Bytes)
+  | [] => none
+  | b :: bs =>
+    if (b :: bs).take 4 = crlf2 then some ([], (b :: bs).drop 4)
+    else (splitHead bs).map fun (h, r) => (b :: h, r)
+
+/-- Parse one message. `readHead` reads the head: what it says and the length of the body. -/
+def parse {α : Type} (readHead : Bytes → Option (α × Nat)) (bs : Bytes) : Parse (α × Bytes) :=
+  match splitHead bs with
+  | none => if maxHead ≤ bs.length then .bad else .more
+  | some (h, r) =>
+    if maxHead < h.length + 4 then .bad
+    else match readHead h with
+      | none => .bad
+      | some (a, n) => if n ≤ r.length then .done (a, r.take n) (r.drop n) else .more
+
+/-! ### More bytes never change a decision -/
+
+theorem splitHead_length {bs h r : Bytes} (e : splitHead bs = some (h, r)) :
+    h.length + 4 + r.length = bs.length := by
+  induction bs generalizing h with
+  | nil => simp [splitHead] at e
+  | cons b bs ih =>
+    rw [splitHead] at e
+    split at e
+    · next ht =>
+      simp only [Option.some.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      have := congrArg List.length ht
+      simp [crlf2] at this
+      simp; omega
+    · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at e
+      obtain ⟨⟨h', r'⟩, e', rfl, rfl⟩ := e
+      have := ih e'
+      simp at this ⊢; omega
+
+theorem splitHead_append {bs h r : Bytes} (x : Bytes) (e : splitHead bs = some (h, r)) :
+    splitHead (bs ++ x) = some (h, r ++ x) := by
+  induction bs generalizing h with
+  | nil => simp [splitHead] at e
+  | cons b bs ih =>
+    have hlen := splitHead_length e
+    have h4 : 4 ≤ (b :: bs).length := by omega
+    have ht : (b :: bs ++ x).take 4 = (b :: bs).take 4 := by
+      rw [List.take_append_of_le_length h4]
+    rw [splitHead] at e
+    rw [List.cons_append, splitHead, ← List.cons_append, ht]
+    split at e
+    · next hc =>
+      simp only [Option.some.injEq, Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      rw [ite_eq_left hc, List.drop_append_of_le_length h4]
+    · next hc =>
+      simp only [Option.map_eq_some_iff, Prod.mk.injEq] at e
+      obtain ⟨⟨h', r'⟩, e', rfl, rfl⟩ := e
+      rw [ite_eq_right hc, ih e']; rfl
+
+/-- An empty line that appears only once `x` arrives ends after `bs`. -/
+theorem splitHead_append_none {bs x h r : Bytes} (e : splitHead bs = none)
+    (e' : splitHead (bs ++ x) = some (h, r)) : bs.length < h.length + 4 := by
+  induction bs generalizing h with
+  | nil => simp
+  | cons b bs ih =>
+    rw [splitHead] at e
+    split at e
+    · cases e
+    · next hc =>
+      rw [List.cons_append, splitHead] at e'
+      split at e'
+      · next hc' =>
+        simp only [Option.some.injEq, Prod.mk.injEq] at e'
+        obtain ⟨rfl, -⟩ := e'
+        rcases Nat.lt_or_ge (b :: bs).length 4 with h4 | h4
+        · simpa using h4
+        · rw [← List.cons_append, List.take_append_of_le_length h4] at hc'
+          exact absurd hc' hc
+      · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at e'
+        obtain ⟨⟨h', r'⟩, e'', rfl, rfl⟩ := e'
+        have := ih (by simpa using e) e''
+        simp; omega
+
+theorem parse_append_done {α : Type} {f : Bytes → Option (α × Nat)} {bs rest : Bytes}
+    {a : α × Bytes} (x : Bytes) (e : parse f bs = .done a rest) :
+    parse f (bs ++ x) = .done a (rest ++ x) := by
+  unfold parse at e ⊢
+  split at e
+  · split at e <;> cases e
+  · next h r hs =>
+    rw [splitHead_append x hs]
+    split at e
+    · cases e
+    · next hm =>
+      simp only [ite_eq_right hm]
+      split at e
+      · cases e
+      · next a' n hf =>
+        split at e
+        · next hn =>
+          cases e
+          have : n ≤ (r ++ x).length := by simp; omega
+          simp only [ite_eq_left this]
+          rw [List.take_append_of_le_length hn, List.drop_append_of_le_length hn]
+        · cases e
+
+theorem parse_append_bad {α : Type} {f : Bytes → Option (α × Nat)} {bs : Bytes}
+    (x : Bytes) (e : parse f bs = .bad) : parse f (bs ++ x) = .bad := by
+  unfold parse at e ⊢
+  split at e
+  · next hs =>
+    split at e
+    · next hm =>
+      split
+      · rw [ite_eq_left (by simp; omega)]
+      · next h r hs' =>
+        have := splitHead_append_none hs hs'
+        rw [ite_eq_left (by omega)]
+    · cases e
+  · next h r hs =>
+    rw [splitHead_append x hs]
+    split at e
+    · next hm => simp only [ite_eq_left hm]
+    · next hm =>
+      simp only [ite_eq_right hm]
+      split at e
+      · rfl
+      · split at e <;> cases e
+
+/-- A message is not empty: parsing one makes progress. -/
+theorem parse_rest_lt {α : Type} {f : Bytes → Option (α × Nat)} {bs rest : Bytes}
+    {a : α × Bytes} (e : parse f bs = .done a rest) : rest.length < bs.length := by
+  unfold parse at e
+  split at e
+  · split at e <;> cases e
+  · next h r hs =>
+    have := splitHead_length hs
+    split at e
+    · cases e
+    · split at e
+      · cases e
+      · split at e
+        · cases e; simp; omega
+        · cases e
+
+/-! ## Heads -/
+
+/-- A header field. Names keep their case; compare them with `Fields.values`. -/
+structure Field where
+  name : Bytes
+  value : Bytes
+deriving Repr, DecidableEq
+
+/-- Split a head at CRLF. A CR or LF that is not part of a CRLF is an error: servers that
+disagree about such a line disagree about where the request ends. -/
+def splitLines : Bytes → Option (List Bytes)
+  | [] => some [[]]
+  | [b] => if b = 13 ∨ b = 10 then none else some [[b]]
+  | b :: b' :: bs =>
+    if b = 13 then
+      if b' = 10 then (splitLines bs).map ([] :: ·) else none
+    else if b = 10 then none
+    else match splitLines (b' :: bs) with
+      | some (l :: ls) => some ((b :: l) :: ls)
+      | _ => none
+
+def readField (line : Bytes) : Option Field :=
+  let name := line.takeWhile (· ≠ 58)
+  match line.dropWhile (· ≠ 58) with
+  | [] => none
+  | _ :: value =>
+    let value := Bytes.trim value
+    if name ≠ [] ∧ name.all Byte.isToken ∧ value.all Byte.isFieldValue then
+      some ⟨name, value⟩
+    else none
+
+/-- The values of the fields named `name` (given in lower case). -/
+def Fields.values (fs : List Field) (name : Bytes) : List Bytes :=
+  (fs.filter fun f => Bytes.toLower f.name = name).map Field.value
+
+/-- The length of the body. -/
+def Fields.bodyLength (fs : List Field) : Option Nat :=
+  if Fields.values fs (ascii "transfer-encoding") ≠ [] then none
+  else match Fields.values fs (ascii "content-length") with
+    | [] => some 0
+    | [v] => Bytes.toNat? v
+    | _ => none
+
+/-- The start line and the fields of a head. -/
+def readLines (head : Bytes) : Option (Bytes × List Field) :=
+  match splitLines head with
+  | some (start :: fields) => (fields.mapM readField).map (start, ·)
+  | _ => none
+
+/-! ## Requests -/
+
+structure Request where
+  method : Bytes
+  target : Bytes
+  fields : List Field
+  body : Bytes
+deriving Repr, DecidableEq
+
+/-- The client asks for the connection to be closed after the response. -/
+def Request.wantsClose (r : Request) : Bool :=
+  (Fields.values r.fields (ascii "connection")).any (Bytes.toLower · = ascii "close")
+
+/-- A request's head, as a request with no body, and the length of its body. -/
+def readRequestHead (head : Bytes) : Option (Request × Nat) :=
+  match readLines head with
+  | none => none
+  | some (start, fields) =>
+    match Bytes.splitAt 32 start, Fields.bodyLength fields with
+    | [method, target, version], some n =>
+      if method ≠ [] ∧ method.all Byte.isToken ∧
+          method ≠ ascii "HEAD" ∧ method ≠ ascii "CONNECT" ∧
+          target ≠ [] ∧ target.all Byte.isVisible ∧
+          version = ascii "HTTP/1.1" ∧
+          (Fields.values fields (ascii "host")).length = 1 ∧ n ≤ maxBody then
+        some (⟨method, target, fields, []⟩, n)
+      else none
+    | _, _ => none
+
+def parseRequest (bs : Bytes) : Parse Request :=
+  match parse readRequestHead bs with
+  | .more => .more
+  | .bad => .bad
+  | .done (r, body) rest => .done { r with body } rest
+
+/-! ## Responses -/
+
+structure Response where
+  status : Nat
+  body : Bytes
+deriving Repr, DecidableEq
+
+/-- The statuses a handler may give: final ones that carry a body. -/
+def Response.Valid (v : Response) : Prop :=
+  200 ≤ v.status ∧ v.status ≤ 599 ∧ v.status ≠ 204 ∧ v.status ≠ 304
+
+instance (v : Response) : Decidable v.Valid := by unfold Response.Valid; infer_instance
+
+/-- The bytes of a response. `close` announces that the server closes the connection. -/
+def Response.render (close : Bool) (v : Response) : Bytes :=
+  ascii "HTTP/1.1 " ++ Bytes.ofNat v.status ++ ascii " \r\nContent-Length: " ++
+    Bytes.ofNat v.body.length ++ (if close then ascii "\r\nConnection: close" else []) ++
+    crlf2 ++ v.body
+
+/-- A response's head: its status and the length of its body. -/
+def readResponseHead (head : Bytes) : Option (Nat × Nat) :=
+  match readLines head with
+  | none => none
+  | some (start, fields) =>
+    match Bytes.splitAt 32 start, Fields.bodyLength fields with
+    | version :: status :: _, some n =>
+      match Bytes.toNat? status with
+      | some s => if version = ascii "HTTP/1.1" ∧ status.length = 3 then some (s, n) else none
+      | none => none
+    | _, _ => none
+
+def parseResponse (bs : Bytes) : Parse Response :=
+  match parse readResponseHead bs with
+  | .more => .more
+  | .bad => .bad
+  | .done (status, body) rest => .done ⟨status, body⟩ rest
+
+/-- What the framework answers to bytes that are not a request. -/
+def Response.badRequest : Response := ⟨400, ascii "Bad Request\n"⟩
+
+end Wandler
