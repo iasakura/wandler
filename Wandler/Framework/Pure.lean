@@ -1,12 +1,12 @@
 /-
 The simplest application: a handler that computes a function of the request.
 
-It is here to check that a `Proto` can be built, and that `httpInv_good` says something: for
+It is here to check that a `Contract` can be built, and that `httpInv_good` says something: for
 this one, every response is the function's value at the request it answers.
 -/
 module
 
-public import Wandler.Framework.Proto
+public import Wandler.Framework.Contract
 
 @[expose] public section
 
@@ -39,8 +39,8 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 
 /-- The application that answers `r` with `f r`. -/
-def Proto.pure (f : Request → Response) : Proto GF where
-  acc H := iprop(⌜Computes f H⌝)
+def Contract.pure (f : Request → Response) : Contract GF where
+  inv H := iprop(⌜Computes f H⌝)
   queued _ _ := iprop(True)
   pre _ _ := iprop(True)
   post _ r v := iprop(⌜v = f r⌝)
@@ -51,9 +51,9 @@ def Proto.pure (f : Request → Response) : Proto GF where
     · ipureintro; exact h.snoc (by simp)
     · itrivial
   on_turn H i r _ _ _ := by
-    iintro Hacc -
+    iintro HC -
     imodintro
-    iframe Hacc
+    iframe HC
   on_resp H i r v _ hr := by
     iintro %h %hv
     imodintro
@@ -75,7 +75,7 @@ def Proto.pure (f : Request → Response) : Proto GF where
 
 /-- Every history of a server for `f` answers requests with `f`. -/
 theorem pure_good (f : Request → Response) (h : List NetEvent) :
-    ⊢ httpInv (GF := GF) (Proto.pure f) -∗ tcpHalf (extGlobalGS tcpExt) h ={⊤, ⊤ ∖ ↑httpN}=∗
+    ⊢ httpInv (GF := GF) (Contract.pure f) -∗ tcpHalf (extGlobalGS tcpExt) h ={⊤, ⊤ ∖ ↑httpN}=∗
       ⌜Wf (httpOf h) ∧ Computes f (httpOf h)⌝ :=
   httpInv_good _ _ (fun _ => .rfl) h
 

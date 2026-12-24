@@ -32,7 +32,7 @@ The framework does not promise linearizability. It promises less, for every appl
 * the server sends nothing else.
 
 An application chooses what to say about the whole history of requests and responses
-(`Proto.acc`), and the framework maintains it. Linearizability is one choice, to be derived once
+(`Contract.inv`), and the framework maintains it. Linearizability is one choice, to be derived once
 for all applications whose handlers are logically atomic. Weaker guarantees are others.
 
 The history is not declared by ghost code. It is a function of the bytes received and sent
@@ -48,7 +48,7 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | Specifications of the network operations against the model (`Wandler/Net/Specs.lean`) | proved |
 | Accepting, receiving, taking a request to the handler, responding and closing keep the framework's invariant, and pass `queued`, `pre` and `post` between it and the connection (`Wandler/Framework/Steps.lean`) | proved |
 | What the invariant gives at any moment (`httpInv_good`), and an example application (`pure_good`) | proved |
-| Any application can give its handlers the fact that every earlier request of the connection has its response (`Proto.ordered`) | proved |
+| Any application can give its handlers the fact that every earlier request of the connection has its response (`Contract.ordered`) | proved |
 | **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): the loop, the parser and the printer in Go | stated |
 | The Go parser and printer compute the Lean ones | tested, on random input |
 | Linearizability from logically atomic handlers | not started |
@@ -63,12 +63,12 @@ So nothing is proved about the Go code yet.
 | `tcp/` | the network, trusted |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
-| `Wandler/Framework/` | `Proto`, the interface between the framework and an application, and the framework's invariant |
+| `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
 | `Wandler/Spec/` | the specifications of the Go functions |
 | `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
 
 To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl.lean`,
-`Wandler/Framework/Proto.lean` and `Wandler/Spec/Serve.lean`, in this order.
+`Wandler/Framework/Contract.lean` and `Wandler/Spec/Serve.lean`, in this order.
 
 ## Limits
 

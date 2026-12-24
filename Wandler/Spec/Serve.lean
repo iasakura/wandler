@@ -3,7 +3,7 @@ The specification of `wandler.Serve`, the theorem this project is for. Not prove
 -/
 module
 
-public import Wandler.Framework.Proto
+public import Wandler.Framework.Contract
 public import Wandler.Proof.Base
 
 @[expose] public section
@@ -21,15 +21,15 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
 
-/-- `Serve(l, h)`, for any application `X` that `h` implements, keeps `httpInv X` and never
+/-- `Serve(l, h)`, for any application `C` that `h` implements, keeps `httpInv C` and never
 returns. By `httpInv_good`, every history of the server is then well-formed and has whatever
-property `X.acc` implies.
+property `C.inv` implies.
 
 It is a safety property. It does not say that a request is ever answered. -/
 abbrev github_com.iasakura.wandler.Serve.spec : Prop :=
-  ∀ (X : Proto GF) (l : w64) (h : GoInterfaceOk),
+  ∀ (C : Contract GF) (l : w64) (h : GoInterfaceOk),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        isHandler X h ∗ httpInv X }}
+        isHandler C h ∗ httpInv C }}
       (App (App (Val (@! Serve)) (Val #l)) (Val #(interface.ok h)))
     {{ RET #(); False }}
 

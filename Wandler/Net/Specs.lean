@@ -3,7 +3,7 @@ Reasoning principles for the network extension.
 
 `tcpHist h` says that the history so far is `h`. There is one for the whole program. Whoever
 owns it decides what may be received and sent, so it lives in an invariant (`httpInv`,
-`Wandler/Framework/Proto.lean`), and the specs below are logically atomic: they borrow it for
+`Wandler/Framework/Contract.lean`), and the specs below are logically atomic: they borrow it for
 one step. They also hand over the later credit of that step, to strip the later of what comes
 out of the invariant with it.
 -/

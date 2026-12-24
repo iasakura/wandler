@@ -1,7 +1,7 @@
 // Package wandler is an HTTP/1.1 server meant to be verified: a small copy of the shape of
 // net/http (Handler, ResponseWriter, Serve) whose Go code is translated to Lean by goose.
 //
-// What Serve guarantees, for any handler, is stated in Wandler/Framework/Proto.lean and
+// What Serve guarantees, for any handler, is stated in Wandler/Framework/Contract.lean and
 // Wandler/Spec.
 package wandler
 
