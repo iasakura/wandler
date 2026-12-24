@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Translate the Go packages to Lean: Wandler/Code (goose) and Wandler/GeneratedProof (proofgen).
+# Run it after changing any .go file, then `lake build`.
+#
+# goose comes from the Perennial that lake-manifest.json pins, so run `lake build` (or
+# `lake update --keep-toolchain`) once before, to fetch it. GOOSE_BIN names a directory with
+# goose and proofgen already built.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [ -z "${GOOSE_BIN:-}" ]; then
+  GOOSE_BIN="$PWD/bin"
+  (cd .lake/packages/perennial && GOWORK=off go build -o "$GOOSE_BIN/" ./goose/cmd/goose ./goose/cmd/proofgen)
+fi
+
+for tool in goose:Code proofgen:GeneratedProof; do
+  "$GOOSE_BIN/${tool%%:*}" -lean-root github.com/iasakura/wandler=Wandler \
+    -out "Wandler/${tool##*:}" -configdir Wandler/Code . ./tcp
+done
