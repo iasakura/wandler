@@ -7,6 +7,8 @@ handler is given with a request (`pre`), and what it owes with a response (`post
 framework never looks inside. It promises to
 
 * call the handler at most once for each request, with `pre`;
+* call it for the requests of a connection one after the other, in their order: each call waits
+  until the response to the request before it has left (`InTurn`);
 * send the response only after the handler has returned, with `post`;
 * keep the history well-formed (`Wf`).
 
@@ -42,20 +44,28 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 
 /-- An application, as the framework sees it.
 
-Each update runs at the moment its event happens: `on_req` when the last byte of a request is
-received, before the handler runs; `on_resp` when the last byte of the response is sent, after
-the handler has returned. -/
+A request goes through three updates: `on_req` when its last byte is received; `on_turn` when it
+is the oldest request of its connection without a response, just before the handler is called;
+and `on_resp` when the last byte of the response is sent, after the handler has returned. A
+client may send requests without waiting for the responses, so much can happen between the first
+two. The history does not change at `on_turn`, because the client cannot see it. -/
 structure Proto (GF : BundledGFunctors) [hG : HeapGS .hasLC GF] where
   /-- What the application knows of the history. -/
   acc : List Event → IProp GF
-  /-- What the handler is given with the request `i`. It is not persistent in general: a
-  handler that was called twice for one request would need it twice. -/
+  /-- What the framework keeps for the request `i` from its arrival until its turn. It is not
+  persistent in general: a handler that was called twice for one request would need it twice. -/
+  queued : ReqId → Request → IProp GF
+  /-- What the handler is given with the request `i`. The only way to it is `on_turn`. -/
   pre : ReqId → Request → IProp GF
   /-- What the handler must return with the response to `i`. -/
   post : ReqId → Request → Response → IProp GF
   /-- A request arrives. -/
   on_req : ∀ H i r, Wf (H ++ [.req i r]) →
-    ⊢ acc H ={⊤ ∖ ↑httpN}=∗ acc (H ++ [.req i r]) ∗ pre i r
+    ⊢ acc H ={⊤ ∖ ↑httpN}=∗ acc (H ++ [.req i r]) ∗ queued i r
+  /-- Its turn comes: by `inTurn_iff`, `H` has a response to every earlier request of the
+  connection, and none to this one. The handler is called next. -/
+  on_turn : ∀ H i r, Wf H → .req i r ∈ H → InTurn H i →
+    ⊢ acc H -∗ queued i r ={⊤ ∖ ↑httpN}=∗ acc H ∗ pre i r
   /-- The handler's response leaves. -/
   on_resp : ∀ H i r v, Wf (H ++ [.resp i v]) → .req i r ∈ H →
     ⊢ acc H -∗ post i r v ={⊤ ∖ ↑httpN}=∗ acc (H ++ [.resp i v])
@@ -161,8 +171,8 @@ def ownWriter (p : Loc) (v : Response) : IProp GF :=
 def Response.initial : Response := ⟨200, []⟩
 
 /-- `h.ServeHTTP` answers any request according to `X`. The handler gets the request for good.
-It runs on the goroutine of the connection, and handlers of other connections run at the same
-time, so what they share must come from invariants or locks. -/
+Handlers of other connections run at the same time, so what they share must come from invariants
+or locks. -/
 def isHandler (X : Proto GF) (h : GoInterfaceOk) : IProp GF :=
   iprop(□ ∀ (w : Loc) (p : Loc) (i : ReqId) (r : Request),
     {{ ownRequest p r ∗ ownWriter w .initial ∗ X.pre i r }}

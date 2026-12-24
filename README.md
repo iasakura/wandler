@@ -25,6 +25,8 @@ wandler.Serve(l, wandler.HandlerFunc(func(w *wandler.ResponseWriter, r *wandler.
 The framework does not promise linearizability. It promises less, for every application:
 
 * the handler is called at most once for each request;
+* for the requests of one connection it is called in their order, and never before the response to
+  the request before has left;
 * the response leaves after the handler has returned, to the oldest unanswered request of its
   connection, and at most once;
 * the server sends nothing else.
@@ -44,8 +46,9 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | A response the framework writes reads back as itself (`parseResponse_render`) | proved |
 | Clients cannot make a history ill-formed (`wf_recv`) | proved |
 | Specifications of the network operations against the model (`Wandler/Net/Specs.lean`) | proved |
-| Accepting, receiving, responding and closing keep the framework's invariant, and pass `pre` and `post` between it and the connection (`Wandler/Framework/Steps.lean`) | proved |
+| Accepting, receiving, taking a request to the handler, responding and closing keep the framework's invariant, and pass `queued`, `pre` and `post` between it and the connection (`Wandler/Framework/Steps.lean`) | proved |
 | What the invariant gives at any moment (`httpInv_good`), and an example application (`pure_good`) | proved |
+| Any application's handlers may rely on the order: when one is called, every earlier request of its connection has its response (`Proto.ordered`) | proved |
 | **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): the loop, the parser and the printer in Go | stated |
 | The Go parser and printer compute the Lean ones | tested, on random input |
 | Linearizability from logically atomic handlers | not started |

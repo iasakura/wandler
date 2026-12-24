@@ -50,6 +50,12 @@ def pipelined : List NetEvent :=
   [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ ok, .resp ⟨1, 1⟩ ok]
 #guard Wf (httpOf pipelined)
 
+-- The turn of the second request comes when the first response has left, and not before.
+#guard InTurn (httpOf (pipelined.take 2)) ⟨1, 0⟩
+#guard ¬ InTurn (httpOf (pipelined.take 2)) ⟨1, 1⟩
+#guard InTurn (httpOf (pipelined.take 3)) ⟨1, 1⟩
+#guard ¬ InTurn (httpOf (pipelined.take 3)) ⟨1, 0⟩
+
 -- A server that answers before the request is complete, or twice, or with junk, is caught.
 #guard ¬ Wf (httpOf [.accept 1, .recv 1 (get.take 9), .send 1 (ok.render false)])
 #guard ¬ Wf (httpOf [.accept 1, .recv 1 get, .send 1 (ok.render false), .send 1 (ok.render false)])

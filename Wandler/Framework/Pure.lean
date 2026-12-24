@@ -41,6 +41,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 /-- The application that answers `r` with `f r`. -/
 def Proto.pure (f : Request → Response) : Proto GF where
   acc H := iprop(⌜Computes f H⌝)
+  queued _ _ := iprop(True)
   pre _ _ := iprop(True)
   post _ r v := iprop(⌜v = f r⌝)
   on_req H i r _ := by
@@ -49,6 +50,10 @@ def Proto.pure (f : Request → Response) : Proto GF where
     isplitr
     · ipureintro; exact h.snoc (by simp)
     · itrivial
+  on_turn H i r _ _ _ := by
+    iintro Hacc -
+    imodintro
+    iframe Hacc
   on_resp H i r v _ hr := by
     iintro %h %hv
     imodintro

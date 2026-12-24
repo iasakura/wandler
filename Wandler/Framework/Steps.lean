@@ -3,8 +3,9 @@ The framework's ghost steps: what `httpInv` gives and takes at each operation of
 
 These are the parts of the proof of `Serve` that are not about Go code. They show that the
 invariant has the right shape: with `ownConn`, the goroutine of a connection can receive its
-requests (`http_recv`, which gives it their `pre`) and send its responses (`http_send`, which
-takes their `post`), whatever the other connections do. The last section applies them to the
+requests (`http_recv`, which gives it their `queued`), take the next one to the handler
+(`http_turn`, which turns `queued` into `pre`) and send its responses (`http_send`, which takes
+their `post`), whatever the other connections do. The last section applies them to the
 operations of the network (`wp_httpAccept`, `wp_httpRead`, `wp_httpRespond`, `wp_httpClose`).
 What is left for `Serve` is its Go code: the loop, the parser, and the call of the handler.
 -/
@@ -50,7 +51,7 @@ variable (X : Proto GF)
 
 /-- What the connection's goroutine gets for the message `m`, received as `i`. -/
 def Proto.given (i : ReqId) : Option Request → IProp GF
-  | some r => X.pre i r
+  | some r => X.queued i r
   | none => iprop(True)
 
 /-- What it owes for the response `v` to it. -/
@@ -156,7 +157,7 @@ theorem tracks_owned {M : GMap Conn (Bytes × Bytes)} {h : List NetEvent} {c : C
   · rw [h1] at hM; cases hM
   · rw [h1] at hM; simpa using hM
 
-/-- Receiving: the bytes `d` bring the requests they complete, each with its `pre`. If the read
+/-- Receiving: the bytes `d` bring the requests they complete, each with its `queued`. If the read
 fails, nothing happens. -/
 theorem http_recv (c : Conn) (rs ss : Bytes) :
     ⊢ httpInvAt γ X -∗ ownConn γ c rs ss -∗ £ 1 ={⊤,∅}=∗ ∃ h, tcpHist h ∗
@@ -207,6 +208,34 @@ theorem http_recv (c : Conn) (rs ss : Bytes) :
       · iexact Hacc
     imodintro
     iframe Hc Hgiven
+
+/-- The turn of the request `n`: as many responses were sent on `c`. This is not a step of the
+network. The later credit comes from any step of the code before the handler's call. -/
+theorem http_turn (c : Conn) (rs ss : Bytes) (n : Nat) (r : Request)
+    (hn : (messages parseResponse parseResponse_stable.lt ss).length = n)
+    (hm : (messages parseRequest parseRequest_stable.lt rs)[n]? = some (some r)) :
+    ⊢ httpInvAt γ X -∗ ownConn γ c rs ss -∗ X.queued ⟨c, n⟩ r -∗ £ 1 ={⊤}=∗
+      ownConn γ c rs ss ∗ X.pre ⟨c, n⟩ r := by
+  unfold httpInvAt httpState ownConn
+  iintro #Hinv Hc Hq Hlc
+  imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, Hacc⟩, Hclose⟩
+  icases Perennial.ghost_map_lookup $$ HM Hc with %HM
+  obtain ⟨hrs, hsent⟩ := tracks_owned Ht HM
+  have hmem : inEvent c n (some r) ∈ httpOf h :=
+    inEvent_mem c h n (some r) (by unfold requestsOn; rw [hrs]; exact hm)
+  have hturn : InTurn (httpOf h) ⟨c, n⟩ := by
+    show n = answered c (httpOf h)
+    rw [answered_httpOf]; unfold responsesOn; rw [hsent, hn]
+  imod lc_fupd_elim_later $$ Hlc Hacc with Hacc
+  imod X.on_turn _ ⟨c, n⟩ r Hwf hmem hturn $$ Hacc Hq with ⟨Hacc, Hpre⟩
+  imod Hclose $$ [Hh HM Hacc] with -
+  · inext
+    iexists h, M
+    iframe Hh HM Hacc
+    ipureintro; exact ⟨Ht, Hwf⟩
+  imodintro
+  iframe Hc Hpre
 
 /-- Sending: the piece `d` of a response of which `a` was sent and `b` is still to be sent. The
 response answers the message `m`, the oldest one that has no response. Its `post` is needed

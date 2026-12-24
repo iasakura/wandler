@@ -306,6 +306,81 @@ theorem wf_append (H H' : List Event) : Wf (H ++ H') ↔ Wf H ∧ WfFrom H H' :=
 theorem wf_snoc (H : List Event) (e : Event) : Wf (H ++ [e]) ↔ Wf H ∧ Allowed H e := by
   simp [wf_append, WfFrom]
 
+/-! ## Turns -/
+
+/-- It is the turn of the request `i`: it is the oldest of its connection that has no response.
+The handler for `i` is called only then, so the handlers of one connection run one after the
+other, in the order of the requests. -/
+def InTurn (H : List Event) (i : ReqId) : Prop := i.seq = answered i.conn H
+
+instance (H : List Event) (i : ReqId) : Decidable (InTurn H i) := by
+  unfold InTurn; infer_instance
+
+theorem answered_append (c : Conn) (H H' : List Event) :
+    answered c (H ++ H') = answered c H + answered c H' := List.countP_append
+
+theorem snocInduction {α : Type} {P : List α → Prop} (nil : P [])
+    (snoc : ∀ l a, P l → P (l ++ [a])) (l : List α) : P l := by
+  have : ∀ l : List α, P l.reverse := fun l => by
+    induction l with
+    | nil => exact nil
+    | cons a l ih => rw [List.reverse_cons]; exact snoc _ _ ih
+  simpa using this l.reverse
+
+/-- The responses of a connection are numbered without gaps. -/
+theorem answered_iff {H : List Event} (wf : Wf H) (i : ReqId) :
+    i.seq < answered i.conn H ↔ ∃ v, .resp i v ∈ H := by
+  induction H using snocInduction with
+  | nil => simp [answered]
+  | snoc H e ih =>
+    obtain ⟨wf, ha⟩ := (wf_snoc _ _).1 wf
+    have ih := ih wf
+    rw [answered_append]
+    have other : (∀ v, e ≠ .resp i v) → answered i.conn [e] = 0 →
+        (i.seq < answered i.conn H + answered i.conn [e] ↔ ∃ v, .resp i v ∈ H ++ [e]) := by
+      intro h1 h2
+      rw [h2, Nat.add_zero, ih]
+      simp only [List.mem_append, List.mem_singleton]
+      exact ⟨fun ⟨v, h⟩ => ⟨v, .inl h⟩, fun ⟨v, h⟩ => ⟨v, h.resolve_right fun h => h1 v h.symm⟩⟩
+    cases e with
+    | req j r => exact other (by simp) (by simp [answered])
+    | bad j => exact other (by simp) (by simp [answered])
+    | junk j => exact absurd ha (by simp [Allowed])
+    | resp j w =>
+      by_cases hc : j.conn = i.conn
+      · have h1 : answered i.conn [.resp j w] = 1 := by simp [answered, hc]
+        have hj : j.seq = answered i.conn H := by rw [← hc]; exact ha.1
+        rw [h1]
+        by_cases hs : i.seq = j.seq
+        · have : i = j := by cases i; cases j; simp_all
+          subst this
+          exact ⟨fun _ => ⟨w, by simp⟩, fun _ => by omega⟩
+        · have hne : ∀ v, .resp i v ∈ H ++ [.resp j w] ↔ .resp i v ∈ H := by
+            intro v
+            simp only [List.mem_append, List.mem_singleton, Event.resp.injEq]
+            exact ⟨fun h => h.resolve_right fun h => hs (by rw [h.1]), .inl⟩
+          simp only [hne, ← ih]
+          omega
+      · exact other (fun v h => hc (by cases h; rfl)) (by simp [answered, hc])
+
+/-- What a turn means: every earlier request of the connection has its response, and this one
+does not. -/
+theorem inTurn_iff {H : List Event} (wf : Wf H) (i : ReqId) :
+    InTurn H i ↔ (∀ k < i.seq, ∃ v, .resp ⟨i.conn, k⟩ v ∈ H) ∧ ∀ v, .resp i v ∉ H := by
+  have here := answered_iff wf i
+  constructor
+  · intro h
+    unfold InTurn at h
+    refine ⟨fun k hk => (answered_iff wf ⟨i.conn, k⟩).1 (by simp only; omega), fun v hv => ?_⟩
+    have := here.2 ⟨v, hv⟩
+    omega
+  · rintro ⟨h1, h2⟩
+    unfold InTurn
+    have h3 : ¬ i.seq < answered i.conn H := fun h => (here.1 h).elim h2
+    have h4 : ¬ answered i.conn H < i.seq := fun h =>
+      absurd ((answered_iff wf ⟨i.conn, answered i.conn H⟩).2 (h1 _ h)) (by simp)
+    omega
+
 /-! ## Clients cannot break well-formedness -/
 
 theorem received_append (c : Conn) (h h' : List NetEvent) :
@@ -375,14 +450,6 @@ theorem asks_none {c : Conn} {α : Type} {f : Nat → Option α → Event} (old 
   · rw [List.any_eq_false]; intro e he
     have := key e he
     cases e <;> simp_all [isAsk, isBad]
-
-theorem snocInduction {α : Type} {P : List α → Prop} (nil : P [])
-    (snoc : ∀ l a, P l → P (l ++ [a])) (l : List α) : P l := by
-  have : ∀ l : List α, P l.reverse := fun l => by
-    induction l with
-    | nil => exact nil
-    | cons a l ih => rw [List.reverse_cons]; exact snoc _ _ ih
-  simpa using this l.reverse
 
 /-- The requests in the HTTP history are the messages received. -/
 theorem asked_httpOf (c : Conn) (h : List NetEvent) :
