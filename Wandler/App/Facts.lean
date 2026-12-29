@@ -90,6 +90,19 @@ theorem mem_httpEvents {trace : List (TraceItem A)} {event : Event} :
     exact h
   · exact fun h => ⟨_, h, rfl⟩
 
+/-- Where in the trace an HTTP event of its history is. -/
+theorem httpEvents_split {trace : List (TraceItem A)} {before after : List Event} {event : Event}
+    (h : httpEvents trace = before ++ event :: after) :
+    ∃ traceBefore traceAfter, trace = traceBefore ++ .http event :: traceAfter ∧
+      httpEvents traceBefore = before ∧ httpEvents traceAfter = after := by
+  obtain ⟨first, rest, rfl, h1, h2⟩ := List.filterMap_eq_append_iff.1 h
+  obtain ⟨skipped, item, last, rfl, h3, h4, h5⟩ := List.filterMap_eq_cons_iff.1 h2
+  cases item <;> cases h4
+  refine ⟨first ++ skipped, last, by simp, ?_, h5⟩
+  rw [httpEvents_append, show httpEvents skipped = [] from List.filterMap_eq_nil_iff.2 h3,
+    List.append_nil]
+  exact h1
+
 theorem Performed.append {trace : List (TraceItem A)} {requestId : ReqId} {action : A.Action}
     {result : A.Result} (trace' : List (TraceItem A))
     (h : Performed trace requestId action result) :
@@ -318,6 +331,19 @@ theorem req_fresh {H : List Event} {i : ReqId} {r : Request} (wf : Wf (H ++ [.re
   exact ⟨fun r' h => by have := seq_lt_asked wf (.inl ⟨r', h⟩); omega,
     fun h => by have := seq_lt_asked wf (.inr h); omega⟩
 
+/-- A request id belongs to one request. -/
+theorem req_unique {H : List Event} (wf : Wf H) {i : ReqId} {r r' : Request}
+    (h : .req i r ∈ H) (h' : .req i r' ∈ H) : r = r' := by
+  induction H using snocInduction with
+  | nil => simp at h
+  | snoc H e ih =>
+    simp only [List.mem_append, List.mem_singleton] at h h'
+    rcases h with h | rfl <;> rcases h' with h' | h'
+    · exact ih ((wf_snoc _ _).1 wf).1 h h'
+    · subst h'; exact absurd h ((req_fresh wf).1 r)
+    · exact absurd h' ((req_fresh wf).1 r')
+    · cases h'; rfl
+
 theorem not_bad_of_req {H : List Event} (wf : Wf H) {i : ReqId} {r : Request} (h : .req i r ∈ H) :
     .bad i ∉ H := by
   induction H using snocInduction with
@@ -405,6 +431,23 @@ theorem App.Run.answered_done {trace : List (TraceItem A)} {state : A.State} {pe
       | some rest =>
         obtain ⟨r, h, -⟩ := run.pending_follows hp
         exact absurd hb (not_bad_of_req wf' h)
+
+/-- A request does not act before it arrives. -/
+theorem App.Run.no_action_before_request {before after : List (TraceItem A)} {state : A.State}
+    {pending : A.Pending} {requestId : ReqId} {request : Request}
+    (run : A.Run (before ++ .http (.req requestId request) :: after) state pending)
+    (wf : Wf (httpEvents (before ++ .http (.req requestId request) :: after)))
+    (action : A.Action) (result : A.Result) (stateBefore : A.State) :
+    .action requestId action result stateBefore ∉ before := by
+  intro h
+  obtain ⟨_, _, run⟩ := run.prefix
+  obtain ⟨first, middle, rfl⟩ := List.append_of_mem h
+  obtain ⟨_, _, _, run, hp, -⟩ := run.at_action
+  obtain ⟨r, arrived, -⟩ := run.pending_follows hp
+  rw [httpEvents_append, httpEvents_append] at wf
+  rw [show httpEvents (TraceItem.http (.req requestId request) :: after) =
+    .req requestId request :: httpEvents after from rfl, List.append_cons] at wf
+  exact (req_fresh ((wf_append _ _).1 wf).1).1 r (List.mem_append_left _ arrived)
 
 /-- A request does not act after its response has left. With `App.Run.at_action`, its actions are
 between its arrival and its response. -/

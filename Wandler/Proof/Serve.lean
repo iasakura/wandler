@@ -31,6 +31,15 @@ namespace github_com.iasakura.wandler
 
 /-! ## The functions of package tcp -/
 
+theorem wp_Listen (addr : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! tcp.Listen)) (Val #addr))
+    {{ (l : w64) (ok : Bool), RET (PairV #l #ok); True }} := by
+  wp_start
+  iapply wp_tcpListen
+  iintro %l %ok
+  iapply HΦ
+  itrivial
+
 theorem wp_Accept (C : Contract GF) (γ : GName) (l : w64) :
     {{ httpInvAt γ C }} (App (Val (@! tcp.Accept)) (Val #l))
     {{ (c : w64), RET #c; ownConn γ c [] [] }} := by

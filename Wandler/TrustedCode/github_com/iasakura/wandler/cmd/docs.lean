@@ -1,0 +1,28 @@
+/-
+Trusted Go model of the two functions of `cmd/docs/main.go` that use the standard library.
+-/
+module
+
+public import Perennial.Golang.Defn
+
+@[expose] public section
+
+set_option linter.iris.style.nameCheck false
+
+namespace Perennial
+
+namespace github_com.iasakura.wandler.cmd.docs
+section docs
+variable [GooseExts] [GoGlobalContext]
+
+/-- Any number. The model does not say that it is hard to guess, or that it differs from earlier
+ones. Type: func() uint64 -/
+def random.impl : val := λ: <>, ArbitraryInt
+
+/-- In Go it never returns. The model lets it return, and says no more. Type: func(string) -/
+def fail.impl : val := λ: "message", #()
+
+end docs
+end github_com.iasakura.wandler.cmd.docs
+
+end Perennial
