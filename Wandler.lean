@@ -6,5 +6,5 @@ import Wandler.Framework.Steps
 import Wandler.App.Contract
 import Wandler.Examples.DocsContract
 import Wandler.Spec.Serve
-import Wandler.Proof.Render
+import Wandler.Proof.Serve
 import Wandler.Proof.Writer

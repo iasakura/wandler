@@ -1,5 +1,6 @@
 /-
-The specification of `wandler.Serve`, the theorem this project is for. Not proved yet.
+The specification of `wandler.Serve`, the theorem this project is for. It is proved in
+`Wandler/Proof/Serve.lean`.
 -/
 module
 

@@ -60,14 +60,17 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | Accepting, receiving, taking a request to the handler, responding and closing keep the framework's invariant, and pass `queued`, `pre` and `post` between it and the connection (`Wandler/Framework/Steps.lean`) | proved |
 | What the invariant gives at any moment (`httpInv_good`), and an example application (`pure_good`) | proved |
 | Any application can give its handlers the fact that every earlier request of the connection has its response (`Contract.ordered`) | proved |
-| **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): the loop, the parser and the printer in Go | stated |
-| The Go parser and printer compute the Lean ones | tested, on random input |
+| The Go parser and printer compute the Lean ones (`Wandler/Proof/Parse.lean`, `Wandler/Proof/Render.lean`) | proved |
+| **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`) | proved |
+| Specifications of `WriteHeader`, `AddHeader`, `Write` and `HandlerFunc`, for the proofs of handlers (`Wandler/Proof/Writer.lean`) | proved |
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example follow its model | not started |
 | A theorem about the compiled server that does not mention Iris | not started |
 
-So nothing is proved about the Go code yet.
+So the framework's Go code is verified: `Serve`, given a handler that follows its contract, keeps the
+contract's invariant. No handler is proved yet, and neither is the last step, from the invariant to a
+statement about runs of the program.
 
 ## Layout
 
@@ -80,7 +83,8 @@ So nothing is proved about the Go code yet.
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
 | `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, and their contract |
 | `Wandler/Examples/` | the model of an application where users share documents |
-| `Wandler/Spec/` | the specifications of the Go functions |
+| `Wandler/Spec/` | the specification of `Serve` |
+| `Wandler/Proof/` | the proofs about the Go code |
 | `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
 
 To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl.lean`,
