@@ -4,7 +4,6 @@ import Wandler.Framework.Prod
 import Wandler.Framework.Pure
 import Wandler.Framework.Steps
 import Wandler.App.Contract
-import Wandler.Examples.DocsContract
+import Wandler.Examples.DocsProof
 import Wandler.Spec.Serve
 import Wandler.Proof.Serve
-import Wandler.Proof.Writer

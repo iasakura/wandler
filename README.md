@@ -62,15 +62,15 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | Any application can give its handlers the fact that every earlier request of the connection has its response (`Contract.ordered`) | proved |
 | The Go parser and printer compute the Lean ones (`Wandler/Proof/Parse.lean`, `Wandler/Proof/Render.lean`) | proved |
 | **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`) | proved |
-| Specifications of `WriteHeader`, `AddHeader`, `Write` and `HandlerFunc`, for the proofs of handlers (`Wandler/Proof/Writer.lean`) | proved |
+| Specifications of `WriteHeader`, `AddHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
-| The handlers of the example follow its model | not started |
+| The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | A theorem about the compiled server that does not mention Iris | not started |
 
-So the framework's Go code is verified: `Serve`, given a handler that follows its contract, keeps the
-contract's invariant. No handler is proved yet, and neither is the last step, from the invariant to a
-statement about runs of the program.
+So the Go code of the framework and of one application is verified: `Serve`, given the handlers of
+`examples/docs/`, keeps the invariant of the application's contract. The last step, from the invariant
+to a statement about runs of the program, is still to be taken.
 
 ## Layout
 
@@ -78,11 +78,12 @@ statement about runs of the program.
 |---|---|
 | `wandler.go`, `message.go` | the server and the HTTP/1.1 parser |
 | `tcp/` | the network, trusted |
+| `examples/docs/` | an application where users log in to read and share documents |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
 | `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, and their contract |
-| `Wandler/Examples/` | the model of an application where users share documents |
+| `Wandler/Examples/` | the model of that application, and the proof that its handlers follow it |
 | `Wandler/Spec/` | the specification of `Serve` |
 | `Wandler/Proof/` | the proofs about the Go code |
 | `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
