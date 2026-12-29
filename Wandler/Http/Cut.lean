@@ -1,0 +1,308 @@
+/-
+The request parser as the Go code computes it.
+
+The Lean parser (`Wandler/Http/Message.lean`) says what a request is with lists: all lines, all
+words of a line, all values of a name. The Go code cuts the first piece off a string and goes on with
+the rest. Here are the functions that cut, and proofs that the Lean parser can be computed with them.
+The proofs about the Go code then compare it with this form only.
+-/
+module
+
+public import Wandler.Http.Message
+
+@[expose] public section
+
+namespace Wandler
+
+/-! ## At a byte -/
+
+/-- What is before and after the first `sep`. -/
+def cutByte (sep : Byte) : Bytes → Option (Bytes × Bytes)
+  | [] => none
+  | b :: bs =>
+    if b = sep then some ([], bs) else (cutByte sep bs).map fun (before, after) => (b :: before, after)
+
+theorem splitAt_eq_cutByte (sep : Byte) (bs : Bytes) :
+    Bytes.splitAt sep bs = match cutByte sep bs with
+      | none => [bs]
+      | some (before, after) => before :: Bytes.splitAt sep after := by
+  induction bs with
+  | nil => rfl
+  | cons b bs ih =>
+    rw [Bytes.splitAt, cutByte]
+    split
+    · rfl
+    · rw [ih]; cases cutByte sep bs <;> rfl
+
+theorem cutByte_eq_while (sep : Byte) (bs : Bytes) :
+    cutByte sep bs = match bs.dropWhile (· ≠ sep) with
+      | [] => none
+      | _ :: after => some (bs.takeWhile (· ≠ sep), after) := by
+  induction bs with
+  | nil => rfl
+  | cons b bs ih =>
+    rw [cutByte, List.dropWhile_cons, List.takeWhile_cons]
+    by_cases h : b = sep
+    · simp [h]
+    · rw [ite_eq_right h, ih]
+      simp only [ne_eq, h, not_false_eq_true, decide_true, ↓reduceIte]
+      split <;> rfl
+
+theorem splitAt_ne_nil (sep : Byte) (bs : Bytes) : Bytes.splitAt sep bs ≠ [] := by
+  rw [splitAt_eq_cutByte]; split <;> simp
+
+/-- The method and the target of a request line. -/
+def readRequestLine (line : Bytes) : Option (Bytes × Bytes) :=
+  match cutByte 32 line with
+  | none => none
+  | some (method, rest) =>
+    match cutByte 32 rest with
+    | none => none
+    | some (target, version) =>
+      if (method ≠ [] ∧ method.all Byte.isToken ∧ method ≠ ascii "HEAD" ∧ method ≠ ascii "CONNECT") ∧
+          (target ≠ [] ∧ target.all Byte.isVisible) ∧ version = ascii "HTTP/1.1" then
+        some (method, target)
+      else none
+
+theorem readField_eq (line : Bytes) :
+    readField line = match cutByte 58 line with
+      | none => none
+      | some (name, value) =>
+        if (name ≠ [] ∧ name.all Byte.isToken) ∧ (Bytes.trim value).all Byte.isFieldValue then
+          some ⟨name, Bytes.trim value⟩
+        else none := by
+  rw [readField, cutByte_eq_while]
+  cases line.dropWhile (· ≠ 58) with
+  | nil => rfl
+  | cons _ value => simp only [and_assoc]
+
+/-! ## At the end of a line -/
+
+/-- The first line and, if a CRLF ended it, what is after it. `none` if there is a CR or LF that is
+not part of a CRLF. -/
+def cutLine : Bytes → Option (Bytes × Option Bytes)
+  | [] => some ([], none)
+  | [b] => if b = 13 ∨ b = 10 then none else some ([b], none)
+  | b :: b' :: bs =>
+    if b = 13 then
+      if b' = 10 then some ([], some bs) else none
+    else if b = 10 then none
+    else (cutLine (b' :: bs)).map fun (line, rest) => (b :: line, rest)
+
+theorem cutLine_length {bs line rest : Bytes} (h : cutLine bs = some (line, some rest)) :
+    rest.length < bs.length := by
+  induction bs using cutLine.induct generalizing line with
+  | case1 => cases h
+  | case2 b hb => rw [cutLine, ite_eq_left hb] at h; cases h
+  | case3 b hb => rw [cutLine, ite_eq_right hb] at h; cases h
+  | case4 bs => simp only [cutLine, ↓reduceIte] at h; cases h; simp; omega
+  | case5 b' bs hb' => simp only [cutLine, ↓reduceIte, hb'] at h; cases h
+  | case6 b' bs h13 => simp [cutLine] at h
+  | case7 b b' bs h13 h10 ih =>
+    rw [cutLine, ite_eq_right h13, ite_eq_right h10] at h
+    obtain ⟨⟨line', rest'⟩, h', e⟩ := Option.map_eq_some_iff.1 h
+    cases e
+    have := ih h'
+    simp at this ⊢; omega
+
+theorem splitLines_eq (bs : Bytes) :
+    splitLines bs = match cutLine bs with
+      | none => none
+      | some (line, none) => some [line]
+      | some (line, some rest) => (splitLines rest).map (line :: ·) := by
+  induction bs using cutLine.induct with
+  | case1 => rfl
+  | case2 b hb => rw [cutLine, splitLines, ite_eq_left hb, ite_eq_left hb]
+  | case3 b hb => rw [cutLine, splitLines, ite_eq_right hb, ite_eq_right hb]
+  | case4 bs => simp [cutLine, splitLines]
+  | case5 b' bs hb' => simp only [cutLine, splitLines, ↓reduceIte, ite_eq_right hb']
+  | case6 b' bs h13 => simp [cutLine, splitLines]
+  | case7 b b' bs h13 h10 ih =>
+    rw [cutLine, splitLines, ite_eq_right h13, ite_eq_right h10, ite_eq_right h13, ite_eq_right h10,
+      ih]
+    cases cutLine (b' :: bs) with
+    | none => rfl
+    | some x =>
+      obtain ⟨line, rest⟩ := x
+      cases rest with
+      | none => rfl
+      | some rest => simp only [Option.map_some]; cases splitLines rest <;> rfl
+
+/-- The fields on the lines of `rest`, after the fields read so far. -/
+def readFields (fields : List Field) : Option Bytes → Option (List Field)
+  | none => some fields
+  | some rest => ((splitLines rest).bind (·.mapM readField)).map (fields ++ ·)
+
+theorem readFields_some (fields : List Field) (bs : Bytes) :
+    readFields fields (some bs) = match cutLine bs with
+      | none => none
+      | some (line, rest) =>
+        match readField line with
+        | none => none
+        | some field => readFields (fields ++ [field]) rest := by
+  rw [readFields, splitLines_eq]
+  cases cutLine bs with
+  | none => rfl
+  | some x =>
+    obtain ⟨line, rest⟩ := x
+    cases rest with
+    | none =>
+      simp only [Option.bind_some, List.mapM_cons, List.mapM_nil, readFields]
+      cases readField line <;> simp
+    | some rest =>
+      simp only [readFields]
+      cases splitLines rest with
+      | none => cases readField line <;> rfl
+      | some lines =>
+        simp only [Option.map_some, Option.bind_some, List.mapM_cons]
+        cases readField line with
+        | none => rfl
+        | some field => cases lines.mapM readField <;> simp
+
+/-! ## Values of a name -/
+
+theorem values_append (before after : List Field) (name : Bytes) :
+    Fields.values (before ++ after) name = Fields.values before name ++ Fields.values after name := by
+  simp [Fields.values]
+
+theorem values_single (field : Field) (name : Bytes) :
+    Fields.values [field] name = if Bytes.toLower field.name = name then [field.value] else [] := by
+  by_cases h : Bytes.toLower field.name = name <;> simp [Fields.values, h]
+
+theorem values_length (fields : List Field) (name : Bytes) :
+    (Fields.values fields name).length ≤ fields.length := by
+  simpa [Fields.values] using List.length_filter_le _ fields
+
+/-- `field` says that the client wants the connection closed. -/
+def Field.wantsClose (field : Field) : Bool :=
+  decide (Bytes.toLower field.name = ascii "connection") &&
+    decide (Bytes.toLower field.value = ascii "close")
+
+theorem wantsClose_eq (r : Request) : r.wantsClose = r.fields.any Field.wantsClose := by
+  rw [Request.wantsClose]
+  induction r.fields with
+  | nil => rfl
+  | cons field fields ih =>
+    rw [show field :: fields = [field] ++ fields from rfl, values_append, values_single,
+      List.any_append, List.any_append, ih]
+    by_cases h : Bytes.toLower field.name = ascii "connection" <;> simp [Field.wantsClose, h]
+
+/-! ## The head -/
+
+/-- The length of the body, if it is not too long. -/
+def shortBodyLength (fields : List Field) : Option Nat :=
+  (Fields.bodyLength fields).filter (· ≤ maxBody)
+
+theorem readLines_eq (head : Bytes) :
+    readLines head = match cutLine head with
+      | none => none
+      | some (line, rest) => (readFields [] rest).map (line, ·) := by
+  rw [readLines, splitLines_eq]
+  cases cutLine head with
+  | none => rfl
+  | some x =>
+    obtain ⟨line, rest⟩ := x
+    cases rest with
+    | none => rfl
+    | some rest =>
+      simp only [readFields]
+      cases splitLines rest with
+      | none => rfl
+      | some lines => simp
+
+/-- The number that the digits `bs` continue, if `n` was read before them. -/
+def digitsFrom (n : Nat) (bs : Bytes) : Nat := bs.foldl (fun n b => 10 * n + (b.toNat - 48)) n
+
+theorem le_digitsFrom (n : Nat) (bs : Bytes) : n ≤ digitsFrom n bs := by
+  induction bs generalizing n with
+  | nil => exact Nat.le_refl n
+  | cons b bs ih => exact Nat.le_trans (by omega) (ih (10 * n + (b.toNat - 48)))
+
+theorem shortBodyLength_eq (fields : List Field) :
+    shortBodyLength fields =
+      if Fields.values fields (ascii "transfer-encoding") ≠ [] then none
+      else match Fields.values fields (ascii "content-length") with
+        | [] => some 0
+        | [value] =>
+          if value ≠ [] ∧ value.all Byte.isDigit ∧ digitsFrom 0 value ≤ maxBody then
+            some (digitsFrom 0 value)
+          else none
+        | _ => none := by
+  rw [shortBodyLength, Fields.bodyLength]
+  split
+  · rfl
+  · cases Fields.values fields (ascii "content-length") with
+    | nil => rfl
+    | cons value values =>
+      cases values with
+      | cons _ _ => rfl
+      | nil =>
+        simp only [Bytes.toNat?, digitsFrom]
+        by_cases h : value ≠ [] ∧ value.all Byte.isDigit
+        · rw [ite_eq_left h, Option.filter_some]
+          grind
+        · rw [ite_eq_right h, Option.filter_none]
+          grind
+
+theorem shortBodyLength_le {fields : List Field} {n : Nat} (h : shortBodyLength fields = some n) :
+    n ≤ maxBody := by
+  simpa using (Option.filter_eq_some_iff.1 h).2
+
+/-- The request with these fields and no body, and the length of its body. -/
+def requestWith (method target : Bytes) (fields : List Field) : Option (Request × Nat) :=
+  match shortBodyLength fields with
+  | none => none
+  | some n =>
+    if (Fields.values fields (ascii "host")).length = 1 then
+      some (⟨method, target, fields, []⟩, n)
+    else none
+
+/-- A request's head, step by step. -/
+theorem readRequestHead_eq (head : Bytes) :
+    readRequestHead head = match cutLine head with
+      | none => none
+      | some (line, rest) =>
+        match readRequestLine line with
+        | none => none
+        | some (method, target) =>
+          (readFields [] rest).bind (requestWith method target) := by
+  rw [readRequestHead, readLines_eq]
+  cases cutLine head with
+  | none => rfl
+  | some x =>
+    obtain ⟨line, rest⟩ := x
+    simp only [readRequestLine]
+    cases readFields [] rest with
+    | none => simp only [Option.map_none, Option.bind_none]; repeat' split <;> try rfl
+    | some fields =>
+      simp only [Option.map_some, Option.bind_some, requestWith, shortBodyLength,
+        splitAt_eq_cutByte 32 line]
+      cases cutByte 32 line with
+      | none => rfl
+      | some x =>
+        obtain ⟨method, rest⟩ := x
+        simp only [splitAt_eq_cutByte 32 rest]
+        cases cutByte 32 rest with
+        | none => rfl
+        | some x =>
+          obtain ⟨target, version⟩ := x
+          dsimp only
+          rw [splitAt_eq_cutByte 32 version]
+          cases hv : cutByte 32 version with
+          | some x =>
+            obtain ⟨word, more⟩ := x
+            have hv : version ≠ ascii "HTTP/1.1" := by
+              rintro rfl
+              rw [show cutByte 32 (ascii "HTTP/1.1") = none by decide] at hv; cases hv
+            simp only [hv, and_false, ↓reduceIte]
+            cases h : Bytes.splitAt 32 more with
+            | nil => exact absurd h (splitAt_ne_nil 32 more)
+            | cons _ _ => rfl
+          | none =>
+            cases Fields.bodyLength fields with
+            | none => simp only [Option.filter_none]; split <;> rfl
+            | some n =>
+              simp only [Option.filter_some, decide_eq_true_eq]
+              grind
+
+end Wandler
