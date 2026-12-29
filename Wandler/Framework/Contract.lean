@@ -124,24 +124,37 @@ theorem httpInv_alloc (C : Contract GF) :
 
 /-- What the invariant is for. `tcpHalf (extGlobalGS tcpExt) h` on the left is the network's own
 record: at any moment of any run, the history `h` is well-formed and has every property `Good`
-that the application's `inv` implies. This is the form that an adequacy theorem uses. -/
-theorem httpInv_good (C : Contract GF) (Good : List Event → Prop)
-    (hgood : ∀ H, C.inv H ⊢ ⌜Good H⌝) (h : List NetEvent) :
-    ⊢ httpInv C -∗ tcpHalf (extGlobalGS tcpExt) h ={⊤, ⊤ ∖ ↑httpN}=∗
-      ⌜Wf (httpOf h) ∧ Good (httpOf h)⌝ := by
+that can be had from the application's `inv`, with the invariants of the application open if need
+be. This is the form that an adequacy theorem uses. -/
+theorem httpInv_good (C : Contract GF) (Good : List Event → Prop) (E : CoPset)
+    (h : List NetEvent) :
+    ⊢ httpInv C -∗ (▷ C.inv (httpOf h) ={⊤ ∖ ↑httpN, E}=∗ ⌜Good (httpOf h)⌝) -∗
+      tcpHalf (extGlobalGS tcpExt) h ={⊤, E}=∗ ⌜Wf (httpOf h) ∧ Good (httpOf h)⌝ := by
   unfold httpInv httpInvAt httpState
-  iintro ⟨%γ, #Hinv⟩ Hnet
+  iintro ⟨%γ, #Hinv⟩ Hgood Hnet
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
     with ⟨⟨%h', %M, >Hh, -, -, >%Hwf, HC⟩, -⟩
   icases tcpHalf_agree _ _ _ $$ Hnet Hh with %Heq
   subst Heq
+  imod Hgood $$ HC with %Hgood
+  imodintro
+  ipureintro
+  exact ⟨Hwf, Hgood⟩
+
+/-- When `inv` alone implies the property. -/
+theorem httpInv_good_of_inv (C : Contract GF) (Good : List Event → Prop)
+    (hgood : ∀ H, C.inv H ⊢ ⌜Good H⌝) (h : List NetEvent) :
+    ⊢ httpInv C -∗ tcpHalf (extGlobalGS tcpExt) h ={⊤, ⊤ ∖ ↑httpN}=∗
+      ⌜Wf (httpOf h) ∧ Good (httpOf h)⌝ := by
+  iintro #Hinv Hnet
+  iapply httpInv_good C Good _ h $$ Hinv [] Hnet
+  iintro HC
   ihave Hgood : iprop(▷ ⌜Good (httpOf h)⌝) $$ [HC]
   · inext
     iapply hgood $$ HC
   imod Hgood with %Hgood
   imodintro
-  ipureintro
-  exact ⟨Hwf, Hgood⟩
+  ipureintro; exact Hgood
 
 end contract
 
