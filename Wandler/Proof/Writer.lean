@@ -1,0 +1,108 @@
+/-
+What a handler uses: the methods of `ResponseWriter`, and a function as a `Handler`.
+-/
+module
+
+public import Wandler.Proof.Render
+
+@[expose] public section
+
+noncomputable section
+
+namespace Perennial
+
+open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
+
+section proof
+variable [GooseExts] [GooseSemantics] [GooseInterp]
+variable [go_gctx : GoGlobalContext]
+variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
+variable [sem : go.Semantics]
+variable [package_sem : github_com.iasakura.wandler.Assumptions]
+
+namespace github_com.iasakura.wandler
+
+/-! ## ResponseWriter -/
+
+/-- `w.WriteHeader(status)` panics unless a response may have this status. -/
+theorem wp_ResponseWriter_WriteHeader (w : Loc) (v : Response) (status : Nat)
+    (hstatus : 200 ≤ status ∧ status ≤ 599 ∧ status ≠ 204 ∧ status ≠ 304) :
+    {{ (ownWriter w v : IProp GF) }}
+      (App (Val (w @!! go.GoType.PointerType ResponseWriter.ty @!! go!"WriteHeader"))
+        (Val #(W64 (status : Int))))
+    {{ RET #(); ownWriter w { v with status := status } }} := by
+  wp_start as Hw
+  unfold ownWriter
+  icases Hw with ⟨%fields, Hw, Hfields⟩
+  wp_auto
+  rw [decide_false_of (by word)]
+  wp_auto
+  rw [decide_false_of (by word)]
+  wp_auto
+  rw [decide_false_of (by word)]
+  wp_auto
+  rw [decide_false_of (by word)]
+  wp_auto
+  iapply HΦ
+  iexists fields
+  iframe
+
+/-- `w.AddHeader(name, value)` panics unless a handler may add this field. -/
+theorem wp_ResponseWriter_AddHeader (w : Loc) (v : Response) (field : Wandler.Field)
+    (hfield : field.Addable) :
+    {{ (ownWriter w v : IProp GF) }}
+      (App (App (Val (w @!! go.GoType.PointerType ResponseWriter.ty @!! go!"AddHeader"))
+        (Val #field.name)) (Val #field.value))
+    {{ RET #(); ownWriter w { v with fields := v.fields ++ [field] } }} := by
+  wp_start as Hw
+  unfold ownWriter
+  icases Hw with ⟨%fields, Hw, Hfields, Hcap⟩
+  wp_auto
+  rw [show github_com.iasakura.wandler.Field.mk field.name field.value = field.toGo from rfl]
+  wp_apply wp_isAddable field
+  rw [decide_true_of hfield]
+  wp_auto
+  wp_apply wp_slice_literal
+  isplitr
+  · ipureintro; rfl
+  iintro %s1 ⟨Hs1, -⟩
+  wp_auto
+  wp_apply wp_slice_append $$ [$Hfields $Hcap $Hs1] as %fields' ⟨Hfields, Hcap, -⟩
+  iapply HΦ
+  iexists fields'
+  rw [List.map_append]
+  iframe
+
+theorem wp_ResponseWriter_Write (w : Loc) (v : Response) (p : GoString) :
+    {{ (ownWriter w v : IProp GF) }}
+      (App (Val (w @!! go.GoType.PointerType ResponseWriter.ty @!! go!"Write")) (Val #p))
+    {{ RET #(); ownWriter w { v with body := v.body ++ p } }} := by
+  wp_start as Hw
+  unfold ownWriter
+  icases Hw with ⟨%fields, Hw, Hfields⟩
+  wp_auto
+  iapply HΦ
+  iexists fields
+  iframe
+
+/-! ## A function as a handler -/
+
+/-- `HandlerFunc(f)` is a handler for `C` if `f` is one. -/
+theorem isHandler_HandlerFunc (C : Contract GF) (f : GoFunc) :
+    □ (∀ (w : Loc) (p : Loc) (i : ReqId) (r : Wandler.Request),
+      {{ ownRequest p r ∗ ownWriter w .initial ∗ C.pre i r }}
+        (App (App (Val #f) (Val #w)) (Val #p))
+      {{ (v : Response), RET #(); ownWriter w v ∗ ⌜v.Valid⌝ ∗ C.post i r v }})
+    ⊢ isHandler C (interface.mk HandlerFunc.ty #f) := by
+  unfold isHandler
+  iintro #Hf !> %w %p %i %r
+  wp_start as ⟨Hr, Hw, Hpre⟩
+  wp_auto
+  wp_apply Hf $$ [$Hr $Hw $Hpre] as %v Hv
+  iapply HΦ $$ Hv
+
+end github_com.iasakura.wandler
+
+end proof
+
+end Perennial

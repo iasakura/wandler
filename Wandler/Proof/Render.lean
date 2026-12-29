@@ -1,0 +1,229 @@
+/-
+The Go functions that print a response compute the Lean ones (`Wandler/Http/Message.lean`).
+-/
+module
+
+public import Wandler.Proof.Parse
+
+@[expose] public section
+
+noncomputable section
+
+namespace Wandler
+
+/-- The digits of a number, from its last digit. -/
+theorem ofNat_step (n : Nat) (h : 10 ≤ n) :
+    Bytes.ofNat n = Bytes.ofNat (n / 10) ++ Bytes.ofNat (n % 10) := by
+  rw [Bytes.ofNat, Bytes.ofNat, Bytes.ofNat, ← List.map_append,
+    Nat.toDigits_append_toDigits (by decide) (by omega) (by omega), Nat.div_add_mod]
+
+/-- The digit `k`, as the Go code finds it. -/
+theorem digit_eq (k : Nat) (h : k < 10) :
+    ((ascii "0123456789").drop k).take 1 = Bytes.ofNat k := by
+  rw [Bytes.ofNat, Nat.toDigits_of_lt_base h]
+  match k with
+  | 0 => rw [Nat.digitChar_eq_zero.2 rfl]; rfl
+  | 1 => rw [Nat.digitChar_eq_one.2 rfl]; rfl
+  | 2 => rw [Nat.digitChar_eq_two.2 rfl]; rfl
+  | 3 => rw [Nat.digitChar_eq_three.2 rfl]; rfl
+  | 4 => rw [Nat.digitChar_eq_four.2 rfl]; rfl
+  | 5 => rw [Nat.digitChar_eq_five.2 rfl]; rfl
+  | 6 => rw [Nat.digitChar_eq_six.2 rfl]; rfl
+  | 7 => rw [Nat.digitChar_eq_seven.2 rfl]; rfl
+  | 8 => rw [Nat.digitChar_eq_eight.2 rfl]; rfl
+  | 9 => rw [Nat.digitChar_eq_nine.2 rfl]; rfl
+
+end Wandler
+
+namespace Perennial
+
+open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
+
+section proof
+variable [GooseExts] [GooseSemantics] [GooseInterp]
+variable [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem : github_com.iasakura.wandler.Assumptions]
+
+namespace github_com.iasakura.wandler
+
+open github_com.mit_pdos.perennial.goose.model.strings (wp_string_len)
+
+omit [GooseSemantics] [GooseInterp] in
+/-- The slice `digits[k : k+1]` of `decimal`. -/
+theorem digit_slice {k : w64} {e : Expr} (h : uint.nat k < 10) :
+    (if 0 ≤ sint.Z k ∧ sint.Z k ≤ sint.Z (k + W64 1) ∧
+        sint.Z (k + W64 1) ≤ ((go!"0123456789" : GoString).length : Int) then
+      Val #(((go!"0123456789" : GoString).drop (sint.nat k)).take
+        (sint.nat (k + W64 1) - sint.nat k))
+      else e) = Val #(Bytes.ofNat (uint.nat k)) := by
+  have hl : ((go!"0123456789" : GoString).length : Int) = 10 := rfl
+  rw [ite_eq_left (by rw [hl]; word), show sint.nat (k + W64 1) - sint.nat k = 1 by word,
+    show sint.nat k = uint.nat k by word, ← digit_eq _ h]
+  rfl
+
+theorem wp_decimal (n : w64) :
+    {{ (True : IProp GF) }} (App (Val (@! decimal)) (Val #n))
+    {{ RET #(Bytes.ofNat (uint.nat n)); (True : IProp GF) }} := by
+  generalize hm : uint.nat n = m
+  induction m using Nat.strongRecOn generalizing n with
+  | ind m ih =>
+  wp_start
+  wp_auto
+  by_cases hn : m < 10
+  · rw [decide_true_of (by word)]
+    wp_auto
+    rw [digit_slice (by omega), hm]
+    wp_auto
+    iapply HΦ
+    ipureintro; trivial
+  · rw [decide_false_of (by word)]
+    wp_auto
+    wp_apply ih (m / 10) (by omega) (n / W64 10) (by word)
+    rw [digit_slice (by word), show uint.nat (n % W64 10) = m % 10 by word]
+    wp_auto
+    rw [← ofNat_step m (by omega)]
+    iapply HΦ
+    ipureintro; trivial
+
+theorem wp_isFraming (name : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! isFraming)) (Val #name))
+    {{ RET #(framingNames.contains (Bytes.toLower name)); (True : IProp GF) }} := by
+  wp_start
+  generalize Hr : framingNames.contains (Bytes.toLower name) = r
+  rw [framingNames, show ascii "connection" = go!"connection" by decide,
+    show ascii "content-length" = go!"content-length" by decide,
+    show ascii "transfer-encoding" = go!"transfer-encoding" by decide] at Hr
+  wp_auto
+  wp_apply wp_equalLower
+  by_cases h1 : Bytes.toLower name = go!"content-length"
+  · erw [decide_true_of h1]
+    wp_auto
+    obtain rfl : true = r := by rw [← Hr, h1]; decide
+    iapply HΦ
+    ipureintro; trivial
+  erw [decide_false_of h1]
+  wp_auto
+  wp_apply wp_equalLower
+  by_cases h2 : Bytes.toLower name = go!"transfer-encoding"
+  · erw [decide_true_of h2]
+    wp_auto
+    obtain rfl : true = r := by rw [← Hr, h2]; decide
+    iapply HΦ
+    ipureintro; trivial
+  erw [decide_false_of h2]
+  wp_auto
+  wp_apply wp_equalLower
+  rw [show r = decide (Bytes.toLower name = go!"connection") by rw [← Hr]; simp [h1, h2]]
+  iapply HΦ
+  ipureintro; trivial
+
+theorem wp_isAddable (field : Wandler.Field) :
+    {{ (True : IProp GF) }} (App (Val (@! isAddable)) (Val #field.toGo))
+    {{ RET #(decide field.Addable); (True : IProp GF) }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_isToken
+  wp_join (v := #(!decide (field.name = []) && field.name.all Byte.isToken && !field.isFraming)) at
+    (if: _ then GoUnOp GoNot go.bool _ else #false) with [f]
+  · cases (!decide (field.name = []) && field.name.all Byte.isToken) with
+    | false => wp_auto; iframe; ipureintro; rfl
+    | true =>
+      wp_auto
+      wp_apply wp_isFraming
+      iframe
+      ipureintro; rfl
+  have Hadd : decide field.Addable = ((!decide (field.name = []) && field.name.all Byte.isToken &&
+      !field.isFraming) && field.value.all Byte.isFieldValue &&
+      decide (Bytes.trim field.value = field.value)) := by
+    rw [Bool.eq_iff_iff]
+    simp only [Wandler.Field.Addable, Wandler.Field.WellFormed, decide_eq_true_eq, Bool.and_eq_true,
+      Bool.not_eq_true', decide_eq_false_iff_not, ne_eq]
+    grind
+  rw [Hadd]
+  cases (!decide (field.name = []) && field.name.all Byte.isToken && !field.isFraming) with
+  | false =>
+    simp only [Bool.false_and]
+    wp_auto; iapply HΦ; ipureintro; trivial
+  | true =>
+  wp_auto
+  wp_apply wp_isFieldValue
+  cases field.value.all Byte.isFieldValue with
+  | false =>
+    simp only [Bool.false_and, Bool.true_and]
+    wp_auto; iapply HΦ; ipureintro; trivial
+  | true =>
+  wp_auto
+  wp_apply wp_trim
+  simp only [Bool.true_and]
+  iapply HΦ; ipureintro; trivial
+
+theorem wp_renderResponse (v : Response) (s : GoSlice) (dq : DFrac) (closing : Bool)
+    (hv : v.status < 2 ^ 64) :
+    {{ (s ↦*{dq} v.fields.map Wandler.Field.toGo : IProp GF) }}
+      (App (App (App (App (Val (@! renderResponse)) (Val #(W64 (v.status : Int)))) (Val #s))
+        (Val #v.body)) (Val #closing))
+    {{ RET #(v.render closing); s ↦*{dq} v.fields.map Wandler.Field.toGo }} := by
+  wp_start as Hs
+  wp_auto
+  wp_apply wp_decimal
+  wp_apply wp_string_len as %Hbody
+  wp_apply wp_decimal
+  rw [show uint.nat (W64 (v.status : Int)) = v.status by word,
+    show uint.nat (W64 (List.length v.body : Int)) = List.length v.body by word]
+  generalize Hstart : go!"HTTP/1.1 " ++ Bytes.ofNat v.status ++ go!" \r\nContent-Length: " ++
+    Bytes.ofNat (List.length v.body) = start
+  ihave %Hlen := ownSlice_len $$ Hs
+  have Hlen' : v.fields.length = sint.nat s.len ∧ v.fields.length < 2 ^ 63 := by
+    simp only [List.length_map] at Hlen; constructor <;> word
+  clear Hlen
+  ihave HI : (∃ (before after : List Wandler.Field) (f : Field),
+      "i" ∷ i_ptr ↦ W64 (before.length : Int) ∗ "f" ∷ f_ptr ↦ f ∗
+      "head" ∷ head_ptr ↦ start ++ before.flatMap (crlf ++ ·.render) ∗
+      "%Hsplit" ∷ ⌜v.fields = before ++ after⌝ : IProp GF) $$ [i f head]
+  · iexists [], v.fields, _
+    rw [List.flatMap_nil, List.append_nil]
+    iframe
+    ipureintro; rfl
+  wp_for HI
+  cases after with
+  | nil =>
+    rw [List.append_nil] at Hsplit
+    rw [loop_off (by rw [← Hsplit]; word)]
+    wp_auto
+    wp_join iprop("head" ∷ head_ptr ↦ start ++ before.flatMap (crlf ++ ·.render) ++
+        if closing then ascii "\r\nConnection: close" else []) with [head] as head
+    · rw [List.append_nil]; iframe
+    rw [show Response.render closing v = start ++ before.flatMap (crlf ++ ·.render) ++
+      (if closing then ascii "\r\nConnection: close" else []) ++ go!"\r\n\r\n" ++ v.body by
+        rw [Response.render, ← Hstart, Hsplit]; rfl]
+    iapply HΦ $$ Hs
+  | cons field after =>
+    have Hlt : before.length + after.length + 1 = v.fields.length := by simp [Hsplit]; omega
+    rw [loop_on (by word)]
+    wp_auto
+    have Hi : sint.Z (W64 (before.length : Int)) = (before.length : Int) := by word
+    rw [ite_eq_left (by word)]
+    wp_apply wp_load_slice_index s _ _ _ field.toGo (by omega) $$ [Hs] as Hs
+    · iframe Hs
+      ipureintro
+      rw [Hi, Hsplit]; simp
+    wp_for_post
+    iframe
+    iexists before ++ [field], after, field.toGo
+    rw [show W64 (before.length : Int) + W64 1 = W64 ((before ++ [field]).length : Int) by
+      simp only [List.length_append, List.length_singleton]; word,
+      show start ++ (before ++ [field]).flatMap (crlf ++ ·.render) =
+        start ++ before.flatMap (crlf ++ ·.render) ++ go!"\r\n" ++ field.name ++ go!": " ++
+          field.value by
+        simp only [List.flatMap_append, List.flatMap_singleton, Wandler.Field.render,
+          List.append_assoc]; rfl]
+    iframe
+    ipureintro; simp [Hsplit]
+
+end github_com.iasakura.wandler
+
+end proof
+
+end Perennial
