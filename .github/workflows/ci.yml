@@ -1,0 +1,41 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: false
+      # Builds Wandler and the part of Perennial it uses (about ten minutes without the cache).
+      - uses: leanprover/lean-action@v1
+        with:
+          build-args: "Wandler model"
+          use-mathlib-cache: false
+          test: false
+          lint: false
+      - name: No sorry, no extra axioms
+        run: lake env lean Tools/Audit.lean
+      - name: The Lean translation is that of the Go code
+        run: |
+          scripts/translate.sh
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
+      - name: Go tests
+        run: |
+          test -z "$(gofmt -l ./*.go tcp cmd)"
+          go vet ./*.go
+          go vet ./tcp ./cmd/...
+          go test -race . ./tcp ./cmd/...
+        env:
+          WANDLER_MODEL: ${{ github.workspace }}/.lake/build/bin/model

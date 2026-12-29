@@ -1,0 +1,12 @@
+# The network is trusted: its functions are modelled in terms of the TCP extension
+# (Wandler/TrustedCode/github_com/iasakura/wandler/tcp.lean) and nothing of it is translated.
+translate = ["!*"]
+imports = ["!*"]
+trusted = ["Listen", "Accept", "Read", "Write", "Close"]
+
+[[skip]]
+names = ["mu", "last", "listeners", "conns"]
+reason = """
+The table from numbers to sockets, used only by this package's trusted functions. Initializing it
+makes two empty maps: it terminates, cannot panic, and nothing else can observe it.
+"""
