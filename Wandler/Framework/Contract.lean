@@ -164,12 +164,15 @@ def ownRequest (p : Loc) (r : Request) : IProp GF :=
     p ↦ wandler.Request.mk r.method r.target fields r.body ∗
     fields ↦* r.fields.map Field.toGo)
 
-/-- `p` points to a writer that holds the response `v`. -/
+/-- `p` points to a writer that holds the response `v`. The owner may add fields to it. -/
 def ownWriter (p : Loc) (v : Response) : IProp GF :=
-  p ↦ wandler.ResponseWriter.mk (W64 v.status) v.body
+  iprop(∃ fields : GoSlice,
+    p ↦ wandler.ResponseWriter.mk (W64 v.status) fields v.body ∗
+    fields ↦* v.fields.map Field.toGo ∗
+    ownSliceCap wandler.Field fields (DFrac.own 1))
 
 /-- What a writer holds when the handler is called. -/
-def Response.initial : Response := ⟨200, []⟩
+def Response.initial : Response := { status := 200, body := [] }
 
 /-- `h.ServeHTTP` answers any request according to `C`. The handler gets the request for good.
 Handlers of other connections run at the same time, so what they share must come from invariants

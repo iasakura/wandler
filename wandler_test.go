@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -69,6 +70,47 @@ func TestStatus(t *testing.T) {
 	defer resp.Body.Close()
 	if got, _ := io.ReadAll(resp.Body); resp.StatusCode != 404 || string(got) != "no such page" {
 		t.Errorf("%d %q", resp.StatusCode, got)
+	}
+}
+
+// A client reads the fields that the handler added, in order, next to those of the server.
+func TestAddHeader(t *testing.T) {
+	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		w.AddHeader("Set-Cookie", "token=a; HttpOnly")
+		w.WriteHeader(401)
+		w.AddHeader("WWW-Authenticate", "Basic realm=\"docs\"")
+		w.AddHeader("Set-Cookie", "lang=ja")
+		w.Write("log in")
+	})
+	resp, err := http.Get("http://" + addr + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	want := http.Header{
+		"Content-Length":   {"6"},
+		"Set-Cookie":       {"token=a; HttpOnly", "lang=ja"},
+		"Www-Authenticate": {"Basic realm=\"docs\""},
+	}
+	if got, _ := io.ReadAll(resp.Body); resp.StatusCode != 401 || string(got) != "log in" ||
+		!reflect.DeepEqual(resp.Header, want) {
+		t.Errorf("%d %q %v", resp.StatusCode, got, resp.Header)
+	}
+}
+
+func TestAddHeaderRefuses(t *testing.T) {
+	for _, f := range [][2]string{
+		{"X", "a\r\nSet-Cookie: b"}, {"X\r\nY", "a"}, {"X Y", "a"}, {"", "a"}, {"X", " a"},
+		{"Content-Length", "3"}, {"transfer-encoding", "chunked"}, {"CONNECTION", "close"},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("AddHeader(%q, %q) was accepted", f[0], f[1])
+				}
+			}()
+			new(wandler.ResponseWriter).AddHeader(f[0], f[1])
+		}()
 	}
 }
 

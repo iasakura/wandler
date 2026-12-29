@@ -24,6 +24,7 @@ func (f HandlerFunc) ServeHTTP(w *ResponseWriter, r *Request) {
 // A ResponseWriter collects the response to one request.
 type ResponseWriter struct {
 	status uint64
+	fields []Field
 	body   string
 }
 
@@ -34,6 +35,18 @@ func (w *ResponseWriter) WriteHeader(status uint64) {
 		panic("wandler: invalid status")
 	}
 	w.status = status
+}
+
+// AddHeader adds a header field after those added before. A name may be added more than once, as
+// Set-Cookie often is. The name must be a token, and not Content-Length, Transfer-Encoding or
+// Connection, which the server writes itself. The value must have no control characters and no
+// blanks at its ends.
+func (w *ResponseWriter) AddHeader(name string, value string) {
+	f := Field{Name: name, Value: value}
+	if !isAddable(f) {
+		panic("wandler: invalid header field")
+	}
+	w.fields = append(w.fields, f)
 }
 
 // Write appends p to the body.
@@ -67,13 +80,13 @@ func serveConn(c uint64, h Handler) {
 			continue
 		}
 		if verdict == refused {
-			tcp.Write(c, renderResponse(400, "Bad Request\n", true))
+			tcp.Write(c, renderResponse(400, nil, "Bad Request\n", true))
 			break
 		}
 		w := &ResponseWriter{status: 200}
 		h.ServeHTTP(w, r)
 		closing := wantsClose(r)
-		if !tcp.Write(c, renderResponse(w.status, w.body, closing)) || closing {
+		if !tcp.Write(c, renderResponse(w.status, w.fields, w.body, closing)) || closing {
 			break
 		}
 		buf = rest

@@ -10,6 +10,7 @@ module
 
 public import Perennial.Ghost.MonoList
 public import Wandler.Framework.Contract
+public import Wandler.Framework.Countable
 
 @[expose] public section
 
@@ -18,53 +19,6 @@ noncomputable section
 namespace Wandler
 
 open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
-
-/-! ## Events as ghost state -/
-
-def Request.repr' (r : Request) : (Bytes × Bytes) × (List (Bytes × Bytes) × Bytes) :=
-  ((r.method, r.target), (r.fields.map fun f => (f.name, f.value), r.body))
-
-theorem Request.repr'_inj {r r' : Request} (h : r.repr' = r'.repr') : r = r' := by
-  have hf : Function.Injective fun f : Field => (f.name, f.value) := by
-    rintro ⟨_, _⟩ ⟨_, _⟩ h; cases h; rfl
-  cases r; cases r'
-  simp only [Request.repr', Prod.mk.injEq] at h
-  obtain ⟨⟨rfl, rfl⟩, h, rfl⟩ := h
-  rw [(List.map_inj_right fun _ _ h => hf h).1 h]
-
-def Event.repr' : Event → (w64 × Nat) × (Option (Option
-    (((Bytes × Bytes) × (List (Bytes × Bytes) × Bytes)) ⊕ (Nat × Bytes))))
-  | .req i r => ((i.conn, i.seq), some (some (.inl r.repr')))
-  | .resp i v => ((i.conn, i.seq), some (some (.inr (v.status, v.body))))
-  | .bad i => ((i.conn, i.seq), some none)
-  | .junk i => ((i.conn, i.seq), none)
-
-theorem Event.repr'_inj {e e' : Event} (h : e.repr' = e'.repr') : e = e' := by
-  have hid : ∀ {i j : ReqId}, (i.conn, i.seq) = (j.conn, j.seq) → i = j := by
-    rintro ⟨_, _⟩ ⟨_, _⟩ h; cases h; rfl
-  have h1 := congrArg Prod.fst h
-  have h2 := congrArg Prod.snd h
-  cases e with
-  | req i r => cases e' with
-    | req j r' =>
-      rw [hid h1, Request.repr'_inj (Sum.inl.inj (Option.some.inj (Option.some.inj h2)))]
-    | _ => simp [Event.repr'] at h2
-  | resp i v => cases e' with
-    | resp j v' =>
-      have hv := Sum.inr.inj (Option.some.inj (Option.some.inj h2))
-      cases v; cases v'; cases hv
-      rw [hid h1]
-    | _ => simp [Event.repr'] at h2
-  | bad i => cases e' with
-    | bad j => rw [hid h1]
-    | _ => simp [Event.repr'] at h2
-  | junk i => cases e' with
-    | junk j => rw [hid h1]
-    | _ => simp [Event.repr'] at h2
-
-instance event_countable : Pos.Countable Event :=
-  .ofInjective (fun e => Pos.Countable.encode e.repr') fun _ _ h =>
-    Event.repr'_inj (Pos.encode_inj h)
 
 /-! ## The record -/
 

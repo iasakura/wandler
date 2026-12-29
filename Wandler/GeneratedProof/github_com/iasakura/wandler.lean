@@ -177,6 +177,7 @@ noncomputable instance ResponseWriter_typed_pointsto :
     TypedPointsto (GF := GF) github_com.iasakura.wandler.ResponseWriter where
   typedPointstoDef l v dq := iprop(
     "status" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"status" l) v.status' dq ∗
+    "fields" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"fields" l) v.fields' dq ∗
     "body" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"body" l) v.body' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
@@ -200,6 +201,22 @@ noncomputable instance ResponseWriter_access_store_status (l : Loc) (v : github_
       (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"status" l) v.status' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"status" l) status' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with status' := status' } : github_com.iasakura.wandler.ResponseWriter) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_load_fields (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"fields" l) v.fields' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"fields" l) v.fields' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_store_fields (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (fields' : GoSlice) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"fields" l) v.fields' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"fields" l) fields' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with fields' := fields' } : github_com.iasakura.wandler.ResponseWriter) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

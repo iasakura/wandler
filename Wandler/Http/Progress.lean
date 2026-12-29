@@ -141,18 +141,18 @@ theorem settled_nil : Settled [] := fun x => by
   rw [List.nil_append, messages_more parseResponse_stable (bs := []) (by decide)]; rfl
 
 section send
-variable {v : Response} (hv : v.Valid) (hb : v.body.length < 2 ^ 64) (closing : Bool)
-include hv hb
+variable {v : Response} (hv : v.Valid) (closing : Bool)
+include hv
 
 theorem messages_render (x : Bytes) :
     messages parseResponse parseResponse_stable.lt (v.render closing ++ x) =
       some v :: messages parseResponse parseResponse_stable.lt x :=
-  messages_done parseResponse_stable (parseResponse_render closing hv hb x)
+  messages_done parseResponse_stable (parseResponse_render closing hv x)
 
 /-- A proper prefix of a response is not a message yet. -/
 theorem messages_render_part {a b : Bytes} (hab : v.render closing = a ++ b) (hne : b ≠ []) :
     messages parseResponse parseResponse_stable.lt a = [] := by
-  have hr := parseResponse_render closing hv hb []
+  have hr := parseResponse_render closing hv []
   rw [List.append_nil, hab] at hr
   cases ha : parseResponse a with
   | more => exact messages_more parseResponse_stable ha
@@ -166,9 +166,9 @@ theorem messages_render_part {a b : Bytes} (hab : v.render closing = a ++ b) (hn
 theorem httpOf_send_part {h : List NetEvent} {c : Conn} {ss a d b : Bytes}
     (hs : sent c h = ss ++ a) (hss : Settled ss) (hr : v.render closing = a ++ d ++ b)
     (hne : b ≠ []) : httpOf (h ++ [.send c d]) = httpOf h := by
-  have h1 := messages_render_part hv hb closing (a := a) (b := d ++ b) (by simpa using hr)
+  have h1 := messages_render_part hv closing (a := a) (b := d ++ b) (by simpa using hr)
     (by simp [hne])
-  have h2 := messages_render_part hv hb closing hr hne
+  have h2 := messages_render_part hv closing hr hne
   rw [httpOf_snoc]
   simp only [eventsAt, newEvents, responsesOn, sent_append, sent, ite_true, hs, List.append_nil,
     List.append_assoc]
@@ -180,8 +180,8 @@ theorem httpOf_send_last {h : List NetEvent} {c : Conn} {ss a d : Bytes}
     (hs : sent c h = ss ++ a) (hss : Settled ss) (hr : v.render closing = a ++ d) (hd : d ≠ []) :
     httpOf (h ++ [.send c d]) = httpOf h ++
       [.resp ⟨c, (messages parseResponse parseResponse_stable.lt ss).length⟩ v] := by
-  have h1 := messages_render_part hv hb closing hr hd
-  have h2 := messages_render hv hb closing []
+  have h1 := messages_render_part hv closing hr hd
+  have h2 := messages_render hv closing []
   rw [List.append_nil, hr, messages_more parseResponse_stable (bs := []) (by decide)] at h2
   rw [httpOf_snoc]
   simp only [eventsAt, newEvents, responsesOn, sent_append, sent, ite_true, hs, List.append_nil,
@@ -191,9 +191,9 @@ theorem httpOf_send_last {h : List NetEvent} {c : Conn} {ss a d : Bytes}
 
 theorem Settled.render {ss : Bytes} (hss : Settled ss) : Settled (ss ++ v.render closing) := by
   intro x
-  have h2 := messages_render hv hb closing []
+  have h2 := messages_render hv closing []
   rw [List.append_nil, messages_more parseResponse_stable (bs := []) (by decide)] at h2
-  rw [List.append_assoc, hss, hss, messages_render hv hb closing x, h2]
+  rw [List.append_assoc, hss, hss, messages_render hv closing x, h2]
   simp
 
 end send

@@ -43,7 +43,7 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | | |
 |---|---|
 | Where a message ends does not depend on how TCP cuts the stream (`parse_append_done`, `parse_append_bad`) | proved |
-| A response the framework writes reads back as itself (`parseResponse_render`) | proved |
+| A response the framework writes, with the header fields the handler added, reads back as itself (`parseResponse_render`) | proved |
 | Clients cannot make a history ill-formed (`wf_recv`) | proved |
 | Specifications of the network operations against the model (`Wandler/Net/Specs.lean`) | proved |
 | Accepting, receiving, taking a request to the handler, responding and closing keep the framework's invariant, and pass `queued`, `pre` and `post` between it and the connection (`Wandler/Framework/Steps.lean`) | proved |
@@ -73,8 +73,8 @@ To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl
 ## Limits
 
 The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`, `HEAD`
-and `CONNECT` get a 400. Handlers cannot set header fields or stream a response. There are no
-timeouts. All theorems are about safety: a server that never answers satisfies them.
+and `CONNECT` get a 400. Handlers cannot stream a response, and `Content-Length` and `Connection`
+are the server's to write. There are no timeouts. All theorems are about safety: a server that never answers satisfies them.
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, and that `tcp/tcp.go` does
 nothing that `Wandler/Net/Impl.lean` does not allow.
