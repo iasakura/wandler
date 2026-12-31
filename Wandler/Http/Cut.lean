@@ -100,7 +100,7 @@ def readRequestLine (line : Bytes) : Option (Bytes × Bytes) :=
     match cutByte 32 rest with
     | none => none
     | some (target, version) =>
-      if (method ≠ [] ∧ method.all Byte.isToken ∧ method ≠ ascii "HEAD" ∧ method ≠ ascii "CONNECT") ∧
+      if (method ≠ [] ∧ method.all Byte.isToken ∧ method ≠ ascii "CONNECT") ∧
           isTarget method target ∧ version = ascii "HTTP/1.1" then
         some (method, target)
       else none

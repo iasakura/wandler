@@ -257,7 +257,7 @@ def readRequestHead (head : Bytes) : Option (Request × Nat) :=
     match Bytes.splitAt 32 start, Fields.bodyLength fields with
     | [method, target, version], some n =>
       if method ≠ [] ∧ method.all Byte.isToken ∧
-          method ≠ ascii "HEAD" ∧ method ≠ ascii "CONNECT" ∧
+          method ≠ ascii "CONNECT" ∧
           isTarget method target ∧
           version = ascii "HTTP/1.1" ∧
           (Fields.values fields (ascii "host")).length = 1 ∧
@@ -313,16 +313,25 @@ instance (v : Response) : Decidable v.Valid := by unfold Response.Valid; infer_i
 /-- A field line, without its CRLF. -/
 def Field.render (f : Field) : Bytes := f.name ++ ascii ": " ++ f.value
 
+/-- What a client gets of the response `v` to a request with the method `method`. For `HEAD` it is
+the response without its body: "The HEAD method is identical to GET except that the server MUST NOT
+send content in the response" (RFC 9110, 9.3.2). -/
+def Response.onWire (method : Bytes) (v : Response) : Response :=
+  if method = ascii "HEAD" then { v with body := [] } else v
+
 /-- The bytes of a response. `close` announces that the server closes the connection. A response
 that has no body has no `Content-Length` either: "A server MUST NOT send a Content-Length header
 field in any response with a status code of 1xx (Informational) or 204 (No Content)" (RFC 9110,
-8.6), and in a 304 it would have to be the length of the response to a `GET`. -/
-def Response.render (close : Bool) (v : Response) : Bytes :=
+8.6), and in a 304 it would have to be the length of the response to a `GET`.
+
+With `head`, the bytes answer a `HEAD` request: the body is not sent, and `Content-Length` is the
+length that it has. -/
+def Response.render (close : Bool) (v : Response) (head : Bool := false) : Bytes :=
   ascii "HTTP/1.1 " ++ Bytes.ofNat v.status ++ ascii " " ++
     (if v.noBody then [] else ascii "\r\nContent-Length: " ++ Bytes.ofNat v.body.length) ++
     v.fields.flatMap (crlf ++ ·.render) ++
     (if close then ascii "\r\nConnection: close" else []) ++ crlf2 ++
-    (if v.noBody then [] else v.body)
+    (if v.noBody || head then [] else v.body)
 
 /-- The status code of a status line: `HTTP/1.1`, three digits, and a reason that may be empty. -/
 def readStatusLine (line : Bytes) : Option Nat :=
@@ -337,10 +346,11 @@ def readStatusLine (line : Bytes) : Option Nat :=
         Bytes.toNat? status
       else none
 
-/-- A response's head, as a response with no body, and the length of its body. Interim responses
-(1xx), responses with a `Transfer-Encoding` and responses that end when the connection is closed
-are not read. A response with the status 204 or 304 has no body, whatever its fields say. -/
-def readResponseHead (head : Bytes) : Option (Response × Nat) :=
+/-- A response's head, as a response with no body, and the length of its body. `method` is the
+method of the request that it answers. Interim responses (1xx), responses with a
+`Transfer-Encoding` and responses that end when the connection is closed are not read. A response
+to `HEAD`, or with the status 204 or 304, has no body, whatever its fields say. -/
+def readResponseHead (method : Bytes) (head : Bytes) : Option (Response × Nat) :=
   match readLines head with
   | none => none
   | some (start, fields) =>
@@ -349,15 +359,17 @@ def readResponseHead (head : Bytes) : Option (Response × Nat) :=
     | some status =>
       if (100 ≤ status ∧ status ≤ 199) ∨ Fields.values fields (ascii "transfer-encoding") ≠ [] then
         none
-      else if status = 204 ∨ status = 304 then
+      else if method = ascii "HEAD" ∨ status = 204 ∨ status = 304 then
         some (⟨status, fields.filter (!·.isFraming), []⟩, 0)
       else match Fields.values fields (ascii "content-length") with
         | [value] => (Bytes.toNat? value).map fun n => (⟨status, fields.filter (!·.isFraming), []⟩, n)
         | _ => none
 
-/-- Clients differ in how long a head they accept, so none is too long here. -/
-def parseResponse (bs : Bytes) : Parse Response :=
-  match parse none readResponseHead bs with
+/-- The response at the start of `bs`, in answer to a request with the method `method`: where a
+response ends depends on that method (RFC 9112, 6.3). Clients differ in how long a head they accept,
+so none is too long here. -/
+def parseResponse (method : Bytes) (bs : Bytes) : Parse Response :=
+  match parse none (readResponseHead method) bs with
   | .more => .more
   | .bad => .bad
   | .done (v, body) rest => .done { v with body } rest

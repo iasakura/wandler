@@ -116,11 +116,11 @@ func cutLine(s string) (line string, rest string, more bool, ok bool) {
 	return s, "", false, true
 }
 
-// parseRequestLine reads "METHOD target HTTP/1.1". HEAD and CONNECT are refused: their
-// responses are delimited differently.
+// parseRequestLine reads "METHOD target HTTP/1.1". CONNECT is refused: after its response the
+// connection is a tunnel.
 func parseRequestLine(line string) (string, string, bool) {
 	method, rest, ok := cutByte(line, ' ')
-	if !ok || !isToken(method) || method == "HEAD" || method == "CONNECT" {
+	if !ok || !isToken(method) || method == "CONNECT" {
 		return "", "", false
 	}
 	target, version, ok := cutByte(rest, ' ')

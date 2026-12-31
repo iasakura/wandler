@@ -8,7 +8,9 @@ Histories: what a server has done, first as bytes, then as HTTP.
 * `Event` is one step of HTTP: a request arrived, a response left.
 * `httpOf : List NetEvent → List Event` reads the second off the first. It is a function: an
   HTTP history is computed from bytes, never declared by ghost code. A request happens when
-  its last byte is received, a response when its last byte is sent.
+  its last byte is received, a response when its last byte is sent. Where a response ends
+  depends on the method of the request that it answers (RFC 9112, 6.3), so a response is read
+  with the requests that were received on its connection.
 * `Wf` is what every HTTP history of a correct server satisfies, whatever the application.
   `wf_recv` says the clients cannot break it: only what the server sends can.
 -/
@@ -112,7 +114,7 @@ theorem parseRequest_stable : Stable parseRequest where
     · cases h
     · next hp => cases h; rw [parse_append_done x hp]
 
-theorem parseResponse_stable : Stable parseResponse where
+theorem parseResponse_stable (method : Bytes) : Stable (parseResponse method) where
   lt {bs a rest} h := by
     unfold parseResponse at h
     split at h
@@ -188,9 +190,27 @@ end messages
 def requestsOn (c : Conn) (h : List NetEvent) : List (Option Request) :=
   messages parseRequest parseRequest_stable.lt (received c h)
 
-/-- The responses sent on `c`, in order. -/
+/-- The method of a message that was received: that of a request, and none for bytes that are not
+a request. A response is read in the light of the method of the request that it answers. -/
+def methodOf : Option Request → Bytes
+  | some r => r.method
+  | none => []
+
+/-- The responses at the start of a stream, where `methods` are the methods of the messages that
+they answer, in order. `none` stands for bytes that are not a response, or that were sent when no
+message was left to answer; nothing after them is read. -/
+def responses : List Bytes → Bytes → List (Option Response)
+  | [], bs => if bs = [] then [] else [none]
+  | method :: methods, bs =>
+    match parseResponse method bs with
+    | .more => []
+    | .bad => [none]
+    | .done v rest => some v :: responses methods rest
+
+/-- The responses sent on `c`, in order: the `n`-th is read as the answer to the `n`-th message
+received on `c`. -/
 def responsesOn (c : Conn) (h : List NetEvent) : List (Option Response) :=
-  messages parseResponse parseResponse_stable.lt (sent c h)
+  responses ((requestsOn c h).map methodOf) (sent c h)
 
 /-! ## HTTP -/
 
