@@ -78,7 +78,8 @@ def MayRead (state : DocState) (token : Token) (doc : DocName) : Prop :=
   ∃ user : UserName, state.tokenStatus token = .valid user ∧ user ∈ state.readersOf doc
 
 structure DocSettings where
-  passwordOf : UserName → Password
+  /-- Those who have no password cannot log in. -/
+  passwordOf : UserName → Option Password
   /-- The name and the password in a request, if it has them. -/
   loginOf : Request → Option (UserName × Password)
   /-- The token that came with a request. -/
@@ -93,9 +94,10 @@ Two results are for the server to choose: which unused token `login` issues, and
 inductive DocStep (settings : DocSettings) :
     (stateBefore : DocState) → (action : DocAction) → (result : DocResult) →
     (stateAfter : DocState) → Prop
-  | login {state : DocState} {user : UserName} {newToken : Token} :
+  | login {state : DocState} {user : UserName} {password : Password} {newToken : Token} :
+      settings.passwordOf user = some password →
       state.tokenStatus newToken = .unused →
-      DocStep settings state (.login user (settings.passwordOf user)) (.issued newToken)
+      DocStep settings state (.login user password) (.issued newToken)
         { state with tokens := state.tokens.insert newToken (.valid user) }
   | logout {state : DocState} {token : Token} {user : UserName} :
       state.tokenStatus token = .valid user →
@@ -153,12 +155,13 @@ theorem DocStep.valid {token : Token} {user : UserName}
     (step : DocStep settings before action result after)
     (isValid : after.tokenStatus token = .valid user) :
     before.tokenStatus token = .valid user ∨
-      (action = .login user (settings.passwordOf user) ∧ result = .issued token) := by
+      ∃ password : Password, settings.passwordOf user = some password ∧
+        action = .login user password ∧ result = .issued token := by
   cases step with
-  | login _ =>
+  | login right _ =>
     rw [DocState.tokenStatus_insert] at isValid
     split at isValid
-    · next ht => cases ht; cases isValid; exact .inr ⟨rfl, rfl⟩
+    · next ht => cases ht; cases isValid; exact .inr ⟨_, right, rfl, rfl⟩
     · exact .inl isValid
   | logout _ =>
     rw [DocState.tokenStatus_insert] at isValid
@@ -177,7 +180,7 @@ theorem DocStep.revokes {token : Token}
 theorem DocStep.revoked {token : Token} (step : DocStep settings before action result after)
     (h : before.tokenStatus token = .revoked) : after.tokenStatus token = .revoked := by
   cases step with
-  | login unused =>
+  | login _ unused =>
     rw [DocState.tokenStatus_insert]
     split
     · next ht => subst ht; rw [unused] at h; cases h
@@ -211,9 +214,9 @@ theorem valid_token_was_issued
     (run : (docApp settings procedureOf).Run trace state pending)
     (token : Token) (user : UserName) (isValid : state.tokenStatus token = .valid user) :
     settings.initial.tokenStatus token = .valid user ∨
-    ∃ (requestId : ReqId) (stateBefore : DocState),
-      .action requestId (.login user (settings.passwordOf user)) (.issued token) stateBefore
-        ∈ trace := by
+    ∃ (requestId : ReqId) (password : Password) (stateBefore : DocState),
+      settings.passwordOf user = some password ∧
+      .action requestId (.login user password) (.issued token) stateBefore ∈ trace := by
   induction trace using snocInduction generalizing state pending with
   | nil =>
     generalize hU : ([] : List (TraceItem (docApp settings procedureOf))) = U at run
@@ -223,17 +226,17 @@ theorem valid_token_was_issued
   | snoc trace item ih =>
     obtain ⟨before, _, run, moves⟩ := run.snoc
     have old (h : DocState.tokenStatus before token = .valid user) :
-        settings.initial.tokenStatus token = .valid user ∨ ∃ requestId stateBefore,
-          .action requestId (.login user (settings.passwordOf user)) (.issued token) stateBefore
-            ∈ trace ++ [item] :=
-      (ih run h).imp id fun ⟨i, s, h⟩ => ⟨i, s, List.mem_append_left _ h⟩
+        settings.initial.tokenStatus token = .valid user ∨ ∃ requestId password stateBefore,
+          settings.passwordOf user = some password ∧
+          .action requestId (.login user password) (.issued token) stateBefore ∈ trace ++ [item] :=
+      (ih run h).imp id fun ⟨i, p, s, right, h⟩ => ⟨i, p, s, right, List.mem_append_left _ h⟩
     cases item with
     | http _ => cases moves; exact old isValid
     | action i a x _ =>
       obtain ⟨rfl, step⟩ := moves
-      rcases DocStep.valid step isValid with h | ⟨rfl, rfl⟩
+      rcases DocStep.valid step isValid with h | ⟨p, right, rfl, rfl⟩
       · exact old h
-      · exact .inr ⟨i, _, List.mem_append_right _ (List.mem_singleton.2 rfl)⟩
+      · exact .inr ⟨i, p, _, right, List.mem_append_right _ (List.mem_singleton.2 rfl)⟩
 
 /-- Authorization: a read that succeeded had the permission at that moment, and got the content that
 the document had at that moment. -/
@@ -303,11 +306,11 @@ theorem no_read_after_logout_response
 /-- A way out: the model lets `login` issue any unused token, even one that is the content of
 somebody's document. That tokens do not depend on secrets is not in the model. -/
 theorem login_may_return_content {settings : DocSettings} (state : DocState) (user : UserName)
+    {password : Password} (right : settings.passwordOf user = some password)
     (secretDoc : DocName) (isUnused : state.tokenStatus (state.content secretDoc) = .unused) :
     ∃ stateAfter : DocState,
-      DocStep settings state (.login user (settings.passwordOf user))
-        (.issued (state.content secretDoc)) stateAfter :=
-  ⟨_, .login isUnused⟩
+      DocStep settings state (.login user password) (.issued (state.content secretDoc)) stateAfter :=
+  ⟨_, .login right isUnused⟩
 
 /-! ## The procedures
 

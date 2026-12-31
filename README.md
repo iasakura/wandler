@@ -66,11 +66,25 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
-| A theorem about the compiled server that does not mention Iris | not started |
+| A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`) | proved |
+| **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is one of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
 
-So the Go code of the framework and of one application is verified: `Serve`, given the handlers of
-`examples/docs/`, keeps the invariant of the application's contract. The last step, from the invariant
-to a statement about runs of the program, is still to be taken.
+So one program is verified from `main` to the bytes on the network. The theorems in the last row do
+not mention Iris. This is one of them, where `Execution` is the operational semantics of Go and
+`httpOf` reads the HTTP history off the bytes received and sent:
+
+```lean
+theorem plan_needs_alice (execution : Execution program history threads machine)
+    {before after : List Event} {requestId : ReqId} {response : Response}
+    (sent : httpOf history = before ++ .resp requestId response :: after)
+    (shown : response.body = ascii "The plan is secret.\n") :
+    ∃ (loginId : ReqId) (login : Wandler.Request), .req loginId login ∈ before ∧
+      login.method = ascii "POST" ∧ login.target = ascii "/login/alice" ∧
+      login.body = ascii "a-secret"
+```
+
+It is about bodies. The model lets the server choose any unused token, so it does not say that a
+token tells nothing about the document (`login_may_return_content`).
 
 ## Layout
 
@@ -78,12 +92,12 @@ to a statement about runs of the program, is still to be taken.
 |---|---|
 | `wandler.go`, `message.go` | the server and the HTTP/1.1 parser |
 | `tcp/` | the network, trusted |
-| `examples/docs/` | an application where users log in to read and share documents |
+| `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
-| `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, and their contract |
-| `Wandler/Examples/` | the model of that application, and the proof that its handlers follow it |
+| `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, their contract, and what a proof in Iris says of executions |
+| `Wandler/Examples/` | the model of that application, the proof that its handlers follow it, and the theorems about the program |
 | `Wandler/Spec/` | the specification of `Serve` |
 | `Wandler/Proof/` | the proofs about the Go code |
 | `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
@@ -91,7 +105,8 @@ to a statement about runs of the program, is still to be taken.
 To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl.lean`,
 `Wandler/Framework/Contract.lean` and `Wandler/Spec/Serve.lean`, in this order. For applications,
 read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
-`Wandler/Examples/Docs.lean`.
+`Wandler/Examples/Docs.lean`. For the program, read `Execution` in `Wandler/App/Adequacy.lean` and the
+last section of `Wandler/Examples/DocsServer.lean`.
 
 ## Limits
 
@@ -99,8 +114,9 @@ The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-
 and `CONNECT` get a 400. Handlers cannot stream a response, and `Content-Length` and `Connection`
 are the server's to write. There are no timeouts. All theorems are about safety: a server that never answers satisfies them.
 
-Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, and that `tcp/tcp.go` does
-nothing that `Wandler/Net/Impl.lean` does not allow.
+Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that `tcp/tcp.go` does
+nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random` and `fail` in
+`cmd/docs/main.go`. That tokens are hard to guess is not in the model.
 
 ## Building
 

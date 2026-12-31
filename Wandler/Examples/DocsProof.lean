@@ -35,13 +35,13 @@ instance access_countable : Pos.Countable Access :=
   countableOfLeftInverse (fun access : Access => (access.Doc', access.User'))
     (fun pair => ⟨pair.1, pair.2⟩) fun _ => rfl
 
-/-- The maps of a `Server` are what the model's state says, except that they may allow less: a
-password may be missing, and so may a reader. The model lets the server deny anything. -/
+/-- The maps of a `Server` are what the model's state says, except that a password or a reader may be
+missing: the model lets the server deny anything. -/
 structure Represents (settings : Docs.DocSettings) (passwords contents : GMap GoString GoString)
     (readers : GMap Access Bool) (sessions : GMap GoString session) (state : Docs.DocState) :
     Prop where
   password {user password : GoString} :
-    passwords !! user = some password → password = settings.passwordOf user
+    passwords !! user = some password → settings.passwordOf user = some password
   content (doc : GoString) : state.content doc = (contents !! doc).getD []
   reader {doc user : GoString} :
     readers !! (⟨doc, user⟩ : Access) = some true → user ∈ state.readersOf doc
@@ -592,9 +592,9 @@ theorem wp_login (s w : Loc) (user password : GoString) :
     wp_auto
     wp_apply wp_unusedToken $$ [$Hs $HnewToken $Hsessions] as %token ⟨Hsessions, %Htoken, %Hunused⟩
     have Hunused : state.tokenStatus token = .unused := by rw [Hrep.token token, Hunused]
-    obtain rfl : password = settings.passwordOf user := Hpassword.trans (Hrep.password Hexpected)
+    subst Hpassword
     imod commit settings names (.issued token) (Docs.loggedIn token)
-      $$ Happ Hstate Hleft %(⟨.login Hunused, rfl⟩) with ⟨Hstate, Hleft⟩
+      $$ Happ Hstate Hleft %(⟨.login (Hrep.password Hexpected) Hunused, rfl⟩) with ⟨Hstate, Hleft⟩
     wp_apply wp_mapInsert $$ [$Hsessions] as Hsessions
     wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked Hpasswords Hcontents Hreaders Hsessions Hstate]
     · inext
