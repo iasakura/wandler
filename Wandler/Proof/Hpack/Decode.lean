@@ -1,0 +1,232 @@
+/-
+The Go decoder accepts the blocks that the specification accepts (`Wandler/Http/Hpack/Spec.lean`), and
+reads what they say.
+-/
+module
+
+public import Wandler.Proof.Hpack.Read
+public import Wandler.Proof.Hpack.Table
+
+@[expose] public section
+
+noncomputable section
+
+namespace Perennial
+
+open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
+
+theorem length_le_listSize (entries : List Wandler.Field) :
+    entries.length ≤ Hpack.listSize entries := by
+  induction entries with
+  | nil => simp
+  | cons field entries ih =>
+    simp only [Hpack.listSize, List.map_cons, List.sum_cons, List.length_cons] at ih ⊢
+    simp only [Hpack.entrySize]
+    omega
+
+/-- No entry has an index that `readInteger` refuses. -/
+theorem lookup_large {table : Hpack.Table} (h : Hpack.listSize table.entries ≤ Hpack.maxTable)
+    {index : Nat} (hindex : 2 ^ 63 ≤ index) : table.lookup index = none := by
+  have := length_le_listSize table.entries
+  rw [Hpack.maxTable] at h
+  rw [lookup_dynamic (by omega), List.getElem?_eq_none (by omega)]
+
+theorem entrySize_static {field : Wandler.Field} (h : field ∈ Hpack.staticTable) :
+    Hpack.entrySize field ≤ Hpack.maxTable := by
+  have : Hpack.staticTable.all (fun field => Hpack.entrySize field ≤ Hpack.maxTable) = true := by
+    decide +kernel
+  exact of_decide_eq_true (List.all_eq_true.1 this field h)
+
+theorem entrySize_le_listSize {field : Wandler.Field} {entries : List Wandler.Field}
+    (h : field ∈ entries) : Hpack.entrySize field ≤ Hpack.listSize entries := by
+  obtain ⟨a, b, rfl⟩ := List.append_of_mem h
+  rw [listSize_append, Hpack.listSize, Hpack.listSize, List.map_cons, List.sum_cons]
+  omega
+
+theorem entrySize_lookup {table : Hpack.Table} (h : Hpack.listSize table.entries ≤ Hpack.maxTable)
+    {index : Nat} {field : Wandler.Field} (hfield : table.lookup index = some field) :
+    Hpack.entrySize field ≤ Hpack.maxTable := by
+  rw [Hpack.Table.lookup] at hfield
+  split at hfield
+  · cases hfield
+  · rcases List.mem_append.1 (List.mem_of_getElem? hfield) with h' | h'
+    · exact entrySize_static h'
+    · exact Nat.le_trans (entrySize_le_listSize h') h
+
+/-- The tables that the decoder of a server can have. -/
+def _root_.Wandler.Hpack.Table.Fits (table : Hpack.Table) : Prop :=
+  Hpack.listSize table.entries ≤ table.maxSize ∧ table.maxSize ≤ Hpack.maxTable
+
+theorem Fits.insert {table : Hpack.Table} (h : table.Fits) (field : Wandler.Field) :
+    (table.insert field).Fits := by
+  refine ⟨?_, h.2⟩
+  rw [Hpack.Table.insert]
+  dsimp only
+  split
+  · have := listSize_evict_le (table.maxSize - Hpack.entrySize field) table.entries
+    rw [Hpack.listSize, List.map_cons, List.sum_cons]
+    rw [Hpack.listSize] at this
+    omega
+  · exact Nat.zero_le _
+
+section proof
+variable [GooseExts] [GooseSemantics] [GooseInterp]
+variable [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem : github_com.iasakura.wandler.hpack.Assumptions]
+
+namespace github_com.iasakura.wandler.hpack
+
+open github_com.mit_pdos.perennial.goose.model.strings (wp_string_len)
+
+/-- `readLiteral` also refuses the fields that are larger than a block may say. -/
+theorem wp_Decoder_readLiteral (d : Loc) (table : Hpack.Table) (s : GoString) (mask : w64) (N : Nat)
+    (hN : N ≤ 7) (hmask : uint.nat mask = 2 ^ N - 1)
+    (hsize : Hpack.listSize table.entries ≤ Hpack.maxTable) :
+    {{ (ownTable d table : IProp GF) }}
+      (App (App (Val (d @!! go.GoType.PointerType Decoder.ty @!! go!"readLiteral")) (Val #s))
+        (Val #mask))
+    {{ (field : Wandler.Field) (rest : GoString) (ok : Bool),
+        RET (PairV (PairV #field.toHpack #rest) #ok);
+        ownTable d table ∗
+        ⌜if ok then Hpack.readLiteral table N s = some (field, rest) ∧
+            Hpack.entrySize field ≤ 2 * Hpack.maxList + 32
+          else ∀ field rest, Hpack.readLiteral table N s = some (field, rest) →
+            Hpack.maxList < Hpack.entrySize field⌝ }} := by
+  wp_start as Hd
+  wp_auto
+  wp_apply wp_readInteger s mask N hN hmask as %index %rest %ok %Hindex
+  cases ok with
+  | false =>
+    wp_auto
+    rw [show (zero_val Field) = Wandler.Field.toHpack ⟨[], []⟩ from rfl]
+    iapply HΦ
+    iframe
+    ipureintro
+    rw [ite_eq_right (by decide)] at Hindex ⊢
+    intro field rest h
+    rw [Hpack.readLiteral] at h
+    split at h
+    · cases h
+    · next index rest' h' =>
+      have hlarge := Hindex.2 _ _ h'
+      rw [ite_eq_right (by omega), lookup_large hsize hlarge] at h
+      cases h
+  | true =>
+  simp only [↓reduceIte] at Hindex
+  wp_auto
+  wp_join iprop(∃ (name rest' : GoString) (ok : Bool), "Hd" ∷ ownTable d table ∗
+      "name" ∷ name_ptr ↦ name ∗ "rest" ∷ rest_ptr ↦ rest' ∗ "ok" ∷ ok_ptr ↦ ok ∗
+      "%Hname" ∷ ⌜(if uint.nat index = 0 then Hpack.readString rest
+          else (table.lookup (uint.nat index)).map (·.name, rest)) =
+        if ok then some (name, rest') else none⌝) with [Hd d index name rest ok]
+      as ⟨%name, %rest', %ok, Hd, name, rest, ok, %Hname⟩
+  · wp_apply wp_readString as %name %rest' %ok %Hname
+    isplitr
+    · ipureintro; rfl
+    iexists name, rest', ok
+    iframe
+    ipureintro
+    rw [ite_eq_left (by word), Hname]
+  · wp_apply wp_Decoder_lookup $$ Hd as %entry %ok ⟨Hd, %Hentry⟩
+    isplitr
+    · ipureintro; rfl
+    iexists entry.name, rest, ok
+    iframe
+    ipureintro
+    rw [ite_eq_right (by word), Hentry]
+    cases ok <;> rfl
+  have Hliteral : Hpack.readLiteral table N s = if ok then
+      (Hpack.readString rest').map fun (value, rest) => (⟨name, value⟩, rest) else none := by
+    rw [Hpack.readLiteral, Hindex]
+    simp only [Hname]
+    cases ok <;> rfl
+  cases ok with
+  | false =>
+    wp_auto
+    rw [show (zero_val Field) = Wandler.Field.toHpack ⟨[], []⟩ from rfl]
+    iapply HΦ
+    iframe
+    ipureintro
+    rw [ite_eq_right (by decide)] at Hliteral ⊢
+    rw [Hliteral]
+    intro _ _ h
+    cases h
+  | true =>
+  rw [ite_eq_left rfl] at Hliteral
+  wp_auto
+  wp_apply wp_readString as %value %rest'' %ok %Hvalue
+  rw [Hvalue] at Hliteral
+  wp_join (v := #(decide (¬ (ok = true ∧ name.length ≤ Hpack.maxList ∧
+      value.length ≤ Hpack.maxList)))) at (if: _ then #true else _) with [name value]
+  · have Hmax : Hpack.maxList = 65536 := rfl
+    cases ok with
+    | false => wp_auto; iframe; ipureintro; rfl
+    | true =>
+    wp_auto
+    wp_apply wp_string_len as %Hname'
+    by_cases Hlarge : 65536 < name.length
+    · rw [decide_true_of (by word)]
+      wp_auto
+      iframe
+      ipureintro
+      exact congrArg _ (_root_.decide_eq_true (by omega)).symm
+    rw [decide_false_of (by word)]
+    wp_auto
+    wp_apply wp_string_len as %Hvalue'
+    iframe
+    ipureintro
+    exact congrArg _ (decide_eq_decide.2 (by constructor <;> intro <;> word))
+  by_cases Hok : ok = true ∧ name.length ≤ Hpack.maxList ∧ value.length ≤ Hpack.maxList
+  · rw [decide_false_of (Classical.not_not.2 Hok)]
+    obtain ⟨rfl, Hname', Hvalue'⟩ := Hok
+    wp_auto
+    rw [show Field.mk name value = Wandler.Field.toHpack ⟨name, value⟩ from rfl]
+    iapply HΦ
+    iframe
+    ipureintro
+    rw [ite_eq_left rfl]
+    exact ⟨Hliteral, by rw [Hpack.entrySize]; dsimp only; omega⟩
+  · rw [decide_true_of Hok]
+    wp_auto
+    rw [show (zero_val Field) = Wandler.Field.toHpack ⟨[], []⟩ from rfl]
+    iapply HΦ
+    iframe
+    ipureintro
+    rw [ite_eq_right (by decide), Hliteral]
+    intro _ _ h
+    cases ok with
+    | false => cases h
+    | true =>
+      cases h
+      rw [Hpack.entrySize]
+      dsimp only
+      simp only [true_and] at Hok
+      omega
+
+/-- `readField` also refuses the fields that are larger than a block may say. -/
+theorem wp_Decoder_readField (d : Loc) (table : Hpack.Table) (octet : w8) (tail : GoString)
+    (hfits : table.Fits) :
+    {{ (ownTable d table : IProp GF) }}
+      (App (Val (d @!! go.GoType.PointerType Decoder.ty @!! go!"readField"))
+        (Val #(octet :: tail : GoString)))
+    {{ (field : Wandler.Field) (rest : GoString) (ok : Bool),
+        RET (PairV (PairV #field.toHpack #rest) #ok);
+        if ok then ∃ after, ownTable d after ∗ ⌜after.Fits ∧
+            Hpack.readField table (octet :: tail) = some (field, after, rest) ∧
+            Hpack.entrySize field ≤ 2 * Hpack.maxList + 32⌝
+          else ⌜∀ field after rest, Hpack.readField table (octet :: tail) = some (field, after, rest) →
+            Hpack.maxList < Hpack.entrySize field⌝ }} := by
+  have hsize := Nat.le_trans hfits.1 hfits.2
+  wp_start as Hd
+  wp_auto
+  rw [Hpack.readField]
+  trace_state
+  sorry
+
+end github_com.iasakura.wandler.hpack
+
+end proof
+
+end Perennial

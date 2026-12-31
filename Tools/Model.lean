@@ -8,8 +8,11 @@ It reads one query per line, with byte strings in hex, and answers each on one l
   `done <method> <target> <name>:<value>,... <body> <rest> <wantsClose>`
 * `render <status> <name>:<value>,... <body> <closing>`: `invalid` if a handler may not give the
   response, or its bytes
+* `hpack <block> ...`: what the blocks of one connection say, one answer for each block:
+  `<name>:<value>,...;<table>;<maximum size>`, or `bad` for the first one that is refused
 -/
 import Wandler.Http.Message
+import Wandler.Http.Hpack.Decode
 
 open Wandler
 
@@ -31,8 +34,25 @@ def readFields (s : List Char) : List Field :=
     | [name, value] => ⟨ofHex name.toList, ofHex value.toList⟩
     | _ => ⟨[], []⟩
 
+def writeFields (fields : List Field) : String :=
+  ",".intercalate (fields.map fun f => s!"{toHex f.name}:{toHex f.value}")
+
+/-- `Hpack.Accepts`, for one block after another. -/
+def answerHpack (table : Hpack.Table) : List String → List String
+  | [] => []
+  | block :: blocks =>
+    match Hpack.decode Hpack.maxTable table (ofHex block.toList) with
+    | none => ["bad"]
+    | some (fields, table) =>
+      if Hpack.listSize fields ≤ Hpack.maxList then
+        s!"{writeFields fields};{writeFields table.entries};{table.maxSize}" ::
+          answerHpack table blocks
+      else ["bad"]
+
 def answer (line : String) : String :=
-  match (line.splitOn " ").map String.toList with
+  if line.startsWith "hpack " then
+    " ".intercalate (answerHpack ⟨[], Hpack.maxTable⟩ ((line.splitOn " ").drop 1))
+  else match (line.splitOn " ").map String.toList with
   | [_, bs] =>
     match parseRequest (ofHex bs) with
     | .more => "more"
