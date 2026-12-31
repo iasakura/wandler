@@ -11,6 +11,7 @@ import Wandler.Framework.Steps
 import Wandler.App.Clock
 import Wandler.App.Contract
 import Wandler.App.Mux
+import Wandler.Examples.DocsDbProof
 import Wandler.Examples.DocsEnvironment
 import Wandler.Examples.DocsServer
 import Wandler.Examples.DocsSnapshot
