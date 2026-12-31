@@ -34,6 +34,17 @@ func TestParseRequest(t *testing.T) {
 		{"GET / HTTP/1.0\r\nHost: x\r\n\r\n", refused, ""},
 		{"GET  HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
 		{"HEAD / HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
+		{"GET / HTTP/1.1\r\nHost: a b/c@@\r\n\r\n", refused, ""},
+		{"GET / HTTP/1.1\r\nHost: x:port\r\n\r\n", refused, ""},
+		{"GET foo HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
+		{"GET /%zz HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
+		{"GET * HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
+		{"GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n", refused, ""},
+		{"OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n", complete, ""},
+		{"GET /a/b;c=1?d=%20e&f HTTP/1.1\r\nHost: example.com:8080\r\n\r\n", complete, ""},
+		{"GET http://user@example.com:8080/a?b=c HTTP/1.1\r\nHost: example.com:8080\r\n\r\n", complete, ""},
+		{"GET / HTTP/1.1\r\nHost:\r\n\r\n", complete, ""},
+		{"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", complete, ""},
 	} {
 		verdict, _, rest := parseRequest(c.in)
 		if verdict != c.verdict || rest != c.rest {
@@ -121,11 +132,13 @@ func randomRequest(rng *rand.Rand) string {
 	var b strings.Builder
 	b.WriteString(pick("GET", "GET", "POST", "PUT", "M-SEARCH", "HEAD", "CONNECT", "", "G T"))
 	b.WriteString(pick(" ", " ", " ", " ", "  ", "\t"))
-	b.WriteString(pick("/", "/a/b?c=d", "*", "http://x/", "", "/\x7f", "/\xc3\xa9"))
+	b.WriteString(pick("/", "/a/b?c=d", "*", "http://x/", "", "/\x7f", "/\xc3\xa9", "/%41%zz", "/a?b?c#d",
+		"http://u:p@x:80/a?b", "http://[::1]/", "foo", "//x/y", "a:b", "http:", "http://x:y/", "/%4"))
 	b.WriteString(pick(" HTTP/1.1", " HTTP/1.1", " HTTP/1.1", " HTTP/1.1", " HTTP/1.0", " HTTP/1.1 ", ""))
 	b.WriteString(pick("\r\n", "\r\n", "\r\n", "\r\n", "\n"))
 	if rng.Intn(10) > 0 {
-		b.WriteString(pick("Host: x\r\n", "host:x\r\n", "HOST: \t x \r\n"))
+		b.WriteString(pick("Host: x\r\n", "host:x\r\n", "HOST: \t x \r\n", "Host: x:80\r\n", "Host:\r\n",
+			"Host: a b\r\n", "Host: x:y\r\n", "Host: [::1]\r\n", "Host: a@b\r\n", "Host: %41.b\r\n", "Host: x:\r\n"))
 	}
 	if rng.Intn(2) == 0 {
 		b.WriteString(pick("Content-Length: 3\r\n", "CONTENT-LENGTH:0\r\n", "Content-Length: 1 \t\r\n"))

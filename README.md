@@ -54,11 +54,18 @@ proved. Applications whose requests take more actions are specified in the same 
 The history is not declared by ghost code. It is a function of the bytes received and sent
 (`httpOf`), so the statement can be read, run and tested without Iris.
 
+What a request and a response are is not said by a parser. It is said by two relations between
+bytes and syntax trees, `IsRequest` and `IsResponse`, with one definition for each rule of RFC 9112,
+to be read beside the RFC. The functions that `httpOf` uses are proved to read exactly the messages
+of these relations that Wandler supports.
+
 ## Status
 
 | | |
 |---|---|
 | Where a message ends does not depend on how TCP cuts the stream (`parse_append_done`, `parse_append_bad`) | proved |
+| The parsers read exactly the requests of RFC 9112 that Wandler supports, and the responses that the specification understands (`parseRequest_done`, `parseRequest_bad`, `parseResponse_done` in `Wandler/Http/Agree.lean`); what the server writes for a response is that response, by the RFC (`render_isResponse`) | proved |
+| A message of RFC 9112 is read in one way: its bytes have one syntax tree, and a message that says where it ends is not the start of another (`isRequest_unique`, `isRequest_prefix`, `isResponse_unique`, `isResponse_prefix` in `Wandler/Http/Unique.lean`) | proved |
 | A response the framework writes, with the header fields the handler added, reads back as itself (`parseResponse_render`) | proved |
 | Clients cannot make a history ill-formed (`wf_recv`) | proved |
 | What is read from any bytes is in the order of HTTP/1.1 (`inOrder_httpOf`). With `Wf`, this says that a response goes to the oldest unanswered request of its connection (`wf_inOrder_iff`) | proved |
@@ -103,6 +110,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `tcp/` | the network, trusted |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
+| `Wandler/Http/Abnf.lean`, `Rfc3986.lean`, `Rfc9110.lean`, `Rfc9112.lean`, `Supported.lean` | what an HTTP/1.1 message is, rule by rule as in the RFCs, and which messages Wandler does not read |
 | `Wandler/Http/H2/` | HTTP/2: frames, messages and connections, next to RFC 9113. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
@@ -113,15 +121,20 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
 
 To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl.lean`,
-`Wandler/Framework/Contract.lean` and `Wandler/Spec/Serve.lean`, in this order. For applications,
+`Wandler/Framework/Contract.lean` and `Wandler/Spec/Serve.lean`, in this order. For what a message
+is, put RFC 9112 beside `Wandler/Http/Rfc9112.lean` (and RFC 3986 and RFC 9110 beside the files with
+their numbers), then read `Wandler/Http/Supported.lean` and the statements of the theorems in
+`Wandler/Http/Agree.lean` and `Wandler/Http/Unique.lean`. The parsers in `Wandler/Http/Message.lean`
+and their proofs need no review. For applications,
 read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
 `Wandler/Examples/Docs.lean`. For the program, read `Execution` in `Wandler/App/Adequacy.lean` and the
 last section of `Wandler/Examples/DocsServer.lean`.
 
 ## Limits
 
-The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`, `HEAD`
-and `CONNECT` get a 400. Handlers cannot stream a response, and `Content-Length` and `Connection`
+The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`, `HEAD`,
+`CONNECT` and hosts in brackets (IPv6 addresses, in `Host` or in the target) get a 400. `Supported`
+in `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers cannot stream a response, and `Content-Length` and `Connection`
 are the server's to write. There are no timeouts. All theorems are about safety: a server that never answers satisfies them.
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that `tcp/tcp.go` does

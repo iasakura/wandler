@@ -16,11 +16,52 @@ namespace Wandler
 
 /-! ## At a byte -/
 
-/-- What is before and after the first `sep`. -/
-def cutByte (sep : Byte) : Bytes → Option (Bytes × Bytes)
-  | [] => none
-  | b :: bs =>
-    if b = sep then some ([], bs) else (cutByte sep bs).map fun (before, after) => (b :: before, after)
+theorem cutByte_eq_some {sep : Byte} {bs before after : Bytes} :
+    cutByte sep bs = some (before, after) ↔ bs = before ++ sep :: after ∧ sep ∉ before := by
+  induction bs generalizing before with
+  | nil => simp [cutByte]
+  | cons b bs ih =>
+    rw [cutByte]
+    by_cases h : b = sep
+    · subst h
+      rw [ite_eq_left rfl]
+      constructor
+      · intro e; cases e; simp
+      · rintro ⟨e, hn⟩
+        cases before with
+        | nil => simp at e; simp [e]
+        | cons c before => simp at e; exact absurd e.1.symm (by simpa using fun h => (hn (by simp [h])))
+    · rw [ite_eq_right h]
+      constructor
+      · intro e
+        obtain ⟨⟨before', after'⟩, e', e⟩ := Option.map_eq_some_iff.1 e
+        cases e
+        obtain ⟨rfl, hn⟩ := ih.1 e'
+        exact ⟨rfl, by simpa using ⟨fun h' => h h'.symm, hn⟩⟩
+      · rintro ⟨e, hn⟩
+        cases before with
+        | nil => simp at e; exact absurd e.1 h
+        | cons c before =>
+          simp only [List.cons_append, List.cons.injEq] at e
+          obtain ⟨rfl, rfl⟩ := e
+          rw [ih.2 ⟨rfl, fun h' => hn (by simp [h'])⟩]
+          rfl
+
+theorem cutByte_eq_none {sep : Byte} {bs : Bytes} : cutByte sep bs = none ↔ sep ∉ bs := by
+  induction bs with
+  | nil => simp [cutByte]
+  | cons b bs ih =>
+    rw [cutByte]
+    by_cases h : b = sep
+    · simp [h]
+    · rw [ite_eq_right h, Option.map_eq_none_iff, ih]
+      simp only [List.mem_cons, not_or]
+      exact ⟨fun hn => ⟨fun h' => h h'.symm, hn⟩, fun hn => hn.2⟩
+
+/-- A string is cut at its first `sep`. -/
+theorem cutByte_append {sep : Byte} {before : Bytes} (h : sep ∉ before) (after : Bytes) :
+    cutByte sep (before ++ sep :: after) = some (before, after) :=
+  cutByte_eq_some.2 ⟨rfl, h⟩
 
 theorem splitAt_eq_cutByte (sep : Byte) (bs : Bytes) :
     Bytes.splitAt sep bs = match cutByte sep bs with
@@ -60,7 +101,7 @@ def readRequestLine (line : Bytes) : Option (Bytes × Bytes) :=
     | none => none
     | some (target, version) =>
       if (method ≠ [] ∧ method.all Byte.isToken ∧ method ≠ ascii "HEAD" ∧ method ≠ ascii "CONNECT") ∧
-          (target ≠ [] ∧ target.all Byte.isVisible) ∧ version = ascii "HTTP/1.1" then
+          isTarget method target ∧ version = ascii "HTTP/1.1" then
         some (method, target)
       else none
 
@@ -253,7 +294,8 @@ def requestWith (method target : Bytes) (fields : List Field) : Option (Request 
   match shortBodyLength fields with
   | none => none
   | some n =>
-    if (Fields.values fields (ascii "host")).length = 1 then
+    if (Fields.values fields (ascii "host")).length = 1 ∧
+        isHostPort ((Fields.values fields (ascii "host")).headD []) then
       some (⟨method, target, fields, []⟩, n)
     else none
 

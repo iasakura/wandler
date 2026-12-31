@@ -3,7 +3,7 @@ A rendered response reads back as itself, whatever follows it on the connection.
 -/
 module
 
-public import Wandler.Http.Message
+public import Wandler.Http.Cut
 
 @[expose] public section
 
@@ -275,8 +275,11 @@ theorem values_addable {fields : List Field} (hf : ∀ f ∈ fields, f.Addable) 
   rw [Field.isFraming, of_decide_eq_true heq, List.contains_iff_mem.2 hn] at this
   cases this
 
-theorem bodyLength_rendered (close : Bool) {v : Response} (hv : v.Valid) :
-    Fields.bodyLength (renderedFields close v) = some v.body.length := by
+/-- The framing fields of a rendered response: no `Transfer-Encoding`, one `Content-Length`. -/
+theorem values_rendered (close : Bool) {v : Response} (hv : v.Valid) :
+    Fields.values (renderedFields close v) (ascii "transfer-encoding") = [] ∧
+      Fields.values (renderedFields close v) (ascii "content-length") =
+        [Bytes.ofNat v.body.length] := by
   have split : ∀ name, Fields.values (renderedFields close v) name =
       Fields.values [lengthField v] name ++ Fields.values v.fields name ++
         Fields.values (if close then [closeField] else []) name := by
@@ -288,11 +291,9 @@ theorem bodyLength_rendered (close : Bool) {v : Response} (hv : v.Valid) :
   have n1 : ascii "content-length" ≠ ascii "transfer-encoding" := by decide
   have n2 : ascii "connection" ≠ ascii "transfer-encoding" := by decide
   have n3 : ascii "connection" ≠ ascii "content-length" := by decide
-  unfold Fields.bodyLength
   rw [split, split, values_addable hv.2 (by simp [framingNames]),
     values_addable hv.2 (by simp [framingNames])]
-  cases close <;>
-    simp [Fields.values, lengthField, closeField, e1, e2, n1, n2, n3, Bytes.toNat?_ofNat]
+  cases close <;> simp [Fields.values, lengthField, closeField, e1, e2, n1, n2, n3]
 
 theorem filter_rendered (close : Bool) {v : Response} (hv : v.Valid) :
     (renderedFields close v).filter (!·.isFraming) = v.fields := by
@@ -304,41 +305,35 @@ theorem filter_rendered (close : Bool) {v : Response} (hv : v.Valid) :
   unfold renderedFields
   cases close <;> simp [h1, h2, h3]
 
-theorem splitAt_digits {l : Bytes} (hl : ∀ b ∈ l, Byte.isDigit b) (bs : Bytes) :
-    Bytes.splitAt 32 (l ++ 32 :: bs) = l :: Bytes.splitAt 32 bs := by
-  induction l with
-  | nil => simp [Bytes.splitAt]
-  | cons b l ih =>
-    have hb : b ≠ 32 := by
-      rintro rfl; exact absurd (hl 32 (by simp)) (by decide)
-    rw [List.cons_append, Bytes.splitAt, ite_eq_right hb, ih fun x hx => hl x (by simp [hx])]
+theorem status_length {v : Response} (hv : v.Valid) : (Bytes.ofNat v.status).length = 3 := by
+  obtain ⟨⟨h1, h2, -⟩, -⟩ := hv
+  rw [Bytes.ofNat, List.length_map]
+  have a := (Nat.length_toDigits_le_iff (n := v.status) (k := 3) (b := 10) (by decide)
+    (by decide)).2 (by omega)
+  have b := mt (Nat.length_toDigits_le_iff (n := v.status) (k := 2) (b := 10) (by decide)
+    (by decide)).1 (by omega)
+  omega
+
+theorem readStatusLine_statusLine {v : Response} (hv : v.Valid) :
+    readStatusLine (statusLine v) = some v.status := by
+  have hdig : ∀ b ∈ Bytes.ofNat v.status, Byte.isDigit b := fun _ => Bytes.ofNat_digit
+  have hsp : (32 : Byte) ∉ Bytes.ofNat v.status := fun h => absurd (hdig 32 h) (by decide)
+  have h1 : statusLine v = ascii "HTTP/1.1" ++ 32 :: (Bytes.ofNat v.status ++ 32 :: []) := by
+    simp [statusLine, show ascii "HTTP/1.1 " = ascii "HTTP/1.1" ++ [32] from by decide]
+  rw [readStatusLine, h1, cutByte_append (by decide)]
+  simp only [cutByte_append hsp]
+  rw [ite_eq_left ⟨trivial, status_length hv, List.all_eq_true.2 hdig, rfl⟩, Bytes.toNat?_ofNat]
 
 theorem readResponseHead_render (close : Bool) {v : Response} (hv : v.Valid) :
     readResponseHead (renderHead (statusLine v) (renderedFields close v)) =
       some (⟨v.status, v.fields, []⟩, v.body.length) := by
-  have hstart : Bytes.splitAt 32 (statusLine v) =
-      ascii "HTTP/1.1" :: Bytes.ofNat v.status :: [[]] := by
-    have : ascii "HTTP/1.1 " = ascii "HTTP/1.1" ++ [32] := by decide
-    have hd := splitAt_digits (fun _ => Bytes.ofNat_digit (n := v.status)) []
-    have hv : ∀ bs, Bytes.splitAt 32 (ascii "HTTP/1.1" ++ 32 :: bs) =
-        ascii "HTTP/1.1" :: Bytes.splitAt 32 bs := by
-      intro bs; simp [ascii, Bytes.splitAt]
-    unfold statusLine
-    rw [this, List.append_assoc, List.append_assoc, List.singleton_append, hv, hd]
-    rfl
-  have hlen : (Bytes.ofNat v.status).length = 3 := by
-    obtain ⟨⟨h1, h2, -⟩, -⟩ := hv
-    rw [Bytes.ofNat, List.length_map]
-    have a := (Nat.length_toDigits_le_iff (n := v.status) (k := 3) (b := 10) (by decide)
-      (by decide)).2 (by omega)
-    have b := mt (Nat.length_toDigits_le_iff (n := v.status) (k := 2) (b := 10) (by decide)
-      (by decide)).1 (by omega)
-    omega
+  obtain ⟨hte, hcl⟩ := values_rendered close hv
+  have hs := hv.1
   unfold readResponseHead
   rw [readLines_renderHead (statusLine_plain v) (renderedFields_wellFormed close hv)]
-  simp only [hstart, bodyLength_rendered close hv, Bytes.toNat?_ofNat, hlen,
-    filter_rendered close hv]
-  simp
+  simp only [readStatusLine_statusLine hv, hte, hcl, Bytes.toNat?_ofNat, filter_rendered close hv]
+  rw [ite_eq_right (by simp; omega), ite_eq_right (by omega)]
+  rfl
 
 /-- A response a handler may give reads back as itself, whatever follows it. -/
 theorem parseResponse_render (close : Bool) {v : Response} (hv : v.Valid) (rest : Bytes) :

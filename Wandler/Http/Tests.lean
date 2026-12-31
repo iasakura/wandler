@@ -4,6 +4,7 @@ parser's tests (`message_test.go`) use the same cases.
 -/
 import Wandler.Http.History
 import Wandler.Http.Render
+import Wandler.Http.Agree
 
 namespace Wandler.Tests
 
@@ -33,6 +34,34 @@ def refused (s : String) : Bool := parseRequest (ascii s) = .bad
 #guard refused "GET  HTTP/1.1\r\nHost: x\r\n\r\n"
 #guard refused "HEAD / HTTP/1.1\r\nHost: x\r\n\r\n"
 
+-- an invalid Host, and targets that are no targets (RFC 9112, 3.2)
+#guard refused "GET / HTTP/1.1\r\nHost: a b/c@@\r\n\r\n"
+#guard refused "GET / HTTP/1.1\r\nHost: x:port\r\n\r\n"
+#guard refused "GET foo HTTP/1.1\r\nHost: x\r\n\r\n"
+#guard refused "GET /%zz HTTP/1.1\r\nHost: x\r\n\r\n"
+#guard refused "GET * HTTP/1.1\r\nHost: x\r\n\r\n"
+-- a host in brackets is valid, and not supported yet
+#guard refused "GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n"
+
+def accepted (s : String) : Bool :=
+  match parseRequest (ascii s) with
+  | .done _ rest => rest = []
+  | _ => false
+
+-- the forms of a target, and of Host
+#guard accepted "OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n"
+#guard accepted "GET /a/b;c=1?d=%20e&f HTTP/1.1\r\nHost: example.com:8080\r\n\r\n"
+#guard accepted "GET http://user@example.com:8080/a?b=c HTTP/1.1\r\nHost: example.com:8080\r\n\r\n"
+#guard accepted "GET / HTTP/1.1\r\nHost:\r\n\r\n"
+#guard accepted "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+
+/-- The theorem turns a run of the parser into a fact about the relation of the RFC. -/
+example : ∃ tree, Rfc9112.IsRequest get tree ∧ Supported get tree ∧ tree.toRequest = getReq := by
+  obtain ⟨message, tree, e, h⟩ :=
+    parseRequest_done.1 (show parseRequest get = .done getReq [] by decide)
+  rw [List.append_nil] at e
+  exact ⟨tree, e ▸ h⟩
+
 /-! Responses: a handler's fields are read back, the framework's are not among them. -/
 
 def cookie : Response where
@@ -44,6 +73,20 @@ def cookie : Response where
 #guard cookie.render true = ascii ("HTTP/1.1 200 \r\nContent-Length: 2\r\nSet-Cookie: a=1\r\n" ++
   "Set-Cookie: b=2; Path=/\r\nConnection: close\r\n\r\nhi")
 #guard parseResponse (cookie.render true ++ ascii "rest") = .done cookie (ascii "rest")
+
+/-! Responses, as RFC 9112 delimits them. -/
+
+def response (s : String) : Parse Response := parseResponse (ascii s)
+
+#guard response "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi" = .done ⟨200, [], ascii "hi"⟩ []
+-- 6.3, rule 1: a 204 has no body, whatever its fields say
+#guard response "HTTP/1.1 204 \r\nContent-Length: 5\r\n\r\nhello" = .done ⟨204, [], []⟩ (ascii "hello")
+-- 6.3, rule 8: without a length the body lasts until the connection is closed; not read
+#guard response "HTTP/1.1 200 OK\r\n\r\n" = .bad
+-- 4: the space after the status code is required
+#guard response "HTTP/1.1 200\r\nContent-Length: 0\r\n\r\n" = .bad
+-- an interim response is not the answer to a request
+#guard response "HTTP/1.1 100 Continue\r\n\r\n" = .bad
 
 def addable (name value : String) : Bool := (⟨ascii name, ascii value⟩ : Field).Addable
 
