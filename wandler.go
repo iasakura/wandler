@@ -126,15 +126,15 @@ func Serve(l uint64, h Handler) {
 // the server ends the connection.
 func (s *server) serveConn(c *conn, h Handler) {
 	defer s.finish(c)
-	in := &requestReader{}
+	reader := &requestReader{}
 	for {
-		verdict, r := in.next()
+		verdict, r := reader.next()
 		if verdict == needMore {
-			data, ok := s.read(c, in.isEmpty())
+			data, ok := s.read(c, reader.isEmpty())
 			if !ok {
 				break
 			}
-			in.add(data)
+			reader.add(data)
 			continue
 		}
 		if verdict == refused {
