@@ -279,6 +279,29 @@ theorem wf_inOrder_snoc (H : List Event) (e : Event) :
       | resp i v => exact allowed.1
       | junk i => exact allowed.elim
 
+/-- A connection has at most as many responses as requests. -/
+theorem answered_le_asked {H : List Event} (wf : Wf H) (order : InOrder H) (c : Conn) :
+    answered c H ≤ asked c H := by
+  induction H using snocInduction with
+  | nil => simp [answered]
+  | snoc H e ih =>
+    obtain ⟨⟨wf, order⟩, allowed⟩ := (wf_inOrder_snoc H e).1 ⟨wf, order⟩
+    have ih := ih wf order
+    rw [answered_append, asked_append]
+    cases e with
+    | req i r => simp only [answered, asked, List.countP_singleton] at ih ⊢; simp; omega
+    | bad i => simp only [answered, asked, List.countP_singleton] at ih ⊢; simp; omega
+    | junk i => exact allowed.elim
+    | resp i v =>
+      by_cases hc : i.conn = c
+      · subst hc
+        have h1 : i.seq = answered i.conn H := allowed.1
+        have h2 : i.seq < asked i.conn H := allowed.2
+        have h3 : answered i.conn [.resp i v] = 1 := by simp [answered]
+        omega
+      · have h3 : answered c [.resp i v] = 0 := by simp [answered, hc]
+        omega
+
 /-- A history is well-formed and in order exactly if each of its events was `AllowedInOrder` when
 it happened. -/
 theorem wf_inOrder_iff (H : List Event) :
