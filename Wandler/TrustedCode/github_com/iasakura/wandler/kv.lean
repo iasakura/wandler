@@ -1,0 +1,45 @@
+/-
+Trusted Go model of `github.com/iasakura/wandler/kv`: each function is the operation of the
+database extension (`Wandler/Kv/Impl.lean`) with its name. `kv/`, with the database behind
+it, must do nothing that this model does not allow; its header says what that leaves it.
+-/
+module
+
+public import Perennial.Golang.Defn
+public import Wandler.Kv.Impl
+
+@[expose] public section
+
+set_option linter.iris.style.nameCheck false
+
+namespace Perennial
+open Wandler (kvExt)
+
+namespace github_com.iasakura.wandler.kv
+section kv
+variable [GooseExts] [GoGlobalContext]
+
+/-- Type: func() uint64 -/
+def Begin.impl : val := λ: <>, ExternalOp kvExt.name "Begin" #()
+
+/-- Type: func(uint64, string, string) (string, bool) -/
+def Get.impl : val := λ: "t" "table" "key", ExternalOp kvExt.name "Get" ("t", "table", "key")
+
+/-- Type: func(uint64, string, string, string) -/
+def Put.impl : val :=
+  λ: "t" "table" "key" "value", ExternalOp kvExt.name "Put" ("t", "table", "key", "value")
+
+/-- Type: func(uint64, string, string) -/
+def Delete.impl : val :=
+  λ: "t" "table" "key", ExternalOp kvExt.name "Delete" ("t", "table", "key")
+
+/-- Type: func(uint64) uint64 -/
+def Commit.impl : val := λ: "t", ExternalOp kvExt.name "Commit" "t"
+
+/-- Type: func(uint64) -/
+def Abort.impl : val := λ: "t", ExternalOp kvExt.name "Abort" "t"
+
+end kv
+end github_com.iasakura.wandler.kv
+
+end Perennial

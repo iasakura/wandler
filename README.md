@@ -81,6 +81,7 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | **A `Mux` is a handler if the function of each route handles the requests that go to it** (`isMux_isHandler` in `Wandler/Proof/Mux.lean`). With a model, each route is proved on its own, without mention of the others (`App.mux_isHandler` in `Wandler/App/Mux.lean`) | proved |
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
 | The contract of a model, and what holds for every model, do not use the order of HTTP/1.1: they need `Wf` only, which also holds where responses leave in any order, as in HTTP/2 (`Contract.ofApp`, `Wandler/App/Facts.lean`) | proved |
+| Specifications of the database operations against the model (`Wandler/Kv/Specs.lean`), and the rule by which a transaction is one action of a model whose state is in the database (`App.wp_commitTxn` in `Wandler/Kv/App.lean`) | proved |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`) | proved |
@@ -121,6 +122,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `mux.go` | a router |
 | `tcp/` | the network, trusted |
 | `hpack/` | the compression of header fields for HTTP/2 |
+| `kv/` | a database of keys and values with transactions, trusted. `kv/store` has the interface to a database, and implementations in memory and on `database/sql` |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `cmd/expiry/` | a program that shows a document for an hour |
 | `clock/` | the time since a server started, for handlers |
@@ -128,6 +130,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Http/Hpack/` | what a compressed block of header fields means in HTTP/2, with a decoder and an encoder. `scripts/hpack_tables.py` takes the tables and the examples from the text of the RFC |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
+| `Wandler/Kv/` | the model of the database, its Iris specifications, and the rule for applications that keep their state in it |
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
 | `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, their contract, and what a proof in Iris says of executions; models in two layers, and a database with snapshot isolation as the lower one |
 | `Wandler/Examples/` | the models of these applications, the proofs that their handlers follow them, and the theorems about the programs; the model of `examples/docs` over a database with snapshot isolation, and write skew |
@@ -166,8 +169,8 @@ other connections go on. A panic in a goroutine that a handler starts ends the p
 A handler sees the address of the client in `Request.RemoteAddr`. The model says nothing about it: the
 theorems hold whatever the addresses are, and none is about them.
 
-No code uses a database yet. The theorems about snapshot isolation are about models; that a
-database behaves as `Snapshot.Step` says is proved for none.
+The theorems about snapshot isolation are about models, and no code uses such a database: package
+`kv` asks for a stronger one. That a database behaves as `Snapshot.Step` says is proved for none.
 
 Times are those of the server's clock (`clock/`), and no theorem relates them to real time. The
 model of the operating system's monotonic clock says that it never goes back while the program runs,
@@ -178,6 +181,11 @@ nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`,
 `fail` in `cmd/docs/main.go`, and of `waitAnHour` and `fail` in `cmd/expiry/main.go`. That tokens are
 hard to guess is not in the model. `logPanic` in `wandler.go` is not translated either, but nothing is
 trusted about it: the proofs show that a handler that follows a contract never leads to a call.
+
+For a program that uses the database, also: that `kv/` and the database behind it do nothing
+that `Wandler/Kv/Impl.lean` does not allow. That asks the database to be strict serializable
+and to keep what it has committed; `kv/store/sql.go` says which settings of which databases do. The
+model has no crash, no other program that writes to the database, and no weaker isolation.
 
 ## Building
 
