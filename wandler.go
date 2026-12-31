@@ -102,22 +102,35 @@ func (w *ResponseWriter) Write(p string) {
 // readSize is the most Serve reads at once.
 const readSize uint64 = 16384
 
-// Serve accepts connections on l and serves each on its own goroutine, forever.
+// Serve answers the requests that arrive on the connections to l, until l is closed
+// (tcp.CloseListener). Then it closes the connections that wait for a request, and returns when the
+// others have ended: each of them ends after the response to the request that it is receiving or
+// handling. So when Serve returns, no handler is running, and none will be called.
+//
+// Serve waits as long as a handler runs. A program that does not want that can end before Serve
+// returns.
 func Serve(l uint64, h Handler) {
+	s := newServer()
 	for {
-		c := tcp.Accept(l)
-		go serveConn(c, h)
+		number, ok := tcp.Accept(l)
+		if !ok {
+			break
+		}
+		c := s.start(number)
+		go s.serveConn(c, h)
 	}
+	s.stop()
 }
 
 // serveConn answers the requests that arrive on c one after the other, until the client or
 // the server ends the connection.
-func serveConn(c uint64, h Handler) {
+func (s *server) serveConn(c *conn, h Handler) {
+	defer s.finish(c)
 	buf := ""
 	for {
 		verdict, r, rest := parseRequest(buf)
 		if verdict == needMore {
-			data, ok := tcp.Read(c, readSize)
+			data, ok := s.read(c, buf == "")
 			if !ok {
 				break
 			}
@@ -125,22 +138,22 @@ func serveConn(c uint64, h Handler) {
 			continue
 		}
 		if verdict == refused {
-			tcp.Write(c, renderResponse(400, nil, []byte("Bad Request\n"), true))
+			tcp.Write(c.number, renderResponse(400, nil, []byte("Bad Request\n"), true))
 			break
 		}
 		// The request belongs to the handler from its call on.
 		closing := wantsClose(r)
 		w := &ResponseWriter{status: 200}
 		if !callHandler(h, w, r) {
-			tcp.Write(c, renderResponse(500, nil, []byte("Internal Server Error\n"), true))
+			tcp.Write(c.number, renderResponse(500, nil, []byte("Internal Server Error\n"), true))
 			break
 		}
-		if !tcp.Write(c, renderResponse(w.status, w.fields, w.body, closing)) || closing {
+		closing = closing || s.isStopping()
+		if !tcp.Write(c.number, renderResponse(w.status, w.fields, w.body, closing)) || closing {
 			break
 		}
 		buf = rest
 	}
-	tcp.Close(c)
 }
 
 // callHandler calls h, and says whether it returned. If it panics, callHandler logs the panic and

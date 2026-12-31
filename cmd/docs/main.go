@@ -4,6 +4,8 @@
 //	curl -i -d a-secret localhost:8080/login/alice
 //	curl -b token=TOKEN localhost:8080/docs/plan
 //
+// Ctrl-C or SIGTERM ends the program after the requests that have begun to arrive are answered.
+//
 // Wandler/Examples/DocsServer.lean has theorems about every run of this program.
 package main
 
@@ -11,6 +13,9 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"log"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/iasakura/wandler"
 	"github.com/iasakura/wandler/examples/docs"
@@ -26,6 +31,10 @@ func main() {
 	passwords := map[string]string{"alice": "a-secret", "bob": "b-secret"}
 	contents := map[string]string{"plan": "The plan is secret.\n"}
 	readers := map[docs.Access]bool{{Doc: "plan", User: "alice"}: true}
+	go func() {
+		waitForSignal()
+		tcp.CloseListener(l)
+	}()
 	wandler.Serve(l, docs.New(newToken, passwords, contents, readers))
 }
 
@@ -51,6 +60,14 @@ func random() uint64 {
 	var b [8]byte
 	rand.Read(b[:])
 	return binary.LittleEndian.Uint64(b[:])
+}
+
+// waitForSignal returns when the program is asked to end. Asked again, the program ends at once.
+func waitForSignal() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
+	<-c
+	signal.Stop(c)
 }
 
 // fail ends the program with a message.

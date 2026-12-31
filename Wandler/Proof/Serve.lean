@@ -3,13 +3,14 @@
 
 `serveConn` owns its connection. At the start of each round of its loop, the buffer holds what
 follows the requests that it has answered (`Left`), the bytes sent end where a response ends
-(`Settled`), and for each request in the buffer it has what the contract gives (`pending`).
+(`Settled`), and for each request in the buffer it has what the contract gives (`pending`). It also has
+a share of what the handlers use, from `server.start` to `server.finish` (`Wandler/Proof/Server.lean`).
 -/
 module
 
 public import Wandler.Http.Loop
-public import Wandler.Framework.Steps
 public import Wandler.Proof.Render
+public import Wandler.Proof.Server
 public import Wandler.Spec.Serve
 
 @[expose] public section
@@ -28,70 +29,6 @@ variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
 
 namespace github_com.iasakura.wandler
-
-/-! ## The functions of package tcp -/
-
-theorem wp_Listen (addr : GoString) :
-    {{ (True : IProp GF) }} (App (Val (@! tcp.Listen)) (Val #addr))
-    {{ (l : w64) (ok : Bool), RET (PairV #l #ok); True }} := by
-  wp_start
-  iapply wp_tcpListen
-  iintro %l %ok
-  iapply HΦ
-  itrivial
-
-theorem wp_Accept (C : Contract GF) (γ : GName) (l : w64) :
-    {{ httpInvAt γ C }} (App (Val (@! tcp.Accept)) (Val #l))
-    {{ (c : w64), RET #c; ownConn γ c [] [] }} := by
-  wp_start as #Hinv
-  iapply wp_httpAccept C γ l Φ $$ Hinv
-  iintro %c Hc
-  iapply HΦ $$ Hc
-
-theorem wp_Read (C : Contract GF) (γ : GName) (c max : w64) (rs ss : Bytes) :
-    {{ httpInvAt γ C ∗ ownConn γ c rs ss }}
-      (App (App (Val (@! tcp.Read)) (Val #c)) (Val #max))
-    {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
-        if ok then ownConn γ c (rs ++ d) ss ∗
-          [∗list] k ↦ m ∈ newRequests rs d, C.given ⟨c, (requests rs).length + k⟩ m
-        else ownConn γ c rs ss }} := by
-  wp_start as ⟨#Hinv, Hc⟩
-  iapply wp_httpRead C γ c max rs ss Φ $$ Hinv Hc
-  isplit
-  · iintro Hc
-    iapply HΦ $$ %(go!"") %false
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    iexact Hc
-  · iintro %d - Hc Hgiven
-    iapply HΦ $$ %d %true
-    simp only [↓reduceIte]
-    iframe
-
-theorem wp_Write (C : Contract GF) (γ : GName) (c : w64) (rs ss : Bytes) (n : Nat)
-    (m : Option Wandler.Request) (v : Response) (closing : Bool) (hv : v.Valid) (hss : Settled ss)
-    (hn : (messages Wandler.parseResponse parseResponse_stable.lt ss).length = n)
-    (hm : (requests rs)[n]? = some m) :
-    {{ httpInvAt γ C ∗ ownConn γ c rs ss ∗ C.owed ⟨c, n⟩ v m }}
-      (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(v.render closing : GoString)))
-    {{ (ok : Bool), RET #ok;
-        if ok then ownConn γ c rs (ss ++ v.render closing) else True }} := by
-  wp_start as ⟨#Hinv, Hc, Howed⟩
-  iapply wp_httpRespond C γ c rs ss n m v closing hv hss hn hm Φ $$ Hinv Hc Howed
-  isplit
-  · iintro Hc
-    iapply HΦ $$ %true
-    simp only [↓reduceIte]
-    iexact Hc
-  · iapply HΦ $$ %false
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    itrivial
-
-theorem wp_Close (C : Contract GF) (γ : GName) (c : w64) :
-    {{ httpInvAt γ C }} (App (Val (@! tcp.Close)) (Val #c)) {{ RET #(); (True : IProp GF) }} := by
-  wp_start as #Hinv
-  iapply wp_httpClose C γ c Φ $$ Hinv
-  iapply HΦ
-  itrivial
 
 /-! ## Serving a connection -/
 
@@ -121,26 +58,34 @@ theorem pending_done (C : Contract GF) (c : Conn) {buf rest : Bytes} {r : Wandle
 
 omit [HasExt tcpExt] in
 /-- A handler for `C` does not panic, so `callHandler` returns true, and never calls `logPanic`. -/
-theorem wp_callHandler (C : Contract GF) (h : GoInterfaceOk) (w p : Loc) (i : ReqId)
-    (r : Wandler.Request) :
-    {{ isHandler C h ∗ ownRequest p r ∗ ownWriter w .initial ∗ C.pre i r }}
+theorem wp_callHandler (R : Qp → IProp GF) (C : Contract GF) (h : GoInterfaceOk) (w p : Loc)
+    (i : ReqId) (r : Wandler.Request) (q : Qp) :
+    {{ isHandlerUsing R C h ∗ ownRequest p r ∗ ownWriter w .initial ∗ C.pre i r ∗ R q }}
       (App (App (App (Val (@! callHandler)) (Val #(interface.ok h))) (Val #w)) (Val #p))
-    {{ (v : Response), RET #true; ownWriter w v ∗ ⌜v.Valid⌝ ∗ C.post i r v }} := by
-  wp_start as ⟨#Hh, Hr, Hw, Hpre⟩
-  unfold isHandler
+    {{ (v : Response), RET #true; ownWriter w v ∗ ⌜v.Valid⌝ ∗ C.post i r v ∗ R q }} := by
+  wp_start as ⟨#Hh, Hr, Hw, Hpre, HR⟩
+  unfold isHandlerUsing
   wp_auto
   wp_apply wp_with_defer_recover as %defer %pnc defer pnc
-  wp_apply Hh $$ [$Hr $Hw $Hpre] as %v Hv
+  wp_apply Hh $$ [$Hr $Hw $Hpre $HR] as %v Hv
   wp_apply wp_recoverPanic $$ [$pnc] as pnc
   iapply HΦ $$ Hv
 
-theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk) :
-    {{ httpInvAt γ C ∗ isHandler C h ∗ ownConn γ c [] [] }}
-      (App (App (Val (@! serveConn)) (Val #c)) (Val #(interface.ok h)))
+/-- It lends the handler the share of the connection. The connection has it again when it finishes. -/
+theorem wp_serveConn (R : Qp → IProp GF) (C : Contract GF) (γ : GName) (γs : ServerNames)
+    (s conn : Loc) (c : w64) (q : Qp) (h : GoInterfaceOk) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt γ C ∗
+        isHandlerUsing R C h ∗ isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
+        ownConn γ c [] [] }}
+      (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveConn")) (Val #conn))
+        (Val #(interface.ok h)))
     {{ RET #(); (True : IProp GF) }} := by
-  wp_start as ⟨#Hinv, #Hhandler, Hc⟩
+  wp_start as ⟨#Hinv, #Hhandler, #Hserver, Hstarted, HR, Hc⟩
   unfold needMore refused
-  wp_auto
+  ihave #Hnumber : isConn conn c $$ [Hstarted]
+  · unfold ownStarted; icases Hstarted with ⟨#H, -⟩; iexact H
+  unfold isConn
+  wp_apply wp_with_defer as %defer defer
   ihave HI : (∃ (buf rs ss : GoString) (n : Nat),
       "buf" ∷ buf_ptr ↦ buf ∗
       "Hc" ∷ ownConn γ c rs ss ∗ "Hpending" ∷ pending C c buf n ∗
@@ -162,13 +107,13 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
     icases Hparsed with %Hverdict
     subst Hverdict
     wp_auto
-    unfold readSize
-    wp_apply wp_Read C γ c (W64 16384) rs ss $$ [$Hinv $Hc] as %d %ok Hread
+    wp_apply wp_server_read γs R C γ s conn c q _ rs ss $$ [$Hinv $Hserver $Hstarted $Hc]
+      as %d %ok ⟨Hstarted, Hread⟩
     cases ok with
     | false =>
       wp_auto
       wp_for_post
-      wp_apply wp_Close C γ c $$ Hinv
+      wp_apply wp_server_finish γs R C γ s conn c q $$ [$Hinv $Hserver $Hstarted $HR]
       iapply HΦ; itrivial
     | true =>
       simp only [↓reduceIte]
@@ -198,7 +143,7 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
       $$ [$Hinv $Hc] as %ok -
     · unfold Contract.owed; ipureintro; rfl
     wp_for_post
-    wp_apply wp_Close C γ c $$ Hinv
+    wp_apply wp_server_finish γs R C γ s conn c q $$ [$Hinv $Hserver $Hstarted $HR]
     iapply HΦ; itrivial
   | done r rest' =>
     icases Hparsed with ⟨%Hverdict, Hr⟩
@@ -222,28 +167,41 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
       isplitl []
       · iapply ownSlice_nil
       · iapply ownSliceCap_nil
-    wp_apply wp_callHandler C h _ _ ⟨c, n⟩ r $$ [$Hhandler $Hr $Hw $Hpre] as %v ⟨Hw, %Hvalid, Hpost⟩
+    wp_apply wp_callHandler R C h _ _ ⟨c, n⟩ r q $$ [$Hhandler $Hr $Hw $Hpre $HR]
+      as %v ⟨Hw, %Hvalid, Hpost, HR⟩
     unfold ownWriter
     icases Hw with ⟨%fields, %body, Hw, Hfields, -, Hbody, -⟩
     have Hstatus : v.status < 2 ^ 64 := by have := Hvalid.1.2.1; omega
+    -- whether the connection closes after the response
+    wp_bind (If (Val #r.wantsClose) _ _)
+    iapply wp_wand (Φ := fun answer => iprop(∃ closing : Bool, ⌜answer = #closing⌝ ∗ s_ptr ↦ s))
+      $$ [s]
+    · cases r.wantsClose with
+      | true => wp_auto; iexists true; iframe; ipureintro; rfl
+      | false =>
+        wp_auto
+        wp_apply wp_server_isStopping γs R s $$ [$Hserver] as %stopping -
+        iexists stopping; iframe; ipureintro; rfl
+    iintro %answer ⟨%closing, %Hanswer, s⟩
+    subst Hanswer
     wp_auto
-    wp_apply wp_renderResponse v fields body _ _ r.wantsClose Hstatus $$ [$Hfields $Hbody] as -
-    wp_apply wp_Write C γ c rs ss n (some r) v r.wantsClose Hvalid Hss Hn Hmsg
+    wp_apply wp_renderResponse v fields body _ _ closing Hstatus $$ [$Hfields $Hbody] as -
+    wp_apply wp_Write C γ c rs ss n (some r) v closing Hvalid Hss Hn Hmsg
       $$ [$Hinv $Hc Hpost] as %ok Hc
     · unfold Contract.owed; iexact Hpost
     cases ok with
     | false =>
       wp_auto
       wp_for_post
-      wp_apply wp_Close C γ c $$ Hinv
+      wp_apply wp_server_finish γs R C γ s conn c q $$ [$Hinv $Hserver $Hstarted $HR]
       iapply HΦ; itrivial
     | true =>
     simp only [↓reduceIte]
-    cases r.wantsClose with
+    cases closing with
     | true =>
       wp_auto
       wp_for_post
-      wp_apply wp_Close C γ c $$ Hinv
+      wp_apply wp_server_finish γs R C γ s conn c q $$ [$Hinv $Hserver $Hstarted $HR]
       iapply HΦ; itrivial
     | false =>
     wp_auto
@@ -257,22 +215,50 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
     rw [List.append_nil, messages_more parseResponse_stable (bs := []) (by decide)] at this
     rw [Hss, this, List.length_append, Hn]; rfl
 
-/-- `Serve` keeps the contract, whatever the application. -/
-theorem wp_Serve : Serve.spec (GF := GF) := by
-  intro C l h
-  wp_start as ⟨#Hh, #Hinv⟩
+/-- `Serve` keeps the contract, whatever the application, and returns when no handler runs. -/
+theorem wp_Serve_returns : Serve.returns_spec (GF := GF) := by
+  intro R _ C l h
+  wp_start as ⟨#Hh, #Hinv, HR⟩
   unfold httpInv
   icases Hinv with ⟨%γ, #Hinv⟩
   wp_auto
-  ihave HI : (iprop(True) : IProp GF) $$ []
-  · itrivial
+  wp_apply wp_newServer R $$ [$HR] as %s %γs ⟨#Hserver, Hserving⟩
+  ihave HI : ("Hserving" ∷ ownServing γs : IProp GF) $$ [Hserving]
+  · iexact Hserving
   wp_for HI
-  wp_apply wp_Accept C γ l $$ Hinv as %c Hc
-  wp_apply wp_fork $$ [Hc]
-  · wp_apply wp_serveConn C γ c h $$ [$Hinv $Hh $Hc]
-    ipureintro; simp
-  wp_for_post
+  wp_apply wp_Accept C γ l $$ Hinv as %c %ok Hc
+  cases ok with
+  | false =>
+    wp_auto
+    wp_for_post
+    wp_apply wp_server_stop γs R C γ s $$ [$Hinv $Hserver $Hserving] as HR
+    iapply HΦ $$ HR
+  | true =>
+    simp only [↓reduceIte]
+    wp_auto
+    wp_apply wp_server_start γs R s c $$ [$Hserver $Hserving] as %conn %q ⟨Hserving, Hstarted, HR⟩
+    wp_apply wp_fork $$ [Hc Hstarted HR]
+    · wp_apply wp_serveConn R C γ γs s conn c q h $$ [$Hinv $Hh $Hserver $Hstarted $HR $Hc]
+      ipureintro; simp
+    wp_for_post
+    iframe
+
+omit [HasExt tcpExt] package_sem in
+theorem isHandler_using (C : Contract GF) (h : GoInterfaceOk) :
+    isHandler C h ⊢ isHandlerUsing (fun _ => iprop(True)) C h := by
+  unfold isHandler isHandlerUsing
+  iintro #Hh !> %w %p %i %r %q %Φ !> ⟨Hr, Hw, Hpre, -⟩ HΦ
+  wp_apply Hh $$ [$Hr $Hw $Hpre] as %v ⟨Hw, Hvalid, Hpost⟩
+  iapply HΦ
   iframe
+
+/-- `Serve` keeps the contract, whatever the application. -/
+theorem wp_Serve : Serve.spec (GF := GF) := by
+  intro C l h
+  iintro %Φ ⟨#Hpkg, #Hh, #Hinv⟩ HΦ
+  iapply wp_Serve_returns (fun _ => iprop(True)) C l h $$ [] HΦ
+  ihave #Hh' := isHandler_using C h $$ Hh
+  iframe #
 
 end github_com.iasakura.wandler
 
