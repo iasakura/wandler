@@ -33,9 +33,9 @@ public import Wandler.Examples.DocsHistory
 
 noncomputable section
 
-namespace Wandler.Docs
+namespace Wandler.DocsSnapshot
 
-open Perennial
+open Perennial Docs
 
 /-! ## What the database holds -/
 
@@ -518,4 +518,4 @@ theorem lower_readProcedure (settings : DocSettings) (retries : Nat) (token : To
   rcases outcome with _ | _ | _ | _ | _ <;>
     exact Snapshot.lower_respond (Key := DocKey) (Value := DocValue) (Outcome := DocResult) retries _
 
-end Wandler.Docs
+end Wandler.DocsSnapshot
