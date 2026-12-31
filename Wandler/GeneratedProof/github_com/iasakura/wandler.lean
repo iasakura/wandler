@@ -167,6 +167,97 @@ noncomputable instance Request_access_store_Body (l : Loc) (v : github_com.iasak
 end def_
 end Request
 
+namespace requestReader
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.Assumptions]
+
+noncomputable instance requestReader_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.requestReader where
+  typedPointstoDef l v dq := iprop(
+    "buf" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"buf" l) v.buf' dq ∗
+    "searched" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"searched" l) v.searched' dq ∗
+    "request" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"request" l) v.request' dq ∗
+    "length" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"length" l) v.length' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance requestReader_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.requestReader github_com.iasakura.wandler.requestReader.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance requestReader_access_load_buf (l : Loc) (v : github_com.iasakura.wandler.requestReader) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"buf" l) v.buf' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"buf" l) v.buf' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_store_buf (l : Loc) (v : github_com.iasakura.wandler.requestReader) (buf' : GoSlice) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"buf" l) v.buf' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"buf" l) buf' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with buf' := buf' } : github_com.iasakura.wandler.requestReader) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_load_searched (l : Loc) (v : github_com.iasakura.wandler.requestReader) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"searched" l) v.searched' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"searched" l) v.searched' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_store_searched (l : Loc) (v : github_com.iasakura.wandler.requestReader) (searched' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"searched" l) v.searched' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"searched" l) searched' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with searched' := searched' } : github_com.iasakura.wandler.requestReader) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_load_request (l : Loc) (v : github_com.iasakura.wandler.requestReader) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"request" l) v.request' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"request" l) v.request' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_store_request (l : Loc) (v : github_com.iasakura.wandler.requestReader) (request' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"request" l) v.request' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"request" l) request' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with request' := request' } : github_com.iasakura.wandler.requestReader) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_load_length (l : Loc) (v : github_com.iasakura.wandler.requestReader) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"length" l) v.length' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"length" l) v.length' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_store_length (l : Loc) (v : github_com.iasakura.wandler.requestReader) (length' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"length" l) v.length' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"length" l) length' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with length' := length' } : github_com.iasakura.wandler.requestReader) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end requestReader
+
 namespace server
 section def_
 

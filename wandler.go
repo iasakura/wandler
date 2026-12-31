@@ -126,15 +126,15 @@ func Serve(l uint64, h Handler) {
 // the server ends the connection.
 func (s *server) serveConn(c *conn, h Handler) {
 	defer s.finish(c)
-	buf := ""
+	in := &requestReader{}
 	for {
-		verdict, r, rest := parseRequest(buf)
+		verdict, r := in.next()
 		if verdict == needMore {
-			data, ok := s.read(c, buf == "")
+			data, ok := s.read(c, in.isEmpty())
 			if !ok {
 				break
 			}
-			buf = buf + data
+			in.add(data)
 			continue
 		}
 		if verdict == refused {
@@ -152,7 +152,6 @@ func (s *server) serveConn(c *conn, h Handler) {
 		if !tcp.Write(c.number, renderResponse(w.status, w.fields, w.body, closing)) || closing {
 			break
 		}
-		buf = rest
 	}
 }
 
