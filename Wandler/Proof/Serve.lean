@@ -40,7 +40,7 @@ theorem wp_Listen (addr : GoString) :
   iapply HΦ
   itrivial
 
-theorem wp_Accept (C : Contract GF) (γ : GName) (l : w64) :
+theorem wp_Accept (C : OrderedContract GF) (γ : GName) (l : w64) :
     {{ httpInvAt γ C }} (App (Val (@! tcp.Accept)) (Val #l))
     {{ (c : w64), RET #c; ownConn γ c [] [] }} := by
   wp_start as #Hinv
@@ -48,7 +48,7 @@ theorem wp_Accept (C : Contract GF) (γ : GName) (l : w64) :
   iintro %c Hc
   iapply HΦ $$ Hc
 
-theorem wp_Read (C : Contract GF) (γ : GName) (c max : w64) (rs ss : Bytes) :
+theorem wp_Read (C : OrderedContract GF) (γ : GName) (c max : w64) (rs ss : Bytes) :
     {{ httpInvAt γ C ∗ ownConn γ c rs ss }}
       (App (App (Val (@! tcp.Read)) (Val #c)) (Val #max))
     {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
@@ -67,7 +67,7 @@ theorem wp_Read (C : Contract GF) (γ : GName) (c max : w64) (rs ss : Bytes) :
     simp only [↓reduceIte]
     iframe
 
-theorem wp_Write (C : Contract GF) (γ : GName) (c : w64) (rs ss : Bytes) (n : Nat)
+theorem wp_Write (C : OrderedContract GF) (γ : GName) (c : w64) (rs ss : Bytes) (n : Nat)
     (m : Option Wandler.Request) (v : Response) (closing : Bool) (hv : v.Valid) (hss : Settled ss)
     (hn : (messages Wandler.parseResponse parseResponse_stable.lt ss).length = n)
     (hm : (requests rs)[n]? = some m) :
@@ -86,7 +86,7 @@ theorem wp_Write (C : Contract GF) (γ : GName) (c : w64) (rs ss : Bytes) (n : N
     simp only [Bool.false_eq_true, ↓reduceIte]
     itrivial
 
-theorem wp_Close (C : Contract GF) (γ : GName) (c : w64) :
+theorem wp_Close (C : OrderedContract GF) (γ : GName) (c : w64) :
     {{ httpInvAt γ C }} (App (Val (@! tcp.Close)) (Val #c)) {{ RET #(); (True : IProp GF) }} := by
   wp_start as #Hinv
   iapply wp_httpClose C γ c Φ $$ Hinv
@@ -96,31 +96,31 @@ theorem wp_Close (C : Contract GF) (γ : GName) (c : w64) :
 /-! ## Serving a connection -/
 
 /-- What the contract gives for the messages of `buf`, the first of which is number `n`. -/
-def pending (C : Contract GF) (c : Conn) (buf : Bytes) (n : Nat) : IProp GF :=
+def pending (C : OrderedContract GF) (c : Conn) (buf : Bytes) (n : Nat) : IProp GF :=
   iprop([∗list] k ↦ m ∈ requests buf, C.given ⟨c, n + k⟩ m)
 
 omit [HasExt tcpExt] sem package_sem in
-theorem pending_more (C : Contract GF) (c : Conn) {buf : Bytes} (n : Nat)
+theorem pending_more (C : OrderedContract GF) (c : Conn) {buf : Bytes} (n : Nat)
     (h : Wandler.parseRequest buf = .more) : ⊢ pending C c buf n := by
   rw [pending, show requests buf = [] from messages_more parseRequest_stable h]
   iapply BigSepL.bigSepL_nil.2
   itrivial
 
 omit [HasExt tcpExt] sem package_sem in
-theorem pending_done (C : Contract GF) (c : Conn) {buf rest : Bytes} {r : Wandler.Request} (n : Nat)
+theorem pending_done (C : OrderedContract GF) (c : Conn) {buf rest : Bytes} {r : Wandler.Request} (n : Nat)
     (h : Wandler.parseRequest buf = .done r rest) :
     pending C c buf n ⊢ C.queued ⟨c, n⟩ r ∗ pending C c rest (n + 1) := by
   rw [pending, show requests buf = some r :: requests rest from messages_done parseRequest_stable h]
   iintro H
   icases BigSepL.bigSepL_cons.1 $$ H with ⟨Hr, Hrest⟩
   isplitl [Hr]
-  · rw [Nat.add_zero, Contract.given]; iexact Hr
+  · rw [Nat.add_zero, OrderedContract.given]; iexact Hr
   · unfold pending
     iapply BigSepL.bigSepL_mono (fun {k m} _ => by
       rw [show n + 1 + k = n + (k + 1) by omega]) $$ Hrest
 
-theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk) :
-    {{ httpInvAt γ C ∗ isHandler C h ∗ ownConn γ c [] [] }}
+theorem wp_serveConn (C : OrderedContract GF) (γ : GName) (c : w64) (h : GoInterfaceOk) :
+    {{ httpInvAt γ C ∗ isHandler C.pre C.post h ∗ ownConn γ c [] [] }}
       (App (App (Val (@! serveConn)) (Val #c)) (Val #(interface.ok h)))
     {{ RET #(); (True : IProp GF) }} := by
   wp_start as ⟨#Hinv, #Hhandler, Hc⟩
@@ -181,7 +181,7 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
     wp_apply wp_Write C γ c rs ss n none .badRequest true (by decide) Hss Hn
       (by rw [Hnext, show requests buf = [none] from messages_bad parseRequest_stable Hparse]; rfl)
       $$ [$Hinv $Hc] as %ok -
-    · unfold Contract.owed; ipureintro; rfl
+    · unfold OrderedContract.owed; ipureintro; rfl
     wp_for_post
     wp_apply wp_Close C γ c $$ Hinv
     iapply HΦ; itrivial
@@ -210,7 +210,7 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
     wp_apply wp_renderResponse v fields _ r.wantsClose Hstatus $$ Hfields as -
     wp_apply wp_Write C γ c rs ss n (some r) v r.wantsClose Hvalid Hss Hn Hmsg
       $$ [$Hinv $Hc Hpost] as %ok Hc
-    · unfold Contract.owed; iexact Hpost
+    · unfold OrderedContract.owed; iexact Hpost
     cases ok with
     | false =>
       wp_auto

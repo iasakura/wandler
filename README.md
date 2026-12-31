@@ -25,11 +25,16 @@ wandler.Serve(l, wandler.HandlerFunc(func(w *wandler.ResponseWriter, r *wandler.
 The framework does not promise linearizability. It promises less, for every application:
 
 * the handler is called at most once for each request;
-* for the requests of one connection it is called in their order, and never before the response to
-  the request before has left;
-* the response leaves after the handler has returned, to the oldest unanswered request of its
-  connection, and at most once;
+* the response leaves after the handler has returned, to a request that has arrived, and at most
+  once;
 * the server sends nothing else.
+
+This much does not depend on the version of HTTP (`Wf`, `Contract`). The server speaks HTTP/1.1,
+where a response belongs to a request by its position, so it also promises:
+
+* for the requests of one connection the handler is called in their order, and never before the
+  response to the request before has left (`InTurn`);
+* the response goes to the oldest unanswered request of its connection (`InOrder`).
 
 An application chooses what to say about the whole history of requests and responses
 (`Contract.inv`), and the framework maintains it.
@@ -56,14 +61,16 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | Where a message ends does not depend on how TCP cuts the stream (`parse_append_done`, `parse_append_bad`) | proved |
 | A response the framework writes, with the header fields the handler added, reads back as itself (`parseResponse_render`) | proved |
 | Clients cannot make a history ill-formed (`wf_recv`) | proved |
+| What is read from any bytes is in the order of HTTP/1.1 (`inOrder_httpOf`). With `Wf`, this says that a response goes to the oldest unanswered request of its connection (`wf_inOrder_iff`) | proved |
 | Specifications of the network operations against the model (`Wandler/Net/Specs.lean`) | proved |
 | Accepting, receiving, taking a request to the handler, responding and closing keep the framework's invariant, and pass `queued`, `pre` and `post` between it and the connection (`Wandler/Framework/Steps.lean`) | proved |
 | What the invariant gives at any moment (`httpInv_good`), and an example application (`pure_good`) | proved |
-| Any application can give its handlers the fact that every earlier request of the connection has its response (`Contract.ordered`) | proved |
+| Any application can give its handlers the fact that every earlier request of the connection has its response (`OrderedContract.withEarlierDone`) | proved |
 | The Go parser and printer compute the Lean ones (`Wandler/Proof/Parse.lean`, `Wandler/Proof/Render.lean`) | proved |
 | **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`) | proved |
 | Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
+| The contract of a model, and what holds for every model, do not use the order of HTTP/1.1: they need `Wf` only, which also holds where responses leave in any order, as in HTTP/2 (`Contract.ofApp`, `Wandler/App/Facts.lean`) | proved |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`) | proved |

@@ -100,13 +100,14 @@ theorem wp_ResponseWriter_Write (w : Loc) (v : Response) (p : GoString) :
 
 /-! ## A function as a handler -/
 
-/-- `HandlerFunc(f)` is a handler for `C` if `f` is one. -/
-theorem isHandler_HandlerFunc (C : Contract GF) (f : GoFunc) :
+/-- `HandlerFunc(f)` is a handler if `f` is one. -/
+theorem isHandler_HandlerFunc (pre : ReqId → Wandler.Request → IProp GF)
+    (post : ReqId → Wandler.Request → Response → IProp GF) (f : GoFunc) :
     □ (∀ (w : Loc) (p : Loc) (i : ReqId) (r : Wandler.Request),
-      {{ ownRequest p r ∗ ownWriter w .initial ∗ C.pre i r }}
+      {{ ownRequest p r ∗ ownWriter w .initial ∗ pre i r }}
         (App (App (Val #f) (Val #w)) (Val #p))
-      {{ (v : Response), RET #(); ownWriter w v ∗ ⌜v.Valid⌝ ∗ C.post i r v }})
-    ⊢ isHandler C (interface.mk HandlerFunc.ty #f) := by
+      {{ (v : Response), RET #(); ownWriter w v ∗ ⌜v.Valid⌝ ∗ post i r v }})
+    ⊢ isHandler pre post (interface.mk HandlerFunc.ty #f) := by
   unfold isHandler
   iintro #Hf !> %w %p %i %r
   wp_start as ⟨Hr, Hw, Hpre⟩

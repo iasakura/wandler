@@ -66,6 +66,7 @@ def simple : List NetEvent :=
 
 #guard httpOf simple = [.req ⟨1, 0⟩ getReq, .resp ⟨1, 0⟩ ok]
 #guard Wf (httpOf simple)
+#guard InOrder (httpOf simple)
 
 /-- Two requests in one read are two events, and are answered in order. -/
 def pipelined : List NetEvent :=
@@ -74,6 +75,7 @@ def pipelined : List NetEvent :=
 #guard httpOf pipelined =
   [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ ok, .resp ⟨1, 1⟩ ok]
 #guard Wf (httpOf pipelined)
+#guard InOrder (httpOf pipelined)
 
 -- The turn of the second request comes when the first response has left, and not before.
 #guard InTurn (httpOf (pipelined.take 2)) ⟨1, 0⟩
@@ -85,6 +87,22 @@ def pipelined : List NetEvent :=
 #guard ¬ Wf (httpOf [.accept 1, .recv 1 (get.take 9), .send 1 (ok.render false)])
 #guard ¬ Wf (httpOf [.accept 1, .recv 1 get, .send 1 (ok.render false), .send 1 (ok.render false)])
 #guard ¬ Wf (httpOf [.accept 1, .recv 1 get, .send 1 (ascii "hello\r\n\r\n")])
+
+-- What is read is in order also then: the order is how HTTP/1.1 names messages.
+#guard InOrder (httpOf [.accept 1, .recv 1 (get.take 9), .send 1 (ok.render false)])
+#guard InOrder (httpOf [.accept 1, .recv 1 get, .send 1 (ascii "hello\r\n\r\n")])
+
+/-- A history that HTTP/1.1 cannot have, and HTTP/2 can: the requests are named by stream
+identifiers, and the second is answered first. -/
+def interleaved : List Event :=
+  [.req ⟨1, 1⟩ getReq, .req ⟨1, 3⟩ getReq, .resp ⟨1, 3⟩ ok, .resp ⟨1, 1⟩ ok]
+
+#guard Wf interleaved
+#guard ¬ InOrder interleaved
+
+-- A name is used once, and a request gets one response.
+#guard ¬ Wf (interleaved ++ [.req ⟨1, 3⟩ getReq])
+#guard ¬ Wf (interleaved ++ [.resp ⟨1, 1⟩ ok])
 
 -- The order between connections is kept: the response on 1 precedes the request on 2.
 #guard httpOf [.accept 1, .accept 2, .recv 1 get, .send 1 (ok.render true), .recv 2 get] =

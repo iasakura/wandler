@@ -26,11 +26,14 @@ variable [package_sem : github_com.iasakura.wandler.Assumptions]
 returns. By `httpInv_good`, every history of the server is then well-formed and has whatever
 property `C.inv` implies.
 
+`Serve` speaks only HTTP/1.1, so `C` may rely on its order (`OrderedContract`). An application
+with a `Contract`, which does not, is served as `C.toOrdered`.
+
 It is a safety property. It does not say that a request is ever answered. -/
 abbrev github_com.iasakura.wandler.Serve.spec : Prop :=
-  ∀ (C : Contract GF) (l : w64) (h : GoInterfaceOk),
+  ∀ (C : OrderedContract GF) (l : w64) (h : GoInterfaceOk),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        isHandler C h ∗ httpInv C }}
+        isHandler C.pre C.post h ∗ httpInv C }}
       (App (App (Val (@! Serve)) (Val #l)) (Val #(interface.ok h)))
     {{ RET #(); False }}
 

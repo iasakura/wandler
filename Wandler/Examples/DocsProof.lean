@@ -758,7 +758,8 @@ theorem wp_New (newToken : GoFunc) (passwordsMap contentsMap readersMap : GoMap)
 theorem isServer_isHandler (s : Loc) :
     ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docs -∗
       isServer settings names s -∗
-      isHandler (Docs.docContract settings Docs.docProcedure names)
+      isHandler (Docs.docContract settings Docs.docProcedure names).pre
+        (Docs.docContract settings Docs.docProcedure names).post
         (interface.mk (go.PointerType Server.ty) #s) := by
   iintro #Hpkg #Hserver
   unfold isHandler

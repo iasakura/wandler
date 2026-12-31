@@ -48,20 +48,21 @@ section steps
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
 variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
-variable (C : Contract GF)
+variable (C : OrderedContract GF)
 
 /-- What the connection's goroutine gets for the message `m`, received as `i`. -/
-def Contract.given (i : ReqId) : Option Request → IProp GF
+def OrderedContract.given (i : ReqId) : Option Request → IProp GF
   | some r => C.queued i r
   | none => iprop(True)
 
 /-- What it owes for the response `v` to it. -/
-def Contract.owed (i : ReqId) (v : Response) : Option Request → IProp GF
+def OrderedContract.owed (i : ReqId) (v : Response) : Option Request → IProp GF
   | some r => C.post i r v
   | none => iprop(⌜v = .badRequest⌝)
 
 theorem inv_requests (c : Conn) (l : List (Option Request)) (H : List Event) (n : Nat)
-    (wf : Wf (H ++ l.mapIdx fun k m => inEvent c (n + k) m)) :
+    (wf : Wf (H ++ l.mapIdx fun k m => inEvent c (n + k) m))
+    (order : InOrder (H ++ l.mapIdx fun k m => inEvent c (n + k) m)) :
     ⊢ C.inv H ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ l.mapIdx fun k m => inEvent c (n + k) m) ∗
       [∗list] k ↦ m ∈ l, C.given ⟨c, n + k⟩ m := by
   induction l generalizing H n with
@@ -76,22 +77,23 @@ theorem inv_requests (c : Conn) (l : List (Option Request)) (H : List Event) (n 
     have shift : (l.mapIdx fun k m => inEvent c (n + (k + 1)) m) =
         l.mapIdx fun k m => inEvent c (n + 1 + k) m := by
       congr 1; funext k m; congr 1; omega
-    rw [List.mapIdx_cons, shift, List.append_cons] at wf ⊢
+    rw [List.mapIdx_cons, shift, List.append_cons] at wf order ⊢
     have wf1 : Wf (H ++ [inEvent c (n + 0) m]) := ((wf_append _ _).1 wf).1
-    have ih := ih _ (n + 1) wf
+    have order1 : InOrder (H ++ [inEvent c (n + 0) m]) := ((inOrder_append _ _).1 order).1
+    have ih := ih _ (n + 1) wf order
     iintro HC
     ihave Hstep : iprop(|={⊤ ∖ ↑httpN}=> C.inv (H ++ [inEvent c (n + 0) m]) ∗
       C.given ⟨c, n + 0⟩ m) $$ [HC]
     · cases m with
       | some r =>
         iapply (show ⊢ C.inv H ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [inEvent c (n + 0) (some r)]) ∗
-          C.given ⟨c, n + 0⟩ (some r) from C.on_req H ⟨c, n + 0⟩ r wf1) $$ HC
+          C.given ⟨c, n + 0⟩ (some r) from C.on_req H ⟨c, n + 0⟩ r wf1 order1) $$ HC
       | none =>
         imod (show ⊢ C.inv H ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [inEvent c (n + 0) none])
-          from C.on_bad H ⟨c, n + 0⟩ wf1) $$ HC with HC
+          from C.on_bad H ⟨c, n + 0⟩ wf1 order1) $$ HC with HC
         imodintro
         iframe HC
-        unfold Contract.given; itrivial
+        unfold OrderedContract.given; itrivial
     imod Hstep with ⟨HC, Hm⟩
     imod ih $$ HC with ⟨HC, Hl⟩
     imodintro
@@ -102,16 +104,17 @@ theorem inv_requests (c : Conn) (l : List (Option Request)) (H : List Event) (n 
       rw [show n + 1 + k = n + (k + 1) by omega]) $$ Hl
 
 theorem inv_response {H : List Event} {c : Conn} {n : Nat} {v : Response} (m : Option Request)
-    (wf : Wf (H ++ [.resp ⟨c, n⟩ v])) (hm : inEvent c n m ∈ H) :
+    (wf : Wf (H ++ [.resp ⟨c, n⟩ v])) (order : InOrder (H ++ [.resp ⟨c, n⟩ v]))
+    (hm : inEvent c n m ∈ H) :
     ⊢ C.inv H -∗ C.owed ⟨c, n⟩ v m ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [.resp ⟨c, n⟩ v]) := by
   cases m with
-  | some r => exact C.on_resp H ⟨c, n⟩ r v wf hm
+  | some r => exact C.on_resp H ⟨c, n⟩ r v wf order hm
   | none =>
     iintro HC Howed
-    unfold Contract.owed
+    unfold OrderedContract.owed
     icases Howed with %hv
     subst hv
-    iapply C.on_refuse H ⟨c, n⟩ wf hm $$ HC
+    iapply C.on_refuse H ⟨c, n⟩ wf order hm $$ HC
 
 variable (γ : GName)
 
@@ -190,10 +193,11 @@ theorem http_recv (c : Conn) (rs ss : Bytes) :
     imod Hmask
     imod lc_fupd_elim_later $$ Hlc HC with HC
     have Hwf' := wf_recv c d Hwf
+    have Horder' := inOrder_httpOf (h ++ [.recv c d])
     have heq := httpOf_recv h c d
     rw [hrs] at heq
-    rw [heq] at Hwf'
-    imod inv_requests C c _ _ _ Hwf' $$ HC with ⟨HC, Hgiven⟩
+    rw [heq] at Hwf' Horder'
+    imod inv_requests C c _ _ _ Hwf' Horder' $$ HC with ⟨HC, Hgiven⟩
     imod Perennial.ghost_map_update ((rs ++ d, ss) : Bytes × Bytes) $$ HM Hc with ⟨HM, Hc⟩
     imod Hclose $$ [Hh HM HC] with -
     · inext
@@ -229,7 +233,7 @@ theorem http_turn (c : Conn) (rs ss : Bytes) (n : Nat) (r : Request)
     show n = answered c (httpOf h)
     rw [answered_httpOf]; unfold responsesOn; rw [hsent, hn]
   imod lc_fupd_elim_later $$ Hlc HC with HC
-  imod C.on_turn _ ⟨c, n⟩ r Hwf hmem hturn $$ HC Hq with ⟨HC, Hpre⟩
+  imod C.on_turn _ ⟨c, n⟩ r Hwf (inOrder_httpOf h) hmem hturn $$ HC Hq with ⟨HC, Hpre⟩
   imod Hclose $$ [Hh HM HC] with -
   · inext
     iexists h, M
@@ -281,9 +285,11 @@ theorem http_send (c : Conn) (rs ss a d b : Bytes) (n : Nat) (m : Option Request
       rw [hresp, hreq, hn]; exact (List.getElem?_eq_some_iff.1 hm).1
     have Hwf' := wf_resp (v := v) Hwf hlt
     rw [hresp, hn] at Hwf'
+    have Horder' := inOrder_httpOf (h ++ [.send c d])
+    rw [heq] at Horder'
     have hmem := inEvent_mem c h n m (by rw [hreq]; exact hm)
     imod lc_fupd_elim_later $$ Hlc HC with HC
-    imod inv_response C m Hwf' hmem $$ HC Howed with HC
+    imod inv_response C m Hwf' Horder' hmem $$ HC Howed with HC
     imod Hclose $$ [Hh HM HC] with -
     · inext
       iexists h ++ [.send c d], M.insert c (rs, ss ++ a ++ d)
@@ -358,7 +364,7 @@ section ops
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
 variable [go_gctx : GoGlobalContext] [go.IntoValInj GoString] [go.IntoValInj w64]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
-variable (C : Contract GF) (γ : GName)
+variable (C : OrderedContract GF) (γ : GName)
 
 theorem wp_httpAccept (l : w64) (Φ : val → IProp GF) :
     ⊢ httpInvAt γ C -∗ (∀ c : w64, ownConn γ c [] [] -∗ Φ #c) -∗
