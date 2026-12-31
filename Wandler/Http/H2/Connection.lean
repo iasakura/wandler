@@ -227,11 +227,12 @@ def byClient (stream : Nat) : Prop := stream % 2 = 1
 
 instance (stream : Nat) : Decidable (byClient stream) := by unfold byClient; infer_instance
 
-/-- 5.1: "All streams start in the "idle" state." A stream of the server is always idle, because
-the server does not push. A stream of the client is idle until the client opens it, or one above
-it (5.1.1). -/
+/-- 5.1: "All streams start in the "idle" state." A stream that `streams` does not have is idle if
+it is one of the server, which does not push, or one of the client that the client has not opened,
+nor one above it (5.1.1). So a stream is in `streams`, or idle, or closed, and only one of these,
+whatever the state. -/
 def State.Idle (state : State Table) (stream : Nat) : Prop :=
-  ¬ byClient stream ∨ state.lastStream < stream
+  state.streams stream = none ∧ (¬ byClient stream ∨ state.lastStream < stream)
 
 instance (state : State Table) (stream : Nat) : Decidable (state.Idle stream) := by
   unfold State.Idle; infer_instance
@@ -306,7 +307,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       {block : Bytes} {fields : List Field} {decoder : hpack.Table} :
       state.clientStarted = true →
       hpack.IsFieldBlock serverSettings.headerTableSize state.decoder block fields decoder →
-      ¬ byClient stream →
+      state.Idle stream → ¬ byClient stream →
       Receives state (.block stream endStream block) (.error .protocolError)
   /-- 5.1.1: "The identifier of a newly established stream MUST be numerically greater than all
   streams that the initiating endpoint has opened or reserved. … An endpoint that receives an
@@ -336,7 +337,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       {block : Bytes} {fields : List Field} {decoder : hpack.Table} :
       state.clientStarted = true →
       hpack.IsFieldBlock serverSettings.headerTableSize state.decoder block fields decoder →
-      byClient stream → state.lastStream < stream →
+      state.Idle stream → byClient stream →
       state.goaway = some last → last < stream →
       Receives state (.block stream endStream block)
         (.next { state with decoder, lastStream := stream } none)
@@ -347,7 +348,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       {decoder : hpack.Table} :
       state.clientStarted = true →
       hpack.IsFieldBlock serverSettings.headerTableSize state.decoder block fields decoder →
-      byClient stream → state.lastStream < stream →
+      state.Idle stream → byClient stream →
       (∀ last ∈ state.goaway, stream ≤ last) →
       Receives state (.block stream false block)
         (.next
@@ -361,7 +362,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       {fields : List Field} {decoder : hpack.Table} {request : Option Request} :
       state.clientStarted = true →
       hpack.IsFieldBlock serverSettings.headerTableSize state.decoder block fields decoder →
-      byClient stream → state.lastStream < stream →
+      state.Idle stream → byClient stream →
       (∀ last ∈ state.goaway, stream ≤ last) →
       Arrives fields [] request →
       Receives state (.block stream true block)
