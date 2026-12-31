@@ -122,7 +122,8 @@ other connections go on. A panic in a goroutine that a handler starts ends the p
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that `tcp/tcp.go` does
 nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random` and `fail` in
 `cmd/docs/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go` is
-not translated either, but nothing is trusted about it: the proofs show that it is not called.
+not translated either, but nothing is trusted about it: the proofs show that a handler that follows a
+contract never leads to a call.
 
 ## Building
 
