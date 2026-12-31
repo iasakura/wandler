@@ -40,13 +40,19 @@ func (w *ResponseWriter) WriteHeader(status uint64) {
 // AddHeader adds a header field after those added before. A name may be added more than once, as
 // Set-Cookie often is. The name must be a token, and not Content-Length, Transfer-Encoding or
 // Connection, which the server writes itself. The value must have no control characters and no
-// blanks at its ends.
+// blanks at its ends. AddHeader panics on any other field, so a handler that takes a name or a
+// value from the client must ask ValidHeader first.
 func (w *ResponseWriter) AddHeader(name string, value string) {
 	f := Field{Name: name, Value: value}
 	if !isAddable(f) {
 		panic("wandler: invalid header field")
 	}
 	w.fields = append(w.fields, f)
+}
+
+// ValidHeader says whether AddHeader accepts this name and this value.
+func ValidHeader(name string, value string) bool {
+	return isAddable(Field{Name: name, Value: value})
 }
 
 // Write appends p to the body.

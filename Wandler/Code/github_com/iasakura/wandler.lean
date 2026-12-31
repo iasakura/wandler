@@ -132,6 +132,9 @@ noncomputable def renderResponse [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def decimal [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.decimal"
 
+noncomputable def ValidHeader [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.ValidHeader"
+
 noncomputable def Serve [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.Serve"
 
@@ -1661,9 +1664,10 @@ noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] 
 /-- AddHeader adds a header field after those added before. A name may be added more than once, as
     Set-Cookie often is. The name must be a token, and not Content-Length, Transfer-Encoding or
     Connection, which the server writes itself. The value must have no control characters and no
-    blanks at its ends.
+    blanks at its ends. AddHeader panics on any other field, so a handler that takes a name or a
+    value from the client must ask ValidHeader first.
 
-    go: wandler.go:44:26 -/
+    go: wandler.go:45:26 -/
 noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "name"
@@ -1695,9 +1699,30 @@ noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : 
   (App (Val (GoInstruction (GoStore Field.ty))) (Pair (Var "f") (Var "$r0")))))))))))
   (Val #())))))
 
+/-- ValidHeader says whether AddHeader accepts this name and this value.
+
+    go: wandler.go:54:6 -/
+noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "name"
+  (Lam "value"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "value" (App (Val (GoInstruction (GoAlloc go.string))) (Var "value"))
+  (Let "name" (App (Val (GoInstruction (GoAlloc go.string))) (Var "name"))
+  (Let "$r0" (Let "$a0" (Let "$v0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
+  (Let "$v1" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
+  (App (Val (GoInstruction (CompositeLiteral Field.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"Name")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"Value")) (ElementExpression go.string (Var "$v1")))]))))
+  (App (App (Val (GoInstruction (FuncResolve isAddable []))) (Val #())) (Var "$a0")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
+
 /-- Write appends p to the body.
 
-    go: wandler.go:53:26 -/
+    go: wandler.go:59:26 -/
 noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "p"
@@ -1711,7 +1736,7 @@ noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val 
 
 /-- Serve accepts connections on l and serves each on its own goroutine, forever.
 
-    go: wandler.go:61:6 -/
+    go: wandler.go:67:6 -/
 noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "h"
@@ -1739,7 +1764,7 @@ noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
 /-- serveConn answers the requests that arrive on c one after the other, until the client or
     the server ends the connection.
 
-    go: wandler.go:70:6 -/
+    go: wandler.go:76:6 -/
 noncomputable def serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "c"
   (Lam "h"
@@ -2073,6 +2098,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   isAddable_unfold : FuncUnfold isAddable [] isAddable.impl
   renderResponse_unfold : FuncUnfold renderResponse [] renderResponse.impl
   decimal_unfold : FuncUnfold decimal [] decimal.impl
+  ValidHeader_unfold : FuncUnfold ValidHeader [] ValidHeader.impl
   Serve_unfold : FuncUnfold Serve [] Serve.impl
   serveConn_unfold : FuncUnfold serveConn [] serveConn.impl
   import_tcp_Assumption : _root_.Perennial.github_com.iasakura.wandler.tcp.Assumptions
@@ -2104,6 +2130,7 @@ attribute [instance] Assumptions.Field_instance
   Assumptions.isAddable_unfold
   Assumptions.renderResponse_unfold
   Assumptions.decimal_unfold
+  Assumptions.ValidHeader_unfold
   Assumptions.Serve_unfold
   Assumptions.serveConn_unfold
   Assumptions.import_tcp_Assumption
