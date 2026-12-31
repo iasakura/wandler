@@ -492,7 +492,7 @@ theorem intercalate_snoc (sep : Bytes) {l : List Bytes} (h : l ≠ []) (a : Byte
   | nil => exact absurd rfl h
   | cons b l ih =>
     cases l with
-    | nil => simp [intercalate_cons_cons, intercalate_single]
+    | nil => simp [List.intercalate, List.intersperse]
     | cons c l =>
       rw [List.cons_append, List.cons_append, intercalate_cons_cons, ← List.cons_append,
         ih (List.cons_ne_nil _ _), intercalate_cons_cons]
@@ -504,7 +504,7 @@ theorem intercalate_eq_nil {sep : Bytes} {l : List Bytes} (nonempty : ∀ a ∈ 
   | nil => simp [List.intercalate, List.intersperse]
   | cons a l =>
     have ha := nonempty a List.mem_cons_self
-    cases l <;> simp [intercalate_cons_cons, intercalate_single, ha]
+    cases l <;> simp [List.intercalate, List.intersperse, ha]
 
 /-- A list of methods has only bytes of field values, and a method at each end. -/
 theorem methods_ends {methods : List Bytes} (some_method : methods ≠ [])

@@ -65,6 +65,8 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
 | Every target and every form has one reading or none (`Wandler/Http/Url.lean`), and whatever segments and parameters a client encodes, these are read (`read_encoded_target`, `read_encoded_form` in `Wandler/Http/UrlFacts.lean`) | proved |
 | `Header`, `PathSegments`, `Query`, `Form` and `Lookup` compute these readings (`Wandler/Proof/Url.lean`) | proved |
+| Where two routes of a `Mux` match a request, the more specific one gets it, and the order of the routes does not matter (`chosenRoute_eq_some`, `routing_perm` in `Wandler/Http/RoutesFacts.lean`) | proved |
+| **A `Mux` is a handler if the function of each route handles the requests that go to it** (`isMux_isHandler` in `Wandler/Proof/Mux.lean`). With a model, each route is proved on its own, without mention of the others (`App.mux_isHandler` in `Wandler/App/Routes.lean`) | proved |
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
@@ -94,6 +96,7 @@ token tells nothing about the document (`login_may_return_content`).
 |---|---|
 | `wandler.go`, `message.go` | the server and the HTTP/1.1 parser |
 | `url.go` | what handlers read of a request: header fields, path, query and forms |
+| `mux.go` | a router |
 | `tcp/` | the network, trusted |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
@@ -108,9 +111,9 @@ token tells nothing about the document (`login_may_return_content`).
 To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl.lean`,
 `Wandler/Framework/Contract.lean` and `Wandler/Spec/Serve.lean`, in this order. For applications,
 read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
-`Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`. For the
-program, read `Execution` in `Wandler/App/Adequacy.lean` and the last section of
-`Wandler/Examples/DocsServer.lean`.
+`Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`, and for
+which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
+`Wandler/App/Adequacy.lean` and the last section of `Wandler/Examples/DocsServer.lean`.
 
 ## Limits
 

@@ -5,7 +5,7 @@ package wandler
 //
 // A pattern is a slash and segments with slashes between them, such as "/docs/{doc}/users". A segment
 // in braces is a name: it stands for any segment that is not empty, and the function gets that
-// segment. Any other segment stands for itself. The segments of a request are compared after they are
+// segment, also when a name occurs twice. Any other segment stands for itself. The segments of a request are compared after they are
 // decoded, as PathSegments returns them.
 //
 // A request may match two routes, such as "/docs/new" and "/docs/{doc}". It goes to the more specific
