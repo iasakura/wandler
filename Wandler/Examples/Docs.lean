@@ -16,6 +16,7 @@ module
 
 public import Perennial.Std.GMap
 public import Wandler.App.Facts
+public import Wandler.Http.Request
 
 @[expose] public section
 
@@ -116,7 +117,7 @@ inductive DocStep (settings : DocSettings) :
       DocStep settings state action .denied state
 
 /-- The application, with any procedures. -/
-def docApp (settings : DocSettings)
+abbrev docApp (settings : DocSettings)
     (procedureOf : Request → Procedure DocAction DocResult) : App where
   State := DocState
   Action := DocAction
@@ -308,10 +309,15 @@ theorem login_may_return_content {settings : DocSettings} (state : DocState) (us
         (.issued (state.content secretDoc)) stateAfter :=
   ⟨_, .login isUnused⟩
 
-/-! ## Two procedures, and a run
+/-! ## The procedures
 
-The run has a logout between a read and its response, and a second read after it. It shows that the
-model can move, and what the theorems do not say: the document leaves after the logout. -/
+`docProcedure` is what `ServeHTTP` in examples/docs/docs.go does with a request. Every request that
+gets to act performs one action. -/
+
+def loginOf (request : Request) : Option (UserName × Password) :=
+  (request.match? (ascii "POST") (ascii "/login/")).map fun user => (user, request.body)
+
+def tokenOf (request : Request) : Token := request.cookie (ascii "token")
 
 def forbidden : Response := { status := 403, body := ascii "Forbidden\n" }
 
@@ -325,6 +331,47 @@ def logoutProcedure (token : Token) : Procedure DocAction DocResult :=
     | .done => .respond { status := 200, body := ascii "Logged out\n" }
     | _ => .respond forbidden
 
+def loggedIn (token : Token) : Response :=
+  { status := 200
+    fields := [⟨ascii "Set-Cookie", ascii "token=" ++ token ++
+      ascii "; Path=/; HttpOnly; SameSite=Strict"⟩]
+    body := ascii "Logged in\n" }
+
+def loginProcedure (user : UserName) (password : Password) : Procedure DocAction DocResult :=
+  .perform (.login user password) fun
+    | .issued token => .respond (loggedIn token)
+    | _ => .respond forbidden
+
+def shareProcedure (token : Token) (doc : DocName) (user : UserName) :
+    Procedure DocAction DocResult :=
+  .perform (.share token doc user) fun
+    | .done => .respond { status := 200, body := ascii "Shared\n" }
+    | _ => .respond forbidden
+
+def unshareProcedure (token : Token) (doc : DocName) (user : UserName) :
+    Procedure DocAction DocResult :=
+  .perform (.unshare token doc user) fun
+    | .done => .respond { status := 200, body := ascii "Unshared\n" }
+    | _ => .respond forbidden
+
+/-- What a request with the token `token` does. -/
+def tokenProcedure (request : Request) (token : Token) : Procedure DocAction DocResult :=
+  if request.method = ascii "POST" ∧ request.target = ascii "/logout" then logoutProcedure token
+  else match request.match? (ascii "GET") (ascii "/docs/") with
+  | some doc => readProcedure token doc
+  | none => match request.match? (ascii "POST") (ascii "/share/") with
+  | some doc => shareProcedure token doc request.body
+  | none => match request.match? (ascii "POST") (ascii "/unshare/") with
+  | some doc => unshareProcedure token doc request.body
+  | none => .respond { status := 404, body := ascii "Not Found\n" }
+
+def docProcedure (request : Request) : Procedure DocAction DocResult :=
+  match loginOf request with
+  | some (user, password) => loginProcedure user password
+  | none =>
+    if tokenOf request = [] then .respond forbidden
+    else tokenProcedure request (tokenOf request)
+
 theorem readProcedure_uses (settings : DocSettings) (request : Request) (doc : DocName) :
     (readProcedure (settings.tokenOf request) doc).AllActions
       (UsesRequestCredentials settings request) :=
@@ -334,6 +381,30 @@ theorem logoutProcedure_uses (settings : DocSettings) (request : Request) :
     (logoutProcedure (settings.tokenOf request)).AllActions
       (UsesRequestCredentials settings request) :=
   ⟨rfl, fun result => by cases result <;> trivial⟩
+
+/-- Whatever a request does, it does with the credentials that came with it. -/
+theorem docProcedure_uses (settings : DocSettings) (request : Request)
+    (login : settings.loginOf = loginOf) (token : settings.tokenOf = tokenOf) :
+    (docProcedure request).AllActions (UsesRequestCredentials settings request) := by
+  have one {action : DocAction} {next : DocResult → Procedure DocAction DocResult}
+      (uses : UsesRequestCredentials settings request action)
+      (last : ∀ result, ∃ response, next result = .respond response) :
+      (Procedure.perform action next).AllActions (UsesRequestCredentials settings request) :=
+    ⟨uses, fun result => by obtain ⟨_, h⟩ := last result; rw [h]; trivial⟩
+  have token : tokenOf request = settings.tokenOf request := by rw [token]
+  unfold docProcedure tokenProcedure
+  split
+  · next h =>
+    exact one ((congrFun login request).trans h) fun result => by cases result <;> exact ⟨_, rfl⟩
+  repeat' split
+  all_goals first
+    | trivial
+    | exact one token fun result => by cases result <;> exact ⟨_, rfl⟩
+
+/-! ## A run
+
+It has a logout between a read and its response, and a second read after it. It shows that the
+model can move, and what the theorems do not say: the document leaves after the logout. -/
 
 section run
 variable (settings : DocSettings) (procedureOf : Request → Procedure DocAction DocResult)
@@ -382,7 +453,7 @@ theorem exampleTrace_runs
   have r8 := r7.actionHappens (requestId := lateId)
     (by simp only [App.Pending.set, reduceIte]; rfl) DocStep.denied
   exact ⟨_, _, r8.responseLeaves (requestId := lateId)
-    (by simp only [App.Pending.set, reduceIte]; rfl)⟩
+    (by simp only [App.Pending.set, reduceIte])⟩
 
 end run
 

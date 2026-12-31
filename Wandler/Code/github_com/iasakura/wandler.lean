@@ -1639,10 +1639,162 @@ noncomputable def HandlerFunc.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val
   (App (App (App (Val (GoInstruction (GoLoad HandlerFunc.ty))) (Var "f")) (Var "$a0")) (Var "$a1")))))))))
   (Val #())))))
 
+/-- Match returns what follows prefix in the target of r. It returns false if r has another method, or
+    its target does not start with prefix.
+
+    go: wandler.go:27:19 -/
+noncomputable def Request.Match.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "r"
+  (Lam "method"
+  (Lam "prefix"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (Let "prefix" (App (Val (GoInstruction (GoAlloc go.string))) (Var "prefix"))
+  (Let "method" (App (Val (GoInstruction (GoAlloc go.string))) (Var "method"))
+  (Let "$r0" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "prefix"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))))
+  (Let "n" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$s" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Target"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (App (Val (GoInstruction (Slice go.string))) (Pair (Pair (Var "$s") (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")))) (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$s")))))
+  (Let "$r1" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))))) (Val #true) (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Target"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0")))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n"))))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (Let "$s" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Target"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (App (Val (GoInstruction (Slice go.string))) (Pair (Pair (Var "$s") (Val #(W64 0))) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")))))) (App (Val (GoInstruction (GoLoad go.string))) (Var "prefix")))))))
+  (Let "$r0" (Val #(go!""))
+  (Let "$r1" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0")))))))))))
+  (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))))
+
+/-- Cookie returns the value of the first cookie of r with this name, or "" if there is none.
+
+    go: wandler.go:36:19 -/
+noncomputable def Request.Cookie.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "r"
+  (Lam "name"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (Let "name" (App (Val (GoInstruction (GoAlloc go.string))) (Var "name"))
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (Let "$a1" (Val #(go!"cookie"))
+  (App (App (App (Val (GoInstruction (FuncResolve lookup' []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "rest" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (App (Val doFor) (Lam BAnon
+  (Val #true))) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "rest"))
+  (Let "$a1" (Val #(W8 59))
+  (App (App (App (Val (GoInstruction (FuncResolve cutByte []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Fst (Var "__p")))
+  (Let "$ret1" (Snd (Fst (Var "__p")))
+  (Let "$ret2" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "$r2" (Var "$ret2")
+  (Let "more" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "after" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "pair" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "pair"))
+  (App (App (Val (GoInstruction (FuncResolve trim []))) (Val #())) (Var "$a0")))
+  (Let "$a1" (Val #(W8 61))
+  (App (App (App (Val (GoInstruction (FuncResolve cutByte []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Fst (Var "__p")))
+  (Let "$ret1" (Snd (Fst (Var "__p")))
+  (Let "$ret2" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "$r2" (Var "$ret2")
+  (Let "ok" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "value" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "key" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "after"))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "rest") (Var "$r0")))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "more")))
+  (Let "$r0" (Val #(go!""))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (If (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "key")) (App (Val (GoInstruction (GoLoad go.string))) (Var "name")))) (Val #false))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "value") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "key") (Var "$r0")))))))))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "more")))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "rest"))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "pair") (Var "$r0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "more") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "after") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "pair") (Var "$r0")))))))))))))))))
+  (Lam BAnon
+  (Val #())))))
+  (App (Val doExecute)
+  (Var "$r1")))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "rest") (Var "$r0"))))))))))))))
+  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0"))))))
+
 /-- WriteHeader sets the status. It is 200 if the handler does not call WriteHeader. The status
     must be final and allow a body: from 200 to 599, not 204 or 304.
 
-    go: wandler.go:34:26 -/
+    go: wandler.go:63:26 -/
 noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "status"
@@ -1667,7 +1819,7 @@ noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] 
     blanks at its ends. AddHeader panics on any other field, so a handler that takes a name or a
     value from the client must ask ValidHeader first.
 
-    go: wandler.go:46:26 -/
+    go: wandler.go:75:26 -/
 noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "name"
@@ -1701,7 +1853,7 @@ noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : 
 
 /-- ValidHeader says whether AddHeader accepts this name and this value.
 
-    go: wandler.go:55:6 -/
+    go: wandler.go:84:6 -/
 noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "value"
@@ -1722,7 +1874,7 @@ noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Write appends p to the body.
 
-    go: wandler.go:60:26 -/
+    go: wandler.go:89:26 -/
 noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "p"
@@ -1736,7 +1888,7 @@ noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val 
 
 /-- Serve accepts connections on l and serves each on its own goroutine, forever.
 
-    go: wandler.go:68:6 -/
+    go: wandler.go:97:6 -/
 noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "h"
@@ -1764,7 +1916,7 @@ noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
 /-- serveConn answers the requests that arrive on c one after the other, until the client or
     the server ends the connection.
 
-    go: wandler.go:77:6 -/
+    go: wandler.go:106:6 -/
 noncomputable def serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "c"
   (Lam "h"
@@ -1969,7 +2121,9 @@ class Request.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [Go
   get_Body : ∀ (x : Request), go.IsGoStepPureDetTagged under (StructFieldGet Request.underlying go!"Body") #x (Val #(x.Body'))
   set_Body : ∀ (x : Request) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet Request.underlying go!"Body") (PairV #x #y) (Val #(({ x with Body' := y } : Request)))
   method_set : go.MethodSetIs Request.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Request.ty) []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Request.ty) [(go!"Cookie", (some (go.signature.Signature [go.string] false [go.string]))), (go!"Match", (some (go.signature.Signature [go.string, go.string] false [go.string, go.bool])))]
+  ptr_Cookie_unfold : MethodUnfold (go.GoType.PointerType Request.ty) go!"Cookie" Request.Cookie.impl
+  ptr_Match_unfold : MethodUnfold (go.GoType.PointerType Request.ty) go!"Match" Request.Match.impl
 
 attribute [instance] Request.TypeAssumptions.type_repr
   Request.TypeAssumptions.underlying
@@ -1983,6 +2137,8 @@ attribute [instance] Request.TypeAssumptions.type_repr
   Request.TypeAssumptions.set_Body
   Request.TypeAssumptions.method_set
   Request.TypeAssumptions.ptr_method_set
+  Request.TypeAssumptions.ptr_Cookie_unfold
+  Request.TypeAssumptions.ptr_Match_unfold
 
 abbrev Handler [GooseExts] : Type := GoInterface
 

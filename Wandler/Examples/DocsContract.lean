@@ -1,6 +1,6 @@
 /-
 The contract of the document app: what its handlers are to be proved against, and what follows for
-the server. Its handlers are not written yet.
+the server.
 -/
 module
 

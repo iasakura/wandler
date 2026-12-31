@@ -22,6 +22,35 @@ func (f HandlerFunc) ServeHTTP(w *ResponseWriter, r *Request) {
 	f(w, r)
 }
 
+// Match returns what follows prefix in the target of r. It returns false if r has another method, or
+// its target does not start with prefix.
+func (r *Request) Match(method string, prefix string) (string, bool) {
+	n := uint64(len(prefix))
+	if r.Method != method || uint64(len(r.Target)) < n || r.Target[:n] != prefix {
+		return "", false
+	}
+	return r.Target[n:], true
+}
+
+// Cookie returns the value of the first cookie of r with this name, or "" if there is none.
+func (r *Request) Cookie(name string) string {
+	rest, _ := lookup(r.Fields, "cookie")
+	for {
+		pair, after, more := cutByte(rest, ';')
+		if !more {
+			pair = rest
+		}
+		key, value, ok := cutByte(trim(pair), '=')
+		if ok && key == name {
+			return value
+		}
+		if !more {
+			return ""
+		}
+		rest = after
+	}
+}
+
 // A ResponseWriter collects the response to one request.
 type ResponseWriter struct {
 	status uint64
