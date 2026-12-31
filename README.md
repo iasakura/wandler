@@ -64,6 +64,7 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`) | proved |
 | Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
+| Specifications of the database operations against the model (`Wandler/Kv/Specs.lean`), and the rule by which a transaction is one action of a model whose state is in the database (`App.wp_commitTxn` in `Wandler/Kv/App.lean`) | proved |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`) | proved |
@@ -92,9 +93,11 @@ token tells nothing about the document (`login_may_return_content`).
 |---|---|
 | `wandler.go`, `message.go` | the server and the HTTP/1.1 parser |
 | `tcp/` | the network, trusted |
+| `kv/` | a database of keys and values with transactions, trusted: an interface, and implementations in memory and on `database/sql` |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
+| `Wandler/Kv/` | the model of the database, its Iris specifications, and the rule for applications that keep their state in it |
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
 | `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, their contract, and what a proof in Iris says of executions |
 | `Wandler/Examples/` | the model of that application, the proof that its handlers follow it, and the theorems about the program |
@@ -117,6 +120,11 @@ are the server's to write. There are no timeouts. All theorems are about safety:
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that `tcp/tcp.go` does
 nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random` and `fail` in
 `cmd/docs/main.go`. That tokens are hard to guess is not in the model.
+
+For a program that uses the database, also: that `kv/` and the database behind it do nothing
+that `Wandler/Kv/Impl.lean` does not allow. That asks the database to be strict serializable
+and to keep what it has committed; `kv/sql.go` says which settings of which databases do. The
+model has no crash, no other program that writes to the database, and no weaker isolation.
 
 ## Building
 

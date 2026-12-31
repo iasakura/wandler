@@ -1,0 +1,258 @@
+package kv
+
+import (
+	"errors"
+	"strconv"
+	"sync"
+	"testing"
+)
+
+// A flaky Store is a Memory whose next calls can be made to fail.
+type flaky struct {
+	*Memory
+	failGet bool
+	// What the next Commit returns, and whether it writes first. Committed is the usual behaviour.
+	next   uint64
+	writes bool
+}
+
+func (f *flaky) Get(table string, key string) (string, bool, error) {
+	if f.failGet {
+		f.failGet = false
+		return "", false, errors.New("cannot read")
+	}
+	return f.Memory.Get(table, key)
+}
+
+func (f *flaky) Commit(reads []Read, writes []Write) uint64 {
+	next, write := f.next, f.writes
+	f.next, f.writes = Committed, false
+	if next == Committed {
+		return f.Memory.Commit(reads, writes)
+	}
+	if write {
+		f.Memory.Commit(reads, writes)
+	}
+	return next
+}
+
+func value(t *testing.T, m *Memory, table string, key string) string {
+	t.Helper()
+	got, found, _ := m.Get(table, key)
+	if !found {
+		return "(none)"
+	}
+	return got
+}
+
+func TestTransaction(t *testing.T) {
+	m := NewMemory()
+	m.Set("a", "x", "1")
+	Use(m)
+
+	// What a transaction reads and writes.
+	tx := Begin()
+	if got, found := Get(tx, "a", "x"); got != "1" || !found {
+		t.Errorf("Get = %q, %v", got, found)
+	}
+	if got, found := Get(tx, "a", "y"); got != "" || found {
+		t.Errorf("Get of a missing key = %q, %v", got, found)
+	}
+	if got, found := Get(tx, "b", "x"); got != "" || found {
+		t.Errorf("Get in another table = %q, %v", got, found)
+	}
+	Put(tx, "a", "y", "2")
+	Put(tx, "a", "z", "3")
+	Delete(tx, "a", "z")
+	Delete(tx, "a", "x")
+	Put(tx, "a", "x", "4")
+	if got, found := Get(tx, "a", "y"); got != "" || found {
+		t.Errorf("Get sees a Put of its transaction: %q, %v", got, found)
+	}
+	if got := value(t, m, "a", "y"); got != "(none)" {
+		t.Errorf("written before Commit: %q", got)
+	}
+	if got := Commit(tx); got != Committed {
+		t.Fatalf("Commit = %d", got)
+	}
+	for key, want := range map[string]string{"x": "4", "y": "2", "z": "(none)"} {
+		if got := value(t, m, "a", key); got != want {
+			t.Errorf("after Commit, %s = %q, not %q", key, got, want)
+		}
+	}
+
+	// A transaction that has ended does nothing.
+	Put(tx, "a", "x", "5")
+	if got, found := Get(tx, "a", "x"); got != "" || found {
+		t.Errorf("Get of an ended transaction = %q, %v", got, found)
+	}
+	if got := Commit(tx); got != Failed {
+		t.Errorf("second Commit = %d", got)
+	}
+	if got := value(t, m, "a", "x"); got != "4" {
+		t.Errorf("an ended transaction wrote: x = %q", got)
+	}
+
+	// Abort writes nothing.
+	tx = Begin()
+	Put(tx, "a", "x", "6")
+	Abort(tx)
+	if got := Commit(tx); got != Failed {
+		t.Errorf("Commit after Abort = %d", got)
+	}
+	if got := value(t, m, "a", "x"); got != "4" {
+		t.Errorf("an aborted transaction wrote: x = %q", got)
+	}
+}
+
+func TestConflict(t *testing.T) {
+	m := NewMemory()
+	m.Set("a", "x", "1")
+	Use(m)
+
+	// A key that changed after it was read: its value, its presence, its absence.
+	for _, test := range []struct {
+		key    string
+		change func()
+	}{
+		{"x", func() { m.Set("a", "x", "2") }},
+		{"x", func() { m.Commit(nil, []Write{{Table: "a", Key: "x", Delete: true}}) }},
+		{"y", func() { m.Set("a", "y", "") }},
+	} {
+		m.Set("a", "x", "1")
+		m.Commit(nil, []Write{{Table: "a", Key: "y", Delete: true}})
+		tx := Begin()
+		Get(tx, "a", test.key)
+		Put(tx, "a", "w", "written")
+		test.change()
+		if got := Commit(tx); got != Failed {
+			t.Errorf("Commit after a change of %s = %d", test.key, got)
+		}
+		if got := value(t, m, "a", "w"); got != "(none)" {
+			t.Errorf("a failed transaction wrote %q", got)
+		}
+	}
+
+	// A key that changed and changed back is as it was seen.
+	tx := Begin()
+	Get(tx, "a", "x")
+	m.Set("a", "x", "2")
+	m.Set("a", "x", "1")
+	if got := Commit(tx); got != Committed {
+		t.Errorf("Commit = %d", got)
+	}
+}
+
+func TestFailures(t *testing.T) {
+	f := &flaky{Memory: NewMemory(), next: Committed}
+	f.Set("a", "x", "1")
+	Use(f)
+
+	// After a Get that failed, the transaction does not commit.
+	tx := Begin()
+	f.failGet = true
+	if got, found := Get(tx, "a", "x"); got != "" || found {
+		t.Errorf("failed Get = %q, %v", got, found)
+	}
+	if got, found := Get(tx, "a", "x"); got != "" || found {
+		t.Errorf("Get after a failed Get = %q, %v", got, found)
+	}
+	Put(tx, "a", "x", "2")
+	if got := Commit(tx); got != Failed {
+		t.Errorf("Commit after a failed Get = %d", got)
+	}
+	if got := value(t, f.Memory, "a", "x"); got != "1" {
+		t.Errorf("x = %q", got)
+	}
+
+	// A Store that does not know whether it only read: nothing can have changed.
+	tx = Begin()
+	Get(tx, "a", "x")
+	f.next = Unknown
+	if got := Commit(tx); got != Failed {
+		t.Errorf("Commit without writes, of unknown outcome = %d", got)
+	}
+	tx = Begin()
+	if got, found := Get(tx, "a", "x"); got != "1" || !found {
+		t.Errorf("Get = %q, %v", got, found)
+	}
+	Abort(tx)
+
+	// A Store that does not know whether it wrote. Afterwards the database is not used.
+	for _, wrote := range []bool{false, true} {
+		Use(f)
+		f.Set("a", "x", "1")
+		tx = Begin()
+		Put(tx, "a", "x", "2")
+		f.next, f.writes = Unknown, wrote
+		if got := Commit(tx); got != Unknown {
+			t.Errorf("Commit of unknown outcome = %d", got)
+		}
+		tx = Begin()
+		if got, found := Get(tx, "a", "x"); got != "" || found {
+			t.Errorf("Get after an unknown outcome = %q, %v", got, found)
+		}
+		if got := Commit(tx); got != Failed {
+			t.Errorf("Commit after an unknown outcome = %d", got)
+		}
+		tx = Begin()
+		Put(tx, "a", "x", "3")
+		if got := Commit(tx); got != Failed {
+			t.Errorf("Commit after an unknown outcome = %d", got)
+		}
+		want := "1"
+		if wrote {
+			want = "2"
+		}
+		if got := value(t, f.Memory, "a", "x"); got != want {
+			t.Errorf("x = %q, not %q", got, want)
+		}
+	}
+
+	// Without a database.
+	Use(nil)
+	tx = Begin()
+	if got, found := Get(tx, "a", "x"); got != "" || found {
+		t.Errorf("Get without a database = %q, %v", got, found)
+	}
+	if got := Commit(tx); got != Failed {
+		t.Errorf("Commit without a database = %d", got)
+	}
+}
+
+// counts runs goroutines that each add one to a counter until they have done so times times, and
+// checks that no addition is lost.
+func counts(t *testing.T, s Store, read func() string) {
+	t.Helper()
+	Use(s)
+	const goroutines, times = 8, 50
+	var wg sync.WaitGroup
+	for range goroutines {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for done := 0; done < times; {
+				tx := Begin()
+				old, _ := Get(tx, "a", "n")
+				n, _ := strconv.Atoi(old)
+				Put(tx, "a", "n", strconv.Itoa(n+1))
+				switch Commit(tx) {
+				case Committed:
+					done++
+				case Unknown:
+					t.Error("unknown outcome")
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if got := read(); got != strconv.Itoa(goroutines*times) {
+		t.Errorf("counter = %s", got)
+	}
+}
+
+func TestConcurrent(t *testing.T) {
+	m := NewMemory()
+	counts(t, m, func() string { return value(t, m, "a", "n") })
+}
