@@ -76,6 +76,14 @@ def ownTable (d : Loc) (table : Hpack.Table) : IProp GF := iprop(∃ entries : G
   "Hs" ∷ entries ↦* table.entries.reverse.map Wandler.Field.toHpack ∗
   "Hcap" ∷ ownSliceCap Field entries (DFrac.own 1))
 
+/-- For opening one `ownTable` only. -/
+theorem ownTable_eq (d : Loc) (table : Hpack.Table) :
+    ownTable (GF := GF) d table = iprop(∃ entries : GoSlice,
+      "Hd" ∷ d ↦ Decoder.mk entries (W64 (Hpack.listSize table.entries : Int))
+        (W64 (table.maxSize : Int)) ∗
+      "Hs" ∷ entries ↦* table.entries.reverse.map Wandler.Field.toHpack ∗
+      "Hcap" ∷ ownSliceCap Field entries (DFrac.own 1)) := rfl
+
 theorem wp_clone (s : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! clone)) (Val #s)) {{ RET #s; True }} := by
   wp_start

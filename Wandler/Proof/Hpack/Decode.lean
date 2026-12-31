@@ -69,6 +69,29 @@ theorem Fits.insert {table : Hpack.Table} (h : table.Fits) (field : Wandler.Fiel
     omega
   · exact Nat.zero_le _
 
+theorem readFields_cons {table after : Hpack.Table} {octet : Byte} {tail : Bytes}
+    {fields : List Wandler.Field}
+    (h : Hpack.readFields table (octet :: tail) = some (fields, after)) :
+    ∃ field table' rest fields', Hpack.readField table (octet :: tail) = some (field, table', rest) ∧
+      fields = field :: fields' := by
+  rw [Hpack.readFields, ite_eq_right (by simp)] at h
+  split at h
+  · cases h
+  · next field table' rest h' =>
+    obtain ⟨⟨fields', _⟩, _, e⟩ := Option.map_eq_some_iff.1 h
+    cases e
+    exact ⟨field, table', rest, fields', h', rfl⟩
+
+theorem readFields_step {table table' : Hpack.Table} {octet : Byte} {tail rest : Bytes}
+    {field : Wandler.Field}
+    (h : Hpack.readField table (octet :: tail) = some (field, table', rest)) :
+    Hpack.readFields table (octet :: tail) =
+      (Hpack.readFields table' rest).map fun (fields, after) => (field :: fields, after) := by
+  rw [Hpack.readFields, ite_eq_right (by simp)]
+  split
+  · next h' => rw [h] at h'; cases h'
+  · next h' => rw [h] at h'; cases h'; rfl
+
 section proof
 variable [GooseExts] [GooseSemantics] [GooseInterp]
 variable [go_gctx : GoGlobalContext]
@@ -430,18 +453,161 @@ theorem wp_Decoder_readResizes (d : Loc) (table : Hpack.Table) (block : GoString
       ipureintro
       rfl
     rw [decide_false_of (by rw [Hpack.maxTable] at Hlarge; word), ite_eq_left (by omega)]
-    unfold ownTable
+    rw [ownTable_eq d after]
     icases Hd with ⟨%entries, Hd, Hs, Hcap⟩
     wp_auto
     ihave Hd : (ownTable d ⟨after.entries, uint.nat size⟩ : IProp GF) $$ [Hd Hs Hcap]
-    · unfold ownTable
+    · rw [ownTable_eq]
       iexists entries
       rw [show W64 ((uint.nat size : Nat) : Int) = size by word]
       iframe
     wp_apply wp_Decoder_evict d ⟨after.entries, uint.nat size⟩ size
       (Nat.le_trans Hfits.1 Hfits.2) $$ Hd as Hd
-    trace_state
-    sorry
+    wp_for_post
+    iframe
+    iexists after.resize (uint.nat size), rest'
+    iframe
+    ipureintro
+    exact ⟨⟨listSize_evict_le _ _, Nat.le_of_not_lt Hlarge⟩, rfl⟩
+
+/-- `d` is the decoder of a connection, and `table` is its dynamic table. -/
+def ownDecoder (d : Loc) (table : Hpack.Table) : IProp GF :=
+  iprop(ownTable d table ∗ ⌜table.Fits⌝)
+
+/-- `Decode` accepts a block exactly if the specification does. Then it returns what the block says,
+and the decoder has the table for the next block. -/
+theorem wp_Decoder_Decode (d : Loc) (before : Hpack.Table) (block : GoString) :
+    {{ (ownDecoder d before : IProp GF) }}
+      (App (Val (d @!! go.GoType.PointerType Decoder.ty @!! go!"Decode")) (Val #block))
+    {{ (sl : GoSlice) (ok : Bool), RET (PairV #sl #ok);
+        if ok then ∃ fields after, sl ↦* fields.map Wandler.Field.toHpack ∗ ownDecoder d after ∗
+            ⌜Hpack.Accepts before block fields after⌝
+          else ⌜¬ ∃ fields after, Hpack.Accepts before block fields after⌝ }} := by
+  wp_start as Hd
+  unfold ownDecoder
+  icases Hd with ⟨Hd, %Hfits⟩
+  wp_auto
+  wp_apply wp_Decoder_readResizes d before block Hfits $$ Hd as %rest %ok Hd
+  cases ok with
+  | false =>
+    rw [ite_eq_right (by decide)]
+    icases Hd with %Hnone
+    wp_auto
+    iapply HΦ
+    rw [ite_eq_right (by decide)]
+    ipureintro
+    rintro ⟨fields, after, h, -⟩
+    rw [Hpack.decode_iff.2 h] at Hnone
+    cases Hnone
+  | true =>
+  rw [ite_eq_left rfl]
+  icases Hd with ⟨%table, Hd, %Htable⟩
+  obtain ⟨Htable, Hdecode⟩ := Htable
+  wp_auto
+  ihave HI : (∃ (table : Hpack.Table) (rest : GoString) (done : List Wandler.Field) (sl : GoSlice),
+      "rest" ∷ rest_ptr ↦ rest ∗ "Hd" ∷ ownTable d table ∗ "fields" ∷ fields_ptr ↦ sl ∗
+      "Hs" ∷ sl ↦* done.map Wandler.Field.toHpack ∗ "Hcap" ∷ ownSliceCap Field sl (DFrac.own 1) ∗
+      "total" ∷ total_ptr ↦ W64 (Hpack.listSize done : Int) ∗
+      "%Hread" ∷ ⌜table.Fits ∧ Hpack.listSize done ≤ Hpack.maxList ∧
+        Hpack.decode Hpack.maxTable before block = (Hpack.readFields table rest).map
+          fun (fields, after) => (done ++ fields, after)⌝ : IProp GF) $$ [rest Hd fields total]
+  · iexists table, rest, [], slice.nil
+    rw [List.map_nil, show (zero_val GoSlice) = slice.nil from rfl]
+    iframe
+    isplitr
+    · iapply ownSlice_nil
+    isplitr
+    · iapply ownSliceCap_empty _ rfl (by decide)
+    ipureintro
+    exact ⟨Htable, Nat.zero_le _, by rw [Hdecode]; simp⟩
+  clear Htable Hdecode
+  wp_for HI
+  obtain ⟨Htable, Hdone, Hdecode⟩ := Hread
+  -- A field that is too large, alone or together with those before it, makes the block too large.
+  have Hrefuse : ∀ fields after, Hpack.Accepts before block fields after →
+      ∃ fields', fields = done ++ fields' ∧ Hpack.readFields table rest = some (fields', after) := by
+    intro fields after h
+    have h' := Hpack.decode_iff.2 h.1
+    rw [Hdecode] at h'
+    obtain ⟨⟨fields', _⟩, h', e⟩ := Option.map_eq_some_iff.1 h'
+    cases e
+    exact ⟨fields', rfl, h'⟩
+  cases rest with
+  | nil =>
+    rw [decide_true_of rfl, Bool.not_true, loop_false]
+    wp_auto
+    iapply HΦ
+    rw [ite_eq_left rfl]
+    iexists done, table
+    iframe
+    ipureintro
+    refine ⟨Htable, Hpack.decode_iff.1 ?_, Hdone⟩
+    rw [Hdecode, Hpack.readFields, ite_eq_left rfl]
+    simp
+  | cons octet tail =>
+    rw [_root_.decide_eq_false (show ¬ (octet :: tail : GoString) = [] by simp), Bool.not_false,
+      loop_true]
+    wp_auto
+    wp_apply wp_Decoder_readField d table octet tail Htable $$ Hd as %field %rest' %ok Hd
+    have Hlarge : ∀ field table' rest',
+        Hpack.readField table (octet :: tail) = some (field, table', rest') →
+        Hpack.maxList < Hpack.listSize done + Hpack.entrySize field →
+        ¬ ∃ fields after, Hpack.Accepts before block fields after := by
+      rintro field table' rest' hfield hlarge ⟨fields, after, h⟩
+      obtain ⟨fields', rfl, h'⟩ := Hrefuse _ _ h
+      obtain ⟨field', table'', rest'', fields', h'', rfl⟩ := readFields_cons h'
+      rw [hfield] at h''
+      cases h''
+      have := h.2
+      rw [listSize_append] at this
+      have := entrySize_le_listSize (List.mem_cons_self (a := field) (l := fields'))
+      omega
+    cases ok with
+    | false =>
+      rw [ite_eq_right (by decide)]
+      icases Hd with %Hfield
+      wp_auto
+      wp_for_post
+      iapply HΦ
+      rw [ite_eq_right (by decide)]
+      ipureintro
+      rintro ⟨fields, after, h⟩
+      obtain ⟨_, _, h'⟩ := Hrefuse _ _ h
+      obtain ⟨field', table'', rest'', _, h'', _⟩ := readFields_cons h'
+      exact Hlarge _ _ _ h'' (by have := Hfield _ _ _ h''; omega) ⟨fields, after, h⟩
+    | true =>
+    rw [ite_eq_left rfl]
+    icases Hd with ⟨%table', Hd, %Hfield⟩
+    obtain ⟨Htable', Hfield, Hsize⟩ := Hfield
+    wp_auto
+    wp_apply wp_entrySize as -
+    rw [Hpack.maxList] at Hdone Hsize
+    rw [word_add]
+    by_cases Htotal : Hpack.maxList < Hpack.listSize done + Hpack.entrySize field
+    · rw [decide_true_of (by rw [Hpack.maxList] at Htotal; word)]
+      wp_auto
+      wp_for_post
+      iapply HΦ
+      rw [ite_eq_right (by decide)]
+      ipureintro
+      exact Hlarge _ _ _ Hfield Htotal
+    rw [decide_false_of (by rw [Hpack.maxList] at Htotal; word)]
+    wp_auto
+    wp_apply wp_slice_literal
+    isplitr
+    · ipureintro; rfl
+    iintro %sl₁ ⟨Hs₁, -⟩
+    wp_auto
+    wp_apply wp_slice_append $$ [$Hs $Hcap $Hs₁] as %sl' ⟨Hs, Hcap, -⟩
+    wp_for_post
+    iframe
+    iexists table', rest', done ++ [field], sl'
+    rw [List.map_append, listSize_append, listSize_singleton]
+    iframe
+    ipureintro
+    refine ⟨Htable', Nat.le_of_not_lt Htotal, ?_⟩
+    rw [Hdecode, readFields_step Hfield, Option.map_map]
+    congr 1; funext x; simp
 
 end github_com.iasakura.wandler.hpack
 
