@@ -276,52 +276,70 @@ def Atomic.run (body : Transaction Key Value Outcome) (failed : Outcome)
     | .unknown => .perform .stop fun _ => next failed
     | _ => next failed
 
-/-- As one action, `body` is `action` of the model `upper`, whose state is `stateOf` of the store. -/
-structure Transaction.Does (upper : App) (stateOf : GMap Key Value → upper.State)
+/-- As one action, `body` is `action` of the model `upper`, when `states store state` says that
+the database with `store` stands for the upper model in `state`. -/
+structure Transaction.Does (upper : App) (states : GMap Key Value → upper.State → Prop)
     (body : Transaction Key Value upper.Result) (action : upper.Action) : Prop where
-  done : ∀ (store : GMap Key Value) (outcome : upper.Result), body store = .done outcome →
-    upper.step (stateOf store) action outcome (stateOf store)
-  write : ∀ (store writes : GMap Key Value) (outcome : upper.Result),
-    body store = .write writes outcome →
-    upper.step (stateOf store) action outcome (stateOf (writes ∪ store))
+  done : ∀ (store : GMap Key Value) (state : upper.State) (outcome : upper.Result),
+    states store state → body store = .done outcome → upper.step state action outcome state
+  write : ∀ (store writes : GMap Key Value) (state : upper.State) (outcome : upper.Result),
+    states store state → body store = .write writes outcome →
+    ∃ stateAfter : upper.State,
+      upper.step state action outcome stateAfter ∧ states (writes ∪ store) stateAfter
+
+/-- The same, when the state of the upper model is a function of the store. -/
+theorem Transaction.does_of_stateOf {upper : App} {stateOf : GMap Key Value → upper.State}
+    {body : Transaction Key Value upper.Result} {action : upper.Action}
+    (done : ∀ (store : GMap Key Value) (outcome : upper.Result), body store = .done outcome →
+      upper.step (stateOf store) action outcome (stateOf store))
+    (write : ∀ (store writes : GMap Key Value) (outcome : upper.Result),
+      body store = .write writes outcome →
+      upper.step (stateOf store) action outcome (stateOf (writes ∪ store))) :
+    body.Does upper (fun store state => state = stateOf store) action where
+  done store _ outcome stands decided := stands ▸ done store outcome decided
+  write store writes _ outcome stands decided :=
+    ⟨_, stands ▸ write store writes outcome decided, rfl⟩
 
 section implements
 variable {upper : App} {initial : GMap Key Value}
   {procedure : Request →
     Procedure (Atomic.Action Key Value upper.Result) (Atomic.Result upper.Result Choice)}
-  {stateOf : GMap Key Value → upper.State}
+  {states : GMap Key Value → upper.State → Prop}
 
 /-- A procedure that has stopped implements anything. -/
 theorem Atomic.stop_implements
     {next : Atomic.Result upper.Result Choice →
       Procedure (Atomic.Action Key Value upper.Result) (Atomic.Result upper.Result Choice)}
     {upperProcedure : Procedure upper.Action upper.Result} :
-    Implements (Atomic.app initial procedure) upper stateOf (.perform .stop next)
+    Implements (Atomic.app initial procedure) upper states (.perform .stop next)
       upperProcedure := by
-  intro before result after step
+  intro before result after upperBefore step
   cases step
 
 /-- A transaction that is an action of the upper model implements it, if the upper model lets the
 action have the result `failed` without a change. When the database does not say whether the
 transaction happened, the procedure stops, and the upper model has taken the action or not. -/
 theorem Atomic.run_implements {body : Transaction Key Value upper.Result} {action : upper.Action}
-    {failed : upper.Result} (does : body.Does upper stateOf action)
+    {failed : upper.Result} (does : body.Does upper states action)
     (mayFail : ∀ state : upper.State, upper.step state action failed state)
     {next : upper.Result →
       Procedure (Atomic.Action Key Value upper.Result) (Atomic.Result upper.Result Choice)}
     {upperNext : upper.Result → Procedure upper.Action upper.Result}
     (rest : ∀ result : upper.Result,
-      Implements (Atomic.app initial procedure) upper stateOf (next result) (upperNext result)) :
-    Implements (Atomic.app initial procedure) upper stateOf (Atomic.run body failed next)
+      Implements (Atomic.app initial procedure) upper states (next result) (upperNext result)) :
+    Implements (Atomic.app initial procedure) upper states (Atomic.run body failed next)
       (.perform action upperNext) := by
-  intro before result after step
+  intro before result after upperBefore step stands
   cases step with
-  | done decided => exact .inr ⟨_, _, _, rfl, does.done _ _ decided, rest _⟩
-  | write decided => exact .inr ⟨_, _, _, rfl, does.write _ _ _ decided, rest _⟩
-  | fails => exact .inr ⟨_, _, failed, rfl, mayFail _, rest _⟩
+  | done decided => exact .inr ⟨_, _, _, _, rfl, does.done _ _ _ stands decided, stands, rest _⟩
+  | write decided =>
+    obtain ⟨upperAfter, upperStep, standsAfter⟩ := does.write _ _ _ _ stands decided
+    exact .inr ⟨_, _, _, _, rfl, upperStep, standsAfter, rest _⟩
+  | fails => exact .inr ⟨_, _, failed, _, rfl, mayFail _, stands, rest _⟩
   | unknownWritten decided =>
-    exact .inr ⟨_, _, _, rfl, does.write _ _ _ decided, Atomic.stop_implements⟩
-  | unknownFailed => exact .inl ⟨rfl, Atomic.stop_implements⟩
+    obtain ⟨upperAfter, upperStep, standsAfter⟩ := does.write _ _ _ _ stands decided
+    exact .inr ⟨_, _, _, _, rfl, upperStep, standsAfter, Atomic.stop_implements⟩
+  | unknownFailed => exact .inl ⟨stands, Atomic.stop_implements⟩
 
 /-- A choice of the server is no action of the upper model. -/
 theorem Atomic.choose_implements
@@ -329,13 +347,13 @@ theorem Atomic.choose_implements
       Procedure (Atomic.Action Key Value upper.Result) (Atomic.Result upper.Result Choice)}
     {upperProcedure : Procedure upper.Action upper.Result}
     (rest : ∀ choice : Choice,
-      Implements (Atomic.app initial procedure) upper stateOf (next (.chosen choice))
+      Implements (Atomic.app initial procedure) upper states (next (.chosen choice))
         upperProcedure) :
-    Implements (Atomic.app initial procedure) upper stateOf (.perform .choose next)
+    Implements (Atomic.app initial procedure) upper states (.perform .choose next)
       upperProcedure := by
-  intro before result after step
+  intro before result after upperBefore step stands
   cases step with
-  | choose choice => exact .inl ⟨rfl, rest choice⟩
+  | choose choice => exact .inl ⟨stands, rest choice⟩
 
 end implements
 
@@ -545,7 +563,7 @@ def simulation (initial : GMap Key Value) (retries : Nat)
       (procedure request).AllActions Atomic.Action.WritesWhatItReads) :
     Simulation (app (Choice := Choice) initial fun request => lower retries (procedure request))
       (Atomic.app initial procedure) where
-  stateOf state := state.store
+  states state store := store = state.store
   related coming state rest atomic :=
     atomic.AllActions Atomic.Action.WritesWhatItReads ∧ Shape retries coming state rest atomic
   initial := rfl
@@ -581,8 +599,24 @@ def simulation (initial : GMap Key Value) (retries : Nat)
       exact .committing eq decided (agrees.step step) committed unknown refused
     | ending going eq committed => exact .ending going eq committed
     | failing going eq refused => exact .failing going eq refused
-  acts before action lowerNext atomic result after coming related step := by
+  acts before action lowerNext atomic result after coming upperBefore related step stands := by
     obtain ⟨kinds, shape⟩ := related
+    subst stands
+    -- below, the store of the upper model is written as that of the lower one
+    suffices goal : (after.store = before.store ∧
+          (atomic.AllActions Atomic.Action.WritesWhatItReads ∧
+            Shape retries coming after (lowerNext result) atomic)) ∨
+        ∃ (upperAction : Atomic.Action Key Value Outcome)
+          (upperNext : Atomic.Result Outcome Choice →
+            Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice))
+          (upperResult : Atomic.Result Outcome Choice),
+          atomic = .perform upperAction upperNext ∧
+          Atomic.Step before.store upperAction upperResult after.store ∧
+          ((upperNext upperResult).AllActions Atomic.Action.WritesWhatItReads ∧
+            Shape retries coming after (lowerNext result) (upperNext upperResult)) by
+      rcases goal with ⟨same, related⟩ | ⟨upperAction, upperNext, upperResult, eq, moves, related⟩
+      · exact .inl ⟨same.symm, related⟩
+      · exact .inr ⟨upperAction, upperNext, upperResult, _, eq, moves, rfl, related⟩
     -- what a refused try leaves is related to the transaction, or the transaction has failed
     have refuse {body : Transaction Key Value Outcome}
         {next : Atomic.Result Outcome Choice →

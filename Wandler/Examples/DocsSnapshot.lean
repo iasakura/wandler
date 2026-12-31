@@ -94,6 +94,9 @@ def stateOf (store : GMap DocKey DocValue) : DocState where
   readers := table store .readers DocKey.readers? (fun _ => rfl) DocValue.readers?
   contents := table store .content DocKey.content? (fun _ => rfl) DocValue.content?
 
+/-- `store` stands for the state `state` of the model. -/
+abbrev StandsFor (store : GMap DocKey DocValue) (state : DocState) : Prop := state = stateOf store
+
 /-! ## The transactions -/
 
 /-- The user of `token`, if the token is valid and the user may read `doc`. -/
@@ -245,80 +248,85 @@ section does
 variable (settings : DocSettings) (procedureOf : Request → Procedure DocAction DocResult)
 
 theorem readTransaction_does (token : Token) (doc : DocName) :
-    (readTransaction token doc).Does (docApp settings procedureOf) stateOf (.read token doc) where
-  done store outcome decided := by
-    unfold readTransaction at decided
-    split at decided <;> cases decided
-    · next user found =>
-      obtain ⟨valid, reader⟩ := readerOf_some found
-      exact .read ⟨user, valid, reader⟩
-    · exact .denied
-  write store writes outcome decided := by
-    unfold readTransaction at decided
-    split at decided <;> cases decided
+    (readTransaction token doc).Does (docApp settings procedureOf) StandsFor (.read token doc) :=
+  Transaction.does_of_stateOf
+    (done := fun store outcome decided => by
+      unfold readTransaction at decided
+      split at decided <;> cases decided
+      · next user found =>
+        obtain ⟨valid, reader⟩ := readerOf_some found
+        exact .read ⟨user, valid, reader⟩
+      · exact .denied)
+    (write := fun store writes outcome decided => by
+      unfold readTransaction at decided
+      split at decided <;> cases decided)
 
 theorem loginTransaction_does (user : UserName) (password : Password) (newToken : Token) :
-    (loginTransaction settings user password newToken).Does (docApp settings procedureOf) stateOf
-      (.login user password) where
-  done store outcome decided := by
-    unfold loginTransaction at decided
-    repeat' split at decided
-    all_goals cases decided
-    all_goals exact .denied
-  write store writes outcome decided := by
-    unfold loginTransaction at decided
-    repeat' split at decided
-    all_goals cases decided
-    next right _ unused =>
-      rw [← GMap.insert_union_singleton_l, stateOf_insert_token]
-      exact .login right unused
+    (loginTransaction settings user password newToken).Does (docApp settings procedureOf) StandsFor
+      (.login user password) :=
+  Transaction.does_of_stateOf
+    (done := fun store outcome decided => by
+      unfold loginTransaction at decided
+      repeat' split at decided
+      all_goals cases decided
+      all_goals exact .denied)
+    (write := fun store writes outcome decided => by
+      unfold loginTransaction at decided
+      repeat' split at decided
+      all_goals cases decided
+      next right _ unused =>
+        rw [← GMap.insert_union_singleton_l, stateOf_insert_token]
+        exact .login right unused)
 
 theorem logoutTransaction_does (token : Token) :
-    (logoutTransaction token).Does (docApp settings procedureOf) stateOf (.logout token) where
-  done store outcome decided := by
-    unfold logoutTransaction at decided
-    split at decided <;> cases decided
-    exact .denied
-  write store writes outcome decided := by
-    unfold logoutTransaction at decided
-    split at decided <;> cases decided
-    next user valid =>
-      rw [← GMap.insert_union_singleton_l, stateOf_insert_token]
-      exact .logout valid
+    (logoutTransaction token).Does (docApp settings procedureOf) StandsFor (.logout token) :=
+  Transaction.does_of_stateOf
+    (done := fun store outcome decided => by
+      unfold logoutTransaction at decided
+      split at decided <;> cases decided
+      exact .denied)
+    (write := fun store writes outcome decided => by
+      unfold logoutTransaction at decided
+      split at decided <;> cases decided
+      next user valid =>
+        rw [← GMap.insert_union_singleton_l, stateOf_insert_token]
+        exact .logout valid)
 
 theorem shareTransaction_does (token : Token) (doc : DocName) (user : UserName) :
-    (shareTransaction token doc user).Does (docApp settings procedureOf) stateOf
-      (.share token doc user) where
-  done store outcome decided := by
-    unfold shareTransaction at decided
-    split at decided <;> cases decided
-    exact .denied
-  write store writes outcome decided := by
-    unfold shareTransaction at decided
-    split at decided <;> cases decided
-    next owner found =>
-      obtain ⟨valid, reader⟩ := readerOf_some found
-      rw [← GMap.insert_union_l, ← GMap.insert_union_singleton_l,
-        stateOf_insert_same_token _ (by rw [stateOf_insert_readers]; exact valid),
-        stateOf_insert_readers]
-      exact .share ⟨owner, valid, reader⟩
+    (shareTransaction token doc user).Does (docApp settings procedureOf) StandsFor
+      (.share token doc user) :=
+  Transaction.does_of_stateOf
+    (done := fun store outcome decided => by
+      unfold shareTransaction at decided
+      split at decided <;> cases decided
+      exact .denied)
+    (write := fun store writes outcome decided => by
+      unfold shareTransaction at decided
+      split at decided <;> cases decided
+      next owner found =>
+        obtain ⟨valid, reader⟩ := readerOf_some found
+        rw [← GMap.insert_union_l, ← GMap.insert_union_singleton_l,
+          stateOf_insert_same_token _ (by rw [stateOf_insert_readers]; exact valid),
+          stateOf_insert_readers]
+        exact .share ⟨owner, valid, reader⟩)
 
 theorem unshareTransaction_does (token : Token) (doc : DocName) (user : UserName) :
-    (unshareTransaction token doc user).Does (docApp settings procedureOf) stateOf
-      (.unshare token doc user) where
-  done store outcome decided := by
-    unfold unshareTransaction at decided
-    split at decided <;> cases decided
-    exact .denied
-  write store writes outcome decided := by
-    unfold unshareTransaction at decided
-    split at decided <;> cases decided
-    next owner found =>
-      obtain ⟨valid, reader⟩ := readerOf_some found
-      rw [← GMap.insert_union_l, ← GMap.insert_union_singleton_l,
-        stateOf_insert_same_token _ (by rw [stateOf_insert_readers]; exact valid),
-        stateOf_insert_readers]
-      exact .unshare ⟨owner, valid, reader⟩
+    (unshareTransaction token doc user).Does (docApp settings procedureOf) StandsFor
+      (.unshare token doc user) :=
+  Transaction.does_of_stateOf
+    (done := fun store outcome decided => by
+      unfold unshareTransaction at decided
+      split at decided <;> cases decided
+      exact .denied)
+    (write := fun store writes outcome decided => by
+      unfold unshareTransaction at decided
+      split at decided <;> cases decided
+      next owner found =>
+        obtain ⟨valid, reader⟩ := readerOf_some found
+        rw [← GMap.insert_union_l, ← GMap.insert_union_singleton_l,
+          stateOf_insert_same_token _ (by rw [stateOf_insert_readers]; exact valid),
+          stateOf_insert_readers]
+        exact .unshare ⟨owner, valid, reader⟩)
 
 /-- `carryOut` carries out every action of the model. -/
 theorem carryOut_does (store : GMap DocKey DocValue)
@@ -329,9 +337,9 @@ theorem carryOut_does (store : GMap DocKey DocValue)
       Procedure (Atomic.Action DocKey DocValue DocResult) (Atomic.Result DocResult Token))
     (upperNext : DocResult → Procedure DocAction DocResult)
     (rest : ∀ result : DocResult,
-      Implements (Atomic.app store lowerProcedure) (docApp settings procedureOf) stateOf
+      Implements (Atomic.app store lowerProcedure) (docApp settings procedureOf) StandsFor
         (next result) (upperNext result)) :
-    Implements (Atomic.app store lowerProcedure) (docApp settings procedureOf) stateOf
+    Implements (Atomic.app store lowerProcedure) (docApp settings procedureOf) StandsFor
       (carryOut settings action next) (.perform action upperNext) := by
   have mayFail (action : DocAction) (state : DocState) :
       (docApp settings procedureOf).step state action .denied state := .denied
@@ -454,10 +462,11 @@ if the database starts with what the model starts with. -/
 theorem snapshotDocs_produces (initial : stateOf store = settings.initial) {history : List Event}
     (produced : (snapshotDocs settings store retries).Produces history) :
     (docApp settings docProcedure).Produces history :=
-  produces_of_implements (lower := Atomic.app store (transactions settings)) stateOf initial
+  produces_of_implements (lower := Atomic.app store (transactions settings)) StandsFor initial.symm
     (fun request =>
       show Implements (Atomic.app store (transactions settings)) (docApp settings docProcedure)
-          stateOf ((docProcedure request).carryOut (carryOut settings)) (docProcedure request) from
+          StandsFor ((docProcedure request).carryOut (carryOut settings))
+          (docProcedure request) from
         carryOut_implements (lower := Atomic.app store (transactions settings))
           (upper := docApp settings docProcedure) (how := carryOut settings)
           (carryOut_does settings docProcedure store (transactions settings))
