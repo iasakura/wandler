@@ -7,7 +7,7 @@ What every model gives, whatever the application.
   for the request that arrived.
 * `App.Run.pending_follows`, `App.Run.no_action_after_response`: a request acts after it arrives and
   before its response leaves.
-* `App.Run.stable`: what no action undoes stays true.
+* `App.Run.stable`: what no action and no change without a request undoes stays true.
 -/
 module
 
@@ -81,6 +81,9 @@ theorem httpEvents_http (event : Event) : httpEvents (A := A) [.http event] = [e
 theorem httpEvents_action (requestId : ReqId) (action : A.Action) (result : A.Result)
     (stateBefore : A.State) : httpEvents [.action requestId action result stateBefore] = [] := rfl
 
+theorem httpEvents_environment (stateBefore stateAfter : A.State) :
+    httpEvents (A := A) [.environment stateBefore stateAfter] = [] := rfl
+
 theorem mem_httpEvents {trace : List (TraceItem A)} {event : Event} :
     event ∈ httpEvents trace ↔ .http event ∈ trace := by
   simp only [httpEvents, List.mem_filterMap]
@@ -115,6 +118,8 @@ def TraceItem.Moves (item : TraceItem A) (stateBefore stateAfter : A.State) : Pr
   | .http _ => stateAfter = stateBefore
   | .action _ performed result state =>
     state = stateBefore ∧ A.step state performed result stateAfter
+  | .environment state state' =>
+    state = stateBefore ∧ state' = stateAfter ∧ A.environment state state'
 
 /-- The last step of a run. -/
 theorem App.Run.snoc {trace : List (TraceItem A)} {item : TraceItem A} {state : A.State}
@@ -128,6 +133,10 @@ theorem App.Run.snoc {trace : List (TraceItem A)} {item : TraceItem A} {state : 
     obtain ⟨rfl, hl⟩ := List.append_inj' hU rfl
     cases hl
     exact ⟨_, _, run, rfl, hs⟩
+  | environmentActs run he =>
+    obtain ⟨rfl, hl⟩ := List.append_inj' hU rfl
+    cases hl
+    exact ⟨_, _, run, rfl, rfl, he⟩
   | requestArrives _ _ run | responseLeaves run _
   | malformedArrives _ run | malformedRefused run _ =>
     obtain ⟨rfl, hl⟩ := List.append_inj' hU rfl
@@ -145,19 +154,24 @@ theorem App.Run.prefix {trace trace' : List (TraceItem A)} {state : A.State} {pe
     obtain ⟨_, _, run, -⟩ := run.snoc
     exact ih run
 
-/-- What no action undoes stays true. -/
+/-- What no action and no change without a request undoes stays true. A model that allows no such
+change need not say so. -/
 theorem App.Run.stable (Q : A.State → Prop)
     (keep : ∀ s a x s', A.step s a x s' → Q s → Q s') {trace trace' : List (TraceItem A)}
     (here : ∀ s p, A.Run trace s p → Q s) {state : A.State} {pending : A.Pending}
-    (run : A.Run (trace ++ trace') state pending) : Q state := by
+    (run : A.Run (trace ++ trace') state pending)
+    (keepEnvironment : ∀ s s', A.environment s s' → Q s → Q s' := by
+      exact fun _ _ change => change.elim) : Q state := by
   induction trace' using snocInduction generalizing state pending with
   | nil => rw [List.append_nil] at run; exact here _ _ run
   | snoc _ _ ih =>
     rw [← List.append_assoc] at run
-    obtain ⟨_, _, run, hs⟩ := run.snoc
+    obtain ⟨_, _, runBefore, hs⟩ := run.snoc
+    have held := ih runBefore
     cases ‹TraceItem A› with
-    | http _ => cases hs; exact ih run
-    | action _ _ _ _ => obtain ⟨rfl, hs⟩ := hs; exact keep _ _ _ _ hs (ih run)
+    | http _ => cases hs; exact held
+    | action _ _ _ _ => obtain ⟨rfl, hs⟩ := hs; exact keep _ _ _ _ hs held
+    | environment _ _ => obtain ⟨rfl, rfl, hs⟩ := hs; exact keepEnvironment _ _ hs held
 
 /-! ## Where responses and actions come from -/
 
@@ -197,6 +211,7 @@ theorem App.Run.pending_follows {trace : List (TraceItem A)} {state : A.State} {
     · exact grow _ (ih h)
   | malformedArrives _ _ ih => exact grow _ (ih h)
   | malformedRefused _ _ ih => exact grow _ (ih h)
+  | environmentActs _ _ ih => exact grow _ (ih h)
 
 /-- A response is the framework's 400 to bytes that are not a request, or what the procedure of its
 request computes from the results of the request's own actions. -/
@@ -284,10 +299,10 @@ theorem App.Run.single_action_response {actionOf : Request → A.Action}
 /-- With `App.withRequest`, the request that an action carries is the one that arrived. -/
 theorem App.withRequest_request {State Action Result : Type} {initial : State}
     {step : State → Request → Action → Result → State → Prop}
-    {procedure : Request → Procedure Action Result}
-    {trace : List (TraceItem (App.withRequest initial step procedure))}
-    {state : State} {pending : (App.withRequest initial step procedure).Pending}
-    (run : (App.withRequest initial step procedure).Run trace state pending)
+    {procedure : Request → Procedure Action Result} {environment : State → State → Prop}
+    {trace : List (TraceItem (App.withRequest initial step procedure environment))}
+    {state : State} {pending : (App.withRequest initial step procedure environment).Pending}
+    (run : (App.withRequest initial step procedure environment).Run trace state pending)
     {requestId : ReqId} {request : Request} {action : Action} {result : Result}
     {stateBefore : State}
     (performed : .action requestId (request, action) result stateBefore ∈ trace) :
@@ -431,6 +446,9 @@ theorem App.Run.answered_done {trace : List (TraceItem A)} {state : A.State} {pe
       | some rest =>
         obtain ⟨r, h, -⟩ := run.pending_follows hp
         exact absurd hb (not_bad_of_req wf' h)
+  | environmentActs _ _ ih =>
+    rw [httpEvents_append, httpEvents_environment, List.append_nil] at wf sent
+    exact ih wf sent
 
 /-- A request does not act before it arrives. -/
 theorem App.Run.no_action_before_request {before after : List (TraceItem A)} {state : A.State}

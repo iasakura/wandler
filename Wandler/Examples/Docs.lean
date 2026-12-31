@@ -11,6 +11,10 @@ satisfy. To know that a request does what its user wants, and no more: also the 
 
 The theorems are about any choice of procedures and any interleaving of requests. They are plain
 Lean: with `ofApp_good`, they hold for a server whose handlers follow the model.
+
+In `docApp settings procedureOf` only requests change the state. In `docApp settings procedureOf
+environment` other things do too, such as an administrator, and each theorem says what it assumes of
+them. `Wandler/Examples/DocsEnvironment.lean` has examples.
 -/
 module
 
@@ -118,15 +122,21 @@ inductive DocStep (settings : DocSettings) :
   | denied {state : DocState} {action : DocAction} :
       DocStep settings state action .denied state
 
-/-- The application, with any procedures. -/
+/-- How the state may change without a request. -/
+abbrev Environment : Type := (stateBefore : DocState) → (stateAfter : DocState) → Prop
+
+/-- The application, with any procedures. Only requests change its state, unless an environment is
+given. -/
 abbrev docApp (settings : DocSettings)
-    (procedureOf : Request → Procedure DocAction DocResult) : App where
+    (procedureOf : Request → Procedure DocAction DocResult)
+    (environment : Environment := fun _ _ => False) : App where
   State := DocState
   Action := DocAction
   Result := DocResult
   initial := settings.initial
   step := DocStep settings
   procedure := procedureOf
+  environment := environment
 
 /-- The action uses the token, or the name and password, that came with the request. -/
 def UsesRequestCredentials (settings : DocSettings) (request : Request) : DocAction → Prop
@@ -203,15 +213,44 @@ theorem DocStep.read_content {token : Token} {doc : DocName} {bytes : Bytes}
 
 end step
 
-/-! ## Theorems -/
+/-! ## Theorems, whatever else changes the state
+
+These are what the theorems assume of the changes without a request. An assumption about another
+program is to be checked like a specification: no proof looks at that program. -/
+
+/-- No change without a request makes a token valid. -/
+def IssuesNoToken (environment : Environment) : Prop :=
+  ∀ (stateBefore stateAfter : DocState) (token : Token) (user : UserName),
+    environment stateBefore stateAfter →
+    stateAfter.tokenStatus token = .valid user → stateBefore.tokenStatus token = .valid user
+
+/-- After a change without a request, the server still knows which tokens it has revoked. It is not
+enough that the change makes no token valid: `login` may issue a token that the server has forgotten
+again (`forgetting_undoes_logout` in Wandler/Examples/DocsEnvironment.lean). -/
+def KeepsLogouts (environment : Environment) : Prop :=
+  ∀ (stateBefore stateAfter : DocState) (token : Token),
+    environment stateBefore stateAfter →
+    stateBefore.tokenStatus token = .revoked → stateAfter.tokenStatus token = .revoked
+
+/-- No change without a request lets a user read a document. -/
+def GivesNoPermission (environment : Environment) : Prop :=
+  ∀ (stateBefore stateAfter : DocState) (doc : DocName) (user : UserName),
+    environment stateBefore stateAfter →
+    user ∈ stateAfter.readersOf doc → user ∈ stateBefore.readersOf doc
+
+/-- No change without a request changes a document. -/
+def KeepsContents (environment : Environment) : Prop :=
+  ∀ (stateBefore stateAfter : DocState) (doc : DocName),
+    environment stateBefore stateAfter → stateAfter.content doc = stateBefore.content doc
 
 /-- Authentication: a valid token was valid from the start, or was issued to a login with the
 right password. -/
-theorem valid_token_was_issued
+theorem valid_token_was_issued_environment {environment : Environment}
+    (issues : IssuesNoToken environment)
     {settings : DocSettings} {procedureOf : Request → Procedure DocAction DocResult}
-    {trace : List (TraceItem (docApp settings procedureOf))}
-    {state : DocState} {pending : (docApp settings procedureOf).Pending}
-    (run : (docApp settings procedureOf).Run trace state pending)
+    {trace : List (TraceItem (docApp settings procedureOf environment))}
+    {state : DocState} {pending : (docApp settings procedureOf environment).Pending}
+    (run : (docApp settings procedureOf environment).Run trace state pending)
     (token : Token) (user : UserName) (isValid : state.tokenStatus token = .valid user) :
     settings.initial.tokenStatus token = .valid user ∨
     ∃ (requestId : ReqId) (password : Password) (stateBefore : DocState),
@@ -219,7 +258,7 @@ theorem valid_token_was_issued
       .action requestId (.login user password) (.issued token) stateBefore ∈ trace := by
   induction trace using snocInduction generalizing state pending with
   | nil =>
-    generalize hU : ([] : List (TraceItem (docApp settings procedureOf))) = U at run
+    generalize hU : ([] : List (TraceItem (docApp settings procedureOf environment))) = U at run
     cases run with
     | start => exact .inl isValid
     | _ => simp at hU
@@ -237,16 +276,19 @@ theorem valid_token_was_issued
       rcases DocStep.valid step isValid with h | ⟨p, right, rfl, rfl⟩
       · exact old h
       · exact .inr ⟨i, p, _, right, List.mem_append_right _ (List.mem_singleton.2 rfl)⟩
+    | environment _ _ =>
+      obtain ⟨rfl, rfl, change⟩ := moves
+      exact old (issues _ _ _ _ change isValid)
 
 /-- Authorization: a read that succeeded had the permission at that moment, and got the content that
-the document had at that moment. -/
-theorem read_authorized
+the document had at that moment. It holds whatever else changes the state. -/
+theorem read_authorized_environment {environment : Environment}
     {settings : DocSettings} {procedureOf : Request → Procedure DocAction DocResult}
-    {earlier later : List (TraceItem (docApp settings procedureOf))}
-    {finalState : DocState} {pending : (docApp settings procedureOf).Pending}
+    {earlier later : List (TraceItem (docApp settings procedureOf environment))}
+    {finalState : DocState} {pending : (docApp settings procedureOf environment).Pending}
     {requestId : ReqId} {token : Token} {doc : DocName} {bytes : Bytes}
     {stateBefore : DocState}
-    (run : (docApp settings procedureOf).Run
+    (run : (docApp settings procedureOf environment).Run
       (earlier ++ .action requestId (.read token doc) (.content bytes) stateBefore :: later)
       finalState pending) :
     MayRead stateBefore token doc ∧ bytes = stateBefore.content doc := by
@@ -255,13 +297,14 @@ theorem read_authorized
 
 /-- Revocation: after a logout, a read with the same token is denied, whatever happens between
 them. -/
-theorem no_read_after_logout
+theorem no_read_after_logout_environment {environment : Environment}
+    (keeps : KeepsLogouts environment)
     {settings : DocSettings} {procedureOf : Request → Procedure DocAction DocResult}
-    {beforeLogout between later : List (TraceItem (docApp settings procedureOf))}
-    {finalState : DocState} {pending : (docApp settings procedureOf).Pending}
+    {beforeLogout between later : List (TraceItem (docApp settings procedureOf environment))}
+    {finalState : DocState} {pending : (docApp settings procedureOf environment).Pending}
     {logoutId readId : ReqId} {token : Token}
     {doc : DocName} {result : DocResult} {stateAtLogout stateAtRead : DocState}
-    (run : (docApp settings procedureOf).Run
+    (run : (docApp settings procedureOf environment).Run
       (beforeLogout ++ .action logoutId (.logout token) .done stateAtLogout :: between ++
         .action readId (.read token doc) result stateAtRead :: later)
       finalState pending) :
@@ -270,18 +313,20 @@ theorem no_read_after_logout
   refine DocStep.read_revoked step ?_
   rw [List.append_cons beforeLogout] at run
   refine run.stable (fun state : DocState => state.tokenStatus token = .revoked)
-    (fun _ _ _ _ step => DocStep.revoked step) fun _ _ run => ?_
+    (fun _ _ _ _ step => DocStep.revoked step) (fun _ _ run => ?_) fun _ _ => keeps _ _ _
   obtain ⟨_, _, _, -, step⟩ := run.snoc
   exact DocStep.revokes step
 
 /-- Revocation, as the user sees it: once the response to the logout has left, a request that
 arrives later cannot read with the token. -/
-theorem no_read_after_logout_response
+theorem no_read_after_logout_response_environment {environment : Environment}
+    (keeps : KeepsLogouts environment)
     {settings : DocSettings} {procedureOf : Request → Procedure DocAction DocResult}
-    {beforeResponse between afterArrival later : List (TraceItem (docApp settings procedureOf))}
-    {trace : List (TraceItem (docApp settings procedureOf))}
-    {finalState : DocState} {pending : (docApp settings procedureOf).Pending}
-    (run : (docApp settings procedureOf).Run trace finalState pending)
+    {beforeResponse between afterArrival later :
+      List (TraceItem (docApp settings procedureOf environment))}
+    {trace : List (TraceItem (docApp settings procedureOf environment))}
+    {finalState : DocState} {pending : (docApp settings procedureOf environment).Pending}
+    (run : (docApp settings procedureOf environment).Run trace finalState pending)
     (wf : Wf (httpEvents trace))
     {logoutId readId : ReqId} {readRequest : Request} {response : Response} {token : Token}
     {doc : DocName} {result : DocResult} {stateAtLogout stateAtRead : DocState}
@@ -299,9 +344,73 @@ theorem no_read_after_logout_response
       · cases h
       · exact absurd h (run.no_action_after_response wf _ _ _)
   obtain ⟨before, rest, rfl⟩ := List.append_of_mem inBefore
-  exact no_read_after_logout (beforeLogout := before) (logoutId := logoutId) (later := later)
-    (between := rest ++ .http (.resp logoutId response) :: between ++
+  exact no_read_after_logout_environment keeps (beforeLogout := before) (logoutId := logoutId)
+    (later := later) (between := rest ++ .http (.resp logoutId response) :: between ++
       .http (.req readId readRequest) :: afterArrival) (by simpa using run)
+
+/-! ## Theorems, when only requests change the state -/
+
+/-- Authentication: a valid token was valid from the start, or was issued to a login with the
+right password. -/
+theorem valid_token_was_issued
+    {settings : DocSettings} {procedureOf : Request → Procedure DocAction DocResult}
+    {trace : List (TraceItem (docApp settings procedureOf))}
+    {state : DocState} {pending : (docApp settings procedureOf).Pending}
+    (run : (docApp settings procedureOf).Run trace state pending)
+    (token : Token) (user : UserName) (isValid : state.tokenStatus token = .valid user) :
+    settings.initial.tokenStatus token = .valid user ∨
+    ∃ (requestId : ReqId) (password : Password) (stateBefore : DocState),
+      settings.passwordOf user = some password ∧
+      .action requestId (.login user password) (.issued token) stateBefore ∈ trace :=
+  valid_token_was_issued_environment (fun _ _ _ _ change => change.elim) run token user isValid
+
+/-- Authorization: a read that succeeded had the permission at that moment, and got the content that
+the document had at that moment. -/
+theorem read_authorized
+    {settings : DocSettings} {procedureOf : Request → Procedure DocAction DocResult}
+    {earlier later : List (TraceItem (docApp settings procedureOf))}
+    {finalState : DocState} {pending : (docApp settings procedureOf).Pending}
+    {requestId : ReqId} {token : Token} {doc : DocName} {bytes : Bytes}
+    {stateBefore : DocState}
+    (run : (docApp settings procedureOf).Run
+      (earlier ++ .action requestId (.read token doc) (.content bytes) stateBefore :: later)
+      finalState pending) :
+    MayRead stateBefore token doc ∧ bytes = stateBefore.content doc :=
+  read_authorized_environment run
+
+/-- Revocation: after a logout, a read with the same token is denied, whatever happens between
+them. -/
+theorem no_read_after_logout
+    {settings : DocSettings} {procedureOf : Request → Procedure DocAction DocResult}
+    {beforeLogout between later : List (TraceItem (docApp settings procedureOf))}
+    {finalState : DocState} {pending : (docApp settings procedureOf).Pending}
+    {logoutId readId : ReqId} {token : Token}
+    {doc : DocName} {result : DocResult} {stateAtLogout stateAtRead : DocState}
+    (run : (docApp settings procedureOf).Run
+      (beforeLogout ++ .action logoutId (.logout token) .done stateAtLogout :: between ++
+        .action readId (.read token doc) result stateAtRead :: later)
+      finalState pending) :
+    result = .denied :=
+  no_read_after_logout_environment (fun _ _ _ change => change.elim) run
+
+/-- Revocation, as the user sees it: once the response to the logout has left, a request that
+arrives later cannot read with the token. -/
+theorem no_read_after_logout_response
+    {settings : DocSettings} {procedureOf : Request → Procedure DocAction DocResult}
+    {beforeResponse between afterArrival later : List (TraceItem (docApp settings procedureOf))}
+    {trace : List (TraceItem (docApp settings procedureOf))}
+    {finalState : DocState} {pending : (docApp settings procedureOf).Pending}
+    (run : (docApp settings procedureOf).Run trace finalState pending)
+    (wf : Wf (httpEvents trace))
+    {logoutId readId : ReqId} {readRequest : Request} {response : Response} {token : Token}
+    {doc : DocName} {result : DocResult} {stateAtLogout stateAtRead : DocState}
+    (order : trace = beforeResponse ++ .http (.resp logoutId response) :: between ++
+      .http (.req readId readRequest) :: afterArrival ++
+      .action readId (.read token doc) result stateAtRead :: later)
+    (loggedOut : .action logoutId (.logout token) .done stateAtLogout ∈ trace) :
+    result = .denied :=
+  no_read_after_logout_response_environment (fun _ _ _ change => change.elim) run wf order
+    loggedOut
 
 /-- A way out: the model lets `login` issue any unused token, even one that is the content of
 somebody's document. That tokens do not depend on secrets is not in the model. -/
