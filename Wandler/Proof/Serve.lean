@@ -33,34 +33,34 @@ namespace github_com.iasakura.wandler
 /-! ## Serving a connection -/
 
 /-- What the contract gives for the messages of `buf`, the first of which is number `n`. -/
-def pending (C : Contract GF) (c : Conn) (buf : Bytes) (n : Nat) : IProp GF :=
+def pending (C : OrderedContract GF) (c : Conn) (buf : Bytes) (n : Nat) : IProp GF :=
   iprop([∗list] k ↦ m ∈ requests buf, C.given ⟨c, n + k⟩ m)
 
 omit [HasExt tcpExt] sem package_sem in
-theorem pending_more (C : Contract GF) (c : Conn) {buf : Bytes} (n : Nat)
+theorem pending_more (C : OrderedContract GF) (c : Conn) {buf : Bytes} (n : Nat)
     (h : Wandler.parseRequest buf = .more) : ⊢ pending C c buf n := by
   rw [pending, show requests buf = [] from messages_more parseRequest_stable h]
   iapply BigSepL.bigSepL_nil.2
   itrivial
 
 omit [HasExt tcpExt] sem package_sem in
-theorem pending_done (C : Contract GF) (c : Conn) {buf rest : Bytes} {r : Wandler.Request} (n : Nat)
+theorem pending_done (C : OrderedContract GF) (c : Conn) {buf rest : Bytes} {r : Wandler.Request} (n : Nat)
     (h : Wandler.parseRequest buf = .done r rest) :
     pending C c buf n ⊢ C.queued ⟨c, n⟩ r ∗ pending C c rest (n + 1) := by
   rw [pending, show requests buf = some r :: requests rest from messages_done parseRequest_stable h]
   iintro H
   icases BigSepL.bigSepL_cons.1 $$ H with ⟨Hr, Hrest⟩
   isplitl [Hr]
-  · rw [Nat.add_zero, Contract.given]; iexact Hr
+  · rw [Nat.add_zero, OrderedContract.given]; iexact Hr
   · unfold pending
     iapply BigSepL.bigSepL_mono (fun {k m} _ => by
       rw [show n + 1 + k = n + (k + 1) by omega]) $$ Hrest
 
 omit [HasExt tcpExt] in
 /-- A handler for `C` does not panic, so `callHandler` returns true, and never calls `logPanic`. -/
-theorem wp_callHandler (R : Qp → IProp GF) (C : Contract GF) (h : GoInterfaceOk) (w p : Loc)
+theorem wp_callHandler (R : Qp → IProp GF) (C : OrderedContract GF) (h : GoInterfaceOk) (w p : Loc)
     (i : ReqId) (r : Wandler.Request) (q : Qp) :
-    {{ isHandlerUsing R C h ∗ ownRequest p r ∗ ownWriter w .initial ∗ C.pre i r ∗ R q }}
+    {{ isHandlerUsing R C.pre C.post h ∗ ownRequest p r ∗ ownWriter w .initial ∗ C.pre i r ∗ R q }}
       (App (App (App (Val (@! callHandler)) (Val #(interface.ok h))) (Val #w)) (Val #p))
     {{ (v : Response), RET #true; ownWriter w v ∗ ⌜v.Valid⌝ ∗ C.post i r v ∗ R q }} := by
   wp_start as ⟨#Hh, Hr, Hw, Hpre, HR⟩
@@ -72,10 +72,10 @@ theorem wp_callHandler (R : Qp → IProp GF) (C : Contract GF) (h : GoInterfaceO
   iapply HΦ $$ Hv
 
 /-- It lends the handler the share of the connection. The connection has it again when it finishes. -/
-theorem wp_serveConn (R : Qp → IProp GF) (C : Contract GF) (γ : GName) (γs : ServerNames)
+theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName) (γs : ServerNames)
     (s conn : Loc) (c : w64) (q : Qp) (h : GoInterfaceOk) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt γ C ∗
-        isHandlerUsing R C h ∗ isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
+        isHandlerUsing R C.pre C.post h ∗ isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
         ownConn γ c [] [] }}
       (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveConn")) (Val #conn))
         (Val #(interface.ok h)))
@@ -142,7 +142,7 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : Contract GF) (γ : GName) (γs :
     wp_apply wp_Write C γ c rs ss n none .badRequest true (by decide) Hss Hn
       (by rw [Hnext, show requests buf = [none] from messages_bad parseRequest_stable Hparse]; rfl)
       $$ [$Hinv $Hc] as %ok -
-    · unfold Contract.owed; ipureintro; rfl
+    · unfold OrderedContract.owed; ipureintro; rfl
     wp_for_post
     wp_apply wp_server_finish γs R C γ s conn c q $$ [$Hinv $Hserver $Hstarted $HR]
     iapply HΦ; itrivial
@@ -195,7 +195,7 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : Contract GF) (γ : GName) (γs :
     wp_apply wp_renderResponse v fields body _ _ closing Hstatus $$ [$Hfields $Hbody] as -
     wp_apply wp_Write C γ c rs ss n (some r) v closing Hvalid Hss Hn Hmsg
       $$ [$Hinv $Hc Hpost] as %ok Hc
-    · unfold Contract.owed; iexact Hpost
+    · unfold OrderedContract.owed; iexact Hpost
     cases ok with
     | false =>
       wp_auto
@@ -251,8 +251,9 @@ theorem wp_Serve_returns : Serve.returns_spec (GF := GF) := by
     iframe
 
 omit [HasExt tcpExt] package_sem in
-theorem isHandler_using (C : Contract GF) (h : GoInterfaceOk) :
-    isHandler C h ⊢ isHandlerUsing (fun _ => iprop(True)) C h := by
+theorem isHandler_using (pre : ReqId → Wandler.Request → IProp GF)
+    (post : ReqId → Wandler.Request → Response → IProp GF) (h : GoInterfaceOk) :
+    isHandler pre post h ⊢ isHandlerUsing (fun _ => iprop(True)) pre post h := by
   unfold isHandler isHandlerUsing
   iintro #Hh !> %w %p %i %r %q %Φ !> ⟨Hr, Hw, Hpre, -⟩ HΦ
   wp_apply Hh $$ [$Hr $Hw $Hpre] as %v ⟨Hw, Hvalid, Hpost⟩
@@ -264,7 +265,7 @@ theorem wp_Serve : Serve.spec (GF := GF) := by
   intro C l h
   iintro %Φ ⟨#Hpkg, #Hh, #Hinv⟩ HΦ
   iapply wp_Serve_returns (fun _ => iprop(True)) C l h $$ [] HΦ
-  ihave #Hh' := isHandler_using C h $$ Hh
+  ihave #Hh' := isHandler_using C.pre C.post h $$ Hh
   iframe #
 
 end github_com.iasakura.wandler

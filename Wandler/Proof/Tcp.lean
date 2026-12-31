@@ -40,7 +40,7 @@ theorem wp_CloseListener (l : w64) :
   iapply HΦ
   itrivial
 
-theorem wp_Accept (C : Contract GF) (γ : GName) (l : w64) :
+theorem wp_Accept (C : OrderedContract GF) (γ : GName) (l : w64) :
     {{ httpInvAt γ C }} (App (Val (@! tcp.Accept)) (Val #l))
     {{ (c : w64) (ok : Bool), RET (PairV #c #ok); if ok then ownConn γ c [] [] else True }} := by
   wp_start as #Hinv
@@ -54,7 +54,7 @@ theorem wp_Accept (C : Contract GF) (γ : GName) (l : w64) :
     simp only [↓reduceIte]
     iexact Hc
 
-theorem wp_Read (C : Contract GF) (γ : GName) (c max : w64) (rs ss : Bytes) :
+theorem wp_Read (C : OrderedContract GF) (γ : GName) (c max : w64) (rs ss : Bytes) :
     {{ httpInvAt γ C ∗ ownConn γ c rs ss }}
       (App (App (Val (@! tcp.Read)) (Val #c)) (Val #max))
     {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
@@ -73,7 +73,7 @@ theorem wp_Read (C : Contract GF) (γ : GName) (c max : w64) (rs ss : Bytes) :
     simp only [↓reduceIte]
     iframe
 
-theorem wp_Write (C : Contract GF) (γ : GName) (c : w64) (rs ss : Bytes) (n : Nat)
+theorem wp_Write (C : OrderedContract GF) (γ : GName) (c : w64) (rs ss : Bytes) (n : Nat)
     (m : Option Wandler.Request) (v : Response) (closing : Bool) (hv : v.Valid) (hss : Settled ss)
     (hn : (messages Wandler.parseResponse parseResponse_stable.lt ss).length = n)
     (hm : (requests rs)[n]? = some m) :
@@ -101,7 +101,7 @@ theorem wp_RemoteAddr (c : w64) :
   iapply HΦ
   itrivial
 
-theorem wp_Close (C : Contract GF) (γ : GName) (c : w64) :
+theorem wp_Close (C : OrderedContract GF) (γ : GName) (c : w64) :
     {{ httpInvAt γ C }} (App (Val (@! tcp.Close)) (Val #c)) {{ RET #(); (True : IProp GF) }} := by
   wp_start as #Hinv
   iapply wp_httpClose C γ c Φ $$ Hinv

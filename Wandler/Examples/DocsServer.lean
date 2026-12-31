@@ -166,7 +166,7 @@ theorem wp_waitForSignal :
 
 theorem wp_main (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docs ∗
-        httpInv (.ofApp docsApp names) ∗ docsApp.isApp names ∗
+        httpInv (Contract.ofApp docsApp names).toOrdered ∗ docsApp.isApp names ∗
         docsApp.modelState names settings.initial }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -194,11 +194,12 @@ theorem wp_main (names : AppNames) :
     readersMap _ _ _ represents_initial $$ [Hpasswords Hcontents Hreaders Hstate] as %s #Hserver
   · iframe # ∗
     iapply newToken_isTokenSource
-  wp_apply wandler.wp_Serve (.ofApp docsApp names) l
+  wp_apply wandler.wp_Serve (Contract.ofApp docsApp names).toOrdered l
     (interface.mk (go.PointerType examples.docs.Server.ty) #s) $$ []
   · iframe #
-    rw [show (Contract.ofApp docsApp names : Contract GF) =
-      Docs.docContract settings Docs.docProcedure names from rfl]
+    rw [Contract.toOrdered_pre, Contract.toOrdered_post,
+      show (Contract.ofApp docsApp names : Contract GF) =
+        Docs.docContract settings Docs.docProcedure names from rfl]
     iapply examples.docs.isServer_isHandler settings names s $$ [] Hserver
     iPkgInit
   iapply HΦ; itrivial
@@ -281,7 +282,7 @@ def program : Expr :=
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
 theorem wp_program (names : AppNames) :
-    ⊢@{IProp GF} httpInv (.ofApp docsApp names) -∗ docsApp.isApp names -∗
+    ⊢@{IProp GF} httpInv (Contract.ofApp docsApp names).toOrdered -∗ docsApp.isApp names -∗
       docsApp.modelState names settings.initial -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ Hstate Hgs
@@ -318,10 +319,12 @@ theorem program_adequate (execution : Execution program history threads machine)
   letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
   exact wp_program names
 
-/-- What clients see is what the framework promises to every application (`Wf`) and what the model
-allows. The model does not say how many responses a request gets, or in which order they leave. -/
+/-- What clients see is what the framework promises to every application (`Wf`), the order of
+HTTP/1.1 (`InOrder`) and what the model allows. The model does not say how many responses a request
+gets, or in which order they leave. -/
 theorem program_correct (execution : Execution program history threads machine) :
-    Wf (httpOf history) ∧ docsApp.Produces (httpOf history) := (program_adequate execution).1
+    Wf (httpOf history) ∧ InOrder (httpOf history) ∧ docsApp.Produces (httpOf history) :=
+  ⟨(program_adequate execution).1.1, inOrder_httpOf history, (program_adequate execution).1.2⟩
 
 theorem program_safe (execution : Execution program history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=

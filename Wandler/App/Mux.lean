@@ -48,7 +48,8 @@ theorem App.mux_isHandler (m : Loc)
     (model : A.procedure = routedProcedure (routes.map (Route.map (·.2)))) :
     ⊢ isMux m (routes.map (Route.map (·.1))) -∗
       ([∗list] route ∈ routes, A.does names route.handler.1 route.handler.2) -∗
-      isHandler (Contract.ofApp (GF := GF) A names) (interface.mk (go.PointerType Mux.ty) #m) := by
+      isHandler (Contract.ofApp (GF := GF) A names).pre (Contract.ofApp (GF := GF) A names).post
+        (interface.mk (go.PointerType Mux.ty) #m) := by
   have follows (request : Request) : A.procedure request =
       match routing routes request with
       | .found handler values => handler.2 request values
@@ -56,7 +57,7 @@ theorem App.mux_isHandler (m : Loc)
     rw [model, routedProcedure, routing_map]
     cases routing routes request <;> rfl
   iintro #Hmux #Hroutes
-  iapply isMux_isHandler (Contract.ofApp A names) m _ ?_ $$ Hmux
+  iapply isMux_isHandler (Contract.ofApp A names).pre (Contract.ofApp A names).post m _ ?_ $$ Hmux
   · intro requestId request response h
     rw [routing_map] at h
     have h : routing routes request = .refused response := by

@@ -6,7 +6,8 @@ What every model gives, whatever the application.
 * `App.Run.action_allowed`: an action has every property that the procedures give to all of theirs,
   for the request that arrived.
 * `App.Run.pending_follows`, `App.Run.no_action_after_response`: a request acts after it arrives and
-  before its response leaves.
+  before its response leaves. These need a well-formed history (`Wf`), and not the order of
+  HTTP/1.1.
 * `App.Run.stable`: what no action undoes stays true.
 -/
 module
@@ -299,38 +300,6 @@ theorem App.withRequest_request {State Action Result : Type} {initial : State}
 
 /-! ## A request acts between its arrival and its response -/
 
-theorem asked_append (c : Conn) (H H' : List Event) :
-    asked c (H ++ H') = asked c H + asked c H' := List.countP_append
-
-/-- A request that arrived is below the count. -/
-theorem seq_lt_asked {H : List Event} (wf : Wf H) {i : ReqId}
-    (h : (∃ r, .req i r ∈ H) ∨ .bad i ∈ H) : i.seq < asked i.conn H := by
-  induction H using snocInduction with
-  | nil => simp at h
-  | snoc H e ih =>
-    obtain ⟨wf, ha⟩ := (wf_snoc _ _).1 wf
-    rw [asked_append]
-    by_cases hold : (∃ r, .req i r ∈ H) ∨ .bad i ∈ H
-    · have := ih wf hold; omega
-    · have he : (∃ r, e = .req i r) ∨ e = .bad i := by
-        simp only [List.mem_append, List.mem_singleton] at h
-        rcases h with ⟨r, h | h⟩ | h | h
-        · exact absurd (.inl ⟨r, h⟩) hold
-        · exact .inl ⟨r, h.symm⟩
-        · exact absurd (.inr h) hold
-        · exact .inr h.symm
-      have h1 : i.seq = asked i.conn H ∧ asked i.conn [e] = 1 := by
-        rcases he with ⟨r, rfl⟩ | rfl <;> exact ⟨ha.1, by simp [asked]⟩
-      omega
-
-/-- A request arrives at most once. -/
-theorem req_fresh {H : List Event} {i : ReqId} {r : Request} (wf : Wf (H ++ [.req i r])) :
-    (∀ r', .req i r' ∉ H) ∧ .bad i ∉ H := by
-  obtain ⟨wf, ha⟩ := (wf_snoc _ _).1 wf
-  have hs : i.seq = asked i.conn H := ha.1
-  exact ⟨fun r' h => by have := seq_lt_asked wf (.inl ⟨r', h⟩); omega,
-    fun h => by have := seq_lt_asked wf (.inr h); omega⟩
-
 /-- A request id belongs to one request. -/
 theorem req_unique {H : List Event} (wf : Wf H) {i : ReqId} {r r' : Request}
     (h : .req i r ∈ H) (h' : .req i r' ∈ H) : r = r' := by
@@ -357,31 +326,8 @@ theorem not_bad_of_req {H : List Event} (wf : Wf H) {i : ReqId} {r : Request} (h
       · exact ih wf' h hb
       · exact (req_fresh wf).2 hb
     · rcases h with h | h
-      · have := seq_lt_asked wf' (.inl ⟨r, h⟩)
-        have hs : i.seq = asked i.conn H := ha.1
-        omega
+      · exact ha (.inl ⟨r, h⟩)
       · cases h
-
-theorem answered_le_asked {H : List Event} (wf : Wf H) (c : Conn) : answered c H ≤ asked c H := by
-  induction H using snocInduction with
-  | nil => simp [answered]
-  | snoc H e ih =>
-    obtain ⟨wf, ha⟩ := (wf_snoc _ _).1 wf
-    have ih := ih wf
-    rw [answered_append, asked_append]
-    cases e with
-    | req i r => simp only [answered, asked, List.countP_singleton] at ih ⊢; simp; omega
-    | bad i => simp only [answered, asked, List.countP_singleton] at ih ⊢; simp; omega
-    | junk i => exact absurd ha (by simp [Allowed])
-    | resp i v =>
-      by_cases hc : i.conn = c
-      · subst hc
-        have h1 : i.seq = answered i.conn H := ha.1
-        have h2 : i.seq < asked i.conn H := ha.2
-        have h3 : answered i.conn [.resp i v] = 1 := by simp [answered]
-        omega
-      · have h3 : answered c [.resp i v] = 0 := by simp [answered, hc]
-        omega
 
 /-- Nothing is left to do for a request that has its response. -/
 theorem App.Run.answered_done {trace : List (TraceItem A)} {state : A.State} {pending : A.Pending}
@@ -398,10 +344,7 @@ theorem App.Run.answered_done {trace : List (TraceItem A)} {state : A.State} {pe
     split
     · next hi =>
       subst hi
-      have h1 := (answered_iff wf' requestId).2 ⟨_, sent'⟩
-      have h2 := answered_le_asked wf' requestId.conn
-      have h3 : requestId.seq = asked requestId.conn _ := ((wf_snoc _ _).1 wf).2.1
-      omega
+      exact absurd (arrived_of_resp wf' sent') ((wf_snoc _ _).1 wf).2
     · exact ih wf' sent'
   | actionHappens run hp _ ih =>
     rw [httpEvents_append, httpEvents_action, List.append_nil] at wf sent

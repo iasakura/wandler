@@ -20,19 +20,12 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 
 def Contract.prod (C D : Contract GF) : Contract GF where
   inv H := iprop(C.inv H ∗ D.inv H)
-  queued i r := iprop(C.queued i r ∗ D.queued i r)
   pre i r := iprop(C.pre i r ∗ D.pre i r)
   post i r v := iprop(C.post i r v ∗ D.post i r v)
   on_req H i r wf := by
     iintro ⟨HC, HD⟩
-    imod C.on_req H i r wf $$ HC with ⟨HC, Hq⟩
-    imod D.on_req H i r wf $$ HD with ⟨HD, Hq'⟩
-    imodintro
-    iframe HC HD Hq Hq'
-  on_turn H i r wf hr ht := by
-    iintro ⟨HC, HD⟩ ⟨Hq, Hq'⟩
-    imod C.on_turn H i r wf hr ht $$ HC Hq with ⟨HC, Hp⟩
-    imod D.on_turn H i r wf hr ht $$ HD Hq' with ⟨HD, Hp'⟩
+    imod C.on_req H i r wf $$ HC with ⟨HC, Hp⟩
+    imod D.on_req H i r wf $$ HD with ⟨HD, Hp'⟩
     imodintro
     iframe HC HD Hp Hp'
   on_resp H i r v wf hr := by
@@ -51,6 +44,43 @@ def Contract.prod (C D : Contract GF) : Contract GF where
     iintro ⟨HC, HD⟩
     imod C.on_refuse H i wf hb $$ HC with HC
     imod D.on_refuse H i wf hb $$ HD with HD
+    imodintro
+    iframe HC HD
+
+/-- The same for contracts that rely on the order of HTTP/1.1. -/
+def OrderedContract.prod (C D : OrderedContract GF) : OrderedContract GF where
+  inv H := iprop(C.inv H ∗ D.inv H)
+  queued i r := iprop(C.queued i r ∗ D.queued i r)
+  pre i r := iprop(C.pre i r ∗ D.pre i r)
+  post i r v := iprop(C.post i r v ∗ D.post i r v)
+  on_req H i r wf order := by
+    iintro ⟨HC, HD⟩
+    imod C.on_req H i r wf order $$ HC with ⟨HC, Hq⟩
+    imod D.on_req H i r wf order $$ HD with ⟨HD, Hq'⟩
+    imodintro
+    iframe HC HD Hq Hq'
+  on_turn H i r wf order hr ht := by
+    iintro ⟨HC, HD⟩ ⟨Hq, Hq'⟩
+    imod C.on_turn H i r wf order hr ht $$ HC Hq with ⟨HC, Hp⟩
+    imod D.on_turn H i r wf order hr ht $$ HD Hq' with ⟨HD, Hp'⟩
+    imodintro
+    iframe HC HD Hp Hp'
+  on_resp H i r v wf order hr := by
+    iintro ⟨HC, HD⟩ ⟨Hp, Hp'⟩
+    imod C.on_resp H i r v wf order hr $$ HC Hp with HC
+    imod D.on_resp H i r v wf order hr $$ HD Hp' with HD
+    imodintro
+    iframe HC HD
+  on_bad H i wf order := by
+    iintro ⟨HC, HD⟩
+    imod C.on_bad H i wf order $$ HC with HC
+    imod D.on_bad H i wf order $$ HD with HD
+    imodintro
+    iframe HC HD
+  on_refuse H i wf order hb := by
+    iintro ⟨HC, HD⟩
+    imod C.on_refuse H i wf order hb $$ HC with HC
+    imod D.on_refuse H i wf order hb $$ HD with HD
     imodintro
     iframe HC HD
 

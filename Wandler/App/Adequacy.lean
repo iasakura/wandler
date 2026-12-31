@@ -101,7 +101,7 @@ executions the HTTP history is one that `A` produces, no thread has panicked, an
 theorem App.adequacy (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] (program : Expr)
     (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
       hG.goose_localGS.goose_go_local_context = lctx →
-      ⊢@{IProp serverGF} httpInv (.ofApp A names) -∗ A.isApp names -∗
+      ⊢@{IProp serverGF} httpInv (Contract.ofApp A names).toOrdered -∗ A.isApp names -∗
         A.modelState names A.initial -∗
         ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
     {history : List NetEvent} {threads : List Expr} {machine : CfgState}
@@ -112,12 +112,13 @@ theorem App.adequacy (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] 
   -- the resources of `A`, from the empty record of the network
   have resources [hG : HeapGS .hasLC serverGF] :
       ⊢@{IProp serverGF} extsGlobalStart (GF := serverGF) g.globalWorld ={⊤}=∗
-        ∃ names : AppNames, httpInv (.ofApp A names) ∗ A.isApp names ∗
+        ∃ names : AppNames, httpInv (Contract.ofApp A names).toOrdered ∗ A.isApp names ∗
           A.modelState names A.initial := by
     iintro Hg
     ihave Hh := netHistory_start g.globalWorld $$ Hg
     rw [show extGlobal tcpExt g.globalWorld = [] from start.history]
     imod A.start with ⟨%names, Hstate, #Happ, Hinv⟩
+    rw [← Contract.toOrdered_inv]
     imod httpInv_alloc $$ Hh Hinv with Hhttp
     imodintro
     iexists names

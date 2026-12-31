@@ -41,7 +41,6 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 /-- The application that answers `r` with `f r`. -/
 def Contract.pure (f : Request → Response) : Contract GF where
   inv H := iprop(⌜Computes f H⌝)
-  queued _ _ := iprop(True)
   pre _ _ := iprop(True)
   post _ r v := iprop(⌜v = f r⌝)
   on_req H i r _ := by
@@ -50,10 +49,6 @@ def Contract.pure (f : Request → Response) : Contract GF where
     isplitr
     · ipureintro; exact h.snoc (by simp)
     · itrivial
-  on_turn H i r _ _ _ := by
-    iintro HC -
-    imodintro
-    iframe HC
   on_resp H i r v _ hr := by
     iintro %h %hv
     imodintro
@@ -75,7 +70,7 @@ def Contract.pure (f : Request → Response) : Contract GF where
 
 /-- Every history of a server for `f` answers requests with `f`. -/
 theorem pure_good (f : Request → Response) (h : List NetEvent) :
-    ⊢ httpInv (GF := GF) (Contract.pure f) -∗ tcpHalf (extGlobalGS tcpExt) h ={⊤, ⊤ ∖ ↑httpN}=∗
+    ⊢ httpInv (GF := GF) (Contract.pure f).toOrdered -∗ tcpHalf (extGlobalGS tcpExt) h ={⊤, ⊤ ∖ ↑httpN}=∗
       ⌜Wf (httpOf h) ∧ Computes f (httpOf h)⌝ :=
   httpInv_good_of_inv _ _ (fun _ => .rfl) h
 

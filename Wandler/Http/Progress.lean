@@ -198,11 +198,4 @@ theorem Settled.render {ss : Bytes} (hss : Settled ss) : Settled (ss ++ v.render
 
 end send
 
-/-- When the server may answer: `c` has more requests than responses. -/
-theorem wf_resp {h : List NetEvent} {c : Conn} {v : Response} (wf : Wf (httpOf h))
-    (hlt : (responsesOn c h).length < (requestsOn c h).length) :
-    Wf (httpOf h ++ [.resp ⟨c, (responsesOn c h).length⟩ v]) := by
-  rw [wf_snoc]
-  exact ⟨wf, (answered_httpOf c h).symm, by simpa [(asked_httpOf c h).1] using hlt⟩
-
 end Wandler

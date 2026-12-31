@@ -182,7 +182,7 @@ theorem App.commit {mask : CoPset} (maskHasApp : ↑appN ⊆ mask)
   iframe Hi
   ipureintro; exact hp'
 
-/-- One HTTP event that the model allows, and what it does to the log. The five updates of
+/-- One HTTP event that the model allows, and what it does to the log. The four updates of
 `Contract.ofApp` are instances. -/
 theorem App.event (H : List Event) (event : Event) (Before After : IProp GF)
     (hstep : ∀ log : A.Log,
@@ -213,10 +213,10 @@ theorem App.event (H : List Event) (event : Event) (Before After : IProp GF)
   imodintro
   iframe Hh Hinv HA
 
-/-- The contract of an application whose specification is the model `A`. -/
+/-- The contract of an application whose specification is the model `A`. It does not use the order
+of the requests of a connection, so it is one for every version of HTTP. -/
 def Contract.ofApp : Contract GF where
   inv history := iprop(ghostVar names.history (1 : Qp).half history ∗ A.isApp names)
-  queued requestId request := A.remaining names requestId (A.procedure request)
   pre requestId request := A.remaining names requestId (A.procedure request)
   post requestId _ response := A.remaining names requestId (.respond response)
   on_req H i r wf := by
@@ -247,10 +247,6 @@ def Contract.ofApp : Contract GF where
           obtain ⟨r', h'⟩ := Hdom j hj
           exact ⟨r', List.mem_append_left _ h'⟩
     · itrivial
-  on_turn H i r _ _ _ := by
-    iintro HC Hq
-    imodintro
-    iframe HC Hq
   on_resp H i r v wf hr := by
     iintro HC Hpost
     ihave Hdone : iprop(|={⊤ ∖ ↑httpN}=> (ghostVar names.history (1 : Qp).half (H ++ [.resp i v]) ∗
@@ -352,13 +348,13 @@ theorem App.start :
 /-- The main theorem: at any moment, the HTTP history computed from the network's record is
 well-formed, and the model `A` produces it. -/
 theorem ofApp_good (networkHistory : List NetEvent) :
-    ⊢ httpInv (GF := GF) (Contract.ofApp A names) -∗
+    ⊢ httpInv (GF := GF) (Contract.ofApp A names).toOrdered -∗
       A.isApp names -∗
       tcpHalf (extGlobalGS tcpExt) networkHistory ={⊤, ∅}=∗
       ⌜Wf (httpOf networkHistory) ∧ A.Produces (httpOf networkHistory)⌝ := by
   iintro #Hinv #Happ Hnet
   iapply httpInv_good _ A.Produces ∅ networkHistory $$ Hinv [] Hnet
-  rw [ofApp_inv]
+  rw [Contract.toOrdered_inv, ofApp_inv]
   iintro ⟨>Hh, -⟩
   unfold App.isApp
   imod inv_acc (E := ⊤ ∖ ↑httpN) (N := appN) appN_sub $$ Happ with ⟨>Hbody, -⟩

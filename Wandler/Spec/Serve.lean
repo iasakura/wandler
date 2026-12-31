@@ -26,12 +26,15 @@ variable [package_sem : github_com.iasakura.wandler.Assumptions]
 it runs, and also after it has returned, as `httpInv C` is an invariant. By `httpInv_good`, every
 history of the server is then well-formed and has whatever property `C.inv` implies.
 
+`Serve` speaks only HTTP/1.1, so `C` may rely on its order (`OrderedContract`). An application
+with a `Contract`, which does not, is served as `C.toOrdered`.
+
 It is a safety property. It does not say that a request is ever answered, or that `Serve` ever
 returns. -/
 abbrev github_com.iasakura.wandler.Serve.spec : Prop :=
-  ∀ (C : Contract GF) (l : w64) (h : GoInterfaceOk),
+  ∀ (C : OrderedContract GF) (l : w64) (h : GoInterfaceOk),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        isHandler C h ∗ httpInv C }}
+        isHandler C.pre C.post h ∗ httpInv C }}
       (App (App (Val (@! Serve)) (Val #l)) (Val #(interface.ok h)))
     {{ RET #(); True }}
 
@@ -44,25 +47,27 @@ it may also write there. -/
 example (p : Loc) (v : w64) : Fractional fun q => (p ↦{DFrac.own q} v : IProp GF) :=
   ⟨typedPointsto_frac_add p v⟩
 
-/-- As `isHandler C h`, but `h.ServeHTTP` may use `R` while it runs: each call gets a share, and gives
-it back when it returns. -/
-def isHandlerUsing (R : Qp → IProp GF) (C : Contract GF) (h : GoInterfaceOk) : IProp GF :=
+/-- As `isHandler pre post h`, but `h.ServeHTTP` may use `R` while it runs: each call gets a share, and
+gives it back when it returns. -/
+def isHandlerUsing (R : Qp → IProp GF) (pre : ReqId → Wandler.Request → IProp GF)
+    (post : ReqId → Wandler.Request → Response → IProp GF) (h : GoInterfaceOk) : IProp GF :=
   iprop(□ ∀ (w : Loc) (p : Loc) (i : ReqId) (r : Wandler.Request) (q : Qp),
-    {{ ownRequest p r ∗ ownWriter w .initial ∗ C.pre i r ∗ R q }}
+    {{ ownRequest p r ∗ ownWriter w .initial ∗ pre i r ∗ R q }}
       (App (App (Val #(methods h.ty go!"ServeHTTP" h.v)) (Val #w)) (Val #p))
-    {{ (v : Response), RET #(); ownWriter w v ∗ ⌜v.Valid⌝ ∗ C.post i r v ∗ R q }})
+    {{ (v : Response), RET #(); ownWriter w v ∗ ⌜v.Valid⌝ ∗ post i r v ∗ R q }})
 
-instance isHandlerUsing_persistent (R : Qp → IProp GF) (C : Contract GF) (h : GoInterfaceOk) :
-    Persistent (isHandlerUsing R C h) := by
+instance isHandlerUsing_persistent (R : Qp → IProp GF) (pre : ReqId → Wandler.Request → IProp GF)
+    (post : ReqId → Wandler.Request → Response → IProp GF) (h : GoInterfaceOk) :
+    Persistent (isHandlerUsing R pre post h) := by
   unfold isHandlerUsing; infer_instance
 
 /-- The caller of `Serve` hands over all of `R`, and has all of it again when `Serve` returns. So no
 call of the handler still has a share: all calls have returned, and there will be no other. The caller
 may then close what the handlers used. -/
 abbrev github_com.iasakura.wandler.Serve.returns_spec : Prop :=
-  ∀ (R : Qp → IProp GF) [Fractional R] (C : Contract GF) (l : w64) (h : GoInterfaceOk),
+  ∀ (R : Qp → IProp GF) [Fractional R] (C : OrderedContract GF) (l : w64) (h : GoInterfaceOk),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        isHandlerUsing R C h ∗ httpInv C ∗ R 1 }}
+        isHandlerUsing R C.pre C.post h ∗ httpInv C ∗ R 1 }}
       (App (App (Val (@! Serve)) (Val #l)) (Val #(interface.ok h)))
     {{ RET #(); R 1 }}
 

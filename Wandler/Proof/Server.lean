@@ -306,7 +306,7 @@ theorem wp_server_isStopping (s : Loc) :
 
 /-- `read` is `tcp.Read`, except that it may fail and drop the data. Then the connection is of no more
 use. -/
-theorem wp_server_read (C : Contract GF) (γhttp : GName) (s c : Loc) (number : w64) (q : Qp)
+theorem wp_server_read (C : OrderedContract GF) (γhttp : GName) (s c : Loc) (number : w64) (q : Qp)
     (idle : Bool) (rs ss : Bytes) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt γhttp C ∗
         isServer γ R s ∗ ownStarted γ c number q ∗ ownConn γhttp number rs ss }}
@@ -356,7 +356,7 @@ theorem wp_server_read (C : Contract GF) (γhttp : GName) (s c : Loc) (number : 
       | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
 
 /-- A connection ends, and gives its share back. -/
-theorem wp_server_finish (C : Contract GF) (γhttp : GName) (s c : Loc) (number : w64) (q : Qp) :
+theorem wp_server_finish (C : OrderedContract GF) (γhttp : GName) (s c : Loc) (number : w64) (q : Qp) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt γhttp C ∗
         isServer γ R s ∗ ownStarted γ c number q ∗ R q }}
       (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"finish")) (Val #c))
@@ -406,7 +406,7 @@ theorem wp_server_finish (C : Contract GF) (γhttp : GName) (s c : Loc) (number 
   itrivial
 
 /-- `stop` ends when all connections have given their shares back. -/
-theorem wp_server_stop (C : Contract GF) (γhttp : GName) (s : Loc) :
+theorem wp_server_stop (C : OrderedContract GF) (γhttp : GName) (s : Loc) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt γhttp C ∗
         isServer γ R s ∗ ownServing γ }}
       (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"stop")) (Val #()))
