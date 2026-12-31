@@ -35,6 +35,9 @@ def Read.impl : val := λ: "c" "max", ExternalOp tcpExt.name "Read" ("c", "max")
 /-- Type: func(uint64, string) bool -/
 def Write.impl : val := λ: "c" "data", ExternalOp tcpExt.name "Write" ("c", "data")
 
+/-- Type: func(uint64) string -/
+def RemoteAddr.impl : val := λ: "c", ExternalOp tcpExt.name "RemoteAddr" "c"
+
 /-- Type: func(uint64) -/
 def Close.impl : val := λ: "c", ExternalOp tcpExt.name "Close" "c"
 

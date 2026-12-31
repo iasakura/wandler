@@ -123,6 +123,9 @@ panic. When another handler panics, the server logs it, answers 500 and closes t
 other connections go on. A panic in a goroutine that a handler starts ends the program, as with
 `net/http`.
 
+A handler sees the address of the client in `Request.RemoteAddr`. The model says nothing about it: the
+theorems hold whatever the addresses are, and none is about them.
+
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that `tcp/tcp.go` does nothing
 that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and `fail`
 in `cmd/docs/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go`

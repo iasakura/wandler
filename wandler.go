@@ -126,6 +126,7 @@ func Serve(l uint64, h Handler) {
 // the server ends the connection.
 func (s *server) serveConn(c *conn, h Handler) {
 	defer s.finish(c)
+	addr := tcp.RemoteAddr(c.number)
 	buf := ""
 	for {
 		verdict, r, rest := parseRequest(buf)
@@ -143,6 +144,7 @@ func (s *server) serveConn(c *conn, h Handler) {
 		}
 		// The request belongs to the handler from its call on.
 		closing := wantsClose(r)
+		r.RemoteAddr = addr
 		w := &ResponseWriter{status: 200}
 		if !callHandler(h, w, r) {
 			tcp.Write(c.number, renderResponse(500, nil, []byte("Internal Server Error\n"), true))

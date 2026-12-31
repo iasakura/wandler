@@ -92,6 +92,15 @@ theorem wp_Write (C : Contract GF) (γ : GName) (c : w64) (rs ss : Bytes) (n : N
     simp only [Bool.false_eq_true, ↓reduceIte]
     itrivial
 
+theorem wp_RemoteAddr (c : w64) :
+    {{ (True : IProp GF) }} (App (Val (@! tcp.RemoteAddr)) (Val #c))
+    {{ (addr : GoString), RET #addr; True }} := by
+  wp_start
+  iapply wp_tcpRemoteAddr
+  iintro %addr
+  iapply HΦ
+  itrivial
+
 theorem wp_Close (C : Contract GF) (γ : GName) (c : w64) :
     {{ httpInvAt γ C }} (App (Val (@! tcp.Close)) (Val #c)) {{ RET #(); (True : IProp GF) }} := by
   wp_start as #Hinv

@@ -95,6 +95,30 @@ func TestWriteIsLinear(t *testing.T) {
 	}
 }
 
+// The handler sees the address of the client, for each request of a connection.
+func TestRemoteAddr(t *testing.T) {
+	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) { w.Write(r.RemoteAddr) })
+	for range 2 {
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		in := bufio.NewReader(c)
+		for range 2 {
+			io.WriteString(c, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+			resp, err := http.ReadResponse(in, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(resp.Body)
+			if want := c.LocalAddr().String(); err != nil || string(got) != want {
+				t.Errorf("%q, %v, not %q", got, err, want)
+			}
+		}
+	}
+}
+
 // A client reads the fields that the handler added, in order, next to those of the server.
 func TestAddHeader(t *testing.T) {
 	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) {

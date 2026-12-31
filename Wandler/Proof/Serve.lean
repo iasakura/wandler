@@ -86,6 +86,7 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : Contract GF) (γ : GName) (γs :
   · unfold ownStarted; icases Hstarted with ⟨#H, -⟩; iexact H
   unfold isConn
   wp_apply wp_with_defer as %defer defer
+  wp_apply wp_RemoteAddr as %addr -
   ihave HI : (∃ (buf rs ss : GoString) (n : Nat),
       "buf" ∷ buf_ptr ↦ buf ∗
       "Hc" ∷ ownConn γ c rs ss ∗ "Hpending" ∷ pending C c buf n ∗
@@ -153,6 +154,9 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : Contract GF) (γ : GName) (γs :
         messages_done parseRequest_stable Hparse]; rfl
     wp_auto_lc 1
     wp_apply wp_wantsClose $$ [$Hr] as Hr
+    unfold ownRequest
+    icases Hr with ⟨%reqFields, %-, Hr, HreqFields⟩
+    wp_auto
     icases pending_done C c n Hparse $$ Hpending with ⟨Hqueued, Hpending⟩
     imod http_turn C γ c rs ss n r Hn Hmsg $$ Hinv Hc Hqueued Hlc1 with ⟨Hc, Hpre⟩
     ihave Hw : (ownWriter «$r0_ptr» .initial : IProp GF) $$ [«$r0»]
@@ -167,8 +171,11 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : Contract GF) (γ : GName) (γs :
       isplitl []
       · iapply ownSlice_nil
       · iapply ownSliceCap_nil
-    wp_apply wp_callHandler R C h _ _ ⟨c, n⟩ r q $$ [$Hhandler $Hr $Hw $Hpre $HR]
+    wp_apply wp_callHandler R C h _ _ ⟨c, n⟩ r q $$ [$Hhandler Hr HreqFields $Hw $Hpre $HR]
       as %v ⟨Hw, %Hvalid, Hpost, HR⟩
+    · unfold ownRequest
+      iexists reqFields, addr
+      iframe
     unfold ownWriter
     icases Hw with ⟨%fields, %body, Hw, Hfields, -, Hbody, -⟩
     have Hstatus : v.status < 2 ^ 64 := by have := Hvalid.1.2.1; omega

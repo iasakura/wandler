@@ -42,6 +42,9 @@ noncomputable def Read [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Write [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Write"
 
+noncomputable def RemoteAddr [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.RemoteAddr"
+
 noncomputable def Close [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Close"
 
@@ -87,6 +90,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Accept_unfold : FuncUnfold Accept [] Accept.impl
   Read_unfold : FuncUnfold Read [] Read.impl
   Write_unfold : FuncUnfold Write [] Write.impl
+  RemoteAddr_unfold : FuncUnfold RemoteAddr [] RemoteAddr.impl
   Close_unfold : FuncUnfold Close [] Close.impl
 
 attribute [instance] Assumptions.Listen_unfold
@@ -94,6 +98,7 @@ attribute [instance] Assumptions.Listen_unfold
   Assumptions.Accept_unfold
   Assumptions.Read_unfold
   Assumptions.Write_unfold
+  Assumptions.RemoteAddr_unfold
   Assumptions.Close_unfold
 
 end github_com.iasakura.wandler.tcp
