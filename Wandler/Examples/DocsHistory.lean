@@ -1,6 +1,7 @@
 /-
 What a client can see of the document app: theorems about the HTTP histories that the model
-produces. They do not mention actions or states.
+produces. They do not mention actions or states. As in `Docs.lean`, those named `_environment` are
+for an application whose state other things change too.
 -/
 module
 
@@ -134,11 +135,11 @@ end responses
 /-! ## Who has seen a document -/
 
 section runs
-variable {settings : DocSettings}
+variable {settings : DocSettings} {environment : Environment}
 
 /-- A user who could read `doc` from the start has logged in. -/
 def ReaderLoggedIn (settings : DocSettings) (doc : DocName)
-    (trace : List (TraceItem (docApp settings docProcedure))) : Prop :=
+    (trace : List (TraceItem (docApp settings docProcedure environment))) : Prop :=
   ∃ (requestId : ReqId) (user : UserName) (password : Password) (result : DocResult)
     (stateBefore : DocState),
     user ∈ settings.initial.readersOf doc ∧ settings.passwordOf user = some password ∧
@@ -191,15 +192,23 @@ theorem Closed.step {doc : DocName} {before after : DocState} {action : DocActio
     · exact closed.readers user reader
   | _ => exact closed.readers user reader
 
-theorem closed_or_loggedIn (noTokens : ∀ token user,
+theorem Closed.environmentActs {doc : DocName} {before after : DocState}
+    (issues : IssuesNoToken environment) (gives : GivesNoPermission environment)
+    (closed : Closed settings doc before) (change : environment before after) :
+    Closed settings doc after where
+  readers user reader := closed.readers user (gives _ _ _ _ change reader)
+  tokens token user valid := closed.tokens token user (issues _ _ _ _ change valid)
+
+theorem closed_or_loggedIn_environment (issues : IssuesNoToken environment)
+    (gives : GivesNoPermission environment) (noTokens : ∀ token user,
       settings.initial.tokenStatus token ≠ .valid user) (doc : DocName)
-    {trace : List (TraceItem (docApp settings docProcedure))} {state : DocState}
-    {pending : (docApp settings docProcedure).Pending}
-    (run : (docApp settings docProcedure).Run trace state pending) :
+    {trace : List (TraceItem (docApp settings docProcedure environment))} {state : DocState}
+    {pending : (docApp settings docProcedure environment).Pending}
+    (run : (docApp settings docProcedure environment).Run trace state pending) :
     Closed settings doc state ∨ ReaderLoggedIn settings doc trace := by
   induction trace using snocInduction generalizing state pending with
   | nil =>
-    generalize hU : ([] : List (TraceItem (docApp settings docProcedure))) = U at run
+    generalize hU : ([] : List (TraceItem (docApp settings docProcedure environment))) = U at run
     cases run with
     | start => exact .inl ⟨fun _ h => h, fun token user h => absurd h (noTokens token user)⟩
     | _ => simp at hU
@@ -213,27 +222,48 @@ theorem closed_or_loggedIn (noTokens : ∀ token user,
         refine (closed.step step).imp id fun ⟨u, p, reader, right, h⟩ => ?_
         subst h
         exact ⟨i, u, p, x, _, reader, right, List.mem_append_right _ (List.mem_singleton.2 rfl)⟩
+      | environment _ _ =>
+        obtain ⟨rfl, rfl, change⟩ := moves
+        exact .inl (closed.environmentActs issues gives change)
     · exact .inr ⟨i, u, p, x, s, reader, right, List.mem_append_left _ h⟩
 
-theorem content_initial {trace : List (TraceItem (docApp settings docProcedure))}
-    {state : DocState} {pending : (docApp settings docProcedure).Pending}
-    (run : (docApp settings docProcedure).Run trace state pending) (doc : DocName) :
+theorem closed_or_loggedIn (noTokens : ∀ token user,
+      settings.initial.tokenStatus token ≠ .valid user) (doc : DocName)
+    {trace : List (TraceItem (docApp settings docProcedure))} {state : DocState}
+    {pending : (docApp settings docProcedure).Pending}
+    (run : (docApp settings docProcedure).Run trace state pending) :
+    Closed settings doc state ∨ ReaderLoggedIn settings doc trace :=
+  closed_or_loggedIn_environment (fun _ _ _ _ change => change.elim)
+    (fun _ _ _ _ change => change.elim) noTokens doc run
+
+theorem content_initial_environment (keeps : KeepsContents environment)
+    {trace : List (TraceItem (docApp settings docProcedure environment))}
+    {state : DocState} {pending : (docApp settings docProcedure environment).Pending}
+    (run : (docApp settings docProcedure environment).Run trace state pending) (doc : DocName) :
     state.content doc = settings.initial.content doc := by
   refine App.Run.stable (trace := []) (fun state : DocState =>
     state.content doc = settings.initial.content doc) (fun _ _ _ _ step h => ?_)
-    (fun _ _ run => ?_) run
+    (fun _ _ run => ?_) run fun _ _ change h => (keeps _ _ doc change).trans h
   · cases step <;> exact h
-  · generalize hU : ([] : List (TraceItem (docApp settings docProcedure))) = U at run
+  · generalize hU : ([] : List (TraceItem (docApp settings docProcedure environment))) = U at run
     cases run with
     | start => rfl
     | _ => simp at hU
 
+theorem content_initial {trace : List (TraceItem (docApp settings docProcedure))}
+    {state : DocState} {pending : (docApp settings docProcedure).Pending}
+    (run : (docApp settings docProcedure).Run trace state pending) (doc : DocName) :
+    state.content doc = settings.initial.content doc :=
+  content_initial_environment (fun _ _ _ change => change.elim) run doc
+
 /-- Before the content of a document leaves, one who could read it from the start logs in with the
 right password. -/
-theorem document_needs_login (login : settings.loginOf = loginOf) (token : settings.tokenOf = tokenOf)
+theorem document_needs_login_environment (issues : IssuesNoToken environment)
+    (gives : GivesNoPermission environment) (keeps : KeepsContents environment)
+    (login : settings.loginOf = loginOf) (token : settings.tokenOf = tokenOf)
     (noTokens : ∀ token user, settings.initial.tokenStatus token ≠ .valid user)
     {before after : List Event} {requestId : ReqId} {response : Response}
-    (produces : (docApp settings docProcedure).Produces
+    (produces : (docApp settings docProcedure environment).Produces
       (before ++ .resp requestId response :: after))
     (notFixed : response.body ∉ fixedBodies) (notRefused : response ≠ .badRequest) :
     ∃ doc, response.body = settings.initial.content doc ∧
@@ -256,8 +286,9 @@ theorem document_needs_login (login : settings.loginOf = loginOf) (token : setti
   obtain ⟨beforeRead, afterRead, rfl⟩ := List.append_of_mem read
   obtain ⟨_, _, _, runBefore, -, step⟩ := run.at_action
   obtain ⟨may, rfl⟩ := DocStep.read_content step
-  refine ⟨doc, shown.trans (content_initial runBefore doc), ?_⟩
-  rcases closed_or_loggedIn noTokens doc runBefore with closed | ⟨i, user, password, _, _, reader, right, h⟩
+  refine ⟨doc, shown.trans (content_initial_environment keeps runBefore doc), ?_⟩
+  rcases closed_or_loggedIn_environment issues gives noTokens doc runBefore with
+    closed | ⟨i, user, password, _, _, reader, right, h⟩
   · exact absurd may (closed.not_mayRead _)
   obtain ⟨loginRequest, arrived, uses⟩ := runBefore.action_allowed
     (fun request => docProcedure_uses settings request login token) h
@@ -265,14 +296,30 @@ theorem document_needs_login (login : settings.loginOf = loginOf) (token : setti
   rw [httpEvents_append]
   exact List.mem_append_left _ arrived
 
+/-- Before the content of a document leaves, one who could read it from the start logs in with the
+right password. -/
+theorem document_needs_login (login : settings.loginOf = loginOf) (token : settings.tokenOf = tokenOf)
+    (noTokens : ∀ token user, settings.initial.tokenStatus token ≠ .valid user)
+    {before after : List Event} {requestId : ReqId} {response : Response}
+    (produces : (docApp settings docProcedure).Produces
+      (before ++ .resp requestId response :: after))
+    (notFixed : response.body ∉ fixedBodies) (notRefused : response ≠ .badRequest) :
+    ∃ doc, response.body = settings.initial.content doc ∧
+      ∃ (loginId : ReqId) (loginRequest : Request) (user : UserName) (password : Password),
+        user ∈ settings.initial.readersOf doc ∧ settings.passwordOf user = some password ∧
+        .req loginId loginRequest ∈ before ∧ loginOf loginRequest = some (user, password) :=
+  document_needs_login_environment (fun _ _ _ _ change => change.elim)
+    (fun _ _ _ _ change => change.elim) (fun _ _ _ change => change.elim)
+    login token noTokens produces notFixed notRefused
+
 /-! ## What a logout does -/
 
 /-- Once the response to a logout has left, a GET request that arrives later with the same token does
 not succeed. -/
-theorem no_get_after_logout
+theorem no_get_after_logout_environment (keeps : KeepsLogouts environment)
     {beforeResponse between afterArrival later : List Event}
     {logoutId getId : ReqId} {logout get : Request} {loggedOut response : Response}
-    (produces : (docApp settings docProcedure).Produces
+    (produces : (docApp settings docProcedure environment).Produces
       (beforeResponse ++ .resp logoutId loggedOut :: (between ++ .req getId get :: (afterArrival ++
         .resp getId response :: later))))
     (wf : Wf (beforeResponse ++ .resp logoutId loggedOut :: (between ++ .req getId get ::
@@ -326,10 +373,28 @@ theorem no_get_after_logout
       · exact h
   obtain ⟨t4, t5, rfl⟩ := List.append_of_mem read
   rw [sameToken] at run wf revoked
-  have denied := no_read_after_logout_response run wf (later := t5)
+  have denied := no_read_after_logout_response_environment keeps run wf (later := t5)
     (beforeResponse := t1) (between := t2) (afterArrival := t4)
     (by simp only [List.append_assoc, List.cons_append]; rfl) revoked
   cases denied
+
+/-- Once the response to a logout has left, a GET request that arrives later with the same token does
+not succeed. -/
+theorem no_get_after_logout
+    {beforeResponse between afterArrival later : List Event}
+    {logoutId getId : ReqId} {logout get : Request} {loggedOut response : Response}
+    (produces : (docApp settings docProcedure).Produces
+      (beforeResponse ++ .resp logoutId loggedOut :: (between ++ .req getId get :: (afterArrival ++
+        .resp getId response :: later))))
+    (wf : Wf (beforeResponse ++ .resp logoutId loggedOut :: (between ++ .req getId get ::
+      (afterArrival ++ .resp getId response :: later))))
+    (asked : .req logoutId logout ∈ beforeResponse)
+    (isLogout : logout.method = ascii "POST" ∧ logout.pathSegments = some [ascii "logout"])
+    (succeeded : loggedOut.status = 200)
+    (isGet : get.method = ascii "GET") (sameToken : tokenOf get = tokenOf logout) :
+    response.status ≠ 200 :=
+  no_get_after_logout_environment (fun _ _ _ change => change.elim) produces wf asked isLogout
+    succeeded isGet sameToken
 
 end runs
 
