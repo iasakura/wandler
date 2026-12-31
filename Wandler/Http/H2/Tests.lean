@@ -1,0 +1,192 @@
+/-
+Examples of HTTP/2 frames, checked when this file is compiled.
+-/
+import Wandler.Http.H2.Read
+import Wandler.Http.H2.Connection
+
+namespace Wandler.H2.Tests
+
+/-- Octets, written in hexadecimal. -/
+def hex (s : String) : Bytes :=
+  let digits := s.toList.filter (· ≠ ' ') |>.map fun c =>
+    if c.isDigit then c.toNat - 48 else c.toLower.toNat - 87
+  let rec pairs : List Nat → Bytes
+    | high :: low :: rest => BitVec.ofNat 8 (high * 16 + low) :: pairs rest
+    | _ => []
+  pairs digits
+
+#guard hex "00 0a ff" = [0x00, 0x0a, 0xff]
+
+/-! What a client sends first: its preface, and a SETTINGS frame (3.4). -/
+
+#guard clientPreface = hex "505249202a20485454502f322e300d0a0d0a534d0d0a0d0a"
+
+-- An empty SETTINGS frame, and what follows it.
+#guard read (hex "000000 04 00 00000000" ++ hex "ff") = some (.ok (.settings []), hex "ff")
+-- MAX_CONCURRENT_STREAMS = 100 and INITIAL_WINDOW_SIZE = 65536.
+#guard read (hex "00000c 04 00 00000000 0003 00000064 0004 00010000") =
+  some (.ok (.settings [(3, 100), (4, 65536)]), [])
+#guard read (hex "000000 04 01 00000000") = some (.ok .settingsAck, [])
+
+-- A frame is not read before its last octet.
+#guard read (hex "000000 04 00 000000") = none
+#guard read (hex "000008 06 00 00000000 01020304050607") = none
+
+/-! A request without content: one HEADERS frame with END_STREAM and END_HEADERS (8.8.1). The
+fragment is `:method: GET`, `:scheme: http`, `:path: /` from the static table of HPACK. -/
+
+#guard read (hex "000003 01 05 00000001 828684") =
+  some (.ok (.headers 1 true true none (hex "828684") none), [])
+
+-- The reserved bit and an unused flag are ignored (4.1).
+#guard read (hex "000003 01 45 80000001 828684") =
+  some (.ok (.headers 1 true true none (hex "828684") none), [])
+
+-- With padding and a priority: Pad Length 2, exclusive dependency on stream 3, weight 16.
+#guard read (hex "00000b 01 2c 00000005 02 80000003 0f 828684 0000") =
+  some (.ok (.headers 5 false true (some ⟨true, 3, 0x0f⟩) (hex "828684") (some (hex "0000"))), [])
+
+/-! DATA (6.1). -/
+
+#guard read (hex "000005 00 01 00000001 68656c6c6f") =
+  some (.ok (.data 1 true (ascii "hello") none), [])
+-- Padding counts for the length of the payload, and for flow control.
+#guard read (hex "000009 00 08 00000001 03 68656c6c6f 000000") =
+  some (.ok (.data 1 false (ascii "hello") (some (hex "000000"))), [])
+#guard (Frame.data 1 false (ascii "hello") (some (hex "000000"))).payloadLength = 9
+
+/-! The other frames. -/
+
+#guard read (hex "000005 02 00 00000003 00000001 ff") =
+  some (.ok (.priority 3 ⟨false, 1, 0xff⟩), [])
+#guard read (hex "000004 03 00 00000001 00000008") = some (.ok (.rstStream 1 8), [])
+#guard read (hex "000008 06 01 00000000 0102030405060708") =
+  some (.ok (.ping true (hex "0102030405060708")), [])
+#guard read (hex "00000a 07 00 00000000 00000005 00000001 6f6b") =
+  some (.ok (.goaway 5 1 (ascii "ok")), [])
+#guard read (hex "000004 08 00 00000000 00010000") = some (.ok (.windowUpdate 0 65536), [])
+#guard read (hex "000002 09 04 00000001 8284") = some (.ok (.continuation 1 true (hex "8284")), [])
+#guard read (hex "000001 f0 00 00000001 00") = some (.ok (.unknown 0xf0 1 (hex "00")), [])
+
+/-! Frames that a receiver refuses (6, 4.2). -/
+
+-- DATA on stream 0, and padding that is longer than the rest of the payload.
+#guard read (hex "000000 00 00 00000000") = some (.error (.connection .protocolError), [])
+#guard read (hex "000002 00 08 00000001 02 00") = some (.error (.connection .protocolError), [])
+-- PRIORITY of a wrong size is an error of its stream only.
+#guard read (hex "000004 02 00 00000003 00000001") = some (.error (.stream 3 .frameSizeError), [])
+#guard read (hex "000003 03 00 00000001 000000") = some (.error (.connection .frameSizeError), [])
+#guard read (hex "000000 04 00 00000001") = some (.error (.connection .protocolError), [])
+#guard read (hex "000005 04 00 00000000 0003000000") =
+  some (.error (.connection .frameSizeError), [])
+#guard read (hex "000006 04 01 00000000 000300000064") =
+  some (.error (.connection .frameSizeError), [])
+#guard read (hex "000007 06 00 00000000 01020304050607") =
+  some (.error (.connection .frameSizeError), [])
+-- A window increment of 0: an error of the stream, or of the connection for stream 0.
+#guard read (hex "000004 08 00 00000003 00000000") = some (.error (.stream 3 .protocolError), [])
+#guard read (hex "000004 08 00 00000000 80000000") =
+  some (.error (.connection .protocolError), [])
+#guard read (hex "000000 09 04 00000000") = some (.error (.connection .protocolError), [])
+
+/-! What a sender writes is read back. -/
+
+def sample : List Frame :=
+  [.data 1 true (ascii "hello") none,
+   .data 3 false (ascii "hello") (some (hex "0000")),
+   .headers 1 true true none (hex "828684") none,
+   .headers 5 false false (some ⟨true, 3, 0x0f⟩) (hex "828684") (some (hex "00")),
+   .priority 3 ⟨false, 1, 0xff⟩,
+   .rstStream 1 8,
+   .settings [(3, 100), (4, 65536)],
+   .settingsAck,
+   .pushPromise 1 true 2 (hex "828684") none,
+   .ping false (hex "0102030405060708"),
+   .goaway 5 0 [],
+   .windowUpdate 0 1,
+   .windowUpdate 7 (2 ^ 31 - 1),
+   .continuation 1 true (hex "8284")]
+
+#guard sample.all fun frame => read frame.encode = some (.ok frame, [])
+#guard (Frame.settings []).encode = hex "000000 04 00 00000000"
+#guard (Frame.headers 1 true true none (hex "828684") none).encode =
+  hex "000003 01 05 00000001 828684"
+
+/-! ## Messages (section 8) -/
+
+def field (name value : String) : Field := ⟨ascii name, ascii value⟩
+
+/-- 8.8.1: the request `GET /resource` with `Host: example.org` and `Accept: image/jpeg`. -/
+def requestFields : List Field :=
+  [field ":method" "GET", field ":scheme" "https", field ":authority" "example.org",
+    field ":path" "/resource", field "host" "example.org", field "accept" "image/jpeg"]
+
+def request : Request :=
+  ⟨ascii "GET", ascii "/resource", [field "host" "example.org", field "accept" "image/jpeg"], []⟩
+
+theorem requestFields_isRequest : IsRequest requestFields [] request := by
+  have h := @IsRequest.request requestFields
+    [field "host" "example.org", field "accept" "image/jpeg"]
+    (ascii "GET") (ascii "/resource") [] (some (ascii "example.org"))
+    ⟨[field ":method" "GET", field ":scheme" "https", field ":authority" "example.org",
+        field ":path" "/resource"], ascii "https", rfl, by decide,
+      .cons _ (.cons _ (.swap _ _ _)), by decide, by decide, by decide⟩
+    (by decide) (by decide) (by decide)
+  exact h
+
+-- Without `:path`, with a field of HTTP/1.1, or with a wrong length, a message is no request.
+#guard ¬ NoConnectionFields [field "connection" "close"]
+#guard ¬ NoConnectionFields [field "te" "gzip"]
+#guard NoConnectionFields [field "te" "trailers"]
+#guard ¬ ValidField (field "Accept" "image/jpeg")
+#guard ¬ ContentLengthIs [field "content-length" "3"] 2
+
+-- Cookies arrive in pieces, and a handler gets one field (8.2.3).
+#guard joinCookies [field "cookie" "a=b", field "accept" "x", field "cookie" "c=d"] =
+  [field "cookie" "a=b; c=d", field "accept" "x"]
+
+/-- A response without content. -/
+def responseFields : List Field := [field ":status" "200", field "content-length" "0"]
+
+theorem responseFields_isResponse : IsResponse responseFields [] ⟨200, [], []⟩ := by
+  have h := @IsResponse.response responseFields [field "content-length" "0"] 200 []
+    ⟨ascii "200", rfl, rfl, by decide, by decide⟩ (by decide) (by decide) (by decide) (by decide)
+    (by decide)
+  exact h
+
+#guard responseSection ⟨200, [field "Set-Cookie" "a=1"], ascii "hi"⟩ =
+  [field ":status" "200", field "content-length" "2", field "set-cookie" "a=1"]
+
+/-! ## A connection (sections 5 and 8.1)
+
+The rules take the header compression as an argument. Here it compresses nothing. -/
+
+def block (fields : List Field) : Bytes :=
+  fields.flatMap fun field => field.name ++ [0] ++ field.value ++ [0]
+
+def plain : Compression where
+  Table := Unit
+  initial := ()
+  IsFieldBlock _ _ octets fields _ := octets = block fields
+
+/-- The client's SETTINGS frame, the request of 8.8.1 in one HEADERS frame on stream 1, the
+server's SETTINGS frame, and a response in one HEADERS frame: the request arrives, the response
+leaves, and the stream is closed. -/
+example :
+    ∃ started, Receives plain (State.initial plain) (.frame (.settings [])) (.next started none) ∧
+    ∃ asked, Receives plain started (.block 1 true (block requestFields))
+      (.next asked (some (1, some request))) ∧
+    ∃ served, Sends plain asked (.frame (.settings [])) served none ∧
+    ∃ closed, Sends plain served (.block 1 true (block responseFields)) closed
+      (some (1, ⟨200, [], []⟩)) ∧
+    closed.Closed 1 := by
+  refine ⟨_, Receives.settings (client := {}) rfl (fun _ _ h => nomatch h), ?_⟩
+  refine ⟨_, Receives.opensAndEnds (fields := requestFields) (decoder := ())
+    (request := some request) rfl rfl (by decide) (by decide) (fun _ h => nomatch h)
+    requestFields_isRequest, ?_⟩
+  refine ⟨_, Sends.settings, ?_⟩
+  refine ⟨_, Sends.responseWithoutContent (fields := responseFields) (encoder := ())
+    (stream := ⟨.ended, .none, 65535⟩) rfl rfl rfl rfl responseFields_isResponse, ?_⟩
+  exact ⟨by decide, rfl⟩
+
+end Wandler.H2.Tests
