@@ -160,6 +160,115 @@ theorem lower_read (token : Token) (doc : DocName) :
   · intro _ _ _ eq
     cases eq
 
+section stores
+variable (first second : Token) (user : UserName) (doc : DocName) (secret : Bytes)
+
+/-- At the start, the request with the first token may take the user off the readers. -/
+theorem unshare_at_start :
+    unshareWithoutToken first doc user (twoTokens first second user doc secret) =
+      .write {[DocKey.readers doc := DocValue.readers []]} .done := by
+  have status : (stateOf (twoTokens first second user doc secret)).tokenStatus first =
+      .valid user := by
+    simp [tokenStatus_stateOf, twoTokens, DocValue.token?]
+  have readers : (stateOf (twoTokens first second user doc secret)).readersOf doc = [user] := by
+    simp [readersOf_stateOf, twoTokens, DocValue.readers?]
+  simp [unshareWithoutToken, readerOf, status, readers]
+
+theorem logout_at_start :
+    logoutTransaction first (twoTokens first second user doc secret) =
+      .write {[DocKey.token first := DocValue.token .revoked]} .done := by
+  have status : (stateOf (twoTokens first second user doc secret)).tokenStatus first =
+      .valid user := by
+    simp [tokenStatus_stateOf, twoTokens, DocValue.token?]
+  simp [logoutTransaction, status]
+
+/-- After the logout with the first token, the second token still reads the document. -/
+theorem read_after_logout (differ : first ≠ second) :
+    readTransaction second doc
+        ({[DocKey.token first := DocValue.token .revoked]} ∪
+          twoTokens first second user doc secret) =
+      .done (.content secret) := by
+  have status : (stateOf ({[DocKey.token first := DocValue.token .revoked]} ∪
+      twoTokens first second user doc secret)).tokenStatus second = .valid user := by
+    simp [tokenStatus_stateOf, twoTokens, DocValue.token?, differ]
+  have readers : (stateOf ({[DocKey.token first := DocValue.token .revoked]} ∪
+      twoTokens first second user doc secret)).readersOf doc = [user] := by
+    simp [readersOf_stateOf, twoTokens, DocValue.readers?]
+  have content : (stateOf ({[DocKey.token first := DocValue.token .revoked]} ∪
+      twoTokens first second user doc secret)).content doc = secret := by
+    simp [content_stateOf, twoTokens, DocValue.content?]
+  simp [readTransaction, readerOf, status, readers, content]
+
+end stores
+
+/-- The server with `unshareWithoutToken` has the history: the logout commits between the snapshot
+and the commit of the removal, and the two do not write the same key. -/
+theorem lateUnshare_under_snapshot (procedureOf : Request → Procedure DocAction DocResult)
+    {unshareRequest logoutRequest readRequest : Request} (differ : first ≠ second)
+    (unshares : procedureOf unshareRequest = unshareProcedure first doc user)
+    (logsOut : procedureOf logoutRequest = logoutProcedure first)
+    (reads : procedureOf readRequest = readProcedure second doc) :
+    (Snapshot.app (twoTokens first second user doc secret) fun request =>
+      Snapshot.lower 0
+        ((procedureOf request).carryOut (carryOutWithoutToken settings))).Produces
+      (lateUnshare secret unshareRequest logoutRequest readRequest) := by
+  let server := Snapshot.app (twoTokens first second user doc secret) fun request =>
+    Snapshot.lower 0 ((procedureOf request).carryOut (carryOutWithoutToken settings))
+  have doesUnshare : server.procedure unshareRequest = _ :=
+    (congrArg (fun procedure =>
+      Snapshot.lower 0 (procedure.carryOut (carryOutWithoutToken settings))) unshares).trans
+      (lower_unshareWithoutToken settings first doc user)
+  have doesLogout : server.procedure logoutRequest = _ :=
+    (congrArg (fun procedure =>
+      Snapshot.lower 0 (procedure.carryOut (carryOutWithoutToken settings))) logsOut).trans
+      (lower_logout settings first)
+  have doesRead : server.procedure readRequest = _ :=
+    (congrArg (fun procedure =>
+      Snapshot.lower 0 (procedure.carryOut (carryOutWithoutToken settings))) reads).trans
+      (lower_read settings second doc)
+  have r0 : server.Run [] { store := twoTokens first second user doc secret, commits := [] }
+    (fun _ => none) := .start
+  have r1 := App.Run.requestArrives ⟨1, 0⟩ unshareRequest r0
+  have r2 := App.Run.requestArrives ⟨2, 0⟩ logoutRequest r1
+  rw [doesUnshare, doesLogout] at r2
+  -- both transactions start, with the first token valid
+  have r3 := App.Run.actionHappens (A := server) (requestId := ⟨1, 0⟩) (action := .begin) r2
+    (by simp [App.Pending.set]; rfl) Snapshot.Step.begin
+  have r4 := App.Run.actionHappens (A := server) (requestId := ⟨2, 0⟩) (action := .begin) r3
+    (by simp [App.Pending.set]; rfl) Snapshot.Step.begin
+  -- the logout commits and is answered
+  have r5 := App.Run.actionHappens (A := server) (requestId := ⟨2, 0⟩)
+    (action := .commit 0 {[DocKey.token first := DocValue.token .revoked]})
+    (result := .committed) r4
+    (by simp [App.Pending.set, logout_at_start]; rfl)
+    (Snapshot.Step.commit (by simp [Snapshot.NoConflict]))
+  have r6 := App.Run.responseLeaves (requestId := ⟨2, 0⟩) (response := loggedOut) r5
+    (by simp [App.Pending.set])
+  -- the second token reads the document
+  have r7 := App.Run.requestArrives ⟨3, 0⟩ readRequest r6
+  rw [doesRead] at r7
+  have r8 := App.Run.actionHappens (A := server) (requestId := ⟨3, 0⟩) (action := .begin) r7
+    (by simp [App.Pending.set]; rfl) Snapshot.Step.begin
+  have r9 := App.Run.responseLeaves (requestId := ⟨3, 0⟩)
+    (response := { status := 200, body := secret }) r8
+    (by simp [App.Pending.set, read_after_logout _ _ _ _ _ differ])
+  -- the removal commits: the logout wrote the token, and it writes the readers
+  have r10 := App.Run.actionHappens (A := server) (requestId := ⟨1, 0⟩)
+    (action := .commit 0 {[DocKey.readers doc := DocValue.readers []]})
+    (result := .committed) r9
+    (by simp [App.Pending.set, unshare_at_start]; rfl)
+    (Snapshot.Step.commit (by
+      intro other isLater key written
+      simp only [List.drop_zero, List.nil_append, List.mem_singleton] at isLater
+      subst isLater
+      simp only [GMap.mem_iff, GMap.lookup_singleton_iff] at written ⊢
+      split at written
+      · next same => subst same; simp
+      · cases written))
+  have r11 := App.Run.responseLeaves (requestId := ⟨1, 0⟩) (response := unshared) r10
+    (by simp [App.Pending.set])
+  exact ⟨_, _, _, r11, rfl⟩
+
 end server
 
 end Wandler.Docs
