@@ -5,6 +5,7 @@ import Wandler.Framework.Pure
 import Wandler.Framework.Steps
 import Wandler.App.Contract
 import Wandler.Examples.DocsServer
+import Wandler.Examples.DocsSnapshot
 import Wandler.Examples.WriteSkew
 import Wandler.Spec.Serve
 import Wandler.Proof.Serve
