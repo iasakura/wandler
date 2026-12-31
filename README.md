@@ -32,8 +32,19 @@ The framework does not promise linearizability. It promises less, for every appl
 * the server sends nothing else.
 
 An application chooses what to say about the whole history of requests and responses
-(`Contract.inv`), and the framework maintains it. Linearizability is one choice, to be derived once
-for all applications whose handlers are logically atomic. Weaker guarantees are others.
+(`Contract.inv`), and the framework maintains it.
+
+The usual choice is a model of the application (`App`): a state, the atomic actions on it with
+their meaning and permissions, and for each request the actions it takes and the response it
+computes from their results. `Contract.ofApp` turns a model into a contract, and `ofApp_good` says
+that every history of the server is one that the model produces. A handler is proved to follow the
+model with one rule, `App.commit`, which takes an action if the model permits it.
+
+Authentication, authorization and revocation are then theorems about the model, in plain Lean,
+which hold however the requests interleave (`Wandler/Examples/Docs.lean`). Where every request
+takes exactly one action, each response is explained by one moment between the request's arrival
+and the response, which is what linearizability asks; that this is the standard definition is not
+proved. Applications whose requests take more actions are specified in the same way.
 
 The history is not declared by ghost code. It is a function of the bytes received and sent
 (`httpOf`), so the statement can be read, run and tested without Iris.
@@ -51,7 +62,10 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | Any application can give its handlers the fact that every earlier request of the connection has its response (`Contract.ordered`) | proved |
 | **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): the loop, the parser and the printer in Go | stated |
 | The Go parser and printer compute the Lean ones | tested, on random input |
-| Linearizability from logically atomic handlers | not started |
+| Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
+| Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
+| The handlers of the example follow its model | not started |
+| A theorem about the compiled server that does not mention Iris | not started |
 
 So nothing is proved about the Go code yet.
 
@@ -64,11 +78,15 @@ So nothing is proved about the Go code yet.
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
+| `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, and their contract |
+| `Wandler/Examples/` | the model of an application where users share documents |
 | `Wandler/Spec/` | the specifications of the Go functions |
 | `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
 
 To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl.lean`,
-`Wandler/Framework/Contract.lean` and `Wandler/Spec/Serve.lean`, in this order.
+`Wandler/Framework/Contract.lean` and `Wandler/Spec/Serve.lean`, in this order. For applications,
+read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
+`Wandler/Examples/Docs.lean`.
 
 ## Limits
 

@@ -77,7 +77,7 @@ def Contract.pure (f : Request → Response) : Contract GF where
 theorem pure_good (f : Request → Response) (h : List NetEvent) :
     ⊢ httpInv (GF := GF) (Contract.pure f) -∗ tcpHalf (extGlobalGS tcpExt) h ={⊤, ⊤ ∖ ↑httpN}=∗
       ⌜Wf (httpOf h) ∧ Computes f (httpOf h)⌝ :=
-  httpInv_good _ _ (fun _ => .rfl) h
+  httpInv_good_of_inv _ _ (fun _ => .rfl) h
 
 end pure
 
