@@ -62,7 +62,7 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | Any application can give its handlers the fact that every earlier request of the connection has its response (`Contract.ordered`) | proved |
 | The Go parser and printer compute the Lean ones (`Wandler/Proof/Parse.lean`, `Wandler/Proof/Render.lean`) | proved |
 | **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`) | proved |
-| Specifications of `WriteHeader`, `AddHeader`, `Write` and `HandlerFunc`, for the proofs of handlers (`Wandler/Proof/Writer.lean`) | proved |
+| Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, for the proofs of handlers (`Wandler/Proof/Writer.lean`) | proved |
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example follow its model | not started |
