@@ -7,6 +7,7 @@ import Wandler.Framework.Order
 import Wandler.Framework.Prod
 import Wandler.Framework.Pure
 import Wandler.Framework.Steps
+import Wandler.App.Clock
 import Wandler.App.Contract
 import Wandler.App.Mux
 import Wandler.Examples.DocsEnvironment
@@ -15,7 +16,10 @@ import Wandler.Examples.DocsSnapshot
 import Wandler.Examples.DocsWriteSkew
 import Wandler.Examples.WriteSkew
 import Wandler.Examples.ExpiryServer
+import Wandler.Examples.TicketsHistory
+import Wandler.Examples.TicketsProof
 import Wandler.Spec.Serve
+import Wandler.Proof.Clock
 import Wandler.Proof.Mux
 import Wandler.Proof.Serve
 import Wandler.Proof.Url
