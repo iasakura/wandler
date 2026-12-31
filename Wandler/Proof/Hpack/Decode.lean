@@ -158,8 +158,8 @@ theorem wp_Decoder_readLiteral (d : Loc) (table : Hpack.Table) (s : GoString) (m
   wp_auto
   wp_apply wp_readString as %value %rest'' %ok %Hvalue
   rw [Hvalue] at Hliteral
-  wp_join (v := #(decide (¬ (ok = true ∧ name.length ≤ Hpack.maxList ∧
-      value.length ≤ Hpack.maxList)))) at (if: _ then #true else _) with [name value]
+  wp_join (v := #(!decide (ok = true ∧ name.length ≤ Hpack.maxList ∧
+      value.length ≤ Hpack.maxList))) at (if: _ then #true else _) with [name value]
   · have Hmax : Hpack.maxList = 65536 := rfl
     cases ok with
     | false => wp_auto; iframe; ipureintro; rfl
@@ -171,15 +171,17 @@ theorem wp_Decoder_readLiteral (d : Loc) (table : Hpack.Table) (s : GoString) (m
       wp_auto
       iframe
       ipureintro
-      exact congrArg _ (_root_.decide_eq_true (by omega)).symm
+      rw [decide_false_of (by omega)]
+      rfl
     rw [decide_false_of (by word)]
     wp_auto
     wp_apply wp_string_len as %Hvalue'
     iframe
     ipureintro
+    rw [← decide_not]
     exact congrArg _ (decide_eq_decide.2 (by constructor <;> intro <;> word))
   by_cases Hok : ok = true ∧ name.length ≤ Hpack.maxList ∧ value.length ≤ Hpack.maxList
-  · rw [decide_false_of (Classical.not_not.2 Hok)]
+  · rw [decide_true_of Hok]
     obtain ⟨rfl, Hname', Hvalue'⟩ := Hok
     wp_auto
     rw [show Field.mk name value = Wandler.Field.toHpack ⟨name, value⟩ from rfl]
@@ -188,7 +190,7 @@ theorem wp_Decoder_readLiteral (d : Loc) (table : Hpack.Table) (s : GoString) (m
     ipureintro
     rw [ite_eq_left rfl]
     exact ⟨Hliteral, by rw [Hpack.entrySize]; dsimp only; omega⟩
-  · rw [decide_true_of Hok]
+  · rw [decide_false_of Hok]
     wp_auto
     rw [show (zero_val Field) = Wandler.Field.toHpack ⟨[], []⟩ from rfl]
     iapply HΦ
