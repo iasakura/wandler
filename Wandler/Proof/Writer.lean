@@ -60,20 +60,25 @@ theorem wp_ValidHeader (field : Wandler.Field) :
   iapply HΦ
   ipureintro; trivial
 
-/-- `w.AddHeader(name, value)` panics unless a handler may add this field. -/
+/-- `w.AddHeader(name, value)` panics unless a handler may add this field. It keeps the name in
+lower case. -/
 theorem wp_ResponseWriter_AddHeader (w : Loc) (v : Response) (field : Wandler.Field)
     (hfield : field.Addable) :
     {{ (ownWriter w v : IProp GF) }}
       (App (App (Val (w @!! go.GoType.PointerType ResponseWriter.ty @!! go!"AddHeader"))
         (Val #field.name)) (Val #field.value))
-    {{ RET #(); ownWriter w { v with fields := v.fields ++ [field] } }} := by
+    {{ RET #();
+        ownWriter w
+          { v with fields := v.fields ++ [⟨Bytes.toLower field.name, field.value⟩] } }} := by
   wp_start as Hw
   unfold ownWriter
   icases Hw with ⟨%fields, %body, Hw, Hfields, Hcap, Hbody⟩
   wp_auto
-  rw [show github_com.iasakura.wandler.Field.mk field.name field.value = field.toGo from rfl]
-  wp_apply wp_isAddable field
-  rw [decide_true_of hfield]
+  wp_apply wp_lower
+  rw [show github_com.iasakura.wandler.Field.mk (Bytes.toLower field.name) field.value =
+    Wandler.Field.toGo ⟨Bytes.toLower field.name, field.value⟩ from rfl]
+  wp_apply wp_isAddable ⟨Bytes.toLower field.name, field.value⟩
+  rw [decide_true_of ((Wandler.Field.addable_lower field).2 hfield)]
   wp_auto
   wp_apply wp_slice_literal
   isplitr

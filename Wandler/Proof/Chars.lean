@@ -467,6 +467,50 @@ theorem wp_equalLower (s lower : GoString) :
         simp [Bytes.toLower, hb]
       iapply HΦ; itrivial
 
+theorem wp_lower (s : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! lower)) (Val #s))
+    {{ RET #(Bytes.toLower s); True }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_string_to_bytes as %out₀ ⟨Hout, Hcap⟩
+  ihave HI : (∃ (pre post : GoString) (o : GoSlice), "i" ∷ i_ptr ↦ W64 (pre.length : Int) ∗
+      "out" ∷ out_ptr ↦ o ∗ "Hout" ∷ o ↦* Bytes.toLower pre ∗
+      "Hcap" ∷ ownSliceCap w8 o (DFrac.own 1) ∗ "%Hsplit" ∷ ⌜s = pre ++ post⌝ : IProp GF)
+      $$ [i out Hout Hcap]
+  · iexists [], s, out₀
+    iframe
+    ipureintro; rfl
+  wp_for HI
+  subst Hsplit
+  wp_apply github_com.mit_pdos.perennial.goose.model.strings.wp_string_len as %Hs
+  cases post with
+  | nil =>
+    rw [loop_end]
+    wp_auto
+    wp_apply wp_bytes_to_string $$ Hout as -
+    rw [List.append_nil]
+    iapply HΦ; itrivial
+  | cons b post =>
+    rw [loop_body Hs]
+    wp_auto
+    rw [byte_at Hs]
+    wp_auto
+    wp_apply wp_toLower
+    wp_apply wp_slice_literal
+    isplitr
+    · ipureintro; rfl
+    iintro %s1 ⟨Hs1, -⟩
+    wp_auto
+    wp_apply wp_slice_append $$ [$Hout $Hcap $Hs1] as %o' ⟨Hout, Hcap, -⟩
+    wp_for_post
+    iframe
+    iexists pre ++ [b], post, o'
+    rw [next_index, show Bytes.toLower (pre ++ [b]) = Bytes.toLower pre ++ [Byte.toLower b] by
+      simp [Bytes.toLower]]
+    iframe
+    ipureintro
+    simp
+
 theorem wp_trim (s : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! trim)) (Val #s))
     {{ RET #(Bytes.trim s); True }} := by

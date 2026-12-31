@@ -239,6 +239,15 @@ func toLower(b byte) byte {
 	return b
 }
 
+// lower is s with its upper-case letters in lower case.
+func lower(s string) string {
+	out := []byte("")
+	for i := uint64(0); i < uint64(len(s)); i++ {
+		out = append(out, toLower(s[i]))
+	}
+	return string(out)
+}
+
 func isBlank(b byte) bool {
 	return b == ' ' || b == '\t'
 }

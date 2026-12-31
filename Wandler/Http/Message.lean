@@ -294,10 +294,13 @@ def Field.WellFormed (f : Field) : Prop :=
 /-- The fields a handler may add: well-formed, and not the framework's own. -/
 def Field.Addable (f : Field) : Prop := f.WellFormed ∧ f.isFraming = false
 
-/-- The responses a handler may give: the status is a final one that carries a body. -/
+/-- The responses a handler may give: the status is a final one that carries a body, and the names
+of the fields are in lower case, as `AddHeader` leaves them. The case of a name has no meaning (RFC
+9110, 5.1), and HTTP/2 allows lower case only (RFC 9113, 8.2), so with this a response is the same
+value in every version. -/
 def Response.Valid (v : Response) : Prop :=
   (200 ≤ v.status ∧ v.status ≤ 599 ∧ v.status ≠ 204 ∧ v.status ≠ 304) ∧
-    ∀ f ∈ v.fields, f.Addable
+    ∀ f ∈ v.fields, f.Addable ∧ Bytes.toLower f.name = f.name
 
 instance (f : Field) : Decidable f.WellFormed := by unfold Field.WellFormed; infer_instance
 instance (f : Field) : Decidable f.Addable := by unfold Field.Addable; infer_instance

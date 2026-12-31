@@ -195,6 +195,17 @@ func randomField(rng *rand.Rand) Field {
 	return Field{Name: pick(names), Value: pick(values)}
 }
 
+func TestLower(t *testing.T) {
+	for _, test := range [][2]string{
+		{"", ""}, {"Set-Cookie", "set-cookie"}, {"WWW-Authenticate", "www-authenticate"},
+		{"AZ@[`az{0-9", "az@[`az{0-9"}, {"\xc9\x00 \r\n", "\xc9\x00 \r\n"},
+	} {
+		if got := lower(test[0]); got != test[1] {
+			t.Errorf("lower(%q) = %q", test[0], got)
+		}
+	}
+}
+
 func TestRenderAgreesWithModel(t *testing.T) {
 	rng := rand.New(rand.NewSource(2))
 	var got, queries []string
@@ -207,9 +218,14 @@ func TestRenderAgreesWithModel(t *testing.T) {
 		valid := status != 204 && status != 304
 		for range rng.Intn(4) {
 			f := randomField(rng)
+			// AddHeader keeps a name in lower case. Some names stay as they are here, to
+			// compare what the model says of them.
+			if rng.Intn(4) != 0 {
+				f.Name = lower(f.Name)
+			}
 			fields = append(fields, f)
 			hexed = append(hexed, hx(f.Name)+":"+hx(f.Value))
-			valid = valid && isAddable(f)
+			valid = valid && isAddable(f) && lower(f.Name) == f.Name
 		}
 		answer := "invalid"
 		if valid {

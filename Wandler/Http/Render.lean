@@ -260,10 +260,27 @@ theorem renderedFields_wellFormed (close : Bool) {v : Response} (hv : v.Valid) :
   simp only [renderedFields, List.cons_append, List.mem_cons, List.mem_append] at hf
   rcases hf with rfl | hf | hf
   · exact lengthField_wellFormed v
-  · exact (hv.2 f hf).1
+  · exact (hv.2 f hf).1.1
   · cases close with
     | false => simp at hf
     | true => cases List.mem_singleton.1 hf; exact hc
+
+/-- Lower case twice is lower case. -/
+theorem Bytes.toLower_toLower (bs : Bytes) :
+    Bytes.toLower (Bytes.toLower bs) = Bytes.toLower bs := by
+  have twice : ∀ b : Byte, Byte.toLower (Byte.toLower b) = Byte.toLower b := by decide +kernel
+  simp [Bytes.toLower, twice]
+
+/-- Whether a field may be added does not depend on the case of its name. `AddHeader` keeps the
+name in lower case. -/
+theorem Field.addable_lower (f : Field) :
+    (⟨Bytes.toLower f.name, f.value⟩ : Field).Addable ↔ f.Addable := by
+  have token : ∀ b : Byte, Byte.isToken (Byte.toLower b) = Byte.isToken b := by decide +kernel
+  have tokens : (Bytes.toLower f.name).all Byte.isToken = f.name.all Byte.isToken := by
+    simp [Bytes.toLower, List.all_map, Function.comp_def, token]
+  have empty : Bytes.toLower f.name = [] ↔ f.name = [] := by simp [Bytes.toLower]
+  simp only [Field.Addable, Field.WellFormed, Field.isFraming, tokens, Bytes.toLower_toLower,
+    ne_eq, empty]
 
 /-- The handler's fields say nothing about the framing. -/
 theorem values_addable {fields : List Field} (hf : ∀ f ∈ fields, f.Addable) {name : Bytes}
@@ -289,8 +306,9 @@ theorem bodyLength_rendered (close : Bool) {v : Response} (hv : v.Valid) :
   have n2 : ascii "connection" ≠ ascii "transfer-encoding" := by decide
   have n3 : ascii "connection" ≠ ascii "content-length" := by decide
   unfold Fields.bodyLength
-  rw [split, split, values_addable hv.2 (by simp [framingNames]),
-    values_addable hv.2 (by simp [framingNames])]
+  have addable : ∀ f ∈ v.fields, f.Addable := fun f hf => (hv.2 f hf).1
+  rw [split, split, values_addable addable (by simp [framingNames]),
+    values_addable addable (by simp [framingNames])]
   cases close <;>
     simp [Fields.values, lengthField, closeField, e1, e2, n1, n2, n3, Bytes.toNat?_ofNat]
 
@@ -300,7 +318,7 @@ theorem filter_rendered (close : Bool) {v : Response} (hv : v.Valid) :
     show framingNames.contains (Bytes.toLower (ascii "Content-Length")) = true; decide
   have h2 : closeField.isFraming = true := by decide
   have h3 : v.fields.filter (!·.isFraming) = v.fields :=
-    List.filter_eq_self.2 fun f hf => by simp [(hv.2 f hf).2]
+    List.filter_eq_self.2 fun f hf => by simp [(hv.2 f hf).1.2]
   unfold renderedFields
   cases close <;> simp [h1, h2, h3]
 

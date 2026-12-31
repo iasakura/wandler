@@ -37,12 +37,12 @@ def refused (s : String) : Bool := parseRequest (ascii s) = .bad
 
 def cookie : Response where
   status := 200
-  fields := [⟨ascii "Set-Cookie", ascii "a=1"⟩, ⟨ascii "Set-Cookie", ascii "b=2; Path=/"⟩]
+  fields := [⟨ascii "set-cookie", ascii "a=1"⟩, ⟨ascii "set-cookie", ascii "b=2; Path=/"⟩]
   body := ascii "hi"
 
 #guard cookie.Valid
-#guard cookie.render true = ascii ("HTTP/1.1 200 \r\nContent-Length: 2\r\nSet-Cookie: a=1\r\n" ++
-  "Set-Cookie: b=2; Path=/\r\nConnection: close\r\n\r\nhi")
+#guard cookie.render true = ascii ("HTTP/1.1 200 \r\nContent-Length: 2\r\nset-cookie: a=1\r\n" ++
+  "set-cookie: b=2; Path=/\r\nConnection: close\r\n\r\nhi")
 #guard parseResponse (cookie.render true ++ ascii "rest") = .done cookie (ascii "rest")
 
 def addable (name value : String) : Bool := (⟨ascii name, ascii value⟩ : Field).Addable

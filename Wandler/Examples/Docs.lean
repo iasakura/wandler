@@ -336,7 +336,7 @@ def logoutProcedure (token : Token) : Procedure DocAction DocResult :=
 
 def loggedIn (token : Token) : Response :=
   { status := 200
-    fields := [⟨ascii "Set-Cookie", ascii "token=" ++ token ++
+    fields := [⟨ascii "set-cookie", ascii "token=" ++ token ++
       ascii "; Path=/; HttpOnly; SameSite=Strict"⟩]
     body := ascii "Logged in\n" }
 
