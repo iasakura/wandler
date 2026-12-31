@@ -8,15 +8,15 @@ the two do not write the same key. The change then happens with a token that is 
 * `unshareWithoutToken`: `unshareTransaction` without the write of the token. It does not write
   what it reads (`unshareWithoutToken_reads_more`), so `Snapshot.produces_atomic` says nothing
   about it.
-* `lateUnshare_under_snapshot`: with it, the server has this history. A user has two valid tokens
-  and is the only reader of a document. A request with the first token takes the user off the
-  readers. Before it is answered, a logout with the first token is answered, and then a request
-  with the second token reads the document.
-* `lateUnshare_not_model`: the model does not have it. There the removal needs a valid token, so it
-  is before the logout, and the read is after the logout and finds no reader.
+* `lateUnshare`: a history that the server with it has, and the model does not. A user has two
+  valid tokens and is the only reader of a document. A request with the first token takes the user
+  off the readers. Before it is answered, a logout with the first token is answered, and then a
+  request with the second token reads the document. In the model the removal needs a valid token,
+  so it is before the logout, and the read is after the logout and finds no reader.
 
-So the server with `unshareWithoutToken` is not described by the model, and the write of the token
-in `unshareTransaction` is needed.
+That the server has `lateUnshare` and that the model does not are argued by hand so far, and not
+proved in Lean. What is here for it: the store, the history, and what the three requests do with
+the database (`lower_unshareWithoutToken`, `lower_logout`, `lower_read`).
 -/
 module
 
