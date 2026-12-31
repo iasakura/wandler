@@ -15,6 +15,7 @@ that `parseRequest` reads exactly the requests of the RFC that Wandler supports 
 module
 
 public import Wandler.Http.Uri
+public import Wandler.Http.Abnf
 
 @[expose] public section
 
@@ -46,16 +47,50 @@ def splitHead : Bytes → Option (Bytes × Bytes)
     else (splitHead bs).map fun (h, r) => (b :: h, r)
 
 /-- Parse one message. `limit` is the longest head, if there is a limit. `readHead` reads the head:
-what it says and the length of the body. -/
-def parse {α : Type} (limit : Option Nat) (readHead : Bytes → Option (α × Nat)) (bs : Bytes) :
-    Parse (α × Bytes) :=
+what it says, and how its body is delimited. `readBody` reads a body that is delimited so, at the
+start of the bytes after the head. -/
+def parse {α β : Type} (limit : Option Nat) (readHead : Bytes → Option (α × β))
+    (readBody : β → Bytes → Parse Bytes) (bs : Bytes) : Parse (α × Bytes) :=
   match splitHead bs with
   | none => if limit.any (· ≤ bs.length) then .bad else .more
   | some (h, r) =>
     if limit.any (· < h.length + 4) then .bad
     else match readHead h with
       | none => .bad
-      | some (a, n) => if n ≤ r.length then .done (a, r.take n) (r.drop n) else .more
+      | some (a, kind) =>
+        match readBody kind r with
+        | .more => .more
+        | .bad => .bad
+        | .done body rest => .done (a, body) rest
+
+/-- A body of `n` bytes. -/
+def readLength (n : Nat) (bs : Bytes) : Parse Bytes :=
+  if n ≤ bs.length then .done (bs.take n) (bs.drop n) else .more
+
+/-- A way to read bodies whose decisions stand when more bytes arrive. -/
+structure StableBody {β : Type} (readBody : β → Bytes → Parse Bytes) : Prop where
+  le : ∀ {kind bs body rest}, readBody kind bs = .done body rest → rest.length ≤ bs.length
+  bad : ∀ {kind bs} x, readBody kind bs = .bad → readBody kind (bs ++ x) = .bad
+  done : ∀ {kind bs body rest} x, readBody kind bs = .done body rest →
+    readBody kind (bs ++ x) = .done body (rest ++ x)
+
+theorem readLength_stable : StableBody readLength where
+  le {n bs body rest} h := by
+    unfold readLength at h
+    split at h
+    · cases h; simp
+    · cases h
+  bad {n bs} x h := by
+    unfold readLength at h
+    split at h <;> cases h
+  done {n bs body rest} x h := by
+    unfold readLength at h ⊢
+    split at h
+    · next hn =>
+      cases h
+      rw [ite_eq_left (by simp; omega), List.take_append_of_le_length hn,
+        List.drop_append_of_le_length hn]
+    · cases h
 
 /-! ### More bytes never change a decision -/
 
@@ -122,9 +157,13 @@ theorem splitHead_append_none {bs x h r : Bytes} (e : splitHead bs = none)
         have := ih (by simpa using e) e''
         simp; omega
 
-theorem parse_append_done {α : Type} {limit : Option Nat} {f : Bytes → Option (α × Nat)}
-    {bs rest : Bytes} {a : α × Bytes} (x : Bytes) (e : parse limit f bs = .done a rest) :
-    parse limit f (bs ++ x) = .done a (rest ++ x) := by
+section stable
+variable {α β : Type} {limit : Option Nat} {f : Bytes → Option (α × β)}
+  {g : β → Bytes → Parse Bytes} (hg : StableBody g)
+include hg
+
+theorem parse_append_done {bs rest : Bytes} {a : α × Bytes} (x : Bytes)
+    (e : parse limit f g bs = .done a rest) : parse limit f g (bs ++ x) = .done a (rest ++ x) := by
   unfold parse at e ⊢
   split at e
   · split at e <;> cases e
@@ -136,17 +175,17 @@ theorem parse_append_done {α : Type} {limit : Option Nat} {f : Bytes → Option
       simp only [ite_eq_right hm]
       split at e
       · cases e
-      · next a' n hf =>
-        split at e
-        · next hn =>
+      · next a' kind hf =>
+        cases hb : g kind r with
+        | more => rw [hb] at e; cases e
+        | bad => rw [hb] at e; cases e
+        | done body rest' =>
+          rw [hb] at e
           cases e
-          have : n ≤ (r ++ x).length := by simp; omega
-          simp only [ite_eq_left this]
-          rw [List.take_append_of_le_length hn, List.drop_append_of_le_length hn]
-        · cases e
+          rw [hg.done x hb]
 
-theorem parse_append_bad {α : Type} {limit : Option Nat} {f : Bytes → Option (α × Nat)}
-    {bs : Bytes} (x : Bytes) (e : parse limit f bs = .bad) : parse limit f (bs ++ x) = .bad := by
+theorem parse_append_bad {bs : Bytes} (x : Bytes) (e : parse limit f g bs = .bad) :
+    parse limit f g (bs ++ x) = .bad := by
   unfold parse at e ⊢
   split at e
   · next hs =>
@@ -168,11 +207,14 @@ theorem parse_append_bad {α : Type} {limit : Option Nat} {f : Bytes → Option 
       simp only [ite_eq_right hm]
       split at e
       · rfl
-      · split at e <;> cases e
+      · next a' kind hf =>
+        cases hb : g kind r with
+        | more => rw [hb] at e; cases e
+        | bad => rw [hg.bad x hb]
+        | done body rest' => rw [hb] at e; cases e
 
 /-- A message is not empty: parsing one makes progress. -/
-theorem parse_rest_lt {α : Type} {limit : Option Nat} {f : Bytes → Option (α × Nat)}
-    {bs rest : Bytes} {a : α × Bytes} (e : parse limit f bs = .done a rest) :
+theorem parse_rest_lt {bs rest : Bytes} {a : α × Bytes} (e : parse limit f g bs = .done a rest) :
     rest.length < bs.length := by
   unfold parse at e
   split at e
@@ -183,9 +225,17 @@ theorem parse_rest_lt {α : Type} {limit : Option Nat} {f : Bytes → Option (α
     · cases e
     · split at e
       · cases e
-      · split at e
-        · cases e; simp; omega
-        · cases e
+      · next a' kind hf =>
+        cases hb : g kind r with
+        | more => rw [hb] at e; cases e
+        | bad => rw [hb] at e; cases e
+        | done body rest' =>
+          rw [hb] at e
+          cases e
+          have := hg.le hb
+          omega
+
+end stable
 
 /-! ## Heads -/
 
@@ -230,6 +280,299 @@ def Fields.bodyLength (fs : List Field) : Option Nat :=
     | [v] => Bytes.toNat? v
     | _ => none
 
+/-- How the body of a request is delimited. -/
+inductive BodyKind where
+  /-- By its length, in bytes. -/
+  | length (n : Nat)
+  /-- By the chunked transfer coding. -/
+  | chunked
+deriving Repr, DecidableEq
+
+/-- How the body of a request with these fields is delimited: by one `Content-Length`, or by the
+one transfer coding `chunked`, and then without a `Content-Length`. -/
+def Fields.bodyKind (fs : List Field) : Option BodyKind :=
+  match Fields.values fs (ascii "transfer-encoding") with
+  | [] => (Fields.bodyLength fs).map .length
+  | [coding] =>
+    if Bytes.toLower coding = ascii "chunked" ∧ Fields.values fs (ascii "content-length") = [] then
+      some .chunked
+    else none
+  | _ => none
+
+/-- A body of this kind is read, in a request with this version: its declared length is at most
+`maxBody`, and only HTTP/1.1 has chunked bodies. -/
+def BodyKind.ok (version : Bytes) : BodyKind → Bool
+  | .length n => n ≤ maxBody
+  | .chunked => version = ascii "HTTP/1.1"
+
+/-! ## Chunked bodies -/
+
+/-- The first line of a chunk: the value of its hexadecimal digits, of which there are at most 16,
+and what follows its CRLF. `more` if the line may be incomplete. -/
+def readChunkSize (bs : Bytes) : Parse Nat :=
+  if 16 < (bs.takeWhile Byte.isHex).length then .bad
+  else match bs.dropWhile Byte.isHex with
+    | [] => .more
+    | [b] => if b = 13 then .more else .bad
+    | b :: b' :: rest =>
+      if b = 13 ∧ b' = 10 ∧ bs.takeWhile Byte.isHex ≠ [] then
+        .done (hexadecimal (bs.takeWhile Byte.isHex)) rest
+      else .bad
+
+/-- The end of a chunked body after its last chunk: an empty line, as no trailer fields are read.
+`body` is the data of the chunks. -/
+def readEnd (body : Bytes) : Bytes → Parse Bytes
+  | [] => .more
+  | [b] => if b = 13 then .more else .bad
+  | b :: b' :: rest => if b = 13 ∧ b' = 10 then .done body rest else .bad
+
+theorem readChunkSize_lt {bs rest : Bytes} {n : Nat} (h : readChunkSize bs = .done n rest) :
+    rest.length + 2 ≤ bs.length := by
+  unfold readChunkSize at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · split at h <;> cases h
+    · next b b' rest' hd =>
+      split at h
+      · cases h
+        have := (List.dropWhile_suffix (l := bs) Byte.isHex).length_le
+        rw [hd] at this
+        simpa using this
+      · cases h
+
+/-- `readChunks` with a bound on the number of chunks, to recur on. -/
+def readChunksFuel : Nat → Bytes → Bytes → Parse Bytes
+  | 0, _, _ => .more
+  | fuel + 1, body, bs =>
+    match readChunkSize bs with
+    | .more => .more
+    | .bad => .bad
+    | .done n rest =>
+      if n = 0 then readEnd body rest
+      else if maxBody < body.length + n then .bad
+      else if rest.length < n + 2 then .more
+      else if (rest.drop n).take 2 = crlf then
+        readChunksFuel fuel (body ++ rest.take n) (rest.drop (n + 2))
+      else .bad
+
+/-- The data of the chunks at the start of `bs`, after the data `body` of the chunks before them,
+and what follows the chunked body. Chunk extensions and trailer fields are not read, and the data
+may have at most `maxBody` bytes. A chunk has more than one byte, so there are fewer chunks than
+bytes. -/
+def readChunks (body bs : Bytes) : Parse Bytes := readChunksFuel bs.length body bs
+
+/-! ### More bytes never change what is read of a body -/
+
+theorem readEnd_done {body bs data rest : Bytes} (x : Bytes) (h : readEnd body bs = .done data rest) :
+    readEnd body (bs ++ x) = .done data (rest ++ x) ∧ rest.length + 2 = bs.length := by
+  match bs, h with
+  | [b], h => simp only [readEnd] at h; split at h <;> cases h
+  | b :: b' :: rest', h =>
+    simp only [readEnd] at h
+    split at h
+    · next hc =>
+      cases h
+      simp [readEnd, hc]
+    · cases h
+
+theorem readEnd_bad {body bs : Bytes} (x : Bytes) (h : readEnd body bs = .bad) :
+    readEnd body (bs ++ x) = .bad := by
+  match bs, h with
+  | [b], h =>
+    simp only [readEnd] at h
+    split at h
+    · cases h
+    · next hb =>
+      cases x with
+      | nil => simp [readEnd]; exact hb
+      | cons c x => simp [readEnd]; exact fun h13 => absurd h13 hb
+  | b :: b' :: rest', h =>
+    simp only [readEnd] at h
+    split at h
+    · cases h
+    · next hc => simp [readEnd]; exact fun h13 h10 => hc ⟨h13, h10⟩
+
+theorem while_append {p : Byte → Bool} {bs : Bytes} (x : Bytes) (h : bs.dropWhile p ≠ []) :
+    (bs ++ x).takeWhile p = bs.takeWhile p ∧ (bs ++ x).dropWhile p = bs.dropWhile p ++ x := by
+  induction bs with
+  | nil => exact absurd rfl h
+  | cons b bs ih =>
+    by_cases hb : p b = true
+    · rw [List.dropWhile_cons_of_pos hb] at h
+      rw [List.cons_append, List.takeWhile_cons_of_pos hb, List.takeWhile_cons_of_pos hb,
+        List.dropWhile_cons_of_pos hb, List.dropWhile_cons_of_pos hb, (ih h).1, (ih h).2]
+      exact ⟨rfl, rfl⟩
+    · rw [List.cons_append, List.takeWhile_cons_of_neg hb, List.takeWhile_cons_of_neg hb,
+        List.dropWhile_cons_of_neg hb, List.dropWhile_cons_of_neg hb]
+      exact ⟨rfl, rfl⟩
+
+theorem takeWhile_length_le (p : Byte → Bool) (bs x : Bytes) :
+    (bs.takeWhile p).length ≤ ((bs ++ x).takeWhile p).length := by
+  induction bs with
+  | nil => simp
+  | cons b bs ih =>
+    by_cases hb : p b = true
+    · rw [List.cons_append, List.takeWhile_cons_of_pos hb, List.takeWhile_cons_of_pos hb]
+      simpa using ih
+    · rw [List.takeWhile_cons_of_neg hb]; simp
+
+theorem readChunkSize_done {bs rest : Bytes} {n : Nat} (x : Bytes)
+    (h : readChunkSize bs = .done n rest) : readChunkSize (bs ++ x) = .done n (rest ++ x) := by
+  unfold readChunkSize at h ⊢
+  split at h
+  · cases h
+  · next hlen =>
+    split at h
+    · cases h
+    · split at h <;> cases h
+    · next b b' rest' hd =>
+      split at h
+      · next hc =>
+        cases h
+        obtain ⟨ht, hd'⟩ := while_append x (p := Byte.isHex) (by rw [hd]; simp)
+        rw [ht, hd', hd, ite_eq_right hlen]
+        simp [hc]
+      · cases h
+
+theorem readChunkSize_bad {bs : Bytes} (x : Bytes) (h : readChunkSize bs = .bad) :
+    readChunkSize (bs ++ x) = .bad := by
+  unfold readChunkSize at h ⊢
+  split at h
+  · next hlen =>
+    have := takeWhile_length_le Byte.isHex bs x
+    rw [ite_eq_left (by omega)]
+  · next hlen =>
+    split at h
+    · cases h
+    · next b hd =>
+      split at h
+      · cases h
+      · next hb =>
+        obtain ⟨ht, hd'⟩ := while_append x (p := Byte.isHex) (by rw [hd]; simp)
+        rw [ht, hd', hd, ite_eq_right hlen]
+        cases x with
+        | nil => simp; exact hb
+        | cons c x => simp; exact fun h13 => absurd h13 hb
+    · next b b' rest' hd =>
+      split at h
+      · cases h
+      · next hc =>
+        obtain ⟨ht, hd'⟩ := while_append x (p := Byte.isHex) (by rw [hd]; simp)
+        rw [ht, hd', hd, ite_eq_right hlen]
+        simp only [List.cons_append]
+        rw [ite_eq_right hc]
+
+theorem readChunksFuel_done {fuel : Nat} {body bs data rest : Bytes} (x : Bytes)
+    (h : readChunksFuel fuel body bs = .done data rest) {fuel' : Nat} (hf : fuel ≤ fuel') :
+    readChunksFuel fuel' body (bs ++ x) = .done data (rest ++ x) ∧ rest.length ≤ bs.length := by
+  induction fuel generalizing body bs fuel' with
+  | zero => cases h
+  | succ fuel ih =>
+    obtain ⟨fuel', rfl⟩ : ∃ k, fuel' = k + 1 := ⟨fuel' - 1, by omega⟩
+    rw [readChunksFuel] at h ⊢
+    cases hs : readChunkSize bs with
+    | more => rw [hs] at h; cases h
+    | bad => rw [hs] at h; cases h
+    | done n r =>
+      have hlt := readChunkSize_lt hs
+      rw [hs] at h
+      rw [readChunkSize_done x hs]
+      simp only at h ⊢
+      split at h
+      · next hn =>
+        rw [ite_eq_left hn]
+        obtain ⟨h1, h2⟩ := readEnd_done x h
+        exact ⟨h1, by omega⟩
+      · next hn =>
+        rw [ite_eq_right hn]
+        split at h
+        · cases h
+        · next hmax =>
+          rw [ite_eq_right hmax]
+          split at h
+          · cases h
+          · next hlen =>
+            have hlen : n + 2 ≤ r.length := Nat.le_of_not_lt hlen
+            rw [ite_eq_right (by simp; omega)]
+            split at h
+            · next hc =>
+              have e1 : (r ++ x).drop n = r.drop n ++ x :=
+                List.drop_append_of_le_length (by omega)
+              have e2 : (r.drop n ++ x).take 2 = (r.drop n).take 2 :=
+                List.take_append_of_le_length (by simp; omega)
+              have e3 : (r ++ x).take n = r.take n := List.take_append_of_le_length (by omega)
+              have e4 : (r ++ x).drop (n + 2) = r.drop (n + 2) ++ x :=
+                List.drop_append_of_le_length hlen
+              rw [e1, e2, ite_eq_left hc, e3, e4]
+              obtain ⟨h1, h2⟩ := ih h (fuel' := fuel') (by omega)
+              refine ⟨h1, ?_⟩
+              simp only [List.length_drop] at h2
+              omega
+            · cases h
+
+theorem readChunksFuel_bad {fuel : Nat} {body bs : Bytes} (x : Bytes)
+    (h : readChunksFuel fuel body bs = .bad) {fuel' : Nat} (hf : fuel ≤ fuel') :
+    readChunksFuel fuel' body (bs ++ x) = .bad := by
+  induction fuel generalizing body bs fuel' with
+  | zero => cases h
+  | succ fuel ih =>
+    obtain ⟨fuel', rfl⟩ : ∃ k, fuel' = k + 1 := ⟨fuel' - 1, by omega⟩
+    rw [readChunksFuel] at h ⊢
+    cases hs : readChunkSize bs with
+    | more => rw [hs] at h; cases h
+    | bad => rw [readChunkSize_bad x hs]
+    | done n r =>
+      rw [hs] at h
+      rw [readChunkSize_done x hs]
+      simp only at h ⊢
+      split at h
+      · next hn => rw [ite_eq_left hn]; exact readEnd_bad x h
+      · next hn =>
+        rw [ite_eq_right hn]
+        split at h
+        · next hmax => rw [ite_eq_left hmax]
+        · next hmax =>
+          rw [ite_eq_right hmax]
+          split at h
+          · cases h
+          · next hlen =>
+            have hlen : n + 2 ≤ r.length := Nat.le_of_not_lt hlen
+            rw [ite_eq_right (by simp; omega)]
+            have e1 : (r ++ x).drop n = r.drop n ++ x :=
+              List.drop_append_of_le_length (by omega)
+            have e2 : (r.drop n ++ x).take 2 = (r.drop n).take 2 :=
+              List.take_append_of_le_length (by simp; omega)
+            have e3 : (r ++ x).take n = r.take n := List.take_append_of_le_length (by omega)
+            have e4 : (r ++ x).drop (n + 2) = r.drop (n + 2) ++ x :=
+              List.drop_append_of_le_length hlen
+            rw [e1, e2]
+            split at h
+            · next hc =>
+              rw [ite_eq_left hc, e3, e4]
+              exact ih h (by omega)
+            · next hc => rw [ite_eq_right hc]
+
+/-- The body of a request, delimited in one of the two ways. -/
+def readBody : BodyKind → Bytes → Parse Bytes
+  | .length n, bs => readLength n bs
+  | .chunked, bs => readChunks [] bs
+
+theorem readBody_stable : StableBody readBody where
+  le {kind bs body rest} h := by
+    cases kind with
+    | length n => exact readLength_stable.le h
+    | chunked => exact (readChunksFuel_done [] h (Nat.le_refl _)).2
+  bad {kind bs} x h := by
+    cases kind with
+    | length n => exact readLength_stable.bad x h
+    | chunked => exact readChunksFuel_bad x h (by simp)
+  done {kind bs body rest} x h := by
+    cases kind with
+    | length n => exact readLength_stable.done x h
+    | chunked => exact (readChunksFuel_done x h (by simp)).1
+
 /-- The start line and the fields of a head. -/
 def readLines (head : Bytes) : Option (Bytes × List Field) :=
   match splitLines head with
@@ -260,24 +603,24 @@ def hostOk (version : Bytes) (hosts : List Bytes) : Bool :=
   hosts.length ≤ 1 && isHostPort (hosts.headD []) &&
     (hosts.length = 0 → version = ascii "HTTP/1.0")
 
-/-- A request's head, as a request with no body, and the length of its body. -/
-def readRequestHead (head : Bytes) : Option (Request × Nat) :=
+/-- A request's head, as a request with no body, and how its body is delimited. -/
+def readRequestHead (head : Bytes) : Option (Request × BodyKind) :=
   match readLines head with
   | none => none
   | some (start, fields) =>
-    match Bytes.splitAt 32 start, Fields.bodyLength fields with
-    | [method, target, version], some n =>
+    match Bytes.splitAt 32 start, Fields.bodyKind fields with
+    | [method, target, version], some kind =>
       if method ≠ [] ∧ method.all Byte.isToken ∧
           method ≠ ascii "CONNECT" ∧
           isTarget method target ∧
           (version = ascii "HTTP/1.1" ∨ version = ascii "HTTP/1.0") ∧
-          hostOk version (Fields.values fields (ascii "host")) ∧ n ≤ maxBody then
-        some (⟨method, target, fields, [], version⟩, n)
+          hostOk version (Fields.values fields (ascii "host")) ∧ kind.ok version then
+        some (⟨method, target, fields, [], version⟩, kind)
       else none
     | _, _ => none
 
 def parseRequest (bs : Bytes) : Parse Request :=
-  match parse (some maxHead) readRequestHead bs with
+  match parse (some maxHead) readRequestHead readBody bs with
   | .more => .more
   | .bad => .bad
   | .done (r, body) rest => .done { r with body } rest
@@ -379,7 +722,7 @@ def readResponseHead (method : Bytes) (head : Bytes) : Option (Response × Nat) 
 response ends depends on that method (RFC 9112, 6.3). Clients differ in how long a head they accept,
 so none is too long here. -/
 def parseResponse (method : Bytes) (bs : Bytes) : Parse Response :=
-  match parse none (readResponseHead method) bs with
+  match parse none (readResponseHead method) readLength bs with
   | .more => .more
   | .bad => .bad
   | .done (v, body) rest => .done { v with body } rest
