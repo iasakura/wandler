@@ -1,0 +1,50 @@
+/-
+Requests, responses and events can be the values of ghost state, which needs countable types.
+-/
+module
+
+public import Perennial.Proof.ProofPrelude
+public import Wandler.Http.History
+
+@[expose] public section
+
+noncomputable section
+
+namespace Wandler
+
+open Perennial
+
+instance reqId_countable : Pos.Countable ReqId :=
+  .ofInjective (fun i => Pos.Countable.encode (i.conn, i.seq)) fun i j h => by
+    have h := Pos.encode_inj h
+    cases i; cases j; cases h; rfl
+
+instance field_countable : Pos.Countable Field :=
+  .ofInjective (fun f => Pos.Countable.encode (f.name, f.value)) fun f g h => by
+    have h := Pos.encode_inj h
+    cases f; cases g; cases h; rfl
+
+instance request_countable : Pos.Countable Request :=
+  .ofInjective (fun r => Pos.Countable.encode ((r.method, r.target), (r.fields, r.body)))
+    fun r s h => by
+      have h := Pos.encode_inj h
+      cases r; cases s; cases h; rfl
+
+instance response_countable : Pos.Countable Response :=
+  .ofInjective (fun v => Pos.Countable.encode (v.status, (v.fields, v.body))) fun v w h => by
+    have h := Pos.encode_inj h
+    cases v; cases w; cases h; rfl
+
+/-- An event as its request id and what happened, in types that are known to be countable. -/
+def Event.code : Event → ReqId × Option (Option (Request ⊕ Response))
+  | .req i r => (i, some (some (.inl r)))
+  | .resp i v => (i, some (some (.inr v)))
+  | .bad i => (i, some none)
+  | .junk i => (i, none)
+
+instance event_countable : Pos.Countable Event :=
+  .ofInjective (fun e => Pos.Countable.encode e.code) fun e e' h => by
+    have h := Pos.encode_inj h
+    cases e <;> cases e' <;> simp_all [Event.code]
+
+end Wandler

@@ -19,7 +19,7 @@ public import Wandler.Http.Bytes
 
 namespace Wandler
 
-/-- The longest head (start line, fields and the blank line) a message may have. -/
+/-- The longest head (start line, fields and the blank line) a request may have. -/
 def maxHead : Nat := 65536
 
 /-- The longest request body. -/
@@ -44,12 +44,14 @@ def splitHead : Bytes → Option (Bytes × Bytes)
     if (b :: bs).take 4 = crlf2 then some ([], (b :: bs).drop 4)
     else (splitHead bs).map fun (h, r) => (b :: h, r)
 
-/-- Parse one message. `readHead` reads the head: what it says and the length of the body. -/
-def parse {α : Type} (readHead : Bytes → Option (α × Nat)) (bs : Bytes) : Parse (α × Bytes) :=
+/-- Parse one message. `limit` is the longest head, if there is a limit. `readHead` reads the head:
+what it says and the length of the body. -/
+def parse {α : Type} (limit : Option Nat) (readHead : Bytes → Option (α × Nat)) (bs : Bytes) :
+    Parse (α × Bytes) :=
   match splitHead bs with
-  | none => if maxHead ≤ bs.length then .bad else .more
+  | none => if limit.any (· ≤ bs.length) then .bad else .more
   | some (h, r) =>
-    if maxHead < h.length + 4 then .bad
+    if limit.any (· < h.length + 4) then .bad
     else match readHead h with
       | none => .bad
       | some (a, n) => if n ≤ r.length then .done (a, r.take n) (r.drop n) else .more
@@ -119,9 +121,9 @@ theorem splitHead_append_none {bs x h r : Bytes} (e : splitHead bs = none)
         have := ih (by simpa using e) e''
         simp; omega
 
-theorem parse_append_done {α : Type} {f : Bytes → Option (α × Nat)} {bs rest : Bytes}
-    {a : α × Bytes} (x : Bytes) (e : parse f bs = .done a rest) :
-    parse f (bs ++ x) = .done a (rest ++ x) := by
+theorem parse_append_done {α : Type} {limit : Option Nat} {f : Bytes → Option (α × Nat)}
+    {bs rest : Bytes} {a : α × Bytes} (x : Bytes) (e : parse limit f bs = .done a rest) :
+    parse limit f (bs ++ x) = .done a (rest ++ x) := by
   unfold parse at e ⊢
   split at e
   · split at e <;> cases e
@@ -142,18 +144,20 @@ theorem parse_append_done {α : Type} {f : Bytes → Option (α × Nat)} {bs res
           rw [List.take_append_of_le_length hn, List.drop_append_of_le_length hn]
         · cases e
 
-theorem parse_append_bad {α : Type} {f : Bytes → Option (α × Nat)} {bs : Bytes}
-    (x : Bytes) (e : parse f bs = .bad) : parse f (bs ++ x) = .bad := by
+theorem parse_append_bad {α : Type} {limit : Option Nat} {f : Bytes → Option (α × Nat)}
+    {bs : Bytes} (x : Bytes) (e : parse limit f bs = .bad) : parse limit f (bs ++ x) = .bad := by
   unfold parse at e ⊢
   split at e
   · next hs =>
     split at e
     · next hm =>
+      obtain ⟨m, rfl, hm⟩ := (Option.any_eq_true _ _).1 hm
+      have hm := of_decide_eq_true hm
       split
       · rw [ite_eq_left (by simp; omega)]
       · next h r hs' =>
         have := splitHead_append_none hs hs'
-        rw [ite_eq_left (by omega)]
+        rw [ite_eq_left (by simp; omega)]
     · cases e
   · next h r hs =>
     rw [splitHead_append x hs]
@@ -166,8 +170,9 @@ theorem parse_append_bad {α : Type} {f : Bytes → Option (α × Nat)} {bs : By
       · split at e <;> cases e
 
 /-- A message is not empty: parsing one makes progress. -/
-theorem parse_rest_lt {α : Type} {f : Bytes → Option (α × Nat)} {bs rest : Bytes}
-    {a : α × Bytes} (e : parse f bs = .done a rest) : rest.length < bs.length := by
+theorem parse_rest_lt {α : Type} {limit : Option Nat} {f : Bytes → Option (α × Nat)}
+    {bs rest : Bytes} {a : α × Bytes} (e : parse limit f bs = .done a rest) :
+    rest.length < bs.length := by
   unfold parse at e
   split at e
   · split at e <;> cases e
@@ -260,49 +265,76 @@ def readRequestHead (head : Bytes) : Option (Request × Nat) :=
     | _, _ => none
 
 def parseRequest (bs : Bytes) : Parse Request :=
-  match parse readRequestHead bs with
+  match parse (some maxHead) readRequestHead bs with
   | .more => .more
   | .bad => .bad
   | .done (r, body) rest => .done { r with body } rest
 
 /-! ## Responses -/
 
+/-- The fields that delimit messages or manage the connection, in lower case. -/
+def framingNames : List Bytes :=
+  [ascii "content-length", ascii "transfer-encoding", ascii "connection"]
+
+def Field.isFraming (f : Field) : Bool := framingNames.contains (Bytes.toLower f.name)
+
+/-- A response. The framework writes the framing fields itself, so they are not in `fields`. -/
 structure Response where
   status : Nat
+  /-- The header fields that the handler added, in order. -/
+  fields : List Field := []
   body : Bytes
 deriving Repr, DecidableEq
 
-/-- The statuses a handler may give: final ones that carry a body. -/
-def Response.Valid (v : Response) : Prop :=
-  200 ≤ v.status ∧ v.status ≤ 599 ∧ v.status ≠ 204 ∧ v.status ≠ 304
+/-- Fields that are read back as they were written. -/
+def Field.WellFormed (f : Field) : Prop :=
+  f.name ≠ [] ∧ f.name.all Byte.isToken ∧ f.value.all Byte.isFieldValue ∧
+    Bytes.trim f.value = f.value
 
+/-- The fields a handler may add: well-formed, and not the framework's own. -/
+def Field.Addable (f : Field) : Prop := f.WellFormed ∧ f.isFraming = false
+
+/-- The responses a handler may give: the status is a final one that carries a body. -/
+def Response.Valid (v : Response) : Prop :=
+  (200 ≤ v.status ∧ v.status ≤ 599 ∧ v.status ≠ 204 ∧ v.status ≠ 304) ∧
+    ∀ f ∈ v.fields, f.Addable
+
+instance (f : Field) : Decidable f.WellFormed := by unfold Field.WellFormed; infer_instance
+instance (f : Field) : Decidable f.Addable := by unfold Field.Addable; infer_instance
 instance (v : Response) : Decidable v.Valid := by unfold Response.Valid; infer_instance
+
+/-- A field line, without its CRLF. -/
+def Field.render (f : Field) : Bytes := f.name ++ ascii ": " ++ f.value
 
 /-- The bytes of a response. `close` announces that the server closes the connection. -/
 def Response.render (close : Bool) (v : Response) : Bytes :=
   ascii "HTTP/1.1 " ++ Bytes.ofNat v.status ++ ascii " \r\nContent-Length: " ++
-    Bytes.ofNat v.body.length ++ (if close then ascii "\r\nConnection: close" else []) ++
-    crlf2 ++ v.body
+    Bytes.ofNat v.body.length ++ v.fields.flatMap (crlf ++ ·.render) ++
+    (if close then ascii "\r\nConnection: close" else []) ++ crlf2 ++ v.body
 
-/-- A response's head: its status and the length of its body. -/
-def readResponseHead (head : Bytes) : Option (Nat × Nat) :=
+/-- A response's head, as a response with no body, and the length of its body. -/
+def readResponseHead (head : Bytes) : Option (Response × Nat) :=
   match readLines head with
   | none => none
   | some (start, fields) =>
     match Bytes.splitAt 32 start, Fields.bodyLength fields with
     | version :: status :: _, some n =>
       match Bytes.toNat? status with
-      | some s => if version = ascii "HTTP/1.1" ∧ status.length = 3 then some (s, n) else none
+      | some s =>
+        if version = ascii "HTTP/1.1" ∧ status.length = 3 then
+          some (⟨s, fields.filter (!·.isFraming), []⟩, n)
+        else none
       | none => none
     | _, _ => none
 
+/-- Clients differ in how long a head they accept, so none is too long here. -/
 def parseResponse (bs : Bytes) : Parse Response :=
-  match parse readResponseHead bs with
+  match parse none readResponseHead bs with
   | .more => .more
   | .bad => .bad
-  | .done (status, body) rest => .done ⟨status, body⟩ rest
+  | .done (v, body) rest => .done { v with body } rest
 
 /-- What the framework answers to bytes that are not a request. -/
-def Response.badRequest : Response := ⟨400, ascii "Bad Request\n"⟩
+def Response.badRequest : Response := { status := 400, body := ascii "Bad Request\n" }
 
 end Wandler

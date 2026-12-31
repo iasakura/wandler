@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -69,6 +70,80 @@ func TestStatus(t *testing.T) {
 	defer resp.Body.Close()
 	if got, _ := io.ReadAll(resp.Body); resp.StatusCode != 404 || string(got) != "no such page" {
 		t.Errorf("%d %q", resp.StatusCode, got)
+	}
+}
+
+// A client reads the fields that the handler added, in order, next to those of the server.
+func TestAddHeader(t *testing.T) {
+	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		w.AddHeader("Set-Cookie", "token=a; HttpOnly")
+		w.WriteHeader(401)
+		w.AddHeader("WWW-Authenticate", "Basic realm=\"docs\"")
+		w.AddHeader("Set-Cookie", "lang=ja")
+		w.Write("log in")
+	})
+	resp, err := http.Get("http://" + addr + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	want := http.Header{
+		"Content-Length":   {"6"},
+		"Set-Cookie":       {"token=a; HttpOnly", "lang=ja"},
+		"Www-Authenticate": {"Basic realm=\"docs\""},
+	}
+	if got, _ := io.ReadAll(resp.Body); resp.StatusCode != 401 || string(got) != "log in" ||
+		!reflect.DeepEqual(resp.Header, want) {
+		t.Errorf("%d %q %v", resp.StatusCode, got, resp.Header)
+	}
+}
+
+func TestAddHeaderRefuses(t *testing.T) {
+	for _, f := range [][2]string{
+		{"X", "a\r\nSet-Cookie: b"}, {"X\r\nY", "a"}, {"X Y", "a"}, {"", "a"}, {"X", " a"},
+		{"Content-Length", "3"}, {"transfer-encoding", "chunked"}, {"CONNECTION", "close"},
+	} {
+		if wandler.ValidHeader(f[0], f[1]) {
+			t.Errorf("ValidHeader(%q, %q)", f[0], f[1])
+		}
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("AddHeader(%q, %q) was accepted", f[0], f[1])
+				}
+			}()
+			new(wandler.ResponseWriter).AddHeader(f[0], f[1])
+		}()
+	}
+}
+
+// A handler can refuse a value from the client that AddHeader does not accept, and the server
+// goes on.
+func TestValidHeader(t *testing.T) {
+	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		if !wandler.ValidHeader("Location", r.Body) {
+			w.WriteHeader(400)
+			return
+		}
+		w.WriteHeader(303)
+		w.AddHeader("Location", r.Body)
+	})
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	for _, test := range []struct {
+		body     string
+		status   int
+		location string
+	}{{"/next", 303, "/next"}, {"/next\n", 400, ""}, {"/a\r\nSet-Cookie: b", 400, ""}, {"/next", 303, "/next"}} {
+		resp, err := client.Post("http://"+addr+"/", "text/plain", strings.NewReader(test.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Location"); resp.StatusCode != test.status || got != test.location {
+			t.Errorf("%q: %d %q", test.body, resp.StatusCode, got)
+		}
 	}
 }
 

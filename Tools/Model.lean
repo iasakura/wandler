@@ -6,7 +6,8 @@ It reads one query per line, with byte strings in hex, and answers each on one l
 
 * `parse <bytes>`: `more`, `bad`, or
   `done <method> <target> <name>:<value>,... <body> <rest> <wantsClose>`
-* `render <status> <body> <closing>`: the bytes of the response
+* `render <status> <name>:<value>,... <body> <closing>`: `invalid` if a handler may not give the
+  response, or its bytes
 -/
 import Wandler.Http.Message
 
@@ -23,6 +24,13 @@ def ofHex : List Char → Bytes
   | a :: b :: cs => BitVec.ofNat 8 (16 * nibble a + nibble b) :: ofHex cs
   | _ => []
 
+def readFields (s : List Char) : List Field :=
+  if s.isEmpty then []
+  else ((String.ofList s).splitOn ",").map fun f =>
+    match f.splitOn ":" with
+    | [name, value] => ⟨ofHex name.toList, ofHex value.toList⟩
+    | _ => ⟨[], []⟩
+
 def answer (line : String) : String :=
   match (line.splitOn " ").map String.toList with
   | [_, bs] =>
@@ -32,9 +40,9 @@ def answer (line : String) : String :=
     | .done r rest =>
       let fields := ",".intercalate (r.fields.map fun f => s!"{toHex f.name}:{toHex f.value}")
       s!"done {toHex r.method} {toHex r.target} {fields} {toHex r.body} {toHex rest} {r.wantsClose}"
-  | [_, status, body, closing] =>
-    let v : Response := ⟨(String.ofList status).toNat?.getD 0, ofHex body⟩
-    toHex (v.render (closing == "true".toList))
+  | [_, status, fields, body, closing] =>
+    let v : Response := ⟨(String.ofList status).toNat?.getD 0, readFields fields, ofHex body⟩
+    if v.Valid then toHex (v.render (closing == "true".toList)) else "invalid"
   | _ => "?"
 
 partial def main : IO Unit := do

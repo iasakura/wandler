@@ -241,7 +241,7 @@ theorem http_turn (c : Conn) (rs ss : Bytes) (n : Nat) (r : Request)
 response answers the message `m`, the oldest one that has no response. Its `post` is needed
 only when the last piece leaves; before that, it is kept. -/
 theorem http_send (c : Conn) (rs ss a d b : Bytes) (n : Nat) (m : Option Request) (v : Response)
-    (closing : Bool) (hv : v.Valid) (hb : v.body.length < 2 ^ 64) (hss : Settled ss)
+    (closing : Bool) (hv : v.Valid) (hss : Settled ss)
     (hr : v.render closing = a ++ d ++ b) (hd : d ≠ [])
     (hn : (messages parseResponse parseResponse_stable.lt ss).length = n)
     (hm : (messages parseRequest parseRequest_stable.lt rs)[n]? = some m) :
@@ -268,10 +268,10 @@ theorem http_send (c : Conn) (rs ss a d b : Bytes) (n : Nat) (m : Option Request
   · -- the last piece
     subst hlast
     rw [List.append_nil] at hr
-    have heq := httpOf_send_last hv hb closing hsent hss hr hd
+    have heq := httpOf_send_last hv closing hsent hss hr hd
     rw [hn] at heq
     have hresp : responsesOn c h = messages parseResponse parseResponse_stable.lt ss := by
-      have h0 := messages_render_part hv hb closing hr hd
+      have h0 := messages_render_part hv closing hr hd
       unfold responsesOn
       rw [hsent, hss, h0, List.append_nil]
     have hreq : requestsOn c h = messages parseRequest parseRequest_stable.lt rs := by
@@ -294,7 +294,7 @@ theorem http_send (c : Conn) (rs ss a d b : Bytes) (n : Nat) (m : Option Request
     iframe Hc
     ileft; ipureintro; rfl
   · -- more to send
-    have heq := httpOf_send_part hv hb closing hsent hss hr hlast
+    have heq := httpOf_send_part hv closing hsent hss hr hlast
     imod Hclose $$ [Hh HM HC] with -
     · inext
       iexists h ++ [.send c d], M.insert c (rs, ss ++ a ++ d)
@@ -406,7 +406,7 @@ theorem wp_httpRead (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
 /-- Sending a whole response. If the write succeeds, the connection is ready for the next one.
 If it fails, some of the response may have been sent, and the connection can only be closed. -/
 theorem wp_httpRespond (c : w64) (rs ss : Bytes) (n : Nat) (m : Option Request) (v : Response)
-    (closing : Bool) (hv : v.Valid) (hb : v.body.length < 2 ^ 64) (hss : Settled ss)
+    (closing : Bool) (hv : v.Valid) (hss : Settled ss)
     (hn : (messages parseResponse parseResponse_stable.lt ss).length = n)
     (hm : (messages parseRequest parseRequest_stable.lt rs)[n]? = some m) (Φ : val → IProp GF) :
     ⊢ httpInvAt γ C -∗ ownConn γ c rs ss -∗ C.owed ⟨c, n⟩ v m -∗
@@ -419,7 +419,7 @@ theorem wp_httpRespond (c : w64) (rs ss : Bytes) (n : Nat) (m : Option Request) 
   · iintro !> %d₁ %d₂ %Hd ⟨%a, %Ha, Hc, Howed⟩ Hlc
     icases Howed with (%Hnil | Howed)
     · exact absurd (List.append_eq_nil_iff.1 Hnil).1 Hd
-    imod http_send C γ c rs ss a d₁ d₂ n m v closing hv hb hss (by simpa using Ha) Hd hn hm
+    imod http_send C γ c rs ss a d₁ d₂ n m v closing hv hss (by simpa using Ha) Hd hn hm
       $$ Hinv Hc Howed Hlc with ⟨%h, Hh, Hdone⟩
     imodintro
     iexists h

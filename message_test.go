@@ -180,19 +180,55 @@ func TestParseAgreesWithModel(t *testing.T) {
 	}
 }
 
+// randomField is a field that a handler may try to add. About half of them are refused.
+func randomField(rng *rand.Rand) Field {
+	names := []string{"Set-Cookie", "X-Y", "WWW-Authenticate", "x", "content-length", "Content-Length",
+		"TRANSFER-ENCODING", "Connection", "Connections", "", "X Y", "X:", "\r\nX"}
+	values := []string{"a=1; Path=/", "", "Basic realm=\"x\"", "a:b", "\xff", "a\tb", " a", "a ", "\t", "a\r\nX: b",
+		"a\nb", "\x7f"}
+	pick := func(s []string) string {
+		if rng.Intn(2) == 0 {
+			return s[rng.Intn(4)]
+		}
+		return s[rng.Intn(len(s))]
+	}
+	return Field{Name: pick(names), Value: pick(values)}
+}
+
 func TestRenderAgreesWithModel(t *testing.T) {
 	rng := rand.New(rand.NewSource(2))
 	var got, queries []string
-	for range 5000 {
+	for range 20000 {
 		status := uint64(200 + rng.Intn(400))
 		body := strings.Repeat("x", rng.Intn(1200))
 		closing := rng.Intn(2) == 0
-		got = append(got, hx(renderResponse(status, body, closing)))
-		queries = append(queries, fmt.Sprintf("render %d %s %t", status, hx(body), closing))
+		var fields []Field
+		var hexed []string
+		valid := status != 204 && status != 304
+		for range rng.Intn(4) {
+			f := randomField(rng)
+			fields = append(fields, f)
+			hexed = append(hexed, hx(f.Name)+":"+hx(f.Value))
+			valid = valid && isAddable(f)
+		}
+		answer := "invalid"
+		if valid {
+			answer = hx(renderResponse(status, fields, body, closing))
+		}
+		got = append(got, answer)
+		queries = append(queries, fmt.Sprintf("render %d %s %s %t", status, strings.Join(hexed, ","), hx(body), closing))
 	}
+	invalid := 0
 	for i, want := range askModel(t, queries) {
 		if got[i] != want {
 			t.Fatalf("%s\n   Go: %s\n Lean: %s", queries[i], got[i], want)
 		}
+		if want == "invalid" {
+			invalid++
+		}
+	}
+	t.Log("invalid:", invalid)
+	if invalid < len(queries)/10 || invalid > len(queries)*9/10 {
+		t.Errorf("%d of %d responses are invalid: the comparison says little about the others", invalid, len(queries))
 	}
 }

@@ -279,10 +279,26 @@ func isFieldValue(s string) bool {
 	return true
 }
 
+// isFraming says whether name is a field that delimits messages or manages the connection. The
+// server writes those itself.
+func isFraming(name string) bool {
+	return equalLower(name, "content-length") || equalLower(name, "transfer-encoding") ||
+		equalLower(name, "connection")
+}
+
+// isAddable says whether a handler may add f to its response: the client reads back the same
+// field, and it does not change where the response ends.
+func isAddable(f Field) bool {
+	return isToken(f.Name) && !isFraming(f.Name) && isFieldValue(f.Value) && trim(f.Value) == f.Value
+}
+
 // renderResponse is the bytes of a response. closing announces that the server closes the
 // connection after it.
-func renderResponse(status uint64, body string, closing bool) string {
+func renderResponse(status uint64, fields []Field, body string, closing bool) string {
 	head := "HTTP/1.1 " + decimal(status) + " \r\nContent-Length: " + decimal(uint64(len(body)))
+	for _, f := range fields {
+		head = head + "\r\n" + f.Name + ": " + f.Value
+	}
 	if closing {
 		head = head + "\r\nConnection: close"
 	}

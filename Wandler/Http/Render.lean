@@ -117,18 +117,7 @@ theorem trim_digits {l : Bytes} (h : ∀ b ∈ l, Byte.isDigit b) : Bytes.trim l
   unfold Bytes.trim
   rw [dw l h, dw l.reverse fun b hb => h b (by simpa using hb), List.reverse_reverse]
 
-/-! ## Responses -/
-
-/-- A field line inside a head. -/
-theorem splitHead_line {l : Bytes} (hl : Plain l) (hne : l ≠ []) (bs : Bytes) :
-    splitHead (13 :: 10 :: (l ++ bs)) =
-      (splitHead bs).map fun (h, r) => (13 :: 10 :: (l ++ h), r) := by
-  cases l with
-  | nil => exact absurd rfl hne
-  | cons b l =>
-    rw [List.cons_append, splitHead_crlf (hl b (by simp)).1, ← List.cons_append,
-      splitHead_plain hl]
-    cases splitHead bs <;> rfl
+/-! ## Fields -/
 
 theorem Plain.append {l l' : Bytes} (h : Plain l) (h' : Plain l') : Plain (l ++ l') := by
   intro b hb
@@ -138,86 +127,182 @@ theorem Plain.append {l l' : Bytes} (h : Plain l) (h' : Plain l') : Plain (l ++ 
 
 theorem ofNat_plain (n : Nat) : Plain (Bytes.ofNat n) := digit_plain fun _ => Bytes.ofNat_digit
 
-/-- The lines of a rendered head. -/
-def statusLine (v : Response) : Bytes := ascii "HTTP/1.1 " ++ Bytes.ofNat v.status ++ [32]
-def lengthLine (v : Response) : Bytes :=
-  ascii "Content-Length: " ++ Bytes.ofNat v.body.length
-def closeLine : Bytes := ascii "Connection: close"
+theorem Byte.isToken_plain {b : Byte} (h : Byte.isToken b) : b ≠ 13 ∧ b ≠ 10 := by
+  constructor <;> rintro rfl <;> exact absurd h (by decide)
 
-def renderedHead (close : Bool) (v : Response) : Bytes :=
-  statusLine v ++ 13 :: 10 ::
-    (lengthLine v ++ if close then 13 :: 10 :: (closeLine ++ []) else [])
+theorem Byte.isFieldValue_plain {b : Byte} (h : Byte.isFieldValue b) : b ≠ 13 ∧ b ≠ 10 := by
+  constructor <;> rintro rfl <;> exact absurd h (by decide)
+
+theorem Field.render_plain {f : Field} (hf : f.WellFormed) : Plain f.render := by
+  obtain ⟨-, hn, hv, -⟩ := hf
+  refine .append (.append (fun b hb => ?_) (by unfold Plain; decide)) (fun b hb => ?_)
+  · exact Byte.isToken_plain (List.all_eq_true.1 hn b hb)
+  · exact Byte.isFieldValue_plain (List.all_eq_true.1 hv b hb)
+
+theorem Field.render_ne_nil (f : Field) : f.render ≠ [] := by
+  simp [Field.render, ascii]
+
+/-- A field line reads back as the field. -/
+theorem readField_render {f : Field} (hf : f.WellFormed) : readField f.render = some f := by
+  obtain ⟨hne, hn, hv, ht⟩ := hf
+  have hline : f.render = f.name ++ 58 :: 32 :: f.value := by
+    simp [Field.render, show ascii ": " = [58, 32] from by decide]
+  have hcolon : ∀ b ∈ f.name, (decide (b ≠ 58)) = true := by
+    intro b hb
+    have := List.all_eq_true.1 hn b hb
+    rw [decide_eq_true_eq]
+    rintro rfl; exact absurd this (by decide)
+  have htrim : Bytes.trim (32 :: f.value) = f.value := by
+    unfold Bytes.trim at ht ⊢
+    rw [List.dropWhile_cons_of_pos (by decide)]; exact ht
+  unfold readField
+  rw [hline, List.takeWhile_append_of_pos hcolon, List.dropWhile_append_of_pos hcolon]
+  simp only [List.takeWhile_cons, List.dropWhile_cons, ne_eq, not_true_eq_false, decide_false,
+    Bool.false_eq_true, ite_false, List.append_nil, htrim]
+  rw [ite_eq_left ⟨hne, hn, hv⟩]
+
+/-! ## Heads -/
+
+/-- A head: the start line, then a line for each field. -/
+def renderHead (start : Bytes) (fields : List Field) : Bytes :=
+  start ++ fields.flatMap (crlf ++ ·.render)
+
+theorem splitHead_renderHead {start : Bytes} (hs : Plain start) {fields : List Field}
+    (hf : ∀ f ∈ fields, f.WellFormed) (rest : Bytes) :
+    splitHead (renderHead start fields ++ crlf2 ++ rest) = some (renderHead start fields, rest) := by
+  have lines : splitHead (fields.flatMap (crlf ++ ·.render) ++ (crlf2 ++ rest)) =
+      some (fields.flatMap (crlf ++ ·.render), rest) := by
+    induction fields with
+    | nil => simp [splitHead_crlf2]
+    | cons f fields ih =>
+      have ih := ih fun f' h => hf f' (by simp [h])
+      have hp := Field.render_plain (hf f (by simp))
+      have hne := Field.render_ne_nil f
+      rw [List.flatMap_cons]
+      generalize f.render = l at hp hne ⊢
+      cases l with
+      | nil => exact absurd rfl hne
+      | cons b l =>
+        rw [show ∀ t : Bytes, (crlf ++ b :: l ++ t) ++ (crlf2 ++ rest) =
+            13 :: 10 :: b :: (l ++ (t ++ (crlf2 ++ rest))) from fun t => by simp [crlf],
+          splitHead_crlf (hp b (by simp)).1, ← List.cons_append, splitHead_plain hp, ih]
+        simp [crlf]
+  rw [renderHead, List.append_assoc, List.append_assoc, splitHead_plain hs, lines]
+  rfl
+
+theorem splitLines_renderHead {start : Bytes} (hs : Plain start) {fields : List Field}
+    (hf : ∀ f ∈ fields, f.WellFormed) :
+    splitLines (renderHead start fields) = some (start :: fields.map Field.render) := by
+  unfold renderHead
+  induction fields generalizing start with
+  | nil => simpa using splitLines_plain hs
+  | cons f fields ih =>
+    have := ih (Field.render_plain (hf f (by simp))) fun f' h => hf f' (by simp [h])
+    rw [List.flatMap_cons, show start ++ (crlf ++ f.render ++ fields.flatMap (crlf ++ ·.render)) =
+      start ++ 13 :: 10 :: (f.render ++ fields.flatMap (crlf ++ ·.render)) from by simp [crlf],
+      splitLines_crlf hs _ _ this]
+    rfl
+
+theorem readLines_renderHead {start : Bytes} (hs : Plain start) {fields : List Field}
+    (hf : ∀ f ∈ fields, f.WellFormed) :
+    readLines (renderHead start fields) = some (start, fields) := by
+  have : (fields.map Field.render).mapM readField = some fields := by
+    clear hs
+    induction fields with
+    | nil => rfl
+    | cons f fields ih =>
+      rw [List.map_cons, List.mapM_cons, readField_render (hf f (by simp)),
+        ih fun f' h => hf f' (by simp [h])]
+      rfl
+  unfold readLines
+  rw [splitLines_renderHead hs hf]
+  simp only [this, Option.map_some]
+
+/-! ## Responses -/
+
+def statusLine (v : Response) : Bytes := ascii "HTTP/1.1 " ++ Bytes.ofNat v.status ++ [32]
+
+def lengthField (v : Response) : Field := ⟨ascii "Content-Length", Bytes.ofNat v.body.length⟩
+def closeField : Field := ⟨ascii "Connection", ascii "close"⟩
+
+/-- The fields of the rendered response: the framework's own around the handler's. -/
+def renderedFields (close : Bool) (v : Response) : List Field :=
+  lengthField v :: v.fields ++ if close then [closeField] else []
 
 theorem render_eq (close : Bool) (v : Response) :
-    v.render close = renderedHead close v ++ crlf2 ++ v.body := by
-  have h1 : ascii " \r\nContent-Length: " = 32 :: 13 :: 10 :: ascii "Content-Length: " := by decide
-  have h2 : ascii "\r\nConnection: close" = 13 :: 10 :: closeLine := by decide
-  unfold Response.render renderedHead statusLine lengthLine
+    v.render close = renderHead (statusLine v) (renderedFields close v) ++ crlf2 ++ v.body := by
+  have h1 : ascii " \r\nContent-Length: " = 32 :: (crlf ++ ascii "Content-Length: ") := by decide
+  have h2 : ascii "\r\nConnection: close" = crlf ++ closeField.render := by decide
+  have h3 : (lengthField v).render = ascii "Content-Length: " ++ Bytes.ofNat v.body.length := by
+    have : ascii "Content-Length: " = ascii "Content-Length" ++ ascii ": " := by decide
+    rw [this]; rfl
+  unfold Response.render renderHead renderedFields statusLine
   rw [h1, h2]
-  cases close <;> simp
+  cases close <;> simp [h3]
 
 theorem statusLine_plain (v : Response) : Plain (statusLine v) :=
   .append (.append (by unfold Plain; decide) (ofNat_plain _)) (by unfold Plain; decide)
 
-theorem lengthLine_plain (v : Response) : Plain (lengthLine v) :=
-  .append (by unfold Plain; decide) (ofNat_plain _)
-
-theorem closeLine_plain : Plain closeLine := by unfold Plain; decide
-
-theorem splitHead_render (close : Bool) (v : Response) (rest : Bytes) :
-    splitHead (v.render close ++ rest) = some (renderedHead close v, v.body ++ rest) := by
-  have hne : lengthLine v ≠ [] := by simp [lengthLine, ascii]
-  rw [render_eq, renderedHead]
-  cases close with
-  | false =>
-    simp only [List.append_assoc, List.cons_append]
-    rw [splitHead_plain (statusLine_plain v), splitHead_line (lengthLine_plain v) hne]
-    simp [splitHead_crlf2]
-  | true =>
-    simp only [ite_true, List.append_assoc, List.cons_append]
-    rw [splitHead_plain (statusLine_plain v), splitHead_line (lengthLine_plain v) hne,
-      splitHead_line closeLine_plain (by decide)]
-    simp [splitHead_crlf2]
-
-theorem readField_length (v : Response) :
-    readField (lengthLine v) = some ⟨ascii "Content-Length", Bytes.ofNat v.body.length⟩ := by
+theorem lengthField_wellFormed (v : Response) : (lengthField v).WellFormed := by
   have hdig : ∀ b ∈ Bytes.ofNat v.body.length, Byte.isDigit b := fun _ => Bytes.ofNat_digit
-  have hname : lengthLine v = ascii "Content-Length" ++ 58 :: 32 :: Bytes.ofNat v.body.length := by
-    have : ascii "Content-Length: " = ascii "Content-Length" ++ [58, 32] := by decide
-    rw [lengthLine, this]; simp
-  have htrim : Bytes.trim (32 :: Bytes.ofNat v.body.length) = Bytes.ofNat v.body.length := by
-    have := trim_digits hdig
-    unfold Bytes.trim at this ⊢
-    rw [List.dropWhile_cons_of_pos (by decide)]; exact this
-  have hval : (Bytes.ofNat v.body.length).all Byte.isFieldValue := by
-    rw [List.all_eq_true]; intro b hb
-    have := hdig b hb
-    simp only [Byte.isDigit, Bool.and_eq_true, decide_eq_true_eq] at this
-    simp only [Byte.isFieldValue, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
-    omega
-  have hall : ∀ b ∈ ascii "Content-Length", (decide (b ≠ 58)) = true := by decide
-  unfold readField
-  rw [hname, List.takeWhile_append_of_pos hall, List.dropWhile_append_of_pos hall]
-  simp only [List.takeWhile_cons, List.dropWhile_cons, ne_eq, not_true_eq_false, decide_false,
-    Bool.false_eq_true, ite_false, List.append_nil, htrim]
-  rw [ite_eq_left ⟨by decide, by decide, hval⟩]
+  refine ⟨by simp [lengthField, ascii], by
+    show (ascii "Content-Length").all Byte.isToken = true; decide, ?_, trim_digits hdig⟩
+  rw [List.all_eq_true]; intro b hb
+  have := hdig b hb
+  simp only [Byte.isDigit, Bool.and_eq_true, decide_eq_true_eq] at this
+  simp only [Byte.isFieldValue, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  omega
 
-theorem readLines_render (close : Bool) (v : Response) :
-    readLines (renderedHead close v) = some (statusLine v,
-      ⟨ascii "Content-Length", Bytes.ofNat v.body.length⟩ ::
-        if close then [⟨ascii "Connection", ascii "close"⟩] else []) := by
-  have hc : readField closeLine = some ⟨ascii "Connection", ascii "close"⟩ := by decide
-  unfold readLines renderedHead
-  cases close with
-  | false =>
-    rw [splitLines_crlf (statusLine_plain v) _ [lengthLine v]
-      (by simpa using splitLines_plain (lengthLine_plain v))]
-    simp [readField_length]
-  | true =>
-    rw [ite_eq_left rfl, splitLines_crlf (statusLine_plain v) _ [lengthLine v, closeLine]
-      (splitLines_crlf (lengthLine_plain v) _ _
-        (by simpa using splitLines_plain closeLine_plain))]
-    simp [readField_length, hc]
+theorem renderedFields_wellFormed (close : Bool) {v : Response} (hv : v.Valid) :
+    ∀ f ∈ renderedFields close v, f.WellFormed := by
+  intro f hf
+  have hc : closeField.WellFormed := by decide
+  simp only [renderedFields, List.cons_append, List.mem_cons, List.mem_append] at hf
+  rcases hf with rfl | hf | hf
+  · exact lengthField_wellFormed v
+  · exact (hv.2 f hf).1
+  · cases close with
+    | false => simp at hf
+    | true => cases List.mem_singleton.1 hf; exact hc
+
+/-- The handler's fields say nothing about the framing. -/
+theorem values_addable {fields : List Field} (hf : ∀ f ∈ fields, f.Addable) {name : Bytes}
+    (hn : name ∈ framingNames) : Fields.values fields name = [] := by
+  unfold Fields.values
+  rw [List.map_eq_nil_iff, List.filter_eq_nil_iff]
+  intro f h heq
+  have := (hf f h).2
+  rw [Field.isFraming, of_decide_eq_true heq, List.contains_iff_mem.2 hn] at this
+  cases this
+
+theorem bodyLength_rendered (close : Bool) {v : Response} (hv : v.Valid) :
+    Fields.bodyLength (renderedFields close v) = some v.body.length := by
+  have split : ∀ name, Fields.values (renderedFields close v) name =
+      Fields.values [lengthField v] name ++ Fields.values v.fields name ++
+        Fields.values (if close then [closeField] else []) name := by
+    intro name
+    simp only [Fields.values, renderedFields, ← List.map_append, ← List.filter_append]
+    rfl
+  have e1 : Bytes.toLower (ascii "Content-Length") = ascii "content-length" := by decide
+  have e2 : Bytes.toLower (ascii "Connection") = ascii "connection" := by decide
+  have n1 : ascii "content-length" ≠ ascii "transfer-encoding" := by decide
+  have n2 : ascii "connection" ≠ ascii "transfer-encoding" := by decide
+  have n3 : ascii "connection" ≠ ascii "content-length" := by decide
+  unfold Fields.bodyLength
+  rw [split, split, values_addable hv.2 (by simp [framingNames]),
+    values_addable hv.2 (by simp [framingNames])]
+  cases close <;>
+    simp [Fields.values, lengthField, closeField, e1, e2, n1, n2, n3, Bytes.toNat?_ofNat]
+
+theorem filter_rendered (close : Bool) {v : Response} (hv : v.Valid) :
+    (renderedFields close v).filter (!·.isFraming) = v.fields := by
+  have h1 : (lengthField v).isFraming = true := by
+    show framingNames.contains (Bytes.toLower (ascii "Content-Length")) = true; decide
+  have h2 : closeField.isFraming = true := by decide
+  have h3 : v.fields.filter (!·.isFraming) = v.fields :=
+    List.filter_eq_self.2 fun f hf => by simp [(hv.2 f hf).2]
+  unfold renderedFields
+  cases close <;> simp [h1, h2, h3]
 
 theorem splitAt_digits {l : Bytes} (hl : ∀ b ∈ l, Byte.isDigit b) (bs : Bytes) :
     Bytes.splitAt 32 (l ++ 32 :: bs) = l :: Bytes.splitAt 32 bs := by
@@ -229,7 +314,8 @@ theorem splitAt_digits {l : Bytes} (hl : ∀ b ∈ l, Byte.isDigit b) (bs : Byte
     rw [List.cons_append, Bytes.splitAt, ite_eq_right hb, ih fun x hx => hl x (by simp [hx])]
 
 theorem readResponseHead_render (close : Bool) {v : Response} (hv : v.Valid) :
-    readResponseHead (renderedHead close v) = some (v.status, v.body.length) := by
+    readResponseHead (renderHead (statusLine v) (renderedFields close v)) =
+      some (⟨v.status, v.fields, []⟩, v.body.length) := by
   have hstart : Bytes.splitAt 32 (statusLine v) =
       ascii "HTTP/1.1" :: Bytes.ofNat v.status :: [[]] := by
     have : ascii "HTTP/1.1 " = ascii "HTTP/1.1" ++ [32] := by decide
@@ -241,56 +327,28 @@ theorem readResponseHead_render (close : Bool) {v : Response} (hv : v.Valid) :
     rw [this, List.append_assoc, List.append_assoc, List.singleton_append, hv, hd]
     rfl
   have hlen : (Bytes.ofNat v.status).length = 3 := by
-    obtain ⟨h1, h2, -⟩ := hv
+    obtain ⟨⟨h1, h2, -⟩, -⟩ := hv
     rw [Bytes.ofNat, List.length_map]
     have a := (Nat.length_toDigits_le_iff (n := v.status) (k := 3) (b := 10) (by decide)
       (by decide)).2 (by omega)
     have b := mt (Nat.length_toDigits_le_iff (n := v.status) (k := 2) (b := 10) (by decide)
       (by decide)).1 (by omega)
     omega
-  have hbody : Fields.bodyLength (⟨ascii "Content-Length", Bytes.ofNat v.body.length⟩ ::
-      if close then [⟨ascii "Connection", ascii "close"⟩] else []) = some v.body.length := by
-    have e1 : Bytes.toLower (ascii "Content-Length") = ascii "content-length" := by decide
-    have e2 : Bytes.toLower (ascii "Connection") = ascii "connection" := by decide
-    have n1 : ascii "content-length" ≠ ascii "transfer-encoding" := by decide
-    have n2 : ascii "connection" ≠ ascii "transfer-encoding" := by decide
-    have n3 : ascii "connection" ≠ ascii "content-length" := by decide
-    cases close <;>
-      simp [Fields.bodyLength, Fields.values, e1, e2, n1, n2, n3, Bytes.toNat?_ofNat]
   unfold readResponseHead
-  rw [readLines_render]
-  simp only [hstart, hbody, Bytes.toNat?_ofNat, hlen]
+  rw [readLines_renderHead (statusLine_plain v) (renderedFields_wellFormed close hv)]
+  simp only [hstart, bodyLength_rendered close hv, Bytes.toNat?_ofNat, hlen,
+    filter_rendered close hv]
   simp
 
-theorem length_ofNat_le {n k : Nat} (hk : 0 < k) (h : n < 10 ^ k) :
-    (Bytes.ofNat n).length ≤ k := by
-  rw [Bytes.ofNat, List.length_map]
-  exact (Nat.length_toDigits_le_iff (by decide) hk).2 h
-
-/-- The head of a response is short. -/
-theorem renderedHead_length (close : Bool) {v : Response} (hv : v.Valid)
-    (hb : v.body.length < 2 ^ 64) : (renderedHead close v).length ≤ 100 := by
-  have h1 := length_ofNat_le (n := v.status) (k := 3) (by decide) (by have := hv.2.1; omega)
-  have h2 := length_ofNat_le (n := v.body.length) (k := 20) (by decide) (by omega)
-  have c1 : (ascii "HTTP/1.1 ").length = 9 := by decide
-  have c2 : (ascii "Content-Length: ").length = 16 := by decide
-  have c3 : closeLine.length = 17 := by decide
-  cases close <;>
-    simp only [renderedHead, statusLine, lengthLine, List.length_append, List.length_cons,
-      List.length_nil, c1, c2, c3, ite_true, Bool.false_eq_true, ite_false] <;> omega
-
-/-- A response a handler may give reads back as itself, whatever follows it. (The body of a Go
-response is a `string`, whose length is below `2 ^ 64`.) -/
-theorem parseResponse_render (close : Bool) {v : Response} (hv : v.Valid)
-    (hb : v.body.length < 2 ^ 64) (rest : Bytes) :
+/-- A response a handler may give reads back as itself, whatever follows it. -/
+theorem parseResponse_render (close : Bool) {v : Response} (hv : v.Valid) (rest : Bytes) :
     parseResponse (v.render close ++ rest) = .done v rest := by
-  have hlen := renderedHead_length close hv hb
-  have : parse readResponseHead (v.render close ++ rest) = .done (v.status, v.body) rest := by
+  have : parse none readResponseHead (v.render close ++ rest) =
+      .done (⟨v.status, v.fields, []⟩, v.body) rest := by
     unfold parse
-    rw [splitHead_render]
-    simp only [ite_eq_right (Nat.not_lt.2 (Nat.le_trans (Nat.add_le_add_right hlen 4)
-      (by decide : 100 + 4 ≤ maxHead))), readResponseHead_render close hv]
-    simp
+    rw [render_eq, List.append_assoc,
+      splitHead_renderHead (statusLine_plain v) (renderedFields_wellFormed close hv)]
+    simp [readResponseHead_render close hv]
   rw [parseResponse, this]
 
 end Wandler

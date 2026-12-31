@@ -9,7 +9,7 @@ namespace Wandler.Tests
 
 def get : Bytes := ascii "GET /a HTTP/1.1\r\nHost: x\r\n\r\n"
 def getReq : Request := ⟨ascii "GET", ascii "/a", [⟨ascii "Host", ascii "x"⟩], []⟩
-def ok : Response := ⟨200, ascii "hi"⟩
+def ok : Response := { status := 200, body := ascii "hi" }
 
 /-! Requests: read, incomplete, refused. -/
 
@@ -32,6 +32,31 @@ def refused (s : String) : Bool := parseRequest (ascii s) = .bad
 #guard refused "GET / HTTP/1.0\r\nHost: x\r\n\r\n"
 #guard refused "GET  HTTP/1.1\r\nHost: x\r\n\r\n"
 #guard refused "HEAD / HTTP/1.1\r\nHost: x\r\n\r\n"
+
+/-! Responses: a handler's fields are read back, the framework's are not among them. -/
+
+def cookie : Response where
+  status := 200
+  fields := [⟨ascii "Set-Cookie", ascii "a=1"⟩, ⟨ascii "Set-Cookie", ascii "b=2; Path=/"⟩]
+  body := ascii "hi"
+
+#guard cookie.Valid
+#guard cookie.render true = ascii ("HTTP/1.1 200 \r\nContent-Length: 2\r\nSet-Cookie: a=1\r\n" ++
+  "Set-Cookie: b=2; Path=/\r\nConnection: close\r\n\r\nhi")
+#guard parseResponse (cookie.render true ++ ascii "rest") = .done cookie (ascii "rest")
+
+def addable (name value : String) : Bool := (⟨ascii name, ascii value⟩ : Field).Addable
+
+#guard addable "WWW-Authenticate" "Basic realm=\"x\""
+#guard addable "X-Empty" ""
+-- response splitting, a name that is no token, a value that would be trimmed, and framing
+#guard !addable "X" "a\r\nSet-Cookie: b"
+#guard !addable "X Y" "a"
+#guard !addable "" "a"
+#guard !addable "X" " a"
+#guard !addable "CONTENT-LENGTH" "3"
+#guard !addable "Transfer-Encoding" "chunked"
+#guard !addable "connection" "close"
 
 /-! Histories. -/
 
