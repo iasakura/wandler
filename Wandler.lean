@@ -2,6 +2,7 @@ import Wandler.Http.Tests
 import Wandler.Http.Hpack.Tests
 import Wandler.Http.RoutesFacts
 import Wandler.Http.RoutesTests
+import Wandler.Http.Unique
 import Wandler.Http.UrlFacts
 import Wandler.Http.UrlTests
 import Wandler.Framework.Order

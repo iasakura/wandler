@@ -120,15 +120,6 @@ theorem Param.values_length (params : List Param) (name : Bytes) :
 
 /-! ## Targets -/
 
-theorem cutByte_eq_none {sep : Byte} {bs : Bytes} : cutByte sep bs = none ↔ sep ∉ bs := by
-  induction bs with
-  | nil => simp [cutByte]
-  | cons b bs ih =>
-    rw [cutByte, List.mem_cons, not_or, ← ih]
-    by_cases h : b = sep
-    · simp [h]
-    · simp [h, Ne.symm h]
-
 theorem withoutAuthority_url {target rest : Bytes} (h : target.head? ≠ some Byte.slash)
     (scheme : (dropPrefixLower (ascii "http://") target).or (dropPrefixLower (ascii "https://") target) =
       some rest) (authority resource : Bytes) (split : rest = authority ++ resource)
