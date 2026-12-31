@@ -207,8 +207,9 @@ theorem wp_headEnd (buf : GoString) :
 
 theorem wp_parseRequestLine (line : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! parseRequestLine)) (Val #line))
-    {{ (method target : GoString) (ok : Bool), RET (PairV (PairV #method #target) #ok);
-        ⌜readRequestLine line = if ok then some (method, target) else none⌝ }} := by
+    {{ (method target proto : GoString) (ok : Bool),
+        RET (PairV (PairV (PairV #method #target) #proto) #ok);
+        ⌜readRequestLine line = if ok then some (method, target, proto) else none⌝ }} := by
   wp_start
   generalize Hr : readRequestLine line = r
   rw [readRequestLine] at Hr
@@ -244,13 +245,21 @@ theorem wp_parseRequestLine (line : GoString) :
   | false => wp_auto; iapply HΦ; ipureintro; grind
   | true =>
   wp_auto
-  by_cases Hversion : ¬ version = go!"HTTP/1.1"
-  · rw [decide_false_of Hversion]
-    have Hversion : ¬ version = ascii "HTTP/1.1" := Hversion
-    wp_auto; iapply HΦ; ipureintro; grind
-  have Hversion := Decidable.not_not.1 Hversion
-  rw [decide_true_of Hversion]
-  have Hversion : version = ascii "HTTP/1.1" := Hversion
+  by_cases Hversion : version = go!"HTTP/1.1"
+  · rw [decide_true_of Hversion]
+    have Hversion : version = ascii "HTTP/1.1" := Hversion
+    wp_auto
+    iapply HΦ; ipureintro; grind
+  rw [decide_false_of Hversion]
+  have Hversion : ¬ version = ascii "HTTP/1.1" := Hversion
+  wp_auto
+  by_cases Hold : version = go!"HTTP/1.0"
+  · rw [decide_true_of Hold]
+    have Hold : version = ascii "HTTP/1.0" := Hold
+    wp_auto
+    iapply HΦ; ipureintro; grind
+  rw [decide_false_of Hold]
+  have Hold : ¬ version = ascii "HTTP/1.0" := Hold
   wp_auto
   iapply HΦ; ipureintro; grind
 
@@ -525,7 +534,16 @@ theorem wp_wantsClose (p : Loc) (r : Wandler.Request) :
   wp_start as Hr
   unfold ownRequest
   icases Hr with ⟨%s, Hp, Hs⟩
-  rw [wantsClose_eq]
+  rw [wantsClose_eq, show ascii "HTTP/1.0" = go!"HTTP/1.0" by decide]
+  wp_auto
+  by_cases Hold : r.proto = go!"HTTP/1.0"
+  · rw [decide_true_of Hold]
+    wp_auto
+    iapply HΦ
+    iexists s
+    iframe
+  rw [decide_false_of Hold]
+  simp only [Bool.false_or]
   wp_auto
   ihave %Hlen := ownSlice_len $$ Hs
   have Hlen' : r.fields.length = sint.nat s.len ∧ r.fields.length < 2 ^ 63 := by
@@ -608,7 +626,7 @@ theorem wp_parseHead (head : GoString) :
     ipureintro; trivial
   | true =>
   wp_auto
-  wp_apply wp_parseRequestLine as %method %target %ok %Hline
+  wp_apply wp_parseRequestLine as %method %target %proto %ok %Hline
   simp only [↓reduceIte, Hline]
   cases ok with
   | false =>
@@ -653,29 +671,62 @@ theorem wp_parseHead (head : GoString) :
     wp_auto
     wp_apply wp_lookup s done go!"host" $$ [$Hs] as ⟨Hs, %Hdone⟩
     have Hhosts := values_length done go!"host"
-    by_cases Hone : (Fields.values done go!"host").length = 1
-    · rw [decide_true_of (by rw [Hone]; rfl)]
+    generalize Fields.values done go!"host" = hosts at *
+    have Hok : hostOk proto hosts = (decide (hosts.length ≤ 1) &&
+        Wandler.isHostPort (hosts.headD []) &&
+        decide (hosts.length = 0 → proto = go!"HTTP/1.0")) := rfl
+    by_cases Hmany : 1 < hosts.length
+    · rw [decide_true_of (by word)]
+      wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false
+      rw [Hok, show decide (hosts.length ≤ 1) = false from _root_.decide_eq_false (by omega)]
+      simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+      ipureintro; trivial
+    rw [decide_false_of (by word)]
+    wp_auto
+    wp_apply wp_isHostPort
+    cases Hhost : Wandler.isHostPort (hosts.headD []) with
+    | false =>
+      wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false
+      rw [Hok, Hhost]
+      simp only [Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+      ipureintro; trivial
+    | true =>
+    wp_auto
+    have Hle : decide (hosts.length ≤ 1) = true := _root_.decide_eq_true (by omega)
+    by_cases Hzero : hosts.length = 0
+    · rw [decide_true_of (by rw [Hzero]; rfl)]
       wp_auto
-      wp_apply wp_isHostPort
-      cases Hhost : Wandler.isHostPort ((Fields.values done go!"host").headD []) with
-      | false =>
+      by_cases Hold : proto = go!"HTTP/1.0"
+      · rw [decide_true_of Hold]
+        wp_auto
+        iapply HΦ $$ %_ %n %true
+        rw [Hok, Hhost, Hle, show decide (hosts.length = 0 → proto = go!"HTTP/1.0") = true from
+          _root_.decide_eq_true (fun _ => Hold)]
+        simp only [↓reduceIte, Bool.and_self]
+        iexists _
+        isplitr
+        · ipureintro; exact ⟨rfl, shortBodyLength_le Hlength⟩
+        · unfold ownRequest
+          iexists s
+          iframe
+      · rw [decide_false_of Hold]
         wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false
-        simp only [Bool.false_eq_true, ↓reduceIte, Hone, and_false]
+        rw [Hok, show decide (hosts.length = 0 → proto = go!"HTTP/1.0") = false from
+          _root_.decide_eq_false (fun h => Hold (h Hzero))]
+        simp only [Bool.and_false, Bool.false_eq_true, ↓reduceIte]
         ipureintro; trivial
-      | true =>
+    · rw [decide_false_of (by word)]
       wp_auto
       iapply HΦ $$ %_ %n %true
-      simp only [↓reduceIte, Hone, and_self]
+      rw [Hok, Hhost, Hle, show decide (hosts.length = 0 → proto = go!"HTTP/1.0") = true from
+        _root_.decide_eq_true (fun h => absurd h Hzero)]
+      simp only [↓reduceIte, Bool.and_self]
       iexists _
       isplitr
       · ipureintro; exact ⟨rfl, shortBodyLength_le Hlength⟩
       · unfold ownRequest
         iexists s
         iframe
-    · rw [decide_false_of (by word)]
-      wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false
-      simp only [Bool.false_eq_true, ↓reduceIte, Hone, false_and]
-      ipureintro; trivial
   | true =>
     rw [loop_true]
     simp only [↓reduceIte, readFields_some]

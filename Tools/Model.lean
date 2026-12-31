@@ -5,7 +5,7 @@ Go parser is proved to compute `parseRequest`, this is what connects the two.
 It reads one query per line, with byte strings in hex, and answers each on one line:
 
 * `parse <bytes>`: `more`, `bad`, or
-  `done <method> <target> <name>:<value>,... <body> <rest> <wantsClose>`
+  `done <method> <target> <name>:<value>,... <body> <rest> <wantsClose> <proto>`
 * `render <status> <name>:<value>,... <body> <closing> <head>`: `invalid` if a handler may not give
   the response, or its bytes, in answer to a `HEAD` request if `<head>` is `true`
 -/
@@ -39,7 +39,7 @@ def answer (line : String) : String :=
     | .bad => "bad"
     | .done r rest =>
       let fields := ",".intercalate (r.fields.map fun f => s!"{toHex f.name}:{toHex f.value}")
-      s!"done {toHex r.method} {toHex r.target} {fields} {toHex r.body} {toHex rest} {r.wantsClose}"
+      s!"done {toHex r.method} {toHex r.target} {fields} {toHex r.body} {toHex rest} {r.wantsClose} {toHex r.proto}"
   | [_, status, fields, body, closing, head] =>
     let v : Response := ⟨(String.ofList status).toNat?.getD 0, readFields fields, ofHex body⟩
     if v.Valid then toHex (v.render (closing == "true".toList) (head == "true".toList))

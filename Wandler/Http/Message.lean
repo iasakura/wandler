@@ -243,11 +243,22 @@ structure Request where
   target : Bytes
   fields : List Field
   body : Bytes
+  /-- The version that the client speaks: `HTTP/1.1` or `HTTP/1.0`. -/
+  proto : Bytes := ascii "HTTP/1.1"
 deriving Repr, DecidableEq
 
-/-- The client asks for the connection to be closed after the response. -/
+/-- The connection is closed after the response: the client speaks HTTP/1.0, or asks for it. In
+HTTP/1.0 a connection is kept only if both ends agree to with `Connection: keep-alive` (RFC 9112,
+9.3), which Wandler does not do. -/
 def Request.wantsClose (r : Request) : Bool :=
-  (Fields.values r.fields (ascii "connection")).any (Bytes.toLower · = ascii "close")
+  r.proto = ascii "HTTP/1.0" ||
+    (Fields.values r.fields (ascii "connection")).any (Bytes.toLower · = ascii "close")
+
+/-- The parser's check of `Host`, for a request with the version `version`: one field at most, with
+a valid value, and one at least unless the version is HTTP/1.0. -/
+def hostOk (version : Bytes) (hosts : List Bytes) : Bool :=
+  hosts.length ≤ 1 && isHostPort (hosts.headD []) &&
+    (hosts.length = 0 → version = ascii "HTTP/1.0")
 
 /-- A request's head, as a request with no body, and the length of its body. -/
 def readRequestHead (head : Bytes) : Option (Request × Nat) :=
@@ -259,10 +270,9 @@ def readRequestHead (head : Bytes) : Option (Request × Nat) :=
       if method ≠ [] ∧ method.all Byte.isToken ∧
           method ≠ ascii "CONNECT" ∧
           isTarget method target ∧
-          version = ascii "HTTP/1.1" ∧
-          (Fields.values fields (ascii "host")).length = 1 ∧
-          isHostPort ((Fields.values fields (ascii "host")).headD []) ∧ n ≤ maxBody then
-        some (⟨method, target, fields, []⟩, n)
+          (version = ascii "HTTP/1.1" ∨ version = ascii "HTTP/1.0") ∧
+          hostOk version (Fields.values fields (ascii "host")) ∧ n ≤ maxBody then
+        some (⟨method, target, fields, [], version⟩, n)
       else none
     | _, _ => none
 

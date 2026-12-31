@@ -25,7 +25,7 @@ instance field_countable : Pos.Countable Field :=
     cases f; cases g; cases h; rfl
 
 instance request_countable : Pos.Countable Request :=
-  .ofInjective (fun r => Pos.Countable.encode ((r.method, r.target), (r.fields, r.body)))
+  .ofInjective (fun r => Pos.Countable.encode ((r.method, r.target), (r.fields, (r.body, r.proto))))
     fun r s h => by
       have h := Pos.encode_inj h
       cases r; cases s; cases h; rfl

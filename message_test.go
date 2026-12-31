@@ -31,7 +31,10 @@ func TestParseRequest(t *testing.T) {
 		{"GET / HTTP/1.1\r\nHost : x\r\n\r\n", refused, ""},
 		{"GET / HTTP/1.1\r\n\r\n", refused, ""},
 		{"GET / HTTP/1.1\r\nHost: x\r\nhost: y\r\n\r\n", refused, ""},
-		{"GET / HTTP/1.0\r\nHost: x\r\n\r\n", refused, ""},
+		{"GET / HTTP/1.0\r\nHost: x\r\n\r\n", complete, ""},
+		{"GET / HTTP/1.0\r\n\r\n", complete, ""},
+		{"GET / HTTP/1.0\r\nHost: x\r\nHost: x\r\n\r\n", refused, ""},
+		{"GET / HTTP/1.2\r\nHost: x\r\n\r\n", refused, ""},
 		{"GET  HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
 		{"HEAD / HTTP/1.1\r\nHost: x\r\n\r\n", complete, ""},
 		{"CONNECT x:443 HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
@@ -116,8 +119,8 @@ func describe(in string) string {
 	for _, f := range r.Fields {
 		fields = append(fields, hx(f.Name)+":"+hx(f.Value))
 	}
-	return fmt.Sprintf("done %s %s %s %s %s %t",
-		hx(r.Method), hx(r.Target), strings.Join(fields, ","), hx(r.Body), hx(rest), wantsClose(r))
+	return fmt.Sprintf("done %s %s %s %s %s %t %s",
+		hx(r.Method), hx(r.Target), strings.Join(fields, ","), hx(r.Body), hx(rest), wantsClose(r), hx(r.Proto))
 }
 
 // randomRequest is a request made of pieces, then damaged a little. In half of them most pieces

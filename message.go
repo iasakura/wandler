@@ -13,12 +13,14 @@ type Field struct {
 	Value string
 }
 
-// A Request is an HTTP request.
+// A Request is an HTTP request. Proto is the version that the client speaks, "HTTP/1.1" or
+// "HTTP/1.0".
 type Request struct {
 	Method string
 	Target string
 	Fields []Field
 	Body   string
+	Proto  string
 }
 
 // Verdicts of parseRequest.
@@ -71,7 +73,7 @@ func parseHead(head string) (*Request, uint64, bool) {
 	if !ok {
 		return nil, 0, false
 	}
-	method, target, ok := parseRequestLine(line)
+	method, target, proto, ok := parseRequestLine(line)
 	if !ok {
 		return nil, 0, false
 	}
@@ -91,11 +93,12 @@ func parseHead(head string) (*Request, uint64, bool) {
 	if !ok {
 		return nil, 0, false
 	}
+	// One Host at most, and in HTTP/1.1 one at least. Without a Host, host is "", which is valid.
 	host, hosts := lookup(fields, "host")
-	if hosts != 1 || !isHostPort(host) {
+	if hosts > 1 || !isHostPort(host) || hosts == 0 && proto != "HTTP/1.0" {
 		return nil, 0, false
 	}
-	return &Request{Method: method, Target: target, Fields: fields}, length, true
+	return &Request{Method: method, Target: target, Fields: fields, Proto: proto}, length, true
 }
 
 // cutLine cuts s at the first CRLF. more says whether there was one; ok is false if the line
@@ -116,18 +119,18 @@ func cutLine(s string) (line string, rest string, more bool, ok bool) {
 	return s, "", false, true
 }
 
-// parseRequestLine reads "METHOD target HTTP/1.1". CONNECT is refused: after its response the
-// connection is a tunnel.
-func parseRequestLine(line string) (string, string, bool) {
+// parseRequestLine reads "METHOD target HTTP/1.1" or "METHOD target HTTP/1.0": the method, the
+// target and the version. CONNECT is refused: after its response the connection is a tunnel.
+func parseRequestLine(line string) (string, string, string, bool) {
 	method, rest, ok := cutByte(line, ' ')
 	if !ok || !isToken(method) || method == "CONNECT" {
-		return "", "", false
+		return "", "", "", false
 	}
 	target, version, ok := cutByte(rest, ' ')
-	if !ok || !isTarget(method, target) || version != "HTTP/1.1" {
-		return "", "", false
+	if !ok || !isTarget(method, target) || version != "HTTP/1.1" && version != "HTTP/1.0" {
+		return "", "", "", false
 	}
-	return method, target, true
+	return method, target, version, true
 }
 
 // cutByte cuts s around the first b.
@@ -209,8 +212,12 @@ func bodyLength(fields []Field) (uint64, bool) {
 	return n, true
 }
 
-// wantsClose says whether the client asks for the connection to be closed after the response.
+// wantsClose says whether the connection is closed after the response: the client speaks
+// HTTP/1.0, where a connection is closed unless both ends agree to keep it, or it asks for it.
 func wantsClose(r *Request) bool {
+	if r.Proto == "HTTP/1.0" {
+		return true
+	}
 	for _, f := range r.Fields {
 		if equalLower(f.Name, "connection") && equalLower(f.Value, "close") {
 			return true

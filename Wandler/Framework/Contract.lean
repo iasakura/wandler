@@ -174,7 +174,7 @@ def Field.toGo (f : Field) : wandler.Field := wandler.Field.mk f.name f.value
 /-- `p` points to the request `r`. -/
 def ownRequest (p : Loc) (r : Request) : IProp GF :=
   iprop(∃ fields : GoSlice,
-    p ↦ wandler.Request.mk r.method r.target fields r.body ∗
+    p ↦ wandler.Request.mk r.method r.target fields r.body r.proto ∗
     fields ↦* r.fields.map Field.toGo)
 
 /-- `p` points to a writer that holds the response `v`. The owner may add fields to it. -/

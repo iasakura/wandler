@@ -171,7 +171,7 @@ theorem Rfc9112.IsVersion.unique {bs : Bytes} {version version' : Version}
   obtain ⟨⟨a', ha', -⟩, ⟨b', hb', -⟩⟩ := h'.digits
   have e := h.eq.symm.trans h'.eq
   cases version; cases version'
-  dsimp only at ha hb ha' hb' e
+  dsimp only [Version.bytes] at ha hb ha' hb' e
   subst ha hb ha' hb'
   simp only [List.append_assoc] at e
   have e := List.append_cancel_left e
@@ -184,7 +184,7 @@ theorem Rfc9112.IsVersion.visible {bs : Bytes} {version : Version} (h : IsVersio
     ∀ b ∈ bs, Byte.isVisible b = true := by
   have digit : ∀ b : Byte, b.isDigit = true → b.isVisible = true := by decide
   obtain ⟨⟨a, ha, hda⟩, ⟨c, hc, hdc⟩⟩ := h.digits
-  rw [h.eq, ha, hc]
+  rw [h.eq, Version.bytes, ha, hc]
   intro b hb
   simp only [List.mem_append, List.mem_singleton] at hb
   rcases hb with ((hb | rfl) | hb) | rfl

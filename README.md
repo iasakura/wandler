@@ -123,8 +123,8 @@ last section of `Wandler/Examples/DocsServer.lean`.
 
 ## Limits
 
-The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`,
-`CONNECT` and hosts in brackets (IPv6 addresses, in `Host` or in the target) get a 400. `Supported`
+The HTTP is a subset of HTTP/1.1, and of HTTP/1.0 without `Connection: keep-alive`: bodies have a
+`Content-Length`, and `Transfer-Encoding`, `CONNECT` and hosts in brackets (IPv6 addresses, in `Host` or in the target) get a 400. `Supported`
 in `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers cannot stream a response, and `Content-Length` and `Connection`
 are the server's to write. There are no timeouts. All theorems are about safety: a server that never answers satisfies them.
 
