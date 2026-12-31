@@ -3,7 +3,11 @@ import Wandler.Framework.Order
 import Wandler.Framework.Prod
 import Wandler.Framework.Pure
 import Wandler.Framework.Steps
+import Wandler.App.Clock
 import Wandler.App.Contract
 import Wandler.Examples.DocsServer
+import Wandler.Examples.TicketsHistory
+import Wandler.Examples.TicketsProof
 import Wandler.Spec.Serve
+import Wandler.Proof.Clock
 import Wandler.Proof.Serve
