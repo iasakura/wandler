@@ -27,6 +27,7 @@ namespace github_com.iasakura.wandler.hpack
 
 open github_com.mit_pdos.perennial.goose.model.strings (wp_string_len)
 
+/-- `appendString` adds `encodeString s` to a block. -/
 theorem wp_appendString (sl : GoSlice) (block s : GoString) :
     {{ (sl ↦* block ∗ ownSliceCap w8 sl (DFrac.own 1) : IProp GF) }}
       (App (App (Val (@! appendString)) (Val #sl)) (Val #s))
@@ -118,6 +119,7 @@ theorem wp_appendString (sl : GoSlice) (block s : GoString) :
   rw [Hpack.encodeString, ← List.append_assoc]
   iframe
 
+/-- `Encode` writes the block that `encode_ok` is about. -/
 theorem wp_Encode (sl : GoSlice) (fields : List Wandler.Field) (dq : DFrac) :
     {{ (sl ↦*{dq} fields.map Wandler.Field.toHpack : IProp GF) }}
       (App (Val (@! Encode)) (Val #sl))

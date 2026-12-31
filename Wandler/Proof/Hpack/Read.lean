@@ -1,6 +1,6 @@
 /-
-The Go functions that read integers and strings compute the Lean ones (`Wandler/Http/Hpack/Decode.lean`
-and `Wandler/Http/Hpack/Huffman.lean`).
+The Go functions that read integers and strings compute the Lean ones
+(`Wandler/Http/Hpack/Decode.lean` and `Wandler/Http/Hpack/Huffman.lean`).
 -/
 module
 
@@ -18,8 +18,8 @@ namespace Perennial
 
 open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
 
-/-- What `readInteger` knows after `k` octets of the tail, whose value is `value`. `j` is `k`, but at
-most 9: then the weight of the next octet does not fit into 64 bits any more. -/
+/-- What `readInteger` knows after `k` octets of the tail, whose value is `value`. `j` is `k`, but
+at most 9: then the weight of the next octet does not fit into 64 bits any more. -/
 structure IntegerRead (N : Nat) (s post : Bytes) (value j k : Nat) : Prop where
   read : Hpack.readInteger N s =
     (Hpack.readIntegerTail post).map fun (m, rest) => (value + 2 ^ (7 * k) * m, rest)
@@ -237,7 +237,8 @@ theorem wp_readInteger (s : GoString) (mask : w64) (N : Nat) (hN : N ≤ 7)
     have hvalue := Hread.value_lt hover
     rw [word_mul, word_add]
     wp_join iprop("weight" ∷ weight_ptr ↦
-        W64 ((2 ^ (7 * if 2 ^ (7 * j) < 2 ^ 63 then j + 1 else j) : Nat) : Int)) with [weight] as weight
+        W64 ((2 ^ (7 * if 2 ^ (7 * j) < 2 ^ 63 then j + 1 else j) : Nat) : Int))
+      with [weight] as weight
     · rw [ite_eq_left (by word), show (W64 128 : w64) = W64 ((128 : Nat) : Int) from rfl, word_mul,
         show 2 ^ (7 * (j + 1)) = 2 ^ (7 * j) * 128 by word]
       iframe

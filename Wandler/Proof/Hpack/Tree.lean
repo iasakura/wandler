@@ -1,6 +1,6 @@
 /-
-The Huffman code in a string, as the Go code has it (`huffmanTree` in `hpack/tables.go`), and what one
-step along it does.
+The Huffman code in a string, as the Go code has it (`huffmanTree` in `hpack/tables.go`), and what
+one step along it does.
 -/
 module
 

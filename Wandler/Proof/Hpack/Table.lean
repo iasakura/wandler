@@ -11,7 +11,6 @@ public import Wandler.Proof.Hpack.Words
 
 noncomputable section
 
-
 namespace Perennial
 
 open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
@@ -43,7 +42,8 @@ theorem listSize_append (a b : List Wandler.Field) :
 theorem listSize_singleton (field : Wandler.Field) :
     Hpack.listSize [field] = Hpack.entrySize field := by simp [Hpack.listSize]
 
-theorem evict_of_le {size : Nat} {entries : List Wandler.Field} (h : Hpack.listSize entries ≤ size) :
+theorem evict_of_le {size : Nat} {entries : List Wandler.Field}
+    (h : Hpack.listSize entries ≤ size) :
     Hpack.evict size entries = entries := by
   rw [Hpack.evict, ite_eq_left h]
 
@@ -134,7 +134,8 @@ theorem wp_Decoder_evict (d : Loc) (table : Hpack.Table) (size : w64)
   obtain ⟨Hsmall, Hevict⟩ := Hkept
   rw [Hpack.maxTable] at Hsmall
   ihave %Hlen := ownSlice_len _ _ _ $$ Hs
-  simp only [List.length_append, List.length_replicate, List.length_map, List.length_reverse] at Hlen
+  simp only [List.length_append, List.length_replicate, List.length_map,
+    List.length_reverse] at Hlen
   by_cases Hlarge : uint.nat size < Hpack.listSize kept
   · have Hcond : uint.Z size < uint.Z (W64 (Hpack.listSize kept : Int)) := by clear Hevict; word
     rw [loop_on Hcond]
@@ -279,7 +280,8 @@ theorem wp_Decoder_insert (d : Loc) (table : Hpack.Table) (field : Wandler.Field
     table.maxSize - Hpack.entrySize field by word]
   have Hkept := listSize_evict_le (table.maxSize - Hpack.entrySize field) table.entries
   have Hinsert : table.insert field = Hpack.Table.mk
-      (field :: Hpack.evict (table.maxSize - Hpack.entrySize field) table.entries) table.maxSize := by
+      (field :: Hpack.evict (table.maxSize - Hpack.entrySize field) table.entries)
+      table.maxSize := by
     rw [Hpack.Table.insert, ite_eq_left (by omega)]
   rw [Hinsert]
   generalize Hpack.evict (table.maxSize - Hpack.entrySize field) table.entries = kept at Hkept ⊢
@@ -303,20 +305,6 @@ theorem wp_Decoder_insert (d : Loc) (table : Hpack.Table) (field : Wandler.Field
       kept.reverse.map Wandler.Field.toHpack ++ [Field.mk field.name field.value] by
         simp [Wandler.Field.toHpack]]
   iframe
-
-theorem wp_NewDecoder :
-    {{ (True : IProp GF) }} (App (Val (@! NewDecoder)) (Val #()))
-    {{ (d : Loc), RET #d; ownTable d ⟨[], Hpack.maxTable⟩ }} := by
-  wp_start
-  wp_auto
-  iapply HΦ
-  unfold ownTable
-  iexists slice.nil
-  rw [List.reverse_nil, List.map_nil]
-  iframe
-  isplitr
-  · iapply ownSlice_nil
-  · iapply ownSliceCap_empty _ rfl (by decide)
 
 end github_com.iasakura.wandler.hpack
 

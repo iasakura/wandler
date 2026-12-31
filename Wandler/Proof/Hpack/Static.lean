@@ -15,7 +15,8 @@ noncomputable section
 namespace Wandler
 
 /-- A field, as the Go code has it. -/
-def Field.toHpack [Perennial.GooseExts] (f : Field) : Perennial.github_com.iasakura.wandler.hpack.Field :=
+def Field.toHpack [Perennial.GooseExts] (f : Field) :
+    Perennial.github_com.iasakura.wandler.hpack.Field :=
   ⟨f.name, f.value⟩
 
 end Wandler

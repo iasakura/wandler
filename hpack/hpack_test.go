@@ -3,11 +3,11 @@ package hpack
 import (
 	"bufio"
 	"encoding/hex"
-	"fmt"
 	"math/rand"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -143,34 +143,35 @@ func randomString(rng *rand.Rand) string {
 	return string(b)
 }
 
-// huffman encodes s with the codes that the tree has.
-func huffman(s string) string {
-	codes := map[byte]string{}
+// huffmanCodes is the code of each octet, from the tree.
+var huffmanCodes = func() (codes [256]string) {
 	var walk func(node int, way string)
 	walk = func(node int, way string) {
-		for bit := range 2 {
+		for bit, digit := range []string{"0", "1"} {
 			kind, value := huffmanTree[4*node+2*bit], huffmanTree[4*node+2*bit+1]
 			switch kind {
 			case huffmanNode:
-				walk(int(value), way+fmt.Sprint(bit))
+				walk(int(value), way+digit)
 			case huffmanOctet:
-				codes[value] = way + fmt.Sprint(bit)
+				codes[value] = way + digit
 			}
 		}
 	}
 	walk(0, "")
-	var bits strings.Builder
+	return codes
+}()
+
+func huffman(s string) string {
+	var bits []byte
 	for i := range len(s) {
-		bits.WriteString(codes[s[i]])
+		bits = append(bits, huffmanCodes[s[i]]...)
 	}
-	for bits.Len()%8 != 0 {
-		bits.WriteByte('1')
+	for len(bits)%8 != 0 {
+		bits = append(bits, '1')
 	}
-	var out []byte
-	for i := 0; i < bits.Len(); i += 8 {
-		var octet byte
-		fmt.Sscanf(bits.String()[i:i+8], "%b", &octet)
-		out = append(out, octet)
+	out := make([]byte, len(bits)/8)
+	for i, bit := range bits {
+		out[i/8] = out[i/8]<<1 | (bit - '0')
 	}
 	return string(out)
 }
@@ -250,12 +251,16 @@ func randomBlock(rng *rand.Rand, entries int) string {
 	return string(s)
 }
 
-func describe(fields []Field) string {
-	var out []string
-	for _, f := range fields {
-		out = append(out, hex.EncodeToString([]byte(f.Name))+":"+hex.EncodeToString([]byte(f.Value)))
+// appendFields writes fields as the model does.
+func appendFields(out []byte, fields []Field) []byte {
+	for i, f := range fields {
+		if i > 0 {
+			out = append(out, ',')
+		}
+		out = append(hex.AppendEncode(out, []byte(f.Name)), ':')
+		out = hex.AppendEncode(out, []byte(f.Value))
 	}
-	return strings.Join(out, ",")
+	return out
 }
 
 // TestAgreesWithModel compares the decoder with the Lean one (lake build model), on the blocks of many
@@ -270,14 +275,14 @@ func TestAgreesWithModel(t *testing.T) {
 	refused, evicted, large := 0, 0, 0
 	for range 5000 {
 		d := NewDecoder()
-		query, answer := "hpack", ""
+		query, answer := []byte("hpack"), []byte{}
 		for range 1 + rng.Intn(12) {
 			block := randomBlock(rng, len(d.entries))
-			query += " " + hex.EncodeToString([]byte(block))
+			query = hex.AppendEncode(append(query, ' '), []byte(block))
 			before := len(d.entries)
 			fields, ok := d.Decode(block)
 			if !ok {
-				answer += "bad "
+				answer = append(answer, "bad "...)
 				refused++
 				break
 			}
@@ -287,9 +292,11 @@ func TestAgreesWithModel(t *testing.T) {
 			if len(d.entries) > 5 {
 				large++
 			}
-			answer += fmt.Sprintf("%s;%s;%d ", describe(fields), describe(newestFirst(d)), d.maxSize)
+			answer = append(appendFields(answer, fields), ';')
+			answer = append(appendFields(answer, newestFirst(d)), ';')
+			answer = append(strconv.AppendUint(answer, d.maxSize, 10), ' ')
 		}
-		queries, answers = append(queries, query), append(answers, strings.TrimSpace(answer))
+		queries, answers = append(queries, string(query)), append(answers, strings.TrimSpace(string(answer)))
 	}
 	t.Logf("%d connections end with a block that is refused; %d blocks evict entries; %d leave more than 5",
 		refused, evicted, large)
