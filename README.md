@@ -71,6 +71,8 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` for a program that also uses the database) | proved |
 | **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is one of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
 | **Every execution of the program `cmd/docsdb`**, whatever its database holds when it starts: the same, for the model with the passwords, documents, readers and sessions that the database holds then (`Wandler/Examples/DocsDbServer.lean`) | proved |
+| The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
+| Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved for the handlers; no program that serves it is verified yet |
 
 So one program is verified from `main` to the bytes on the network. The theorems in the last row do
 not mention Iris. This is one of them, where `Execution` is the operational semantics of Go and
@@ -98,6 +100,8 @@ token tells nothing about the document (`login_may_return_content`).
 | `kv/` | a database of keys and values with transactions, trusted. `kv/store` has the interface to a database, and implementations in memory and on `database/sql` |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
+| `clock/` | the time since a server started, for handlers |
+| `examples/tickets/` | an application that issues tickets which expire; its model and proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Kv/` | the model of the database, its Iris specifications, and the rule for applications that keep their state in it |
@@ -122,6 +126,10 @@ the statements of `wp_kvCommit` in `Wandler/Kv/Specs.lean` and `App.wp_commitTxn
 The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`, `HEAD`
 and `CONNECT` get a 400. Handlers cannot stream a response, and `Content-Length` and `Connection`
 are the server's to write. There are no timeouts. All theorems are about safety: a server that never answers satisfies them.
+
+Times are those of the server's clock (`clock/`), and no theorem relates them to real time. The
+model of the operating system's monotonic clock says that it never goes back while the program runs,
+not that it advances. Linux's stops while the computer sleeps, so what expires then lives longer.
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that `tcp/tcp.go` does
 nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random` and `fail` in
