@@ -309,10 +309,10 @@ macro_rules
     let first ← exacts.foldrM (fun t acc => `(tactic| first | $t:tactic | $acc:tactic))
       (← `(tactic| fail "within: no lemma for this rule"))
     `(tactic| repeat (first
-      | apply Rule.Within.cat | apply Rule.Within.alt | apply Rule.Within.rep
-      | apply Rule.Within.opt
+      | $first:tactic
+      | apply Rule.Within.opt | apply Rule.Within.rep
+      | apply Rule.Within.cat | apply Rule.Within.alt
       | (apply Rule.Within.range; decide) | (apply Rule.Within.text; decide)
-      | (apply Rule.Within.exact; decide)
-      | $first:tactic))
+      | (apply Rule.Within.exact; decide)))
 
 end Wandler
