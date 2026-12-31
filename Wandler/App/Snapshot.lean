@@ -371,6 +371,20 @@ theorem lower_transaction :
   rw [lower]
   rfl
 
+omit body next in
+/-- What `Atomic.run` does with the database. -/
+theorem lower_run (body : Transaction Key Value Outcome) (failed : Outcome)
+    (next : Outcome →
+      Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice)) :
+    lower retries (Atomic.run body failed next) =
+      transact body
+        (fun
+          | some outcome => lower retries (next outcome)
+          | none => lower retries (next failed))
+        retries := by
+  rw [Atomic.run, lower_transaction]
+  rfl
+
 theorem transact_attempt (remaining : Nat) :
     ∃ otherwise, Refused retries body next otherwise ∧
       transact body (after retries next) remaining =

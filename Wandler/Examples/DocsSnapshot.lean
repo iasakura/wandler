@@ -19,8 +19,8 @@ at once.
 
 Reading a document writes nothing, so it may read any key. The other transactions have to write
 every key that they read. `share` and `unshare` read the token and change only the readers, so they
-write the token back as it was. Without that, they are not single actions:
-`unshareWithoutToken_reads_more`, and the history after it.
+write the token back as it was. Without that, the server has a history that the model does not
+have (`Wandler/Examples/DocsWriteSkew.lean`).
 
 The code and its proof in Iris are not here.
 -/
@@ -517,53 +517,5 @@ theorem lower_readProcedure (settings : DocSettings) (retries : Nat) (token : To
   funext outcome
   rcases outcome with _ | _ | _ | _ | _ <;>
     exact Snapshot.lower_respond (Key := DocKey) (Value := DocValue) (Outcome := DocResult) retries _
-
-/-! ## Why `share` and `unshare` write the token back -/
-
-/-- `unshareTransaction` without the write of the token. -/
-def unshareWithoutToken (token : Token) (doc : DocName) (user : UserName) :
-    Transaction DocKey DocValue DocResult :=
-  fun snapshot =>
-    match readerOf (stateOf snapshot) token doc with
-    | some _ =>
-      .write
-        {[DocKey.readers doc :=
-          DocValue.readers (((stateOf snapshot).readersOf doc).filter (· ≠ user))]}
-        .done
-    | none => .done .denied
-
-/-- It decides to write from the token, which it does not write: with the same readers and the token
-revoked, it would be denied. So `Snapshot.produces_atomic` says nothing about it.
-
-It is not a single action. Say that `user` has two valid tokens and is the only reader of `doc`.
-A request removes `user` from the readers with the first token and gets its snapshot. Then a
-logout with the first token commits and is answered. Then a request with the second token reads
-`doc`, since the readers have not changed. Then the first request commits: its commit writes the
-readers, the logout wrote the token, so there is no conflict. In the model, the removal needs a
-valid token, so it is before the logout, and the read after the logout is denied. So this history
-of the server is not one of the model. This paragraph is argued by hand, and not proved in Lean. -/
-theorem unshareWithoutToken_reads_more (token : Token) (doc : DocName) (user : UserName) :
-    ¬ (unshareWithoutToken token doc user).WritesWhatItReads := by
-  intro writesWhatItReads
-  let readers : GMap DocKey DocValue := {[DocKey.readers doc := DocValue.readers [user]]}
-  have isReader (status : TokenStatus) :
-      (stateOf (<[DocKey.token token := DocValue.token status]> readers)).readersOf doc =
-        [user] := by
-    simp [readersOf_stateOf, readers, DocValue.readers?]
-  have status (status : TokenStatus) :
-      (stateOf (<[DocKey.token token := DocValue.token status]> readers)).tokenStatus token =
-        status := by
-    simp [tokenStatus_stateOf, DocValue.token?]
-  have decided := writesWhatItReads
-    (<[DocKey.token token := DocValue.token (.valid user)]> readers)
-    (<[DocKey.token token := DocValue.token .revoked]> readers)
-    {[DocKey.readers doc := DocValue.readers []]} .done
-    (by simp [unshareWithoutToken, readerOf, isReader, status])
-    (fun key written => by
-      simp only [GMap.mem_iff, GMap.lookup_singleton_iff] at written
-      split at written
-      · next same => subst same; simp
-      · cases written)
-  simp [unshareWithoutToken, readerOf, status] at decided
 
 end Wandler.Docs
