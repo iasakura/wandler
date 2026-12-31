@@ -721,4 +721,67 @@ theorem Receives.unique (unique : hpack.Unique) {state : State hpack.Table} {pie
     (h' : Receives hpack state piece outcome') : outcome = outcome' :=
   (h.eq_receive unique).trans (h'.eq_receive unique).symm
 
+/-! ## What the server may send is determined -/
+
+/-- Fields and content are at most one response. -/
+theorem IsResponse.unique {fields : List Field} {content : Bytes} {response response' : Response}
+    (h : IsResponse fields content response) (h' : IsResponse fields content response') :
+    response = response' := by
+  obtain ⟨⟨code, isFields, -, isStatus, -⟩, -⟩ := h
+  obtain ⟨⟨code', isFields', -, isStatus', -⟩, -⟩ := h'
+  rw [isFields] at isFields'
+  cases isFields'
+  rw [isStatus] at isStatus'
+  cases isStatus'
+  rfl
+
+/-- All rules of `Sends` that apply to a piece give the same state and the same response. -/
+theorem Sends.unique (unique : hpack.Unique) {state next next' : State hpack.Table} {piece : Piece}
+    {response response' : Option (Nat × Response)} (h : Sends hpack state piece next response)
+    (h' : Sends hpack state piece next' response') : next = next' ∧ response = response' := by
+  cases h with
+  | settings => cases h'; exact ⟨rfl, rfl⟩
+  | settingsAck started isOldest =>
+    cases h' with
+    | settingsAck started' isOldest' =>
+      rw [isOldest] at isOldest'
+      cases isOldest'
+      exact ⟨rfl, rfl⟩
+  | responseHead started isStream isNone isBlock isResponse =>
+    cases h' with
+    | responseHead started' isStream' isNone' isBlock' isResponse' =>
+      obtain ⟨rfl, rfl⟩ := unique isBlock isBlock'
+      rw [isStream] at isStream'
+      cases isStream'
+      exact ⟨rfl, rfl⟩
+  | responseWithoutContent started isStream isNone isBlock isResponse =>
+    cases h' with
+    | responseWithoutContent started' isStream' isNone' isBlock' isResponse' =>
+      obtain ⟨rfl, rfl⟩ := unique isBlock isBlock'
+      rw [isStream] at isStream'
+      cases isStream'
+      cases isResponse.unique isResponse'
+      exact ⟨rfl, rfl⟩
+  | content started isStream isOpen fitsStream fits =>
+    cases h' with
+    | content started' isStream' isOpen' fitsStream' fits' =>
+      rw [isStream] at isStream'
+      cases isStream'
+      rw [isOpen] at isOpen'
+      cases isOpen'
+      exact ⟨rfl, rfl⟩
+  | lastContent started isStream isOpen fits isResponse =>
+    cases h' with
+    | lastContent started' isStream' isOpen' fits' isResponse' =>
+      rw [isStream] at isStream'
+      cases isStream'
+      rw [isOpen] at isOpen'
+      cases isOpen'
+      cases isResponse.unique isResponse'
+      exact ⟨rfl, rfl⟩
+  | reset => cases h'; exact ⟨rfl, rfl⟩
+  | pingAck => cases h'; exact ⟨rfl, rfl⟩
+  | goaway => cases h'; exact ⟨rfl, rfl⟩
+  | windowUpdate => cases h'; exact ⟨rfl, rfl⟩
+
 end Wandler.H2

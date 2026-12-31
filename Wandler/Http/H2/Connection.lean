@@ -653,10 +653,10 @@ inductive Sends : State hpack.Table → Piece → State hpack.Table → Option (
       Sends state (.frame (.rstStream stream code))
         ({ state with reset := stream :: state.reset }.setStream stream none) none
   /-- 6.7: "An endpoint MUST set this flag in PING responses", which have "an identical frame
-  payload". -/
-  | pingAck {state : State hpack.Table} {before after : List Bytes} {data : Bytes} :
-      state.serverStarted = true → state.pings = before ++ data :: after →
-      Sends state (.frame (.ping true data)) { state with pings := before ++ after } none
+  payload". The oldest PING frame with this data is answered. -/
+  | pingAck {state : State hpack.Table} {data : Bytes} :
+      state.serverStarted = true → data ∈ state.pings →
+      Sends state (.frame (.ping true data)) { state with pings := state.pings.erase data } none
   /-- 6.8: "Endpoints MUST NOT increase the value they send in the last stream identifier". The
   streams above the last stream are closed: the server ignores what the client sends on them, and
   it has said that it does not process them (8.7), so it sends no response on them. -/
@@ -680,7 +680,8 @@ def MaySend (state : State Table) (frame : Frame) : Prop :=
 /-! ## What is not here yet
 
 * Frames that are too large (4.2), and stream errors of layout (`LayoutError`): they belong to the
-  step from octets to pieces, with `IsFrame` and `assemble`.
+  step from octets to pieces, with `IsFrame` and `assemble`. It is in
+  `Wandler/Http/H2/History.lean`.
 * What the server's own settings would allow it to refuse, if it announced any (6.5.3): larger
   frames, and streams above SETTINGS_MAX_CONCURRENT_STREAMS (5.1.2).
 * The windows for what the client sends: a receiver may check them, and need not (6.9).
