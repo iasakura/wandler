@@ -47,6 +47,19 @@ theorem wp_ResponseWriter_WriteHeader (w : Loc) (v : Response) (status : Nat)
   iexists fields
   iframe
 
+/-- `ValidHeader(name, value)` says whether a handler may add this field, which is what
+`wp_ResponseWriter_AddHeader` asks. -/
+theorem wp_ValidHeader (field : Wandler.Field) :
+    {{ (True : IProp GF) }}
+      (App (App (Val (@! ValidHeader)) (Val #field.name)) (Val #field.value))
+    {{ RET #(decide field.Addable); (True : IProp GF) }} := by
+  wp_start
+  wp_auto
+  rw [show github_com.iasakura.wandler.Field.mk field.name field.value = field.toGo from rfl]
+  wp_apply wp_isAddable field
+  iapply HΦ
+  ipureintro; trivial
+
 /-- `w.AddHeader(name, value)` panics unless a handler may add this field. -/
 theorem wp_ResponseWriter_AddHeader (w : Loc) (v : Response) (field : Wandler.Field)
     (hfield : field.Addable) :
