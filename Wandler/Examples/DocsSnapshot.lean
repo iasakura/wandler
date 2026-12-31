@@ -22,7 +22,9 @@ every key that they read. `share` and `unshare` read the token and change only t
 write the token back as it was. Without that, the server has a history that the model does not
 have (`Wandler/Examples/DocsWriteSkew.lean`).
 
-The code and its proof in Iris are not here.
+The keys and values here are those of the model, to show the argument. The code of
+examples/docssnap keeps the tables of examples/docsdb: its transactions are in
+`Wandler/Examples/DocsSnap.lean`.
 -/
 module
 

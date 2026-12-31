@@ -68,12 +68,15 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | The handlers of the same application with all its data in a database (`examples/docsdb/`) follow the same model, for any database and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
-| A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` for a program that also uses the database) | proved |
+| A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` and `App.adequacy_snapshot` in `Wandler/SnapKv/Adequacy.lean` for a program that also uses a database) | proved |
 | A model with smaller actions has only histories of a model whose actions they carry out (`produces_of_implements` in `Wandler/App/Layers.lean`) | proved |
-| A database with snapshot isolation as a model: transactions that write every key they read, tried again a limited number of times, are single actions that may fail (`Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`). Others need not be (write skew, `Wandler/Examples/WriteSkew.lean`) | proved |
-| The example application over such a database has only histories of its model, so the theorems about authentication, authorization and revocation hold for it (`Wandler/Examples/DocsSnapshot.lean`). A transaction that reads the token and does not write it back gives a history that the model does not have (`Wandler/Examples/DocsWriteSkew.lean`) | proved for the models; there is no code yet |
+| A database with snapshot isolation as a model: transactions that write every key they read, tried again a limited number of times, are single actions that may fail (`Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`). Others need not be (write skew, `Wandler/Examples/WriteSkew.lean`). A commit whose outcome the database does not tell, and a read that fails, are in the model | proved |
+| The example application over such a database has only histories of its model, so the theorems about authentication, authorization and revocation hold for it (`Wandler/Examples/DocsSnapshot.lean`, and with the tables of `examples/docsdb` `Wandler/Examples/DocsSnap.lean`). A transaction that reads the token and does not write it back gives a history that the model does not have (`Wandler/Examples/DocsWriteSkew.lean`) | proved |
+| Specifications of the operations of a database with snapshot isolation against the model (`Wandler/SnapKv/Specs.lean`), and `Begin` and `Commit` as the actions of `Snapshot.Step` (`Snapshot.wp_begin`, `Snapshot.wp_commit` in `Wandler/SnapKv/App.lean`) | proved |
+| The handlers of the same application on that database (`examples/docssnap/`) run the transactions of the model, each tried up to four times (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsSnapProof.lean`) | proved |
 | **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is one of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
 | **Every execution of the program `cmd/docsdb`**, whatever its database holds when it starts: the same, for the model with the passwords, documents, readers and sessions that the database holds then (`Wandler/Examples/DocsDbServer.lean`) | proved |
+| **Every execution of the program `cmd/docssnap`**, whose database has snapshot isolation: the same (`Wandler/Examples/DocsSnapServer.lean`) | proved |
 
 So one program is verified from `main` to the bytes on the network. The theorems in the last row do
 not mention Iris. This is one of them, where `Execution` is the operational semantics of Go and
@@ -99,14 +102,17 @@ token tells nothing about the document (`login_may_return_content`).
 | `wandler.go`, `message.go` | the server and the HTTP/1.1 parser |
 | `tcp/` | the network, trusted |
 | `kv/` | a database of keys and values with transactions, trusted. `kv/store` has the interface to a database, and implementations in memory and on `database/sql` |
+| `snapkv/` | the same for a database with snapshot isolation, trusted. `snapkv/store` has the interface to a database, and an implementation in memory |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
+| `examples/docssnap/`, `cmd/docssnap/` | the same application on a database with snapshot isolation, and a program that serves it |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Kv/` | the model of the database, its Iris specifications, and the rule for applications that keep their state in it |
+| `Wandler/SnapKv/` | the model of the database with snapshot isolation, its Iris specifications, and its operations as actions of `Snapshot.app` |
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
 | `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, their contract, and what a proof in Iris says of executions; models in two layers, and a database with snapshot isolation as the lower one |
-| `Wandler/Examples/` | the model of that application, the proofs that the handlers of both versions follow it, and the theorems about the program; the same model over a database with snapshot isolation, and write skew |
+| `Wandler/Examples/` | the model of that application, the proofs that the handlers of its versions follow it, and the theorems about the programs; the same model over a database with snapshot isolation, and write skew |
 | `Wandler/Spec/` | the specification of `Serve` |
 | `Wandler/Proof/` | the proofs about the Go code |
 | `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
@@ -118,16 +124,16 @@ read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Con
 last section of `Wandler/Examples/DocsServer.lean`. For the database, read `Wandler/Kv/Impl.lean`,
 the statements of `wp_kvCommit` in `Wandler/Kv/Specs.lean` and `App.wp_commitTxn` in
 `Wandler/Kv/App.lean`, `Stores` in `Wandler/Examples/DocsDb.lean`, and the last section of
-`Wandler/Examples/DocsDbServer.lean`.
+`Wandler/Examples/DocsDbServer.lean`. For the database with snapshot isolation, read
+`Snapshot.Step` and the statement of `Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`,
+`Wandler/SnapKv/Impl.lean`, the transactions in `Wandler/Examples/DocsSnap.lean`, and the last
+section of `Wandler/Examples/DocsSnapServer.lean`.
 
 ## Limits
 
 The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`, `HEAD`
 and `CONNECT` get a 400. Handlers cannot stream a response, and `Content-Length` and `Connection`
 are the server's to write. There are no timeouts. All theorems are about safety: a server that never answers satisfies them.
-
-No code uses a database with snapshot isolation yet. The theorems about snapshot isolation are
-about models; that a database behaves as `Snapshot.Step` says is proved for none.
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that `tcp/tcp.go` does
 nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random` and `fail` in
@@ -139,9 +145,16 @@ that `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb` the models of `
 and to keep what it has committed; `kv/store/sql.go` says which settings of which databases do. The
 model has no crash, no other program that writes to the database, and no weaker isolation.
 
-`cmd/docsdb` answers 403 when the database fails, and stops when the database cannot say whether
-it committed a transaction: the model of the application has no response for a request whose
-action may or may not have happened.
+For a program that uses the database with snapshot isolation, instead: that `snapkv/` and the
+database behind it do nothing that `Wandler/SnapKv/Impl.lean` does not allow, and for
+`cmd/docssnap` the models of `halt` and `connect` in its `main.go`. That asks the database to take
+the snapshot of a transaction when it begins, with every commit that was made before, and to refuse
+a commit when a transaction that committed since has written one of the same keys.
+`snapkv/store` has only a database in memory: one on `database/sql` is not written.
+
+`cmd/docsdb` and `cmd/docssnap` answer 403 when the database fails, the second after it has tried
+four times, and stop when the database cannot say whether it committed a transaction: the model of
+the application has no response for a request whose action may or may not have happened.
 
 ## Building
 
