@@ -198,3 +198,17 @@ func TestBadRequest(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// The request belongs to the handler once it is called, so what the server needs of it, it reads
+// before.
+func TestHandlerOwnsRequest(t *testing.T) {
+	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		w.Write(r.Target)
+		r.Fields = nil
+	})
+	got := talk(t, addr, "GET /1 HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\nGET /2 HTTP/1.1\r\nHost: h\r\n\r\n")
+	want := "HTTP/1.1 200 \r\nContent-Length: 2\r\nConnection: close\r\n\r\n/1"
+	if got != want {
+		t.Errorf("%q, not %q", got, want)
+	}
+}

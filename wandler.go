@@ -8,7 +8,8 @@ package wandler
 import "github.com/iasakura/wandler/tcp"
 
 // A Handler answers requests. ServeHTTP is called once for each request, on the goroutine of
-// its connection. The response is sent after it returns.
+// its connection. The response is sent after it returns. The handler may keep and change r, but not
+// use w after it returns.
 type Handler interface {
 	ServeHTTP(w *ResponseWriter, r *Request)
 }
@@ -89,9 +90,10 @@ func serveConn(c uint64, h Handler) {
 			tcp.Write(c, renderResponse(400, nil, "Bad Request\n", true))
 			break
 		}
+		// The request belongs to the handler from its call on.
+		closing := wantsClose(r)
 		w := &ResponseWriter{status: 200}
 		h.ServeHTTP(w, r)
-		closing := wantsClose(r)
 		if !tcp.Write(c, renderResponse(w.status, w.fields, w.body, closing)) || closing {
 			break
 		}

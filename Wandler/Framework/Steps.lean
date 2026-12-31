@@ -7,7 +7,8 @@ requests (`http_recv`, which gives it their `queued`), take the next one to the 
 (`http_turn`, which turns `queued` into `pre`) and send its responses (`http_send`, which takes
 their `post`), whatever the other connections do. The last section applies them to the
 operations of the network (`wp_httpAccept`, `wp_httpRead`, `wp_httpRespond`, `wp_httpClose`).
-What is left for `Serve` is its Go code: the loop, the parser, and the call of the handler.
+`Wandler/Proof/Serve.lean` uses them for the Go code: the loop, the parser, and the call of the
+handler.
 -/
 module
 
