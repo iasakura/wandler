@@ -23,9 +23,19 @@ An application then shows that its transactions, each as one action, are the act
 model (`Wandler/App/Layers.lean`, `Wandler/Examples/DocsSnapshot.lean`). No proof about the
 application looks at two transactions at once.
 
-Not in the model: a key cannot be removed, a commit that fails has not happened, and a transaction
-sees its whole snapshot at once. That a database behaves as `Snapshot.Step` says is not proved here
-for any database.
+Two things can go wrong besides a refusal, and both are in the model.
+
+* A commit may end without the database saying whether it committed (`unknown`): then it has
+  committed, or nothing has changed. The procedure cannot know which, so it stops working on the
+  request (`stop`).
+* A read may fail after the transaction has started. The code learns of it when it commits, so
+  every try ends with a commit, also one that writes nothing. A try that writes nothing still
+  happens when it starts, but only if its commit is going to succeed; the proof looks ahead for
+  that (`coming` in `Simulation`).
+
+Not in the model: a key cannot be removed (a value can say that there is none), and a transaction
+sees its whole snapshot at once. `Wandler/SnapKv/Impl.lean` is the model of a package whose `Begin`
+and `Commit` are the steps of `Snapshot.Step`.
 -/
 module
 
@@ -46,7 +56,7 @@ variable {Key Value Outcome Choice : Type} [DecidableEq Key]
 
 /-- What a transaction decides when it has read its snapshot. -/
 inductive Decision (Key Value Outcome : Type) where
-  /-- It writes nothing. It ends without a commit and returns `outcome`. -/
+  /-- It writes nothing, and returns `outcome` if the database has answered all its reads. -/
   | done (outcome : Outcome)
   /-- It asks the database to commit `writes`, and returns `outcome` if the database does. -/
   | write (writes : GMap Key Value) (outcome : Outcome)
@@ -92,7 +102,11 @@ structure State (Key Value : Type) where
   /-- What each committed transaction wrote, oldest first. -/
   commits : List (GMap Key Value)
 
-/-- What a procedure does: the two operations of the database on a transaction, and one that is
+/-- The state after a commit of `writes`. -/
+def State.commit (state : State Key Value) (writes : GMap Key Value) : State Key Value :=
+  { store := writes ∪ state.store, commits := state.commits ++ [writes] }
+
+/-- What a procedure does: the two operations of the database on a transaction, and two that are
 not of the database. -/
 inductive Action (Key Value : Type) where
   /-- Start a transaction. -/
@@ -101,6 +115,9 @@ inductive Action (Key Value : Type) where
   | commit (start : Nat) (writes : GMap Key Value)
   /-- The server chooses a value by itself, for example at random. -/
   | choose
+  /-- Stop working on the request. No step is this action, so a procedure that gets here goes no
+  further and its request gets no response. -/
+  | stop
 
 inductive Result (Key Value Choice : Type) where
   /-- The transaction starts: how many transactions have committed, and the snapshot. -/
@@ -108,6 +125,8 @@ inductive Result (Key Value Choice : Type) where
   | committed
   /-- The database refused, and nothing has changed. -/
   | failed
+  /-- The database did not say whether it committed. -/
+  | unknown
   | chosen (choice : Choice)
 
 /-- Of the committed transactions, none after the first `start` wrote a key that `writes` writes.
@@ -116,7 +135,9 @@ def NoConflict (state : State Key Value) (start : Nat) (writes : GMap Key Value)
   ∀ other ∈ state.commits.drop start, ∀ key : Key, key ∈ writes → key ∉ other
 
 /-- What the operations do. A commit succeeds only without a conflict (the first committer wins).
-The database may refuse to start a transaction and may refuse any commit, for whatever reason.
+The database may refuse to start a transaction and may refuse any commit, for whatever reason. It
+may also end a commit without saying whether it committed: then it has committed, without a
+conflict, or nothing has changed.
 
 A commit names its transaction by `start`. That a procedure passes on what `begin` returned is for
 the procedure to do, as `attempt` does. -/
@@ -126,11 +147,15 @@ inductive Step : (stateBefore : State Key Value) → (action : Action Key Value)
       Step state .begin (.snapshot state.commits.length state.store) state
   | commit {state : State Key Value} {start : Nat} {writes : GMap Key Value} :
       NoConflict state start writes →
-      Step state (.commit start writes) .committed
-        { store := writes ∪ state.store, commits := state.commits ++ [writes] }
+      Step state (.commit start writes) .committed (state.commit writes)
   | beginFails {state : State Key Value} : Step state .begin .failed state
   | commitFails {state : State Key Value} {start : Nat} {writes : GMap Key Value} :
       Step state (.commit start writes) .failed state
+  | unknownCommitted {state : State Key Value} {start : Nat} {writes : GMap Key Value} :
+      NoConflict state start writes →
+      Step state (.commit start writes) .unknown (state.commit writes)
+  | unknownFailed {state : State Key Value} {start : Nat} {writes : GMap Key Value} :
+      Step state (.commit start writes) .unknown state
   | choose {state : State Key Value} (choice : Choice) : Step state .choose (.chosen choice) state
 
 /-- A server whose state is a database with snapshot isolation that holds `initial` at the start. -/
@@ -145,30 +170,36 @@ abbrev app (initial : GMap Key Value)
 
 /-! ## Transactions with retries -/
 
-/-- One try of a transaction: start, decide from the snapshot, and commit if there is something to
-write. It goes on with `next (some outcome)` if the transaction ends, and with `otherwise` if the
-database refuses. -/
+/-- One try of a transaction: start, decide from the snapshot, and commit what there is to write,
+which may be nothing. It goes on with `next (some outcome)` if the commit succeeds, with `otherwise`
+if the database refuses, and with `unknown` if the database does not say whether it committed
+something. When nothing was to be written that is as good as a refusal. -/
 def attempt (body : Transaction Key Value Outcome)
     (next : Option Outcome → Procedure (Action Key Value) (Result Key Value Choice))
-    (otherwise : Procedure (Action Key Value) (Result Key Value Choice)) :
+    (unknown otherwise : Procedure (Action Key Value) (Result Key Value Choice)) :
     Procedure (Action Key Value) (Result Key Value Choice) :=
   .perform .begin fun
     | .snapshot start snapshot =>
       match body snapshot with
-      | .done outcome => next (some outcome)
+      | .done outcome =>
+        .perform (.commit start ∅) fun
+          | .committed => next (some outcome)
+          | _ => otherwise
       | .write writes outcome =>
         .perform (.commit start writes) fun
           | .committed => next (some outcome)
+          | .unknown => unknown
           | _ => otherwise
     | _ => otherwise
 
 /-- A transaction, tried again while the database refuses, at most `retries` more times after the
 first. Then it gives up and goes on with `next none`. Every try has a new snapshot. -/
 def transact (body : Transaction Key Value Outcome)
-    (next : Option Outcome → Procedure (Action Key Value) (Result Key Value Choice)) :
+    (next : Option Outcome → Procedure (Action Key Value) (Result Key Value Choice))
+    (unknown : Procedure (Action Key Value) (Result Key Value Choice)) :
     (retries : Nat) → Procedure (Action Key Value) (Result Key Value Choice)
-  | 0 => attempt body next (next none)
-  | retries + 1 => attempt body next (transact body next retries)
+  | 0 => attempt body next unknown (next none)
+  | retries + 1 => attempt body next unknown (transact body next unknown retries)
 
 end Snapshot
 
@@ -181,15 +212,20 @@ inductive Action (Key Value Outcome : Type) where
   | transaction (body : Transaction Key Value Outcome)
   /-- The server chooses a value by itself, for example at random. -/
   | choose
+  /-- Stop working on the request. No step is this action. -/
+  | stop
 
 inductive Result (Outcome Choice : Type) where
   | returned (outcome : Outcome)
   /-- The transaction did not happen. -/
   | failed
+  /-- The database did not say whether the transaction happened. -/
+  | unknown
   | chosen (choice : Choice)
 
 /-- A transaction decides from the store of the moment, and its writes are there at once. It may
-fail, and then changes nothing. -/
+fail, and then changes nothing. The database may also not say whether the transaction happened:
+then it has happened and has written, or nothing has changed. -/
 inductive Step : (storeBefore : GMap Key Value) → (action : Action Key Value Outcome) →
     (result : Result Outcome Choice) → (storeAfter : GMap Key Value) → Prop
   | done {store : GMap Key Value} {body : Transaction Key Value Outcome} {outcome : Outcome} :
@@ -201,6 +237,12 @@ inductive Step : (storeBefore : GMap Key Value) → (action : Action Key Value O
       Step store (.transaction body) (.returned outcome) (writes ∪ store)
   | fails {store : GMap Key Value} {body : Transaction Key Value Outcome} :
       Step store (.transaction body) .failed store
+  | unknownWritten {store writes : GMap Key Value} {body : Transaction Key Value Outcome}
+      {outcome : Outcome} :
+      body store = .write writes outcome →
+      Step store (.transaction body) .unknown (writes ∪ store)
+  | unknownFailed {store : GMap Key Value} {body : Transaction Key Value Outcome} :
+      Step store (.transaction body) .unknown store
   | choose {store : GMap Key Value} (choice : Choice) : Step store .choose (.chosen choice) store
 
 /-- A server whose state is a database in which a transaction is one action. -/
@@ -217,17 +259,21 @@ abbrev app (initial : GMap Key Value)
 def Action.WritesWhatItReads : Action Key Value Outcome → Prop
   | .transaction body => body.WritesWhatItReads
   | .choose => True
+  | .stop => True
 
 end Atomic
 
 /-! ## Transactions that are the actions of a model -/
 
-/-- Run `body`, and go on with what it returns, or with `failed` if it did not happen. -/
+/-- Run `body`, and go on with what it returns, or with `failed` if it did not happen. If the
+database does not say whether it happened, stop: the procedure does not know what to go on with.
+What follows `stop` is never done. -/
 def Atomic.run (body : Transaction Key Value Outcome) (failed : Outcome)
     (next : Outcome → Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice)) :
     Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice) :=
   .perform (.transaction body) fun
     | .returned outcome => next outcome
+    | .unknown => .perform .stop fun _ => next failed
     | _ => next failed
 
 /-- As one action, `body` is `action` of the model `upper`, whose state is `stateOf` of the store. -/
@@ -245,8 +291,19 @@ variable {upper : App} {initial : GMap Key Value}
     Procedure (Atomic.Action Key Value upper.Result) (Atomic.Result upper.Result Choice)}
   {stateOf : GMap Key Value → upper.State}
 
+/-- A procedure that has stopped implements anything. -/
+theorem Atomic.stop_implements
+    {next : Atomic.Result upper.Result Choice →
+      Procedure (Atomic.Action Key Value upper.Result) (Atomic.Result upper.Result Choice)}
+    {upperProcedure : Procedure upper.Action upper.Result} :
+    Implements (Atomic.app initial procedure) upper stateOf (.perform .stop next)
+      upperProcedure := by
+  intro before result after step
+  cases step
+
 /-- A transaction that is an action of the upper model implements it, if the upper model lets the
-action have the result `failed` without a change. -/
+action have the result `failed` without a change. When the database does not say whether the
+transaction happened, the procedure stops, and the upper model has taken the action or not. -/
 theorem Atomic.run_implements {body : Transaction Key Value upper.Result} {action : upper.Action}
     {failed : upper.Result} (does : body.Does upper stateOf action)
     (mayFail : ∀ state : upper.State, upper.step state action failed state)
@@ -262,6 +319,9 @@ theorem Atomic.run_implements {body : Transaction Key Value upper.Result} {actio
   | done decided => exact .inr ⟨_, _, _, rfl, does.done _ _ decided, rest _⟩
   | write decided => exact .inr ⟨_, _, _, rfl, does.write _ _ _ decided, rest _⟩
   | fails => exact .inr ⟨_, _, failed, rfl, mayFail _, rest _⟩
+  | unknownWritten decided =>
+    exact .inr ⟨_, _, _, rfl, does.write _ _ _ decided, Atomic.stop_implements⟩
+  | unknownFailed => exact .inl ⟨rfl, Atomic.stop_implements⟩
 
 /-- A choice of the server is no action of the upper model. -/
 theorem Atomic.choose_implements
@@ -282,13 +342,18 @@ end implements
 theorem Atomic.run_allActions {body : Transaction Key Value Outcome} {failed : Outcome}
     {next : Outcome → Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice)}
     {allowed : Atomic.Action Key Value Outcome → Prop} (isAllowed : allowed (.transaction body))
+    (mayStop : allowed .stop)
     (rest : ∀ outcome : Outcome, (next outcome).AllActions allowed) :
     (Atomic.run body failed next).AllActions allowed :=
-  ⟨isAllowed, fun result => by cases result <;> exact rest _⟩
+  ⟨isAllowed, fun result => by
+    cases result with
+    | unknown => exact ⟨mayStop, fun _ => rest _⟩
+    | _ => exact rest _⟩
 
 /-- What a procedure with transactions does with a database with snapshot isolation: each
 transaction is tried up to `retries + 1` times, and has failed if the database refused every time.
-The cases after `choose` that are not `chosen` do not happen (`Snapshot.Step`). -/
+The cases after `choose` that are not `chosen` do not happen (`Snapshot.Step`), and neither does
+what follows `stop`. -/
 def Snapshot.lower (retries : Nat) :
     Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice) →
     Procedure (Snapshot.Action Key Value) (Snapshot.Result Key Value Choice)
@@ -298,11 +363,13 @@ def Snapshot.lower (retries : Nat) :
       (fun
         | some outcome => Snapshot.lower retries (next (.returned outcome))
         | none => Snapshot.lower retries (next .failed))
+      (Snapshot.lower retries (next .unknown))
       retries
   | .perform .choose next =>
     .perform .choose fun
       | .chosen choice => Snapshot.lower retries (next (.chosen choice))
       | _ => Snapshot.lower retries (next .failed)
+  | .perform .stop next => .perform .stop fun _ => Snapshot.lower retries (next .failed)
 
 /-! ## Snapshot isolation is enough for transactions that write what they read -/
 
@@ -319,23 +386,29 @@ theorem agrees_begin (state : State Key Value) :
     Agrees state state.commits.length state.store :=
   ⟨Nat.le_refl _, fun _ _ => rfl⟩
 
+theorem Agrees.commit {state : State Key Value} {start : Nat} {snapshot : GMap Key Value}
+    (agrees : Agrees state start snapshot) (writes : GMap Key Value) :
+    Agrees (state.commit writes) start snapshot := by
+  refine ⟨by simp only [State.commit, List.length_append]; exact Nat.le_add_right_of_le agrees.1,
+    fun key untouched => ?_⟩
+  simp only [State.commit, List.drop_append_of_le_length agrees.1, List.mem_append,
+    List.mem_singleton] at untouched
+  have notWritten : writes !! key = none := by
+    have := untouched writes (.inr rfl)
+    cases looked : writes !! key with
+    | none => rfl
+    | some _ => exact absurd (show (writes !! key).isSome = true by rw [looked]; rfl) this
+  simp only [State.commit]
+  rw [GMap.lookup_union, notWritten, Option.none_or]
+  exact agrees.2 key fun other isLater => untouched other (.inl isLater)
+
 theorem Agrees.step {before after : State Key Value} {start : Nat} {snapshot : GMap Key Value}
     {action : Action Key Value} {result : Result Key Value Choice}
     (agrees : Agrees before start snapshot) (step : Step before action result after) :
     Agrees after start snapshot := by
   cases step with
-  | @commit _ writes _ =>
-    refine ⟨by simp only [List.length_append]; exact Nat.le_add_right_of_le agrees.1,
-      fun key untouched => ?_⟩
-    simp only [List.drop_append_of_le_length agrees.1, List.mem_append, List.mem_singleton]
-      at untouched
-    have notWritten : writes !! key = none := by
-      have := untouched writes (.inr rfl)
-      cases looked : writes !! key with
-      | none => rfl
-      | some _ => exact absurd (show (writes !! key).isSome = true by rw [looked]; rfl) this
-    rw [GMap.lookup_union, notWritten, Option.none_or]
-    exact agrees.2 key fun other isLater => untouched other (.inl isLater)
+  | commit => exact agrees.commit _
+  | unknownCommitted => exact agrees.commit _
   | _ => exact agrees
 
 /-- The keys that a commit without a conflict writes have their values of the snapshot. -/
@@ -343,6 +416,10 @@ theorem Agrees.written {state : State Key Value} {start : Nat} {snapshot writes 
     (agrees : Agrees state start snapshot) (noConflict : NoConflict state start writes) (key : Key)
     (isWritten : key ∈ writes) : state.store !! key = snapshot !! key :=
   agrees.2 key fun other isLater => noConflict other isLater key isWritten
+
+/-- A commit of nothing leaves the store as it is. -/
+theorem State.commit_empty (state : State Key Value) : (state.commit ∅).store = state.store :=
+  GMap.mapEmpty_union _
 
 section related
 variable (retries : Nat) (body : Transaction Key Value Outcome)
@@ -354,10 +431,13 @@ def after : Option Outcome → Procedure (Action Key Value) (Result Key Value Ch
   | some outcome => lower retries (next (.returned outcome))
   | none => lower retries (next .failed)
 
+/-- The tries of a transaction that are left, in `lower`. -/
+def tries (remaining : Nat) : Procedure (Action Key Value) (Result Key Value Choice) :=
+  transact body (after retries next) (lower retries (next .unknown)) remaining
+
 /-- What a refused try leaves to do: nothing of the transaction, or more tries. -/
 def Refused (rest : Procedure (Action Key Value) (Result Key Value Choice)) : Prop :=
-  rest = lower retries (next .failed) ∨
-    ∃ remaining : Nat, rest = transact body (after retries next) remaining
+  rest = lower retries (next .failed) ∨ ∃ remaining : Nat, rest = tries retries body next remaining
 
 omit body next in
 theorem lower_respond (response : Response) :
@@ -365,9 +445,15 @@ theorem lower_respond (response : Response) :
       (.respond response) = .respond response := by
   rw [lower]
 
+omit body next in
+theorem lower_stop (next : Atomic.Result Outcome Choice →
+    Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice)) :
+    lower retries (.perform .stop next) = .perform .stop fun _ => lower retries (next .failed) := by
+  rw [lower]
+
 theorem lower_transaction :
     lower (Choice := Choice) retries (.perform (.transaction body) next) =
-      transact body (after retries next) retries := by
+      tries retries body next retries := by
   rw [lower]
   rfl
 
@@ -381,33 +467,35 @@ theorem lower_run (body : Transaction Key Value Outcome) (failed : Outcome)
         (fun
           | some outcome => lower retries (next outcome)
           | none => lower retries (next failed))
+        (.perform .stop fun _ => lower retries (next failed))
         retries := by
-  rw [Atomic.run, lower_transaction]
+  rw [Atomic.run, lower_transaction, tries, lower_stop]
   rfl
 
-theorem transact_attempt (remaining : Nat) :
+theorem tries_attempt (remaining : Nat) :
     ∃ otherwise, Refused retries body next otherwise ∧
-      transact body (after retries next) remaining =
-        attempt body (after retries next) otherwise := by
+      tries retries body next remaining =
+        attempt body (after retries next) (lower retries (next .unknown)) otherwise := by
   cases remaining with
   | zero => exact ⟨_, .inl rfl, rfl⟩
   | succ remaining => exact ⟨_, .inr ⟨remaining, rfl⟩, rfl⟩
 
-/-- How what is left to do in the two models is related, while a transaction is tried. -/
-inductive Shape (state : State Key Value)
+/-- How what is left to do in the two models is related, while a transaction is tried. `coming` is
+the result of the next action of the request (`Simulation`). -/
+inductive Shape (coming : Option (Result Key Value Choice)) (state : State Key Value)
     (rest : Procedure (Action Key Value) (Result Key Value Choice)) :
     Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice) → Prop
   /-- No try is going on. -/
   | same {atomic : Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice)} :
-      rest = lower retries atomic → Shape state rest atomic
+      rest = lower retries atomic → Shape coming state rest atomic
   /-- Some tries were refused. -/
   | trying {body : Transaction Key Value Outcome}
       {next : Atomic.Result Outcome Choice →
         Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice)}
       (remaining : Nat) :
-      rest = transact body (after retries next) remaining →
-      Shape state rest (.perform (.transaction body) next)
-  /-- A try has its snapshot and has decided to write. -/
+      rest = tries retries body next remaining →
+      Shape coming state rest (.perform (.transaction body) next)
+  /-- A try has its snapshot and has decided to write. The transaction has not happened yet. -/
   | committing {body : Transaction Key Value Outcome}
       {next : Atomic.Result Outcome Choice →
         Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice)}
@@ -418,13 +506,38 @@ inductive Shape (state : State Key Value)
       body snapshot = .write writes outcome →
       Agrees state start snapshot →
       afterCommit .committed = lower retries (next (.returned outcome)) →
+      afterCommit .unknown = lower retries (next .unknown) →
       Refused retries body next (afterCommit .failed) →
-      Shape state rest (.perform (.transaction body) next)
+      Shape coming state rest (.perform (.transaction body) next)
+  /-- A try has its snapshot and has decided to write nothing, and its commit is going to succeed.
+  The transaction has happened, when the try started. -/
+  | ending {atomic : Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice)}
+      {start : Nat}
+      {afterCommit : Result Key Value Choice →
+        Procedure (Action Key Value) (Result Key Value Choice)} :
+      coming = some .committed →
+      rest = .perform (.commit start ∅) afterCommit →
+      afterCommit .committed = lower retries atomic →
+      Shape coming state rest atomic
+  /-- A try has its snapshot and has decided to write nothing, and its commit is not going to
+  succeed. The transaction has not happened. -/
+  | failing {body : Transaction Key Value Outcome}
+      {next : Atomic.Result Outcome Choice →
+        Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice)}
+      {start : Nat}
+      {afterCommit : Result Key Value Choice →
+        Procedure (Action Key Value) (Result Key Value Choice)} :
+      coming ≠ some .committed →
+      rest = .perform (.commit start ∅) afterCommit →
+      (∀ result : Result Key Value Choice, result ≠ .committed →
+        Refused retries body next (afterCommit result)) →
+      Shape coming state rest (.perform (.transaction body) next)
 
 end related
 
-/-- The simulation behind `produces_atomic`. A transaction that writes nothing is the action of the
-upper model when it starts, and one that writes when it commits. -/
+/-- The simulation behind `produces_atomic`. A transaction that writes is the action of the upper
+model when it commits. One that writes nothing is the action of the upper model when it starts, if
+its commit is going to succeed. -/
 def simulation (initial : GMap Key Value) (retries : Nat)
     (procedure : Request →
       Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice))
@@ -433,11 +546,11 @@ def simulation (initial : GMap Key Value) (retries : Nat)
     Simulation (app (Choice := Choice) initial fun request => lower retries (procedure request))
       (Atomic.app initial procedure) where
   stateOf state := state.store
-  related state rest atomic :=
-    atomic.AllActions Atomic.Action.WritesWhatItReads ∧ Shape retries state rest atomic
+  related coming state rest atomic :=
+    atomic.AllActions Atomic.Action.WritesWhatItReads ∧ Shape retries coming state rest atomic
   initial := rfl
-  arrives _ request := ⟨kinds request, .same rfl⟩
-  responds _ response atomic related := by
+  arrives _ _ request := ⟨kinds request, .same rfl⟩
+  responds _ _ response atomic related := by
     obtain ⟨-, shape⟩ := related
     cases shape with
     | same eq =>
@@ -446,24 +559,29 @@ def simulation (initial : GMap Key Value) (retries : Nat)
       | perform action next =>
         cases action with
         | choose => rw [lower] at eq; cases eq
+        | stop => rw [lower] at eq; cases eq
         | transaction body =>
-          obtain ⟨_, -, tried⟩ := transact_attempt retries body next retries
+          obtain ⟨_, -, tried⟩ := tries_attempt retries body next retries
           rw [lower_transaction, tried] at eq
           cases eq
     | @trying body next remaining eq =>
-      obtain ⟨_, -, tried⟩ := transact_attempt retries body next remaining
+      obtain ⟨_, -, tried⟩ := tries_attempt retries body next remaining
       rw [tried] at eq
       cases eq
     | committing eq => cases eq
-  stable before _ _ after _ _ step related := by
+    | ending _ eq => cases eq
+    | failing _ eq => cases eq
+  stable _ before _ _ after _ _ step related := by
     obtain ⟨kinds, shape⟩ := related
     refine ⟨kinds, ?_⟩
     cases shape with
     | same eq => exact .same eq
     | trying remaining eq => exact .trying remaining eq
-    | committing eq decided agrees committed refused =>
-      exact .committing eq decided (agrees.step step) committed refused
-  acts before action lowerNext atomic result after related step := by
+    | committing eq decided agrees committed unknown refused =>
+      exact .committing eq decided (agrees.step step) committed unknown refused
+    | ending going eq committed => exact .ending going eq committed
+    | failing going eq refused => exact .failing going eq refused
+  acts before action lowerNext atomic result after coming related step := by
     obtain ⟨kinds, shape⟩ := related
     -- what a refused try leaves is related to the transaction, or the transaction has failed
     have refuse {body : Transaction Key Value Outcome}
@@ -472,35 +590,11 @@ def simulation (initial : GMap Key Value) (retries : Nat)
         {rest : Procedure (Action Key Value) (Result Key Value Choice)}
         (kinds : (Procedure.perform (.transaction body) next).AllActions
           Atomic.Action.WritesWhatItReads)
-        (refused : Refused retries body next rest) (state : State Key Value) :
-        (state.store = state.store ∧
-          ((Procedure.perform (.transaction body) next).AllActions
-            Atomic.Action.WritesWhatItReads ∧
-            Shape retries state rest (.perform (.transaction body) next))) ∨
-        ∃ (upperAction : Atomic.Action Key Value Outcome)
-          (upperNext : Atomic.Result Outcome Choice →
-            Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice))
-          (upperResult : Atomic.Result Outcome Choice),
-          Procedure.perform (.transaction body) next = .perform upperAction upperNext ∧
-          Atomic.Step state.store upperAction upperResult state.store ∧
-          ((upperNext upperResult).AllActions Atomic.Action.WritesWhatItReads ∧
-            Shape retries state rest (upperNext upperResult)) := by
-      rcases refused with gaveUp | ⟨remaining, again⟩
-      · exact .inr ⟨_, _, .failed, rfl, .fails, kinds.2 _, .same gaveUp⟩
-      · exact .inl ⟨rfl, kinds, .trying remaining again⟩
-    -- a try, from its first action
-    have tryIt {body : Transaction Key Value Outcome}
-        {next : Atomic.Result Outcome Choice →
-          Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice)}
-        (kinds : (Procedure.perform (.transaction body) next).AllActions
-          Atomic.Action.WritesWhatItReads)
-        (remaining : Nat)
-        (eq : Procedure.perform action lowerNext =
-          transact body (Snapshot.after retries next) remaining) :
+        (refused : Refused retries body next rest) (unchanged : after.store = before.store) :
         (after.store = before.store ∧
           ((Procedure.perform (.transaction body) next).AllActions
             Atomic.Action.WritesWhatItReads ∧
-            Shape retries after (lowerNext result) (.perform (.transaction body) next))) ∨
+            Shape retries coming after rest (.perform (.transaction body) next))) ∨
         ∃ (upperAction : Atomic.Action Key Value Outcome)
           (upperNext : Atomic.Result Outcome Choice →
             Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice))
@@ -508,22 +602,53 @@ def simulation (initial : GMap Key Value) (retries : Nat)
           Procedure.perform (.transaction body) next = .perform upperAction upperNext ∧
           Atomic.Step before.store upperAction upperResult after.store ∧
           ((upperNext upperResult).AllActions Atomic.Action.WritesWhatItReads ∧
-            Shape retries after (lowerNext result) (upperNext upperResult)) := by
-      obtain ⟨otherwise, refused, tried⟩ := transact_attempt retries body next remaining
+            Shape retries coming after rest (upperNext upperResult)) := by
+      rcases refused with gaveUp | ⟨remaining, again⟩
+      · exact .inr ⟨_, _, .failed, rfl, unchanged ▸ .fails, kinds.2 _, .same gaveUp⟩
+      · exact .inl ⟨unchanged, kinds, .trying remaining again⟩
+    -- a try, from its first action
+    have tryIt {body : Transaction Key Value Outcome}
+        {next : Atomic.Result Outcome Choice →
+          Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice)}
+        (kinds : (Procedure.perform (.transaction body) next).AllActions
+          Atomic.Action.WritesWhatItReads)
+        (remaining : Nat)
+        (eq : Procedure.perform action lowerNext = tries retries body next remaining) :
+        (after.store = before.store ∧
+          ((Procedure.perform (.transaction body) next).AllActions
+            Atomic.Action.WritesWhatItReads ∧
+            Shape retries coming after (lowerNext result) (.perform (.transaction body) next))) ∨
+        ∃ (upperAction : Atomic.Action Key Value Outcome)
+          (upperNext : Atomic.Result Outcome Choice →
+            Procedure (Atomic.Action Key Value Outcome) (Atomic.Result Outcome Choice))
+          (upperResult : Atomic.Result Outcome Choice),
+          Procedure.perform (.transaction body) next = .perform upperAction upperNext ∧
+          Atomic.Step before.store upperAction upperResult after.store ∧
+          ((upperNext upperResult).AllActions Atomic.Action.WritesWhatItReads ∧
+            Shape retries coming after (lowerNext result) (upperNext upperResult)) := by
+      obtain ⟨otherwise, refused, tried⟩ := tries_attempt retries body next remaining
       rw [tried] at eq
       cases eq
       cases step with
-      | beginFails => exact refuse kinds refused _
+      | beginFails => exact refuse kinds refused rfl
       | begin =>
         cases decided : body before.store with
         | done outcome =>
-          refine .inr ⟨_, _, .returned outcome, rfl, .done decided, kinds.2 _, .same ?_⟩
-          simp only [decided]
-          rfl
+          by_cases going : coming = some .committed
+          · -- the commit is going to succeed: the transaction happens now
+            refine .inr ⟨_, _, .returned outcome, rfl, .done decided, kinds.2 _, ?_⟩
+            simp only [decided]
+            exact .ending going rfl rfl
+          · refine .inl ⟨rfl, kinds, ?_⟩
+            simp only [decided]
+            refine .failing going rfl fun result notCommitted => ?_
+            cases result with
+            | committed => exact absurd rfl notCommitted
+            | _ => exact refused
         | write writes outcome =>
           refine .inl ⟨rfl, kinds, ?_⟩
           simp only [decided]
-          exact .committing rfl decided (agrees_begin before) rfl refused
+          exact .committing rfl decided (agrees_begin before) rfl rfl refused
     cases shape with
     | same eq =>
       cases atomic with
@@ -536,17 +661,40 @@ def simulation (initial : GMap Key Value) (retries : Nat)
           cases step with
           | choose choice =>
             exact .inr ⟨_, _, .chosen choice, rfl, .choose choice, kinds.2 _, .same rfl⟩
+        | stop =>
+          rw [lower] at eq
+          cases eq
+          cases step
         | transaction body => exact tryIt kinds retries (eq.trans (lower_transaction ..))
     | trying remaining eq => exact tryIt kinds remaining eq
     | @committing body next start snapshot writes outcome afterCommit eq decided agrees
-        committed refused =>
+        committed unknown refused =>
       cases eq
       cases step with
-      | commitFails => exact refuse kinds refused _
+      | commitFails => exact refuse kinds refused rfl
       | commit noConflict =>
         refine .inr ⟨_, _, .returned outcome, rfl, .write ?_, kinds.2 _, .same committed⟩
         exact kinds.1 snapshot before.store writes outcome decided
           (agrees.written noConflict)
+      | unknownCommitted noConflict =>
+        refine .inr ⟨_, _, .unknown, rfl, .unknownWritten (outcome := outcome) ?_, kinds.2 _,
+          .same unknown⟩
+        exact kinds.1 snapshot before.store writes outcome decided
+          (agrees.written noConflict)
+      | unknownFailed => exact .inr ⟨_, _, .unknown, rfl, .unknownFailed, kinds.2 _, .same unknown⟩
+    | ending going eq committed =>
+      -- the transaction has happened: the commit of nothing is no action of the upper model
+      cases eq
+      cases going
+      cases step with
+      | commit => exact .inl ⟨before.commit_empty, kinds, .same committed⟩
+    | failing going eq refused =>
+      cases eq
+      cases step with
+      | commit => exact absurd rfl going
+      | commitFails => exact refuse kinds (refused _ (by simp)) rfl
+      | unknownCommitted => exact refuse kinds (refused _ (by simp)) before.commit_empty
+      | unknownFailed => exact refuse kinds (refused _ (by simp)) rfl
 
 /-- Under snapshot isolation, transactions that write what they read are as good as single actions:
 every HTTP history of a server that tries each transaction up to `retries + 1` times is a history

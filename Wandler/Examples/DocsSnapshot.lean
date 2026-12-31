@@ -433,14 +433,16 @@ theorem transactions_writeWhatTheyRead (settings : DocSettings) (request : Reque
       cases result with
       | chosen newToken =>
         exact Atomic.run_allActions
-          (loginTransaction_writesWhatItReads settings user password newToken) rest
+          (loginTransaction_writesWhatItReads settings user password newToken) trivial rest
       | _ => exact rest _⟩
-  | logout token => exact Atomic.run_allActions (logoutTransaction_writesWhatItReads token) rest
-  | read token doc => exact Atomic.run_allActions (readTransaction_writesWhatItReads token doc) rest
+  | logout token =>
+    exact Atomic.run_allActions (logoutTransaction_writesWhatItReads token) trivial rest
+  | read token doc =>
+    exact Atomic.run_allActions (readTransaction_writesWhatItReads token doc) trivial rest
   | share token doc user =>
-    exact Atomic.run_allActions (shareTransaction_writesWhatItReads token doc user) rest
+    exact Atomic.run_allActions (shareTransaction_writesWhatItReads token doc user) trivial rest
   | unshare token doc user =>
-    exact Atomic.run_allActions (unshareTransaction_writesWhatItReads token doc user) rest
+    exact Atomic.run_allActions (unshareTransaction_writesWhatItReads token doc user) trivial rest
 
 /-! ## The theorems -/
 
@@ -502,8 +504,9 @@ end theorems
 /-! ## What a request does with the database -/
 
 /-- A request for a document, written out: it starts a transaction, decides from the snapshot
-whether the token may read, and answers. It commits nothing. If the database refuses to start a
-transaction `retries + 1` times, the answer is that of a request that is denied. -/
+whether the token may read, commits no write, and answers. If the database refuses `retries + 1`
+times, the answer is that of a request that is denied. The procedure does not stop: the transaction
+writes nothing, and then `Snapshot.attempt` takes `unknown` as a refusal. -/
 theorem lower_readProcedure (settings : DocSettings) (retries : Nat) (token : Token)
     (doc : DocName) :
     Snapshot.lower retries ((readProcedure token doc).carryOut (carryOut settings)) =
@@ -511,8 +514,9 @@ theorem lower_readProcedure (settings : DocSettings) (retries : Nat) (token : To
         (fun
           | some (.content bytes) => .respond { status := 200, body := bytes }
           | _ => .respond forbidden)
+        (.perform .stop fun _ => .respond forbidden)
         retries := by
-  rw [readProcedure, Procedure.carryOut, carryOut, Atomic.run, Snapshot.lower_transaction]
+  rw [readProcedure, Procedure.carryOut, carryOut, Snapshot.lower_run]
   congr 1
   funext outcome
   rcases outcome with _ | _ | _ | _ | _ <;>

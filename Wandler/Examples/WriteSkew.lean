@@ -98,7 +98,8 @@ theorem both_onCall : BothOnCall both := by
   simp [BothOnCall, both]
 
 /-- What a request does with the database, when a transaction is tried once: it starts a
-transaction, decides from the snapshot, and commits if it has decided to write. -/
+transaction, decides from the snapshot, and commits what it has decided to write. It answers `busy`
+also when the database does not say whether it committed. -/
 theorem lower_offProcedure (body : Transaction Doctor Bool Bool) :
     Snapshot.lower (Choice := Unit) 0 (offProcedure body) =
       Snapshot.attempt body
@@ -106,8 +107,8 @@ theorem lower_offProcedure (body : Transaction Doctor Bool Bool) :
           | some true => .respond ok
           | some false => .respond refused
           | none => .respond busy)
-        (.respond busy) := by
-  rw [offProcedure, Snapshot.lower_transaction, Snapshot.transact]
+        (.respond busy) (.respond busy) := by
+  rw [offProcedure, Snapshot.lower_transaction, Snapshot.tries, Snapshot.transact]
   congr 1
   · funext outcome
     rcases outcome with _ | _ | _ <;> exact Snapshot.lower_respond (Outcome := Bool) 0 _
@@ -140,7 +141,8 @@ theorem skew_under_snapshot :
     (by simp [App.Pending.set, goOff, both_onCall]; rfl)
     (Snapshot.Step.commit (by
       intro other isLater key written
-      simp only [List.drop_zero, List.nil_append, List.mem_singleton] at isLater
+      simp only [Snapshot.State.commit, List.drop_zero, List.nil_append, List.mem_singleton]
+        at isLater
       subst isLater
       simp only [GMap.mem_iff, GMap.lookup_singleton_iff] at written ⊢
       cases key <;> simp at written ⊢))
@@ -223,7 +225,13 @@ theorem offCall_stays (takesOff : TakesOff off) (doctor : Doctor)
       cases step with
       | done _ => exact isOff
       | fails => exact isOff
+      | unknownFailed => exact isOff
       | write decided =>
+        obtain ⟨⟨onCallA, onCallB⟩, -⟩ := takesOff.write _ _ _ _ decided
+        cases doctor
+        · rw [isOff] at onCallA; cases onCallA
+        · rw [isOff] at onCallB; cases onCallB
+      | unknownWritten decided =>
         obtain ⟨⟨onCallA, onCallB⟩, -⟩ := takesOff.write _ _ _ _ decided
         cases doctor
         · rw [isOff] at onCallA; cases onCallA
