@@ -223,7 +223,144 @@ theorem wp_Decoder_readField (d : Loc) (table : Hpack.Table) (octet : w8) (tail 
   have hsize := Nat.le_trans hfits.1 hfits.2
   wp_start as Hd
   wp_auto
-  rw [Hpack.readField]
+  by_cases Hindexed : 128 ≤ octet.toNat
+  · have Hread : Hpack.readField table (octet :: tail) =
+        match Hpack.readInteger 7 (octet :: tail) with
+        | none => none
+        | some (index, rest) => (table.lookup index).map (·, table, rest) := by
+      rw [Hpack.readField, ite_eq_left Hindexed]
+      rfl
+    rw [decide_true_of (by word)]
+    wp_auto
+    wp_apply wp_readInteger _ (W64 127) 7 (by decide) (by decide) as %index %rest %ok %Hindex
+    cases ok with
+    | false =>
+      wp_auto
+      rw [show (zero_val Field) = Wandler.Field.toHpack ⟨[], []⟩ from rfl]
+      iapply HΦ
+      rw [ite_eq_right (by decide)]
+      ipureintro
+      rw [ite_eq_right (by decide)] at Hindex
+      intro field after rest h
+      rw [Hread] at h
+      split at h
+      · cases h
+      · next index rest' h' =>
+        rw [lookup_large hsize (Hindex.2 _ _ h')] at h
+        cases h
+    | true =>
+    rw [ite_eq_left rfl] at Hindex
+    rw [Hindex] at Hread
+    dsimp only at Hread
+    wp_auto
+    wp_apply wp_Decoder_lookup $$ Hd as %field %ok ⟨Hd, %Hfield⟩
+    rw [Hfield] at Hread
+    iapply HΦ
+    cases ok with
+    | false =>
+      rw [ite_eq_right (by decide)]
+      ipureintro
+      intro _ _ _ h
+      rw [Hread] at h
+      cases h
+    | true =>
+      rw [ite_eq_left rfl]
+      iexists table
+      iframe
+      ipureintro
+      have := entrySize_lookup hsize Hfield
+      exact ⟨hfits, Hread, Nat.le_trans this (by decide)⟩
+  rw [decide_false_of (by word)]
+  wp_auto
+  by_cases Hinsert : 64 ≤ octet.toNat
+  · have Hread : Hpack.readField table (octet :: tail) =
+        (Hpack.readLiteral table 6 (octet :: tail)).map
+          fun (field, rest) => (field, table.insert field, rest) := by
+      rw [Hpack.readField, ite_eq_right Hindexed, ite_eq_left Hinsert]
+    rw [decide_true_of (by word)]
+    wp_auto
+    wp_apply wp_Decoder_readLiteral d table _ (W64 63) 6 (by decide) (by decide) hsize $$ Hd
+      as %field %rest %ok ⟨Hd, %Hliteral⟩
+    cases ok with
+    | false =>
+      wp_auto
+      iapply HΦ
+      rw [ite_eq_right (by decide)] at Hliteral ⊢
+      ipureintro
+      intro field' _ _ h
+      rw [Hread] at h
+      obtain ⟨⟨_, _⟩, h', e⟩ := Option.map_eq_some_iff.1 h
+      cases e
+      exact Hliteral _ _ h'
+    | true =>
+      rw [ite_eq_left rfl] at Hliteral
+      wp_auto
+      wp_apply wp_Decoder_insert d table field hfits.1 hfits.2
+        (by have := Hliteral.2; rw [Hpack.maxList] at this; omega) $$ Hd as Hd
+      iapply HΦ
+      rw [ite_eq_left rfl]
+      iexists table.insert field
+      iframe
+      ipureintro
+      exact ⟨Fits.insert hfits field, by rw [Hread, Hliteral.1]; rfl, Hliteral.2⟩
+  rw [decide_false_of (by word)]
+  wp_auto
+  by_cases Hresize : 32 ≤ octet.toNat
+  · rw [decide_true_of (by word)]
+    wp_auto
+    rw [show (zero_val Field) = Wandler.Field.toHpack ⟨[], []⟩ from rfl]
+    iapply HΦ
+    rw [ite_eq_right (by decide)]
+    ipureintro
+    intro _ _ _ h
+    rw [Hpack.readField, ite_eq_right Hindexed, ite_eq_right Hinsert, ite_eq_left Hresize] at h
+    cases h
+  have Hread : Hpack.readField table (octet :: tail) =
+      (Hpack.readLiteral table 4 (octet :: tail)).map fun (field, rest) => (field, table, rest) := by
+    rw [Hpack.readField, ite_eq_right Hindexed, ite_eq_right Hinsert, ite_eq_right Hresize]
+  rw [decide_false_of (by word)]
+  wp_auto
+  wp_apply wp_Decoder_readLiteral d table _ (W64 15) 4 (by decide) (by decide) hsize $$ Hd
+    as %field %rest %ok ⟨Hd, %Hliteral⟩
+  iapply HΦ
+  cases ok with
+  | false =>
+    rw [ite_eq_right (by decide)] at Hliteral ⊢
+    ipureintro
+    intro field' _ _ h
+    rw [Hread] at h
+    obtain ⟨⟨_, _⟩, h', e⟩ := Option.map_eq_some_iff.1 h
+    cases e
+    exact Hliteral _ _ h'
+  | true =>
+    rw [ite_eq_left rfl] at Hliteral ⊢
+    iexists table
+    iframe
+    ipureintro
+    exact ⟨hfits, by rw [Hread, Hliteral.1]; rfl, Hliteral.2⟩
+
+/-- `readResizes` leaves the fields of the block. -/
+theorem wp_Decoder_readResizes (d : Loc) (table : Hpack.Table) (block : GoString)
+    (hfits : table.Fits) :
+    {{ (ownTable d table : IProp GF) }}
+      (App (Val (d @!! go.GoType.PointerType Decoder.ty @!! go!"readResizes")) (Val #block))
+    {{ (rest : GoString) (ok : Bool), RET (PairV #rest #ok);
+        if ok then ∃ after, ownTable d after ∗ ⌜after.Fits ∧
+            Hpack.decode Hpack.maxTable table block = Hpack.readFields after rest⌝
+          else ⌜Hpack.decode Hpack.maxTable table block = none⌝ }} := by
+  wp_start as Hd
+  wp_auto
+  irename block => Hblock
+  ihave HI : (∃ (after : Hpack.Table) (rest : GoString), "Hblock" ∷ block_ptr ↦ rest ∗
+      "Hd" ∷ ownTable d after ∗
+      "%Hafter" ∷ ⌜after.Fits ∧ Hpack.decode Hpack.maxTable table block =
+        Hpack.decode Hpack.maxTable after rest⌝ : IProp GF) $$ [Hblock Hd]
+  · iexists table, block
+    iframe
+    ipureintro
+    exact ⟨hfits, rfl⟩
+  wp_for HI
+  obtain ⟨Hfits, Hdecode⟩ := Hafter
   trace_state
   sorry
 
