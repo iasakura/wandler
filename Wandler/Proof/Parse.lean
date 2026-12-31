@@ -580,7 +580,7 @@ theorem wp_wantsClose (p : Loc) (r : Wandler.Request) :
     {{ RET #r.wantsClose; ownRequest p r }} := by
   wp_start as Hr
   unfold ownRequest
-  icases Hr with ⟨%s, Hp, Hs⟩
+  icases Hr with ⟨%s, %addr, Hp, Hs⟩
   rw [wantsClose_eq]
   wp_auto
   ihave %Hlen := ownSlice_len $$ Hs
@@ -602,7 +602,7 @@ theorem wp_wantsClose (p : Loc) (r : Wandler.Request) :
     wp_auto
     rw [Hsplit, Hbefore]
     iapply HΦ
-    iexists s
+    iexists s, addr
     iframe
   | cons field after =>
     have Hlt : before.length + after.length + 1 = r.fields.length := by simp [Hsplit]; omega
@@ -634,7 +634,7 @@ theorem wp_wantsClose (p : Loc) (r : Wandler.Request) :
       wp_for_post
       rw [show r.fields.any Wandler.Field.wantsClose = true by simp [Hsplit, Hclose]]
       iapply HΦ
-      iexists s
+      iexists s, addr
       iframe
     | false =>
       wp_auto
@@ -718,7 +718,7 @@ theorem wp_parseHead (head : GoString) :
       isplitr
       · ipureintro; exact ⟨rfl, shortBodyLength_le Hlength⟩
       · unfold ownRequest
-        iexists s
+        iexists s, go!""
         iframe
     · rw [decide_false_of (by word)]
       wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false
@@ -849,7 +849,7 @@ theorem wp_parseRequest (buf : GoString) :
     rw [decide_false_of (by clear Hl; word)]
     wp_auto
     unfold ownRequest
-    icases Hr with ⟨%s, Hp, Hs⟩
+    icases Hr with ⟨%s, %addr, Hp, Hs⟩
     generalize Hbody : rest.take n = body
     generalize Hafter : rest.drop n = after
     obtain rfl : body ++ after = rest := by rw [← Hbody, ← Hafter, List.take_append_drop]
@@ -862,7 +862,7 @@ theorem wp_parseRequest (buf : GoString) :
     iapply HΦ
     isplitr
     · ipureintro; exact ⟨rfl, rfl⟩
-    · iexists s
+    · iexists s, addr
       iframe
   · simp only [ite_eq_right Henough] at Hparse
     subst Hparse

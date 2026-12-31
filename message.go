@@ -19,6 +19,9 @@ type Request struct {
 	Target string
 	Fields []Field
 	Body   string
+	// RemoteAddr is the address of the client ("host:port"), or of the last proxy before the server.
+	// It is not in the message, so parseRequest leaves it empty, and serveConn sets it.
+	RemoteAddr string
 }
 
 // Verdicts of parseRequest.

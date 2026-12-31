@@ -86,6 +86,15 @@ theorem wp_Write (C : Contract GF) (γ : GName) (c : w64) (rs ss : Bytes) (n : N
     simp only [Bool.false_eq_true, ↓reduceIte]
     itrivial
 
+theorem wp_RemoteAddr (c : w64) :
+    {{ (True : IProp GF) }} (App (Val (@! tcp.RemoteAddr)) (Val #c))
+    {{ (addr : GoString), RET #addr; True }} := by
+  wp_start
+  iapply wp_tcpRemoteAddr
+  iintro %addr
+  iapply HΦ
+  itrivial
+
 theorem wp_Close (C : Contract GF) (γ : GName) (c : w64) :
     {{ httpInvAt γ C }} (App (Val (@! tcp.Close)) (Val #c)) {{ RET #(); (True : IProp GF) }} := by
   wp_start as #Hinv
@@ -141,6 +150,7 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
   wp_start as ⟨#Hinv, #Hhandler, Hc⟩
   unfold needMore refused
   wp_auto
+  wp_apply wp_RemoteAddr as %addr -
   ihave HI : (∃ (buf rs ss : GoString) (n : Nat),
       "buf" ∷ buf_ptr ↦ buf ∗
       "Hc" ∷ ownConn γ c rs ss ∗ "Hpending" ∷ pending C c buf n ∗
@@ -208,6 +218,9 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
         messages_done parseRequest_stable Hparse]; rfl
     wp_auto_lc 1
     wp_apply wp_wantsClose $$ [$Hr] as Hr
+    unfold ownRequest
+    icases Hr with ⟨%reqFields, %-, Hr, HreqFields⟩
+    wp_auto
     icases pending_done C c n Hparse $$ Hpending with ⟨Hqueued, Hpending⟩
     imod http_turn C γ c rs ss n r Hn Hmsg $$ Hinv Hc Hqueued Hlc1 with ⟨Hc, Hpre⟩
     ihave Hw : (ownWriter «$r0_ptr» .initial : IProp GF) $$ [«$r0»]
@@ -222,7 +235,10 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
       isplitl []
       · iapply ownSlice_nil
       · iapply ownSliceCap_nil
-    wp_apply wp_callHandler C h _ _ ⟨c, n⟩ r $$ [$Hhandler $Hr $Hw $Hpre] as %v ⟨Hw, %Hvalid, Hpost⟩
+    wp_apply wp_callHandler C h _ _ ⟨c, n⟩ r $$ [$Hhandler Hr HreqFields $Hw $Hpre] as %v ⟨Hw, %Hvalid, Hpost⟩
+    · unfold ownRequest
+      iexists reqFields, addr
+      iframe
     unfold ownWriter
     icases Hw with ⟨%fields, %body, Hw, Hfields, -, Hbody, -⟩
     have Hstatus : v.status < 2 ^ 64 := by have := Hvalid.1.2.1; omega

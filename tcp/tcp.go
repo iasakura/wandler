@@ -103,6 +103,20 @@ func Write(c uint64, data string) bool {
 	return err == nil
 }
 
+// RemoteAddr returns the address of the client on c ("host:port"), or "" if it is not known. The
+// model says nothing about the result: it may be any string.
+func RemoteAddr(c uint64) string {
+	conn := get(c)
+	if conn == nil {
+		return ""
+	}
+	addr := conn.RemoteAddr()
+	if addr == nil {
+		return ""
+	}
+	return addr.String()
+}
+
 // Close closes c. Closing it again does nothing.
 func Close(c uint64) {
 	mu.Lock()

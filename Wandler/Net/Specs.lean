@@ -248,6 +248,27 @@ theorem wp_tcpWrite (c : w64) (data : GoString) (P : GoString → IProp GF) (Φ 
     iframe Hheap Hl Hg
     iapply IH $$ HP HΦ
 
+/-- `RemoteAddr(c)` returns some string. -/
+theorem wp_tcpRemoteAddr (c : w64) (Φ : val → IProp GF) :
+    (∀ addr : GoString, Φ #addr)
+    ⊢ WP (ExternalOp tcpExt.name "RemoteAddr" (Val #c)) @ s; E {{ Φ }} := by
+  iintro HΦ
+  iapply wp_extStep "RemoteAddr" #c Φ (by simp)
+  iintro %σ %u %h Hheap Hl Hg
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hclose
+  isplitr
+  · ipureintro
+    exact ⟨_, σ, u, h, rfl, c, rfl, rfl, go!"", rfl⟩
+  inext
+  iintro %e' %σ' %u' %h' %Hst _
+  obtain ⟨rfl, _, -, rfl, addr, rfl⟩ := Hst
+  imod Hclose
+  imodintro
+  iframe Hheap Hl Hg
+  iapply wp_value'
+  iapply HΦ
+
 /-- `Close(c)` closes `c` if it is open. -/
 theorem wp_tcpClose (c : w64) (Φ : val → IProp GF) :
     (|={E,∅}=> ∃ h, tcpHist h ∗

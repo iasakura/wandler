@@ -33,7 +33,7 @@ theorem wp_Request_Match (p : Loc) (r : Wandler.Request) (method pre : GoString)
         ownRequest p r ∗ ⌜r.match? method pre = if ok then some rest else none⌝ }} := by
   wp_start as Hr
   unfold ownRequest
-  icases Hr with ⟨%fields, Hr, Hfields⟩
+  icases Hr with ⟨%fields, %addr, Hr, Hfields⟩
   wp_auto
   wp_apply wp_string_len as %Hpre
   by_cases Hmethod : r.method = method
@@ -98,7 +98,7 @@ theorem wp_Request_Cookie (p : Loc) (r : Wandler.Request) (name : GoString) :
     {{ RET #(r.cookie name); ownRequest p r }} := by
   wp_start as Hr
   unfold ownRequest
-  icases Hr with ⟨%fields, Hr, Hfields⟩
+  icases Hr with ⟨%fields, %addr, Hr, Hfields⟩
   wp_auto
   wp_apply wp_lookup $$ [$Hfields] as ⟨Hfields, -⟩
   ihave HI : (∃ (rest : GoString), "rest" ∷ rest_ptr ↦ rest ∗
