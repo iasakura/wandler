@@ -6,7 +6,7 @@ module
 
 public import Wandler.Http.Cut
 public import Wandler.Framework.Contract
-public import Wandler.Proof.Uri
+public import Wandler.Proof.Chunked
 
 @[expose] public section
 
@@ -379,28 +379,73 @@ theorem wp_lookup (s : GoSlice) (fields : List Wandler.Field) (name : GoString) 
 theorem wp_bodyLength (s : GoSlice) (fields : List Wandler.Field) (dq : DFrac) :
     {{ (s ↦*{dq} fields.map Wandler.Field.toGo : IProp GF) }}
       (App (Val (@! bodyLength)) (Val #s))
-    {{ (n : Nat) (ok : Bool), RET (PairV #(W64 (n : Int)) #ok);
+    {{ (n : Nat) (chunked ok : Bool), RET (PairV (PairV #(W64 (n : Int)) #chunked) #ok);
         s ↦*{dq} fields.map Wandler.Field.toGo ∗
-        ⌜shortBodyLength fields = if ok then some n else none⌝ }} := by
+        ⌜shortBodyKind fields =
+          if ok then some (if chunked then .chunked else .length n) else none⌝ }} := by
   wp_start as Hs
-  rw [shortBodyLength_eq, show ascii "transfer-encoding" = go!"transfer-encoding" by decide,
-    show ascii "content-length" = go!"content-length" by decide]
+  rw [shortBodyKind_eq, shortBodyLength_eq,
+    show ascii "transfer-encoding" = go!"transfer-encoding" by decide,
+    show ascii "content-length" = go!"content-length" by decide,
+    show ascii "chunked" = go!"chunked" by decide]
   wp_auto
   wp_apply wp_lookup s fields go!"transfer-encoding" dq $$ [$Hs] as ⟨Hs, %Hfields⟩
+  wp_apply wp_lookup s fields go!"content-length" dq $$ [$Hs] as ⟨Hs, -⟩
   have Hencodings := values_length fields go!"transfer-encoding"
+  have Hlengths := values_length fields go!"content-length"
   generalize Fields.values fields go!"transfer-encoding" = encodings at *
+  generalize Fields.values fields go!"content-length" = lengths at *
   cases encodings with
   | cons encoding encodings =>
     rw [decide_false_of (by simp only [List.length_cons] at Hencodings ⊢; word)]
     wp_auto
-    iapply HΦ $$ %(0 : Nat)
-    iframe Hs; ipureintro; rfl
+    cases encodings with
+    | cons _ _ =>
+      rw [decide_false_of (by simp only [List.length_cons] at Hencodings ⊢; word)]
+      wp_auto
+      iapply HΦ $$ %(0 : Nat)
+      iframe Hs; ipureintro; simp
+    | nil =>
+      rw [decide_true_of (by rfl)]
+      wp_auto
+      wp_apply wp_equalLower
+      rw [List.headD_cons]
+      by_cases Hchunked : Bytes.toLower encoding = go!"chunked"
+      · rw [decide_true_of Hchunked]
+        wp_auto
+        cases lengths with
+        | nil =>
+          rw [decide_true_of (by rfl)]
+          wp_auto
+          iapply HΦ $$ %(0 : Nat)
+          iframe Hs; ipureintro; simp [Hchunked]
+        | cons _ _ =>
+          rw [decide_false_of (by simp only [List.length_cons] at Hlengths ⊢; word)]
+          wp_auto
+          iapply HΦ $$ %(0 : Nat)
+          iframe Hs; ipureintro; simp
+      · rw [decide_false_of Hchunked]
+        wp_auto
+        iapply HΦ $$ %(0 : Nat)
+        iframe Hs; ipureintro; simp [Hchunked]
   | nil =>
   rw [decide_true_of (show W64 (([] : List Bytes).length : Int) = W64 0 from rfl)]
   wp_auto
-  wp_apply wp_lookup s fields go!"content-length" dq $$ [$Hs] as ⟨Hs, -⟩
-  have Hlengths := values_length fields go!"content-length"
-  generalize Fields.values fields go!"content-length" = lengths at *
+  ihave HΦ : (∀ (n : Nat) (ok : Bool), s ↦*{dq} fields.map Wandler.Field.toGo ∗
+      ⌜(match (generalizing := false) lengths with
+        | [] => some 0
+        | [value] =>
+          if value ≠ [] ∧ value.all Byte.isDigit ∧ digitsFrom 0 value ≤ Wandler.maxBody then
+            some (digitsFrom 0 value)
+          else none
+        | _ => none) = if ok then some n else none⌝ -∗
+      Φ (PairV (PairV #(W64 (n : Int)) #false) #ok) : IProp GF) $$ [HΦ]
+  · iintro %n %ok ⟨Hs, %H⟩
+    iapply HΦ $$ %n
+    iframe Hs
+    ipureintro
+    rw [ite_eq_right (by simp), H]
+    cases ok <;> rfl
   match lengths, Hlengths with
   | [], _ =>
     rw [decide_true_of (show W64 (([] : List Bytes).length : Int) = W64 0 from rfl)]
@@ -499,7 +544,7 @@ theorem wp_bodyLength (s : GoSlice) (fields : List Wandler.Field) (dq : DFrac) :
             show digitsFrom 0 (pre ++ [b] ++ post) =
               digitsFrom (digitsFrom 0 (pre ++ [b])) post from List.foldl_append]
           exact le_digitsFrom _ _
-        rw [ite_eq_right (by simp), ite_eq_right (fun h => by omega)]
+        rw [ite_eq_right (fun h => by omega)]
         rfl
       · rw [decide_false_of (by unfold Wandler.maxBody at Hmax; clear Hnext Hword; word)]
         wp_auto
