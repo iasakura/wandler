@@ -50,14 +50,15 @@ func BenchmarkParseRequest(b *testing.B) {
 
 func BenchmarkRenderResponse(b *testing.B) {
 	render := func(b *testing.B, fields int, body string) {
-		fs := make([]Field, fields)
-		for i := range fs {
-			fs[i] = Field{Name: "Set-Cookie", Value: "token=0123456789abcdef"}
+		w := &ResponseWriter{status: 200}
+		for range fields {
+			w.AddHeader("Set-Cookie", "token=0123456789abcdef")
 		}
+		w.Write(body)
 		b.ReportAllocs()
-		b.SetBytes(int64(len(renderResponse(200, fs, body, false))))
+		b.SetBytes(int64(len(renderResponse(w.status, w.fields, w.body, false))))
 		for b.Loop() {
-			renderResponse(200, fs, body, false)
+			renderResponse(w.status, w.fields, w.body, false)
 		}
 	}
 	for _, fields := range []int{0, 10, 100, 1000} {
@@ -186,13 +187,15 @@ func TestAllocatedBytes(t *testing.T) {
 	const size = 1_000_000
 	body := strings.Repeat("x", size)
 	request := postRequest(10, body)
+	w := &ResponseWriter{status: 200}
+	w.Write(body)
 	for _, c := range []struct {
 		name  string
 		limit uint64
 		run   func()
 	}{
 		{"parseRequest", size / 10, func() { parseRequest(request) }},
-		{"renderResponse", size + size/10, func() { renderResponse(200, nil, body, false) }},
+		{"renderResponse", size + size/10, func() { renderResponse(w.status, w.fields, w.body, false) }},
 	} {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
