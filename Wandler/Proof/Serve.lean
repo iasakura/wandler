@@ -119,13 +119,26 @@ theorem pending_done (C : Contract GF) (c : Conn) {buf rest : Bytes} {r : Wandle
     iapply BigSepL.bigSepL_mono (fun {k m} _ => by
       rw [show n + 1 + k = n + (k + 1) by omega]) $$ Hrest
 
+omit [HasExt tcpExt] in
+/-- A handler for `C` does not panic, so `callHandler` returns true, and never calls `logPanic`. -/
+theorem wp_callHandler (C : Contract GF) (h : GoInterfaceOk) (w p : Loc) (i : ReqId)
+    (r : Wandler.Request) :
+    {{ isHandler C h ∗ ownRequest p r ∗ ownWriter w .initial ∗ C.pre i r }}
+      (App (App (App (Val (@! callHandler)) (Val #(interface.ok h))) (Val #w)) (Val #p))
+    {{ (v : Response), RET #true; ownWriter w v ∗ ⌜v.Valid⌝ ∗ C.post i r v }} := by
+  wp_start as ⟨#Hh, Hr, Hw, Hpre⟩
+  unfold isHandler
+  wp_auto
+  wp_apply wp_with_defer_recover as %defer %pnc defer pnc
+  wp_apply Hh $$ [$Hr $Hw $Hpre] as %v Hv
+  wp_apply wp_recoverPanic $$ [$pnc] as pnc
+  iapply HΦ $$ Hv
+
 theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk) :
     {{ httpInvAt γ C ∗ isHandler C h ∗ ownConn γ c [] [] }}
       (App (App (Val (@! serveConn)) (Val #c)) (Val #(interface.ok h)))
     {{ RET #(); (True : IProp GF) }} := by
   wp_start as ⟨#Hinv, #Hhandler, Hc⟩
-  ihave #Hh := Hhandler
-  unfold isHandler
   unfold needMore refused
   wp_auto
   ihave HI : (∃ (buf rs ss : GoString) (n : Nat),
@@ -209,7 +222,7 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
       isplitl []
       · iapply ownSlice_nil
       · iapply ownSliceCap_nil
-    wp_apply Hh $$ [$Hr $Hw $Hpre] as %v ⟨Hw, %Hvalid, Hpost⟩
+    wp_apply wp_callHandler C h _ _ ⟨c, n⟩ r $$ [$Hhandler $Hr $Hw $Hpre] as %v ⟨Hw, %Hvalid, Hpost⟩
     unfold ownWriter
     icases Hw with ⟨%fields, %body, Hw, Hfields, -, Hbody, -⟩
     have Hstatus : v.status < 2 ^ 64 := by have := Hvalid.1.2.1; omega

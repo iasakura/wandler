@@ -1,0 +1,5 @@
+# Logging the panic of a handler is all that uses the standard library. It is not translated
+# (Wandler/TrustedCode/github_com/iasakura/wandler.lean).
+translate = ["*", "!logPanic"]
+trusted = ["logPanic"]
+imports = ["!*", "github.com/iasakura/wandler/tcp"]

@@ -114,9 +114,16 @@ The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-
 and `CONNECT` get a 400. Handlers cannot stream a response, and `Content-Length` and `Connection`
 are the server's to write. There are no timeouts. All theorems are about safety: a server that never answers satisfies them.
 
+The theorems are about handlers that are proved to follow a contract, which includes that they do not
+panic. When another handler panics, the server logs it, answers 500 and closes the connection, and
+other connections go on. A panic in a goroutine that a handler starts ends the program, as with
+`net/http`.
+
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that `tcp/tcp.go` does
 nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random` and `fail` in
-`cmd/docs/main.go`. That tokens are hard to guess is not in the model.
+`cmd/docs/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go` is
+not translated either, but nothing is trusted about it: the proofs show that a handler that follows a
+contract never leads to a call.
 
 ## Building
 

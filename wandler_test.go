@@ -2,14 +2,18 @@ package wandler_test
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
+	"os"
 	"reflect"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -228,5 +232,99 @@ func TestHandlerOwnsRequest(t *testing.T) {
 	want := "HTTP/1.1 200 \r\nContent-Length: 2\r\nConnection: close\r\n\r\n/1"
 	if got != want {
 		t.Errorf("%q, not %q", got, want)
+	}
+}
+
+// A handler that panics ends its own connection, with a 500, and nothing else: requests on the same
+// connection after it are not answered, and other connections go on.
+func TestHandlerPanics(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	var calls atomic.Int32
+	release := make(chan struct{})
+	waiting := make(chan struct{})
+	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		switch r.Target {
+		case "/index":
+			calls.Add(1)
+			w.WriteHeader(201)
+			w.AddHeader("X", "y")
+			w.Write("partial")
+			w.Write(r.Target[len("/index/"):])
+		case "/header":
+			w.AddHeader("X", r.Body)
+		case "/nil":
+			panic(nil)
+		case "/wait":
+			close(waiting)
+			<-release
+			w.Write("waited")
+		default:
+			echo(w, r)
+		}
+	})
+	want := "HTTP/1.1 500 \r\nContent-Length: 22\r\nConnection: close\r\n\r\nInternal Server Error\n"
+
+	other := make(chan string)
+	go func() {
+		resp, err := http.Get("http://" + addr + "/wait")
+		if err != nil {
+			other <- err.Error()
+			return
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		other <- string(body)
+	}()
+	<-waiting
+
+	for _, request := range []string{
+		"GET /index HTTP/1.1\r\nHost: x\r\n\r\n",
+		"POST /header HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\na\r\nb",
+		"GET /nil HTTP/1.1\r\nHost: x\r\n\r\n",
+	} {
+		first := "GET /1 HTTP/1.1\r\nHost: x\r\n\r\n"
+		firstResponse := "HTTP/1.1 200 \r\nContent-Length: 7\r\n\r\nGET /1 "
+		if got := talk(t, addr, first+request+last); got != firstResponse+want {
+			t.Errorf("%q: got %q", request, got)
+		}
+	}
+	close(release)
+	if got := <-other; got != "waited" {
+		t.Errorf("the other connection got %q", got)
+	}
+	if got := talk(t, addr, last); got != lastResponse {
+		t.Errorf("a new connection got %q", got)
+	}
+
+	// The client of net/http sends a GET again if a connection that it reuses closes without a
+	// response. As there is a response, it does not.
+	calls.Store(0)
+	client := &http.Client{Transport: &http.Transport{}}
+	for _, test := range []struct {
+		target string
+		status int
+	}{{"/", 200}, {"/index", 500}, {"/", 200}} {
+		resp, err := client.Get("http://" + addr + test.target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != test.status {
+			t.Errorf("%s: %d", test.target, resp.StatusCode)
+		}
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("the handler was called %d times for one request", n)
+	}
+
+	log.SetOutput(os.Stderr)
+	for _, s := range []string{"wandler: a handler panicked: runtime error: slice bounds out of range",
+		"wandler: a handler panicked: wandler: invalid header field", "TestHandlerPanics"} {
+		if !strings.Contains(logged.String(), s) {
+			t.Errorf("the log does not contain %q:\n%s", s, logged.String())
+		}
 	}
 }

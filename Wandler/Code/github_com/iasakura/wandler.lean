@@ -3,6 +3,7 @@ module
 
 public import Wandler.Code.github_com.iasakura.wandler.tcp
 public import Perennial.Golang.Defn
+public import Wandler.TrustedCode.github_com.iasakura.wandler
 
 @[expose] public section
 
@@ -140,6 +141,12 @@ noncomputable def Serve [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def serveConn [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.serveConn"
+
+noncomputable def callHandler [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.callHandler"
+
+noncomputable def logPanic [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.logPanic"
 
 /-- parseRequest reads the request at the start of buf. When the verdict is complete it returns
     the request and the bytes after it. It computes parseRequest of Wandler/Http/Message.lean.
@@ -1628,7 +1635,7 @@ noncomputable def decimal.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- ServeHTTP calls f.
 
-    go: wandler.go:21:22 -/
+    go: wandler.go:30:22 -/
 noncomputable def HandlerFunc.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "f"
   (Lam "w"
@@ -1646,7 +1653,7 @@ noncomputable def HandlerFunc.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val
 /-- Match returns what follows prefix in the target of r. It returns false if r has another method, or
     its target does not start with prefix.
 
-    go: wandler.go:27:19 -/
+    go: wandler.go:36:19 -/
 noncomputable def Request.Match.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Lam "method"
@@ -1694,7 +1701,7 @@ noncomputable def Request.Match.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Cookie returns the value of the first cookie of r with this name, or "" if there is none.
 
-    go: wandler.go:36:19 -/
+    go: wandler.go:45:19 -/
 noncomputable def Request.Cookie.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Lam "name"
@@ -1798,7 +1805,7 @@ noncomputable def Request.Cookie.impl [GooseExts] [GoGlobalContext] : val :=
 /-- WriteHeader sets the status. It is 200 if the handler does not call WriteHeader. The status
     must be final and allow a body: from 200 to 599, not 204 or 304.
 
-    go: wandler.go:63:26 -/
+    go: wandler.go:72:26 -/
 noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "status"
@@ -1823,7 +1830,7 @@ noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] 
     blanks at its ends. AddHeader panics on any other field, so a handler that takes a name or a
     value from the client must ask ValidHeader first.
 
-    go: wandler.go:75:26 -/
+    go: wandler.go:84:26 -/
 noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "name"
@@ -1857,7 +1864,7 @@ noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : 
 
 /-- ValidHeader says whether AddHeader accepts this name and this value.
 
-    go: wandler.go:84:6 -/
+    go: wandler.go:93:6 -/
 noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "value"
@@ -1878,7 +1885,7 @@ noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Write appends p to the body.
 
-    go: wandler.go:89:26 -/
+    go: wandler.go:98:26 -/
 noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "p"
@@ -1894,7 +1901,7 @@ noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val 
 
 /-- Serve accepts connections on l and serves each on its own goroutine, forever.
 
-    go: wandler.go:97:6 -/
+    go: wandler.go:106:6 -/
 noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "h"
@@ -1922,7 +1929,7 @@ noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
 /-- serveConn answers the requests that arrive on c one after the other, until the client or
     the server ends the connection.
 
-    go: wandler.go:106:6 -/
+    go: wandler.go:115:6 -/
 noncomputable def serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "c"
   (Lam "h"
@@ -1977,10 +1984,22 @@ noncomputable def serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doBreak) (Val #()))
   (App (Val doExecute)
   (Val #()))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad Handler.ty))) (Var "h"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (App (App (App (App (Val (GoInstruction (FuncResolve callHandler []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doBreak) (Val #()))))
   (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
-  (App (App (App (Val (GoInstruction (MethodResolve Handler.ty go!"ServeHTTP"))) (App (Val (GoInstruction (GoLoad Handler.ty))) (Var "h"))) (Var "$a0")) (Var "$a1"))))))))
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (Let "$a1" (Let "$a0" (Val #(W64 500))
+  (Let "$a1" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType Field.ty)))) (Val UntypedNil))
+  (Let "$a2" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (Val #(go!"Internal Server Error\n")))
+  (Let "$a3" (Val #true)
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1"))))))
+  (App (Val doExecute)
+  (Val #()))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType ResponseWriter.ty)))) (Pair (Var "w") (Var "$r0")))))))))
   (App (Val doExecute)
@@ -2037,6 +2056,56 @@ noncomputable def serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "buf") (Var "$r0"))))))))))
   (Val #()))))
+
+/-- callHandler calls h, and says whether it returned. If it panics, callHandler logs the panic and
+    returns false.
+
+    go: wandler.go:148:6 -/
+noncomputable def callHandler.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "h"
+  (Lam "w"
+  (Lam "r"
+  (Let "returned" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "$res0" (Var "returned")
+  (Seq (App (Val wrapDeferRecover)
+  (Lam "$defer"
+  (Lam "$panic"
+  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
+  (Let "h" (App (Val (GoInstruction (GoAlloc Handler.ty))) (Var "h"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (App (App (App (Val (GoInstruction (MethodResolve Handler.ty go!"ServeHTTP"))) (App (Val (GoInstruction (GoLoad Handler.ty))) (Var "h"))) (Var "$a0")) (Var "$a1"))))))))
+  (App (Val doExecute)
+  (Let "$f" (Lam BAnon
+  (Seq (App (Val exceptionDo)
+  (Let "$r0" (App (Val recoverPanic)
+  (Var "$panic"))
+  (Let "p" (App (Val (GoInstruction (GoAlloc (go.GoType.InterfaceType [])))) (App (Val (GoInstruction (GoZeroVal (go.GoType.InterfaceType [])))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals (go.GoType.InterfaceType [])))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.InterfaceType [])))) (Var "p")) (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.InterfaceType [])))) (Val UntypedNil))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.InterfaceType [])))) (Var "p"))
+  (App (App (Val (GoInstruction (FuncResolve logPanic []))) (Val #())) (Var "$a0"))))
+  (App (Val doExecute)
+  (Val #())))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.InterfaceType [])))) (Pair (Var "p") (Var "$r0"))))))))
+  (Val #())))
+  (App (Val (GoInstruction (GoStore deferType))) (Pair (Var "$defer") (Let "$oldf" (App (Val (GoInstruction (GoLoad deferType))) (Var "$defer"))
+  (Lam BAnon
+  (Seq (App (Var "$f") (Val #()))
+  (App (Var "$oldf") (Val #()))))))))))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))))
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler where
   pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler.tcp]
@@ -2263,6 +2332,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   ValidHeader_unfold : FuncUnfold ValidHeader [] ValidHeader.impl
   Serve_unfold : FuncUnfold Serve [] Serve.impl
   serveConn_unfold : FuncUnfold serveConn [] serveConn.impl
+  callHandler_unfold : FuncUnfold callHandler [] callHandler.impl
+  logPanic_unfold : FuncUnfold logPanic [] logPanic.impl
   import_tcp_Assumption : _root_.Perennial.github_com.iasakura.wandler.tcp.Assumptions
 
 attribute [instance] Assumptions.Field_instance
@@ -2295,6 +2366,8 @@ attribute [instance] Assumptions.Field_instance
   Assumptions.ValidHeader_unfold
   Assumptions.Serve_unfold
   Assumptions.serveConn_unfold
+  Assumptions.callHandler_unfold
+  Assumptions.logPanic_unfold
   Assumptions.import_tcp_Assumption
 
 end github_com.iasakura.wandler
