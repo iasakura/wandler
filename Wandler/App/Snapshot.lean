@@ -61,6 +61,16 @@ inductive Decision (Key Value Outcome : Type) where
   /-- It asks the database to commit `writes`, and returns `outcome` if the database does. -/
   | write (writes : GMap Key Value) (outcome : Outcome)
 
+/-- What the decision returns, if the database commits it. -/
+def Decision.outcome : Decision Key Value Outcome → Outcome
+  | .done outcome => outcome
+  | .write _ outcome => outcome
+
+/-- What the decision asks the database to write. -/
+def Decision.writes : Decision Key Value Outcome → GMap Key Value
+  | .done _ => ∅
+  | .write writes _ => writes
+
 /-- A transaction: what it decides, as a function of the snapshot that it reads. The code of a
 transaction reads and writes key by key; this is what it computes in the end. -/
 abbrev Transaction (Key Value Outcome : Type) : Type :=
@@ -170,27 +180,34 @@ abbrev app (initial : GMap Key Value)
 
 /-! ## Transactions with retries -/
 
-/-- One try of a transaction: start, decide from the snapshot, and commit what there is to write,
-which may be nothing. It goes on with `next (some outcome)` if the commit succeeds, with `otherwise`
-if the database refuses, and with `unknown` if the database does not say whether it committed
-something. When nothing was to be written that is as good as a refusal. -/
+/-- What a try does when `begin` has returned `result`: it decides from the snapshot and commits
+what there is to write, which may be nothing. It goes on with `next (some outcome)` if the commit
+succeeds, with `otherwise` if the database refuses, also to begin, and with `unknown` if the
+database does not say whether it committed something. When nothing was to be written that is as
+good as a refusal. -/
+def attemptAfter (body : Transaction Key Value Outcome)
+    (next : Option Outcome → Procedure (Action Key Value) (Result Key Value Choice))
+    (unknown otherwise : Procedure (Action Key Value) (Result Key Value Choice)) :
+    Result Key Value Choice → Procedure (Action Key Value) (Result Key Value Choice)
+  | .snapshot start snapshot =>
+    match body snapshot with
+    | .done outcome =>
+      .perform (.commit start ∅) fun
+        | .committed => next (some outcome)
+        | _ => otherwise
+    | .write writes outcome =>
+      .perform (.commit start writes) fun
+        | .committed => next (some outcome)
+        | .unknown => unknown
+        | _ => otherwise
+  | _ => otherwise
+
+/-- One try of a transaction: start, and go on as `attemptAfter` says. -/
 def attempt (body : Transaction Key Value Outcome)
     (next : Option Outcome → Procedure (Action Key Value) (Result Key Value Choice))
     (unknown otherwise : Procedure (Action Key Value) (Result Key Value Choice)) :
     Procedure (Action Key Value) (Result Key Value Choice) :=
-  .perform .begin fun
-    | .snapshot start snapshot =>
-      match body snapshot with
-      | .done outcome =>
-        .perform (.commit start ∅) fun
-          | .committed => next (some outcome)
-          | _ => otherwise
-      | .write writes outcome =>
-        .perform (.commit start writes) fun
-          | .committed => next (some outcome)
-          | .unknown => unknown
-          | _ => otherwise
-    | _ => otherwise
+  .perform .begin (attemptAfter body next unknown otherwise)
 
 /-- A transaction, tried again while the database refuses, at most `retries` more times after the
 first. Then it gives up and goes on with `next none`. Every try has a new snapshot. -/
@@ -671,17 +688,17 @@ def simulation (initial : GMap Key Value) (retries : Nat)
           by_cases going : coming = some .committed
           · -- the commit is going to succeed: the transaction happens now
             refine .inr ⟨_, _, .returned outcome, rfl, .done decided, kinds.2 _, ?_⟩
-            simp only [decided]
+            simp only [attemptAfter, decided]
             exact .ending going rfl rfl
           · refine .inl ⟨rfl, kinds, ?_⟩
-            simp only [decided]
+            simp only [attemptAfter, decided]
             refine .failing going rfl fun result notCommitted => ?_
             cases result with
             | committed => exact absurd rfl notCommitted
             | _ => exact refused
         | write writes outcome =>
           refine .inl ⟨rfl, kinds, ?_⟩
-          simp only [decided]
+          simp only [attemptAfter, decided]
           exact .committing rfl decided (agrees_begin before) rfl rfl refused
     cases shape with
     | same eq =>

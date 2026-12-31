@@ -134,11 +134,11 @@ theorem skew_under_snapshot :
   -- the first commits a write to `a`, the second a write to `b`: no conflict
   have r5 := App.Run.actionHappens (A := server) (requestId := ⟨1, 0⟩)
     (action := .commit 0 {[Doctor.a := false]}) (result := .committed) r4
-    (by simp [App.Pending.set, goOff, both_onCall]; rfl)
+    (by simp [App.Pending.set, Snapshot.attemptAfter, goOff, both_onCall]; rfl)
     (Snapshot.Step.commit (by simp [Snapshot.NoConflict]))
   have r6 := App.Run.actionHappens (A := server) (requestId := ⟨2, 0⟩)
     (action := .commit 0 {[Doctor.b := false]}) (result := .committed) r5
-    (by simp [App.Pending.set, goOff, both_onCall]; rfl)
+    (by simp [App.Pending.set, Snapshot.attemptAfter, goOff, both_onCall]; rfl)
     (Snapshot.Step.commit (by
       intro other isLater key written
       simp only [Snapshot.State.commit, List.drop_zero, List.nil_append, List.mem_singleton]

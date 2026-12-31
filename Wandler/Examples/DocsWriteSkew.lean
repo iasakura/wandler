@@ -241,7 +241,7 @@ theorem lateUnshare_under_snapshot (procedureOf : Request → Procedure DocActio
   have r5 := App.Run.actionHappens (A := server) (requestId := ⟨2, 0⟩)
     (action := .commit 0 {[DocKey.token first := DocValue.token .revoked]})
     (result := .committed) r4
-    (by simp [App.Pending.set, logout_at_start]; rfl)
+    (by simp [App.Pending.set, Snapshot.attemptAfter, logout_at_start]; rfl)
     (Snapshot.Step.commit (by simp [Snapshot.NoConflict]))
   have r6 := App.Run.responseLeaves (requestId := ⟨2, 0⟩) (response := loggedOut) r5
     (by simp [App.Pending.set])
@@ -252,7 +252,8 @@ theorem lateUnshare_under_snapshot (procedureOf : Request → Procedure DocActio
     (by simp [App.Pending.set]; rfl) Snapshot.Step.begin
   have r8' := App.Run.actionHappens (A := server) (requestId := ⟨3, 0⟩)
     (action := .commit 1 ∅) (result := .committed) r8
-    (by simp [App.Pending.set, Snapshot.State.commit, read_after_logout _ _ _ _ _ differ]; rfl)
+    (by simp [App.Pending.set, Snapshot.attemptAfter, Snapshot.State.commit,
+      read_after_logout _ _ _ _ _ differ]; rfl)
     (Snapshot.Step.commit (by
       intro other isLater key written
       simp [GMap.mem_iff] at written))
@@ -263,7 +264,7 @@ theorem lateUnshare_under_snapshot (procedureOf : Request → Procedure DocActio
   have r10 := App.Run.actionHappens (A := server) (requestId := ⟨1, 0⟩)
     (action := .commit 0 {[DocKey.readers doc := DocValue.readers []]})
     (result := .committed) r9
-    (by simp [App.Pending.set, unshare_at_start]; rfl)
+    (by simp [App.Pending.set, Snapshot.attemptAfter, unshare_at_start]; rfl)
     (Snapshot.Step.commit (by
       intro other isLater key written
       simp only [Snapshot.State.commit, List.drop_zero, List.nil_append, List.cons_append,

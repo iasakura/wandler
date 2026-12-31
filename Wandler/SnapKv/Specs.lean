@@ -167,17 +167,17 @@ theorem SnapOpen.change_of_open {opened : SnapOpen} {t : w64} {txn : SnapTxn}
     opened.change t change = <[t := change txn]> opened := by
   unfold SnapOpen.change; rw [isOpen]
 
-/-- `Begin()` starts a transaction that will write nothing yet. At one step it takes its snapshot:
-what the database holds, and how many transactions have committed. Or it fails, and the
+/-- `Begin()` starts a transaction that writes nothing yet. At one step it takes its snapshot: what
+the database holds, and how many transactions have committed. Or it fails at that step, and the
 transaction has no snapshot. -/
 theorem wp_snapBegin (Φ : val → IProp GF) :
-    ((∀ t : w64, snapTxn t {} -∗ Φ #t) ∧
-     (£ 1 -∗ |={E,∅}=> ∃ state : SnapState, snapStored state ∗
-        (snapStored state ={∅,E}=∗ ∀ t : w64,
-          snapTxn t { snapshot := some (state.commits.length, state.store) } -∗ Φ #t)))
+    (£ 1 -∗ |={E,∅}=> ∃ state : SnapState, snapStored state ∗
+      ∀ snapshot : Option (Nat × SnapStore),
+        ⌜snapshot = none ∨ snapshot = some (state.commits.length, state.store)⌝ -∗
+        snapStored state ={∅,E}=∗ ∀ t : w64, snapTxn t { snapshot := snapshot } -∗ Φ #t)
     ⊢ WP (ExternalOp snapExt.name "Begin" (Val #())) @ s; E {{ Φ }} := by
   iloeb as IH
-  iintro HΦ
+  iintro HAU
   iapply wp_extStep "Begin" #() Φ (by simp)
   iintro %σ %opened %state Hheap Hl Hg
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
@@ -189,24 +189,16 @@ theorem wp_snapBegin (Φ : val → IProp GF) :
   iintro %e' %σ' %opened' %state' %Hst Hlc
   obtain ⟨rfl, -, rfl, Hst⟩ := Hst
   imod Hclose
-  rcases Hst with ⟨rfl, rfl⟩ | ⟨t, snapshot, free, rfl | rfl, rfl, rfl⟩
+  rcases Hst with ⟨rfl, rfl⟩ | ⟨t, snapshot, free, taken, rfl, rfl⟩
   · imodintro
     iframe Hheap Hl Hg
     iapply IH
-    iexact HΦ
-  · imod snapOwn_begin _ opened t {} free $$ Hl with ⟨Hl, Ht⟩
-    imodintro
-    iframe Hheap Hl Hg
-    iapply wp_value'
-    icases HΦ with ⟨HΦ, -⟩
-    iapply HΦ $$ Ht
-  · icases HΦ with ⟨-, HAU⟩
-    imod HAU $$ Hlc with ⟨%state₁, Hs, Hdone⟩
+    iexact HAU
+  · imod HAU $$ Hlc with ⟨%state₁, Hs, Hdone⟩
     icases snapHalf_agree _ _ _ $$ Hg Hs with %Heq
     subst Heq
-    imod Hdone $$ Hs with HΦ
-    imod snapOwn_begin _ opened t { snapshot := some (state'.commits.length, state'.store) } free
-      $$ Hl with ⟨Hl, Ht⟩
+    imod Hdone $$ %snapshot %taken Hs with HΦ
+    imod snapOwn_begin _ opened t { snapshot := snapshot } free $$ Hl with ⟨Hl, Ht⟩
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
