@@ -125,6 +125,7 @@ lake build                    # check the proofs; the first time also builds par
 scripts/translate.sh          # after changing Go code: regenerate the Lean translation
 lake build model              # the Lean definitions as a program, for the Go tests
 WANDLER_MODEL=$PWD/.lake/build/bin/model go test .
+go test -run '^$' -bench . .   # benchmarks, with net/http for comparison
 ```
 
 [perennial]: https://github.com/mit-pdos/perennial
