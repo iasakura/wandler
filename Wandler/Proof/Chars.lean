@@ -291,14 +291,155 @@ theorem wp_isToken (s : GoString) :
       ipureintro
       simp_all
 
-theorem wp_isTarget (s : GoString) :
-    {{ (True : IProp GF) }} (App (Val (@! isTarget)) (Val #s))
-    {{ RET #(decide (s ≠ []) && s.all Byte.isVisible); True }} := by
+theorem wp_isDigit (b : w8) :
+    {{ (True : IProp GF) }} (App (Val (@! isDigit)) (Val #b))
+    {{ RET #(Byte.isDigit b); True }} := by
   wp_start
-  generalize Hr : (decide (s ≠ []) && s.all Byte.isVisible) = r
+  generalize h : Byte.isDigit b = r
+  wp_auto
+  wp_if_destruct
+  · obtain rfl : decide (uint.Z b ≤ uint.Z (W8 57)) = r := by
+      rw [← h, Byte.isDigit, Bool.eq_iff_iff]; simp; word
+    iapply HΦ; itrivial
+  · obtain rfl : false = r := by
+      rw [← h, Byte.isDigit, Bool.eq_iff_iff]; simp; word
+    iapply HΦ; itrivial
+
+theorem wp_isAlpha (b : w8) :
+    {{ (True : IProp GF) }} (App (Val (@! isAlpha)) (Val #b))
+    {{ RET #(Byte.isAlpha b); True }} := by
+  wp_start
+  generalize h : Byte.isAlpha b = r
+  wp_auto
+  wp_join (v := #(decide (65 ≤ b.toNat ∧ b.toNat ≤ 90))) at
+    (if: #(decide (uint.Z (W8 65) ≤ uint.Z b)) then _ else #false) with [b]
+  · byte_range
+  wp_if_destruct
+  · obtain rfl : true = r := by rw [← h]; simp [Byte.isAlpha, Hif]
+    iapply HΦ; itrivial
+  wp_if_destruct
+  · obtain rfl : decide (uint.Z b ≤ uint.Z (W8 122)) = r := by
+      rw [← h, Byte.isAlpha, Bool.eq_iff_iff]; simp; word
+    iapply HΦ; itrivial
+  · obtain rfl : false = r := by
+      rw [← h, Byte.isAlpha, Bool.eq_iff_iff]; simp; word
+    iapply HΦ; itrivial
+
+theorem wp_isHex (b : w8) :
+    {{ (True : IProp GF) }} (App (Val (@! isHex)) (Val #b))
+    {{ RET #(Byte.isHex b); True }} := by
+  wp_start
+  generalize h : Byte.isHex b = r
+  wp_auto
+  wp_apply wp_isDigit
+  cases hd : Byte.isDigit b with
+  | true =>
+    wp_auto
+    obtain rfl : true = r := by rw [← h]; simp [Byte.isHex, hd]
+    iapply HΦ; itrivial
+  | false =>
+  wp_auto
+  wp_join (v := #(decide (65 ≤ b.toNat ∧ b.toNat ≤ 70))) at
+    (if: #(decide (uint.Z (W8 65) ≤ uint.Z b)) then _ else #false) with [b]
+  · byte_range
+  wp_if_destruct
+  · obtain rfl : true = r := by rw [← h]; simp [Byte.isHex, Hif]
+    iapply HΦ; itrivial
+  wp_if_destruct
+  · obtain rfl : decide (uint.Z b ≤ uint.Z (W8 102)) = r := by
+      rw [← h, Byte.isHex, hd, Bool.eq_iff_iff]; simp; word
+    iapply HΦ; itrivial
+  · obtain rfl : false = r := by
+      rw [← h, Byte.isHex, hd, Bool.eq_iff_iff]; simp; word
+    iapply HΦ; itrivial
+
+theorem wp_isUnreserved (b : w8) :
+    {{ (True : IProp GF) }} (App (Val (@! isUnreserved)) (Val #b))
+    {{ RET #(Byte.isUnreserved b); True }} := by
+  wp_start
+  generalize h : Byte.isUnreserved b = r
+  wp_auto
+  wp_apply wp_isDigit
+  cases hd : Byte.isDigit b with
+  | true =>
+    wp_auto
+    obtain rfl : true = r := by rw [← h]; simp [Byte.isUnreserved, hd]
+    iapply HΦ; itrivial
+  | false =>
+  wp_auto
+  wp_apply wp_isAlpha
+  cases ha : Byte.isAlpha b with
+  | true =>
+    wp_auto
+    obtain rfl : true = r := by rw [← h]; simp [Byte.isUnreserved, ha]
+    iapply HΦ; itrivial
+  | false =>
+  wp_auto
+  have h : (ascii "-._~").contains b = r := by
+    rw [← h, Byte.isUnreserved, hd, ha]; rfl
+  repeat' wp_if_destruct
+  case neg =>
+    obtain rfl : r = false := by rw [← h]; simp only [ascii]; simp; simp_all
+    iapply HΦ; itrivial
+  all_goals
+    obtain rfl : r = true := by rw [← h]; decide
+    iapply HΦ; itrivial
+
+theorem wp_isSubDelim (b : w8) :
+    {{ (True : IProp GF) }} (App (Val (@! isSubDelim)) (Val #b))
+    {{ RET #(Byte.isSubDelim b); True }} := by
+  wp_start
+  generalize h : Byte.isSubDelim b = r
+  wp_auto
+  have h : (ascii "!$&'()*+,;=").contains b = r := h
+  repeat' wp_if_destruct
+  case neg =>
+    obtain rfl : r = false := by rw [← h]; simp only [ascii]; simp; simp_all
+    iapply HΦ; itrivial
+  all_goals
+    obtain rfl : r = true := by rw [← h]; decide
+    iapply HΦ; itrivial
+
+theorem wp_isSchemeByte (b : w8) :
+    {{ (True : IProp GF) }} (App (Val (@! isSchemeByte)) (Val #b))
+    {{ RET #(Byte.isScheme b); True }} := by
+  wp_start
+  generalize h : Byte.isScheme b = r
+  wp_auto
+  wp_apply wp_isDigit
+  cases hd : Byte.isDigit b with
+  | true =>
+    wp_auto
+    obtain rfl : true = r := by rw [← h]; simp [Byte.isScheme, hd]
+    iapply HΦ; itrivial
+  | false =>
+  wp_auto
+  wp_apply wp_isAlpha
+  cases ha : Byte.isAlpha b with
+  | true =>
+    wp_auto
+    obtain rfl : true = r := by rw [← h]; simp [Byte.isScheme, ha]
+    iapply HΦ; itrivial
+  | false =>
+  wp_auto
+  have h : (ascii "+-.").contains b = r := by
+    rw [← h, Byte.isScheme, hd, ha]; rfl
+  repeat' wp_if_destruct
+  case neg =>
+    obtain rfl : r = false := by rw [← h]; simp only [ascii]; simp; simp_all
+    iapply HΦ; itrivial
+  all_goals
+    obtain rfl : r = true := by rw [← h]; decide
+    iapply HΦ; itrivial
+
+theorem wp_hasByte (s : GoString) (b : w8) :
+    {{ (True : IProp GF) }} (App (App (Val (@! hasByte)) (Val #s)) (Val #b))
+    {{ RET #(s.contains b); True }} := by
+  wp_start
+  generalize Hr : s.contains b = r
   wp_auto
   ihave HI : (∃ (pre post : GoString), "i" ∷ i_ptr ↦ W64 (pre.length : Int) ∗
-      "%Hs" ∷ ⌜s = pre ++ post⌝ ∗ "%Hpre" ∷ ⌜pre.all Byte.isVisible⌝ : IProp GF) $$ [i]
+      "%Hs" ∷ ⌜s = pre ++ post⌝ ∗ "%Hpre" ∷ ⌜pre.contains b = false⌝ : IProp GF) $$ [i]
   · iexists [], s
     iframe i
     ipureintro; simp
@@ -309,23 +450,53 @@ theorem wp_isTarget (s : GoString) :
   | nil =>
     rw [loop_end]
     wp_auto
-    obtain rfl : (!decide (pre ++ [] = [])) = r := by rw [← Hr]; simp [Hpre]
+    obtain rfl : false = r := by rw [← Hr]; simpa using Hpre
+    iapply HΦ; itrivial
+  | cons c post =>
+    rw [loop_body Hl]
+    wp_auto
+    rw [byte_at Hl]
+    wp_auto
+    wp_if_destruct
+    · obtain rfl : true = r := by rw [← Hr]; simp [Hif]
+      wp_for_post
+      iapply HΦ; itrivial
+    · wp_for_post
+      iframe
+      iexists pre ++ [c], post
+      rw [next_index]
+      iframe
+      ipureintro
+      have Hne : ¬ b = c := fun h => Hif h.symm
+      simp_all
+
+theorem wp_isDigits (s : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! isDigits)) (Val #s))
+    {{ RET #(s.all Byte.isDigit); True }} := by
+  wp_start
+  generalize Hr : s.all Byte.isDigit = r
+  wp_auto
+  ihave HI : (∃ (pre post : GoString), "i" ∷ i_ptr ↦ W64 (pre.length : Int) ∗
+      "%Hs" ∷ ⌜s = pre ++ post⌝ ∗ "%Hpre" ∷ ⌜pre.all Byte.isDigit⌝ : IProp GF) $$ [i]
+  · iexists [], s
+    iframe i
+    ipureintro; simp
+  wp_for HI
+  subst Hs
+  wp_apply github_com.mit_pdos.perennial.goose.model.strings.wp_string_len as %Hl
+  cases post with
+  | nil =>
+    rw [loop_end]
+    wp_auto
+    obtain rfl : true = r := by rw [← Hr]; simp [Hpre]
     iapply HΦ; itrivial
   | cons b post =>
     rw [loop_body Hl]
     wp_auto
     rw [byte_at Hl]
     wp_auto
-    wp_join (v := #(!Byte.isVisible b)) at (if: _ then #true else _) with [s i]
-    · unfold Byte.isVisible
-      wp_if_destruct
-      · iframe; ipureintro
-        exact congrArg _ (by rw [Bool.eq_iff_iff]; simp; word)
-      · rw [byte_at Hl]
-        wp_auto
-        iframe; ipureintro
-        exact congrArg _ (by rw [Bool.eq_iff_iff]; simp; word)
-    cases Hb : Byte.isVisible b
+    wp_apply wp_isDigit
+    cases Hb : Byte.isDigit b
     · obtain rfl : false = r := by rw [← Hr]; simp [Hb]
       wp_auto
       wp_for_post
