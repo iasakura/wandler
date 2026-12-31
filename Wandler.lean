@@ -15,3 +15,4 @@ import Wandler.Examples.DocsDbProof
 import Wandler.Examples.DocsDbServer
 import Wandler.Proof.SnapKv
 import Wandler.SnapKv.Adequacy
+import Wandler.Examples.DocsSnapProof

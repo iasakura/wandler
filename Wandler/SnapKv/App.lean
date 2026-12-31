@@ -145,7 +145,8 @@ def Snapshot.stored : IProp GF :=
   iprop(∃ state : SnapState,
     snapStored state ∗ (Snapshot.app initial procedure).modelState names state)
 
-instance Snapshot.stored_timeless : Timeless (Snapshot.stored (GF := GF) initial procedure names) := by
+instance Snapshot.stored_timeless :
+    Timeless (Snapshot.stored (GF := GF) initial procedure names) := by
   unfold Snapshot.stored App.modelState; infer_instance
 
 /-- The state of the model `Snapshot.app initial procedure` is the state of the database, at any

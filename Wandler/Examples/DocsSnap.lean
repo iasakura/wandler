@@ -145,13 +145,13 @@ def readTransaction (token : Token) (doc : DocName) :
     | some _ => .done (.content ((view.valueOf (ascii "contents", doc)).getD []))
     | none => .done .denied
 
-/-- A login with a token that the server chose. A token that the table of sessions has, or has
-had, is not issued again. -/
+/-- A login with a token that the server chose. A token that the table of sessions has is not
+issued again. -/
 def loginTransaction (user : UserName) (password : Password) (newToken : Token) :
     Transaction SnapKey (Option GoString) DocResult :=
   fun view : SnapStore =>
     if view.valueOf (ascii "passwords", user) = some password ∧
-        view !! (ascii "sessions", newToken) = none then
+        view.valueOf (ascii "sessions", newToken) = none then
       .write
         (<[(ascii "sessions", newToken) := some (ascii "+" ++ user)]>
           (<[(ascii "passwords", user) := some password]> ∅))
@@ -224,6 +224,62 @@ theorem readerIn_of_session {session : Bytes} (valid : sessionIn view token = so
   rw [valid]
   simp only
   cases looked : view.valueOf (ascii "readers/" ++ doc, session.drop 1) <;> rfl
+
+theorem readTransaction_allowed {found : Bytes × Bytes}
+    (allowed : readerIn view token doc = some found) :
+    readTransaction token doc view =
+      .done (.content ((view.valueOf (ascii "contents", doc)).getD [])) := by
+  unfold readTransaction
+  rw [allowed]
+
+theorem readTransaction_denied (denied : readerIn view token doc = none) :
+    readTransaction token doc view = .done .denied := by
+  unfold readTransaction
+  rw [denied]
+
+theorem shareTransaction_allowed {user : UserName} {session mark : Bytes}
+    (allowed : readerIn view token doc = some (session, mark)) :
+    shareTransaction token doc user view =
+      .write (<[(ascii "readers/" ++ doc, user) := some []]> (kept token doc session mark))
+        .done := by
+  unfold shareTransaction
+  rw [allowed]
+
+theorem shareTransaction_denied {user : UserName} (denied : readerIn view token doc = none) :
+    shareTransaction token doc user view = .done .denied := by
+  unfold shareTransaction
+  rw [denied]
+
+theorem unshareTransaction_allowed {user : UserName} {session mark : Bytes}
+    (allowed : readerIn view token doc = some (session, mark)) :
+    unshareTransaction token doc user view =
+      .write (<[(ascii "readers/" ++ doc, user) := none]> (kept token doc session mark))
+        .done := by
+  unfold unshareTransaction
+  rw [allowed]
+
+theorem unshareTransaction_denied {user : UserName} (denied : readerIn view token doc = none) :
+    unshareTransaction token doc user view = .done .denied := by
+  unfold unshareTransaction
+  rw [denied]
+
+theorem loginTransaction_allowed {user : UserName} {password : Password} {newToken : Token}
+    (right : view.valueOf (ascii "passwords", user) = some password)
+    (unused : view.valueOf (ascii "sessions", newToken) = none) :
+    loginTransaction user password newToken view =
+      .write
+        (<[(ascii "sessions", newToken) := some (ascii "+" ++ user)]>
+          (<[(ascii "passwords", user) := some password]> ∅))
+        (.issued newToken) := by
+  unfold loginTransaction
+  rw [ite_eq_left ⟨right, unused⟩]
+
+theorem loginTransaction_denied {user : UserName} {password : Password} {newToken : Token}
+    (denied : ¬ (view.valueOf (ascii "passwords", user) = some password ∧
+      view.valueOf (ascii "sessions", newToken) = none)) :
+    loginTransaction user password newToken view = .done .denied := by
+  unfold loginTransaction
+  rw [ite_eq_right denied]
 
 end decisions
 
@@ -305,7 +361,7 @@ theorem loginTransaction_does (user : UserName) (password : Password) (newToken 
       have right : settings.passwordOf user = some password := by
         rw [holds.password user, present_lookup]; exact isRight
       have isUnused : state.tokenStatus newToken = .unused := by
-        rw [holds.token newToken, present_lookup, SnapStore.valueOf, unused]
+        rw [holds.token newToken, present_lookup, unused]
         rfl
       refine ⟨_, .login right isUnused, ?_⟩
       show Stores settings (present _) _
@@ -563,6 +619,14 @@ def unshareNext : Next
 
 section lower
 variable (retries : Nat)
+
+/-- A request that the server answers without a transaction. -/
+theorem lower_respond (response : Response) :
+    Snapshot.lower retries
+        ((Procedure.respond response : Procedure DocAction DocResult).carryOut carryOut) =
+      (.respond response : Procedure (Snapshot.Action SnapKey (Option GoString))
+        (Snapshot.Result SnapKey (Option GoString) Token)) := by
+  rw [Procedure.carryOut, Snapshot.lower_respond]
 
 theorem lower_read (token : Token) (doc : DocName) :
     Snapshot.lower retries ((readProcedure token doc).carryOut carryOut) =
