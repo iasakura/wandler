@@ -85,17 +85,18 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | The handlers of the same application with all its data in a database (`examples/docsdb/`) follow the same model, for any database and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
-| A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`) | proved |
+| A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` for a program that also uses the database) | proved |
 | A model with smaller actions has only histories of a model whose actions they carry out (`produces_of_implements` in `Wandler/App/Layers.lean`) | proved |
 | A database with snapshot isolation as a model: transactions that write every key they read, tried again a limited number of times, are single actions that may fail (`Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`). Others need not be (write skew, `Wandler/Examples/WriteSkew.lean`) | proved |
 | The example application over such a database has only histories of its model, so the theorems about authentication, authorization and revocation hold for it (`Wandler/Examples/DocsSnapshot.lean`). A transaction that reads the token and does not write it back gives a history that the model does not have (`Wandler/Examples/DocsWriteSkew.lean`) | proved for the models; no code uses such a database |
 | **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is one of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
+| **Every execution of the program `cmd/docsdb`**, whatever its database holds when it starts: the same, for the model with the passwords, documents, readers and sessions that the database holds then (`Wandler/Examples/DocsDbServer.lean`) | proved |
 | What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
 | **Every execution of the program `cmd/expiry`**, which stops showing its document by itself: the same as for `cmd/docs`, and after a response that says that the document is gone, every request that arrives is told the same (`Wandler/Examples/ExpiryServer.lean`) | proved |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
 | Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved for the handlers; no program that serves it is verified yet |
 
-So two programs are verified from `main` to the bytes on the network. The theorems about their
+So three programs are verified from `main` to the bytes on the network. The theorems about their
 executions do not mention Iris. This is one of them, where `Execution` is the operational semantics
 of Go, `httpOf` reads the HTTP history off the bytes received and sent, and `pathSegments` are the
 decoded segments of the path:
@@ -125,7 +126,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `hpack/` | the compression of header fields for HTTP/2 |
 | `kv/` | a database of keys and values with transactions, trusted. `kv/store` has the interface to a database, and implementations in memory and on `database/sql` |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
-| `examples/docsdb/` | the same application with all its data in the database |
+| `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
 | `cmd/expiry/` | a program that shows a document for an hour |
 | `clock/` | the time since a server started, for handlers |
 | `examples/tickets/` | an application that issues tickets which expire; its model and proofs are `Wandler/Examples/Tickets*.lean` |
@@ -143,11 +144,13 @@ token tells nothing about the document (`login_may_return_content`).
 To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl.lean`,
 `Wandler/Framework/Contract.lean` and `Wandler/Spec/Serve.lean`, in this order. For applications,
 read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
-`Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`, and for
-which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
-`Wandler/App/Adequacy.lean` and the last section of `Wandler/Examples/DocsServer.lean`. For compressed
-header fields, read `Wandler/Http/Hpack/Spec.lean` next to RFC 7541, and the statements in
-`Wandler/Proof/Hpack.lean`.
+`Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`, and
+for which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
+`Wandler/App/Adequacy.lean` and the last section of `Wandler/Examples/DocsServer.lean`. For the
+database, read `Wandler/Kv/Impl.lean`, the statements of `wp_kvCommit` in `Wandler/Kv/Specs.lean`
+and `App.wp_commitTxn` in `Wandler/Kv/App.lean`, `Stores` in `Wandler/Examples/DocsDb.lean`, and the
+last section of `Wandler/Examples/DocsDbServer.lean`. For compressed header fields, read
+`Wandler/Http/Hpack/Spec.lean` next to RFC 7541, and the statements in `Wandler/Proof/Hpack.lean`.
 
 ## Limits
 
@@ -185,9 +188,15 @@ hard to guess is not in the model. `logPanic` in `wandler.go` is not translated 
 trusted about it: the proofs show that a handler that follows a contract never leads to a call.
 
 For a program that uses the database, also: that `kv/` and the database behind it do nothing
-that `Wandler/Kv/Impl.lean` does not allow. That asks the database to be strict serializable
-and to keep what it has committed; `kv/store/sql.go` says which settings of which databases do. The
-model has no crash, no other program that writes to the database, and no weaker isolation.
+that `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb` the models of `random`, `fail`,
+`halt` and `connect` in its `main.go`. The model of `kv/` asks the database to be strict
+serializable and to keep what it has committed; `kv/store/sql.go` says which settings of which
+databases do. The model has no crash, no other program that writes to the database, and no weaker
+isolation.
+
+`cmd/docsdb` answers 403 when the database fails, and stops when the database cannot say whether
+it committed a transaction: the model of the application has no response for a request whose
+action may or may not have happened.
 
 ## Building
 
