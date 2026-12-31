@@ -112,11 +112,15 @@ last section of `Wandler/Examples/DocsServer.lean`.
 
 The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`, `HEAD`
 and `CONNECT` get a 400. Handlers cannot stream a response, and `Content-Length` and `Connection`
-are the server's to write. There are no timeouts. All theorems are about safety: a server that never answers satisfies them.
+are the server's to write. The server disconnects a client that sends nothing for a minute, takes
+more than five minutes to send a request, or takes no data of a response for a minute. These limits
+are fixed (`tcp/internal/limit/`). There is no limit on the number of connections. All theorems are
+about safety: a server that never answers satisfies them.
 
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
-request, answers the requests that have begun to arrive, and returns. It sets no limit on the time that
-this takes. The theorems do not say which connections it closes, or that it returns; tests do.
+request, answers the requests that have begun to arrive, and returns. The limits above hold for the
+clients that it waits for. There is none for handlers. The theorems do not say which connections it
+closes, or that it returns; tests do.
 
 The theorems are about handlers that are proved to follow a contract, which includes that they do not
 panic. When another handler panics, the server logs it, answers 500 and closes the connection, and
@@ -126,11 +130,11 @@ other connections go on. A panic in a goroutine that a handler starts ends the p
 A handler sees the address of the client in `Request.RemoteAddr`. The model says nothing about it: the
 theorems hold whatever the addresses are, and none is about them.
 
-Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that `tcp/tcp.go` does nothing
-that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and `fail`
-in `cmd/docs/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go`
-is not translated either, but nothing is trusted about it: the proofs show that a handler that
-follows a contract never leads to a call.
+Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
+nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and
+`fail` in `cmd/docs/main.go`. That tokens are hard to guess is not in the model. `logPanic` in
+`wandler.go` is not translated either, but nothing is trusted about it: the proofs show that a handler
+that follows a contract never leads to a call.
 
 ## Building
 
