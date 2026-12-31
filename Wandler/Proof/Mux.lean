@@ -141,7 +141,7 @@ namespace Perennial
 open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
 
 section proof
-variable [GooseExts] [GooseSemantics] [GooseInterp]
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
 variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
@@ -677,6 +677,16 @@ instance isPatterns_persistent (entries : List (Route GoFunc × GoSlice)) :
     Persistent (isPatterns (GF := GF) entries) := by
   unfold isPatterns; infer_instance
 
+theorem isPatterns_nil : ⊢ isPatterns (GF := GF) [] := by
+  unfold isPatterns
+  exact BigSepL.bigSepL_nil.2
+
+theorem isPatterns_snoc (entries : List (Route GoFunc × GoSlice)) (entry : Route GoFunc × GoSlice) :
+    isPatterns (GF := GF) entries ∗ entry.2 ↦*□ entry.1.pattern.map PatternSegment.toGo ⊢
+      isPatterns (entries ++ [entry]) := by
+  unfold isPatterns
+  exact BigSepL.bigSepL_snoc.2
+
 theorem isPatterns_mem {entries : List (Route GoFunc × GoSlice)} {entry : Route GoFunc × GoSlice}
     (h : entry ∈ entries) :
     isPatterns (GF := GF) entries ⊢ entry.2 ↦*□ entry.1.pattern.map PatternSegment.toGo := by
@@ -1033,9 +1043,7 @@ theorem wp_NewMux :
   isplitl []
   · iapply ownSliceCap_empty _ rfl (by decide)
   isplitl []
-  · unfold isPatterns
-    iapply BigSepL.bigSepL_nil_intro
-    itrivial
+  · iapply isPatterns_nil
   · ipureintro; exact ⟨rfl, .nil, fun _ h => absurd h List.not_mem_nil⟩
 
 /-- `m.Handle(method, text, f)` adds a route. It panics if `text` is not a pattern, `method` is not a
@@ -1065,8 +1073,8 @@ theorem wp_Mux_Handle (m : Loc) (routes : List (Route GoFunc)) (text : GoString)
   have Htoken := tokens route (List.mem_singleton.2 rfl)
   wp_auto
   wp_apply wp_isToken
-  rw [show (decide (route.method ≠ []) && route.method.all Byte.isToken) = true by
-    rw [decide_true_of Htoken.1, Htoken.2]; rfl]
+  rw [show (!decide (route.method = []) && route.method.all Byte.isToken) = true by
+    rw [decide_false_of Htoken.1, Htoken.2]; rfl]
   wp_auto
   obtain ⟨Hroutes, -, Holdtokens⟩ := Hroutes
   have Hnone := (unambiguous_snoc.1 unambiguous).2
@@ -1083,10 +1091,93 @@ theorem wp_Mux_Handle (m : Loc) (routes : List (Route GoFunc)) (text : GoString)
   wp_for HI
   have Hi : sint.Z (W64 (n : Int)) = (n : Int) := by word
   by_cases Hlt : n < entries.length
-  · trace_state
-    sorry
-  · trace_state
-    sorry
+  · have Hindex : sint.Z (W64 (n : Int)) < sint.Z s.len := by word
+    rw [loop_on Hindex]
+    wp_auto
+    rw [ite_eq_left (by rw [Hi] at Hindex ⊢; exact ⟨Int.natCast_nonneg _, Hindex⟩)]
+    obtain ⟨entry, Hentry⟩ : ∃ entry, entries[n]? = some entry := ⟨_, List.getElem?_eq_getElem Hlt⟩
+    have Hmem := List.mem_of_getElem? Hentry
+    wp_apply wp_load_slice_index s _ _ (DFrac.own 1) (goRoute entry) (by omega) $$ [Hs] as Hs
+    · iframe Hs
+      ipureintro
+      rw [Hi, Int.toNat_natCast, List.getElem?_map, Hentry]; rfl
+    ihave #Hpattern := isPatterns_mem Hmem $$ Hpatterns
+    have Hfine := Hnone entry.1 (Hroutes ▸ List.mem_map_of_mem Hmem)
+    wp_join (v := #false) at (if: _ then _ else #false) with [other method segments]
+    · by_cases Hmethod : entry.1.method = route.method
+      · rw [decide_true_of Hmethod]
+        wp_auto
+        wp_apply wp_conflict entry.2 segments entry.1.pattern route.pattern DFrac.discard DFrac.discard
+          $$ [$Hpattern $Hsegments] as -
+        iframe; ipureintro
+        rw [decide_false_of fun h => Hfine ⟨Hmethod, h⟩]
+      · rw [decide_false_of Hmethod]
+        wp_auto
+        iframe; ipureintro; rfl
+    wp_for_post
+    iframe
+    iexists n + 1, _
+    rw [show W64 (n : Int) + W64 1 = W64 ((n + 1 : Nat) : Int) by word]
+    iframe
+    ipureintro; exact Hlt
+  · have Hindex : ¬ sint.Z (W64 (n : Int)) < sint.Z s.len := by word
+    rw [loop_off Hindex]
+    wp_auto
+    wp_apply wp_slice_literal
+    isplitr
+    · ipureintro; rfl
+    iintro %one ⟨Hone, -⟩
+    wp_auto
+    wp_apply wp_slice_append $$ [$Hs $Hcap $Hone] as %s ⟨Hs, Hcap, -⟩
+    iapply HΦ
+    iexists s, entries ++ [(route, segments)]
+    rw [show (entries ++ [(route, segments)]).map goRoute = entries.map goRoute ++
+      [⟨route.method, segments, route.handler⟩] by simp [goRoute]]
+    iframe Hm Hs Hcap
+    isplitl []
+    · iapply isPatterns_snoc
+      iframe Hpatterns Hsegments
+    · ipureintro
+      refine ⟨by simp [Hroutes], unambiguous, fun r hr => ?_⟩
+      exact (List.mem_append.1 hr).elim (Holdtokens r) (tokens r)
+
+/-! ## Requests -/
+
+/-- What the function `f` of a route has to do for the contract `C`. It is called only with a request
+that the routes send to it, and with the values for the names in its pattern. -/
+def handlesRoute (C : Contract GF) (routes : List (Route GoFunc)) (f : GoFunc) : IProp GF :=
+  iprop(□ ∀ (w p : Loc) (requestId : ReqId) (request : Wandler.Request) (s : GoSlice)
+      (values : List Wandler.Param),
+    {{ ⌜routing routes request = .found f values⌝ ∗ ownRequest p request ∗ ownWriter w .initial ∗
+        s ↦* values.map Wandler.Param.toGo ∗ C.pre requestId request }}
+      (App (App (App (Val #f) (Val #w)) (Val #p)) (Val #s))
+    {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
+        C.post requestId request response }})
+
+instance handlesRoute_persistent (C : Contract GF) (routes : List (Route GoFunc)) (f : GoFunc) :
+    Persistent (handlesRoute C routes f) := by
+  unfold handlesRoute; infer_instance
+
+/-- A `Mux` is a handler for the contract `C` if the function of each route handles the requests that
+go to it, and if `C` lets the `Mux` answer the others itself. -/
+theorem isMux_isHandler (C : Contract GF) (m : Loc) (routes : List (Route GoFunc))
+    (others : ∀ (requestId : ReqId) (request : Wandler.Request) (response : Response),
+      routing routes request = .refused response →
+      C.pre requestId request ⊢ |={⊤}=> C.post requestId request response) :
+    ⊢ isMux m routes -∗
+      □ (∀ route : Route GoFunc, ⌜route ∈ routes⌝ -∗ handlesRoute C routes route.handler) -∗
+      isHandler C (interface.mk (go.PointerType Mux.ty) #m) := by
+  iintro #Hmux #Hroutes
+  unfold isHandler
+  iintro !> %w %p %requestId %request
+  wp_start as ⟨Hr, Hw, Hpre⟩
+  unfold isMux
+  icases Hmux with ⟨%s, %entries, #Hm, #Hs, #Hpatterns, ⟨%Hentries, %Hunambiguous, %Htokens⟩⟩
+  subst Hentries
+  wp_auto
+  wp_apply wp_Request_PathSegments $$ [$Hr] as %segs %readable ⟨Hr, Hsegs⟩
+  trace_state
+  sorry
 
 end github_com.iasakura.wandler
 
