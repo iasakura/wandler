@@ -69,8 +69,9 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | The handlers of the same application with all its data in a database (`examples/docsdb/`) follow the same model, for any database and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` for a program that also uses the database) | proved |
+| The same for a server that crashes and starts again, if the state of its model is in the database: the history of all its runs together is one of the model (`App.adequacy_database_crash`, from `goose_crash_invariance` in `Wandler/App/CrashInvariance.lean`) | proved |
 | **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is one of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
-| **Every execution of the program `cmd/docsdb`**, whatever its database holds when it starts: the same, for the model with the passwords, documents, readers and sessions that the database holds then (`Wandler/Examples/DocsDbServer.lean`) | proved |
+| **Every execution of the program `cmd/docsdb`, with any number of crashes and restarts**, whatever its database holds when it first starts: the same, for the model with the passwords, documents, readers and sessions that the database holds then (`Wandler/Examples/DocsDbServer.lean`) | proved |
 
 So one program is verified from `main` to the bytes on the network. The theorems in the last row do
 not mention Iris. This is one of them, where `Execution` is the operational semantics of Go and
@@ -131,7 +132,12 @@ For a program that uses the database, also: that `kv/` and the database behind i
 that `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb` the models of `halt` and
 `connect` in its `main.go`. That asks the database to be strict serializable
 and to keep what it has committed; `kv/store/sql.go` says which settings of which databases do. The
-model has no crash, no other program that writes to the database, and no weaker isolation.
+model has no crash of the database, no other program that writes to it, and no weaker isolation.
+
+A crash of the server is in the models: the history and the database stay, the connections are
+gone, and a transaction that was being committed may still be committed later. The theorems
+about crashes are for a server that keeps the state of its model in the database. For one that
+keeps it in memory, as `cmd/docs`, the model would have to go back to its start.
 
 `cmd/docsdb` answers 403 when the database fails, and stops when the database cannot say whether
 it committed a transaction: the model of the application has no response for a request whose

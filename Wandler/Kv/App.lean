@@ -111,6 +111,8 @@ def App.stored (Stores : KvStore → A.State → Prop) : IProp GF :=
     kvDb db ∗ A.modelState names state ∗ ⌜Stores db.store state⌝ ∗
     [∗list] txn ∈ db.inDoubt, A.inDoubt names Stores txn)
 
+omit [HasExt tcpExt] [HasExt kvExt] [go.IntoValInj GoString] [go.IntoValInj w64]
+  [Pos.Countable A.State] in
 theorem App.inDoubt_iff (Stores : KvStore → A.State → Prop) (txn : KvTxn) :
     A.inDoubt (GF := GF) names Stores txn ⊣⊢
       iprop(∃ (requestId : ReqId) (action : A.Action)
@@ -135,6 +137,7 @@ instance App.inDatabase_persistent (Stores : KvStore → A.State → Prop) :
     Persistent (A.inDatabase (GF := GF) names Stores) := by
   unfold App.inDatabase; infer_instance
 
+omit [HasExt tcpExt] [go.IntoValInj GoString] [go.IntoValInj w64] in
 /-- When the server first starts, the database holds `store`, no transaction is in doubt, and the
 model is in its initial state. -/
 theorem App.inDatabase_alloc (Stores : KvStore → A.State → Prop) (store : KvStore)
@@ -153,6 +156,7 @@ theorem App.inDatabase_alloc (Stores : KvStore → A.State → Prop) (store : Kv
   · iapply BigSepL.bigSepL_nil.2
     itrivial
 
+omit [go.IntoValInj GoString] [go.IntoValInj w64] in
 /-- The database commits transactions in doubt: the model takes their actions. -/
 theorem App.settle (Stores : KvStore → A.State → Prop) {mask : CoPset}
     (maskHasApp : ↑appN ⊆ mask) {db db' : KvDb} (settles : db.Settles db') (state : A.State)
@@ -181,6 +185,7 @@ theorem App.settle (Stores : KvStore → A.State → Prop) {mask : CoPset}
     iapply BigSepL.bigSepL_append.2
     iframe Hbefore Hafter
 
+omit [go.IntoValInj GoString] [go.IntoValInj w64] in
 /-- An action that the server refuses without asking the database: the model takes it with the
 result `refused`, and stays as it is. -/
 theorem App.refuse (Stores : KvStore → A.State → Prop) (requestId : ReqId) (action : A.Action)

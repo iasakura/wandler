@@ -189,9 +189,8 @@ func TestFailures(t *testing.T) {
 	}
 	c.Abort(tx)
 
-	// A Store that does not know whether it wrote. Afterwards the database is not used.
+	// A Store that does not know whether it wrote.
 	for _, wrote := range []bool{false, true} {
-		c.Use(f)
 		f.Set("a", "x", "1")
 		tx = c.Begin()
 		c.Put(tx, "a", "x", "2")
@@ -199,29 +198,26 @@ func TestFailures(t *testing.T) {
 		if got := c.Commit(tx); got != Unknown {
 			t.Errorf("Commit of unknown outcome = %d", got)
 		}
-		tx = c.Begin()
-		if got, found := c.Get(tx, "a", "x"); got != "" || found {
-			t.Errorf("Get after an unknown outcome = %q, %v", got, found)
-		}
-		if got := c.Commit(tx); got != Failed {
-			t.Errorf("Commit after an unknown outcome = %d", got)
-		}
-		tx = c.Begin()
-		c.Put(tx, "a", "x", "3")
-		if got := c.Commit(tx); got != Failed {
-			t.Errorf("Commit after an unknown outcome = %d", got)
-		}
 		want := "1"
 		if wrote {
 			want = "2"
 		}
-		if got := value(t, f.Memory, "a", "x"); got != want {
-			t.Errorf("x = %q, not %q", got, want)
+		// Later transactions see the database as it is.
+		tx = c.Begin()
+		if got, found := c.Get(tx, "a", "x"); got != want || !found {
+			t.Errorf("Get after an unknown outcome = %q, %v, not %q", got, found, want)
+		}
+		c.Put(tx, "a", "x", "3")
+		if got := c.Commit(tx); got != Committed {
+			t.Errorf("Commit after an unknown outcome = %d", got)
+		}
+		if got := value(t, f.Memory, "a", "x"); got != "3" {
+			t.Errorf("x = %q", got)
 		}
 	}
 
 	// Without a database.
-	c.Use(nil)
+	c = NewClient()
 	tx = c.Begin()
 	if got, found := c.Get(tx, "a", "x"); got != "" || found {
 		t.Errorf("Get without a database = %q, %v", got, found)

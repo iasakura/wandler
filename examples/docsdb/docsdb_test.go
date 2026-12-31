@@ -243,8 +243,11 @@ func TestUnknownOutcome(t *testing.T) {
 		t.Fatalf("the server answered %d after stop", status)
 	case <-time.After(100 * time.Millisecond):
 	}
-	// The process is to end. Until it does, the database is not used.
-	if status, _, _ := send("POST", "/login/alice", "", "a-secret"); status != 403 {
-		t.Errorf("login after an unknown outcome: %d", status)
+	// The process is to end. A new one finds the logout done.
+	if got, found, _ := db.Memory.Get("sessions", token); got != "" || !found {
+		t.Errorf("after the logout of unknown outcome, the session is %q, %v", got, found)
+	}
+	if status, _, _ := send("GET", "/docs/plan", token, ""); status != 403 {
+		t.Errorf("read after the logout: %d", status)
 	}
 }

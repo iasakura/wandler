@@ -105,14 +105,12 @@ theorem deny (s : Loc) (requestId : ReqId) (action : Docs.DocAction)
     (fun _ => .denied) $$ Hdb Happ Hleft
 
 /-- `commit` takes the action `action` at the step at which the transaction commits, with the
-result `result`, or denies it. It does not return when the database cannot say which. -/
+result `result`, or denies it. It does not return when the database cannot say which: the
+transaction is then in doubt, and the action is taken if the database commits it later. -/
 theorem wp_commit (s : Loc) (requestId : ReqId) (action : Docs.DocAction)
     (next : Docs.DocResult → Procedure Docs.DocAction Docs.DocResult) (t : w64) (txn : KvTxn)
     (result : Docs.DocResult) (response : Response)
-    (commits : ∀ (store : KvStore) (state : Docs.DocState), Docs.Stores settings store state →
-      txn.Current store → ∃ stateAfter : Docs.DocState,
-        Docs.DocStep settings state action result stateAfter ∧
-        Docs.Stores settings (txn.apply store) stateAfter)
+    (commits : (app settings).Commits (Docs.Stores settings) txn action result)
     (answers : next result = .respond response)
     (denies : next .denied = .respond Docs.forbidden) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb ∗
