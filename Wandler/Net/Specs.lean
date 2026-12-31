@@ -125,10 +125,11 @@ theorem wp_tcpListen (addr : GoString) (Φ : val → IProp GF) :
   iapply wp_value'
   iapply HΦ
 
-/-- `Accept(l)` returns a connection that was never used. -/
+/-- `Accept(l)` returns a connection that was never used, or fails. -/
 theorem wp_tcpAccept (l : w64) (Φ : val → IProp GF) :
     (£ 1 -∗ |={E,∅}=> ∃ h, tcpHist h ∗
-      ∀ c, ⌜Fresh h c⌝ -∗ tcpHist (h ++ [.accept c]) ={∅,E}=∗ Φ #c)
+      ((tcpHist h ={∅,E}=∗ Φ (PairV #(W64 0) #false)) ∧
+       (∀ c, ⌜Fresh h c⌝ -∗ tcpHist (h ++ [.accept c]) ={∅,E}=∗ Φ (PairV #c #true))))
     ⊢ WP (ExternalOp tcpExt.name "Accept" (Val #l)) @ s; E {{ Φ }} := by
   iloeb as IH
   iintro HAU
@@ -143,12 +144,20 @@ theorem wp_tcpAccept (l : w64) (Φ : val → IProp GF) :
   iintro %e' %σ' %u' %h' %Hst Hlc
   obtain ⟨rfl, l', -, Hst⟩ := Hst
   imod Hclose
-  rcases Hst with ⟨rfl, rfl⟩ | ⟨c, Hc, rfl, rfl⟩
+  rcases Hst with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨c, Hc, rfl, rfl⟩
   · imodintro
     iframe Hheap Hl Hg
     iapply IH
     iexact HAU
-  · imod HAU $$ Hlc with ⟨%h₁, Hh, Hdone⟩
+  · imod HAU $$ Hlc with ⟨%h₁, Hh, Hdone, -⟩
+    icases tcpHalf_agree _ _ _ $$ Hg Hh with %Heq
+    subst Heq
+    imod Hdone $$ Hh with HΦ
+    imodintro
+    iframe Hheap Hl Hg
+    iapply wp_value'
+    iexact HΦ
+  · imod HAU $$ Hlc with ⟨%h₁, Hh, -, Hdone⟩
     icases tcpHalf_agree _ _ _ $$ Hg Hh with %Heq
     subst Heq
     imod tcpHalf_update _ _ _ _ $$ Hg Hh with ⟨Hg, Hh⟩

@@ -45,23 +45,35 @@ func AddListener(l net.Listener) uint64 {
 	return last
 }
 
-// Accept waits for a connection on l. The number it returns has never been used before.
-//
-// If the listener is closed, it waits forever. Any other error may pass (the process may have too
-// many files open, for example), so Accept logs it and tries again after a pause.
-func Accept(l uint64) uint64 {
+// CloseListener closes l. Closing it again does nothing.
+func CloseListener(l uint64) {
 	mu.Lock()
 	lis := listeners[l]
+	delete(listeners, l)
 	mu.Unlock()
-	if lis == nil {
-		select {} // the model's Accept may wait forever
+	if lis != nil {
+		lis.Close()
 	}
+}
+
+// Accept waits for a connection on l. The number it returns has never been used before. It returns
+// false if l is closed.
+//
+// Any other error may pass (the process may have too many files open, for example), so Accept logs
+// it and tries again after a pause.
+func Accept(l uint64) (uint64, bool) {
 	const minPause, maxPause = 5 * time.Millisecond, time.Second // as in net/http
 	pause := minPause
 	for {
+		mu.Lock()
+		lis := listeners[l]
+		mu.Unlock()
+		if lis == nil {
+			return 0, false
+		}
 		conn, err := lis.Accept()
 		if errors.Is(err, net.ErrClosed) {
-			select {} // no connection will ever come
+			return 0, false
 		}
 		if err != nil {
 			log.Printf("tcp: %v; trying again in %v", err, pause)
@@ -74,7 +86,7 @@ func Accept(l uint64) uint64 {
 		c := last
 		conns[c] = conn
 		mu.Unlock()
-		return c
+		return c, true
 	}
 }
 

@@ -3,6 +3,7 @@ Initializing the packages: it ends, does not panic, and gives `isPkgInit`.
 -/
 module
 
+public import Perennial.Proof.sync.Link
 public import Wandler.Proof.Base
 
 @[expose] public section
@@ -35,7 +36,7 @@ theorem github_com.iasakura.wandler.tcp.wp_initialize' (get_is_pkg_init : GoStri
   iframe Hown
   is_pkg_init_finish
 
-omit [HasExt tcpExt] package_sem in
+omit [HasExt tcpExt] in
 theorem github_com.iasakura.wandler.wp_initialize' (get_is_pkg_init : GoString → IProp GF)
     (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler get_is_pkg_init) :
     {{ ownInitializing get_is_pkg_init }}
@@ -47,7 +48,8 @@ theorem github_com.iasakura.wandler.wp_initialize' (get_is_pkg_init : GoString �
   iframe Hown
   iintro Hown
   wp_auto
-  wp_apply github_com.iasakura.wandler.tcp.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Htcp⟩
+  wp_apply github_com.iasakura.wandler.tcp.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
+  wp_apply sync.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hsync⟩
   iframe Hown
   is_pkg_init_finish
 

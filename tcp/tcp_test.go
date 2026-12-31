@@ -47,7 +47,13 @@ func TestAcceptTriesAgain(t *testing.T) {
 	}
 	defer client.Close()
 	accepted := make(chan uint64, 1)
-	go func() { accepted <- tcp.Accept(n) }()
+	go func() {
+		c, ok := tcp.Accept(n)
+		if !ok {
+			t.Error("Accept returned false")
+		}
+		accepted <- c
+	}()
 	select {
 	case c := <-accepted:
 		defer tcp.Close(c)
@@ -63,19 +69,36 @@ func TestAcceptTriesAgain(t *testing.T) {
 	}
 }
 
-// Accept does not try again after the listener is closed.
+// Accept returns false when the listener is closed, by CloseListener or by its owner, and does not
+// try again.
 func TestAcceptClosed(t *testing.T) {
-	l := &failing{Listener: listen(t)}
-	n := tcp.AddListener(l)
-	accepted := make(chan uint64, 1)
-	go func() { accepted <- tcp.Accept(n) }()
-	l.Close()
-	select {
-	case <-accepted:
-		t.Error("Accept returned after the listener was closed")
-	case <-time.After(100 * time.Millisecond):
-	}
-	if calls := l.calls.Load(); calls > 1 {
-		t.Errorf("Accept called the listener %d times", calls)
+	for _, byOwner := range []bool{false, true} {
+		l := &failing{Listener: listen(t)}
+		n := tcp.AddListener(l)
+		accepted := make(chan bool, 1)
+		go func() { _, ok := tcp.Accept(n); accepted <- ok }()
+		for l.calls.Load() == 0 {
+			time.Sleep(time.Millisecond)
+		}
+		if byOwner {
+			l.Close()
+		} else {
+			tcp.CloseListener(n)
+		}
+		select {
+		case ok := <-accepted:
+			if ok {
+				t.Error("Accept returned a connection")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("Accept did not return")
+		}
+		if calls := l.calls.Load(); calls > 1 {
+			t.Errorf("Accept called the listener %d times", calls)
+		}
+		tcp.CloseListener(n)
+		if _, ok := tcp.Accept(n); ok {
+			t.Error("Accept returned a connection of a closed listener")
+		}
 	}
 }

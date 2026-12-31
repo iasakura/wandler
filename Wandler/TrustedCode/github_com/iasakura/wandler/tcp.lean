@@ -1,7 +1,7 @@
 /-
 Trusted Go model of `github.com/iasakura/wandler/tcp`: each function is the operation of the TCP
-extension (`Wandler/Net/Impl.lean`) with its name. `tcp/tcp.go` must do nothing that this model
-does not allow; its header says what that leaves it.
+extension (`Wandler/Net/Impl.lean`) with its name, except `CloseListener`. `tcp/tcp.go` must do nothing
+that this model does not allow; its header says what that leaves it.
 -/
 module
 
@@ -22,7 +22,11 @@ variable [GooseExts] [GoGlobalContext]
 /-- Type: func(string) (uint64, bool) -/
 def Listen.impl : val := λ: "addr", ExternalOp tcpExt.name "Listen" "addr"
 
-/-- Type: func(uint64) uint64 -/
+/-- It does nothing that the model could show: `Accept` may fail and may wait, whether the listener is
+closed or not. Type: func(uint64) -/
+def CloseListener.impl : val := λ: "l", #()
+
+/-- Type: func(uint64) (uint64, bool) -/
 def Accept.impl : val := λ: "l", ExternalOp tcpExt.name "Accept" "l"
 
 /-- Type: func(uint64, uint64) (string, bool) -/

@@ -158,6 +158,12 @@ theorem wp_fail (message : GoString) :
   wp_start
   iapply HΦ; itrivial
 
+omit [HasExt tcpExt] in
+theorem wp_waitForSignal :
+    {{ (True : IProp GF) }} (App (Val (@! waitForSignal)) (Val #())) {{ RET #(); True }} := by
+  wp_start
+  iapply HΦ; itrivial
+
 theorem wp_main (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docs ∗
         httpInv (.ofApp docsApp names) ∗ docsApp.isApp names ∗
@@ -172,6 +178,7 @@ theorem wp_main (names : AppNames) :
     wp_apply wp_fail
     iapply HΦ; itrivial
   wp_auto
+  ipersist l
   wp_apply (wp_map_make1 (K := GoString) (V := GoString)) with %passwordsMap Hpasswords
   wp_apply wp_mapInsert $$ Hpasswords with Hpasswords
   wp_apply wp_mapInsert $$ Hpasswords with Hpasswords
@@ -179,19 +186,22 @@ theorem wp_main (names : AppNames) :
   wp_apply wp_mapInsert $$ Hcontents with Hcontents
   wp_apply (wp_map_make1 (K := examples.docs.Access) (V := Bool)) with %readersMap Hreaders
   wp_apply wp_mapInsert $$ Hreaders with Hreaders
+  wp_apply wp_fork
+  · wp_apply wp_waitForSignal
+    wp_apply wandler.wp_CloseListener
+    ipureintro; simp
   wp_apply examples.docs.wp_New settings names (functions newToken []) passwordsMap contentsMap
     readersMap _ _ _ represents_initial $$ [Hpasswords Hcontents Hreaders Hstate] as %s #Hserver
   · iframe # ∗
     iapply newToken_isTokenSource
   wp_apply wandler.wp_Serve (.ofApp docsApp names) l
-    (interface.mk (go.PointerType examples.docs.Server.ty) #s) $$ [] as Hfalse
+    (interface.mk (go.PointerType examples.docs.Server.ty) #s) $$ []
   · iframe #
     rw [show (Contract.ofApp docsApp names : Contract GF) =
       Docs.docContract settings Docs.docProcedure names from rfl]
     iapply examples.docs.isServer_isHandler settings names s $$ [] Hserver
     iPkgInit
-  icases Hfalse with %Hfalse
-  exact Hfalse.elim
+  iapply HΦ; itrivial
 
 /-! ## The whole program: the packages, then `main` -/
 

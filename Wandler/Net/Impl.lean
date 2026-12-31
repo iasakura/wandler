@@ -7,7 +7,7 @@ may connect at any time and send any bytes.
 
 This is a specification of what `tcp/tcp.go` may do, for one server process:
 
-* `Accept` returns a connection never seen before, or waits.
+* `Accept` returns a connection never seen before, or fails, or waits.
 * `Read` returns between 1 and `max` bytes, any bytes, or fails, or waits.
 * `Write` sends its data in pieces. Each piece is a step of its own, so another connection may
   act, and a client may see the first half of a response, before the second half is sent. It
@@ -43,7 +43,8 @@ def TcpStep (op : String) (v : val) (h : List NetEvent) (e' : Expr) (h' : List N
       ∃ (l : w64) (ok : Bool), e' = Val (PairV #l #ok)
   | "Accept" => ∃ l : w64, v = #l ∧
       ((h' = h ∧ e' = ExternalOp tcpExt.name "Accept" (Val v)) ∨
-       ∃ c : w64, Fresh h c ∧ h' = h ++ [.accept c] ∧ e' = Val #c)
+       (h' = h ∧ e' = Val (PairV #(W64 0) #false)) ∨
+       ∃ c : w64, Fresh h c ∧ h' = h ++ [.accept c] ∧ e' = Val (PairV #c #true))
   | "Read" => ∃ c max : w64, v = PairV #c #max ∧
       ((h' = h ∧ e' = ExternalOp tcpExt.name "Read" (Val v)) ∨
        (h' = h ∧ e' = Val (PairV #(go!"") #false)) ∨

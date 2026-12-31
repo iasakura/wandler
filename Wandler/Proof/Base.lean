@@ -5,6 +5,7 @@ has any: `isPkgInit` is trivial.
 module
 
 public import Perennial.Proof.ProofPrelude
+public import Perennial.Proof.sync.Base
 public import Wandler.Net.Specs
 public import Wandler.Code.github_com.iasakura.wandler
 public import Wandler.GeneratedProof.github_com.iasakura.wandler

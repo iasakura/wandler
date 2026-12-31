@@ -61,7 +61,7 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | What the invariant gives at any moment (`httpInv_good`), and an example application (`pure_good`) | proved |
 | Any application can give its handlers the fact that every earlier request of the connection has its response (`Contract.ordered`) | proved |
 | The Go parser and printer compute the Lean ones (`Wandler/Proof/Parse.lean`, `Wandler/Proof/Render.lean`) | proved |
-| **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`) | proved |
+| **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`), and when it returns, no handler is running (`wp_Serve_returns`) | proved |
 | Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
@@ -90,7 +90,7 @@ token tells nothing about the document (`login_may_return_content`).
 
 | Path | |
 |---|---|
-| `wandler.go`, `message.go` | the server and the HTTP/1.1 parser |
+| `wandler.go`, `server.go`, `message.go` | the server and the HTTP/1.1 parser |
 | `tcp/` | the network, trusted |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
@@ -114,16 +114,20 @@ The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-
 and `CONNECT` get a 400. Handlers cannot stream a response, and `Content-Length` and `Connection`
 are the server's to write. There are no timeouts. All theorems are about safety: a server that never answers satisfies them.
 
+To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
+request, answers the requests that have begun to arrive, and returns. It sets no limit on the time that
+this takes. The theorems do not say which connections it closes, or that it returns; tests do.
+
 The theorems are about handlers that are proved to follow a contract, which includes that they do not
 panic. When another handler panics, the server logs it, answers 500 and closes the connection, and
 other connections go on. A panic in a goroutine that a handler starts ends the program, as with
 `net/http`.
 
-Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that `tcp/tcp.go` does
-nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random` and `fail` in
-`cmd/docs/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go` is
-not translated either, but nothing is trusted about it: the proofs show that a handler that follows a
-contract never leads to a call.
+Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that `tcp/tcp.go` does nothing
+that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and `fail`
+in `cmd/docs/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go`
+is not translated either, but nothing is trusted about it: the proofs show that a handler that
+follows a contract never leads to a call.
 
 ## Building
 
