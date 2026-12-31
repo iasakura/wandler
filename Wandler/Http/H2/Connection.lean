@@ -17,6 +17,8 @@ Header compression (RFC 7541) is an argument, `Compression`.
 
 This file is meant to be read next to the RFC. Each rule begins with the number of its section, and
 where it is one sentence of the RFC, it quotes it. What is left out is listed at the end.
+`Wandler/Http/H2/ConnectionFacts.lean` proves that the rules of `Receives` have no gap and do not
+contradict each other.
 -/
 module
 

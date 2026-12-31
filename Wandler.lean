@@ -2,6 +2,7 @@ import Wandler.Http.Tests
 import Wandler.Http.Unique
 import Wandler.Http.H2.Tests
 import Wandler.Http.H2.FrameFacts
+import Wandler.Http.H2.ConnectionFacts
 import Wandler.Framework.Order
 import Wandler.Framework.Prod
 import Wandler.Framework.Pure
