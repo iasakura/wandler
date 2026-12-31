@@ -480,4 +480,14 @@ theorem readChunkSize_long {pre post : Bytes} {b : Byte} (hpre : pre.all Byte.is
   unfold readChunkSize
   rw [ite_eq_left (by omega)]
 
+/-- The data of a chunk and the two bytes after it. -/
+theorem chunk_split {rest : Bytes} {n : Nat} (h : n + 2 ≤ rest.length) :
+    ∃ data c c' after, rest = data ++ c :: c' :: after ∧ data.length = n := by
+  have hlen : 2 ≤ (rest.drop n).length := by rw [List.length_drop]; omega
+  generalize hd : rest.drop n = tail at hlen
+  match tail, hlen with
+  | c :: c' :: after, _ =>
+    exact ⟨rest.take n, c, c', after, by rw [← hd, List.take_append_drop],
+      by rw [List.length_take]; omega⟩
+
 end Wandler

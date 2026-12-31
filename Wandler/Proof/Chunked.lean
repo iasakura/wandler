@@ -270,6 +270,132 @@ theorem wp_chunkSize (s : GoString) :
         ipureintro; rw [Hgood ⟨Hb, Hb', Hempty⟩]
         exact ⟨rfl, rfl, Hsize, rfl⟩
 
+/-- `readChunked` gives the verdict of `readChunks`, and with the verdict `complete` the data of
+the chunks and the bytes after the body. -/
+theorem wp_readChunked (s : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! readChunked)) (Val #s))
+    {{ (verdict : w64) (data rest : GoString), RET (PairV (PairV #verdict #data) #rest);
+        ⌜match Wandler.readChunks [] s with
+          | .more => verdict = W64 0
+          | .bad => verdict = W64 1
+          | .done data' rest' => verdict = W64 2 ∧ data = data' ∧ rest = rest'⌝ }} := by
+  wp_start
+  generalize Hres : Wandler.readChunks [] s = result
+  unfold needMore refused complete
+  wp_auto
+  ihave HI : (∃ (body cur : GoString) (fuel : Nat), "s" ∷ s_ptr ↦ cur ∗ "body" ∷ body_ptr ↦ body ∗
+      "%Hfuel" ∷ ⌜cur.length ≤ fuel⌝ ∗ "%Hbody" ∷ ⌜body.length ≤ Wandler.maxBody⌝ ∗
+      "%Hcur" ∷ ⌜readChunksFuel fuel body cur = result⌝ : IProp GF) $$ [s body]
+  · iexists [], s, s.length
+    iframe
+    ipureintro; exact ⟨Nat.le_refl _, Nat.zero_le _, Hres⟩
+  wp_for HI
+  rw [readChunksFuel_step Hfuel] at Hcur
+  wp_apply wp_chunkSize as %verdict %n %rest %Hsize
+  cases Hread : Wandler.readChunkSize cur with
+  | more =>
+    rw [Hread] at Hsize Hcur
+    obtain rfl : verdict = W64 0 := Hsize
+    wp_auto
+    wp_for_post
+    iapply HΦ
+    ipureintro; subst Hcur; rfl
+  | bad =>
+    rw [Hread] at Hsize Hcur
+    obtain rfl : verdict = W64 1 := Hsize
+    wp_auto
+    wp_for_post
+    iapply HΦ
+    ipureintro; subst Hcur; rfl
+  | done size rest' =>
+    rw [Hread] at Hsize Hcur
+    obtain ⟨rfl, rfl, Hlt, rfl⟩ := Hsize
+    simp only at Hcur
+    have Hrest := readChunkSize_lt Hread
+    wp_auto
+    by_cases Hzero : size = 0
+    · rw [ite_eq_left Hzero] at Hcur
+      rw [decide_true_of (by rw [Hzero]; rfl)]
+      wp_auto
+      wp_apply wp_chunkedEnd as %verdict %data %after %Hend
+      wp_for_post
+      iapply HΦ
+      ipureintro; rw [← Hcur]; exact Hend
+    rw [ite_eq_right Hzero] at Hcur
+    rw [decide_false_of (by word)]
+    wp_auto
+    wp_apply wp_string_len as %Hbl
+    unfold Wandler.maxBody at Hbody Hcur
+    by_cases Hmax : 1048576 < body.length + size
+    · rw [ite_eq_left Hmax] at Hcur
+      rw [decide_true_of (by word)]
+      wp_auto
+      wp_for_post
+      iapply HΦ
+      ipureintro; subst Hcur; rfl
+    rw [ite_eq_right Hmax] at Hcur
+    rw [decide_false_of (by word)]
+    wp_auto
+    wp_apply wp_string_len as %Hrl
+    by_cases Hshort : rest.length < size + 2
+    · rw [ite_eq_left Hshort] at Hcur
+      rw [decide_true_of (by word)]
+      wp_auto
+      wp_for_post
+      iapply HΦ
+      ipureintro; subst Hcur; rfl
+    rw [ite_eq_right Hshort] at Hcur
+    rw [decide_false_of (by word)]
+    wp_auto
+    obtain ⟨data, c, c', after, rfl, rfl⟩ := chunk_split (Nat.le_of_not_lt Hshort)
+    rw [show ((data ++ c :: c' :: after).drop data.length).take 2 = [c, c'] by simp,
+      show (data ++ c :: c' :: after).take data.length = data by simp,
+      show (data ++ c :: c' :: after).drop (data.length + 2) = after by
+        rw [← List.drop_drop]; simp] at Hcur
+    have Hdl : data.length + after.length + 2 < 2 ^ 63 := by
+      simp only [List.length_append, List.length_cons] at Hrl; omega
+    rw [byte_at Hrl]
+    wp_auto
+    by_cases Hc : c = W8 13
+    case neg =>
+      rw [decide_false_of Hc]
+      wp_auto
+      wp_for_post
+      iapply HΦ
+      ipureintro
+      rw [← Hcur, ite_eq_right (show ¬ [c, c'] = crlf from fun h => Hc (List.cons.inj h).1)]
+    rw [decide_true_of Hc]
+    wp_auto
+    rw [byte_at_word (k := data.length + 1) (b := c') (by word) (by simp)]
+    wp_auto
+    by_cases Hc' : c' = W8 10
+    case neg =>
+      rw [decide_false_of Hc']
+      wp_auto
+      wp_for_post
+      iapply HΦ
+      ipureintro
+      rw [← Hcur, ite_eq_right (show ¬ [c, c'] = crlf from
+        fun h => Hc' (List.cons.inj (List.cons.inj h).2).1)]
+    rw [decide_true_of Hc']
+    wp_auto
+    rw [slice_to Hrl]
+    wp_auto
+    wp_apply wp_string_len as %-
+    rw [slice_from_word (k := data.length + 2) (r := after) Hrl (by word)
+      (by simp only [List.length_append, List.length_cons]; omega)
+      (by rw [← List.drop_drop]; simp)]
+    wp_auto
+    wp_for_post
+    iframe
+    iexists body ++ data, after, fuel - 1
+    iframe
+    ipureintro
+    refine ⟨?_, ?_, ?_⟩
+    · simp only [List.length_append, List.length_cons] at Hrest; omega
+    · simp only [List.length_append]; unfold Wandler.maxBody; omega
+    · rw [← Hcur, ite_eq_left (show [c, c'] = crlf by rw [Hc, Hc']; rfl)]
+
 end github_com.iasakura.wandler
 
 end proof
