@@ -9,3 +9,4 @@ import Wandler.Spec.Serve
 import Wandler.Proof.Serve
 import Wandler.Proof.Kv
 import Wandler.Examples.DocsDbProof
+import Wandler.Examples.DocsDbServer
