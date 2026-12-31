@@ -364,17 +364,38 @@ theorem routing_map {Handler' : Type} (f : Handler → Handler') (routes : List 
     | some route => simp only [h]; rfl
     | none => simp only [h, Option.map_none]; split <;> simp_all [Routing.map]
 
-/-- The handler is that of a route. -/
+/-- The request matches the route, and `values` are what stands for the names in its pattern. -/
+def Route.Gets (route : Route Handler) (request : Request) (values : List Param) : Prop :=
+  request.method = route.method ∧ ∃ segments, request.pathSegments = some segments ∧
+    route.pattern.matches segments ∧ values = route.pattern.values segments
+
 theorem routing_found {routes : List (Route Handler)} {request : Request} {handler : Handler}
     {values : List Param} (h : routing routes request = .found handler values) :
-    ∃ route ∈ routes, route.handler = handler := by
+    ∃ route ∈ routes, route.handler = handler ∧ route.Gets request values := by
   unfold routing at h
   split at h
   · cases h
-  · split at h
-    · next hc => cases h; exact ⟨_, (chosenRoute_spec hc).1, rfl⟩
+  · next segments hsegments =>
+    split at h
+    · next route hc =>
+      cases h
+      have chosen := chosenRoute_spec hc
+      obtain ⟨hmethod, hpattern⟩ := Route.matches_iff.1 chosen.2.1
+      exact ⟨route, chosen.1, rfl, hmethod.symm, segments, hsegments, hpattern, rfl⟩
     · cases h
     · cases h
+
+/-- What a `Mux` answers itself, up to the header fields. -/
+def IsMuxResponse (response : Response) : Prop :=
+  (response.status, response.body) ∈ [(400, ascii "Bad Request\n"), (404, ascii "Not Found\n"),
+    (405, ascii "Method Not Allowed\n")]
+
+theorem routing_refused {routes : List (Route Handler)} {request : Request} {response : Response}
+    (h : routing routes request = .refused response) : IsMuxResponse response := by
+  unfold routing at h
+  split at h
+  · cases h; simp [IsMuxResponse]
+  · split at h <;> cases h <;> simp [IsMuxResponse]
 
 /-! ## Listing the allowed methods, as the Go code does -/
 

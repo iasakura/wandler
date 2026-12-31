@@ -8,7 +8,7 @@ import Wandler.Framework.Prod
 import Wandler.Framework.Pure
 import Wandler.Framework.Steps
 import Wandler.App.Contract
-import Wandler.App.Routes
+import Wandler.App.Mux
 import Wandler.Examples.DocsServer
 import Wandler.Spec.Serve
 import Wandler.Proof.Mux
