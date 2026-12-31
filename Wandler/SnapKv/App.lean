@@ -71,6 +71,30 @@ theorem Read.kept {txn after : SnapTxn} {fact : SnapStore → Prop} (read : txn.
   · rw [lost] at taken; cases taken
   · exact ⟨same ▸ taken, holds start view (same ▸ taken)⟩
 
+/-- The transaction `txn` of the program is a try of the transaction `body` of the model that began
+with `snapshot`. It has lost its snapshot, or it has `snapshot`; then it writes what `body` decides
+to write from it, and `body` returns `outcome`. -/
+structure Tries {Outcome : Type} (txn : SnapTxn) (snapshot : Option (Nat × SnapStore))
+    (body : Transaction SnapKey (Option GoString) Outcome) (outcome : Outcome) : Prop where
+  kept : txn.snapshot = none ∨ txn.snapshot = snapshot
+  decided : ∀ (start : Nat) (view : SnapStore), txn.snapshot = some (start, view) →
+    txn.writes = (body view).writes ∧ (body view).outcome = outcome
+
+/-- A try that has read, and then noted what to write: it is enough to look at the snapshots of
+which the facts that it read hold. -/
+theorem Tries.of_read {Outcome : Type} {snapshot : Option (Nat × SnapStore)}
+    {after final : SnapTxn} {fact : SnapStore → Prop}
+    {body : Transaction SnapKey (Option GoString) Outcome} {outcome : Outcome}
+    (read : SnapTxn.Read { snapshot := snapshot } after fact)
+    (sameSnapshot : final.snapshot = after.snapshot)
+    (decided : ∀ view : SnapStore, fact view →
+      final.writes = (body view).writes ∧ (body view).outcome = outcome) :
+    final.Tries snapshot body outcome where
+  kept := by
+    rw [sameSnapshot]
+    exact read.snapshot.imp_right fun kept => kept.1
+  decided start view taken := decided view (read.kept (sameSnapshot ▸ taken)).2
+
 end SnapTxn
 
 /-! ## The invariant, and the operations as actions -/

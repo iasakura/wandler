@@ -218,6 +218,22 @@ def transact (body : Transaction Key Value Outcome)
   | 0 => attempt body next unknown (next none)
   | retries + 1 => attempt body next unknown (transact body next unknown retries)
 
+/-- What follows a try that the database refused, when `left` more tries are allowed: the other
+tries, or giving up. -/
+def retry (body : Transaction Key Value Outcome)
+    (next : Option Outcome → Procedure (Action Key Value) (Result Key Value Choice))
+    (unknown : Procedure (Action Key Value) (Result Key Value Choice)) :
+    (left : Nat) → Procedure (Action Key Value) (Result Key Value Choice)
+  | 0 => next none
+  | left + 1 => transact body next unknown left
+
+theorem transact_eq (body : Transaction Key Value Outcome)
+    (next : Option Outcome → Procedure (Action Key Value) (Result Key Value Choice))
+    (unknown : Procedure (Action Key Value) (Result Key Value Choice)) (left : Nat) :
+    transact body next unknown left =
+      .perform .begin (attemptAfter body next unknown (retry body next unknown left)) := by
+  cases left <;> rfl
+
 end Snapshot
 
 /-! ## The same, with a transaction as one action -/
