@@ -16,7 +16,9 @@ that ends in a bare LF, an empty line before a request, `Content-Length: 5, 5`),
 A tree keeps the parts of a message that the rules name. It drops what no rule looks at: the
 whitespace around a field value, and the delimiters.
 
-This file has no theorems. What is proved about these relations is in `Wandler/Http/Agree.lean`.
+This file has no theorems. What is proved about these relations is in `Wandler/Http/Agree.lean`
+(the parsers read exactly these messages) and `Wandler/Http/Unique.lean` (a message is read in one
+way).
 -/
 module
 
