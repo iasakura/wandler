@@ -1,17 +1,22 @@
 /-
 Applications that keep their state in the database.
 
-In the proof of such an application nobody owns `A.modelState`. It is in an invariant, with what
-the database holds: `A.inDatabase names Stores` says that at any moment the database holds a
-`store` and the model is in a `state` with `Stores store state`. The application chooses
-`Stores`.
+In the proof of such an application nobody owns `A.modelState`. It is in an invariant, with the
+database: `A.inDatabase names Stores` says that at any moment the database holds a `store` and the
+model is in a `state` with `Stores store state`. The application chooses `Stores`. The invariant
+holds across a crash of the server, because the database and the state of the model do.
 
 `App.wp_commitTxn` is the rule for a transaction. It takes one action of the model at the step
-at which `Commit` takes effect: if the transaction commits, the action has the result `result`
-and the model moves so that `Stores` holds of what the transaction wrote; if it fails, the action
-has the result `refused` and the model stays. When `Commit` does not know which it was, the
-model has moved as the database has, but the proof cannot tell which, and has nothing left to
-answer the request with. `App.refuse` takes an action without a transaction.
+at which the database commits the transaction (`App.Commits`): the action has the result
+`result`, and the model moves so that `Stores` holds of what the transaction wrote. If `Commit`
+fails, the action has the result `refused` and the model stays. `App.refuse` takes an action
+without a transaction.
+
+When `Commit` does not know, the transaction is in doubt, and the database may commit it later,
+at a step of another request or after a crash. So the proof leaves in the invariant what it
+takes to take the action then (`App.inDoubt`): what is left of the request. It has nothing left
+to answer the request with. Whoever looks at the database next takes the action, if the database
+has committed the transaction by then (`App.settle`).
 
 Some facts about transactions, for the premise `commits` of the rule, are at the start.
 -/
@@ -81,11 +86,41 @@ variable [go_gctx : GoGlobalContext] [go.IntoValInj GoString] [go.IntoValInj w64
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] (names : AppNames)
 
-/-- What the invariant of the database holds: the database holds `store`, the model is in
-`state`, and `Stores store state`. -/
+/-- If the database commits `txn`, the model takes `action` with the result `result`: where
+`Stores` holds and the transaction finds what it read, the model can take the action, and
+`Stores` holds of what the transaction has written and the state after the action. -/
+def App.Commits (Stores : KvStore → A.State → Prop) (txn : KvTxn) (action : A.Action)
+    (result : A.Result) : Prop :=
+  ∀ (store : KvStore) (state : A.State), Stores store state → txn.Current store →
+    ∃ stateAfter : A.State,
+      A.step state action result stateAfter ∧ Stores (txn.apply store) stateAfter
+
+/-- What the invariant keeps of a transaction in doubt: some request has an action left that the
+model takes if the database commits the transaction. -/
+def App.inDoubt (Stores : KvStore → A.State → Prop) (txn : KvTxn) : IProp GF :=
+  iprop(∃ (requestId : ReqId) (action : A.Action)
+      (next : A.Result → Procedure A.Action A.Result) (result : A.Result),
+    A.remaining names requestId (.perform action next) ∗
+    ⌜A.Commits Stores txn action result⌝)
+
+/-- What the invariant of the database holds: the database is `db`, the model is in `state`,
+`Stores` holds of what the database holds and `state`, and each transaction in doubt has its
+action left. -/
 def App.stored (Stores : KvStore → A.State → Prop) : IProp GF :=
-  iprop(∃ (store : KvStore) (state : A.State),
-    kvStored store ∗ A.modelState names state ∗ ⌜Stores store state⌝)
+  iprop(∃ (db : KvDb) (state : A.State),
+    kvDb db ∗ A.modelState names state ∗ ⌜Stores db.store state⌝ ∗
+    [∗list] txn ∈ db.inDoubt, A.inDoubt names Stores txn)
+
+theorem App.inDoubt_iff (Stores : KvStore → A.State → Prop) (txn : KvTxn) :
+    A.inDoubt (GF := GF) names Stores txn ⊣⊢
+      iprop(∃ (requestId : ReqId) (action : A.Action)
+          (next : A.Result → Procedure A.Action A.Result) (result : A.Result),
+        A.remaining names requestId (.perform action next) ∗
+        ⌜A.Commits Stores txn action result⌝) := .rfl
+
+instance App.inDoubt_timeless (Stores : KvStore → A.State → Prop) (txn : KvTxn) :
+    Timeless (A.inDoubt (GF := GF) names Stores txn) := by
+  unfold App.inDoubt App.remaining; infer_instance
 
 instance App.stored_timeless (Stores : KvStore → A.State → Prop) :
     Timeless (A.stored (GF := GF) names Stores) := by
@@ -100,19 +135,51 @@ instance App.inDatabase_persistent (Stores : KvStore → A.State → Prop) :
     Persistent (A.inDatabase (GF := GF) names Stores) := by
   unfold App.inDatabase; infer_instance
 
-/-- When the server starts, the database holds `store` and the model is in its initial state. -/
+/-- When the server first starts, the database holds `store`, no transaction is in doubt, and the
+model is in its initial state. -/
 theorem App.inDatabase_alloc (Stores : KvStore → A.State → Prop) (store : KvStore)
     (stores : Stores store A.initial) :
-    ⊢ kvStored (GF := GF) store -∗ A.modelState names A.initial ={⊤}=∗
+    ⊢ kvDb (GF := GF) { store := store } -∗ A.modelState names A.initial ={⊤}=∗
       A.inDatabase names Stores := by
   iintro Hs Hstate
   unfold App.inDatabase
   iapply inv_alloc kvN ⊤ (A.stored (GF := GF) names Stores) $$ [Hs Hstate]
   inext
   unfold App.stored
-  iexists store, A.initial
+  iexists { store := store }, A.initial
   iframe Hs Hstate
-  ipureintro; exact stores
+  isplitl []
+  · ipureintro; exact stores
+  · iapply BigSepL.bigSepL_nil.2
+    itrivial
+
+/-- The database commits transactions in doubt: the model takes their actions. -/
+theorem App.settle (Stores : KvStore → A.State → Prop) {mask : CoPset}
+    (maskHasApp : ↑appN ⊆ mask) {db db' : KvDb} (settles : db.Settles db') (state : A.State)
+    (stores : Stores db.store state) :
+    ⊢ A.isApp (GF := GF) names -∗ A.modelState names state -∗
+      ([∗list] txn ∈ db.inDoubt, A.inDoubt names Stores txn) ={mask}=∗
+      ∃ state' : A.State, A.modelState names state' ∗ ⌜Stores db'.store state'⌝ ∗
+        [∗list] txn ∈ db'.inDoubt, A.inDoubt names Stores txn := by
+  induction settles generalizing state with
+  | none db =>
+    iintro - Hstate Hdoubt
+    imodintro
+    iexists state
+    iframe Hstate Hdoubt
+    ipureintro; exact stores
+  | @commit store before after txn db' current _ ih =>
+    iintro #Happ Hstate Hdoubt
+    icases BigSepL.bigSepL_append.1 $$ Hdoubt with ⟨Hbefore, Hrest⟩
+    icases BigSepL.bigSepL_cons.1 $$ Hrest with ⟨Htxn, Hafter⟩
+    icases (A.inDoubt_iff names Stores txn).mp $$ Htxn
+      with ⟨%requestId, %action, %next, %result, Hleft, %commits⟩
+    obtain ⟨stateAfter, step, storesAfter⟩ := commits store state stores current
+    imod A.commit names maskHasApp requestId action next state stateAfter result step
+      $$ Happ Hstate Hleft with ⟨Hstate, -⟩
+    iapply ih stateAfter storesAfter $$ Happ Hstate [Hbefore Hafter]
+    iapply BigSepL.bigSepL_append.2
+    iframe Hbefore Hafter
 
 /-- An action that the server refuses without asking the database: the model takes it with the
 result `refused`, and stays as it is. -/
@@ -126,24 +193,61 @@ theorem App.refuse (Stores : KvStore → A.State → Prop) (requestId : ReqId) (
   unfold App.inDatabase
   imod inv_acc (E := ⊤) (N := kvN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
   unfold App.stored
-  icases Hstored with ⟨%store, %state, Hs, Hstate, %stores⟩
+  icases Hstored with ⟨%db, %state, Hs, Hstate, %stores, Hdoubt⟩
   imod A.commit names appN_sub_kv requestId action next state state refused (refuses state)
     $$ Happ Hstate Hleft with ⟨Hstate, Hleft⟩
-  imod Hclose $$ [Hs Hstate] with -
+  imod Hclose $$ [Hs Hstate Hdoubt] with -
   · inext
-    iexists store, state
-    iframe Hs Hstate
+    iexists db, state
+    iframe Hs Hstate Hdoubt
     ipureintro; exact stores
   imodintro
   iexact Hleft
+
+/-- `Get` in a transaction of the application. What it saw is some value: the rule for `Commit`
+says what follows from it. -/
+theorem App.wp_getTxn (Stores : KvStore → A.State → Prop) (t : w64) (table key : GoString)
+    (txn : KvTxn) (Φ : val → IProp GF) :
+    ⊢ A.inDatabase names Stores -∗ A.isApp names -∗ kvTxn t txn -∗
+      (∀ seen : Option (Option GoString), kvTxn t (txn.read (table, key) seen) -∗
+        Φ (PairV #(seen.join.getD (go!"")) #seen.join.isSome)) -∗
+      WP (ExternalOp kvExt.name "Get" (Val (PairV (PairV #t #table) #key))) {{ Φ }} := by
+  iintro #Hdb #Happ Ht HΦ
+  iapply wp_kvGet t table key txn Φ $$ Ht
+  isplit
+  · iintro Ht
+    ispecialize HΦ $$ %(none : Option (Option GoString))
+    simp only [Option.join_none, Option.getD_none, Option.isSome_none]
+    iapply HΦ $$ Ht
+  iintro -
+  unfold App.inDatabase
+  imod inv_acc (E := ⊤) (N := kvN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
+  unfold App.stored
+  icases Hstored with ⟨%db, %state, Hs, Hstate, %stores, Hdoubt⟩
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hmask
+  iexists db
+  iframe Hs
+  iintro %db' %settles Hs
+  imod Hmask
+  imod A.settle names Stores appN_sub_kv settles state stores $$ Happ Hstate Hdoubt
+    with ⟨%state', Hstate, %stores', Hdoubt⟩
+  imod Hclose $$ [Hs Hstate Hdoubt] with -
+  · inext
+    iexists db', state'
+    iframe Hs Hstate Hdoubt
+    ipureintro; exact stores'
+  imodintro
+  iintro Ht
+  ispecialize HΦ $$ %(some (db'.store !! (table, key)))
+  simp only [Option.join_some]
+  iapply HΦ $$ Ht
 
 /-- A transaction as one action of the model. -/
 theorem App.wp_commitTxn (Stores : KvStore → A.State → Prop) (requestId : ReqId)
     (action : A.Action) (next : A.Result → Procedure A.Action A.Result)
     (t : w64) (txn : KvTxn) (result refused : A.Result)
-    (commits : ∀ (store : KvStore) (state : A.State), Stores store state → txn.Current store →
-      ∃ stateAfter : A.State,
-        A.step state action result stateAfter ∧ Stores (txn.apply store) stateAfter)
+    (commits : A.Commits Stores txn action result)
     (refuses : ∀ state : A.State, A.step state action refused state)
     (Φ : val → IProp GF) :
     ⊢ A.inDatabase names Stores -∗ A.isApp names -∗ kvTxn t txn -∗
@@ -158,21 +262,24 @@ theorem App.wp_commitTxn (Stores : KvStore → A.State → Prop) (requestId : Re
   unfold App.inDatabase
   imod inv_acc (E := ⊤) (N := kvN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
   unfold App.stored
-  icases Hstored with ⟨%store, %state, Hs, Hstate, %stores⟩
+  icases Hstored with ⟨%db, %state, Hs, Hstate, %stores, Hdoubt⟩
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hmask
-  iexists store
+  iexists db
   iframe Hs
   isplit
-  · iintro %current Hs
-    obtain ⟨stateAfter, step, storesAfter⟩ := commits store state stores current
+  · iintro %settled %Hsettled Hs
+    obtain ⟨settles, current⟩ := Hsettled
     imod Hmask
-    imod A.commit names appN_sub_kv requestId action next state stateAfter result step
+    imod A.settle names Stores appN_sub_kv settles state stores $$ Happ Hstate Hdoubt
+      with ⟨%state', Hstate, %stores', Hdoubt⟩
+    obtain ⟨stateAfter, step, storesAfter⟩ := commits settled.store state' stores' current
+    imod A.commit names appN_sub_kv requestId action next state' stateAfter result step
       $$ Happ Hstate Hleft with ⟨Hstate, Hleft⟩
-    imod Hclose $$ [Hs Hstate] with -
+    imod Hclose $$ [Hs Hstate Hdoubt] with -
     · inext
-      iexists txn.apply store, stateAfter
-      iframe Hs Hstate
+      iexists { settled with store := txn.apply settled.store }, stateAfter
+      iframe Hs Hstate Hdoubt
       ipureintro; exact storesAfter
     imodintro
     icases HΦ with ⟨HΦ, -⟩
@@ -182,35 +289,34 @@ theorem App.wp_commitTxn (Stores : KvStore → A.State → Prop) (requestId : Re
     imod Hmask
     imod A.commit names appN_sub_kv requestId action next state state refused (refuses state)
       $$ Happ Hstate Hleft with ⟨Hstate, Hleft⟩
-    imod Hclose $$ [Hs Hstate] with -
+    imod Hclose $$ [Hs Hstate Hdoubt] with -
     · inext
-      iexists store, state
-      iframe Hs Hstate
+      iexists db, state
+      iframe Hs Hstate Hdoubt
       ipureintro; exact stores
     imodintro
     icases HΦ with ⟨-, HΦ, -⟩
     iapply HΦ $$ Hleft
-  · iintro %store' %effect Hs
+  · iintro %settled %Hsettled Hs
+    obtain ⟨settles, -⟩ := Hsettled
     imod Hmask
+    imod A.settle names Stores appN_sub_kv settles state stores $$ Happ Hstate Hdoubt
+      with ⟨%state', Hstate, %stores', Hdoubt⟩
     icases HΦ with ⟨-, -, HΦ⟩
-    rcases effect.2 with rfl | ⟨current, rfl⟩
-    · imod Hclose $$ [Hs Hstate] with -
-      · inext
-        iexists store', state
-        iframe Hs Hstate
-        ipureintro; exact stores
-      imodintro
-      iexact HΦ
-    · obtain ⟨stateAfter, step, storesAfter⟩ := commits store state stores current
-      imod A.commit names appN_sub_kv requestId action next state stateAfter result step
-        $$ Happ Hstate Hleft with ⟨Hstate, -⟩
-      imod Hclose $$ [Hs Hstate] with -
-      · inext
-        iexists txn.apply store, stateAfter
-        iframe Hs Hstate
-        ipureintro; exact storesAfter
-      imodintro
-      iexact HΦ
+    imod Hclose $$ [Hs Hstate Hdoubt Hleft] with -
+    · inext
+      iexists { settled with inDoubt := settled.inDoubt ++ [txn] }, state'
+      iframe Hs Hstate
+      isplitr
+      · ipureintro; exact stores'
+      iapply BigSepL.bigSepL_snoc.2
+      iframe Hdoubt
+      iapply (A.inDoubt_iff names Stores txn).mpr
+      iexists requestId, action, next, result
+      iframe Hleft
+      ipureintro; exact commits
+    imodintro
+    iexact HΦ
 
 end app
 

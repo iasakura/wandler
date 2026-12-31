@@ -1,8 +1,9 @@
 /-
 The program `cmd/docsdb/main.go`, which serves the document application with its data in a
 database. The last section has theorems about its executions, which the operational semantics of Go
-defines (`DbExecution`, Wandler/Kv/Adequacy.lean). They do not mention Iris, and hold whatever the
-database `store` holds when the program starts:
+defines (`DbCrashExecution`, Wandler/Kv/Adequacy.lean): the program may crash and start again, any
+number of times. They do not mention Iris, and hold whatever the database `store` holds when the
+program first starts. The history is that of all the runs together:
 
 * `program_correct`: the HTTP history is well-formed, and it is one that the model produces. The
   model is that of examples/docs (`Wandler/Examples/Docs.lean`), with the passwords, documents,
@@ -10,7 +11,8 @@ database `store` holds when the program starts:
 * `program_safe`: no thread panics or gets stuck.
 * `content_needs_login`: a response that shows the content of a document leaves only after a
   request with the password of one of its readers arrived.
-* `logout_works`: after a logout, a GET request with the token does not succeed.
+* `logout_works`: after a logout, a GET request with the token does not succeed, also if the
+  server has crashed and started again in between.
 
 `go.Semantics` and `Assumptions`, which they take as hypotheses, are Perennial's model of Go and the
 translation of the program.
@@ -142,10 +144,10 @@ theorem wp_connect :
 theorem wp_main (store : KvStore) (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docsdb ∗
         httpInv (.ofApp (docsApp store) names) ∗ (docsApp store).isApp names ∗
-        (docsApp store).modelState names (docsApp store).initial ∗ kvStored store }}
+        (docsApp store).inDatabase names (Docs.Stores (Docs.settingsOf store)) }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
-  wp_start as ⟨#Hhttp, #Happ, Hstate, Hstored⟩
+  wp_start as ⟨#Hhttp, #Happ, #Hdb⟩
   wp_apply wp_connect
   wp_apply wandler.wp_Listen as %l %ok _
   cases ok
@@ -153,8 +155,6 @@ theorem wp_main (store : KvStore) (names : AppNames) :
     wp_apply wp_fail
     iapply HΦ; itrivial
   wp_auto
-  imod (docsApp store).inDatabase_alloc names (Docs.Stores (Docs.settingsOf store)) store
-    (Docs.stores_stateOf store) $$ Hstored Hstate with #Hdb
   wp_apply examples.docsdb.wp_New (Docs.settingsOf store) names (functions newToken [])
     (functions halt []) $$ [] as %s #Hserver
   · iframe #
@@ -241,9 +241,9 @@ def program : Expr :=
 
 theorem wp_program (store : KvStore) (names : AppNames) :
     ⊢@{IProp GF} httpInv (.ofApp (docsApp store) names) -∗ (docsApp store).isApp names -∗
-      (docsApp store).modelState names (docsApp store).initial -∗ kvStored store -∗ ownGoState ∅ -∗
+      (docsApp store).inDatabase names (Docs.Stores (Docs.settingsOf store)) -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
-  iintro #Hhttp #Happ Hstate Hstored Hgs
+  iintro #Hhttp #Happ #Hdb Hgs
   unfold program
   wp_apply wp_initialize' table table_ok $$ [Hgs] as ⟨_, #Hpkg⟩
   · rw [ownInitializing_unseal]
@@ -254,8 +254,8 @@ theorem wp_program (store : KvStore) (names : AppNames) :
     iapply BigSepM.bigSepM_empty.2
     iempintro
   wp_pures
-  wp_apply wp_main store names $$ [Hstate Hstored]
-  · iframe # ∗
+  wp_apply wp_main store names $$ []
+  · iframe #
   ipureintro; rfl
 
 end proof
@@ -264,35 +264,37 @@ end proof
 
 section executions
 attribute [local instance] dbExts dbExtsSemantics dbExtsInterp dbExts_hasTcp dbExts_hasKv
+  dbExtsCrashInterp
 
 variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumptions]
   {store : KvStore} {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
-theorem program_adequate (execution : DbExecution program store history threads machine) :
+theorem program_adequate (execution : DbCrashExecution program store history threads machine) :
     (Wf (httpOf history) ∧ (docsApp store).Produces (httpOf history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
-  refine (docsApp store).adequacy_database program store (fun {hG} names sameContext => ?_)
-    execution
+  refine (docsApp store).adequacy_database_crash program store
+    (Docs.Stores (Docs.settingsOf store)) (Docs.stores_stateOf store)
+    (fun {hG} names sameContext => ?_) execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
   cases sameContext
   letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
   exact wp_program store names
 
-/-- What clients see is what the framework promises to every application (`Wf`) and what the model
-allows, for the passwords, documents, readers and sessions that the database holds when the program
-starts. -/
-theorem program_correct (execution : DbExecution program store history threads machine) :
+/-- What clients see of all the runs of the server together is what the framework promises to every
+application (`Wf`) and what the model allows, for the passwords, documents, readers and sessions
+that the database holds when the program first starts. -/
+theorem program_correct (execution : DbCrashExecution program store history threads machine) :
     Wf (httpOf history) ∧ (docsApp store).Produces (httpOf history) :=
   (program_adequate execution).1
 
-theorem program_safe (execution : DbExecution program store history threads machine) :
+theorem program_safe (execution : DbCrashExecution program store history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
   (program_adequate execution).2
 
 /-- Before a response shows the content of a document, a request arrived that logs in, with the
 password that the database had for them, a user whom the database named as a reader of the
-document. The database had no session when the program started. -/
-theorem content_needs_login (execution : DbExecution program store history threads machine)
+document. The database had no session when the program first started. -/
+theorem content_needs_login (execution : DbCrashExecution program store history threads machine)
     (noSessions : ∀ token : Docs.Token, store !! (ascii "sessions", token) = none)
     {before after : List Event} {requestId : ReqId} {response : Response}
     (sent : httpOf history = before ++ .resp requestId response :: after)
@@ -319,8 +321,8 @@ theorem content_needs_login (execution : DbExecution program store history threa
     body⟩
 
 /-- Once the response to a logout has left, a GET request that arrives later with the same token
-does not succeed. -/
-theorem logout_works (execution : DbExecution program store history threads machine)
+does not succeed, in the same run of the server or in a later one. -/
+theorem logout_works (execution : DbCrashExecution program store history threads machine)
     {beforeResponse between afterArrival later : List Event}
     {logoutId getId : ReqId} {logout get : Wandler.Request} {loggedOut response : Response}
     (order : httpOf history = beforeResponse ++ .resp logoutId loggedOut :: (between ++

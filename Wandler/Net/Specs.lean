@@ -1,15 +1,19 @@
 /-
 Reasoning principles for the network extension.
 
-`tcpHist h` says that the history so far is `h`. There is one for the whole program. Whoever
-owns it decides what may be received and sent, so it lives in an invariant (`httpInv`,
-`Wandler/Framework/Contract.lean`), and the specs below are logically atomic: they borrow it for
-one step. They also hand over the later credit of that step, to strip the later of what comes
-out of the invariant with it.
+`tcpHist h` says that the history so far is `h`. There is one for the whole program, and it stays
+when the server crashes. Whoever owns it decides what may be received and sent, so it lives in an
+invariant (`httpInv`, `Wandler/Framework/Contract.lean`), and the specs below are logically
+atomic: they borrow it for one step. They also hand over the later credit of that step, to strip
+the later of what comes out of the invariant with it.
+
+`tcpRun` is the run of the server that a proof is about, and `tcpConn c` the connection that this
+run knows by the number `c`.
 -/
 module
 
 public import Perennial.GooseLang.Lifting
+public import Perennial.GooseLang.CrashAdequacy
 public import Perennial.Ghost.GhostVar
 public import Perennial.Golang.Defn.PostLang
 public import Wandler.Net.Impl
@@ -106,6 +110,23 @@ instance tcp_interp : ExtInterp tcpExt where
 instance tcp_init_compat : ExtInitCompat tcpExt where
   initgP_of_init _ _ := trivial
   initP_of_init _ _ _ := trivial
+
+theorem tcp_local_crash (GF : BundledGFunctors) (hL : TcpRunGS) (run : Nat) :
+    ⊢@{IProp GF} iprop(⌜hL.run = run⌝) ==∗
+      ∃ hL' : TcpRunGS, iprop(⌜hL'.run = run + 1⌝) ∗ iprop(⌜hL'.run = hL.run + 1⌝) := by
+  iintro %Hrun
+  imodintro
+  iexists (⟨run + 1⟩ : TcpRunGS)
+  isplit
+  · ipureintro; rfl
+  · ipureintro; exact congrArg (· + 1) Hrun.symm
+
+/-- After a crash the server is in its next run. The history is as it was. -/
+instance tcp_crash_interp : ExtCrashInterp tcpExt where
+  crashStart hL hL' := iprop(⌜hL'.run = hL.run + 1⌝)
+  local_crash GF _ hL run run' crashed := by
+    obtain rfl : run' = run + 1 := crashed
+    exact tcp_local_crash GF hL run
 
 /-! ## Specs -/
 
