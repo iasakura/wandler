@@ -11,8 +11,11 @@
 package tcp
 
 import (
+	"errors"
+	"log"
 	"net"
 	"sync"
+	"time"
 )
 
 var (
@@ -43,6 +46,9 @@ func AddListener(l net.Listener) uint64 {
 }
 
 // Accept waits for a connection on l. The number it returns has never been used before.
+//
+// If the listener is closed, it waits forever. Any other error may pass (the process may have too
+// many files open, for example), so Accept logs it and tries again after a pause.
 func Accept(l uint64) uint64 {
 	mu.Lock()
 	lis := listeners[l]
@@ -50,13 +56,18 @@ func Accept(l uint64) uint64 {
 	if lis == nil {
 		select {} // the model's Accept may wait forever
 	}
+	const minPause, maxPause = 5 * time.Millisecond, time.Second // as in net/http
+	pause := minPause
 	for {
 		conn, err := lis.Accept()
+		if errors.Is(err, net.ErrClosed) {
+			select {} // no connection will ever come
+		}
 		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				continue
-			}
-			select {} // the listener is closed: no connection will ever come
+			log.Printf("tcp: %v; trying again in %v", err, pause)
+			time.Sleep(pause)
+			pause = min(2*pause, maxPause)
+			continue
 		}
 		mu.Lock()
 		last++
