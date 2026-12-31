@@ -201,10 +201,9 @@ structure State (Table : Type) where
   /-- 5.1.1: the greatest identifier of a stream that the client has opened. The streams of the
   client above it are idle, and those up to it that `streams` does not have are closed. -/
   lastStream : Nat := 0
-  /-- The closed streams on which the server discards what the client sends. 5.1: those that it
-  has reset: "An endpoint MUST minimally process and then discard any frames it receives in this
-  state." 6.8: those that the client opened above the last stream of a GOAWAY frame. -/
-  discarded : List Nat := []
+  /-- 5.1: the streams that the server has reset: "An endpoint MUST minimally process and then
+  discard any frames it receives in this state." -/
+  reset : List Nat := []
   /-- 6.9.1: how many octets of DATA the server may still send on the connection. -/
   window : Int := 65535
   /-- 6.7: the opaque data of the PING frames that the server has not answered. -/
@@ -242,6 +241,13 @@ has skipped (5.1.1). -/
 def State.Closed (state : State Table) (stream : Nat) : Prop :=
   ¬ state.Idle stream ∧ state.streams stream = none
 
+/-- The closed streams on which the server discards what the client sends: those that it has reset
+(5.1), and those above the last stream of a GOAWAY frame that it has sent. 6.8: "Once the GOAWAY is
+sent, the sender will ignore frames sent on streams initiated by the receiver if the stream has an
+identifier higher than the included last stream identifier." -/
+def State.Discards (state : State Table) (stream : Nat) : Prop :=
+  stream ∈ state.reset ∨ ∃ last, state.goaway = some last ∧ last < stream
+
 /-- 5.1: a stream is closed when both sides have ended. -/
 def Stream.closedIfEnded (stream : Stream) : Option Stream :=
   if (stream.request = .ended ∨ stream.request = .failed) ∧ stream.response = .ended then none
@@ -260,17 +266,18 @@ def State.adjustWindows (state : State Table) (difference : Int) : State Table :
 /-- What a piece from the client does. -/
 inductive Outcome (Table : Type) where
   /-- The connection goes on. `arrived` is the stream whose request this piece completes, with the
-  request, or with nothing if what arrived on the stream is no request (8.1.1). -/
+  request, or with nothing if what arrived on the stream is no request that Wandler serves. -/
   | next (state : State Table) (arrived : Option (Nat × Option Request))
   /-- 5.4.1: a connection error. Nothing after it is read. -/
   | error (code : ErrorCode)
 
 variable (hpack : Compression)
 
-/-- The request that a header section and content are, or nothing for a malformed message. -/
+/-- The request that a header section and content are, if Wandler serves it. Nothing for a
+malformed message (8.1.1), and for a request that Wandler refuses (`Supported`). -/
 def Arrives (fields : List Field) (content : Bytes) : Option Request → Prop
-  | some request => IsRequest fields content request
-  | none => ∀ request, ¬ IsRequest fields content request
+  | some request => IsRequest fields content request ∧ Supported request
+  | none => ∀ request, ¬ (IsRequest fields content request ∧ Supported request)
 
 /-- What a piece from the client does to a connection. A field block is decoded first, whatever its
 stream: "An endpoint receiving HEADERS, PUSH_PROMISE, or CONTINUATION frames needs to reassemble
@@ -310,20 +317,21 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       {block : Bytes} {fields : List Field} {decoder : hpack.Table} :
       state.clientStarted = true →
       hpack.IsFieldBlock serverSettings.headerTableSize state.decoder block fields decoder →
-      state.Closed stream → stream ∉ state.discarded →
+      state.Closed stream → ¬ state.Discards stream →
       Receives state (.block stream endStream block) (.error .protocolError)
-  /-- 5.1: on a stream that the server has reset, the frame is discarded. "This means updating
-  header compression state for HEADERS". -/
+  /-- 5.1, 6.8: on a closed stream that the server has reset, or that is above the last stream of
+  its GOAWAY frame, the frame is discarded. "This means updating header compression state for
+  HEADERS". -/
   | headersDiscarded {state : State hpack.Table} {stream : Nat} {endStream : Bool}
       {block : Bytes} {fields : List Field} {decoder : hpack.Table} :
       state.clientStarted = true →
       hpack.IsFieldBlock serverSettings.headerTableSize state.decoder block fields decoder →
-      state.Closed stream → stream ∈ state.discarded →
+      state.Closed stream → state.Discards stream →
       Receives state (.block stream endStream block) (.next { state with decoder } none)
-  /-- 6.8: "Once the GOAWAY is sent, the sender will ignore frames sent on streams initiated by the
-  receiver if the stream has an identifier higher than the included last stream identifier." The
-  field block is still decoded: "HEADERS, PUSH_PROMISE, and CONTINUATION frames MUST be minimally
-  processed to ensure that the state maintained for field section compression is consistent". -/
+  /-- 6.8: a stream that the client opens above the last stream of the server's GOAWAY frame is
+  ignored. The field block is still decoded: "HEADERS, PUSH_PROMISE, and CONTINUATION frames MUST
+  be minimally processed to ensure that the state maintained for field section compression is
+  consistent". -/
   | opensAfterGoaway {state : State hpack.Table} {stream last : Nat} {endStream : Bool}
       {block : Bytes} {fields : List Field} {decoder : hpack.Table} :
       state.clientStarted = true →
@@ -331,9 +339,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       byClient stream → state.lastStream < stream →
       state.goaway = some last → last < stream →
       Receives state (.block stream endStream block)
-        (.next
-          { state with decoder, lastStream := stream, discarded := stream :: state.discarded }
-          none)
+        (.next { state with decoder, lastStream := stream } none)
   /-- 5.1, 5.1.1, 8.1: a HEADERS frame opens a stream: "A request starts with the HEADERS frame
   that puts the stream into the "open" state." Content may follow. The window of the stream is the
   client's SETTINGS_INITIAL_WINDOW_SIZE (6.9.2). -/
@@ -349,8 +355,8 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
             (some ⟨.started fields [], .none, state.client.initialWindowSize⟩))
           none)
   /-- 5.1, 8.1: the same with END_STREAM: "The same HEADERS frame can also cause a stream to
-  immediately become "half-closed"." The request has no content. If the fields are no request,
-  it is malformed (8.1.1). -/
+  immediately become "half-closed"." The request has no content. If the fields are no request
+  that Wandler serves, the stream has failed. -/
   | opensAndEnds {state : State hpack.Table} {stream : Nat} {block : Bytes}
       {fields : List Field} {decoder : hpack.Table} {request : Option Request} :
       state.clientStarted = true →
@@ -365,9 +371,9 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
               state.client.initialWindowSize⟩))
           (some (stream, request)))
   /-- 8.1: a trailer section ends the request: "optionally, one HEADERS frame (followed by zero or
-  more CONTINUATION frames) containing the trailer section". Its fields are dropped. The message
-  is malformed if they are no trailer section, or if the fields and the content are no
-  request. -/
+  more CONTINUATION frames) containing the trailer section". Its fields are dropped. The stream
+  has failed if they are no trailer section, or if the fields and the content are no request that
+  Wandler serves. -/
   | trailers {state : State hpack.Table} {identifier : Nat} {stream : Stream} {block : Bytes}
       {fields trailer : List Field} {content : Bytes} {decoder : hpack.Table}
       {request : Option Request} :
@@ -430,7 +436,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
             (some { stream with request := .started fields (content ++ data) }))
           none)
   /-- 8.1: "The request ends with a frame with the END_STREAM flag set". If the fields and the
-  content are no request, the message is malformed (8.1.1). -/
+  content are no request that Wandler serves, the stream has failed. -/
   | lastContent {state : State hpack.Table} {identifier : Nat} {stream : Stream} {data : Bytes}
       {padding : Option Bytes} {fields : List Field} {content : Bytes}
       {request : Option Request} :
@@ -642,16 +648,21 @@ inductive Sends : State hpack.Table → Piece → State hpack.Table → Option (
   | reset {state : State hpack.Table} {stream code : Nat} :
       state.serverStarted = true → ¬ state.Idle stream →
       Sends state (.frame (.rstStream stream code))
-        ({ state with discarded := stream :: state.discarded }.setStream stream none) none
+        ({ state with reset := stream :: state.reset }.setStream stream none) none
   /-- 6.7: "An endpoint MUST set this flag in PING responses", which have "an identical frame
   payload". -/
   | pingAck {state : State hpack.Table} {before after : List Bytes} {data : Bytes} :
       state.serverStarted = true → state.pings = before ++ data :: after →
       Sends state (.frame (.ping true data)) { state with pings := before ++ after } none
-  /-- 6.8: "Endpoints MUST NOT increase the value they send in the last stream identifier". -/
+  /-- 6.8: "Endpoints MUST NOT increase the value they send in the last stream identifier". The
+  streams above the last stream are closed: the server ignores what the client sends on them, and
+  it has said that it does not process them (8.7), so it sends no response on them. -/
   | goaway {state : State hpack.Table} {lastStream code : Nat} {debug : Bytes} :
       state.serverStarted = true → (∀ before ∈ state.goaway, lastStream ≤ before) →
-      Sends state (.frame (.goaway lastStream code debug)) { state with goaway := some lastStream }
+      Sends state (.frame (.goaway lastStream code debug))
+        { state with
+          goaway := some lastStream
+          streams := fun stream => if lastStream < stream then none else state.streams stream }
         none
   /-- 6.9: the server lets the client send more content. 5.1: not on an idle stream. -/
   | windowUpdate {state : State hpack.Table} {stream increment : Nat} :

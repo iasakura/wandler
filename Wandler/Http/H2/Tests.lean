@@ -1,6 +1,7 @@
 /-
 Examples of HTTP/2 frames, checked when this file is compiled.
 -/
+import Wandler.Http.FieldAgree
 import Wandler.Http.H2.Read
 import Wandler.Http.H2.Connection
 
@@ -130,11 +131,25 @@ theorem requestFields_isRequest : IsRequest requestFields [] request := by
     (ascii "GET") (ascii "/resource") [] (some (ascii "example.org"))
     ⟨[field ":method" "GET", field ":scheme" "https", field ":authority" "example.org",
         field ":path" "/resource"], ascii "https", rfl, by decide,
-      .cons _ (.cons _ (.swap _ _ _)), by decide, by decide, by decide⟩
-    (by decide) (by decide) (by decide)
+      .cons _ (.cons _ (.swap _ _ _)), (Rfc9110.token_iff _).2 (by decide),
+      (Rfc3986.scheme_iff _).2 (by decide),
+      .origin (.origin (by decide) ((Rfc3986.absolutePath_iff _).2 (by decide))),
+      fun value isAuthority => by
+        cases isAuthority
+        exact ((isHostPort_iff _).1 (by decide)).1⟩
+    (by decide) (by decide) (by decide) (by decide)
   exact h
 
--- Without `:path`, with a field of HTTP/1.1, or with a wrong length, a message is no request.
+theorem request_supported : Supported request where
+  host := ⟨ascii "example.org", by decide, ((isHostPort_iff _).1 (by decide)).1⟩
+  noBracket := by decide
+  body := by decide
+  notHead := by decide
+
+-- With a field of HTTP/1.1, with a name in upper case, with a wrong length, or with a `host` that
+-- is not the authority, a message is no request.
+#guard ¬ HostAgrees (some (ascii "example.org")) [field "host" "example.com"]
+#guard HostAgrees (some (ascii "example.org")) [field "host" "EXAMPLE.org"]
 #guard ¬ NoConnectionFields [field "connection" "close"]
 #guard ¬ NoConnectionFields [field "te" "gzip"]
 #guard NoConnectionFields [field "te" "trailers"]
@@ -183,7 +198,7 @@ example :
   refine ⟨_, Receives.settings (client := {}) rfl (fun _ _ h => nomatch h), ?_⟩
   refine ⟨_, Receives.opensAndEnds (fields := requestFields) (decoder := ())
     (request := some request) rfl rfl (by decide) (by decide) (fun _ h => nomatch h)
-    requestFields_isRequest, ?_⟩
+    ⟨requestFields_isRequest, request_supported⟩, ?_⟩
   refine ⟨_, Sends.settings, ?_⟩
   refine ⟨_, Sends.responseWithoutContent (fields := responseFields) (encoder := ())
     (stream := ⟨.ended, .none, 65535⟩) rfl rfl rfl rfl responseFields_isResponse, ?_⟩
