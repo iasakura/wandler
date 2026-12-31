@@ -255,22 +255,23 @@ func readChunked(s string) (uint64, string, string) {
 // chunkSize reads the first line of a chunk: at most 16 hexadecimal digits, then CRLF. It
 // returns the value of the digits and what follows the line.
 func chunkSize(s string) (uint64, uint64, string) {
+	end := uint64(len(s))
 	n := uint64(0)
 	i := uint64(0)
-	for i < uint64(len(s)) && isHex(s[i]) {
+	for i < end && isHex(s[i]) {
 		if i == 16 {
 			return refused, 0, ""
 		}
 		n = n*16 + hexValue(s[i])
 		i++
 	}
-	if uint64(len(s)) == i {
+	if i == end {
 		return needMore, 0, ""
 	}
 	if s[i] != '\r' {
 		return refused, 0, ""
 	}
-	if uint64(len(s)) == i+1 {
+	if i+1 == end {
 		return needMore, 0, ""
 	}
 	if s[i+1] != '\n' || i == 0 {
