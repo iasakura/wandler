@@ -112,9 +112,12 @@ last section of `Wandler/Examples/DocsServer.lean`.
 
 The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`, `HEAD`
 and `CONNECT` get a 400. Handlers cannot stream a response, and `Content-Length` and `Connection`
-are the server's to write. There are no timeouts. All theorems are about safety: a server that never answers satisfies them.
+are the server's to write. The server disconnects a client that sends nothing for a minute, takes
+more than five minutes to send a request, or takes no data of a response for a minute. These limits
+are fixed (`tcp/internal/limit/`). There is no limit on the number of connections. All theorems are
+about safety: a server that never answers satisfies them.
 
-Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that `tcp/tcp.go` does
+Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
 nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random` and `fail` in
 `cmd/docs/main.go`. That tokens are hard to guess is not in the model.
 

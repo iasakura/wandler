@@ -13,6 +13,8 @@ package tcp
 import (
 	"net"
 	"sync"
+
+	"github.com/iasakura/wandler/tcp/internal/limit"
 )
 
 var (
@@ -61,7 +63,7 @@ func Accept(l uint64) uint64 {
 		mu.Lock()
 		last++
 		c := last
-		conns[c] = conn
+		conns[c] = limit.New(conn)
 		mu.Unlock()
 		return c
 	}
@@ -74,7 +76,8 @@ func get(c uint64) net.Conn {
 }
 
 // Read waits for data on c and returns some of it: at least one byte, at most max. It returns
-// false when there will be no more data, or the connection failed or is closed.
+// false when there will be no more data, the client takes too long (package limit says how long), or
+// the connection failed or is closed.
 func Read(c uint64, max uint64) (string, bool) {
 	conn := get(c)
 	if conn == nil || max == 0 {
@@ -92,8 +95,8 @@ func Read(c uint64, max uint64) (string, bool) {
 	}
 }
 
-// Write sends data on c. It returns false if the connection failed or is closed; part of data
-// may have been sent.
+// Write sends data on c. It returns false if the client takes no data for too long, or the
+// connection failed or is closed; part of data may have been sent.
 func Write(c uint64, data string) bool {
 	conn := get(c)
 	if conn == nil {
