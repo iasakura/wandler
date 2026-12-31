@@ -175,9 +175,11 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
     wp_auto
     ihave Hnil : (slice.nil ↦* Response.badRequest.fields.map Wandler.Field.toGo : IProp GF) $$ []
     · rw [show Response.badRequest.fields.map Wandler.Field.toGo = [] from rfl]; iapply ownSlice_nil
+    wp_apply wp_string_to_bytes as %body ⟨Hbody, -⟩
     rw [show (go!"Bad Request\n" : GoString) = Response.badRequest.body by decide,
       show W64 400 = W64 (Response.badRequest.status : Int) from rfl]
-    wp_apply wp_renderResponse Response.badRequest slice.nil _ true (by decide) $$ Hnil as -
+    wp_apply wp_renderResponse Response.badRequest slice.nil body _ _ true (by decide)
+      $$ [$Hnil $Hbody] as -
     wp_apply wp_Write C γ c rs ss n none .badRequest true (by decide) Hss Hn
       (by rw [Hnext, show requests buf = [none] from messages_bad parseRequest_stable Hparse]; rfl)
       $$ [$Hinv $Hc] as %ok -
@@ -197,17 +199,22 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
     imod http_turn C γ c rs ss n r Hn Hmsg $$ Hinv Hc Hqueued Hlc1 with ⟨Hc, Hpre⟩
     ihave Hw : (ownWriter «$r0_ptr» .initial : IProp GF) $$ [«$r0»]
     · unfold ownWriter Response.initial
-      iexists slice.nil
+      iexists slice.nil, slice.nil
       iframe
+      rw [List.map_nil]
       isplitl []
-      · rw [List.map_nil]; iapply ownSlice_nil
-      · iapply ownSliceCap_empty _ rfl (by decide)
+      · iapply ownSlice_nil
+      isplitl []
+      · iapply ownSliceCap_nil
+      isplitl []
+      · iapply ownSlice_nil
+      · iapply ownSliceCap_nil
     wp_apply Hh $$ [$Hr $Hw $Hpre] as %v ⟨Hw, %Hvalid, Hpost⟩
     unfold ownWriter
-    icases Hw with ⟨%fields, Hw, Hfields, -⟩
+    icases Hw with ⟨%fields, %body, Hw, Hfields, -, Hbody, -⟩
     have Hstatus : v.status < 2 ^ 64 := by have := Hvalid.1.2.1; omega
     wp_auto
-    wp_apply wp_renderResponse v fields _ r.wantsClose Hstatus $$ Hfields as -
+    wp_apply wp_renderResponse v fields body _ _ r.wantsClose Hstatus $$ [$Hfields $Hbody] as -
     wp_apply wp_Write C γ c rs ss n (some r) v r.wantsClose Hvalid Hss Hn Hmsg
       $$ [$Hinv $Hc Hpost] as %ok Hc
     · unfold Contract.owed; iexact Hpost

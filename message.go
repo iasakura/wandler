@@ -294,15 +294,15 @@ func isAddable(f Field) bool {
 
 // renderResponse is the bytes of a response. closing announces that the server closes the
 // connection after it.
-func renderResponse(status uint64, fields []Field, body string, closing bool) string {
-	head := "HTTP/1.1 " + decimal(status) + " \r\nContent-Length: " + decimal(uint64(len(body)))
+func renderResponse(status uint64, fields []Field, body []byte, closing bool) string {
+	head := []byte("HTTP/1.1 " + decimal(status) + " \r\nContent-Length: " + decimal(uint64(len(body))))
 	for _, f := range fields {
-		head = head + "\r\n" + f.Name + ": " + f.Value
+		head = append(head, "\r\n"+f.Name+": "+f.Value...)
 	}
 	if closing {
-		head = head + "\r\nConnection: close"
+		head = append(head, "\r\nConnection: close"...)
 	}
-	return head + "\r\n\r\n" + body
+	return string(head) + "\r\n\r\n" + string(body)
 }
 
 // decimal writes n in decimal.

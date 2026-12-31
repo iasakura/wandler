@@ -33,7 +33,7 @@ theorem wp_ResponseWriter_WriteHeader (w : Loc) (v : Response) (status : Nat)
     {{ RET #(); ownWriter w { v with status := status } }} := by
   wp_start as Hw
   unfold ownWriter
-  icases Hw with ⟨%fields, Hw, Hfields⟩
+  icases Hw with ⟨%fields, %body, Hw, Hrest⟩
   wp_auto
   rw [decide_false_of (by word)]
   wp_auto
@@ -44,7 +44,7 @@ theorem wp_ResponseWriter_WriteHeader (w : Loc) (v : Response) (status : Nat)
   rw [decide_false_of (by word)]
   wp_auto
   iapply HΦ
-  iexists fields
+  iexists fields, body
   iframe
 
 /-- `ValidHeader(name, value)` says whether a handler may add this field, which is what
@@ -69,7 +69,7 @@ theorem wp_ResponseWriter_AddHeader (w : Loc) (v : Response) (field : Wandler.Fi
     {{ RET #(); ownWriter w { v with fields := v.fields ++ [field] } }} := by
   wp_start as Hw
   unfold ownWriter
-  icases Hw with ⟨%fields, Hw, Hfields, Hcap⟩
+  icases Hw with ⟨%fields, %body, Hw, Hfields, Hcap, Hbody⟩
   wp_auto
   rw [show github_com.iasakura.wandler.Field.mk field.name field.value = field.toGo from rfl]
   wp_apply wp_isAddable field
@@ -82,7 +82,7 @@ theorem wp_ResponseWriter_AddHeader (w : Loc) (v : Response) (field : Wandler.Fi
   wp_auto
   wp_apply wp_slice_append $$ [$Hfields $Hcap $Hs1] as %fields' ⟨Hfields, Hcap, -⟩
   iapply HΦ
-  iexists fields'
+  iexists fields', body
   rw [List.map_append]
   iframe
 
@@ -92,10 +92,12 @@ theorem wp_ResponseWriter_Write (w : Loc) (v : Response) (p : GoString) :
     {{ RET #(); ownWriter w { v with body := v.body ++ p } }} := by
   wp_start as Hw
   unfold ownWriter
-  icases Hw with ⟨%fields, Hw, Hfields⟩
+  icases Hw with ⟨%fields, %body, Hw, Hfields, Hcap, Hbody, Hbodycap⟩
   wp_auto
+  wp_apply wp_string_to_bytes as %bytes ⟨Hbytes, -⟩
+  wp_apply wp_slice_append $$ [$Hbody $Hbodycap $Hbytes] as %body' ⟨Hbody, Hbodycap, -⟩
   iapply HΦ
-  iexists fields
+  iexists fields, body'
   iframe
 
 /-! ## A function as a handler -/

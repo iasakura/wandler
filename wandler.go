@@ -55,7 +55,7 @@ func (r *Request) Cookie(name string) string {
 type ResponseWriter struct {
 	status uint64
 	fields []Field
-	body   string
+	body   []byte
 }
 
 // WriteHeader sets the status. It is 200 if the handler does not call WriteHeader. The status
@@ -87,7 +87,7 @@ func ValidHeader(name string, value string) bool {
 
 // Write appends p to the body.
 func (w *ResponseWriter) Write(p string) {
-	w.body = w.body + p
+	w.body = append(w.body, p...)
 }
 
 // readSize is the most Serve reads at once.
@@ -116,7 +116,7 @@ func serveConn(c uint64, h Handler) {
 			continue
 		}
 		if verdict == refused {
-			tcp.Write(c, renderResponse(400, nil, "Bad Request\n", true))
+			tcp.Write(c, renderResponse(400, nil, []byte("Bad Request\n"), true))
 			break
 		}
 		// The request belongs to the handler from its call on.
