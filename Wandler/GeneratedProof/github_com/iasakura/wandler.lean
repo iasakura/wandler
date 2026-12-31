@@ -228,7 +228,7 @@ noncomputable instance ResponseWriter_access_load_body (l : Loc) (v : github_com
  by
   solve_pointsto_access_struct
 
-noncomputable instance ResponseWriter_access_store_body (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (body' : GoString) :
+noncomputable instance ResponseWriter_access_store_body (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (body' : GoSlice) :
     AccessStrict (PROP := IProp GF)
       (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"body" l) v.body' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"body" l) body' (DFrac.own 1))
