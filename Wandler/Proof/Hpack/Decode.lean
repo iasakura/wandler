@@ -361,8 +361,87 @@ theorem wp_Decoder_readResizes (d : Loc) (table : Hpack.Table) (block : GoString
     exact ⟨hfits, rfl⟩
   wp_for HI
   obtain ⟨Hfits, Hdecode⟩ := Hafter
-  trace_state
-  sorry
+  rw [Hdecode]
+  wp_join (v := #(rest.head?.any fun octet => 32 ≤ octet.toNat ∧ octet.toNat < 64)) at
+    (if: _ then _ else #false) with [Hblock]
+  · cases rest with
+    | nil =>
+      wp_auto
+      iframe; ipureintro; rfl
+    | cons octet rest =>
+      rw [decide_false_of (by simp)]
+      wp_auto
+      by_cases h : 32 ≤ octet.toNat
+      · rw [decide_true_of (by word)]
+        wp_auto
+        iframe
+        ipureintro
+        exact congrArg _ (decide_eq_decide.2 (by constructor <;> intro <;> word))
+      · rw [decide_false_of (by word)]
+        wp_auto
+        iframe
+        ipureintro
+        rw [List.head?_cons, Option.any_some, decide_false_of (fun h' => h h'.1)]
+  cases Hresize : rest.head?.any fun octet => 32 ≤ octet.toNat ∧ octet.toNat < 64 with
+  | false =>
+    rw [loop_false]
+    wp_auto
+    iapply HΦ
+    rw [ite_eq_left rfl]
+    iexists after
+    iframe
+    ipureintro
+    refine ⟨Hfits, ?_⟩
+    rw [Hpack.decode, ite_eq_right (by rw [Hresize]; decide), ite_eq_left Hfits.2]
+  | true =>
+    have Hstep : Hpack.decode Hpack.maxTable after rest = match Hpack.readInteger 5 rest with
+        | none => none
+        | some (maxSize, rest) => if maxSize ≤ Hpack.maxTable then
+            Hpack.decode Hpack.maxTable (after.resize maxSize) rest else none := by
+      conv => lhs; rw [Hpack.decode, ite_eq_left Hresize]
+      split <;> rename_i h <;> rw [h]
+    rw [Hstep]
+    rw [loop_true]
+    wp_auto
+    wp_apply wp_readInteger _ (W64 31) 5 (by decide) (by decide) as %size %rest' %ok %Hsize
+    cases ok with
+    | false =>
+      wp_auto
+      wp_for_post
+      iapply HΦ
+      rw [ite_eq_right (by decide)] at Hsize ⊢
+      ipureintro
+      split
+      · rfl
+      · next n rest' h =>
+        have := Hsize.2 _ _ h
+        rw [ite_eq_right (by rw [Hpack.maxTable]; omega)]
+    | true =>
+    rw [ite_eq_left rfl] at Hsize
+    rw [Hsize]
+    dsimp only
+    wp_auto
+    by_cases Hlarge : Hpack.maxTable < uint.nat size
+    · rw [decide_true_of (by rw [Hpack.maxTable] at Hlarge; word)]
+      wp_auto
+      wp_for_post
+      iapply HΦ
+      rw [ite_eq_right (by decide), ite_eq_right (by omega)]
+      ipureintro
+      rfl
+    rw [decide_false_of (by rw [Hpack.maxTable] at Hlarge; word), ite_eq_left (by omega)]
+    unfold ownTable
+    icases Hd with ⟨%entries, Hd, Hs, Hcap⟩
+    wp_auto
+    ihave Hd : (ownTable d ⟨after.entries, uint.nat size⟩ : IProp GF) $$ [Hd Hs Hcap]
+    · unfold ownTable
+      iexists entries
+      rw [show W64 ((uint.nat size : Nat) : Int) = size by word]
+      iframe
+    wp_apply wp_Decoder_evict d ⟨after.entries, uint.nat size⟩ size
+      (Nat.le_trans Hfits.1 Hfits.2) $$ Hd as Hd
+    trace_state
+    sorry
 
 end github_com.iasakura.wandler.hpack
 
