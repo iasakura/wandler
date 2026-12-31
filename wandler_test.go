@@ -103,6 +103,9 @@ func TestAddHeaderRefuses(t *testing.T) {
 		{"X", "a\r\nSet-Cookie: b"}, {"X\r\nY", "a"}, {"X Y", "a"}, {"", "a"}, {"X", " a"},
 		{"Content-Length", "3"}, {"transfer-encoding", "chunked"}, {"CONNECTION", "close"},
 	} {
+		if wandler.ValidHeader(f[0], f[1]) {
+			t.Errorf("ValidHeader(%q, %q)", f[0], f[1])
+		}
 		func() {
 			defer func() {
 				if recover() == nil {
@@ -111,6 +114,36 @@ func TestAddHeaderRefuses(t *testing.T) {
 			}()
 			new(wandler.ResponseWriter).AddHeader(f[0], f[1])
 		}()
+	}
+}
+
+// A handler can refuse a value from the client that AddHeader does not accept, and the server
+// goes on.
+func TestValidHeader(t *testing.T) {
+	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		if !wandler.ValidHeader("Location", r.Body) {
+			w.WriteHeader(400)
+			return
+		}
+		w.WriteHeader(303)
+		w.AddHeader("Location", r.Body)
+	})
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	for _, test := range []struct {
+		body     string
+		status   int
+		location string
+	}{{"/next", 303, "/next"}, {"/next\n", 400, ""}, {"/a\r\nSet-Cookie: b", 400, ""}, {"/next", 303, "/next"}} {
+		resp, err := client.Post("http://"+addr+"/", "text/plain", strings.NewReader(test.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Location"); resp.StatusCode != test.status || got != test.location {
+			t.Errorf("%q: %d %q", test.body, resp.StatusCode, got)
+		}
 	}
 }
 
