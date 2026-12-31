@@ -241,6 +241,9 @@ def allowedMethods {Handler : Type} (routes : List (Route Handler)) (segments : 
     List Bytes :=
   (((routes.filter (·.pattern.matches segments)).map (·.method)).eraseDups).mergeSort (· ≤ ·)
 
+/-- The segment that stands for `name`, among the values of a route. -/
+def segmentOf (values : List Param) (name : Bytes) : Bytes := (Param.values values name).headD []
+
 inductive Routing (Handler : Type) where
   /-- `handler` is called, with `values` for the names in its pattern. -/
   | found (handler : Handler) (values : List Param)
