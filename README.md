@@ -68,15 +68,16 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | The handlers of the same application with all its data in a database (`examples/docsdb/`) follow the same model, for any database and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
-| A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` for a program that also uses the database) | proved |
+| A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` for a program that also uses the database, and `App.adequacy_clock` in `Wandler/App/ClockAdequacy.lean` for one that uses the clock) | proved |
 | **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is one of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
 | **Every execution of the program `cmd/docsdb`**, whatever its database holds when it starts: the same, for the model with the passwords, documents, readers and sessions that the database holds then (`Wandler/Examples/DocsDbServer.lean`) | proved |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
-| Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved for the handlers; no program that serves it is verified yet |
+| Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved |
+| **Every execution of the program `cmd/tickets`**, whatever the computer's clocks do: the history is one of the model, it does not panic, and once a ticket that it gave out has been refused, that ticket is refused for ever (`Wandler/Examples/TicketsServer.lean`) | proved |
 
-So one program is verified from `main` to the bytes on the network. The theorems in the last row do
-not mention Iris. This is one of them, where `Execution` is the operational semantics of Go and
-`httpOf` reads the HTTP history off the bytes received and sent:
+So these programs are verified from `main` to the bytes on the network. The theorems about
+executions do not mention Iris. This is one of those about `cmd/docs`, where `Execution` is the
+operational semantics of Go and `httpOf` reads the HTTP history off the bytes received and sent:
 
 ```lean
 theorem plan_needs_alice (execution : Execution program history threads machine)
@@ -101,7 +102,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
 | `clock/` | the time since a server started, for handlers |
-| `examples/tickets/` | an application that issues tickets which expire; its model and proofs are `Wandler/Examples/Tickets*.lean` |
+| `examples/tickets/`, `cmd/tickets/` | an application that issues tickets which expire, and a program that serves it; the model and the proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Kv/` | the model of the database, its Iris specifications, and the rule for applications that keep their state in it |
@@ -119,7 +120,8 @@ read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Con
 last section of `Wandler/Examples/DocsServer.lean`. For the database, read `Wandler/Kv/Impl.lean`,
 the statements of `wp_kvCommit` in `Wandler/Kv/Specs.lean` and `App.wp_commitTxn` in
 `Wandler/Kv/App.lean`, `Stores` in `Wandler/Examples/DocsDb.lean`, and the last section of
-`Wandler/Examples/DocsDbServer.lean`.
+`Wandler/Examples/DocsDbServer.lean`. For the clock, read `Wandler/App/Clock.lean`, `ClockExecution`
+in `Wandler/App/ClockAdequacy.lean`, and the last section of `Wandler/Examples/TicketsServer.lean`.
 
 ## Limits
 
@@ -134,6 +136,10 @@ not that it advances. Linux's stops while the computer sleeps, so what expires t
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that `tcp/tcp.go` does
 nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random` and `fail` in
 `cmd/docs/main.go`. That tokens are hard to guess is not in the model.
+
+For a program that uses the clock, also: Perennial's models of the computer's clocks and of the
+reflection that Go's package `time` uses, and for `cmd/tickets` the models of `random` and `fail` in
+its `main.go`.
 
 For a program that uses the database, also: that `kv/` and the database behind it do nothing
 that `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb` the models of `halt` and
