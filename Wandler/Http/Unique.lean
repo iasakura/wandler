@@ -555,4 +555,124 @@ theorem isChunkedBody_prefix {bytes more : Bytes} {body body' : Body}
       cases hbody
       exact ⟨rfl, rfl⟩
 
+/-! ## Bodies -/
+
+/-- A body with a framing other than "until the connection is closed" is read in one way, and is
+not the start of another body with that framing. -/
+theorem isBody_prefix {framing : Framing} {bytes more : Bytes} {body body' : Body}
+    (h : IsBody framing bytes body) (h' : IsBody framing (bytes ++ more) body')
+    (hclose : framing = .close → more = []) : more = [] ∧ body = body' := by
+  cases framing with
+  | none =>
+    obtain ⟨rfl, hn⟩ := (isBody_iff (framing := .none) rfl).1 h
+    obtain ⟨rfl, hn'⟩ := (isBody_iff (framing := .none) rfl).1 h'
+    have hmore : more = [] := by
+      rw [List.length_append, hn] at hn'
+      exact List.length_eq_zero_iff.1 (by omega)
+    subst hmore
+    simp
+  | length n =>
+    obtain ⟨rfl, hn⟩ := (isBody_iff (framing := .length n) rfl).1 h
+    obtain ⟨rfl, hn'⟩ := (isBody_iff (framing := .length n) rfl).1 h'
+    have hmore : more = [] := by
+      rw [List.length_append, hn] at hn'
+      exact List.length_eq_zero_iff.1 (by omega)
+    subst hmore
+    simp
+  | chunked =>
+    cases h with
+    | chunked hc =>
+      cases h' with
+      | chunked hc' => exact isChunkedBody_prefix hc hc'
+  | close =>
+    obtain rfl := hclose rfl
+    rw [List.append_nil] at h'
+    cases h
+    cases h'
+    exact ⟨rfl, rfl⟩
+
+/-! ## Messages -/
+
+theorem Rfc9112.IsRequest.inv {message : Bytes} {tree : RequestTree} (h : IsRequest message tree) :
+    ∃ startLine lines bodyBytes line fields framing body,
+      message = startLine ++ crlf ++ lines.flatMap (· ++ crlf) ++ crlf ++ bodyBytes ∧
+      IsRequestLine startLine line ∧ FieldLines lines fields ∧
+      RequestFraming line.version fields framing ∧ IsBody framing bodyBytes body ∧
+      tree = ⟨line, fields, body⟩ := by
+  cases h with
+  | @mk startLine fieldLines bodyBytes line fields framing body hline hsection hhost hframing
+      hbody =>
+    obtain ⟨lines, rfl, hfl⟩ := isFieldSection_iff.1 hsection
+    exact ⟨startLine, lines, bodyBytes, line, fields, framing, body, rfl, hline, hfl, hframing,
+      hbody, rfl⟩
+
+theorem Rfc9112.IsResponse.inv {method message : Bytes} {tree : ResponseTree}
+    (h : IsResponse method message tree) :
+    ∃ startLine lines bodyBytes line fields framing body,
+      message = startLine ++ crlf ++ lines.flatMap (· ++ crlf) ++ crlf ++ bodyBytes ∧
+      IsStatusLine startLine line ∧ FieldLines lines fields ∧
+      ResponseFraming method line.version (decimal line.status) fields framing ∧
+      IsBody framing bodyBytes body ∧ tree = ⟨line, fields, body⟩ := by
+  cases h with
+  | @mk startLine fieldLines bodyBytes line fields framing body hline hsection hframing hbody =>
+    obtain ⟨lines, rfl, hfl⟩ := isFieldSection_iff.1 hsection
+    exact ⟨startLine, lines, bodyBytes, line, fields, framing, body, rfl, hline, hfl, hframing,
+      hbody, rfl⟩
+
+theorem isRequest_both {message more : Bytes} {tree tree' : RequestTree}
+    (h : IsRequest message tree) (h' : IsRequest (message ++ more) tree') :
+    more = [] ∧ tree = tree' := by
+  obtain ⟨startLine, lines, bodyBytes, line, fields, framing, body, rfl, hline, hfl, hframing,
+    hbody, rfl⟩ := h.inv
+  obtain ⟨startLine', lines', bodyBytes', line', fields', framing', body', e, hline', hfl',
+    hframing', hbody', rfl⟩ := h'.inv
+  rw [List.append_assoc] at e
+  obtain ⟨rfl, rfl, rfl⟩ := head_unique hline.plain hline'.plain hfl.plain hfl'.plain e
+  obtain rfl := hline.unique hline'
+  obtain rfl := hfl.unique hfl'
+  obtain rfl := hframing.unique hframing'
+  obtain ⟨rfl, rfl⟩ := isBody_prefix hbody hbody' (by rintro rfl; cases hframing)
+  exact ⟨rfl, rfl⟩
+
+theorem isResponse_both {method message more : Bytes} {tree tree' : ResponseTree}
+    (h : IsResponse method message tree) (h' : IsResponse method (message ++ more) tree')
+    (hclose : ResponseFraming method tree.line.version (decimal tree.line.status) tree.fields
+      .close → more = []) : more = [] ∧ tree = tree' := by
+  obtain ⟨startLine, lines, bodyBytes, line, fields, framing, body, rfl, hline, hfl, hframing,
+    hbody, rfl⟩ := h.inv
+  obtain ⟨startLine', lines', bodyBytes', line', fields', framing', body', e, hline', hfl',
+    hframing', hbody', rfl⟩ := h'.inv
+  rw [List.append_assoc] at e
+  obtain ⟨rfl, rfl, rfl⟩ := head_unique hline.plain hline'.plain hfl.plain hfl'.plain e
+  obtain rfl := hline.unique hline'
+  obtain rfl := hfl.unique hfl'
+  obtain rfl := hframing.unique hframing'
+  obtain ⟨rfl, rfl⟩ := isBody_prefix hbody hbody' (by rintro rfl; exact hclose hframing)
+  exact ⟨rfl, rfl⟩
+
+/-- The bytes of a request have one tree. -/
+theorem isRequest_unique {message : Bytes} {tree tree' : RequestTree}
+    (h : IsRequest message tree) (h' : IsRequest message tree') : tree = tree' :=
+  (isRequest_both (more := []) h (by rwa [List.append_nil])).2
+
+/-- A request is not the start of another request: what follows a request is not part of it. -/
+theorem isRequest_prefix {message more : Bytes} {tree tree' : RequestTree}
+    (h : IsRequest message tree) (h' : IsRequest (message ++ more) tree') : more = [] :=
+  (isRequest_both h h').1
+
+/-- The bytes of a response have one tree. -/
+theorem isResponse_unique {method message : Bytes} {tree tree' : ResponseTree}
+    (h : IsResponse method message tree) (h' : IsResponse method message tree') : tree = tree' :=
+  (isResponse_both (more := []) h (by rwa [List.append_nil]) fun _ => rfl).2
+
+/-- A response that says where it ends is not the start of another response. The only responses
+that do not say it are those that last until the connection is closed (6.3, rule 8, and rule 4 for
+a transfer coding that is not chunked). -/
+theorem isResponse_prefix {method message more : Bytes} {tree tree' : ResponseTree}
+    (h : IsResponse method message tree)
+    (declared : ¬ ResponseFraming method tree.line.version (decimal tree.line.status) tree.fields
+      .close)
+    (h' : IsResponse method (message ++ more) tree') : more = [] :=
+  (isResponse_both h h' fun hclose => absurd hclose declared).1
+
 end Wandler
