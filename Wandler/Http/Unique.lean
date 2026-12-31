@@ -360,4 +360,199 @@ theorem Rfc9112.IsStatusLine.unique {line : Bytes} {tree tree' : StatusLine}
   obtain ⟨rfl, rfl⟩ := e2
   rw [hV.unique hV']
 
+/-! ## The length of a body is determined -/
+
+theorem Rfc9112.RequestFraming.unique {version : Version} {fields : List Field}
+    {framing framing' : Framing} (h : RequestFraming version fields framing)
+    (h' : RequestFraming version fields framing') : framing = framing' := by
+  cases h <;> cases h' <;> first | rfl | contradiction | simp_all
+
+theorem Rfc9112.ResponseFraming.unique {method : Bytes} {version : Version} {status : Nat}
+    {fields : List Field} {framing framing' : Framing}
+    (h : ResponseFraming method version status fields framing)
+    (h' : ResponseFraming method version status fields framing') : framing = framing' := by
+  cases h <;> cases h' <;> first | rfl | contradiction | simp_all
+
+/-! ## Chunked bodies -/
+
+/-- No CR and no LF. -/
+def unbroken (b : Byte) : Bool := b != 13 && b != 10
+
+theorem unbroken_plain {bs : Bytes} (h : ∀ b ∈ bs, unbroken b = true) : Plain bs := by
+  intro b hb
+  have := h b hb
+  simp only [unbroken, Bool.and_eq_true, bne_iff_ne, ne_eq] at this
+  exact this
+
+theorem tchar_unbroken : Within tchar unbroken := by unfold tchar DIGIT ALPHA; within
+theorem token_unbroken : Within token unbroken := by unfold token; within [tchar_unbroken]
+theorem ows_unbroken : Within OWS unbroken := by unfold OWS SP HTAB; within
+theorem quotedString_unbroken : Within quotedString unbroken := by
+  unfold quotedString qdtext quotedPair DQUOTE HTAB SP VCHAR obsText; within
+theorem chunkExt_unbroken : Within chunkExt unbroken := by
+  unfold chunkExt chunkExtName chunkExtVal BWS
+  within [token_unbroken, ows_unbroken, quotedString_unbroken]
+
+theorem hex_unbroken {bs : Bytes} (h : bs.all Byte.isHex = true) : ∀ b ∈ bs, unbroken b = true := by
+  have all : ∀ b : Byte, b.isHex = true → unbroken b = true := by decide
+  exact fun b hb => all b (List.all_eq_true.1 h b hb)
+
+theorem chunkSize_iff (bs : Bytes) : chunkSize bs ↔ bs ≠ [] ∧ bs.all Byte.isHex = true :=
+  many1_byte hexdig_iff bs
+
+theorem zeros_iff (bs : Bytes) : many1 (text "0") bs ↔ bs ≠ [] ∧ bs.all (· == 48) = true := by
+  have h : ∀ bs, (text "0") bs ↔ ∃ b, bs = [b] ∧ (b == 48) = true :=
+    byte_iff (Single.text "0") (by simp only [text_single]; decide)
+  exact many1_byte h bs
+
+theorem hexadecimal_zeros {bs : Bytes} (h : bs.all (· == 48) = true) : hexadecimal bs = 0 := by
+  unfold hexadecimal
+  induction bs with
+  | nil => rfl
+  | cons b bs ih =>
+    simp only [List.all_cons, Bool.and_eq_true, beq_iff_eq] at h
+    rw [List.foldl_cons, h.1]
+    exact ih h.2
+
+/-- A chunk extension is empty or starts with a byte that is not a hexadecimal digit. -/
+theorem chunkExt_head {ext : Bytes} (h : opt chunkExt ext) :
+    ∀ b, ext.head? = some b → b.isHex = false := by
+  have blank : ∀ b : Byte, b.isBlank = true → b.isHex = false := by decide
+  rcases h with rfl | h
+  · simp
+  · refine many_induction (P := fun ext => ∀ b, ext.head? = some b → b.isHex = false) (by simp) ?_ h
+    rintro part rest ⟨p1, o, rfl, ⟨p2, name, rfl, ⟨p3, bws2, rfl, ⟨bws1, semi, rfl, hb1, hsemi⟩, -⟩,
+      -⟩, -⟩ - - b hb
+    rw [show semi = [59] from by
+      rw [(text_eq ";" semi).1 hsemi]; decide] at hb
+    cases bws1 with
+    | nil =>
+      simp only [List.nil_append, List.cons_append, List.head?_cons, Option.some.injEq] at hb
+      subst hb; decide
+    | cons c bws1 =>
+      simp only [List.cons_append, List.head?_cons, Option.some.injEq] at hb
+      subst hb
+      exact blank c (List.all_eq_true.1 ((ows_iff _).1 hb1) c (by simp))
+
+/-- Hexadecimal digits before a chunk extension are found again. -/
+theorem hex_split {digits ext digits' ext' : Bytes} (hd : digits.all Byte.isHex = true)
+    (he : ∀ b, ext.head? = some b → b.isHex = false) (hd' : digits'.all Byte.isHex = true)
+    (he' : ∀ b, ext'.head? = some b → b.isHex = false) (e : digits ++ ext = digits' ++ ext') :
+    digits = digits' ∧ ext = ext' := by
+  have key : ∀ {digits ext : Bytes}, digits.all Byte.isHex = true →
+      (∀ b, ext.head? = some b → b.isHex = false) →
+      (digits ++ ext).takeWhile Byte.isHex = digits := by
+    intro digits ext hd he
+    rw [List.takeWhile_append_of_pos fun b hb => List.all_eq_true.1 hd b hb]
+    cases ext with
+    | nil => simp
+    | cons b ext => rw [List.takeWhile_cons_of_neg (by simp [he b rfl]), List.append_nil]
+  have h1 := key hd he
+  rw [e, key hd' he'] at h1
+  subst h1
+  exact ⟨rfl, List.append_cancel_left e⟩
+
+theorem Rfc9112.IsChunk.inv {bytes : Bytes} {chunk : Chunk} (h : IsChunk bytes chunk) :
+    ∃ size ext data, bytes = (size ++ ext) ++ (crlf ++ (data ++ crlf)) ∧ chunkSize size ∧
+      opt chunkExt ext ∧ data ≠ [] ∧ data.length = hexadecimal size ∧ chunk = ⟨size, ext, data⟩ := by
+  cases h with
+  | @mk size ext data hsize hext hne hlen =>
+    exact ⟨size, ext, data, by simp, hsize, hext, hne, hlen, rfl⟩
+
+theorem Rfc9112.IsLastChunk.inv {bytes : Bytes} {last : LastChunk} (h : IsLastChunk bytes last) :
+    ∃ zeros ext, bytes = (zeros ++ ext) ++ crlf ∧ many1 (text "0") zeros ∧ opt chunkExt ext ∧
+      last = ⟨zeros, ext⟩ := by
+  cases h with
+  | @mk zeros ext hzeros hext => exact ⟨zeros, ext, rfl, hzeros, hext, rfl⟩
+
+theorem Rfc9112.IsChunkedBody.inv {bytes : Bytes} {body : Body} (h : IsChunkedBody bytes body) :
+    (∃ lastBytes trailerBytes last trailers, bytes = lastBytes ++ trailerBytes ++ crlf ∧
+        IsLastChunk lastBytes last ∧ IsFieldSection trailerBytes trailers ∧
+        body = .chunked [] last trailers) ∨
+      ∃ chunkBytes rest chunk chunks last trailers, bytes = chunkBytes ++ rest ∧
+        IsChunk chunkBytes chunk ∧ IsChunkedBody rest (.chunked chunks last trailers) ∧
+        body = .chunked (chunk :: chunks) last trailers := by
+  cases h with
+  | last hlast htrailers => exact .inl ⟨_, _, _, _, rfl, hlast, htrailers, rfl⟩
+  | chunk hchunk hrest => exact .inr ⟨_, _, _, _, _, _, rfl, hchunk, hrest, rfl⟩
+
+/-- The first line of a chunk or of a last chunk: its digits and its extension. -/
+theorem chunkLine_plain {digits ext : Bytes} (hd : digits.all Byte.isHex = true)
+    (he : opt chunkExt ext) : Plain (digits ++ ext) := by
+  refine unbroken_plain fun b hb => ?_
+  rcases List.mem_append.1 hb with hb | hb
+  · exact hex_unbroken hd b hb
+  · rcases he with rfl | he
+    · simp at hb
+    · exact chunkExt_unbroken ext he b hb
+
+theorem zeros_hex {zeros : Bytes} (h : zeros.all (· == 48) = true) :
+    zeros.all Byte.isHex = true := by
+  rw [List.all_eq_true] at h ⊢
+  intro b hb
+  have := h b hb
+  rw [beq_iff_eq] at this
+  subst this
+  decide
+
+/-- A chunked body is read in one way, and is not the start of another. -/
+theorem isChunkedBody_prefix {bytes more : Bytes} {body body' : Body}
+    (h : IsChunkedBody bytes body) (h' : IsChunkedBody (bytes ++ more) body') :
+    more = [] ∧ body = body' := by
+  induction h generalizing more body' with
+  | @last lastBytes trailerBytes last trailers hlast htrailers =>
+    obtain ⟨zeros, ext, rfl, hzeros, hext, rfl⟩ := hlast.inv
+    obtain ⟨hzne, hzall⟩ := (zeros_iff zeros).1 hzeros
+    obtain ⟨lines, rfl, hfl⟩ := isFieldSection_iff.1 htrailers
+    rcases h'.inv with ⟨lastBytes', trailerBytes', last', trailers', e, hlast', htrailers', rfl⟩ |
+      ⟨chunkBytes', rest', chunk', chunks', last', trailers', e, hchunk', -, rfl⟩
+    · obtain ⟨zeros', ext', rfl, hzeros', hext', rfl⟩ := hlast'.inv
+      obtain ⟨-, hzall'⟩ := (zeros_iff zeros').1 hzeros'
+      obtain ⟨lines', rfl, hfl'⟩ := isFieldSection_iff.1 htrailers'
+      simp only [List.append_assoc] at e
+      rw [← List.append_assoc zeros, ← List.append_assoc zeros'] at e
+      obtain ⟨e1, e2⟩ := line_unique (chunkLine_plain (zeros_hex hzall) hext)
+        (chunkLine_plain (zeros_hex hzall') hext') e
+      obtain ⟨rfl, rfl⟩ := hex_split (zeros_hex hzall) (chunkExt_head hext) (zeros_hex hzall')
+        (chunkExt_head hext') e1
+      obtain ⟨rfl, hmore⟩ := lines_unique (x' := []) hfl.plain hfl'.plain (by simpa using e2)
+      exact ⟨hmore, by rw [hfl.unique hfl']⟩
+    · obtain ⟨size, ext', data, rfl, hsize, hext', hne, hlen, rfl⟩ := hchunk'.inv
+      obtain ⟨-, hsall⟩ := (chunkSize_iff size).1 hsize
+      simp only [List.append_assoc] at e
+      rw [← List.append_assoc zeros, ← List.append_assoc size] at e
+      obtain ⟨e1, -⟩ := line_unique (chunkLine_plain (zeros_hex hzall) hext)
+        (chunkLine_plain hsall hext') e
+      obtain ⟨rfl, -⟩ := hex_split (zeros_hex hzall) (chunkExt_head hext) hsall
+        (chunkExt_head hext') e1
+      rw [hexadecimal_zeros hzall] at hlen
+      exact absurd (List.length_eq_zero_iff.1 hlen) hne
+  | @chunk chunkBytes rest chunk chunks last trailers hchunk hrest ih =>
+    obtain ⟨size, ext, data, rfl, hsize, hext, hne, hlen, rfl⟩ := hchunk.inv
+    obtain ⟨-, hsall⟩ := (chunkSize_iff size).1 hsize
+    rcases h'.inv with ⟨lastBytes', trailerBytes', last', trailers', e, hlast', -, rfl⟩ |
+      ⟨chunkBytes', rest', chunk', chunks', last', trailers', e, hchunk', hrest', rfl⟩
+    · obtain ⟨zeros', ext', rfl, hzeros', hext', rfl⟩ := hlast'.inv
+      obtain ⟨-, hzall'⟩ := (zeros_iff zeros').1 hzeros'
+      simp only [List.append_assoc] at e
+      rw [← List.append_assoc size, ← List.append_assoc zeros'] at e
+      obtain ⟨e1, -⟩ := line_unique (chunkLine_plain hsall hext)
+        (chunkLine_plain (zeros_hex hzall') hext') e
+      obtain ⟨rfl, -⟩ := hex_split hsall (chunkExt_head hext) (zeros_hex hzall')
+        (chunkExt_head hext') e1
+      rw [hexadecimal_zeros hzall'] at hlen
+      exact absurd (List.length_eq_zero_iff.1 hlen) hne
+    · obtain ⟨size', ext', data', rfl, hsize', hext', -, hlen', rfl⟩ := hchunk'.inv
+      obtain ⟨-, hsall'⟩ := (chunkSize_iff size').1 hsize'
+      simp only [List.append_assoc] at e
+      rw [← List.append_assoc size, ← List.append_assoc size'] at e
+      obtain ⟨e1, e2⟩ := line_unique (chunkLine_plain hsall hext) (chunkLine_plain hsall' hext') e
+      obtain ⟨rfl, rfl⟩ := hex_split hsall (chunkExt_head hext) hsall' (chunkExt_head hext') e1
+      obtain ⟨rfl, e3⟩ := List.append_inj e2 (by rw [hlen, hlen'])
+      have e4 : rest ++ more = rest' := List.append_cancel_left e3
+      subst e4
+      obtain ⟨rfl, hbody⟩ := ih hrest'
+      cases hbody
+      exact ⟨rfl, rfl⟩
+
 end Wandler
