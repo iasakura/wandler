@@ -4,7 +4,7 @@ The specification of `wandler.Serve`, the theorem this project is for. It is pro
 -/
 module
 
-public import Wandler.Framework.Contract
+public import Wandler.Framework.Wire
 public import Wandler.Proof.Base
 
 @[expose] public section
@@ -22,15 +22,17 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
 
-/-- `Serve(l, h)`, for any application `C` that `h` implements, keeps `httpInv C` and never
-returns. By `httpInv_good`, every history of the server is then well-formed and has whatever
-property `C.inv` implies.
+/-- `Serve(l, h)`, for any application `C` that `h` implements, keeps `httpInv C.onWire` and never
+returns. `C` is about what the handlers answer, and `C.onWire` is `C` for the history that clients
+see: the server sends the response to a `HEAD` request without its body
+(`Wandler/Framework/Wire.lean`). By `httpInv_good`, every history of the server is then well-formed
+and is the history on the wire of one that `C.inv` accepts.
 
 It is a safety property. It does not say that a request is ever answered. -/
 abbrev github_com.iasakura.wandler.Serve.spec : Prop :=
   ∀ (C : Contract GF) (l : w64) (h : GoInterfaceOk),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        isHandler C h ∗ httpInv C }}
+        isHandler C h ∗ httpInv C.onWire }}
       (App (App (Val (@! Serve)) (Val #l)) (Val #(interface.ok h)))
     {{ RET #(); False }}
 

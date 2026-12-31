@@ -439,8 +439,9 @@ func noBody(status uint64) bool {
 }
 
 // renderResponse is the bytes of a response. closing announces that the server closes the
-// connection after it. A response that has no body has no Content-Length either.
-func renderResponse(status uint64, fields []Field, body string, closing bool) string {
+// connection after it. A response that has no body has no Content-Length either. With headOnly,
+// the bytes answer a HEAD request: the body is not sent, and Content-Length is its length.
+func renderResponse(status uint64, fields []Field, body string, closing bool, headOnly bool) string {
 	head := "HTTP/1.1 " + decimal(status) + " "
 	if !noBody(status) {
 		head = head + "\r\nContent-Length: " + decimal(uint64(len(body)))
@@ -451,7 +452,7 @@ func renderResponse(status uint64, fields []Field, body string, closing bool) st
 	if closing {
 		head = head + "\r\nConnection: close"
 	}
-	if noBody(status) {
+	if noBody(status) || headOnly {
 		return head + "\r\n\r\n"
 	}
 	return head + "\r\n\r\n" + body

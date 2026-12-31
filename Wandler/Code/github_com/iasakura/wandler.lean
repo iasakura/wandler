@@ -786,8 +786,8 @@ noncomputable def cutLine.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0")))))))))
   (Pair (Pair (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.string))) (Var "$res1"))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res2"))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res3")))))))))))))
 
-/-- parseRequestLine reads "METHOD target HTTP/1.1". HEAD and CONNECT are refused: their
-    responses are delimited differently.
+/-- parseRequestLine reads "METHOD target HTTP/1.1". CONNECT is refused: after its response the
+    connection is a tunnel.
 
     go: message.go:121:6 -/
 noncomputable def parseRequestLine.impl [GooseExts] [GoGlobalContext] : val :=
@@ -867,8 +867,8 @@ noncomputable def parseRequestLine.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "version") (Var "$r1")))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "target") (Var "$r0"))))))))))))))))
-  (If (If (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))
-  (App (App (Val (GoInstruction (FuncResolve isToken []))) (Val #())) (Var "$a0"))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "method")) (Val #(go!"HEAD"))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "method")) (Val #(go!"CONNECT")))))
+  (If (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))
+  (App (App (Val (GoInstruction (FuncResolve isToken []))) (Val #())) (Var "$a0"))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "method")) (Val #(go!"CONNECT")))))
   (Let "$r0" (Val #(go!""))
   (Let "$r1" (Val #(go!""))
   (Let "$r2" (Val #false)
@@ -2210,16 +2210,19 @@ noncomputable def noBody.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
 /-- renderResponse is the bytes of a response. closing announces that the server closes the
-    connection after it. A response that has no body has no Content-Length either.
+    connection after it. A response that has no body has no Content-Length either. With headOnly,
+    the bytes answer a HEAD request: the body is not sent, and Content-Length is its length.
 
-    go: message.go:443:6 -/
+    go: message.go:444:6 -/
 noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "status"
   (Lam "fields"
   (Lam "body"
   (Lam "closing"
+  (Lam "headOnly"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (Seq (App (Val exceptionDo)
+  (Let "headOnly" (App (Val (GoInstruction (GoAlloc go.bool))) (Var "headOnly"))
   (Let "closing" (App (Val (GoInstruction (GoAlloc go.bool))) (Var "closing"))
   (Let "body" (App (Val (GoInstruction (GoAlloc go.string))) (Var "body"))
   (Let "fields" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Field.ty)))) (Var "fields"))
@@ -2238,8 +2241,8 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
-  (App (App (Val (GoInstruction (FuncResolve noBody []))) (Val #())) (Var "$a0")))
+  (If (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
+  (App (App (Val (GoInstruction (FuncResolve noBody []))) (Val #())) (Var "$a0"))) (Val #true) (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly")))
   (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "head")) (Val #(go!"\r\n\r\n"))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -2278,12 +2281,12 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "head") (Var "$r0"))))))))))))
-  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0"))))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "head") (Var "$r0")))))))))))))
+  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))))))
 
 /-- decimal writes n in decimal.
 
-    go: message.go:461:6 -/
+    go: message.go:462:6 -/
 noncomputable def decimal.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -2646,6 +2649,9 @@ noncomputable def serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (FuncResolve wantsClose []))) (Val #())) (Var "$a0")))
   (Let "closing" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (Val #(go!"HEAD"))))
+  (Let "headOnly" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (GoAlloc ResponseWriter.ty))) (Let "$v0" (Val #(W64 200))
   (App (Val (GoInstruction (CompositeLiteral ResponseWriter.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"status")) (ElementExpression go.uint64 (Var "$v0")))]))))
   (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType ResponseWriter.ty)))) (Val #())))
@@ -2660,7 +2666,8 @@ noncomputable def serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
   (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
   (Let "$a3" (App (Val (GoInstruction (GoLoad go.bool))) (Var "closing"))
-  (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (Let "$a4" (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly"))
+  (App (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1"))))) (Val #true) (App (Val (GoInstruction (GoLoad go.bool))) (Var "closing")))
   (App (Val doBreak) (Val #()))
   (App (Val doExecute)
@@ -2672,6 +2679,8 @@ noncomputable def serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType ResponseWriter.ty)))) (Pair (Var "w") (Var "$r0")))))))))
   (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "headOnly") (Var "$r0")))))))))
+  (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "closing") (Var "$r0")))))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict")) (Val refused))))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -2682,7 +2691,8 @@ noncomputable def serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a1" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType Field.ty)))) (Val UntypedNil))
   (Let "$a2" (Val #(go!"Bad Request\n"))
   (Let "$a3" (Val #true)
-  (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (Let "$a4" (Val #false)
+  (App (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1"))))))
   (App (Val doExecute)
   (Val #()))))))

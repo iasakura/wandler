@@ -57,11 +57,6 @@ theorem wire_snoc (H : List Event) (e : Event) : wire (H ++ [e]) = wire H ++ [wi
 
 theorem wire_nil : wire [] = [] := rfl
 
-/-- A response to anything but a `HEAD` request is sent as it is. -/
-theorem Response.onWire_of_ne {method : Bytes} (h : method ≠ ascii "HEAD") (v : Response) :
-    v.onWire method = v := by
-  simp [Response.onWire, h]
-
 /-! ### What `wire` keeps -/
 
 /-- The same kind of event, about the same request. -/
@@ -272,9 +267,23 @@ what handlers answered that `C` accepts. -/
 theorem onWire_inv (C : Contract GF) (H : List Event) :
     C.onWire.inv H ⊣⊢ iprop(∃ H', C.inv H' ∗ ⌜wire H' = H⌝) := .rfl
 
+theorem onWire_pre (C : Contract GF) : C.onWire.pre = C.pre := rfl
+
+theorem onWire_queued (C : Contract GF) : C.onWire.queued = C.queued := rfl
+
+/-- What a handler returns for its response is what the server needs for the response that it
+sends. -/
+theorem onWire_post (C : Contract GF) (i : ReqId) (r : Request) (v : Response) :
+    C.post i r v ⊢ C.onWire.post i r (v.onWire r.method) := by
+  show C.post i r v ⊢ iprop(∃ v', C.post i r v' ∗ ⌜v'.onWire r.method = v.onWire r.method⌝)
+  iintro Hpost
+  iexists v
+  iframe Hpost
+  ipureintro; rfl
+
 /-- A server starts from the empty history. -/
 theorem onWire_start (C : Contract GF) : C.inv [] ⊢ C.onWire.inv [] := by
-  rw [onWire_inv]
+  show C.inv [] ⊢ iprop(∃ H', C.inv H' ∗ ⌜wire H' = []⌝)
   iintro HC
   iexists []
   iframe HC

@@ -168,12 +168,12 @@ theorem wp_noBody (status : w64) :
   · iapply HΦ; itrivial
   · iapply HΦ; itrivial
 
-theorem wp_renderResponse (v : Response) (s : GoSlice) (dq : DFrac) (closing : Bool)
+theorem wp_renderResponse (v : Response) (s : GoSlice) (dq : DFrac) (closing headOnly : Bool)
     (hv : v.status < 2 ^ 64) :
     {{ (s ↦*{dq} v.fields.map Wandler.Field.toGo : IProp GF) }}
-      (App (App (App (App (Val (@! renderResponse)) (Val #(W64 (v.status : Int)))) (Val #s))
-        (Val #v.body)) (Val #closing))
-    {{ RET #(v.render closing); s ↦*{dq} v.fields.map Wandler.Field.toGo }} := by
+      (App (App (App (App (App (Val (@! renderResponse)) (Val #(W64 (v.status : Int)))) (Val #s))
+        (Val #v.body)) (Val #closing)) (Val #headOnly))
+    {{ RET #(v.render closing headOnly); s ↦*{dq} v.fields.map Wandler.Field.toGo }} := by
   wp_start as Hs
   have Hno : Bool.or (decide (W64 (v.status : Int) = W64 204)) (decide (W64 (v.status : Int) = W64 304)) =
       v.noBody := by
@@ -226,21 +226,28 @@ theorem wp_renderResponse (v : Response) (s : GoSlice) (dq : DFrac) (closing : B
     · rw [List.append_nil]; iframe
     wp_apply wp_noBody
     rw [Hno, Hb]
-    have Hrender : Response.render closing v = start ++ before.flatMap (crlf ++ ·.render) ++
+    have Hrender : Response.render closing v headOnly = start ++ before.flatMap (crlf ++ ·.render) ++
         (if closing then ascii "\r\nConnection: close" else []) ++ go!"\r\n\r\n" ++
-        (if nb then [] else v.body) := by
+        (if nb || headOnly then [] else v.body) := by
       rw [Response.render, Hb, ← Hstart, Hsplit]; rfl
     cases nb with
     | true =>
-      simp only [↓reduceIte, List.append_nil] at Hrender
+      simp only [Bool.true_or, ↓reduceIte, List.append_nil] at Hrender
       wp_auto
       rw [Hrender]
       iapply HΦ $$ Hs
     | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at Hrender
-      wp_auto
-      rw [Hrender]
-      iapply HΦ $$ Hs
+      cases headOnly with
+      | true =>
+        simp only [Bool.or_true, ↓reduceIte, List.append_nil] at Hrender
+        wp_auto
+        rw [Hrender]
+        iapply HΦ $$ Hs
+      | false =>
+        simp only [Bool.or_self, Bool.false_eq_true, ↓reduceIte] at Hrender
+        wp_auto
+        rw [Hrender]
+        iapply HΦ $$ Hs
   | cons field after =>
     have Hlt : before.length + after.length + 1 = v.fields.length := by simp [Hsplit]; omega
     rw [loop_on (by word)]

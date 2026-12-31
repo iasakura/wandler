@@ -256,6 +256,11 @@ theorem Renders.part {method : Bytes} {v : Response} {a b : Bytes}
     simp only [Parse.done.injEq, List.append_eq_nil_iff] at hr
     exact absurd hr.2.2 hne
 
+/-- A response to anything but a `HEAD` request is sent as it is. -/
+theorem Response.onWire_of_ne {method : Bytes} (h : method ≠ ascii "HEAD") (v : Response) :
+    v.onWire method = v := by
+  simp [Response.onWire, h]
+
 /-- What the server writes for a response that a handler may give is what a client gets of it. -/
 theorem renders_render (method : Bytes) (closing : Bool) {v : Response} (hv : v.Valid) :
     Renders method (v.onWire method) (v.render closing (method = ascii "HEAD")) :=
@@ -278,6 +283,13 @@ theorem Sent.more {methods : List Bytes} {ss : Bytes} {n : Nat} (h : Sent method
   obtain ⟨read, hn, hle, h⟩ := h
   exact ⟨read, hn, by rw [List.length_append]; omega,
     fun extra' x => by rw [List.append_assoc]; exact h _ x⟩
+
+/-- More bytes are received. -/
+theorem Sent.recv {rs ss : Bytes} {n : Nat} (h : Sent (methodsOf rs) ss n) (d : Bytes) :
+    Sent (methodsOf (rs ++ d)) ss n := by
+  obtain ⟨l, hl, -⟩ := messages_append parseRequest_stable rs d
+  rw [methodsOf, hl, List.map_append]
+  exact h.more _
 
 theorem drop_getElem? {α : Type} {l : List α} {n : Nat} {x : α} (h : l[n]? = some x) :
     l.drop n = x :: l.drop (n + 1) := by
@@ -321,6 +333,13 @@ theorem Sent.next {methods : List Bytes} {ss : Bytes} {n : Nat} {method : Bytes}
     rw [List.getElem?_append_left hlt]; exact hm
   rw [List.append_assoc, hread extra (bytes ++ x), drop_getElem? hm']
   simp [responses, hr x]
+
+/-- The answer to bytes that are not a request. -/
+theorem renders_badRequest :
+    Renders (methodOf none) .badRequest (Response.badRequest.render true) := by
+  have := renders_render [] true (v := .badRequest) (by decide)
+  rwa [Response.onWire_of_ne (by decide), show decide (([] : Bytes) = ascii "HEAD") = false
+    from by decide] at this
 
 section send
 variable {h : List NetEvent} {c : Conn} {ss a d : Bytes} {n : Nat} {method : Bytes} {v : Response}

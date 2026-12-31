@@ -68,15 +68,14 @@ theorem wp_Read (C : Contract GF) (γ : GName) (c max : w64) (rs ss : Bytes) :
     iframe
 
 theorem wp_Write (C : Contract GF) (γ : GName) (c : w64) (rs ss : Bytes) (n : Nat)
-    (m : Option Wandler.Request) (v : Response) (closing : Bool) (hv : v.Valid) (hss : Settled ss)
-    (hn : (messages Wandler.parseResponse parseResponse_stable.lt ss).length = n)
-    (hm : (requests rs)[n]? = some m) :
+    (m : Option Wandler.Request) (v : Response) (bytes : Bytes) (hss : Sent (methodsOf rs) ss n)
+    (hr : Renders (methodOf m) v bytes) (hm : (requests rs)[n]? = some m) :
     {{ httpInvAt γ C ∗ ownConn γ c rs ss ∗ C.owed ⟨c, n⟩ v m }}
-      (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(v.render closing : GoString)))
+      (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(bytes : GoString)))
     {{ (ok : Bool), RET #ok;
-        if ok then ownConn γ c rs (ss ++ v.render closing) else True }} := by
+        if ok then ownConn γ c rs (ss ++ bytes) else True }} := by
   wp_start as ⟨#Hinv, Hc, Howed⟩
-  iapply wp_httpRespond C γ c rs ss n m v closing hv hss hn hm Φ $$ Hinv Hc Howed
+  iapply wp_httpRespond C γ c rs ss n m v bytes hss hr hm Φ $$ Hinv Hc Howed
   isplit
   · iintro Hc
     iapply HΦ $$ %true
@@ -120,7 +119,7 @@ theorem pending_done (C : Contract GF) (c : Conn) {buf rest : Bytes} {r : Wandle
       rw [show n + 1 + k = n + (k + 1) by omega]) $$ Hrest
 
 theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk) :
-    {{ httpInvAt γ C ∗ isHandler C h ∗ ownConn γ c [] [] }}
+    {{ httpInvAt γ C.onWire ∗ isHandler C h ∗ ownConn γ c [] [] }}
       (App (App (Val (@! serveConn)) (Val #c)) (Val #(interface.ok h)))
     {{ RET #(); (True : IProp GF) }} := by
   wp_start as ⟨#Hinv, #Hhandler, Hc⟩
@@ -130,17 +129,15 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
   wp_auto
   ihave HI : (∃ (buf rs ss : GoString) (n : Nat),
       "buf" ∷ buf_ptr ↦ buf ∗
-      "Hc" ∷ ownConn γ c rs ss ∗ "Hpending" ∷ pending C c buf n ∗
-      "%Hleft" ∷ ⌜Left rs buf n⌝ ∗ "%Hss" ∷ ⌜Settled ss⌝ ∗
-      "%Hn" ∷ ⌜(messages Wandler.parseResponse parseResponse_stable.lt ss).length = n⌝ : IProp GF)
+      "Hc" ∷ ownConn γ c rs ss ∗ "Hpending" ∷ pending C.onWire c buf n ∗
+      "%Hleft" ∷ ⌜Left rs buf n⌝ ∗ "%Hss" ∷ ⌜Sent (methodsOf rs) ss n⌝ : IProp GF)
       $$ [buf Hc]
   · iexists [], [], [], 0
     iframe
     isplitl []
     · iapply pending_more; decide
     ipureintro
-    exact ⟨left_nil, settled_nil, by
-      rw [messages_more parseResponse_stable (bs := []) (by decide)]; rfl⟩
+    exact ⟨left_nil, sent_nil _⟩
   wp_for HI
   have Hnext := Hleft.next?
   wp_apply wp_parseRequest as %verdict %p %rest Hparsed
@@ -150,12 +147,12 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
     subst Hverdict
     wp_auto
     unfold readSize
-    wp_apply wp_Read C γ c (W64 16384) rs ss $$ [$Hinv $Hc] as %d %ok Hread
+    wp_apply wp_Read C.onWire γ c (W64 16384) rs ss $$ [$Hinv $Hc] as %d %ok Hread
     cases ok with
     | false =>
       wp_auto
       wp_for_post
-      wp_apply wp_Close C γ c $$ Hinv
+      wp_apply wp_Close C.onWire γ c $$ Hinv
       iapply HΦ; itrivial
     | true =>
       simp only [↓reduceIte]
@@ -168,7 +165,7 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
       rw [Hnew, Hlen]
       unfold pending
       iframe
-      ipureintro; exact ⟨Hleft.recv d, Hss, Hn⟩
+      ipureintro; exact ⟨Hleft.recv d, Hss.recv d⟩
   | bad =>
     icases Hparsed with %Hverdict
     subst Hverdict
@@ -177,13 +174,13 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
     · rw [show Response.badRequest.fields.map Wandler.Field.toGo = [] from rfl]; iapply ownSlice_nil
     rw [show (go!"Bad Request\n" : GoString) = Response.badRequest.body by decide,
       show W64 400 = W64 (Response.badRequest.status : Int) from rfl]
-    wp_apply wp_renderResponse Response.badRequest slice.nil _ true (by decide) $$ Hnil as -
-    wp_apply wp_Write C γ c rs ss n none .badRequest true (by decide) Hss Hn
+    wp_apply wp_renderResponse Response.badRequest slice.nil _ true false (by decide) $$ Hnil as -
+    wp_apply wp_Write C.onWire γ c rs ss n none .badRequest _ Hss renders_badRequest
       (by rw [Hnext, show requests buf = [none] from messages_bad parseRequest_stable Hparse]; rfl)
       $$ [$Hinv $Hc] as %ok -
     · unfold Contract.owed; ipureintro; rfl
     wp_for_post
-    wp_apply wp_Close C γ c $$ Hinv
+    wp_apply wp_Close C.onWire γ c $$ Hinv
     iapply HΦ; itrivial
   | done r rest' =>
     icases Hparsed with ⟨%Hverdict, Hr⟩
@@ -191,10 +188,15 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
     have Hmsg : (requests rs)[n]? = some (some r) := by
       rw [Hnext, show requests buf = some r :: requests rest from
         messages_done parseRequest_stable Hparse]; rfl
+    have Hmethod : (methodsOf rs)[n]? = some r.method := by
+      rw [methodsOf, List.getElem?_map, Hmsg]; rfl
     wp_auto_lc 1
     wp_apply wp_wantsClose $$ [$Hr] as Hr
-    icases pending_done C c n Hparse $$ Hpending with ⟨Hqueued, Hpending⟩
-    imod http_turn C γ c rs ss n r Hn Hmsg $$ Hinv Hc Hqueued Hlc1 with ⟨Hc, Hpre⟩
+    unfold ownRequest
+    icases Hr with ⟨%rfields, Hr, Hrfields⟩
+    wp_auto
+    icases pending_done C.onWire c n Hparse $$ Hpending with ⟨Hqueued, Hpending⟩
+    imod http_turn C.onWire γ c rs ss n r Hss Hmsg $$ Hinv Hc Hqueued Hlc1 with ⟨Hc, Hpre⟩
     ihave Hw : (ownWriter «$r0_ptr» .initial : IProp GF) $$ [«$r0»]
     · unfold ownWriter Response.initial
       iexists slice.nil
@@ -202,40 +204,45 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
       isplitl []
       · rw [List.map_nil]; iapply ownSlice_nil
       · iapply ownSliceCap_empty _ rfl (by decide)
-    wp_apply Hh $$ [$Hr $Hw $Hpre] as %v ⟨Hw, %Hvalid, Hpost⟩
+    rw [onWire_pre]
+    wp_apply Hh $$ [Hr Hrfields $Hw $Hpre] as %v ⟨Hw, %Hvalid, Hpost⟩
+    · iexists rfields
+      iframe
     unfold ownWriter
     icases Hw with ⟨%fields, Hw, Hfields, -⟩
     have Hstatus : v.status < 2 ^ 64 := by have := Hvalid.1.2.1; omega
     wp_auto
-    wp_apply wp_renderResponse v fields _ r.wantsClose Hstatus $$ Hfields as -
-    wp_apply wp_Write C γ c rs ss n (some r) v r.wantsClose Hvalid Hss Hn Hmsg
+    wp_apply wp_renderResponse v fields _ r.wantsClose (decide (r.method = go!"HEAD")) Hstatus
+      $$ Hfields as -
+    have Hrenders := renders_render r.method r.wantsClose Hvalid
+    rw [show ascii "HEAD" = go!"HEAD" by decide] at Hrenders
+    wp_apply wp_Write C.onWire γ c rs ss n (some r) (v.onWire r.method) _ Hss Hrenders Hmsg
       $$ [$Hinv $Hc Hpost] as %ok Hc
-    · unfold Contract.owed; iexact Hpost
+    · unfold Contract.owed
+      iapply onWire_post C ⟨c, n⟩ r v $$ Hpost
     cases ok with
     | false =>
       wp_auto
       wp_for_post
-      wp_apply wp_Close C γ c $$ Hinv
+      wp_apply wp_Close C.onWire γ c $$ Hinv
       iapply HΦ; itrivial
     | true =>
     simp only [↓reduceIte]
-    cases r.wantsClose with
+    cases Hclose : r.wantsClose with
     | true =>
       wp_auto
       wp_for_post
-      wp_apply wp_Close C γ c $$ Hinv
+      wp_apply wp_Close C.onWire γ c $$ Hinv
       iapply HΦ; itrivial
     | false =>
+    rw [Hclose] at Hrenders
     wp_auto
     wp_for_post
     iframe
-    iexists rest, rs, ss ++ v.render false, n + 1
+    iexists rest, rs, ss ++ v.render false (decide (r.method = go!"HEAD")), n + 1
     iframe
     ipureintro
-    refine ⟨Hleft.done Hparse, Hss.render Hvalid false, ?_⟩
-    have := messages_render Hvalid false []
-    rw [List.append_nil, messages_more parseResponse_stable (bs := []) (by decide)] at this
-    rw [Hss, this, List.length_append, Hn]; rfl
+    exact ⟨Hleft.done Hparse, Hss.next Hmethod Hrenders⟩
 
 /-- `Serve` keeps the contract, whatever the application. -/
 theorem wp_Serve : Serve.spec (GF := GF) := by
@@ -247,7 +254,7 @@ theorem wp_Serve : Serve.spec (GF := GF) := by
   ihave HI : (iprop(True) : IProp GF) $$ []
   · itrivial
   wp_for HI
-  wp_apply wp_Accept C γ l $$ Hinv as %c Hc
+  wp_apply wp_Accept C.onWire γ l $$ Hinv as %c Hc
   wp_apply wp_fork $$ [Hc]
   · wp_apply wp_serveConn C γ c h $$ [$Hinv $Hh $Hc]
     ipureintro; simp

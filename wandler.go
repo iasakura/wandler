@@ -117,14 +117,16 @@ func serveConn(c uint64, h Handler) {
 			continue
 		}
 		if verdict == refused {
-			tcp.Write(c, renderResponse(400, nil, "Bad Request\n", true))
+			tcp.Write(c, renderResponse(400, nil, "Bad Request\n", true, false))
 			break
 		}
-		// The request belongs to the handler from its call on.
+		// The request belongs to the handler from its call on. A HEAD request is answered as any
+		// other, and the response is sent without its body.
 		closing := wantsClose(r)
+		headOnly := r.Method == "HEAD"
 		w := &ResponseWriter{status: 200}
 		h.ServeHTTP(w, r)
-		if !tcp.Write(c, renderResponse(w.status, w.fields, w.body, closing)) || closing {
+		if !tcp.Write(c, renderResponse(w.status, w.fields, w.body, closing, headOnly)) || closing {
 			break
 		}
 		buf = rest
