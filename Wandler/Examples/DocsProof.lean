@@ -4,6 +4,7 @@ The handlers of examples/docs/docs.go follow the model of `Wandler/Examples/Docs
 module
 
 public import Perennial.Proof.sync.Link
+public import Wandler.App.Mux
 public import Wandler.Examples.DocsContract
 public import Wandler.Proof.Request
 public import Wandler.Proof.Writer
@@ -245,11 +246,20 @@ def isTokenSource (f : GoFunc) : IProp GF :=
 instance isTokenSource_persistent (f : GoFunc) : Persistent (isTokenSource (GF := GF) f) := by
   unfold isTokenSource; infer_instance
 
+/-- The functions of the routes that `New` adds, with what they do in the model. -/
+def serverRoutes (s : Loc) : List (Route (GoFunc × RouteProcedure Docs.DocAction Docs.DocResult)) :=
+  let method (name : GoString) : GoFunc := methods (go.GoType.PointerType Server.ty) name #s
+  List.zipWith (fun f route => route.map (f, ·))
+    [method go!"serveLogin", method go!"serveLogout", method go!"serveRead", method go!"serveShare",
+      method go!"serveUnshare"]
+    Docs.docRoutes
+
 def isServer (s : Loc) : IProp GF :=
   iprop(∃ (server : Server) (γ : internal.sync.LockNames),
     "#Hs" ∷ s ↦□ server ∗
     "#Hmu" ∷ sync.isMutex γ server.mu' (serverInv settings names server) ∗
     "#HnewToken" ∷ isTokenSource server.newToken' ∗
+    "#Hmux" ∷ wandler.isMux server.mux' ((serverRoutes (GF := GF) s).map (Route.map (·.1))) ∗
     "#Happ" ∷ (app settings).isApp names)
 
 instance isServer_persistent (s : Loc) : Persistent (isServer (GF := GF) settings names s) := by
@@ -612,113 +622,153 @@ theorem wp_login (s w : Loc) (user password : GoString) :
 
 /-! ## The server -/
 
-theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) :
-    ∀ requestId : ReqId,
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docs ∗
-        isServer settings names s ∗ ownRequest r request ∗ ownWriter w .initial ∗
-        (app settings).remaining names requestId (Docs.docProcedure request) }}
-      (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"ServeHTTP")) (Val #w)) (Val #r))
-    {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
-        (app settings).remaining names requestId (.respond response) }} := by
-  intro requestId
-  wp_start as ⟨#Hserver, Hr, Hw, Hleft⟩
-  unfold Docs.docProcedure Docs.loginOf
-  wp_auto
-  wp_apply wp_Request_Match $$ [$Hr] as %user %isLogin ⟨Hr, %Hlogin⟩
-  rw [show request.match? (ascii "POST") (ascii "/login/") = _ from Hlogin]
-  cases isLogin with
-  | true =>
-    simp only [↓reduceIte, Option.map_some]
-    unfold ownRequest
-    icases Hr with ⟨%fields, Hr, Hfields⟩
-    wp_auto
-    wp_apply wp_login $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
-    iapply HΦ $$ Hanswer
-  | false =>
-  simp only [Bool.false_eq_true, ↓reduceIte, Option.map_none]
+theorem wp_requireToken (w r : Loc) (request : Wandler.Request) :
+    {{ (ownRequest r request ∗ ownWriter w .initial : IProp GF) }}
+      (App (App (Val (@! requireToken)) (Val #w)) (Val #r))
+    {{ RET (PairV #(Docs.tokenOf request) #(decide (Docs.tokenOf request ≠ [])));
+        ownRequest r request ∗
+        ownWriter w (if Docs.tokenOf request = [] then Docs.forbidden else .initial) }} := by
+  wp_start as ⟨Hr, Hw⟩
   wp_auto
   wp_apply wp_Request_Cookie $$ [$Hr] as Hr
   rw [show request.cookie go!"token" = Docs.tokenOf request from rfl]
   by_cases Hempty : Docs.tokenOf request = []
-  · rw [decide_true_of Hempty, ite_eq_left Hempty]
+  · rw [decide_true_of Hempty, ite_eq_left Hempty, decide_false_of (not_not_intro Hempty), Hempty]
     wp_auto
     wp_apply wp_forbid $$ [$Hw] as Hw
-    iapply HΦ $$ %Docs.forbidden
+    iapply HΦ
     iframe
-    ipureintro; decide
-  rw [decide_false_of Hempty, ite_eq_right Hempty]
-  generalize Docs.tokenOf request = token
-  unfold Docs.tokenProcedure
+  · rw [decide_false_of Hempty, ite_eq_right Hempty, decide_true_of Hempty]
+    wp_auto
+    iapply HΦ
+    iframe
+
+theorem serveLogin_does (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docs -∗
+      isServer settings names s -∗
+      (app settings).does names (methods (go.GoType.PointerType Server.ty) go!"serveLogin" #s)
+        fun request values =>
+          Docs.loginProcedure (segmentOf values (ascii "user")) request.body := by
+  iintro #Hpkg #Hserver
+  unfold App.does
+  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
+  wp_method_call
+  wp_call
+  wp_auto
+  wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
+  rw [show (Param.values values go!"user").headD [] = segmentOf values (ascii "user") from rfl]
   unfold ownRequest
   icases Hr with ⟨%fields, Hr, Hfields⟩
   wp_auto
-  rw [show ascii "POST" = go!"POST" from rfl, show ascii "/logout" = go!"/logout" from rfl]
-  wp_join (v := #(decide (request.method = go!"POST" ∧ request.target = go!"/logout"))) at
-    (if: _ then _ else #false) with [r Hr]
-  · by_cases Hmethod : request.method = go!"POST"
-    · rw [decide_true_of Hmethod]
-      wp_auto
-      iframe
-      ipureintro
-      simp only [Hmethod, _root_.true_and]
-    · rw [decide_false_of Hmethod]
-      wp_auto
-      iframe
-      ipureintro
-      simp only [Hmethod, _root_.false_and, _root_.decide_false]
-  by_cases Hlogout : request.method = go!"POST" ∧ request.target = go!"/logout"
-  · rw [decide_true_of Hlogout, ite_eq_left Hlogout]
+  wp_apply wp_login $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
+  iapply HΦ $$ Hanswer
+
+theorem serveLogout_does (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docs -∗
+      isServer settings names s -∗
+      (app settings).does names (methods (go.GoType.PointerType Server.ty) go!"serveLogout" #s)
+        fun request _ => Docs.withToken request Docs.logoutProcedure := by
+  iintro #Hpkg #Hserver
+  unfold App.does
+  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
+  wp_method_call
+  wp_call
+  wp_auto
+  wp_apply wp_requireToken $$ [$Hr $Hw] as ⟨Hr, Hw⟩
+  by_cases Hempty : Docs.tokenOf request = []
+  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_true, Bool.not_true]
+    wp_auto
+    iapply HΦ $$ %Docs.forbidden
+    iframe
+    ipureintro; decide
+  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_false, Bool.not_false]
     wp_auto
     wp_apply wp_logout $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
-  rw [decide_false_of Hlogout, ite_eq_right Hlogout]
-  ihave Hr : ownRequest r request $$ [Hr Hfields]
-  · unfold ownRequest
-    iexists fields
-    iframe
+
+theorem serveRead_does (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docs -∗
+      isServer settings names s -∗
+      (app settings).does names (methods (go.GoType.PointerType Server.ty) go!"serveRead" #s)
+        fun request values => Docs.withToken request fun token =>
+          Docs.readProcedure token (segmentOf values (ascii "doc")) := by
+  iintro #Hpkg #Hserver
+  unfold App.does
+  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
+  wp_method_call
+  wp_call
   wp_auto
-  wp_apply wp_Request_Match $$ [$Hr] as %doc %found ⟨Hr, %Hmatch⟩
-  rw [show request.match? (ascii "GET") (ascii "/docs/") = _ from Hmatch]
-  cases found with
-  | true =>
-    simp only [↓reduceIte]
+  wp_apply wp_requireToken $$ [$Hr $Hw] as ⟨Hr, Hw⟩
+  by_cases Hempty : Docs.tokenOf request = []
+  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_true, Bool.not_true]
     wp_auto
+    iapply HΦ $$ %Docs.forbidden
+    iframe
+    ipureintro; decide
+  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_false, Bool.not_false]
+    wp_auto
+    wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
+    rw [show (Param.values values go!"doc").headD [] = segmentOf values (ascii "doc") from rfl]
     wp_apply wp_read $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
-  | false =>
-  simp only [Bool.false_eq_true, ↓reduceIte]
+
+theorem serveShare_does (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docs -∗
+      isServer settings names s -∗
+      (app settings).does names (methods (go.GoType.PointerType Server.ty) go!"serveShare" #s)
+        fun request values => Docs.withToken request fun token =>
+          Docs.shareProcedure token (segmentOf values (ascii "doc")) request.body := by
+  iintro #Hpkg #Hserver
+  unfold App.does
+  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
+  wp_method_call
+  wp_call
   wp_auto
-  wp_apply wp_Request_Match $$ [$Hr] as %doc %found ⟨Hr, %Hmatch⟩
-  rw [show request.match? go!"POST" (ascii "/share/") = _ from Hmatch]
-  cases found with
-  | true =>
-    simp only [↓reduceIte]
+  wp_apply wp_requireToken $$ [$Hr $Hw] as ⟨Hr, Hw⟩
+  by_cases Hempty : Docs.tokenOf request = []
+  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_true, Bool.not_true]
+    wp_auto
+    iapply HΦ $$ %Docs.forbidden
+    iframe
+    ipureintro; decide
+  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_false, Bool.not_false]
+    wp_auto
+    wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
+    rw [show (Param.values values go!"doc").headD [] = segmentOf values (ascii "doc") from rfl]
     unfold ownRequest
     icases Hr with ⟨%fields, Hr, Hfields⟩
     wp_auto
     wp_apply wp_share $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
-  | false =>
-  simp only [Bool.false_eq_true, ↓reduceIte]
+
+theorem serveUnshare_does (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docs -∗
+      isServer settings names s -∗
+      (app settings).does names (methods (go.GoType.PointerType Server.ty) go!"serveUnshare" #s)
+        fun request values => Docs.withToken request fun token =>
+          Docs.unshareProcedure token (segmentOf values (ascii "doc")) request.body := by
+  iintro #Hpkg #Hserver
+  unfold App.does
+  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
+  wp_method_call
+  wp_call
   wp_auto
-  wp_apply wp_Request_Match $$ [$Hr] as %doc %found ⟨Hr, %Hmatch⟩
-  rw [show request.match? go!"POST" (ascii "/unshare/") = _ from Hmatch]
-  cases found with
-  | true =>
-    simp only [↓reduceIte]
+  wp_apply wp_requireToken $$ [$Hr $Hw] as ⟨Hr, Hw⟩
+  by_cases Hempty : Docs.tokenOf request = []
+  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_true, Bool.not_true]
+    wp_auto
+    iapply HΦ $$ %Docs.forbidden
+    iframe
+    ipureintro; decide
+  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_false, Bool.not_false]
+    wp_auto
+    wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
+    rw [show (Param.values values go!"doc").headD [] = segmentOf values (ascii "doc") from rfl]
     unfold ownRequest
     icases Hr with ⟨%fields, Hr, Hfields⟩
     wp_auto
     wp_apply wp_unshare $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
-  | false =>
-  simp only [Bool.false_eq_true, ↓reduceIte]
-  wp_auto
-  wp_apply wp_ResponseWriter_WriteHeader w _ 404 (by omega) $$ [$Hw] as Hw
-  wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-  iapply HΦ $$ %{ status := 404, body := ascii "Not Found\n" }
-  iframe
-  ipureintro; decide
 
 /-- `New` makes a server, from maps that represent the initial state of the model. -/
 theorem wp_New (newToken : GoFunc) (passwordsMap contentsMap readersMap : GoMap)
@@ -734,7 +784,10 @@ theorem wp_New (newToken : GoFunc) (passwordsMap contentsMap readersMap : GoMap)
   wp_start as ⟨#HnewToken, Hpasswords, Hcontents, Hreaders, #Happ, Hstate⟩
   wp_auto
   iapply wp_fupd
+  wp_apply wandler.wp_NewMux as %m Hmux
   wp_apply (wp_map_make1 (K := GoString) (V := session)) with %sessions Hsessions
+  trace_state
+  stop
   irename «$r0» => Hs
   irename «$v1» => Hmu
   generalize «$v1_ptr» = mu at *

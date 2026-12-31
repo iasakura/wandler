@@ -397,6 +397,27 @@ theorem routing_refused {routes : List (Route Handler)} {request : Request} {res
   · cases h; simp [IsMuxResponse]
   · split at h <;> cases h <;> simp [IsMuxResponse]
 
+/-! ## The paths of two common patterns -/
+
+theorem Pattern.matches_constant {text : Bytes} {segments : List Bytes}
+    (h : Pattern.matches [.constant text] segments) : segments = [text] := by
+  match segments, h with
+  | [segment], h => simp_all [Pattern.matches, PatternSegment.matches]
+  | [], h => cases h
+  | _ :: _ :: _, h => simp [Pattern.matches] at h
+
+theorem Pattern.matches_constant_named {text name : Bytes} {segments : List Bytes}
+    (h : Pattern.matches [.constant text, .named name] segments) :
+    ∃ segment, segments = [text, segment] ∧ segment ≠ [] ∧
+      segmentOf (Pattern.values [.constant text, .named name] segments) name = segment := by
+  match segments, h with
+  | [first, segment], h =>
+    simp only [Pattern.matches, PatternSegment.matches, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨segment, by rw [h.1], h.2.1, by simp [Pattern.values, segmentOf, Param.values]⟩
+  | [], h => cases h
+  | [_], h => simp [Pattern.matches] at h
+  | _ :: _ :: _ :: _, h => simp [Pattern.matches] at h
+
 /-! ## Listing the allowed methods, as the Go code does -/
 
 /-- A route with this method matches the path. -/
