@@ -4,7 +4,7 @@ Requests, responses and events can be the values of ghost state, which needs cou
 module
 
 public import Perennial.Proof.ProofPrelude
-public import Wandler.Http.History
+public import Wandler.Net.Specs
 
 @[expose] public section
 

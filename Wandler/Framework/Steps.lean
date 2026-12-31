@@ -361,7 +361,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable (C : Contract GF) (γ : GName)
 
 theorem wp_httpAccept (l : w64) (Φ : val → IProp GF) :
-    ⊢ httpInvAt γ C -∗ (∀ c : w64, ownConn γ c [] [] -∗ Φ #c) -∗
+    ⊢ httpInvAt γ C -∗ (∀ c : w64, ownConn γ (tcpConn GF c) [] [] -∗ Φ #c) -∗
       WP (ExternalOp tcpExt.name "Accept" (Val #l)) {{ Φ }} := by
   iintro #Hinv HΦ
   iapply wp_tcpAccept
@@ -371,22 +371,23 @@ theorem wp_httpAccept (l : w64) (Φ : val → IProp GF) :
   iexists h
   iframe Hh
   iintro %c %Hc Hh
-  imod Hdone $$ %c %Hc Hh with Hc
+  imod Hdone $$ %(tcpConn GF c) %Hc Hh with Hc
   imodintro
   iapply HΦ $$ Hc
 
 theorem wp_httpRead (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
-    ⊢ httpInvAt γ C -∗ ownConn γ c rs ss -∗
-      ((ownConn γ c rs ss -∗ Φ (PairV #(go!"") #false)) ∧
-       (∀ d : GoString, ⌜d ≠ []⌝ -∗ ownConn γ c (rs ++ d) ss -∗
+    ⊢ httpInvAt γ C -∗ ownConn γ (tcpConn GF c) rs ss -∗
+      ((ownConn γ (tcpConn GF c) rs ss -∗ Φ (PairV #(go!"") #false)) ∧
+       (∀ d : GoString, ⌜d ≠ []⌝ -∗ ownConn γ (tcpConn GF c) (rs ++ d) ss -∗
          ([∗list] k ↦ m ∈ newRequests rs d,
-           C.given ⟨c, (messages parseRequest parseRequest_stable.lt rs).length + k⟩ m) -∗
+           C.given ⟨tcpConn GF c,
+             (messages parseRequest parseRequest_stable.lt rs).length + k⟩ m) -∗
          Φ (PairV #d #true))) -∗
       WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) {{ Φ }} := by
   iintro #Hinv Hc HΦ
   iapply wp_tcpRead
   iintro Hlc
-  imod http_recv C γ c rs ss $$ Hinv Hc Hlc with ⟨%h, Hh, Hdone⟩
+  imod http_recv C γ (tcpConn GF c) rs ss $$ Hinv Hc Hlc with ⟨%h, Hh, Hdone⟩
   imodintro
   iexists h
   iframe Hh
@@ -410,17 +411,18 @@ theorem wp_httpRespond (c : w64) (rs ss : Bytes) (n : Nat) (m : Option Request) 
     (closing : Bool) (hv : v.Valid) (hss : Settled ss)
     (hn : (messages parseResponse parseResponse_stable.lt ss).length = n)
     (hm : (messages parseRequest parseRequest_stable.lt rs)[n]? = some m) (Φ : val → IProp GF) :
-    ⊢ httpInvAt γ C -∗ ownConn γ c rs ss -∗ C.owed ⟨c, n⟩ v m -∗
-      ((ownConn γ c rs (ss ++ v.render closing) -∗ Φ #true) ∧ Φ #false) -∗
+    ⊢ httpInvAt γ C -∗ ownConn γ (tcpConn GF c) rs ss -∗ C.owed ⟨tcpConn GF c, n⟩ v m -∗
+      ((ownConn γ (tcpConn GF c) rs (ss ++ v.render closing) -∗ Φ #true) ∧ Φ #false) -∗
       WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(v.render closing : GoString))))
         {{ Φ }} := by
   iintro #Hinv Hc Howed HΦ
   iapply wp_tcpWrite c (v.render closing) (fun rest => iprop(∃ a, ⌜v.render closing = a ++ rest⌝ ∗
-    ownConn γ c rs (ss ++ a) ∗ (⌜rest = []⌝ ∨ C.owed ⟨c, n⟩ v m))) Φ $$ [] [Hc Howed] [HΦ]
+    ownConn γ (tcpConn GF c) rs (ss ++ a) ∗ (⌜rest = []⌝ ∨ C.owed ⟨tcpConn GF c, n⟩ v m))) Φ
+    $$ [] [Hc Howed] [HΦ]
   · iintro !> %d₁ %d₂ %Hd ⟨%a, %Ha, Hc, Howed⟩ Hlc
     icases Howed with (%Hnil | Howed)
     · exact absurd (List.append_eq_nil_iff.1 Hnil).1 Hd
-    imod http_send C γ c rs ss a d₁ d₂ n m v closing hv hss (by simpa using Ha) Hd hn hm
+    imod http_send C γ (tcpConn GF c) rs ss a d₁ d₂ n m v closing hv hss (by simpa using Ha) Hd hn hm
       $$ Hinv Hc Howed Hlc with ⟨%h, Hh, Hdone⟩
     imodintro
     iexists h
@@ -452,7 +454,7 @@ theorem wp_httpClose (c : w64) (Φ : val → IProp GF) :
     ⊢ httpInvAt γ C -∗ Φ #() -∗ WP (ExternalOp tcpExt.name "Close" (Val #c)) {{ Φ }} := by
   iintro #Hinv HΦ
   iapply wp_tcpClose
-  imod http_close C γ c $$ Hinv with ⟨%h, Hh, Hdone⟩
+  imod http_close C γ (tcpConn GF c) $$ Hinv with ⟨%h, Hh, Hdone⟩
   imodintro
   iexists h
   iframe Hh

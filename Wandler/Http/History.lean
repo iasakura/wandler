@@ -22,8 +22,14 @@ namespace Wandler
 
 /-! ## Bytes -/
 
-/-- A connection, by the number the network layer gave it. -/
-abbrev Conn := BitVec 64
+/-- A connection: the run of the server that accepted it, and the number that the network layer
+gave it in that run. A server that has crashed and started again gives out the same numbers, so the
+number alone is not a name. The program sees only the number. -/
+structure Conn where
+  /-- How often the server had started before. -/
+  run : Nat
+  number : BitVec 64
+deriving Repr, DecidableEq
 
 inductive NetEvent where
   | accept (c : Conn)

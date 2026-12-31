@@ -42,19 +42,20 @@ theorem wp_Listen (addr : GoString) :
 
 theorem wp_Accept (C : Contract GF) (γ : GName) (l : w64) :
     {{ httpInvAt γ C }} (App (Val (@! tcp.Accept)) (Val #l))
-    {{ (c : w64), RET #c; ownConn γ c [] [] }} := by
+    {{ (c : w64), RET #c; ownConn γ (tcpConn GF c) [] [] }} := by
   wp_start as #Hinv
   iapply wp_httpAccept C γ l Φ $$ Hinv
   iintro %c Hc
   iapply HΦ $$ Hc
 
 theorem wp_Read (C : Contract GF) (γ : GName) (c max : w64) (rs ss : Bytes) :
-    {{ httpInvAt γ C ∗ ownConn γ c rs ss }}
+    {{ httpInvAt γ C ∗ ownConn γ (tcpConn GF c) rs ss }}
       (App (App (Val (@! tcp.Read)) (Val #c)) (Val #max))
     {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
-        if ok then ownConn γ c (rs ++ d) ss ∗
-          [∗list] k ↦ m ∈ newRequests rs d, C.given ⟨c, (requests rs).length + k⟩ m
-        else ownConn γ c rs ss }} := by
+        if ok then ownConn γ (tcpConn GF c) (rs ++ d) ss ∗
+          [∗list] k ↦ m ∈ newRequests rs d,
+            C.given ⟨tcpConn GF c, (requests rs).length + k⟩ m
+        else ownConn γ (tcpConn GF c) rs ss }} := by
   wp_start as ⟨#Hinv, Hc⟩
   iapply wp_httpRead C γ c max rs ss Φ $$ Hinv Hc
   isplit
@@ -71,10 +72,10 @@ theorem wp_Write (C : Contract GF) (γ : GName) (c : w64) (rs ss : Bytes) (n : N
     (m : Option Wandler.Request) (v : Response) (closing : Bool) (hv : v.Valid) (hss : Settled ss)
     (hn : (messages Wandler.parseResponse parseResponse_stable.lt ss).length = n)
     (hm : (requests rs)[n]? = some m) :
-    {{ httpInvAt γ C ∗ ownConn γ c rs ss ∗ C.owed ⟨c, n⟩ v m }}
+    {{ httpInvAt γ C ∗ ownConn γ (tcpConn GF c) rs ss ∗ C.owed ⟨tcpConn GF c, n⟩ v m }}
       (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(v.render closing : GoString)))
     {{ (ok : Bool), RET #ok;
-        if ok then ownConn γ c rs (ss ++ v.render closing) else True }} := by
+        if ok then ownConn γ (tcpConn GF c) rs (ss ++ v.render closing) else True }} := by
   wp_start as ⟨#Hinv, Hc, Howed⟩
   iapply wp_httpRespond C γ c rs ss n m v closing hv hss hn hm Φ $$ Hinv Hc Howed
   isplit
@@ -120,7 +121,7 @@ theorem pending_done (C : Contract GF) (c : Conn) {buf rest : Bytes} {r : Wandle
       rw [show n + 1 + k = n + (k + 1) by omega]) $$ Hrest
 
 theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk) :
-    {{ httpInvAt γ C ∗ isHandler C h ∗ ownConn γ c [] [] }}
+    {{ httpInvAt γ C ∗ isHandler C h ∗ ownConn γ (tcpConn GF c) [] [] }}
       (App (App (Val (@! serveConn)) (Val #c)) (Val #(interface.ok h)))
     {{ RET #(); (True : IProp GF) }} := by
   wp_start as ⟨#Hinv, #Hhandler, Hc⟩
@@ -130,7 +131,7 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
   wp_auto
   ihave HI : (∃ (buf rs ss : GoString) (n : Nat),
       "buf" ∷ buf_ptr ↦ buf ∗
-      "Hc" ∷ ownConn γ c rs ss ∗ "Hpending" ∷ pending C c buf n ∗
+      "Hc" ∷ ownConn γ (tcpConn GF c) rs ss ∗ "Hpending" ∷ pending C (tcpConn GF c) buf n ∗
       "%Hleft" ∷ ⌜Left rs buf n⌝ ∗ "%Hss" ∷ ⌜Settled ss⌝ ∗
       "%Hn" ∷ ⌜(messages Wandler.parseResponse parseResponse_stable.lt ss).length = n⌝ : IProp GF)
       $$ [buf Hc]
@@ -193,8 +194,8 @@ theorem wp_serveConn (C : Contract GF) (γ : GName) (c : w64) (h : GoInterfaceOk
         messages_done parseRequest_stable Hparse]; rfl
     wp_auto_lc 1
     wp_apply wp_wantsClose $$ [$Hr] as Hr
-    icases pending_done C c n Hparse $$ Hpending with ⟨Hqueued, Hpending⟩
-    imod http_turn C γ c rs ss n r Hn Hmsg $$ Hinv Hc Hqueued Hlc1 with ⟨Hc, Hpre⟩
+    icases pending_done C (tcpConn GF c) n Hparse $$ Hpending with ⟨Hqueued, Hpending⟩
+    imod http_turn C γ (tcpConn GF c) rs ss n r Hn Hmsg $$ Hinv Hc Hqueued Hlc1 with ⟨Hc, Hpre⟩
     ihave Hw : (ownWriter «$r0_ptr» .initial : IProp GF) $$ [«$r0»]
     · unfold ownWriter Response.initial
       iexists slice.nil
