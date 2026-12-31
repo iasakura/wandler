@@ -1,0 +1,58 @@
+/-
+What clients see of a server for a model.
+
+The model of an application says what its handlers answer. The server sends the response to a
+`HEAD` request without its body, so what clients see is the history on the wire (`wire`,
+`Wandler/Framework/Wire.lean`) of a history that the model produces: `App.ProducesOnWire`.
+`ofApp_wire_good` is the main theorem about models, for the invariant that `Serve` keeps.
+-/
+module
+
+public import Wandler.App.Contract
+public import Wandler.Framework.Wire
+
+@[expose] public section
+
+noncomputable section
+
+namespace Wandler
+
+open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
+
+/-- `history` is what clients may see of a server for `A`: the history on the wire of what `A`
+produces, which is the history of what the handlers answered. -/
+def App.ProducesOnWire (A : App) (history : List Event) : Prop :=
+  ∃ answers, A.Produces answers ∧ wire answers = history
+
+section app
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
+variable [go_gctx : GoGlobalContext]
+variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
+variable (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] (names : AppNames)
+
+/-- At any moment, the HTTP history computed from the network's record is well-formed, and it is
+what clients see of a history that the model `A` produces. -/
+theorem ofApp_wire_good (networkHistory : List NetEvent) :
+    ⊢ httpInv (GF := GF) (Contract.ofApp A names).onWire -∗
+      A.isApp names -∗
+      tcpHalf (extGlobalGS tcpExt) networkHistory ={⊤, ∅}=∗
+      ⌜Wf (httpOf networkHistory) ∧ A.ProducesOnWire (httpOf networkHistory)⌝ := by
+  iintro #Hinv #Happ Hnet
+  iapply httpInv_good _ A.ProducesOnWire ∅ networkHistory $$ Hinv [] Hnet
+  rw [onWire_inv]
+  iintro ⟨%answers, Hanswers, >%Hwire⟩
+  rw [ofApp_inv]
+  icases Hanswers with ⟨>Hh, -⟩
+  unfold App.isApp
+  imod inv_acc (E := ⊤ ∖ ↑httpN) (N := appN) appN_sub $$ Happ with ⟨>Hbody, -⟩
+  unfold App.body
+  icases Hbody with ⟨%H, %state, %log, Hh', -, -, ⟨%trace, %Hrun, %HT⟩, -⟩
+  icases ghostVar_agree _ _ _ _ _ $$ Hh Hh' with %Heq
+  subst Heq
+  iapply fupd_mask_intro_discard Std.LawfulSet.empty_subset
+  ipureintro
+  exact ⟨_, ⟨trace, state, _, Hrun, HT⟩, Hwire⟩
+
+end app
+
+end Wandler

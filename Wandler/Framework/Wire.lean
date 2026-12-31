@@ -192,6 +192,66 @@ theorem wire_refuse {H : List Event} (wf : Wf H) {i : ReqId} (h : .bad i ∈ H) 
     wire (H ++ [.resp i v]) = wire H ++ [.resp i v] := by
   rw [wire_snoc, wireEvent, methodIn_bad wf h, Response.onWire_of_ne (by decide)]
 
+/-! ### From the history on the wire back to what handlers answered -/
+
+theorem wireFrom_eq_cons {past H : List Event} {e : Event} {rest : List Event}
+    (h : wireFrom past H = e :: rest) :
+    ∃ e' H', H = e' :: H' ∧ wireEvent past e' = e ∧ wireFrom (past ++ [e']) H' = rest := by
+  cases H with
+  | nil => cases h
+  | cons e' H' =>
+    simp only [wireFrom, List.cons.injEq] at h
+    exact ⟨e', H', rfl, h.1, h.2⟩
+
+theorem wireFrom_eq_append {past H A B : List Event} (h : wireFrom past H = A ++ B) :
+    ∃ A' B', H = A' ++ B' ∧ wireFrom past A' = A ∧ wireFrom (past ++ A') B' = B := by
+  induction A generalizing past H with
+  | nil => exact ⟨[], H, rfl, rfl, by simpa using h⟩
+  | cons a A ih =>
+    obtain ⟨e', H', rfl, he, hrest⟩ := wireFrom_eq_cons h
+    obtain ⟨A', B', rfl, hA, hB⟩ := ih hrest
+    exact ⟨e' :: A', B', rfl, by simp [wireFrom, he, hA], by simpa [List.append_assoc] using hB⟩
+
+/-- A request on the wire is the request that arrived. -/
+theorem wireEvent_eq_req {past : List Event} {e : Event} {i : ReqId} {r : Request}
+    (h : wireEvent past e = .req i r) : e = .req i r := by
+  cases e <;> simp_all [wireEvent]
+
+/-- A response on the wire is what a client gets of a response that a handler gave. -/
+theorem wireEvent_eq_resp {past : List Event} {e : Event} {i : ReqId} {v : Response}
+    (h : wireEvent past e = .resp i v) :
+    ∃ v', e = .resp i v' ∧ v'.onWire (methodIn past i) = v := by
+  cases e with
+  | resp j w =>
+    simp only [wireEvent, Event.resp.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨w, rfl, rfl⟩
+  | req j r => simp [wireEvent] at h
+  | bad j => simp [wireEvent] at h
+  | junk j => simp [wireEvent] at h
+
+theorem Response.onWire_status (method : Bytes) (v : Response) :
+    (v.onWire method).status = v.status := by
+  unfold Response.onWire; split <;> rfl
+
+/-- A response that has a body on the wire is the response that the handler gave. -/
+theorem Response.onWire_of_body {method : Bytes} {v : Response} (h : (v.onWire method).body ≠ []) :
+    v.onWire method = v := by
+  by_cases hm : method = ascii "HEAD"
+  · simp [Response.onWire, hm] at h
+  · simp [Response.onWire, hm]
+
+/-- A response in the history on the wire stands, at the same place, for a response that a handler
+gave. -/
+theorem wire_split {H before after : List Event} {i : ReqId} {v : Response}
+    (h : wire H = before ++ .resp i v :: after) :
+    ∃ before' v' after', H = before' ++ .resp i v' :: after' ∧ wire before' = before ∧
+      v'.onWire (methodIn before' i) = v ∧ wireFrom (before' ++ [.resp i v']) after' = after := by
+  obtain ⟨before', rest, rfl, hb, hrest⟩ := wireFrom_eq_append h
+  obtain ⟨e', after', rfl, he, hafter⟩ := wireFrom_eq_cons hrest
+  obtain ⟨v', rfl, hv⟩ := wireEvent_eq_resp he
+  exact ⟨before', v', after', rfl, hb, by simpa using hv, by simpa using hafter⟩
+
 /-! ## The contract on the wire -/
 
 open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
@@ -265,7 +325,7 @@ def Contract.onWire (C : Contract GF) : Contract GF where
 /-- What `httpInv C.onWire` holds of the history on the wire: it is `wire H` for a history `H` of
 what handlers answered that `C` accepts. -/
 theorem onWire_inv (C : Contract GF) (H : List Event) :
-    C.onWire.inv H ⊣⊢ iprop(∃ H', C.inv H' ∗ ⌜wire H' = H⌝) := .rfl
+    C.onWire.inv H = iprop(∃ H', C.inv H' ∗ ⌜wire H' = H⌝) := rfl
 
 theorem onWire_pre (C : Contract GF) : C.onWire.pre = C.pre := rfl
 
@@ -283,7 +343,7 @@ theorem onWire_post (C : Contract GF) (i : ReqId) (r : Request) (v : Response) :
 
 /-- A server starts from the empty history. -/
 theorem onWire_start (C : Contract GF) : C.inv [] ⊢ C.onWire.inv [] := by
-  show C.inv [] ⊢ iprop(∃ H', C.inv H' ∗ ⌜wire H' = []⌝)
+  rw [onWire_inv]
   iintro HC
   iexists []
   iframe HC

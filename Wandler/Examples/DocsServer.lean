@@ -160,7 +160,7 @@ theorem wp_fail (message : GoString) :
 
 theorem wp_main (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docs ∗
-        httpInv (.ofApp docsApp names) ∗ docsApp.isApp names ∗
+        httpInv (Contract.ofApp docsApp names).onWire ∗ docsApp.isApp names ∗
         docsApp.modelState names settings.initial }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -271,7 +271,7 @@ def program : Expr :=
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
 theorem wp_program (names : AppNames) :
-    ⊢@{IProp GF} httpInv (.ofApp docsApp names) -∗ docsApp.isApp names -∗
+    ⊢@{IProp GF} httpInv (Contract.ofApp docsApp names).onWire -∗ docsApp.isApp names -∗
       docsApp.modelState names settings.initial -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ Hstate Hgs
@@ -300,7 +300,7 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : Execution program history threads machine) :
-    (Wf (httpOf history) ∧ docsApp.Produces (httpOf history)) ∧
+    (Wf (httpOf history) ∧ docsApp.ProducesOnWire (httpOf history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   refine docsApp.adequacy program (fun {hG} names sameContext => ?_) execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
@@ -309,9 +309,11 @@ theorem program_adequate (execution : Execution program history threads machine)
   exact wp_program names
 
 /-- What clients see is what the framework promises to every application (`Wf`) and what the model
-allows. The model does not say how many responses a request gets, or in which order they leave. -/
+allows: the history of what the model answers, with the responses to `HEAD` requests sent without
+their bodies (`App.ProducesOnWire`). The model does not say how many responses a request gets, or
+in which order they leave. -/
 theorem program_correct (execution : Execution program history threads machine) :
-    Wf (httpOf history) ∧ docsApp.Produces (httpOf history) := (program_adequate execution).1
+    Wf (httpOf history) ∧ docsApp.ProducesOnWire (httpOf history) := (program_adequate execution).1
 
 theorem program_safe (execution : Execution program history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
@@ -325,8 +327,12 @@ theorem plan_needs_alice (execution : Execution program history threads machine)
     ∃ (loginId : ReqId) (login : Wandler.Request), .req loginId login ∈ before ∧
       login.method = ascii "POST" ∧ login.target = ascii "/login/alice" ∧
       login.body = ascii "a-secret" := by
-  obtain ⟨⟨_, produces⟩, -⟩ := program_adequate execution
-  rw [sent] at produces
+  obtain ⟨⟨_, answers, produces, onWire⟩, -⟩ := program_adequate execution
+  -- the response with the document is one that the model gave: it has a body
+  rw [sent] at onWire
+  obtain ⟨before', response', after', rfl, rfl, sentAs, -⟩ := wire_split onWire
+  obtain rfl : response' = response := by
+    rw [← sentAs, Response.onWire_of_body (by rw [sentAs, shown]; decide)]
   obtain ⟨doc, content, i, login, user, password, reader, right, arrived, asks⟩ :=
     Docs.document_needs_login rfl rfl (fun token user h => by
         simp [settings, Docs.DocState.tokenStatus] at h) produces
@@ -339,7 +345,7 @@ theorem plan_needs_alice (execution : Execution program history threads machine)
     · exact List.mem_singleton.1 reader
     · simp at reader
   cases right
-  exact ⟨i, login, arrived, post, target, body⟩
+  exact ⟨i, login, mem_wire_req.2 arrived, post, target, body⟩
 
 /-- Once the response to a logout has left, a GET request that arrives later with the same token
 does not succeed. -/
@@ -354,9 +360,20 @@ theorem logout_works (execution : Execution program history threads machine)
     (isGet : get.method = ascii "GET")
     (sameToken : get.cookie (ascii "token") = logout.cookie (ascii "token")) :
     response.status ≠ 200 := by
-  obtain ⟨⟨wf, produces⟩, -⟩ := program_adequate execution
-  rw [order] at wf produces
-  exact Docs.no_get_after_logout produces wf asked isLogout succeeded isGet sameToken
+  obtain ⟨⟨wf, answers, produces, onWire⟩, -⟩ := program_adequate execution
+  have wf' : Wf answers := (wf_wire answers).1 (by rw [onWire]; exact wf)
+  -- the same events, in the history of what the model answered
+  rw [order] at onWire
+  obtain ⟨before', loggedOut', rest, rfl, rfl, sentAs, onWire⟩ := wire_split onWire
+  obtain ⟨between', rest, rfl, -, onWire⟩ := wireFrom_eq_append onWire
+  obtain ⟨arrival, rest, rfl, isRequest, onWire⟩ := wireFrom_eq_cons onWire
+  obtain rfl := wireEvent_eq_req isRequest
+  obtain ⟨afterArrival', rest, rfl, -, onWire⟩ := wireFrom_eq_append onWire
+  obtain ⟨answer, later', rfl, isResponse, -⟩ := wireFrom_eq_cons onWire
+  obtain ⟨response', rfl, rfl⟩ := wireEvent_eq_resp isResponse
+  rw [Response.onWire_status]
+  refine Docs.no_get_after_logout produces wf' (mem_wire_req.1 asked) isLogout ?_ isGet sameToken
+  rw [← succeeded, ← sentAs, Response.onWire_status]
 
 end executions
 

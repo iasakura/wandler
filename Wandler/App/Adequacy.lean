@@ -10,7 +10,7 @@ module
 
 public import Perennial.GooseLang.CrashLang
 public import Perennial.GooseLang.InitAdequacy
-public import Wandler.App.Contract
+public import Wandler.App.Wire
 
 @[expose] public section
 
@@ -97,27 +97,29 @@ theorem netHistory_ctx {GF : BundledGFunctors} [G : GooseGlobalGS .hasLC GF]
   sep_elim_left
 
 /-- If `program` is proved with the resources of the application `A`, then in each of its
-executions the HTTP history is one that `A` produces, no thread has panicked, and none is stuck. -/
+executions the HTTP history is what clients see of a history that `A` produces
+(`App.ProducesOnWire`), no thread has panicked, and none is stuck. -/
 theorem App.adequacy (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] (program : Expr)
     (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
       hG.goose_localGS.goose_go_local_context = lctx →
-      ⊢@{IProp serverGF} httpInv (.ofApp A names) -∗ A.isApp names -∗
+      ⊢@{IProp serverGF} httpInv (Contract.ofApp A names).onWire -∗ A.isApp names -∗
         A.modelState names A.initial -∗
         ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
     {history : List NetEvent} {threads : List Expr} {machine : CfgState}
     (execution : Execution program history threads machine) :
-    (Wf (httpOf history) ∧ A.Produces (httpOf history)) ∧
+    (Wf (httpOf history) ∧ A.ProducesOnWire (httpOf history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, start, steps, rfl⟩ := execution
   -- the resources of `A`, from the empty record of the network
   have resources [hG : HeapGS .hasLC serverGF] :
       ⊢@{IProp serverGF} extsGlobalStart (GF := serverGF) g.globalWorld ={⊤}=∗
-        ∃ names : AppNames, httpInv (.ofApp A names) ∗ A.isApp names ∗
+        ∃ names : AppNames, httpInv (Contract.ofApp A names).onWire ∗ A.isApp names ∗
           A.modelState names A.initial := by
     iintro Hg
     ihave Hh := netHistory_start g.globalWorld $$ Hg
     rw [show extGlobal tcpExt g.globalWorld = [] from start.history]
     imod A.start with ⟨%names, Hstate, #Happ, Hinv⟩
+    ihave Hinv := onWire_start (Contract.ofApp A names) $$ Hinv
     imod httpInv_alloc $$ Hh Hinv with Hhttp
     imodintro
     iexists names
@@ -130,7 +132,8 @@ theorem App.adequacy (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] 
     omega
   refine ⟨?_, ?_⟩
   · refine goose_invariance (GF := serverGF) (n + 1) (n + 2) program σ g
-      (fun w => Wf (httpOf (extGlobal tcpExt w)) ∧ A.Produces (httpOf (extGlobal tcpExt w)))
+      (fun w => Wf (httpOf (extGlobal tcpExt w)) ∧
+        A.ProducesOnWire (httpOf (extGlobal tcpExt w)))
       ⟨trivial, trivial⟩ ⟨trivial, trivial⟩ ?_ steps (by omega) start.threads below
     intro hG _ _ Hlctx
     iintro Hg _ Hgs _
@@ -143,7 +146,7 @@ theorem App.adequacy (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] 
       · iintro %v _; itrivial
     · iintro %w Hw
       ihave Hw := netHistory_ctx w $$ Hw
-      iapply ofApp_good A names $$ Hhttp Happ Hw
+      iapply ofApp_wire_good A names $$ Hhttp Happ Hw
   · have := goose_adequacy (GF := serverGF) (n + 1) (n + 2) program σ g (fun v => v = #())
       (fun p h => intoVal_ne_PanicV () p h.symm)
       ⟨trivial, trivial⟩ ⟨trivial, trivial⟩ ?_ n κs threads machine steps (by omega)

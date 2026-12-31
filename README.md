@@ -68,13 +68,13 @@ of these relations that Wandler supports.
 | What the invariant gives at any moment (`httpInv_good`), and an example application (`pure_good`) | proved |
 | Any application can give its handlers the fact that every earlier request of the connection has its response (`Contract.ordered`) | proved |
 | The Go parser and printer compute the Lean ones (`Wandler/Proof/Parse.lean`, `Wandler/Proof/Render.lean`) | proved |
-| **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`) | proved |
+| **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`). The invariant is about what clients see: what the handlers answer, with the responses to `HEAD` requests sent without their bodies (`Contract.onWire` in `Wandler/Framework/Wire.lean`) | proved |
 | Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
-| Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
+| Every history of a server with the contract of a model is one that the model produces (`ofApp_good`), as clients see it (`ofApp_wire_good`) | proved, from the framework's invariant |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`) | proved |
-| **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is one of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
+| **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is what clients see of a history of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
 
 So one program is verified from `main` to the bytes on the network. The theorems in the last row do
 not mention Iris. This is one of them, where `Execution` is the operational semantics of Go and
@@ -103,7 +103,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Http/Abnf.lean`, `Rfc3986.lean`, `Rfc9110.lean`, `Rfc9112.lean`, `Supported.lean` | what an HTTP/1.1 message is, rule by rule as in the RFCs, and which messages Wandler does not read |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
-| `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
+| `Wandler/Framework/` | `Contract`, the interface between the framework and an application, the framework's invariant, and what clients see of what handlers answer (`Wire.lean`) |
 | `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, their contract, and what a proof in Iris says of executions |
 | `Wandler/Examples/` | the model of that application, the proof that its handlers follow it, and the theorems about the program |
 | `Wandler/Spec/` | the specification of `Serve` |
@@ -111,7 +111,8 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
 
 To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl.lean`,
-`Wandler/Framework/Contract.lean` and `Wandler/Spec/Serve.lean`, in this order. For what a message
+`Wandler/Framework/Contract.lean`, the definitions of `wire` and `Contract.onWire` in
+`Wandler/Framework/Wire.lean`, and `Wandler/Spec/Serve.lean`, in this order. For what a message
 is, put RFC 9112 beside `Wandler/Http/Rfc9112.lean` (and RFC 3986 and RFC 9110 beside the files with
 their numbers), then read `Wandler/Http/Supported.lean` and the statements of the theorems in
 `Wandler/Http/Agree.lean` and `Wandler/Http/Unique.lean`. The parsers in `Wandler/Http/Message.lean`
@@ -122,7 +123,7 @@ last section of `Wandler/Examples/DocsServer.lean`.
 
 ## Limits
 
-The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`, `HEAD`,
+The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`,
 `CONNECT` and hosts in brackets (IPv6 addresses, in `Host` or in the target) get a 400. `Supported`
 in `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers cannot stream a response, and `Content-Length` and `Connection`
 are the server's to write. There are no timeouts. All theorems are about safety: a server that never answers satisfies them.

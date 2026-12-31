@@ -73,6 +73,33 @@ func TestStatus(t *testing.T) {
 	}
 }
 
+// The answer to a HEAD request is the head of the handler's response, with the Content-Length of
+// its body, and the connection goes on after it.
+func TestHead(t *testing.T) {
+	addr := serve(t, echo)
+	client := &http.Client{Transport: &http.Transport{MaxConnsPerHost: 1}, Timeout: 10 * time.Second}
+	for _, method := range []string{"HEAD", "GET", "HEAD"} {
+		req, err := http.NewRequest(method, "http://"+addr+"/a", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		want := method + " /a "
+		if method == "HEAD" {
+			if err != nil || resp.StatusCode != 200 || len(got) != 0 || resp.ContentLength != int64(len(want)) {
+				t.Errorf("HEAD: %d %q, Content-Length %d, %v", resp.StatusCode, got, resp.ContentLength, err)
+			}
+		} else if err != nil || string(got) != want {
+			t.Errorf("GET: %q %v", got, err)
+		}
+	}
+}
+
 // A response with the status 204 or 304 has no body and no Content-Length, and the connection
 // goes on after it: the client reads the next response where this one ends.
 func TestNoBody(t *testing.T) {
