@@ -8,8 +8,11 @@ It reads one query per line, with byte strings in hex, and answers each on one l
   `done <method> <target> <name>:<value>,... <body> <rest> <wantsClose>`
 * `render <status> <name>:<value>,... <body> <closing>`: `invalid` if a handler may not give the
   response, or its bytes
+* `segments <target>`: `none`, or `some <segment>,...`
+* `query <target>` and `form <Content-Type> <body>`: `none`, or `some <name>:<value>,...`
 -/
 import Wandler.Http.Message
+import Wandler.Http.Url
 
 open Wandler
 
@@ -31,8 +34,28 @@ def readFields (s : List Char) : List Field :=
     | [name, value] => ⟨ofHex name.toList, ofHex value.toList⟩
     | _ => ⟨[], []⟩
 
+def showParams (params : Option (List Param)) : String :=
+  match params with
+  | none => "none"
+  | some params =>
+    "some " ++ ",".intercalate (params.map fun p => s!"{toHex p.name}:{toHex p.value}")
+
+def answerUrl (kind : String) (arguments : List Bytes) : String :=
+  match kind, arguments with
+  | "segments", [target] =>
+    match Request.pathSegments ⟨[], target, [], []⟩ with
+    | none => "none"
+    | some segments => "some " ++ ",".intercalate (segments.map toHex)
+  | "query", [target] => showParams (Request.query ⟨[], target, [], []⟩)
+  | "form", [contentType, body] =>
+    showParams (Request.form ⟨[], [], [⟨ascii "Content-Type", contentType⟩], body⟩)
+  | _, _ => "?"
+
 def answer (line : String) : String :=
-  match (line.splitOn " ").map String.toList with
+  let words := line.splitOn " "
+  if ["segments", "query", "form"].contains (words.headD "") then
+    answerUrl (words.headD "") (words.tail.map fun word => ofHex word.toList)
+  else match words.map String.toList with
   | [_, bs] =>
     match parseRequest (ofHex bs) with
     | .more => "more"
