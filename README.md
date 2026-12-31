@@ -56,6 +56,7 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | Where a message ends does not depend on how TCP cuts the stream (`parse_append_done`, `parse_append_bad`) | proved |
 | A response the framework writes, with the header fields the handler added, reads back as itself (`parseResponse_render`) | proved |
 | Clients cannot make a history ill-formed (`wf_recv`) | proved |
+| For HTTP/2: the meaning of a block of compressed header fields (HPACK, RFC 7541) is a relation, `IsFieldBlock`. A block has at most one meaning (`IsFieldBlock.unique`), a decoder in Lean finds it (`decode_iff`), and what an encoder in Lean writes reads back as itself (`encode_ok`). The Go code does not use this yet | proved |
 | Specifications of the network operations against the model (`Wandler/Net/Specs.lean`) | proved |
 | Accepting, receiving, taking a request to the handler, responding and closing keep the framework's invariant, and pass `queued`, `pre` and `post` between it and the connection (`Wandler/Framework/Steps.lean`) | proved |
 | What the invariant gives at any moment (`httpInv_good`), and an example application (`pure_good`) | proved |
@@ -94,6 +95,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `tcp/` | the network, trusted |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
+| `Wandler/Http/Hpack/` | what a compressed block of header fields means in HTTP/2, with a decoder and an encoder. `scripts/hpack_tables.py` takes the tables and the examples from the text of the RFC |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
 | `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, their contract, and what a proof in Iris says of executions |
@@ -106,7 +108,8 @@ To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl
 `Wandler/Framework/Contract.lean` and `Wandler/Spec/Serve.lean`, in this order. For applications,
 read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
 `Wandler/Examples/Docs.lean`. For the program, read `Execution` in `Wandler/App/Adequacy.lean` and the
-last section of `Wandler/Examples/DocsServer.lean`.
+last section of `Wandler/Examples/DocsServer.lean`. For compressed header fields, read
+`Wandler/Http/Hpack/Spec.lean` next to RFC 7541.
 
 ## Limits
 
