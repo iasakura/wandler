@@ -8,3 +8,4 @@ import Wandler.Examples.DocsServer
 import Wandler.Spec.Serve
 import Wandler.Proof.Serve
 import Wandler.Proof.Kv
+import Wandler.Examples.DocsDbProof
