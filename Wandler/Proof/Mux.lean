@@ -1174,10 +1174,100 @@ theorem isMux_isHandler (C : Contract GF) (m : Loc) (routes : List (Route GoFunc
   unfold isMux
   icases Hmux with ⟨%s, %entries, #Hm, #Hs, #Hpatterns, ⟨%Hentries, %Hunambiguous, %Htokens⟩⟩
   subst Hentries
+  iStructNamed Hm
   wp_auto
   wp_apply wp_Request_PathSegments $$ [$Hr] as %segs %readable ⟨Hr, Hsegs⟩
-  trace_state
-  sorry
+  generalize Hroutes : entries.map (·.1) = routes at *
+  cases readable with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    icases Hsegs with %Hsegs
+    have Hrouting : routing routes request = .refused { status := 400, body := ascii "Bad Request\n" } := by
+      rw [routing, Hsegs]
+    imod others requestId request _ Hrouting $$ Hpre with Hpost
+    wp_auto
+    wp_apply wp_ResponseWriter_WriteHeader w _ 400 (by omega) $$ [$Hw] as Hw
+    wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
+    iapply HΦ $$ %{ status := 400, body := ascii "Bad Request\n" }
+    iframe
+    ipureintro; decide
+  | true =>
+  simp only [↓reduceIte]
+  icases Hsegs with ⟨%segments, %Hsegments, Hsegs⟩
+  unfold ownRequest
+  icases Hr with ⟨%fields, Hr, Hfields⟩
+  wp_auto
+  subst Hroutes
+  wp_apply wp_choose s segs entries request.method segments (DFrac.own 1) Hunambiguous
+    $$ [$Hs $Hpatterns $Hsegs] as %chosen %found ⟨Hsegs, Hchoice⟩
+  cases Hchosen : chosenRoute (entries.map (·.1)) request.method segments with
+  | some route =>
+    obtain ⟨Hmem, Hmatches, -⟩ := chosenRoute_spec Hchosen
+    have Hrouting : routing (entries.map (·.1)) request =
+        .found route.handler (route.pattern.values segments) := by
+      rw [routing, Hsegments]; simp only [Hchosen]
+    have Hsame : route.pattern.length = segments.length := Classical.byContradiction fun h => by
+      have := (Route.matches_iff.1 Hmatches).2
+      rw [Pattern.matches_length h] at this; cases this
+    unfold isChoice
+    icases Hchoice with ⟨%pattern, ⟨%Hfound, %Hroute⟩, #Hpattern⟩
+    subst Hfound Hroute
+    wp_auto
+    wp_apply wp_namedSegments pattern segs route.pattern segments DFrac.discard (DFrac.own 1) Hsame
+      $$ [$Hpattern $Hsegs] as %values Hvalues
+    ihave #Hroute := Hroutes $$ %route %Hmem
+    unfold handlesRoute
+    wp_apply Hroute $$ [Hr Hfields Hw Hvalues Hpre] as %response Hanswer
+    · iframe Hw Hvalues Hpre
+      isplitr
+      · ipureintro; exact Hrouting
+      · unfold ownRequest
+        iexists fields
+        iframe
+    wp_auto
+    iapply HΦ $$ Hanswer
+  | none =>
+    unfold isChoice
+    icases Hchoice with %Hfound
+    subst Hfound
+    wp_auto
+    wp_apply wp_allowedMethods s segs entries segments (DFrac.own 1) Htokens
+      $$ [$Hs $Hpatterns $Hsegs] as Hsegs
+    have Hnonempty : ∀ method ∈ Wandler.allowedMethods (entries.map (·.1)) segments, method ≠ [] := by
+      intro method h
+      obtain ⟨route, mem, -, rfl⟩ := mem_allowedMethods.1 h
+      exact (Htokens route mem).1
+    have Hempty := intercalate_eq_nil (sep := ascii ", ") Hnonempty
+    by_cases Hnone : Wandler.allowedMethods (entries.map (·.1)) segments = []
+    · have Hrouting : routing (entries.map (·.1)) request =
+          .refused { status := 404, body := ascii "Not Found\n" } := by
+        rw [routing, Hsegments]; simp only [Hchosen, Hnone]
+      imod others requestId request _ Hrouting $$ Hpre with Hpost
+      rw [decide_true_of (Hempty.2 Hnone)]
+      wp_auto
+      wp_apply wp_ResponseWriter_WriteHeader w _ 404 (by omega) $$ [$Hw] as Hw
+      wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
+      iapply HΦ $$ %{ status := 404, body := ascii "Not Found\n" }
+      iframe
+      ipureintro; decide
+    · let allow : Wandler.Field := ⟨ascii "Allow",
+        (ascii ", ").intercalate (Wandler.allowedMethods (entries.map (·.1)) segments)⟩
+      have Hrouting : routing (entries.map (·.1)) request = .refused
+          { status := 405, fields := [allow], body := ascii "Method Not Allowed\n" } := by
+        rw [routing, Hsegments]
+        simp only [Hchosen]
+        rfl
+      have Hvalid := routing_refused_valid Htokens Hrouting
+      imod others requestId request _ Hrouting $$ Hpre with Hpost
+      rw [decide_false_of (mt Hempty.1 Hnone)]
+      wp_auto
+      wp_apply wp_ResponseWriter_WriteHeader w _ 405 (by omega) $$ [$Hw] as Hw
+      wp_apply wp_ResponseWriter_AddHeader w _ (⟨go!"Allow", allow.value⟩ : Wandler.Field)
+        (Hvalid.2 allow (List.mem_singleton.2 rfl)) $$ [$Hw] as Hw
+      wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
+      iapply HΦ $$ %{ status := 405, fields := [allow], body := ascii "Method Not Allowed\n" }
+      iframe
+      ipureintro; exact Hvalid
 
 end github_com.iasakura.wandler
 
