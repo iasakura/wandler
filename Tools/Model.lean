@@ -12,8 +12,11 @@ It reads one query per line, with byte strings in hex, and answers each on one l
 * `query <target>` and `form <Content-Type> <body>`: `none`, or `some <name>:<value>,...`
 * `route <method>:<pattern>,... <method> <target>`: `invalid` if a `Mux` may not have these routes, or
   `found <method>:<pattern> <name>:<value>,...`, or `refused <status> <allowed methods>`
+* `hpack <block> ...`: what the blocks of one connection say, one answer for each block:
+  `<name>:<value>,...;<table>;<maximum size>`, or `bad` for the first one that is refused
 -/
 import Wandler.Http.Message
+import Wandler.Http.Hpack.Decode
 import Wandler.Http.RoutesFacts
 
 open Wandler
@@ -72,11 +75,28 @@ def answerRoute (routes method target : String) : String :=
       | .refused response =>
         s!"refused {response.status} " ++ ",".intercalate (response.fields.map fun f => toHex f.value)
 
+def writeFields (fields : List Field) : String :=
+  ",".intercalate (fields.map fun f => s!"{toHex f.name}:{toHex f.value}")
+
+/-- `Hpack.Accepts`, for one block after another. -/
+def answerHpack (table : Hpack.Table) : List String → List String
+  | [] => []
+  | block :: blocks =>
+    match Hpack.decode Hpack.maxTable table (ofHex block.toList) with
+    | none => ["bad"]
+    | some (fields, table) =>
+      if Hpack.listSize fields ≤ Hpack.maxList then
+        s!"{writeFields fields};{writeFields table.entries};{table.maxSize}" ::
+          answerHpack table blocks
+      else ["bad"]
+
 def answer (line : String) : String :=
   let words := line.splitOn " "
   if ["segments", "query", "form"].contains (words.headD "") then
     answerUrl (words.headD "") (words.tail.map fun word => ofHex word.toList)
   else if let ["route", routes, method, target] := words then answerRoute routes method target
+  else if let "hpack" :: blocks := words then
+    " ".intercalate (answerHpack ⟨[], Hpack.maxTable⟩ blocks)
   else match words.map String.toList with
   | [_, bs] =>
     match parseRequest (ofHex bs) with
