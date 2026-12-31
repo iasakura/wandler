@@ -67,7 +67,7 @@ of these relations that Wandler supports.
 | Accepting, receiving, taking a request to the handler, responding and closing keep the framework's invariant, and pass `queued`, `pre` and `post` between it and the connection (`Wandler/Framework/Steps.lean`) | proved |
 | What the invariant gives at any moment (`httpInv_good`), and an example application (`pure_good`) | proved |
 | Any application can give its handlers the fact that every earlier request of the connection has its response (`Contract.ordered`) | proved |
-| The Go parser and printer compute the Lean ones (`Wandler/Proof/Parse.lean`, `Wandler/Proof/Render.lean`) | proved |
+| The Go parser and printer compute the Lean ones, and the parser does so however the stream is cut into reads (`Wandler/Proof/Parse.lean`, `Wandler/Proof/Reader.lean`, `Wandler/Proof/Render.lean`) | proved |
 | **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`), and when it returns, no handler is running (`wp_Serve_returns`) | proved |
 | Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
@@ -97,7 +97,7 @@ token tells nothing about the document (`login_may_return_content`).
 
 | Path | |
 |---|---|
-| `wandler.go`, `server.go`, `message.go` | the server and the HTTP/1.1 parser |
+| `wandler.go`, `server.go`, `reader.go`, `message.go` | the server and the HTTP/1.1 parser |
 | `tcp/` | the network, trusted |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |

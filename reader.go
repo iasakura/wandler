@@ -1,16 +1,16 @@
 package wandler
 
 // A requestReader reads the requests that arrive on a connection. It reads a head once, and does
-// not look at a body before all of it has arrived. So its time grows with the number of bytes, and
-// not with how many pieces they arrive in.
+// not look at a body before all of it has arrived. So its time is proportional to the number of
+// bytes, however they are cut into pieces.
 type requestReader struct {
 	// buf holds the bytes that have arrived and are not read yet.
 	buf []byte
-	// If request is nil, buf starts with a request, and no empty line starts in its first searched
-	// bytes.
+	// If request is nil, buf starts with the head of the next request, and no empty line starts in
+	// its first searched bytes.
 	searched uint64
-	// If request is not nil, it is the request whose head was read last, without its body, which
-	// has length bytes and is at the start of buf.
+	// If request is not nil, it is the next request, without its body. The body has length bytes, and
+	// is at the start of buf.
 	request *Request
 	length  uint64
 }

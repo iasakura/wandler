@@ -1,6 +1,6 @@
 /-
-The Go parser computes the Lean one (`Wandler/Http/Message.lean`), in the form of
-`Wandler/Http/Cut.lean`.
+The Go functions that read a head compute `readRequestHead` of `Wandler/Http/Message.lean`, in the
+form of `Wandler/Http/Cut.lean`. `Wandler/Proof/Reader.lean` is about the whole request.
 -/
 module
 
