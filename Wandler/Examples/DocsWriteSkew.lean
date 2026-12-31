@@ -27,9 +27,9 @@ public import Wandler.Examples.DocsSnapshot
 
 noncomputable section
 
-namespace Wandler.Docs
+namespace Wandler.DocsSnapshot
 
-open Perennial
+open Perennial Docs
 
 /-! ## The server without the write of the token -/
 
@@ -499,4 +499,4 @@ theorem lateUnshare_not_model
 
 end model
 
-end Wandler.Docs
+end Wandler.DocsSnapshot
