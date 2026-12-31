@@ -3,7 +3,9 @@ The program `cmd/docs/main.go`. The last section has theorems about its executio
 operational semantics of Go defines (`Execution`, Wandler/App/Adequacy.lean). They do not mention
 Iris:
 
-* `program_correct`: the HTTP history is one that the model `docsApp` produces.
+* `program_correct`: the HTTP history is well-formed, so each request gets at most one response and
+  those of a connection are in the order of its requests, and it is one that the model `docsApp`
+  produces.
 * `program_safe`: no thread panics or gets stuck.
 * `plan_needs_alice`: a response whose body is the document leaves only after a request with
   Alice's password arrived.
@@ -306,9 +308,10 @@ theorem program_adequate (execution : Execution program history threads machine)
   letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
   exact wp_program names
 
-/-- What clients see is what the model allows. -/
+/-- What clients see is what the framework promises to every application (`Wf`) and what the model
+allows. The model does not say how many responses a request gets, or in which order they leave. -/
 theorem program_correct (execution : Execution program history threads machine) :
-    docsApp.Produces (httpOf history) := (program_adequate execution).1.2
+    Wf (httpOf history) ∧ docsApp.Produces (httpOf history) := (program_adequate execution).1
 
 theorem program_safe (execution : Execution program history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
