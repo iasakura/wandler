@@ -43,11 +43,19 @@ func parseRequest(buf string) (uint64, *Request, string) {
 	if end+4 > maxHead {
 		return refused, nil, ""
 	}
-	r, length, ok := parseHead(buf[:end])
+	r, length, chunked, ok := parseHead(buf[:end])
 	if !ok {
 		return refused, nil, ""
 	}
 	rest := buf[end+4:]
+	if chunked {
+		verdict, body, after := readChunked(rest)
+		if verdict != complete {
+			return verdict, nil, ""
+		}
+		r.Body = body
+		return complete, r, after
+	}
 	if uint64(len(rest)) < length {
 		return needMore, nil, ""
 	}
@@ -66,39 +74,40 @@ func headEnd(buf string) (uint64, bool) {
 	return 0, false
 }
 
-// parseHead reads the start line and the fields. It returns a request without a body and the
-// length of the body.
-func parseHead(head string) (*Request, uint64, bool) {
+// parseHead reads the start line and the fields. It returns a request without a body, and how
+// the body is delimited: by its length, or by the chunked transfer coding.
+func parseHead(head string) (*Request, uint64, bool, bool) {
 	line, rest, more, ok := cutLine(head)
 	if !ok {
-		return nil, 0, false
+		return nil, 0, false, false
 	}
 	method, target, proto, ok := parseRequestLine(line)
 	if !ok {
-		return nil, 0, false
+		return nil, 0, false, false
 	}
 	var fields []Field
 	for more {
 		line, rest, more, ok = cutLine(rest)
 		if !ok {
-			return nil, 0, false
+			return nil, 0, false, false
 		}
 		f, ok := parseField(line)
 		if !ok {
-			return nil, 0, false
+			return nil, 0, false, false
 		}
 		fields = append(fields, f)
 	}
-	length, ok := bodyLength(fields)
-	if !ok {
-		return nil, 0, false
+	// Only HTTP/1.1 has transfer codings.
+	length, chunked, ok := bodyLength(fields)
+	if !ok || chunked && proto != "HTTP/1.1" {
+		return nil, 0, false, false
 	}
 	// One Host at most, and in HTTP/1.1 one at least. Without a Host, host is "", which is valid.
 	host, hosts := lookup(fields, "host")
 	if hosts > 1 || !isHostPort(host) || hosts == 0 && proto != "HTTP/1.0" {
-		return nil, 0, false
+		return nil, 0, false, false
 	}
-	return &Request{Method: method, Target: target, Fields: fields, Proto: proto}, length, true
+	return &Request{Method: method, Target: target, Fields: fields, Proto: proto}, length, chunked, true
 }
 
 // cutLine cuts s at the first CRLF. more says whether there was one; ok is false if the line
@@ -185,31 +194,117 @@ func lookup(fields []Field, name string) (string, uint64) {
 	return value, count
 }
 
-// bodyLength is the length of the body, from Content-Length only. Two fields that could
-// disagree about it are refused, not reconciled.
-func bodyLength(fields []Field) (uint64, bool) {
-	_, encodings := lookup(fields, "transfer-encoding")
-	if encodings != 0 {
-		return 0, false
-	}
+// bodyLength says how the body is delimited: by its length, from Content-Length, or, if chunked
+// is true, by the one transfer coding "chunked". Fields that could disagree are refused, not
+// reconciled: two Content-Length fields, or a Content-Length with a Transfer-Encoding.
+func bodyLength(fields []Field) (uint64, bool, bool) {
+	coding, codings := lookup(fields, "transfer-encoding")
 	value, lengths := lookup(fields, "content-length")
+	if codings != 0 {
+		if codings != 1 || !equalLower(coding, "chunked") || lengths != 0 {
+			return 0, false, false
+		}
+		return 0, true, true
+	}
 	if lengths == 0 {
-		return 0, true
+		return 0, false, true
 	}
 	if lengths != 1 || value == "" {
-		return 0, false
+		return 0, false, false
 	}
 	n := uint64(0)
 	for i := uint64(0); i < uint64(len(value)); i++ {
 		if value[i] < '0' || value[i] > '9' {
-			return 0, false
+			return 0, false, false
 		}
 		n = n*10 + uint64(value[i]-'0')
 		if n > maxBody {
-			return 0, false
+			return 0, false, false
 		}
 	}
-	return n, true
+	return n, false, true
+}
+
+// readChunked reads a chunked body at the start of s (RFC 9112, section 7.1). When the verdict
+// is complete it returns the data of the chunks and the bytes after the body. Chunk extensions
+// and trailer fields are refused, and so is data of more than maxBody bytes.
+func readChunked(s string) (uint64, string, string) {
+	body := ""
+	for {
+		verdict, n, rest := chunkSize(s)
+		if verdict != complete {
+			return verdict, "", ""
+		}
+		if n == 0 {
+			return chunkedEnd(body, rest)
+		}
+		if n > maxBody-uint64(len(body)) {
+			return refused, "", ""
+		}
+		if uint64(len(rest)) < n+2 {
+			return needMore, "", ""
+		}
+		if rest[n] != '\r' || rest[n+1] != '\n' {
+			return refused, "", ""
+		}
+		body = body + rest[:n]
+		s = rest[n+2:]
+	}
+}
+
+// chunkSize reads the first line of a chunk: at most 16 hexadecimal digits, then CRLF. It
+// returns the value of the digits and what follows the line.
+func chunkSize(s string) (uint64, uint64, string) {
+	n := uint64(0)
+	i := uint64(0)
+	for i < uint64(len(s)) && isHex(s[i]) {
+		if i == 16 {
+			return refused, 0, ""
+		}
+		n = n*16 + hexValue(s[i])
+		i++
+	}
+	if uint64(len(s)) == i {
+		return needMore, 0, ""
+	}
+	if s[i] != '\r' {
+		return refused, 0, ""
+	}
+	if uint64(len(s)) == i+1 {
+		return needMore, 0, ""
+	}
+	if s[i+1] != '\n' || i == 0 {
+		return refused, 0, ""
+	}
+	return complete, n, s[i+2:]
+}
+
+// chunkedEnd reads what follows the last chunk: an empty line, as trailer fields are refused.
+func chunkedEnd(body string, s string) (uint64, string, string) {
+	if s == "" {
+		return needMore, "", ""
+	}
+	if s[0] != '\r' {
+		return refused, "", ""
+	}
+	if uint64(len(s)) == 1 {
+		return needMore, "", ""
+	}
+	if s[1] != '\n' {
+		return refused, "", ""
+	}
+	return complete, body, s[2:]
+}
+
+// hexValue is the value of a hexadecimal digit.
+func hexValue(b byte) uint64 {
+	if b <= '9' {
+		return uint64(b - '0')
+	}
+	if b <= 'F' {
+		return uint64(b - 'A' + 10)
+	}
+	return uint64(b - 'a' + 10)
 }
 
 // wantsClose says whether the connection is closed after the response: the client speaks
