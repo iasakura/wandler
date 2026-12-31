@@ -66,7 +66,7 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | Every target and every form has one reading or none (`Wandler/Http/Url.lean`), and whatever segments and parameters a client encodes, these are read (`read_encoded_target`, `read_encoded_form` in `Wandler/Http/UrlFacts.lean`) | proved |
 | `Header`, `PathSegments`, `Query`, `Form` and `Lookup` compute these readings (`Wandler/Proof/Url.lean`) | proved |
 | Where two routes of a `Mux` match a request, the more specific one gets it, and the order of the routes does not matter (`chosenRoute_eq_some`, `routing_perm` in `Wandler/Http/RoutesFacts.lean`) | proved |
-| **A `Mux` is a handler if the function of each route handles the requests that go to it** (`isMux_isHandler` in `Wandler/Proof/Mux.lean`). With a model, each route is proved on its own, without mention of the others (`App.mux_isHandler` in `Wandler/App/Routes.lean`) | proved |
+| **A `Mux` is a handler if the function of each route handles the requests that go to it** (`isMux_isHandler` in `Wandler/Proof/Mux.lean`). With a model, each route is proved on its own, without mention of the others (`App.mux_isHandler` in `Wandler/App/Mux.lean`) | proved |
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
@@ -74,8 +74,9 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is one of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
 
 So one program is verified from `main` to the bytes on the network. The theorems in the last row do
-not mention Iris. This is one of them, where `Execution` is the operational semantics of Go and
-`httpOf` reads the HTTP history off the bytes received and sent:
+not mention Iris. This is one of them, where `Execution` is the operational semantics of Go,
+`httpOf` reads the HTTP history off the bytes received and sent, and `pathSegments` are the decoded
+segments of the path:
 
 ```lean
 theorem plan_needs_alice (execution : Execution program history threads machine)
@@ -83,7 +84,8 @@ theorem plan_needs_alice (execution : Execution program history threads machine)
     (sent : httpOf history = before ++ .resp requestId response :: after)
     (shown : response.body = ascii "The plan is secret.\n") :
     ∃ (loginId : ReqId) (login : Wandler.Request), .req loginId login ∈ before ∧
-      login.method = ascii "POST" ∧ login.target = ascii "/login/alice" ∧
+      login.method = ascii "POST" ∧
+      login.pathSegments = some [ascii "login", ascii "alice"] ∧
       login.body = ascii "a-secret"
 ```
 

@@ -770,6 +770,57 @@ theorem serveUnshare_does (s : Loc) :
     wp_apply wp_unshare $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
 
+/-- Each function does what the model says of its route. -/
+theorem serverRoutes_do (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docs -∗
+      isServer settings names s -∗
+      [∗list] route ∈ serverRoutes (GF := GF) s,
+        (app settings).does names route.handler.1 route.handler.2 := by
+  iintro #Hpkg #Hserver
+  unfold serverRoutes Docs.docRoutes
+  simp only [List.zipWith, Route.map]
+  iapply BigSepL.bigSepL_cons.2
+  isplitl []
+  · iapply serveLogin_does settings names s $$ Hpkg Hserver
+  iapply BigSepL.bigSepL_cons.2
+  isplitl []
+  · iapply serveLogout_does settings names s $$ Hpkg Hserver
+  iapply BigSepL.bigSepL_cons.2
+  isplitl []
+  · iapply serveRead_does settings names s $$ Hpkg Hserver
+  iapply BigSepL.bigSepL_cons.2
+  isplitl []
+  · iapply serveShare_does settings names s $$ Hpkg Hserver
+  iapply BigSepL.bigSepL_cons.2
+  isplitl []
+  · iapply serveUnshare_does settings names s $$ Hpkg Hserver
+  iapply BigSepL.bigSepL_nil.2
+  iempintro
+
+theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) :
+    ∀ requestId : ReqId,
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docs ∗
+        isServer settings names s ∗ ownRequest r request ∗ ownWriter w .initial ∗
+        (app settings).remaining names requestId (Docs.docProcedure request) }}
+      (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"ServeHTTP")) (Val #w)) (Val #r))
+    {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
+        (app settings).remaining names requestId (.respond response) }} := by
+  intro requestId
+  wp_start as ⟨#Hserver, Hr, Hw, Hleft⟩
+  ihave #Hroutes := serverRoutes_do settings names s $$ Hpkg Hserver
+  unfold isServer
+  iNamed Hserver
+  ihave #Hhandler := (app settings).mux_isHandler names server.mux' (serverRoutes s) rfl $$ Hmux Hroutes
+  iStructNamed Hs
+  wp_auto
+  unfold isHandler
+  rw [show (Contract.ofApp (GF := GF) (app settings) names).pre = fun requestId request =>
+      (app settings).remaining names requestId (Docs.docProcedure request) from rfl,
+    show (Contract.ofApp (GF := GF) (app settings) names).post = fun requestId _ response =>
+      (app settings).remaining names requestId (.respond response) from rfl]
+  wp_apply Hhandler $$ [$Hr $Hw $Hleft] as %response Hanswer
+  iapply HΦ $$ Hanswer
+
 /-- `New` makes a server, from maps that represent the initial state of the model. -/
 theorem wp_New (newToken : GoFunc) (passwordsMap contentsMap readersMap : GoMap)
     (passwords contents : GMap GoString GoString) (readers : GMap Access Bool)
@@ -786,14 +837,36 @@ theorem wp_New (newToken : GoFunc) (passwordsMap contentsMap readersMap : GoMap)
   iapply wp_fupd
   wp_apply wandler.wp_NewMux as %m Hmux
   wp_apply (wp_map_make1 (K := GoString) (V := session)) with %sessions Hsessions
-  trace_state
-  stop
   irename «$r0» => Hs
-  irename «$v1» => Hmu
-  generalize «$v1_ptr» = mu at *
+  irename «$v2» => Hmu
+  generalize «$r0_ptr» = server at *
+  generalize «$v2_ptr» = mu at *
+  wp_apply wandler.wp_Mux_Handle m _ go!"/login/{user}" ⟨go!"POST", [.constant go!"login", .named go!"user"],
+    methods (go.GoType.PointerType Server.ty) go!"serveLogin" #server⟩
+    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
+  wp_apply wandler.wp_Mux_Handle m _ go!"/logout" ⟨go!"POST", [.constant go!"logout"],
+    methods (go.GoType.PointerType Server.ty) go!"serveLogout" #server⟩
+    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
+  wp_apply wandler.wp_Mux_Handle m _ go!"/docs/{doc}" ⟨go!"GET", [.constant go!"docs", .named go!"doc"],
+    methods (go.GoType.PointerType Server.ty) go!"serveRead" #server⟩
+    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
+  wp_apply wandler.wp_Mux_Handle m _ go!"/share/{doc}" ⟨go!"POST", [.constant go!"share", .named go!"doc"],
+    methods (go.GoType.PointerType Server.ty) go!"serveShare" #server⟩
+    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
+  wp_apply wandler.wp_Mux_Handle m _ go!"/unshare/{doc}" ⟨go!"POST", [.constant go!"unshare", .named go!"doc"],
+    methods (go.GoType.PointerType Server.ty) go!"serveUnshare" #server⟩
+    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
+  have fold {routes : List (Route GoFunc)}
+      (h : routes = (serverRoutes (GF := GF) server).map (Route.map (·.1))) :
+      wandler.ownMux (GF := GF) m routes ⊢
+        wandler.ownMux m ((serverRoutes (GF := GF) server).map (Route.map (·.1))) := h ▸ .rfl
+  ihave Hmux : wandler.ownMux m ((serverRoutes (GF := GF) server).map (Route.map (·.1))) $$ [Hmux]
+  · iapply fold ?_ $$ Hmux
+    rfl
+  imod wandler.ownMux_isMux $$ Hmux with #Hmux
   ipersist Hs
   imod sync.init_Mutex (serverInv settings names
-      ⟨newToken, mu, passwordsMap, contentsMap, readersMap, sessions⟩) ⊤ mu
+      ⟨m, newToken, mu, passwordsMap, contentsMap, readersMap, sessions⟩) ⊤ mu
     $$ Hmu [Hpasswords Hcontents Hreaders Hsessions Hstate] with ⟨%γ, #Hmu⟩
   · inext
     unfold serverInv
