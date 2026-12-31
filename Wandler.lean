@@ -1,4 +1,5 @@
 import Wandler.Http.Tests
+import Wandler.Http.Unique
 import Wandler.Framework.Order
 import Wandler.Framework.Prod
 import Wandler.Framework.Pure

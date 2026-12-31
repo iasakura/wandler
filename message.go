@@ -91,8 +91,8 @@ func parseHead(head string) (*Request, uint64, bool) {
 	if !ok {
 		return nil, 0, false
 	}
-	_, hosts := lookup(fields, "host")
-	if hosts != 1 {
+	host, hosts := lookup(fields, "host")
+	if hosts != 1 || !isHostPort(host) {
 		return nil, 0, false
 	}
 	return &Request{Method: method, Target: target, Fields: fields}, length, true
@@ -124,7 +124,7 @@ func parseRequestLine(line string) (string, string, bool) {
 		return "", "", false
 	}
 	target, version, ok := cutByte(rest, ' ')
-	if !ok || !isTarget(target) || version != "HTTP/1.1" {
+	if !ok || !isTarget(method, target) || version != "HTTP/1.1" {
 		return "", "", false
 	}
 	return method, target, true
@@ -261,13 +261,153 @@ func isTokenByte(b byte) bool {
 		b == '+' || b == '-' || b == '.' || b == '^' || b == '_' || b == '`' || b == '|' || b == '~'
 }
 
-func isTarget(s string) bool {
-	for i := uint64(0); i < uint64(len(s)); i++ {
-		if s[i] < 33 || s[i] > 126 {
+// isTarget says whether s is the target of a request with this method, which is not CONNECT:
+// "*" for OPTIONS, a path with or without a query, or an absolute URI (RFC 9112, section 3.2).
+func isTarget(method string, s string) bool {
+	if method == "OPTIONS" && s == "*" {
+		return true
+	}
+	return isOriginForm(s) || isAbsoluteURI(s)
+}
+
+// isOriginForm says whether s is a path that starts with "/", with or without a query.
+func isOriginForm(s string) bool {
+	if s == "" || s[0] != '/' {
+		return false
+	}
+	path, query, found := cutByte(s, '?')
+	if !found {
+		return isEncoded(s, ":@/")
+	}
+	return isEncoded(path, ":@/") && isEncoded(query, ":@/?")
+}
+
+// isAbsoluteURI says whether s is an absolute URI (RFC 3986, section 4.3) whose host, if it has
+// one, is not in brackets.
+func isAbsoluteURI(s string) bool {
+	scheme, rest, found := cutByte(s, ':')
+	if !found || !isScheme(scheme) {
+		return false
+	}
+	hier, query, found := cutByte(rest, '?')
+	if !found {
+		return isHierPart(rest)
+	}
+	return isHierPart(hier) && isEncoded(query, ":@/?")
+}
+
+// isHierPart says whether s is what an absolute URI has between its scheme and its query: "//",
+// an authority and a path, or a path alone.
+func isHierPart(s string) bool {
+	if uint64(len(s)) >= 2 && s[0] == '/' && s[1] == '/' {
+		authority, path, found := cutByte(s[2:], '/')
+		if !found {
+			return isAuthority(s[2:])
+		}
+		return isAuthority(authority) && isEncoded(path, ":@/")
+	}
+	return isEncoded(s, ":@/")
+}
+
+// isAuthority says whether s is user information, a host and a port, of which only the host is
+// required.
+func isAuthority(s string) bool {
+	userinfo, rest, found := cutByte(s, '@')
+	if !found {
+		return isHostPort(s)
+	}
+	return isEncoded(userinfo, ":") && isHostPort(rest)
+}
+
+// isHostPort says whether s is a host that is not in brackets, with or without a port: a valid
+// value of Host (RFC 9110, section 7.2).
+func isHostPort(s string) bool {
+	host, port, found := cutByte(s, ':')
+	if !found {
+		return isEncoded(s, "")
+	}
+	return isEncoded(host, "") && isDigits(port)
+}
+
+// isScheme says whether s is the scheme of a URI: a letter, then letters, digits, "+", "-" and ".".
+func isScheme(s string) bool {
+	if s == "" || !isAlpha(s[0]) {
+		return false
+	}
+	for i := uint64(1); i < uint64(len(s)); i++ {
+		if !isSchemeByte(s[i]) {
 			return false
 		}
 	}
-	return s != ""
+	return true
+}
+
+func isSchemeByte(b byte) bool {
+	return isDigit(b) || isAlpha(b) || b == '+' || b == '-' || b == '.'
+}
+
+func isDigits(s string) bool {
+	for i := uint64(0); i < uint64(len(s)); i++ {
+		if !isDigit(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// isEncoded says whether s is made of unreserved bytes, sub-delims, bytes of extra, and
+// percent-encoded bytes ("%" and two hexadecimal digits). The parts of a URI are such strings
+// (RFC 3986).
+func isEncoded(s string, extra string) bool {
+	n := uint64(len(s))
+	i := uint64(0)
+	for i < n {
+		b := s[i]
+		if b == '%' {
+			if n-i < 3 || !isHex(s[i+1]) || !isHex(s[i+2]) {
+				return false
+			}
+			i += 3
+			continue
+		}
+		if !isUnreserved(b) && !isSubDelim(b) && !hasByte(extra, b) {
+			return false
+		}
+		i++
+	}
+	return true
+}
+
+func hasByte(s string, b byte) bool {
+	for i := uint64(0); i < uint64(len(s)); i++ {
+		if s[i] == b {
+			return true
+		}
+	}
+	return false
+}
+
+func isDigit(b byte) bool {
+	return '0' <= b && b <= '9'
+}
+
+func isAlpha(b byte) bool {
+	return 'A' <= b && b <= 'Z' || 'a' <= b && b <= 'z'
+}
+
+func isHex(b byte) bool {
+	return isDigit(b) || 'A' <= b && b <= 'F' || 'a' <= b && b <= 'f'
+}
+
+// isUnreserved says whether b is an unreserved byte of a URI.
+func isUnreserved(b byte) bool {
+	return isDigit(b) || isAlpha(b) || b == '-' || b == '.' || b == '_' || b == '~'
+}
+
+// isSubDelim says whether b is a sub-delim of a URI.
+func isSubDelim(b byte) bool {
+	return b == '!' || b == '$' || b == '&' || b == '\'' || b == '(' || b == ')' || b == '*' ||
+		b == '+' || b == ',' || b == ';' || b == '='
 }
 
 func isFieldValue(s string) bool {
