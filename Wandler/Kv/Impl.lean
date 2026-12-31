@@ -8,7 +8,7 @@ checks that every key that the transaction read still has the value that it saw
 (`KvTxn.Current`), and writes (`KvTxn.apply`). So a transaction that commits is one step: the
 database is as the transaction saw it, and changes as the transaction asked.
 
-This is a specification of what `kv/kv.go` and the database behind it may do, for one server
+This is a specification of what `kv/` and the database behind it may do, for one server
 process:
 
 * `Begin` returns a number that no open transaction has.
@@ -22,7 +22,7 @@ process:
 What the model assumes of the real database: each `Get` and each `Commit` takes effect at one
 moment between its call and its return (the database is strict serializable for these
 operations), a `Commit` that failed has written nothing, and nothing else changes the database.
-`kv/sql.go` says which settings of which databases give that. The model has no crash of the
+`kv/store/sql.go` says which settings of which databases give that. The model has no crash of the
 server or of the database, no other program that writes, and no weaker isolation.
 
 When the program starts, the database may hold anything.

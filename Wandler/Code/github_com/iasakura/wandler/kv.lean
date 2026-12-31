@@ -21,48 +21,6 @@ end pkg_id
 
 namespace github_com.iasakura.wandler.kv
 
-noncomputable def Read.ty [GooseExts] [GoGlobalContext] : go.GoType :=
-  (go.GoType.Named go!"github.com/iasakura/wandler/kv.Read" [])
-
-attribute [irreducible] Read.ty
-
-noncomputable def Write.ty [GooseExts] [GoGlobalContext] : go.GoType :=
-  (go.GoType.Named go!"github.com/iasakura/wandler/kv.Write" [])
-
-attribute [irreducible] Write.ty
-
-noncomputable def Store.ty [GooseExts] [GoGlobalContext] : go.GoType :=
-  (go.GoType.Named go!"github.com/iasakura/wandler/kv.Store" [])
-
-attribute [irreducible] Store.ty
-
-noncomputable def txn.ty [GooseExts] [GoGlobalContext] : go.GoType :=
-  (go.GoType.Named go!"github.com/iasakura/wandler/kv.txn" [])
-
-attribute [irreducible] txn.ty
-
-noncomputable def Memory.ty [GooseExts] [GoGlobalContext] : go.GoType :=
-  (go.GoType.Named go!"github.com/iasakura/wandler/kv.Memory" [])
-
-attribute [irreducible] Memory.ty
-
-noncomputable def SQL.ty [GooseExts] [GoGlobalContext] : go.GoType :=
-  (go.GoType.Named go!"github.com/iasakura/wandler/kv.SQL" [])
-
-attribute [irreducible] SQL.ty
-
-opaque Read.underlying [GooseExts] [GoGlobalContext] : go.GoType
-
-opaque Write.underlying [GooseExts] [GoGlobalContext] : go.GoType
-
-opaque Store.underlying [GooseExts] [GoGlobalContext] : go.GoType
-
-opaque txn.underlying [GooseExts] [GoGlobalContext] : go.GoType
-
-opaque Memory.underlying [GooseExts] [GoGlobalContext] : go.GoType
-
-opaque SQL.underlying [GooseExts] [GoGlobalContext] : go.GoType
-
 opaque Failed [GooseExts] [GoGlobalContext] : val
 
 opaque Committed [GooseExts] [GoGlobalContext] : val
@@ -75,9 +33,6 @@ noncomputable def Use [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Begin [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv.Begin"
 
-noncomputable def find [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler/kv.find"
-
 noncomputable def Get [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv.Get"
 
@@ -87,53 +42,24 @@ noncomputable def Put [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Delete [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv.Delete"
 
-noncomputable def write [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler/kv.write"
-
 noncomputable def Commit [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv.Commit"
 
 noncomputable def Abort [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv.Abort"
 
-noncomputable def NewMemory [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler/kv.NewMemory"
-
-noncomputable def rolledBack [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler/kv.rolledBack"
-
 /-- The package variables goose does not translate (the `skip` entries of the package's
 goose config): no Lean name, allocation or initialization step, so no translated code names
 them. Trusted: not running each one's Go initializer is unobservable (it terminates, cannot
 panic, and has no effect beyond the variable), for the reason given.
 
-- `mu` (`var mu sync.Mutex`): The table from numbers to transactions and the choice of the database, used only by this
-package's trusted functions. Initializing them makes an empty map: it terminates, cannot panic,
-and nothing else can observe it.
-
-- `store` (`var store Store`): The table from numbers to transactions and the choice of the database, used only by this
-package's trusted functions. Initializing them makes an empty map: it terminates, cannot panic,
-and nothing else can observe it.
-
-- `last` (`var last uint64 // the last number given out`): The table from numbers to transactions and the choice of the database, used only by this
-package's trusted functions. Initializing them makes an empty map: it terminates, cannot panic,
-and nothing else can observe it.
-
-- `open` (`var open = map[uint64]*txn{}`): The table from numbers to transactions and the choice of the database, used only by this
-package's trusted functions. Initializing them makes an empty map: it terminates, cannot panic,
-and nothing else can observe it.
-
-- `broken` (`var broken bool // a Commit returned Unknown`): The table from numbers to transactions and the choice of the database, used only by this
-package's trusted functions. Initializing them makes an empty map: it terminates, cannot panic,
+- `client` (`var client = store.NewClient()`): The table from numbers to transactions and the choice of the database, used only by this
+package's trusted functions. Initializing it makes an empty map: it terminates, cannot panic,
 and nothing else can observe it.
 
 -/
 noncomputable def skipped' : List go.SkippedVar := [
-  ⟨"github.com/iasakura/wandler/kv.mu", "The table from numbers to transactions and the choice of the database, used only by this\npackage's trusted functions. Initializing them makes an empty map: it terminates, cannot panic,\nand nothing else can observe it.\n", "var mu sync.Mutex"⟩,
-  ⟨"github.com/iasakura/wandler/kv.store", "The table from numbers to transactions and the choice of the database, used only by this\npackage's trusted functions. Initializing them makes an empty map: it terminates, cannot panic,\nand nothing else can observe it.\n", "var store Store"⟩,
-  ⟨"github.com/iasakura/wandler/kv.last", "The table from numbers to transactions and the choice of the database, used only by this\npackage's trusted functions. Initializing them makes an empty map: it terminates, cannot panic,\nand nothing else can observe it.\n", "var last uint64 // the last number given out"⟩,
-  ⟨"github.com/iasakura/wandler/kv.open", "The table from numbers to transactions and the choice of the database, used only by this\npackage's trusted functions. Initializing them makes an empty map: it terminates, cannot panic,\nand nothing else can observe it.\n", "var open = map[uint64]*txn{}"⟩,
-  ⟨"github.com/iasakura/wandler/kv.broken", "The table from numbers to transactions and the choice of the database, used only by this\npackage's trusted functions. Initializing them makes an empty map: it terminates, cannot panic,\nand nothing else can observe it.\n", "var broken bool // a Commit returned Unknown"⟩]
+  ⟨"github.com/iasakura/wandler/kv.client", "The table from numbers to transactions and the choice of the database, used only by this\npackage's trusted functions. Initializing it makes an empty map: it terminates, cannot panic,\nand nothing else can observe it.\n", "var client = store.NewClient()"⟩]
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.kv where
   pkgImportedPkgs := []
@@ -147,127 +73,7 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Val #()))))))
 
-opaque Read.nonempty_type : NonemptyType.{0}
-def Read : Type := Read.nonempty_type.type
-instance Read.nonempty : Nonempty Read := Read.nonempty_type.property
-opaque Read.zero_val : ZeroVal Read := ⟨Classical.ofNonempty⟩
-attribute [instance] Read.zero_val
-
-class Read.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
-  type_repr : go.TypeReprUnderlying Read.underlying Read
-  underlying : go.UnderlyingDirectedEq Read.ty Read.underlying
-  isUnderlying : go.IsUnderlying Read.underlying Read.underlying
-  method_set : go.MethodSetIs Read.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Read.ty) []
-
-attribute [instance] Read.TypeAssumptions.type_repr
-  Read.TypeAssumptions.underlying
-  Read.TypeAssumptions.isUnderlying
-  Read.TypeAssumptions.method_set
-  Read.TypeAssumptions.ptr_method_set
-
-opaque Write.nonempty_type : NonemptyType.{0}
-def Write : Type := Write.nonempty_type.type
-instance Write.nonempty : Nonempty Write := Write.nonempty_type.property
-opaque Write.zero_val : ZeroVal Write := ⟨Classical.ofNonempty⟩
-attribute [instance] Write.zero_val
-
-class Write.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
-  type_repr : go.TypeReprUnderlying Write.underlying Write
-  underlying : go.UnderlyingDirectedEq Write.ty Write.underlying
-  isUnderlying : go.IsUnderlying Write.underlying Write.underlying
-  method_set : go.MethodSetIs Write.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Write.ty) []
-
-attribute [instance] Write.TypeAssumptions.type_repr
-  Write.TypeAssumptions.underlying
-  Write.TypeAssumptions.isUnderlying
-  Write.TypeAssumptions.method_set
-  Write.TypeAssumptions.ptr_method_set
-
-opaque Store.nonempty_type : NonemptyType.{0}
-def Store : Type := Store.nonempty_type.type
-instance Store.nonempty : Nonempty Store := Store.nonempty_type.property
-opaque Store.zero_val : ZeroVal Store := ⟨Classical.ofNonempty⟩
-attribute [instance] Store.zero_val
-
-class Store.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
-  type_repr : go.TypeReprUnderlying Store.underlying Store
-  underlying : go.UnderlyingDirectedEq Store.ty Store.underlying
-  isUnderlying : go.IsUnderlying Store.underlying Store.underlying
-  method_set : go.MethodSetIs Store.ty [(go!"Commit", (some (go.signature.Signature [(go.GoType.SliceType Read.ty), (go.GoType.SliceType Write.ty)] false [go.uint64]))), (go!"Get", (some (go.signature.Signature [go.string, go.string] false [go.string, go.bool, go.error])))]
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Store.ty) []
-
-attribute [instance] Store.TypeAssumptions.type_repr
-  Store.TypeAssumptions.underlying
-  Store.TypeAssumptions.isUnderlying
-  Store.TypeAssumptions.method_set
-  Store.TypeAssumptions.ptr_method_set
-
-opaque txn.nonempty_type : NonemptyType.{0}
-def txn : Type := txn.nonempty_type.type
-instance txn.nonempty : Nonempty txn := txn.nonempty_type.property
-opaque txn.zero_val : ZeroVal txn := ⟨Classical.ofNonempty⟩
-attribute [instance] txn.zero_val
-
-class txn.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
-  type_repr : go.TypeReprUnderlying txn.underlying txn
-  underlying : go.UnderlyingDirectedEq txn.ty txn.underlying
-  isUnderlying : go.IsUnderlying txn.underlying txn.underlying
-  method_set : go.MethodSetIs txn.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType txn.ty) []
-
-attribute [instance] txn.TypeAssumptions.type_repr
-  txn.TypeAssumptions.underlying
-  txn.TypeAssumptions.isUnderlying
-  txn.TypeAssumptions.method_set
-  txn.TypeAssumptions.ptr_method_set
-
-opaque Memory.nonempty_type : NonemptyType.{0}
-def Memory : Type := Memory.nonempty_type.type
-instance Memory.nonempty : Nonempty Memory := Memory.nonempty_type.property
-opaque Memory.zero_val : ZeroVal Memory := ⟨Classical.ofNonempty⟩
-attribute [instance] Memory.zero_val
-
-class Memory.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
-  type_repr : go.TypeReprUnderlying Memory.underlying Memory
-  underlying : go.UnderlyingDirectedEq Memory.ty Memory.underlying
-  isUnderlying : go.IsUnderlying Memory.underlying Memory.underlying
-  method_set : go.MethodSetIs Memory.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Memory.ty) [(go!"Commit", (some (go.signature.Signature [(go.GoType.SliceType Read.ty), (go.GoType.SliceType Write.ty)] false [go.uint64]))), (go!"Get", (some (go.signature.Signature [go.string, go.string] false [go.string, go.bool, go.error]))), (go!"Set", (some (go.signature.Signature [go.string, go.string, go.string] false [])))]
-
-attribute [instance] Memory.TypeAssumptions.type_repr
-  Memory.TypeAssumptions.underlying
-  Memory.TypeAssumptions.isUnderlying
-  Memory.TypeAssumptions.method_set
-  Memory.TypeAssumptions.ptr_method_set
-
-opaque SQL.nonempty_type : NonemptyType.{0}
-def SQL : Type := SQL.nonempty_type.type
-instance SQL.nonempty : Nonempty SQL := SQL.nonempty_type.property
-opaque SQL.zero_val : ZeroVal SQL := ⟨Classical.ofNonempty⟩
-attribute [instance] SQL.zero_val
-
-class SQL.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
-  type_repr : go.TypeReprUnderlying SQL.underlying SQL
-  underlying : go.UnderlyingDirectedEq SQL.ty SQL.underlying
-  isUnderlying : go.IsUnderlying SQL.underlying SQL.underlying
-  method_set : go.MethodSetIs SQL.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType SQL.ty) [(go!"Commit", (some (go.signature.Signature [(go.GoType.SliceType Read.ty), (go.GoType.SliceType Write.ty)] false [go.uint64]))), (go!"Get", (some (go.signature.Signature [go.string, go.string] false [go.string, go.bool, go.error]))), (go!"github.com/iasakura/wandler/kv.begin", (some (go.signature.Signature [] false [(go.GoType.PointerType (go.GoType.Named go!"database/sql.Tx" [])), go.error]))), (go!"github.com/iasakura/wandler/kv.read", (some (go.signature.Signature [(go.GoType.PointerType (go.GoType.Named go!"database/sql.Tx" [])), go.string, go.string] false [go.string, go.bool, go.error]))), (go!"github.com/iasakura/wandler/kv.statement", (some (go.signature.Signature [go.string] false [go.string])))]
-
-attribute [instance] SQL.TypeAssumptions.type_repr
-  SQL.TypeAssumptions.underlying
-  SQL.TypeAssumptions.isUnderlying
-  SQL.TypeAssumptions.method_set
-  SQL.TypeAssumptions.ptr_method_set
-
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
-  Read_instance : Read.TypeAssumptions
-  Write_instance : Write.TypeAssumptions
-  Store_instance : Store.TypeAssumptions
-  txn_instance : txn.TypeAssumptions
-  Memory_instance : Memory.TypeAssumptions
-  SQL_instance : SQL.TypeAssumptions
   Begin_unfold : FuncUnfold Begin [] Begin.impl
   Get_unfold : FuncUnfold Get [] Get.impl
   Put_unfold : FuncUnfold Put [] Put.impl
@@ -275,13 +81,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Commit_unfold : FuncUnfold Commit [] Commit.impl
   Abort_unfold : FuncUnfold Abort [] Abort.impl
 
-attribute [instance] Assumptions.Read_instance
-  Assumptions.Write_instance
-  Assumptions.Store_instance
-  Assumptions.txn_instance
-  Assumptions.Memory_instance
-  Assumptions.SQL_instance
-  Assumptions.Begin_unfold
+attribute [instance] Assumptions.Begin_unfold
   Assumptions.Get_unfold
   Assumptions.Put_unfold
   Assumptions.Delete_unfold

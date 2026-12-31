@@ -1,6 +1,6 @@
 /-
 Trusted Go model of `github.com/iasakura/wandler/kv`: each function is the operation of the
-database extension (`Wandler/Kv/Impl.lean`) with its name. `kv/kv.go`, with the database behind
+database extension (`Wandler/Kv/Impl.lean`) with its name. `kv/`, with the database behind
 it, must do nothing that this model does not allow; its header says what that leaves it.
 -/
 module

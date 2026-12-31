@@ -5,9 +5,9 @@ imports = ["!*"]
 trusted = ["Begin", "Get", "Put", "Delete", "Commit", "Abort"]
 
 [[skip]]
-names = ["mu", "store", "last", "open", "broken"]
+names = ["client"]
 reason = """
 The table from numbers to transactions and the choice of the database, used only by this
-package's trusted functions. Initializing them makes an empty map: it terminates, cannot panic,
+package's trusted functions. Initializing it makes an empty map: it terminates, cannot panic,
 and nothing else can observe it.
 """

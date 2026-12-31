@@ -93,7 +93,7 @@ token tells nothing about the document (`login_may_return_content`).
 |---|---|
 | `wandler.go`, `message.go` | the server and the HTTP/1.1 parser |
 | `tcp/` | the network, trusted |
-| `kv/` | a database of keys and values with transactions, trusted: an interface, and implementations in memory and on `database/sql` |
+| `kv/` | a database of keys and values with transactions, trusted. `kv/store` has the interface to a database, and implementations in memory and on `database/sql` |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
@@ -123,7 +123,7 @@ nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random` 
 
 For a program that uses the database, also: that `kv/` and the database behind it do nothing
 that `Wandler/Kv/Impl.lean` does not allow. That asks the database to be strict serializable
-and to keep what it has committed; `kv/sql.go` says which settings of which databases do. The
+and to keep what it has committed; `kv/store/sql.go` says which settings of which databases do. The
 model has no crash, no other program that writes to the database, and no weaker isolation.
 
 ## Building
