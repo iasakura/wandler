@@ -88,6 +88,17 @@ def response (s : String) : Parse Response := parseResponse (ascii s)
 -- an interim response is not the answer to a request
 #guard response "HTTP/1.1 100 Continue\r\n\r\n" = .bad
 
+/-! Responses without a body: the statuses 204 and 304. -/
+
+def notModified : Response := { status := 304, fields := [⟨ascii "ETag", ascii "\"1\""⟩], body := [] }
+
+#guard notModified.Valid
+#guard notModified.render false = ascii "HTTP/1.1 304 \r\nETag: \"1\"\r\n\r\n"
+#guard parseResponse (notModified.render true ++ ascii "rest") = .done notModified (ascii "rest")
+-- a handler may not give them a body
+#guard ¬ ({ status := 204, body := ascii "x" } : Response).Valid
+#guard ({ status := 204, body := [] } : Response).Valid
+
 def addable (name value : String) : Bool := (⟨ascii name, ascii value⟩ : Field).Addable
 
 #guard addable "WWW-Authenticate" "Basic realm=\"x\""
@@ -128,6 +139,10 @@ def pipelined : List NetEvent :=
 #guard ¬ Wf (httpOf [.accept 1, .recv 1 (get.take 9), .send 1 (ok.render false)])
 #guard ¬ Wf (httpOf [.accept 1, .recv 1 get, .send 1 (ok.render false), .send 1 (ok.render false)])
 #guard ¬ Wf (httpOf [.accept 1, .recv 1 get, .send 1 (ascii "hello\r\n\r\n")])
+
+-- A response without a body is a response: the next one answers the next request.
+#guard httpOf [.accept 1, .recv 1 (get ++ get), .send 1 (notModified.render false ++ ok.render false)] =
+  [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ notModified, .resp ⟨1, 1⟩ ok]
 
 -- The order between connections is kept: the response on 1 precedes the request on 2.
 #guard httpOf [.accept 1, .accept 2, .recv 1 get, .send 1 (ok.render true), .recv 2 get] =

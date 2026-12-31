@@ -171,6 +171,9 @@ noncomputable def isFraming [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def isAddable [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.isAddable"
 
+noncomputable def noBody [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.noBody"
+
 noncomputable def renderResponse [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.renderResponse"
 
@@ -2189,10 +2192,27 @@ noncomputable def isAddable.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- renderResponse is the bytes of a response. closing announces that the server closes the
-    connection after it.
+/-- noBody says whether a response with this status has no body, whatever the handler wrote
+    (RFC 9112, section 6.3).
 
     go: message.go:437:6 -/
+noncomputable def noBody.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "status"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "status" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "status"))
+  (Let "$r0" (If (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val #(W64 204)))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val #(W64 304)))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
+
+/-- renderResponse is the bytes of a response. closing announces that the server closes the
+    connection after it. A response that has no body has no Content-Length either.
+
+    go: message.go:443:6 -/
 noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "status"
   (Lam "fields"
@@ -2204,11 +2224,11 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "body" (App (Val (GoInstruction (GoAlloc go.string))) (Var "body"))
   (Let "fields" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Field.ty)))) (Var "fields"))
   (Let "status" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "status"))
-  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"HTTP/1.1 ")) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
-  (App (App (Val (GoInstruction (FuncResolve decimal []))) (Val #())) (Var "$a0"))))) (Val #(go!" \r\nContent-Length: ")))) (Let "$a0" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "body"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))))
-  (App (App (Val (GoInstruction (FuncResolve decimal []))) (Val #())) (Var "$a0")))))
+  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"HTTP/1.1 ")) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
+  (App (App (Val (GoInstruction (FuncResolve decimal []))) (Val #())) (Var "$a0"))))) (Val #(go!" "))))
   (Let "head" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -2218,6 +2238,16 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
+  (App (App (Val (GoInstruction (FuncResolve noBody []))) (Val #())) (Var "$a0")))
+  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "head")) (Val #(go!"\r\n\r\n"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
   (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "closing"))
   (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "head")) (Val #(go!"\r\nConnection: close"))))
   (App (Val doExecute)
@@ -2238,13 +2268,22 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (Var "$key")))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore Field.ty))) (Pair (Var "f") (Var "$value")))))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
+  (App (App (Val (GoInstruction (FuncResolve noBody []))) (Val #())) (Var "$a0"))))
+  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "head")) (Val #(go!"\r\nContent-Length: ")))) (Let "$a0" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "body"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))))
+  (App (App (Val (GoInstruction (FuncResolve decimal []))) (Val #())) (Var "$a0")))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "head") (Var "$r0")))))
+  (App (Val doExecute)
+  (Val #()))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "head") (Var "$r0"))))))))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0"))))))))
 
 /-- decimal writes n in decimal.
 
-    go: message.go:449:6 -/
+    go: message.go:461:6 -/
 noncomputable def decimal.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -2446,9 +2485,10 @@ noncomputable def Request.Cookie.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0"))))))
 
 /-- WriteHeader sets the status. It is 200 if the handler does not call WriteHeader. The status
-    must be final and allow a body: from 200 to 599, not 204 or 304.
+    must be final: from 200 to 599. A response with the status 204 or 304 has no body: what the
+    handler writes with Write is not sent.
 
-    go: wandler.go:63:26 -/
+    go: wandler.go:64:26 -/
 noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "status"
@@ -2459,7 +2499,7 @@ noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] 
   (Let "$r0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Var "$r0")))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (If (If (If (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val #(W64 200)))) (Val #true) (App (Val (GoInstruction (GoOp GoGt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val #(W64 599))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val #(W64 204))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val #(W64 304))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (If (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val #(W64 200)))) (Val #true) (App (Val (GoInstruction (GoOp GoGt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val #(W64 599))))))
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (Convert go.string (go.GoType.InterfaceType [])))) (Val #(go!"wandler: invalid status")))
   (App (App (Val (GoInstruction (FuncResolve go.panic []))) (Val #())) (Var "$a0"))))
@@ -2473,7 +2513,7 @@ noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] 
     blanks at its ends. AddHeader panics on any other field, so a handler that takes a name or a
     value from the client must ask ValidHeader first.
 
-    go: wandler.go:75:26 -/
+    go: wandler.go:76:26 -/
 noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "name"
@@ -2507,7 +2547,7 @@ noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : 
 
 /-- ValidHeader says whether AddHeader accepts this name and this value.
 
-    go: wandler.go:84:6 -/
+    go: wandler.go:85:6 -/
 noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "value"
@@ -2526,9 +2566,9 @@ noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0")))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
-/-- Write appends p to the body.
+/-- Write appends p to the body. The body is not sent if the status is 204 or 304.
 
-    go: wandler.go:89:26 -/
+    go: wandler.go:90:26 -/
 noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "p"
@@ -2542,7 +2582,7 @@ noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val 
 
 /-- Serve accepts connections on l and serves each on its own goroutine, forever.
 
-    go: wandler.go:97:6 -/
+    go: wandler.go:98:6 -/
 noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "h"
@@ -2570,7 +2610,7 @@ noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
 /-- serveConn answers the requests that arrive on c one after the other, until the client or
     the server ends the connection.
 
-    go: wandler.go:106:6 -/
+    go: wandler.go:107:6 -/
 noncomputable def serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "c"
   (Lam "h"
@@ -2921,6 +2961,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   isFieldValue_unfold : FuncUnfold isFieldValue [] isFieldValue.impl
   isFraming_unfold : FuncUnfold isFraming [] isFraming.impl
   isAddable_unfold : FuncUnfold isAddable [] isAddable.impl
+  noBody_unfold : FuncUnfold noBody [] noBody.impl
   renderResponse_unfold : FuncUnfold renderResponse [] renderResponse.impl
   decimal_unfold : FuncUnfold decimal [] decimal.impl
   ValidHeader_unfold : FuncUnfold ValidHeader [] ValidHeader.impl
@@ -2968,6 +3009,7 @@ attribute [instance] Assumptions.Field_instance
   Assumptions.isFieldValue_unfold
   Assumptions.isFraming_unfold
   Assumptions.isAddable_unfold
+  Assumptions.noBody_unfold
   Assumptions.renderResponse_unfold
   Assumptions.decimal_unfold
   Assumptions.ValidHeader_unfold

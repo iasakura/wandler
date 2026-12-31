@@ -156,7 +156,7 @@ theorem trim_ends {first last : Byte} {middle : Bytes} (hfirst : Byte.isBlank fi
 
 theorem loggedIn_valid (token : GoString) (h : token.all Byte.isToken) :
     (Docs.loggedIn token).Valid := by
-  refine ⟨by simp [Docs.loggedIn], fun field hfield => ?_⟩
+  refine ⟨by simp [Docs.loggedIn, Response.noBody], fun field hfield => ?_⟩
   obtain rfl := List.mem_singleton.1 hfield
   refine ⟨⟨List.cons_ne_nil _ _, rfl, ?_, ?_⟩, rfl⟩
   · simp only [List.all_append, Bool.and_eq_true]
@@ -417,7 +417,7 @@ theorem wp_read (s w : Loc) (token doc : GoString) :
     rw [Hrep.content doc]
     iframe
     ipureintro
-    exact ⟨by simp, fun _ h => nomatch h⟩
+    exact ⟨by simp [Response.noBody], fun _ h => nomatch h⟩
 
 theorem wp_share (s w : Loc) (token doc user : GoString) :
     Answers (GF := GF) settings names s w (Docs.shareProcedure token doc user)

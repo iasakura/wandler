@@ -59,9 +59,10 @@ type ResponseWriter struct {
 }
 
 // WriteHeader sets the status. It is 200 if the handler does not call WriteHeader. The status
-// must be final and allow a body: from 200 to 599, not 204 or 304.
+// must be final: from 200 to 599. A response with the status 204 or 304 has no body: what the
+// handler writes with Write is not sent.
 func (w *ResponseWriter) WriteHeader(status uint64) {
-	if status < 200 || status > 599 || status == 204 || status == 304 {
+	if status < 200 || status > 599 {
 		panic("wandler: invalid status")
 	}
 	w.status = status
@@ -85,7 +86,7 @@ func ValidHeader(name string, value string) bool {
 	return isAddable(Field{Name: name, Value: value})
 }
 
-// Write appends p to the body.
+// Write appends p to the body. The body is not sent if the status is 204 or 304.
 func (w *ResponseWriter) Write(p string) {
 	w.body = w.body + p
 }

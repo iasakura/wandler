@@ -26,7 +26,7 @@ namespace github_com.iasakura.wandler
 
 /-- `w.WriteHeader(status)` panics unless a response may have this status. -/
 theorem wp_ResponseWriter_WriteHeader (w : Loc) (v : Response) (status : Nat)
-    (hstatus : 200 ≤ status ∧ status ≤ 599 ∧ status ≠ 204 ∧ status ≠ 304) :
+    (hstatus : 200 ≤ status ∧ status ≤ 599) :
     {{ (ownWriter w v : IProp GF) }}
       (App (Val (w @!! go.GoType.PointerType ResponseWriter.ty @!! go!"WriteHeader"))
         (Val #(W64 (status : Int))))
@@ -34,10 +34,6 @@ theorem wp_ResponseWriter_WriteHeader (w : Loc) (v : Response) (status : Nat)
   wp_start as Hw
   unfold ownWriter
   icases Hw with ⟨%fields, Hw, Hfields⟩
-  wp_auto
-  rw [decide_false_of (by word)]
-  wp_auto
-  rw [decide_false_of (by word)]
   wp_auto
   rw [decide_false_of (by word)]
   wp_auto
