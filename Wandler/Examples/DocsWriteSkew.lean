@@ -8,15 +8,16 @@ the two do not write the same key. The change then happens with a token that is 
 * `unshareWithoutToken`: `unshareTransaction` without the write of the token. It does not write
   what it reads (`unshareWithoutToken_reads_more`), so `Snapshot.produces_atomic` says nothing
   about it.
-* `lateUnshare`: a history that the server with it has, and the model does not. A user has two
-  valid tokens and is the only reader of a document. A request with the first token takes the user
-  off the readers. Before it is answered, a logout with the first token is answered, and then a
-  request with the second token reads the document. In the model the removal needs a valid token,
-  so it is before the logout, and the read is after the logout and finds no reader.
+* `lateUnshare_under_snapshot`: with it, the server has this history. A user has two valid tokens
+  and is the only reader of a document. A request with the first token takes the user off the
+  readers. Before it is answered, a logout with the first token is answered, and then a request
+  with the second token reads the document.
+* `lateUnshare_not_model`: the model does not have it. There the removal needs a valid token, so it
+  is before the logout, and the read is after the logout and finds no reader.
 
-That the server has `lateUnshare` and that the model does not are argued by hand so far, and not
-proved in Lean. What is here for it: the store, the history, and what the three requests do with
-the database (`lower_unshareWithoutToken`, `lower_logout`, `lower_read`).
+So the server with `unshareWithoutToken` is not described by the model, and the write of the token
+in `unshareTransaction` is needed. Both theorems are for any procedures that give the three
+requests of the history their meaning.
 -/
 module
 
@@ -270,5 +271,232 @@ theorem lateUnshare_under_snapshot (procedureOf : Request → Procedure DocActio
   exact ⟨_, _, _, r11, rfl⟩
 
 end server
+
+/-! ## The model does not have it -/
+
+/-- What the actions of the requests that arrive keep, stays. Requests that do not arrive may have
+any procedure. -/
+theorem stable_of_arrived {A : App} (Known : Request → Prop) (allowed : A.Action → Prop)
+    (ok : ∀ request : Request, Known request → (A.procedure request).AllActions allowed)
+    (Q : A.State → Prop)
+    (keep : ∀ (before : A.State) (action : A.Action) (result : A.Result) (after : A.State),
+      allowed action → A.step before action result after → Q before → Q after)
+    {trace later : List (TraceItem A)}
+    (known : ∀ (requestId : ReqId) (request : Request),
+      .req requestId request ∈ httpEvents (trace ++ later) → Known request)
+    (here : ∀ (state : A.State) (pending : A.Pending), A.Run trace state pending → Q state)
+    {state : A.State} {pending : A.Pending} (run : A.Run (trace ++ later) state pending) :
+    Q state := by
+  induction later using snocInduction generalizing state pending with
+  | nil => rw [List.append_nil] at run; exact here _ _ run
+  | snoc later item ih =>
+    rw [← List.append_assoc] at run known
+    have knownBefore (requestId : ReqId) (request : Request)
+        (arrived : .req requestId request ∈ httpEvents (trace ++ later)) : Known request :=
+      known requestId request (by rw [httpEvents_append]; exact List.mem_append_left _ arrived)
+    obtain ⟨before, _, runBefore, moves⟩ := run.snoc
+    have holds := ih knownBefore runBefore
+    cases item with
+    | http _ => cases moves; exact holds
+    | action requestId action result _ =>
+      obtain ⟨rfl, step⟩ := moves
+      obtain ⟨_, _, _, runAt, left, -⟩ := run.at_action
+      obtain ⟨request, arrived, follows⟩ := runAt.pending_follows left
+      exact keep _ _ _ _ (follows.allActions (ok request (knownBefore _ _ arrived))).1 step holds
+
+section model
+variable {settings : DocSettings} {procedureOf : Request → Procedure DocAction DocResult}
+  {first second : Token} {user : UserName} {doc : DocName} {secret : Bytes}
+  {unshareRequest logoutRequest readRequest : Request}
+
+/-- An action of one of the three requests. -/
+def IsTheirs (first second : Token) (user : UserName) (doc : DocName) (action : DocAction) : Prop :=
+  action = .unshare first doc user ∨ action = .logout first ∨ action = .read second doc
+
+/-- Their actions leave the readers of `doc`, or take `user` off them. -/
+theorem readers_after {before after : DocState} {action : DocAction} {result : DocResult}
+    (theirs : IsTheirs first second user doc action)
+    (step : DocStep settings before action result after) :
+    after.readersOf doc = before.readersOf doc ∨
+      after.readersOf doc = (before.readersOf doc).filter (· ≠ user) := by
+  rcases theirs with rfl | rfl | rfl <;> cases step
+  · exact .inr (by rw [DocState.readersOf_insert, ite_eq_left rfl])
+  all_goals exact .inl rfl
+
+/-- The model does not have the history. The removal is an action with a valid token, so it is
+before the logout. The read is after the logout, and after the removal nobody may read. -/
+theorem lateUnshare_not_model
+    (initial : settings.initial = stateOf (twoTokens first second user doc secret))
+    (unshares : procedureOf unshareRequest = unshareProcedure first doc user)
+    (logsOut : procedureOf logoutRequest = logoutProcedure first)
+    (reads : procedureOf readRequest = readProcedure second doc) :
+    ¬ (docApp settings procedureOf).Produces
+      (lateUnshare secret unshareRequest logoutRequest readRequest) := by
+  rintro ⟨trace, state, pending, run, events⟩
+  have wf : Wf (httpEvents trace) := by
+    rw [events]
+    simp [lateUnshare, Wf, WfFrom, Allowed, asked, answered, broken]
+  -- the requests that arrive, and what they do
+  let Known (request : Request) : Prop :=
+    request = unshareRequest ∨ request = logoutRequest ∨ request = readRequest
+  have known (requestId : ReqId) (request : Request)
+      (arrived : .req requestId request ∈ httpEvents trace) : Known request := by
+    rw [events] at arrived
+    simp [lateUnshare] at arrived
+    rcases arrived with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩
+    · exact .inl rfl
+    · exact .inr (.inl rfl)
+    · exact .inr (.inr rfl)
+  have ok (request : Request) (isKnown : Known request) :
+      (procedureOf request).AllActions (IsTheirs first second user doc) := by
+    rcases isKnown with rfl | rfl | rfl
+    · rw [unshares]; exact ⟨.inl rfl, fun result => by cases result <;> trivial⟩
+    · rw [logsOut]; exact ⟨.inr (.inl rfl), fun result => by cases result <;> trivial⟩
+    · rw [reads]; exact ⟨.inr (.inr rfl), fun result => by cases result <;> trivial⟩
+  have explained (requestId : ReqId) (response : Response)
+      (sent : .resp requestId response ∈ httpEvents trace) :
+      ∃ request : Request, .req requestId request ∈ httpEvents trace ∧
+        (procedureOf request).Reaches (Performed trace requestId) response := by
+    rcases run.response_explained requestId response sent with ⟨isBad, -⟩ | found
+    · rw [events] at isBad; simp [lateUnshare] at isBad
+    · exact found
+  -- the three actions behind the three responses
+  obtain ⟨storeU, ranU⟩ :
+      ∃ store, .action ⟨1, 0⟩ (.unshare first doc user) .done store ∈ trace := by
+    obtain ⟨request, arrived, reaches⟩ := explained ⟨1, 0⟩ unshared
+      (by rw [events]; simp [lateUnshare])
+    obtain rfl : request = unshareRequest := by
+      rw [events] at arrived; simpa [lateUnshare] using arrived
+    rw [unshares] at reaches
+    obtain ⟨result, performed, last⟩ := reaches_one reaches fun result => by
+      cases result <;> exact ⟨_, rfl⟩
+    cases result <;> first | exact performed | simp [forbidden, unshared] at last
+  obtain ⟨storeL, ranL⟩ : ∃ store, .action ⟨2, 0⟩ (.logout first) .done store ∈ trace := by
+    obtain ⟨request, arrived, reaches⟩ := explained ⟨2, 0⟩ loggedOut
+      (by rw [events]; simp [lateUnshare])
+    obtain rfl : request = logoutRequest := by
+      rw [events] at arrived; simpa [lateUnshare] using arrived
+    rw [logsOut] at reaches
+    obtain ⟨result, performed, last⟩ := reaches_one reaches fun result => by
+      cases result <;> exact ⟨_, rfl⟩
+    cases result <;> first | exact performed | simp [forbidden, loggedOut] at last
+  obtain ⟨bytes, storeR, ranR⟩ :
+      ∃ bytes store, .action ⟨3, 0⟩ (.read second doc) (.content bytes) store ∈ trace := by
+    obtain ⟨request, arrived, reaches⟩ := explained ⟨3, 0⟩ { status := 200, body := secret }
+      (by rw [events]; simp [lateUnshare])
+    obtain rfl : request = readRequest := by
+      rw [events] at arrived; simpa [lateUnshare] using arrived
+    rw [reads] at reaches
+    rcases readProcedure_reaches reaches with isForbidden | ⟨bytes, performed, -⟩
+    · simp [forbidden] at isForbidden
+    · exact ⟨bytes, performed⟩
+  clear explained
+  -- the logout acts before its response, and the read after its request
+  obtain ⟨t1, rest, rfl, -, eventsRest⟩ := httpEvents_split
+    (before := [.req ⟨1, 0⟩ unshareRequest, .req ⟨2, 0⟩ logoutRequest])
+    (event := .resp ⟨2, 0⟩ loggedOut)
+    (after := [.req ⟨3, 0⟩ readRequest, .resp ⟨3, 0⟩ { status := 200, body := secret },
+      .resp ⟨1, 0⟩ unshared]) events
+  obtain ⟨t2, t3, rfl, -, -⟩ := httpEvents_split (before := [])
+    (event := .req ⟨3, 0⟩ readRequest)
+    (after := [.resp ⟨3, 0⟩ { status := 200, body := secret }, .resp ⟨1, 0⟩ unshared]) eventsRest
+  have logoutFirst : .action ⟨2, 0⟩ (.logout first) .done storeL ∈ t1 := by
+    rcases List.mem_append.1 ranL with found | found
+    · exact found
+    · rcases List.mem_cons.1 found with found | found
+      · cases found
+      · exact absurd found (run.no_action_after_response wf _ _ _)
+  have assoc : t1 ++ .http (.resp ⟨2, 0⟩ loggedOut) :: (t2 ++ .http (.req ⟨3, 0⟩ readRequest) :: t3) =
+      (t1 ++ .http (.resp ⟨2, 0⟩ loggedOut) :: t2) ++ .http (.req ⟨3, 0⟩ readRequest) :: t3 := by
+    simp
+  have readLast : .action ⟨3, 0⟩ (.read second doc) (.content bytes) storeR ∈ t3 := by
+    rw [assoc] at run wf ranR
+    rcases List.mem_append.1 ranR with found | found
+    · exact absurd found (run.no_action_before_request wf _ _ _)
+    · rcases List.mem_cons.1 found with found | found
+      · cases found
+      · exact found
+  obtain ⟨t4, t5, rfl⟩ := List.append_of_mem readLast
+  -- what is before the read
+  obtain ⟨beforeRead, isBeforeRead⟩ : ∃ beforeRead, beforeRead =
+      t1 ++ .http (.resp ⟨2, 0⟩ loggedOut) :: (t2 ++ .http (.req ⟨3, 0⟩ readRequest) :: t4) :=
+    ⟨_, rfl⟩
+  have shape : t1 ++ .http (.resp ⟨2, 0⟩ loggedOut) :: (t2 ++ .http (.req ⟨3, 0⟩ readRequest) ::
+      (t4 ++ .action ⟨3, 0⟩ (.read second doc) (.content bytes) storeR :: t5)) =
+      beforeRead ++ .action ⟨3, 0⟩ (.read second doc) (.content bytes) storeR :: t5 := by
+    rw [isBeforeRead]; simp
+  have logoutBeforeRead : .action ⟨2, 0⟩ (.logout first) .done storeL ∈ beforeRead := by
+    rw [isBeforeRead]; exact List.mem_append_left _ logoutFirst
+  rw [shape] at run known ranU
+  clear shape isBeforeRead wf ranL ranR logoutFirst readLast assoc eventsRest
+  rcases List.mem_append.1 ranU with unshareBefore | unshareAfter
+  · -- the removal is before the read: the read finds no reader
+    obtain ⟨p1, p2, rfl⟩ := List.append_of_mem unshareBefore
+    obtain ⟨_, _, _, runRead, -, stepRead⟩ := run.at_action
+    obtain ⟨⟨reader, -, isReader⟩, -⟩ := DocStep.read_content stepRead
+    have knownBefore (requestId : ReqId) (request : Request)
+        (arrived : .req requestId request ∈ httpEvents
+          (p1 ++ .action ⟨1, 0⟩ (.unshare first doc user) .done storeU :: p2)) : Known request :=
+      known requestId request (by rw [httpEvents_append]; exact List.mem_append_left _ arrived)
+    have noReader : storeR.readersOf doc = [] := by
+      rw [List.append_cons] at runRead knownBefore
+      refine stable_of_arrived Known (IsTheirs first second user doc) ok
+        (fun state : DocState => state.readersOf doc = [])
+        (fun _ _ _ _ theirs step empty => ?_) knownBefore (fun _ _ runUnshare => ?_) runRead
+      · rcases readers_after theirs step with same | removed
+        · rw [same, empty]
+        · rw [removed, empty]; rfl
+      · obtain ⟨_, _, runStart, rfl, stepUnshare⟩ := runUnshare.snoc
+        have onlyUser : ∀ reader ∈ storeU.readersOf doc, reader = user := by
+          refine stable_of_arrived (trace := []) (later := p1) Known
+            (IsTheirs first second user doc) ok
+            (fun state : DocState => ∀ reader ∈ state.readersOf doc, reader = user)
+            (fun _ _ _ _ theirs step only reader isReader => ?_)
+            (fun requestId request arrived => knownBefore requestId request (by
+              rw [httpEvents_append, httpEvents_append]
+              exact List.mem_append_left _ (List.mem_append_left _ (by simpa using arrived))))
+            (fun _ _ runNothing => ?_) (by simpa using runStart)
+          · rcases readers_after theirs step with same | removed
+            · exact only reader (same ▸ isReader)
+            · exact only reader (List.mem_filter.1 (removed ▸ isReader)).1
+          · generalize isEmpty : ([] : List (TraceItem (docApp settings procedureOf))) = nothing
+              at runNothing
+            cases runNothing with
+            | start =>
+              intro reader isReader
+              have atStart : (docApp settings procedureOf).initial = settings.initial := rfl
+              rw [atStart, initial] at isReader
+              simpa [readersOf_stateOf, twoTokens, DocValue.readers?] using isReader
+            | _ => simp at isEmpty
+        cases stepUnshare with
+        | unshare _ =>
+          rw [DocState.readersOf_insert, ite_eq_left rfl]
+          exact List.filter_eq_nil_iff.2 fun reader isReader => by simp [onlyUser reader isReader]
+    rw [noReader] at isReader
+    cases isReader
+  · -- the removal is after the read, so after the logout: its token is revoked
+    rcases List.mem_cons.1 unshareAfter with same | unshareAfter
+    · cases same
+    · obtain ⟨p3, p4, rfl⟩ := List.append_of_mem unshareAfter
+      obtain ⟨q1, q2, rfl⟩ := List.append_of_mem logoutBeforeRead
+      have runUnshare : (docApp settings procedureOf).Run
+          (((q1 ++ [.action ⟨2, 0⟩ (.logout first) .done storeL]) ++
+            (q2 ++ .action ⟨3, 0⟩ (.read second doc) (.content bytes) storeR :: p3)) ++
+            .action ⟨1, 0⟩ (.unshare first doc user) .done storeU :: p4) state pending := by
+        simpa using run
+      obtain ⟨_, _, _, runBefore, -, stepUnshare⟩ := runUnshare.at_action
+      have valid : MayRead storeU first doc := by
+        cases stepUnshare with
+        | unshare may => exact may
+      obtain ⟨owner, isValid, -⟩ := valid
+      have revoked : storeU.tokenStatus first = .revoked := by
+        refine runBefore.stable (fun state : DocState => state.tokenStatus first = .revoked)
+          (fun _ _ _ _ step => DocStep.revoked step) fun _ _ runLogout => ?_
+        obtain ⟨_, _, -, -, stepLogout⟩ := runLogout.snoc
+        exact DocStep.revokes stepLogout
+      rw [revoked] at isValid
+      cases isValid
+
+end model
 
 end Wandler.Docs
