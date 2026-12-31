@@ -6,5 +6,6 @@ import Wandler.Framework.Steps
 import Wandler.App.Contract
 import Wandler.Examples.DocsEnvironment
 import Wandler.Examples.DocsServer
+import Wandler.Examples.ExpiryServer
 import Wandler.Spec.Serve
 import Wandler.Proof.Serve
