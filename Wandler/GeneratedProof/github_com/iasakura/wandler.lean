@@ -315,6 +315,63 @@ noncomputable instance conn_access_store_number (l : Loc) (v : github_com.iasaku
 end def_
 end conn
 
+namespace Param
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.Assumptions]
+
+noncomputable instance Param_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.Param where
+  typedPointstoDef l v dq := iprop(
+    "Name" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Name" l) v.Name' dq ∗
+    "Value" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Value" l) v.Value' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance Param_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.Param github_com.iasakura.wandler.Param.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance Param_access_load_Name (l : Loc) (v : github_com.iasakura.wandler.Param) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Name" l) v.Name' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Name" l) v.Name' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Param_access_store_Name (l : Loc) (v : github_com.iasakura.wandler.Param) (Name' : GoString) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Name" l) v.Name' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Name" l) Name' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with Name' := Name' } : github_com.iasakura.wandler.Param) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Param_access_load_Value (l : Loc) (v : github_com.iasakura.wandler.Param) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Value" l) v.Value' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Value" l) v.Value' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Param_access_store_Value (l : Loc) (v : github_com.iasakura.wandler.Param) (Value' : GoString) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Value" l) v.Value' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Value" l) Value' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with Value' := Value' } : github_com.iasakura.wandler.Param) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end Param
+
 namespace ResponseWriter
 section def_
 
