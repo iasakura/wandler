@@ -11,7 +11,10 @@ The second part is for a connection of HTTP/1.1. `ownHttp1` is `ownConn` of
 `Wandler/Framework/Contract.lean` for this invariant, and `all1_recv`, `all1_send` and
 `all1_continue` are `http_recv`, `http_send` and `http_continue` of `Wandler/Framework/Steps.lean`.
 They follow from the theorems about one connection of HTTP/1.1, which `Wandler/Http/VersionsSteps.lean`
-carries over to `historyOf`.
+carries over to `historyOf`. There is no step for the turn of a request: a `Contract` gives the
+handler the same at the arrival of the request.
+
+The last section applies the steps to the operations of the network, as that file does.
 -/
 module
 
@@ -504,5 +507,201 @@ theorem all1_continue (c : Conn) (rs buf ss a d b : Bytes) (n : Nat)
   exact ⟨by simp [received_append, received, hrs], by simp [sent_append, sent, hsent], version⟩
 
 end steps
+
+/-! ## At the operations of the network -/
+
+section ops
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
+variable [go_gctx : GoGlobalContext] [go.IntoValInj GoString] [go.IntoValInj w64]
+variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
+variable (limits : Limits) (hpack : H2.Compression) (C : Contract GF) (γ : GName)
+
+theorem wp_allAccept (l : w64) (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗
+      (Φ (PairV #(W64 0) #false) ∧
+       (∀ c : w64, ownOctets γ (tcpConn GF c) [] -∗ Φ (PairV #c #true))) -∗
+      WP (ExternalOp tcpExt.name "Accept" (Val #l)) {{ Φ }} := by
+  iintro #Hinv HΦ
+  iapply wp_tcpAccept
+  iintro -
+  imod all_accept limits hpack C γ $$ Hinv with ⟨%h, Hh, Hdone⟩
+  imodintro
+  iexists h
+  iframe Hh
+  isplit
+  · iintro Hh
+    icases Hdone with ⟨Hdone, -⟩
+    imod Hdone $$ Hh with -
+    imodintro
+    icases HΦ with ⟨HΦ, -⟩
+    iexact HΦ
+  · iintro %c %Hc Hh
+    icases Hdone with ⟨-, Hdone⟩
+    imod Hdone $$ %(tcpConn GF c) %Hc Hh with Hc
+    imodintro
+    icases HΦ with ⟨-, HΦ⟩
+    iapply HΦ $$ Hc
+
+theorem wp_allRead (c max : w64) (own : List NetEvent) (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownOctets γ (tcpConn GF c) own -∗
+      ((ownOctets γ (tcpConn GF c) own -∗ Φ (PairV #(go!"") #false)) ∧
+       (∀ d : GoString, ownOctets γ (tcpConn GF c) (own ++ [.recv (tcpConn GF c) d]) -∗
+         ([∗list] _k ↦ e ∈ versionEventsAt limits hpack own (.recv (tcpConn GF c) d),
+           C.arrival e) -∗
+         Φ (PairV #d #true))) -∗
+      WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) {{ Φ }} := by
+  iintro #Hinv Hc HΦ
+  iapply wp_tcpRead
+  iintro Hlc
+  imod all_recv limits hpack C γ (tcpConn GF c) own $$ Hinv Hc Hlc with ⟨%h, Hh, Hdone⟩
+  imodintro
+  iexists h
+  iframe Hh
+  isplit
+  · iintro Hh
+    icases Hdone with ⟨Hdone, -⟩
+    imod Hdone $$ Hh with Hc
+    imodintro
+    icases HΦ with ⟨HΦ, -⟩
+    iapply HΦ $$ Hc
+  · iintro %d - Hh
+    icases Hdone with ⟨-, Hdone⟩
+    imod Hdone $$ %d Hh with ⟨Hc, Hgiven⟩
+    imodintro
+    icases HΦ with ⟨-, HΦ⟩
+    iapply HΦ $$ %d Hc Hgiven
+
+theorem wp_allClose (c : w64) (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ Φ #() -∗
+      WP (ExternalOp tcpExt.name "Close" (Val #c)) {{ Φ }} := by
+  iintro #Hinv HΦ
+  iapply wp_tcpClose
+  imod all_close limits hpack C γ (tcpConn GF c) $$ Hinv with ⟨%h, Hh, Hdone⟩
+  imodintro
+  iexists h
+  iframe Hh
+  iintro Hh
+  imod Hdone $$ Hh with -
+  imodintro
+  iexact HΦ
+
+theorem wp_all1Read (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ (tcpConn GF c) rs ss -∗
+      ((ownHttp1 γ (tcpConn GF c) rs ss -∗ Φ (PairV #(go!"") #false)) ∧
+       (∀ d : GoString, ownHttp1 γ (tcpConn GF c) (rs ++ d) ss -∗
+         ([∗list] k ↦ m ∈ newRequests limits rs d,
+           C.toOrdered.given ⟨tcpConn GF c,
+             (messages (parseRequest limits) parseRequest_stable.lt rs).length + k⟩ m) -∗
+         Φ (PairV #d #true))) -∗
+      WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) {{ Φ }} := by
+  iintro #Hinv Hc HΦ
+  iapply wp_tcpRead
+  iintro Hlc
+  imod all1_recv limits hpack C γ (tcpConn GF c) rs ss $$ Hinv Hc Hlc with ⟨%h, Hh, Hdone⟩
+  imodintro
+  iexists h
+  iframe Hh
+  isplit
+  · iintro Hh
+    icases Hdone with ⟨Hdone, -⟩
+    imod Hdone $$ Hh with Hc
+    imodintro
+    icases HΦ with ⟨HΦ, -⟩
+    iapply HΦ $$ Hc
+  · iintro %d - Hh
+    icases Hdone with ⟨-, Hdone⟩
+    imod Hdone $$ %d Hh with ⟨Hc, Hgiven⟩
+    imodintro
+    icases HΦ with ⟨-, HΦ⟩
+    iapply HΦ $$ %d Hc Hgiven
+
+/-- Sending a whole response on a connection of HTTP/1.1: `wp_httpRespond`. -/
+theorem wp_all1Respond (c : w64) (rs buf ss : Bytes) (n : Nat) (told : Bool)
+    (m : Except Refusal Request) (v : Response) (bytes : Bytes)
+    (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v bytes)
+    (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
+    (hbuf : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m)
+    (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ (tcpConn GF c) rs ss -∗
+      C.toOrdered.owed ⟨tcpConn GF c, n⟩ v m -∗
+      ((ownHttp1 γ (tcpConn GF c) rs (ss ++ bytes) -∗ Φ #true) ∧ Φ #false) -∗
+      WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(bytes : GoString))))
+        {{ Φ }} := by
+  iintro #Hinv Hc Howed HΦ
+  iapply wp_tcpWrite c (bytes) (fun rest => iprop(∃ a, ⌜bytes = a ++ rest⌝ ∗
+    ownHttp1 γ (tcpConn GF c) rs (ss ++ a) ∗
+      (⌜rest = []⌝ ∨ C.toOrdered.owed ⟨tcpConn GF c, n⟩ v m))) Φ
+    $$ [] [Hc Howed] [HΦ]
+  · iintro !> %d₁ %d₂ %Hd ⟨%a, %Ha, Hc, Howed⟩ Hlc
+    icases Howed with (%Hnil | Howed)
+    · exact absurd (List.append_eq_nil_iff.1 Hnil).1 Hd
+    imod all1_send limits hpack C γ (tcpConn GF c) rs buf ss a d₁ d₂ n told m v hss
+      (by rw [List.append_assoc, ← Ha]; exact hr) Hd hm hbuf $$ Hinv Hc Howed Hlc
+      with ⟨%h, Hh, Hdone⟩
+    imodintro
+    iexists h
+    iframe Hh
+    iintro - Hh
+    imod Hdone $$ Hh with ⟨Hc, Howed⟩
+    imodintro
+    iexists a ++ d₁
+    rw [← List.append_assoc]
+    iframe Hc Howed
+    ipureintro; simpa using Ha
+  · iexists []
+    rw [List.append_nil]
+    iframe Hc
+    isplitr
+    · ipureintro; rfl
+    · iright; iexact Howed
+  · isplit
+    · iintro ⟨%a, %Ha, Hc, -⟩
+      icases HΦ with ⟨HΦ, -⟩
+      rw [List.append_nil] at Ha
+      rw [Ha]
+      iapply HΦ $$ Hc
+    · iintro %rest -
+      icases HΦ with ⟨-, HΦ⟩
+      iexact HΦ
+
+/-- Sending `continueResponse` on a connection of HTTP/1.1: `wp_httpContinue`. -/
+theorem wp_all1Continue (c : w64) (rs buf ss : Bytes) (n : Nat)
+    (hss : Sent limits rs buf ss n false) (expects : expectsContinue limits buf = true)
+    (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ (tcpConn GF c) rs ss -∗
+      ((ownHttp1 γ (tcpConn GF c) rs (ss ++ continueResponse) -∗ Φ #true) ∧ Φ #false) -∗
+      WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(continueResponse : GoString))))
+        {{ Φ }} := by
+  iintro #Hinv Hc HΦ
+  iapply wp_tcpWrite c continueResponse (fun rest => iprop(∃ a, ⌜continueResponse = a ++ rest⌝ ∗
+    ownHttp1 γ (tcpConn GF c) rs (ss ++ a))) Φ $$ [] [Hc] [HΦ]
+  · iintro !> %d₁ %d₂ - ⟨%a, %Ha, Hc⟩ -
+    imod all1_continue limits hpack C γ (tcpConn GF c) rs buf ss a d₁ d₂ n hss expects
+      (by rw [List.append_assoc, ← Ha]) $$ Hinv Hc with ⟨%h, Hh, Hdone⟩
+    imodintro
+    iexists h
+    iframe Hh
+    iintro - Hh
+    imod Hdone $$ Hh with Hc
+    imodintro
+    iexists a ++ d₁
+    rw [← List.append_assoc]
+    iframe Hc
+    ipureintro; simpa using Ha
+  · iexists []
+    rw [List.append_nil]
+    iframe Hc
+    ipureintro; rfl
+  · isplit
+    · iintro ⟨%a, %Ha, Hc⟩
+      icases HΦ with ⟨HΦ, -⟩
+      rw [List.append_nil] at Ha
+      rw [Ha]
+      iapply HΦ $$ Hc
+    · iintro %rest -
+      icases HΦ with ⟨-, HΦ⟩
+      iexact HΦ
+
+end ops
 
 end Wandler
