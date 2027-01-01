@@ -323,7 +323,7 @@ def readLine (left : Nat) (bs : Bytes) : Parse Bytes :=
 
 /-- The size that the first line of a chunk gives: hexadecimal digits. Chunk extensions may follow
 them, and are ignored. -/
-def readSize (line : Bytes) : Option Nat :=
+def readChunkSize (line : Bytes) : Option Nat :=
   if line.takeWhile Byte.isHex ≠ [] ∧ isChunkExt (line.dropWhile Byte.isHex) then
     some (hexadecimal (line.takeWhile Byte.isHex))
   else none
@@ -355,7 +355,7 @@ def readChunksFuel : Nat → Nat → Bytes → Bytes → Parse Bytes
     | .more => .more
     | .bad => .bad
     | .done line rest =>
-      match readSize line with
+      match readChunkSize line with
       | none => .bad
       | some n =>
         if n = 0 then readTrailers (left - (line.length + 2)) body rest
@@ -543,7 +543,7 @@ theorem readChunksFuel_done {fuel left : Nat} {body bs data rest : Bytes} (x : B
     rw [hl] at h
     rw [readLine_done x hl]
     simp only at h ⊢
-    cases hs : readSize line with
+    cases hs : readChunkSize line with
     | none => rw [hs] at h; cases h
     | some n =>
       rw [hs] at h
@@ -596,7 +596,7 @@ theorem readChunksFuel_bad {fuel left : Nat} {body bs : Bytes} (x : Bytes)
     rw [hl] at h
     rw [readLine_done x hl]
     simp only at h ⊢
-    cases hs : readSize line with
+    cases hs : readChunkSize line with
     | none => rfl
     | some n =>
       rw [hs] at h

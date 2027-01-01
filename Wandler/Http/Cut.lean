@@ -417,6 +417,67 @@ theorem readRequestHead_eq (head : Bytes) :
                   ↓reduceIte]
                 grind
 
+/-! ## The line of a chunk
+
+What the functions of `Wandler/Http/ChunkExt.lean` return, given the bytes that a loop passed. -/
+
+/-- A loop that looks for the first CRLF has passed `pre`. -/
+def NoCrlf (pre post : Bytes) : Prop :=
+  cutCrlf (pre ++ post) = (cutCrlf post).map fun (line, rest) => (pre ++ line, rest)
+
+theorem NoCrlf.step {pre post : Bytes} {b : Byte} (h : NoCrlf pre (b :: post))
+    (hb : ¬ (b = 13 ∧ post.head? = some 10)) : NoCrlf (pre ++ [b]) post := by
+  unfold NoCrlf at h ⊢
+  rw [List.append_assoc, List.singleton_append, h, cutCrlf, ite_eq_right hb, Option.map_map]
+  congr 1; funext x; simp
+
+/-- There is no CRLF in one byte. -/
+theorem NoCrlf.readLine_end {left : Nat} {pre post : Bytes} (h : NoCrlf pre post)
+    (hpost : post.length < 2) :
+    readLine left (pre ++ post) = if left ≤ (pre ++ post).length then .bad else .more := by
+  have hnone : cutCrlf post = none := by
+    match post, hpost with
+    | [], _ => rfl
+    | [b], _ => simp [cutCrlf]
+  rw [readLine, h, hnone]; rfl
+
+theorem NoCrlf.readLine_crlf {left : Nat} {pre rest : Bytes} (h : NoCrlf pre (13 :: 10 :: rest))
+    (hleft : pre.length + 2 ≤ left) : readLine left (pre ++ 13 :: 10 :: rest) = .done pre rest := by
+  rw [readLine, h, show cutCrlf (13 :: 10 :: rest) = some ([], rest) by simp [cutCrlf]]
+  simp [hleft]
+
+/-- A line that goes on after `left` bytes. -/
+theorem NoCrlf.readLine_long {left : Nat} {pre post : Bytes} (h : NoCrlf pre post)
+    (hpost : 2 ≤ post.length) (hleft : left < pre.length + 2) :
+    readLine left (pre ++ post) = .bad := by
+  rw [readLine, h]
+  cases cutCrlf post with
+  | none => exact ite_eq_left (by rw [List.length_append]; omega)
+  | some x =>
+    obtain ⟨line, rest⟩ := x
+    exact ite_eq_right (by simp only [List.length_append]; omega)
+
+theorem readLine_zero (bs : Bytes) : readLine 0 bs = .bad := by
+  unfold readLine
+  cases cutCrlf bs with
+  | none => exact ite_eq_left (Nat.zero_le _)
+  | some x => exact ite_eq_right (by omega)
+
+theorem afterQuoted_quote (rest : Bytes) : afterQuoted (34 :: rest) = some rest := by
+  cases rest <;> simp [afterQuoted]
+
+theorem afterQuoted_backslash (c : Byte) (rest : Bytes) :
+    afterQuoted (92 :: c :: rest) = if c.isFieldValue then afterQuoted rest else none := by
+  rw [afterQuoted, ite_eq_right (by decide), ite_eq_left rfl]
+
+theorem afterQuoted_byte {b : Byte} (rest : Bytes) (h34 : b ≠ 34) (h92 : b ≠ 92) :
+    afterQuoted (b :: rest) = if b.isFieldValue then afterQuoted rest else none := by
+  cases rest with
+  | nil =>
+    show (if b = 34 then some [] else none) = if b.isFieldValue then none else none
+    rw [ite_eq_right h34]; split <;> rfl
+  | cons c rest => rw [afterQuoted, ite_eq_right h34, ite_eq_right h92]
+
 /-! ## Chunked bodies -/
 
 /-- One step of `readTrailersFuel`, with enough fuel for the bytes that are left. -/
@@ -439,7 +500,7 @@ theorem readChunksFuel_step {fuel left : Nat} {body bs : Bytes} (hf : bs.length 
       | .more => .more
       | .bad => .bad
       | .done line rest =>
-        match readSize line with
+        match readChunkSize line with
         | none => .bad
         | some n =>
           if n = 0 then readTrailers (left - (line.length + 2)) body rest
@@ -483,18 +544,29 @@ theorem takeWhile_split {p : Byte → Bool} {pre post : Bytes} (hpre : pre.all p
     rw [List.takeWhile_cons_of_neg (by simp [hb]), List.dropWhile_cons_of_neg (by simp [hb])]
     simp
 
-/-- What `readSize` returns, given the digits that a loop passed. -/
-theorem readSize_eq {pre post : Bytes} (hpre : pre.all Byte.isHex = true)
+/-- What `afterToken` returns, given the bytes of a token that a loop passed. -/
+theorem afterToken_eq {pre post : Bytes} (hpre : pre.all Byte.isToken = true)
+    (hpost : post.head?.any Byte.isToken = false) :
+    afterToken (pre ++ post) = if pre = [] then none else some post := by
+  rw [afterToken, (takeWhile_split hpre hpost).2]
+  cases pre with
+  | nil => rw [List.nil_append, hpost]; rfl
+  | cons b pre =>
+    simp only [List.all_cons, Bool.and_eq_true] at hpre
+    simp [hpre.1]
+
+/-- What `readChunkSize` returns, given the digits that a loop passed. -/
+theorem readChunkSize_eq {pre post : Bytes} (hpre : pre.all Byte.isHex = true)
     (hpost : post.head?.any Byte.isHex = false) :
-    readSize (pre ++ post) =
+    readChunkSize (pre ++ post) =
       if pre ≠ [] ∧ isChunkExt post then some (hexadecimal pre) else none := by
   obtain ⟨ht, hd⟩ := takeWhile_split hpre hpost
-  rw [readSize, ht, hd]
+  rw [readChunkSize, ht, hd]
 
 /-- The size is at least what the first digits say. -/
-theorem readSize_le {pre post : Bytes} {n : Nat} (hpre : pre.all Byte.isHex = true)
-    (h : readSize (pre ++ post) = some n) : hexadecimal pre ≤ n := by
-  rw [readSize] at h
+theorem readChunkSize_le {pre post : Bytes} {n : Nat} (hpre : pre.all Byte.isHex = true)
+    (h : readChunkSize (pre ++ post) = some n) : hexadecimal pre ≤ n := by
+  rw [readChunkSize] at h
   split at h
   · cases h
     rw [List.takeWhile_append_of_pos fun b hb => List.all_eq_true.1 hpre b hb]

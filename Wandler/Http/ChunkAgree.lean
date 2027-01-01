@@ -123,12 +123,12 @@ theorem readLine_split {left : Nat} {bs line rest : Bytes} (h : readLine left bs
   · split at h <;> cases h
 
 /-- The size in the line of a chunk. -/
-theorem readSize_iff {line : Bytes} {n : Nat} :
-    readSize line = some n ↔
+theorem readChunkSize_iff {line : Bytes} {n : Nat} :
+    readChunkSize line = some n ↔
       ∃ size ext, line = size ++ ext ∧ chunkSize size ∧ opt chunkExt ext ∧ n = hexadecimal size := by
   constructor
   · intro h
-    unfold readSize at h
+    unfold readChunkSize at h
     split at h
     · next hc =>
       cases h
@@ -142,7 +142,7 @@ theorem readSize_iff {line : Bytes} {n : Nat} :
       cases ext with
       | nil => rfl
       | cons b ext => simpa using this b rfl
-    rw [readSize_eq hex hhead, ite_eq_left ⟨hne, (isChunkExt_iff ext).1 hext⟩]
+    rw [readChunkSize_eq hex hhead, ite_eq_left ⟨hne, (isChunkExt_iff ext).1 hext⟩]
 
 /-! ## The whole body -/
 
@@ -216,11 +216,11 @@ theorem readChunksFuel_iff {fuel left : Nat} {body bs data rest : Bytes} (hf : b
       rw [hl] at h
       obtain ⟨rfl, hlen⟩ := readLine_split hl
       simp only [List.length_append, two] at h hf
-      cases hs : readSize line with
+      cases hs : readChunkSize line with
       | none => rw [hs] at h; cases h
       | some n =>
       rw [hs] at h
-      obtain ⟨size, ext, rfl, hsize, hext, rfl⟩ := readSize_iff.1 hs
+      obtain ⟨size, ext, rfl, hsize, hext, rfl⟩ := readChunkSize_iff.1 hs
       obtain ⟨hne, hex⟩ := (chunkSize_iff size).1 hsize
       simp only [List.length_append] at h hlen hf
       split at h
@@ -285,7 +285,7 @@ theorem readChunksFuel_iff {fuel left : Nat} {body bs data rest : Bytes} (hf : b
             (by rw [List.length_append]; omega) (trailerBytes ++ (crlf ++ rest))
         rw [readChunksFuel_step (by simp only [List.length_append, two]; omega), hs]
         simp only
-        rw [readSize_iff.2 ⟨zeros, ext, rfl, (chunkSize_iff _).2 ⟨hne, zeros_hex hall⟩, hext, rfl⟩,
+        rw [readChunkSize_iff.2 ⟨zeros, ext, rfl, (chunkSize_iff _).2 ⟨hne, zeros_hex hall⟩, hext, rfl⟩,
           hexadecimal_zeros hall]
         simp only [↓reduceIte, List.flatMap_nil, List.append_nil]
         refine (readTrailersFuel_iff (Nat.lt_succ_self _)).2
@@ -312,7 +312,7 @@ theorem readChunksFuel_iff {fuel left : Nat} {body bs data rest : Bytes} (hf : b
             (by rw [List.length_append]; omega) (data ++ (crlf ++ (tail ++ rest)))
         rw [readChunksFuel_step (by simp only [List.length_append, two]; omega), hs]
         simp only
-        rw [readSize_iff.2 ⟨size, ext, rfl, hsize, hext, rfl⟩]
+        rw [readChunkSize_iff.2 ⟨size, ext, rfl, hsize, hext, rfl⟩]
         have hzero : hexadecimal size ≠ 0 := by
           rw [← hlen]; exact fun h0 => hne (List.length_eq_zero_iff.1 h0)
         simp only

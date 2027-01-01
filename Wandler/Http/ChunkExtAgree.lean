@@ -89,34 +89,19 @@ theorem dquote_iff (bs : Bytes) : DQUOTE bs ↔ bs = [34] := by
     (by unfold DQUOTE; simp only [range_single]; decide) bs
   simpa using this
 
-theorem afterQuoted_end (rest : Bytes) : afterQuoted (34 :: rest) = some rest := by
-  cases rest <;> simp [afterQuoted]
-
-theorem afterQuoted_text {b c : Byte} {rest : Bytes}
-    (h : (b.isFieldValue && b != 34 && b != 92) = true) :
-    afterQuoted (b :: c :: rest) = afterQuoted (c :: rest) := by
-  simp only [Bool.and_eq_true, bne_iff_ne] at h
-  rw [afterQuoted, ite_eq_right h.1.2, ite_eq_right h.2, ite_eq_left h.1.1]
-
-theorem afterQuoted_pair {b : Byte} {rest : Bytes} (h : b.isFieldValue = true) :
-    afterQuoted (92 :: b :: rest) = afterQuoted rest := by
-  rw [afterQuoted, ite_eq_right (by decide), ite_eq_left rfl, ite_eq_left h]
-
 theorem afterQuoted_append {inner : Bytes} (h : many (qdtext ||| quotedPair) inner) (rest : Bytes) :
     afterQuoted (inner ++ 34 :: rest) = some rest := by
   refine many_induction (P := fun inner => afterQuoted (inner ++ 34 :: rest) = some rest)
-    (afterQuoted_end rest) ?_ h
+    (afterQuoted_quote rest) ?_ h
   rintro part inner hpart - ih
   rcases hpart with hpart | hpart
   · obtain ⟨b, rfl, hb⟩ := (qdtext_iff part).1 hpart
-    obtain ⟨c, tail, e⟩ : ∃ c tail, inner ++ 34 :: rest = c :: tail := by
-      cases inner with
-      | nil => exact ⟨_, _, rfl⟩
-      | cons c inner => exact ⟨_, _, rfl⟩
-    rw [List.append_assoc, List.singleton_append, e, afterQuoted_text hb, ← e, ih]
+    simp only [Bool.and_eq_true, bne_iff_ne] at hb
+    rw [List.append_assoc, List.singleton_append, afterQuoted_byte _ hb.1.2 hb.2,
+      ite_eq_left hb.1.1, ih]
   · obtain ⟨b, rfl, hb⟩ := (quotedPair_iff part).1 hpart
     rw [List.append_assoc]
-    exact (afterQuoted_pair hb).trans ih
+    exact (afterQuoted_backslash b _).trans ((ite_eq_left hb).trans ih)
 
 theorem afterQuoted_some {bs rest : Bytes} (h : afterQuoted bs = some rest) :
     ∃ inner, bs = inner ++ 34 :: rest ∧ many (qdtext ||| quotedPair) inner := by
