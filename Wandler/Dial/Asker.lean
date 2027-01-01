@@ -32,11 +32,12 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable {State Action Result : Type} [Pos.Countable State]
 
 /-- Somebody for whom `Left procedure` says what is left to do can make a call, as the model says it
-(`Procedure.ask`). The state of the application itself has the type `State`. There are three moments
-at which they take an action of the model:
+(`Procedure.ask`). The state of the application itself has the type `State`. There are four moments
+at which they can take an action of the model:
 
 * `Dial(call.address)` starts the call. What is left is to wait for the answer, and the connection
-  is for this call (`onCall`). Or there is no connection, and they go on without an answer.
+  is for this call (`onCall`). Or there is no connection, and the call is still to be made.
+* Before the call was started, they decide not to make it, and go on without an answer.
 * When the whole message was sent, they take what was received for the answer.
 * At any moment they stop to wait, and go on without an answer. -/
 def mayAsk (State : Type) [Pos.Countable State] (names : CallNames)
@@ -45,10 +46,12 @@ def mayAsk (State : Type) [Pos.Countable State] (names : CallNames)
     □ (∀ (call : Call) (next : Option Bytes → Procedure (CallAction Action) (CallResult Result))
         (Φ : val → IProp GF),
       Left (.ask call next) -∗
-      ((Left (next none) -∗ Φ (PairV #(W64 0) #false)) ∧
+      ((Left (.ask call next) -∗ Φ (PairV #(W64 0) #false)) ∧
         (∀ (c : w64) (number : Nat), onCall names c call number [] [] -∗
           Left (.await number next) -∗ Φ (PairV #c #true))) -∗
       WP (ExternalOp dialExt.name "Dial" (Val #(call.address : GoString))) {{ Φ }}) ∗
+    □ (∀ (call : Call) (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)),
+      Left (.ask call next) ={⊤}=∗ Left (next none)) ∗
     □ (∀ (call : Call) (next : Option Bytes → Procedure (CallAction Action) (CallResult Result))
         (c : w64) (number : Nat) (received : Bytes),
       onCall names c call number call.message received -∗ Left (.await number next) ={⊤}=∗
@@ -62,6 +65,44 @@ instance mayAsk_persistent (names : CallNames)
     (Left : Procedure (CallAction Action) (CallResult Result) → IProp GF) :
     Persistent (mayAsk State names Left) := by
   unfold mayAsk; infer_instance
+
+section parts
+variable (names : CallNames) (Left : Procedure (CallAction Action) (CallResult Result) → IProp GF)
+
+theorem mayAsk_calls : ⊢ mayAsk State names Left -∗ callsInv (GF := GF) State names := by
+  unfold mayAsk
+  iintro ⟨#Hcalls, -⟩
+  iexact Hcalls
+
+/-- There is no call: in the model, there may always be no connection. -/
+theorem mayAsk_skip (call : Call)
+    (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
+    ⊢ mayAsk State names Left -∗ Left (.ask call next) ={⊤}=∗ Left (next none) := by
+  unfold mayAsk
+  iintro ⟨-, -, #Hskip, -, -⟩ Hleft
+  iapply Hskip $$ Hleft
+
+/-- What was received is the answer. -/
+theorem mayAsk_answer (call : Call)
+    (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) (c : w64)
+    (number : Nat) (received : Bytes) :
+    ⊢ mayAsk State names Left -∗ onCall names c call number call.message received -∗
+      Left (.await number next) ={⊤}=∗ Left (next (some received)) := by
+  unfold mayAsk
+  iintro ⟨-, -, -, #Hanswer, -⟩ Hcall Hleft
+  iapply Hanswer $$ Hcall Hleft
+
+/-- There will be no answer. -/
+theorem mayAsk_fail (call : Call)
+    (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) (c : w64)
+    (number : Nat) (sent received : Bytes) :
+    ⊢ mayAsk State names Left -∗ onCall names c call number sent received -∗
+      Left (.await number next) ={⊤}=∗ Left (next none) := by
+  unfold mayAsk
+  iintro ⟨-, -, -, -, #Hfail⟩ Hcall Hleft
+  iapply Hfail $$ Hcall Hleft
+
+end parts
 
 variable [Pos.Countable Result] {initial : State} {step : State → Action → Result → State → Prop}
   {procedure : Request → Procedure (CallAction Action) (CallResult Result)}
@@ -79,12 +120,16 @@ theorem App.mayAsk_request [HasExt tcpExt] (names : CallNames) (requestId : ReqI
   isplit
   · iintro !> %call %next %Φ Hleft HΦ
     unfold Procedure.ask
-    iapply App.wp_startCall names requestId call _ Φ $$ Hcalls Happ Hleft
+    iapply App.wp_tryCall names requestId call _ Φ $$ Hcalls Happ Hleft
     isplit
     · icases HΦ with ⟨HΦ, -⟩
       iexact HΦ
     · icases HΦ with ⟨-, HΦ⟩
       iexact HΦ
+  isplit
+  · iintro !> %call %next Hleft
+    unfold Procedure.ask
+    iapply App.noCall names requestId call _ $$ Hcalls Happ Hleft
   isplit
   · iintro !> %call %next %c %number %received Hcall Hleft
     iapply App.answerCall names requestId c call number received next $$ Hcalls Happ Hcall Hleft
