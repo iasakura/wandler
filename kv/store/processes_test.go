@@ -84,9 +84,42 @@ func asWrites(reads []Read) []Write {
 }
 
 func (d diary) Get(table string, key string) (string, bool, error) {
+	return d.get(d.Store.Get, table, key)
+}
+
+func (d diary) Commit(reads []Read, writes []Write) uint64 {
+	return d.commit(d.Store.Commit, reads, writes)
+}
+
+// Hold implements Locker. It is only called if the Store of the diary is a Locker.
+func (d lockingDiary) Hold() (Holder, error) {
+	holder, err := d.Store.(Locker).Hold()
+	return heldDiary{holder, d.diary}, err
+}
+
+type lockingDiary struct{ diary }
+
+type heldDiary struct {
+	Holder
+	diary diary
+}
+
+func (d heldDiary) GetForUpdate(table string, key string) (string, bool, error) {
+	return d.diary.get(d.Holder.GetForUpdate, table, key)
+}
+
+func (d heldDiary) Get(table string, key string) (string, bool, error) {
+	return d.diary.get(d.Holder.Get, table, key)
+}
+
+func (d heldDiary) Commit(reads []Read, writes []Write) uint64 {
+	return d.diary.commit(d.Holder.Commit, reads, writes)
+}
+
+func (d diary) get(call func(string, string) (string, bool, error), table string, key string) (string, bool, error) {
 	*d.calls++
 	n := noted{ID: *d.calls, Kind: didGet, Start: clock()}
-	value, found, err := d.Store.Get(table, key)
+	value, found, err := call(table, key)
 	n.Finish = clock()
 	if err != nil {
 		n.Kind = didGetFail
@@ -96,28 +129,29 @@ func (d diary) Get(table string, key string) (string, bool, error) {
 	return value, found, err
 }
 
-func (d diary) Commit(reads []Read, writes []Write) uint64 {
+func (d diary) commit(call func([]Read, []Write) uint64, reads []Read, writes []Write) uint64 {
 	*d.calls++
 	n := noted{ID: *d.calls, Start: clock(), Reads: asWrites(reads), Writes: writes}
 	d.note(n)
-	outcome := d.Store.Commit(reads, writes)
+	outcome := call(reads, writes)
 	n.Finish = clock()
 	n.Kind = kindOf(outcome, writes)
 	d.note(n)
 	return outcome
 }
 
-// A wrong is Postgres with an error: it changes the statements of its transactions.
+// A wrong is Postgres with an error: it changes the statements of its transactions. It is no Locker.
 type wrong struct {
-	*Postgres
-	change func(statements string) string
+	Store
+	postgres *Postgres
+	change   func(statements string) string
 }
 
 func (s wrong) Commit(reads []Read, writes []Write) uint64 {
 	if len(writes) == 0 {
-		return s.Postgres.Commit(reads, writes)
+		return s.Store.Commit(reads, writes)
 	}
-	return s.commit(s.change(s.transaction(reads, writes)))
+	return s.postgres.commit(s.change(s.postgres.transaction(reads, writes)))
 }
 
 var (
@@ -134,10 +168,10 @@ func storeNamed(name string, db *sql.DB, table string) Store {
 	case "Postgres":
 		return locking
 	case "no locks":
-		return wrong{locking, func(text string) string { return aLock.ReplaceAllString(text, "") }}
+		return wrong{struct{ Store }{locking}, locking, func(text string) string { return aLock.ReplaceAllString(text, "") }}
 	case "old snapshot":
 		// What was committed while the transaction waited for its locks is not in its snapshot.
-		return wrong{locking, func(text string) string {
+		return wrong{struct{ Store }{locking}, locking, func(text string) string {
 			return strings.Replace(text, level, "ISOLATION LEVEL REPEATABLE READ", 1)
 		}}
 	default:
@@ -160,6 +194,8 @@ func TestHistoryProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.RuntimeParams["application_name"] = table
+	// The transactions lock keys in any order, so there are many deadlocks.
+	config.RuntimeParams["deadlock_timeout"] = "10ms"
 	connector := stdlib.GetConnector(*config)
 	switch name {
 	case "SQL":
@@ -185,7 +221,12 @@ func TestHistoryProcess(t *testing.T) {
 		if name == "both" {
 			used = []string{"SQL", "Postgres"}[g%2]
 		}
-		c.Use(diary{storeNamed(used, db, table), file, new(int)})
+		written := diary{storeNamed(used, db, table), file, new(int)}
+		if _, ok := written.Store.(Locker); ok {
+			c.Use(lockingDiary{written})
+		} else {
+			c.Use(written)
+		}
 		seed, _ := strconv.Atoi(process)
 		rng := rand.New(rand.NewSource(int64(seed*goroutines + g)))
 		go func() {

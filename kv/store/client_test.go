@@ -264,3 +264,81 @@ func TestConcurrent(t *testing.T) {
 	m := NewMemory()
 	counts(t, m, func() string { return value(t, m, "a", "n") })
 }
+
+// A lockingStore counts the transactions with locks that have not ended.
+type lockingStore struct {
+	*Memory
+	open int
+	err  error // of the calls of its transactions
+}
+
+type lockedKeys struct{ s *lockingStore }
+
+func (s *lockingStore) Hold() (Holder, error) {
+	s.open++
+	return lockedKeys{s}, nil
+}
+
+func (h lockedKeys) GetForUpdate(table string, key string) (string, bool, error) {
+	return h.Get(table, key)
+}
+
+func (h lockedKeys) Get(table string, key string) (string, bool, error) {
+	if h.s.err != nil {
+		return "", false, h.s.err
+	}
+	return h.s.Memory.Get(table, key)
+}
+
+func (h lockedKeys) Commit(reads []Read, writes []Write) uint64 {
+	h.s.open--
+	return h.s.Memory.Commit(reads, writes)
+}
+
+func (h lockedKeys) Abort() { h.s.open-- }
+
+// A transaction with locks is ended once, whatever becomes of it. Without a Locker, GetForUpdate is Get.
+func TestGetForUpdate(t *testing.T) {
+	s := &lockingStore{Memory: NewMemory()}
+	s.Set("a", "x", "1")
+	for _, used := range []Store{s, s.Memory} {
+		c := NewClient()
+		c.Use(used)
+		one, two, three, four := c.Begin(), c.Begin(), c.Begin(), c.Begin()
+		for _, x := range []uint64{one, two, three, four} {
+			if value, found := c.GetForUpdate(x, "a", "x"); value != "1" || !found {
+				t.Errorf("GetForUpdate = %q, %t", value, found)
+			}
+			if value, found := c.GetForUpdate(x, "a", "y"); value != "" || found {
+				t.Errorf("GetForUpdate = %q, %t", value, found)
+			}
+		}
+		if want := map[bool]int{true: 4}[used == Store(s)]; s.open != want {
+			t.Errorf("%d transactions have locks, not %d", s.open, want)
+		}
+		c.Write(one, Write{Table: "a", Key: "z", Value: "1"})
+		if got := c.Commit(one); got != Committed {
+			t.Errorf("Commit = %d", got)
+		}
+		s.Set("a", "y", "changed")
+		if got := c.Commit(two); got != Failed {
+			t.Errorf("Commit after a change = %d", got)
+		}
+		c.Abort(three)
+		c.Abort(three)
+		if used == Store(s) {
+			s.err = errors.New("no connection")
+			c.Get(four, "a", "x")
+			if got := c.Commit(four); got != Failed {
+				t.Errorf("Commit after a Get that failed = %d", got)
+			}
+			s.err = nil
+		} else {
+			c.Abort(four)
+		}
+		if s.open != 0 {
+			t.Errorf("%d transactions still have locks", s.open)
+		}
+		s.Commit(nil, []Write{{Table: "a", Key: "y", Delete: true}})
+	}
+}

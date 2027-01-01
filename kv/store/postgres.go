@@ -191,8 +191,14 @@ func (s *Postgres) write(reads []Read, writes []Write) string {
 // transaction returns the statements of a transaction that writes. The last one returns one row if the
 // transaction was committed with its writes, and none if a key had another value, so that it wrote nothing.
 func (s *Postgres) transaction(reads []Read, writes []Write) string {
-	return "BEGIN ISOLATION LEVEL READ COMMITTED;\n" +
-		"SELECT set_config('wandler.committed', 'no', false);\n" +
+	return begin + s.checkAndWrite(reads, writes)
+}
+
+const begin = "BEGIN ISOLATION LEVEL READ COMMITTED;\n"
+
+// checkAndWrite returns the statements of transaction after the first.
+func (s *Postgres) checkAndWrite(reads []Read, writes []Write) string {
+	return "SELECT set_config('wandler.committed', 'no', false);\n" +
 		lockAll(reads, writes) +
 		s.write(reads, writes) +
 		"COMMIT;\n" +
@@ -201,8 +207,15 @@ func (s *Postgres) transaction(reads []Read, writes []Write) string {
 
 // Get implements Store.
 func (s *Postgres) Get(table string, key string) (string, bool, error) {
+	return s.read(s.DB, table, key)
+}
+
+// read returns the value of key in table, on a connection of its own or on the one of a transaction.
+func (s *Postgres) read(on interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, table string, key string) (string, bool, error) {
 	var value []byte
-	err := s.DB.QueryRow("SELECT v FROM "+s.Table+" WHERE tab = $1 AND k = $2",
+	err := on.QueryRowContext(context.Background(), "SELECT v FROM "+s.Table+" WHERE tab = $1 AND k = $2",
 		[]byte(table), []byte(key)).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
@@ -227,20 +240,22 @@ func (s *Postgres) Commit(reads []Read, writes []Write) uint64 {
 
 // commit sends the statements of a transaction that writes, and returns its outcome.
 func (s *Postgres) commit(statements string) uint64 {
-	ctx := context.Background()
-	conn, err := s.DB.Conn(ctx)
+	conn, err := s.DB.Conn(context.Background())
 	if err != nil {
 		return Failed
 	}
-	defer conn.Close()
-	result, err := conn.ExecContext(ctx, statements)
+	return carryOut(conn, statements)
+}
+
+// carryOut sends statements, which end with those of checkAndWrite, returns the outcome, and gives conn back.
+func carryOut(conn *sql.Conn, statements string) uint64 {
+	result, err := conn.ExecContext(context.Background(), statements)
 	if err == nil {
+		conn.Close()
 		return outcomeOf(result)
 	}
 	// After an error the transaction is still open on the connection, without its locks.
-	if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
-		conn.Raw(func(any) error { return driver.ErrBadConn }) // closes the connection
-	}
+	abandon(conn)
 	if beforeCommit(err) {
 		return Failed
 	}

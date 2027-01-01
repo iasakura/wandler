@@ -3,9 +3,10 @@ The functions of package kv, for the proofs of services: applications that call 
 keep their own state in the database (`Wandler/Service/Database.lean`).
 
 `GetOwn` is `App.wp_getOwnTxn` and `CommitOwn` is `App.wp_commitOwnTxn`, as specifications of the
-Go functions `Get` and `Commit`: the transaction is one action of the application itself. `Begin`,
-`Put`, `Delete` and `Abort` are as in `Wandler/Proof/Kv.lean`, and the functions of `tcp/dial.go`
-as in `Wandler/Proof/Dial.lean`.
+Go functions `Get` and `Commit`: the transaction is one action of the application itself.
+`GetForUpdateOwn` is that of `GetForUpdate`, and says the same as `GetOwn`. `Begin`, `Put`, `Delete`
+and `Abort` are as in `Wandler/Proof/Kv.lean`, and the functions of `tcp/dial.go` as in
+`Wandler/Proof/Dial.lean`.
 -/
 module
 
@@ -40,6 +41,20 @@ theorem wp_GetOwn (names : CallNames) (Stores : KvStore → State → Prop) (t :
     {{ ownInDatabase (GF := GF) initial step procedure names Stores ∗ callsInv State names ∗
         (App.withCalls initial step procedure).isApp names.app ∗ kvTxn t txn }}
       (App (App (App (Val (@! Get)) (Val #t)) (Val #table)) (Val #key))
+    {{ (seen : Option (Option GoString)),
+        RET (PairV #(seen.join.getD (go!"")) #seen.join.isSome);
+        kvTxn t (txn.read (table, key) seen) }} := by
+  wp_start as ⟨#Hdb, #Hcalls, #Happ, Ht⟩
+  iapply App.wp_getOwnTxn names Stores t table key txn Φ $$ Hdb Hcalls Happ Ht
+  iintro %seen Ht
+  iapply HΦ $$ Ht
+
+/-- `GetForUpdate` has the specification of `Get`. That others wait for the key is not said here. -/
+theorem wp_GetForUpdateOwn (names : CallNames) (Stores : KvStore → State → Prop) (t : w64)
+    (table key : GoString) (txn : KvTxn) :
+    {{ ownInDatabase (GF := GF) initial step procedure names Stores ∗ callsInv State names ∗
+        (App.withCalls initial step procedure).isApp names.app ∗ kvTxn t txn }}
+      (App (App (App (Val (@! GetForUpdate)) (Val #t)) (Val #table)) (Val #key))
     {{ (seen : Option (Option GoString)),
         RET (PairV #(seen.join.getD (go!"")) #seen.join.isSome);
         kvTxn t (txn.read (table, key) seen) }} := by

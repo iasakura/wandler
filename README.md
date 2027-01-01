@@ -394,7 +394,9 @@ There are two ways to get that from a real database, and what is trusted differs
 * `store.Postgres` (`kv/store/postgres.go`, the flag `-postgres`) does not use that level. It trusts
   PostgreSQL's advisory locks, that each statement at `READ COMMITTED` sees what was committed before it
   started, that a commit is visible before its locks are free, and the argument in the file that
-  strict serializability follows. Every program that changes the table must take the same locks.
+  strict serializability follows. Every program that changes the table must take the same locks. With
+  `kv.GetForUpdate` a transaction takes the lock of a key when it reads it, so that others who change the same
+  key wait instead of fail (`kv/store/holding.go`). The model has no locks: for proofs it is `kv.Get`.
 
 The two must not use one table at the same time. Each connection to PostgreSQL holds a lock that names its kind,
 and a server does not start while another one uses the table in the other way (`kv/store/kinds.go`, which says
