@@ -31,7 +31,7 @@ def isPath (method path : Bytes) : Bool :=
 without brackets. -/
 def hostSupported (fields : List Field) : Bool :=
   match Fields.values fields (ascii "host") with
-  | [value] => isHostPort value
+  | [value] => isHostPort value && !value.contains 91
   | _ => false
 
 /-- The request that a header section and content are, if Wandler serves it. -/
@@ -217,16 +217,19 @@ theorem hostSupported_iff {fields : List Field} :
   · intro h
     split at h
     · next value isValue =>
-      obtain ⟨isHost, noBracket⟩ := (isHostPort_iff value).1 h
+      obtain ⟨isHost, noBracket⟩ := Bool.and_eq_true_iff.1 h
       rw [isValue]
-      exact ⟨⟨value, rfl, isHost⟩, fun other mem => by
+      exact ⟨⟨value, rfl, (isHostPort_iff value).1 isHost⟩, fun other mem => by
         cases List.mem_singleton.1 mem
-        exact (bracket_iff value).2 noBracket⟩
+        have absent : (91 : Byte) ∉ value := by simpa using noBracket
+        exact fun bracket => absent (bracket (List.mem_singleton.2 rfl))⟩
     · cases h
   · rintro ⟨⟨value, isValue, isHost⟩, noBracket⟩
     rw [isValue]
-    exact (isHostPort_iff value).2
-      ⟨isHost, (bracket_iff value).1 (noBracket value (by rw [isValue]; exact List.mem_singleton.2 rfl))⟩
+    have absent : (91 : Byte) ∉ value := fun mem =>
+      noBracket value (by rw [isValue]; exact List.mem_singleton.2 rfl)
+        fun b isBracket => by rwa [List.mem_singleton.1 isBracket]
+    exact Bool.and_eq_true_iff.2 ⟨(isHostPort_iff value).2 isHost, by simpa using absent⟩
 
 /-! ## The `host` of the fields that a handler sees -/
 

@@ -140,12 +140,12 @@ theorem requestFields_isRequest : IsRequest requestFields [] request := by
       .origin (.origin (by decide) ((Rfc3986.absolutePath_iff _).2 (by decide))),
       fun value isAuthority => by
         cases isAuthority
-        exact ((isHostPort_iff _).1 (by decide)).1⟩
+        exact (isHostPort_iff _).1 (by decide)⟩
     (by decide) (by decide) (by decide) (by decide)
   exact h
 
 theorem request_supported : Supported request where
-  host := ⟨ascii "example.org", by decide, ((isHostPort_iff _).1 (by decide)).1⟩
+  host := ⟨ascii "example.org", by decide, (isHostPort_iff _).1 (by decide)⟩
   noBracket := by decide
   body := by decide
   notHead := by decide
