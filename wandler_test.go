@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -70,6 +71,23 @@ func TestStatus(t *testing.T) {
 	defer resp.Body.Close()
 	if got, _ := io.ReadAll(resp.Body); resp.StatusCode != 404 || string(got) != "no such page" {
 		t.Errorf("%d %q", resp.StatusCode, got)
+	}
+}
+
+// The cost of a body is proportional to its length, also when it is written in many pieces. The
+// proofs say nothing about costs.
+func TestWriteIsLinear(t *testing.T) {
+	const size, pieces = 1 << 20, 1 << 10
+	piece := strings.Repeat("x", size/pieces)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	w := new(wandler.ResponseWriter)
+	for range pieces {
+		w.Write(piece)
+	}
+	runtime.ReadMemStats(&after)
+	if got := after.TotalAlloc - before.TotalAlloc; got > 16*size {
+		t.Errorf("writing %d bytes in %d pieces allocated %d bytes", size, pieces, got)
 	}
 }
 

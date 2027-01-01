@@ -159,30 +159,33 @@ theorem wp_isAddable (field : Wandler.Field) :
   simp only [Bool.true_and]
   iapply HΦ; ipureintro; trivial
 
-theorem wp_renderResponse (v : Response) (s : GoSlice) (dq : DFrac) (closing : Bool)
+theorem wp_renderResponse (v : Response) (fields body : GoSlice) (dqf dqb : DFrac) (closing : Bool)
     (hv : v.status < 2 ^ 64) :
-    {{ (s ↦*{dq} v.fields.map Wandler.Field.toGo : IProp GF) }}
-      (App (App (App (App (Val (@! renderResponse)) (Val #(W64 (v.status : Int)))) (Val #s))
-        (Val #v.body)) (Val #closing))
-    {{ RET #(v.render closing); s ↦*{dq} v.fields.map Wandler.Field.toGo }} := by
-  wp_start as Hs
+    {{ (fields ↦*{dqf} v.fields.map Wandler.Field.toGo ∗ body ↦*{dqb} v.body : IProp GF) }}
+      (App (App (App (App (Val (@! renderResponse)) (Val #(W64 (v.status : Int)))) (Val #fields))
+        (Val #body)) (Val #closing))
+    {{ RET #(v.render closing);
+        fields ↦*{dqf} v.fields.map Wandler.Field.toGo ∗ body ↦*{dqb} v.body }} := by
+  wp_start as ⟨Hs, Hbody⟩
+  ihave %Hbodylen := ownSlice_len $$ Hbody
   wp_auto
   wp_apply wp_decimal
-  wp_apply wp_string_len as %Hbody
   wp_apply wp_decimal
   rw [show uint.nat (W64 (v.status : Int)) = v.status by word,
-    show uint.nat (W64 (List.length v.body : Int)) = List.length v.body by word]
+    show uint.nat body.len = List.length v.body by word]
   generalize Hstart : go!"HTTP/1.1 " ++ Bytes.ofNat v.status ++ go!" \r\nContent-Length: " ++
     Bytes.ofNat (List.length v.body) = start
+  wp_apply wp_string_to_bytes as %head₀ ⟨Hhead, Hcap⟩
   ihave %Hlen := ownSlice_len $$ Hs
-  have Hlen' : v.fields.length = sint.nat s.len ∧ v.fields.length < 2 ^ 63 := by
+  have Hlen' : v.fields.length = sint.nat fields.len ∧ v.fields.length < 2 ^ 63 := by
     simp only [List.length_map] at Hlen; constructor <;> word
   clear Hlen
-  ihave HI : (∃ (before after : List Wandler.Field) (f : Field),
-      "i" ∷ i_ptr ↦ W64 (before.length : Int) ∗ "f" ∷ f_ptr ↦ f ∗
-      "head" ∷ head_ptr ↦ start ++ before.flatMap (crlf ++ ·.render) ∗
-      "%Hsplit" ∷ ⌜v.fields = before ++ after⌝ : IProp GF) $$ [i f head]
-  · iexists [], v.fields, _
+  ihave HI : (∃ (before after : List Wandler.Field) (f : Field) (h : GoSlice),
+      "i" ∷ i_ptr ↦ W64 (before.length : Int) ∗ "f" ∷ f_ptr ↦ f ∗ "head" ∷ head_ptr ↦ h ∗
+      "Hhead" ∷ h ↦* (start ++ before.flatMap (crlf ++ ·.render)) ∗
+      "Hcap" ∷ ownSliceCap w8 h (DFrac.own 1) ∗
+      "%Hsplit" ∷ ⌜v.fields = before ++ after⌝ : IProp GF) $$ [i f head Hhead Hcap]
+  · iexists [], v.fields, _, _
     rw [List.flatMap_nil, List.append_nil]
     iframe
     ipureintro; rfl
@@ -192,31 +195,45 @@ theorem wp_renderResponse (v : Response) (s : GoSlice) (dq : DFrac) (closing : B
     rw [List.append_nil] at Hsplit
     rw [loop_off (by rw [← Hsplit]; word)]
     wp_auto
-    wp_join iprop("head" ∷ head_ptr ↦ start ++ before.flatMap (crlf ++ ·.render) ++
-        if closing then ascii "\r\nConnection: close" else []) with [head] as head
-    · rw [List.append_nil]; iframe
+    wp_join iprop(∃ h : GoSlice, "head" ∷ head_ptr ↦ h ∗
+        "Hhead" ∷ h ↦* (start ++ before.flatMap (crlf ++ ·.render) ++
+          if closing then ascii "\r\nConnection: close" else [])) with [head Hhead Hcap] as Hh
+    · iexists h
+      rw [List.append_nil]; iframe
+    · wp_apply wp_string_to_bytes as %last ⟨Hlast, -⟩
+      wp_apply wp_slice_append $$ [$Hhead $Hcap $Hlast] as %h' ⟨Hhead, -, -⟩
+      isplitr
+      · ipureintro; rfl
+      iexists h'
+      iframe
+    icases Hh with ⟨%h', head, Hhead⟩
+    wp_auto
+    wp_apply wp_bytes_to_string $$ Hhead as -
+    wp_apply wp_bytes_to_string $$ Hbody as Hbody
     rw [show Response.render closing v = start ++ before.flatMap (crlf ++ ·.render) ++
       (if closing then ascii "\r\nConnection: close" else []) ++ go!"\r\n\r\n" ++ v.body by
         rw [Response.render, ← Hstart, Hsplit]; rfl]
-    iapply HΦ $$ Hs
+    iapply HΦ $$ [$Hs $Hbody]
   | cons field after =>
     have Hlt : before.length + after.length + 1 = v.fields.length := by simp [Hsplit]; omega
     rw [loop_on (by word)]
     wp_auto
     have Hi : sint.Z (W64 (before.length : Int)) = (before.length : Int) := by word
     rw [ite_eq_left (by word)]
-    wp_apply wp_load_slice_index s _ _ _ field.toGo (by omega) $$ [Hs] as Hs
+    wp_apply wp_load_slice_index fields _ _ _ field.toGo (by omega) $$ [Hs] as Hs
     · iframe Hs
       ipureintro
       rw [Hi, Hsplit]; simp
+    wp_apply wp_string_to_bytes as %line ⟨Hline, -⟩
+    wp_apply wp_slice_append $$ [$Hhead $Hcap $Hline] as %h' ⟨Hhead, Hcap, -⟩
     wp_for_post
     iframe
-    iexists before ++ [field], after, field.toGo
+    iexists before ++ [field], after, field.toGo, h'
     rw [show W64 (before.length : Int) + W64 1 = W64 ((before ++ [field]).length : Int) by
       simp only [List.length_append, List.length_singleton]; word,
       show start ++ (before ++ [field]).flatMap (crlf ++ ·.render) =
-        start ++ before.flatMap (crlf ++ ·.render) ++ go!"\r\n" ++ field.name ++ go!": " ++
-          field.value by
+        start ++ before.flatMap (crlf ++ ·.render) ++ (go!"\r\n" ++ field.name ++ go!": " ++
+          field.value) by
         simp only [List.flatMap_append, List.flatMap_singleton, Wandler.Field.render,
           List.append_assoc]; rfl]
     iframe

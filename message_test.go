@@ -213,7 +213,7 @@ func TestRenderAgreesWithModel(t *testing.T) {
 		}
 		answer := "invalid"
 		if valid {
-			answer = hx(renderResponse(status, fields, body, closing))
+			answer = hx(renderResponse(status, fields, []byte(body), closing))
 		}
 		got = append(got, answer)
 		queries = append(queries, fmt.Sprintf("render %d %s %s %t", status, strings.Join(hexed, ","), hx(body), closing))

@@ -177,12 +177,14 @@ def ownRequest (p : Loc) (r : Request) : IProp GF :=
     p ↦ wandler.Request.mk r.method r.target fields r.body ∗
     fields ↦* r.fields.map Field.toGo)
 
-/-- `p` points to a writer that holds the response `v`. The owner may add fields to it. -/
+/-- `p` points to a writer that holds the response `v`. The owner may add fields and bytes to it. -/
 def ownWriter (p : Loc) (v : Response) : IProp GF :=
-  iprop(∃ fields : GoSlice,
-    p ↦ wandler.ResponseWriter.mk (W64 v.status) fields v.body ∗
+  iprop(∃ fields body : GoSlice,
+    p ↦ wandler.ResponseWriter.mk (W64 v.status) fields body ∗
     fields ↦* v.fields.map Field.toGo ∗
-    ownSliceCap wandler.Field fields (DFrac.own 1))
+    ownSliceCap wandler.Field fields (DFrac.own 1) ∗
+    body ↦* v.body ∗
+    ownSliceCap w8 body (DFrac.own 1))
 
 /-- What a writer holds when the handler is called. -/
 def Response.initial : Response := { status := 200, body := [] }
