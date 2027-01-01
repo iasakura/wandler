@@ -96,7 +96,7 @@ of these relations that Wandler supports.
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | The handlers of the same application with all its data in a database (`examples/docsdb/`) follow the same model, for any database and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
-| A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` for a program that also uses the database) | proved |
+| A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` for a program that also uses the database, and `App.adequacy_clock` in `Wandler/App/ClockAdequacy.lean` for one that uses the clock) | proved |
 | A model with smaller actions has only histories of a model whose actions they carry out (`produces_of_implements` in `Wandler/App/Layers.lean`) | proved |
 | A database with snapshot isolation as a model: transactions that write every key they read, tried again a limited number of times, are single actions that may fail (`Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`). Others need not be (write skew, `Wandler/Examples/WriteSkew.lean`) | proved |
 | The example application over such a database has only histories of its model, so the theorems about authentication, authorization and revocation hold for it (`Wandler/Examples/DocsSnapshot.lean`). A transaction that reads the token and does not write it back gives a history that the model does not have (`Wandler/Examples/DocsWriteSkew.lean`) | proved for the models; no code uses such a database |
@@ -105,12 +105,13 @@ of these relations that Wandler supports.
 | What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
 | **Every execution of the program `cmd/expiry`**, which stops showing its document by itself: the same as for `cmd/docs`, and after a response that says that the document is gone, every request that arrives is told the same (`Wandler/Examples/ExpiryServer.lean`) | proved |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
-| Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved for the handlers; no program that serves it is verified yet |
+| Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved |
+| **Every execution of the program `cmd/tickets`**, whatever the computer's clocks do: the history is one of the model, it does not panic, and once a ticket that it gave out has been refused, that ticket is refused for ever (`Wandler/Examples/TicketsServer.lean`) | proved |
 
-So three programs are verified from `main` to the bytes on the network. The theorems about their
-executions do not mention Iris. This is one of them, where `Execution` is the operational semantics
-of Go, `httpOf` reads the HTTP history off the bytes received and sent, and `pathSegments` are the
-decoded segments of the path:
+So these programs are verified from `main` to the bytes on the network. The theorems about
+executions do not mention Iris. This is one of those about `cmd/docs`, where `Execution` is the
+operational semantics of Go, `httpOf` reads the HTTP history off the bytes received and sent, and
+`pathSegments` are the decoded segments of the path:
 
 ```lean
 theorem plan_needs_alice (execution : Execution program history threads machine)
@@ -140,7 +141,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
 | `cmd/expiry/` | a program that shows a document for an hour |
 | `clock/` | the time since a server started, for handlers |
-| `examples/tickets/` | an application that issues tickets which expire; its model and proofs are `Wandler/Examples/Tickets*.lean` |
+| `examples/tickets/`, `cmd/tickets/` | an application that issues tickets which expire, and a program that serves it; the model and the proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Http/Abnf.lean`, `Rfc3986.lean`, `Rfc9110.lean`, `Rfc9112.lean`, `Supported.lean` | what an HTTP/1.1 message is, rule by rule as in the RFCs, and which messages Wandler does not read |
 | `Wandler/Http/Hpack/` | what a compressed block of header fields means in HTTP/2, with a decoder and an encoder. `scripts/hpack_tables.py` takes the tables and the examples from the text of the RFC |
@@ -166,7 +167,9 @@ for which route gets a request, `Wandler/Http/Routes.lean`. For the program, rea
 `Wandler/App/Adequacy.lean` and the last section of `Wandler/Examples/DocsServer.lean`. For the
 database, read `Wandler/Kv/Impl.lean`, the statements of `wp_kvCommit` in `Wandler/Kv/Specs.lean`
 and `App.wp_commitTxn` in `Wandler/Kv/App.lean`, `Stores` in `Wandler/Examples/DocsDb.lean`, and the
-last section of `Wandler/Examples/DocsDbServer.lean`. For compressed header fields, read
+last section of `Wandler/Examples/DocsDbServer.lean`. For the clock, read `Wandler/App/Clock.lean`,
+`ClockExecution` in `Wandler/App/ClockAdequacy.lean`, and the last section of
+`Wandler/Examples/TicketsServer.lean`. For compressed header fields, read
 `Wandler/Http/Hpack/Spec.lean` next to RFC 7541, and the statements in `Wandler/Proof/Hpack.lean`.
 
 ## Limits
@@ -206,6 +209,10 @@ and `fail` in `cmd/docs/main.go`, and of `waitAnHour` and `fail` in `cmd/expiry/
 are hard to guess is not in the model. `logPanic` in `wandler.go` is not translated either, but
 nothing is trusted about it: the proofs show that a handler that follows a contract never leads to a
 call.
+
+For a program that uses the clock, also: Perennial's models of the computer's clocks and of the
+reflection that Go's package `time` uses, and for `cmd/tickets` the models of `random` and `fail` in
+its `main.go`.
 
 For a program that uses the database, also: that `kv/` and the database behind it do nothing
 that `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb` the models of `random`, `fail`,
