@@ -116,14 +116,20 @@ abbrev App.withCalls {State Action Result : Type} (initial : State)
   step := CallStep step
   procedure := procedure
 
+/-- Wait for the answer to the call `number`, and go on with it, or with `none` if there is none. -/
+def Procedure.await {Action Result : Type} (number : Nat)
+    (next : (answer : Option Bytes) → Procedure (CallAction Action) (CallResult Result)) :
+    Procedure (CallAction Action) (CallResult Result) :=
+  .perform (.finish number) fun
+    | .answered answer => next (some answer)
+    | _ => next none
+
 /-- Make the call, and go on with the answer, or with `none` if there is none. -/
 def Procedure.ask {Action Result : Type} (call : Call)
     (next : (answer : Option Bytes) → Procedure (CallAction Action) (CallResult Result)) :
     Procedure (CallAction Action) (CallResult Result) :=
   .perform (.start call) fun
-    | .started number => .perform (.finish number) fun
-      | .answered answer => next (some answer)
-      | _ => next none
+    | .started number => .await number next
     | _ => next none
 
 /-- The call that an action starts is `allowed`. -/
