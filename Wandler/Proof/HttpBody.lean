@@ -1,9 +1,11 @@
 /-
-The rest of `httpanswer.go`: bodies, the head of a response, and the whole answer. `wp_readAnswer` says
-that the function returns what the Lean `readAnswer` finds in all that was received.
+The rest of `httpanswer.go`: bodies, the head of a response, and the whole answer.
+`wp_answerReader_readAnswer` says that the function returns what the Lean `readAnswer` finds in all that was
+received, and that the connection can be used again (`LeavesOpen`) if the function says so.
 -/
 module
 
+public import Wandler.Http.KeepAlive
 public import Wandler.Proof.HttpAnswer
 public import Wandler.Proof.Url
 
@@ -518,6 +520,91 @@ theorem wp_parseAnswerHead (head : GoString) :
     ipureintro; exact Hread
 
 omit [HasExt dialExt] in
+theorem wp_staysOpen (proto : GoString) (s : GoSlice) (fields : List Wandler.Field) :
+    {{ (s ↦* fields.map Wandler.Field.toGo : IProp GF) }}
+      (App (App (Val (@! staysOpen)) (Val #proto)) (Val #s))
+    {{ (open_ : Bool), RET #open_; s ↦* fields.map Wandler.Field.toGo ∗
+        ⌜open_ = true → answerVersion proto = .http11 ∧ fields.all Wandler.Field.staysOpen = true⌝ }} := by
+  wp_start as Hs
+  wp_auto
+  by_cases Hversion : proto = go!"HTTP/1.1"
+  case neg =>
+    erw [decide_false_of Hversion]
+    wp_auto
+    iapply HΦ $$ %false
+    iframe
+    ipureintro; exact fun h => nomatch h
+  erw [decide_true_of Hversion]
+  wp_auto
+  have Hversion : answerVersion proto = .http11 := by rw [Hversion]; rfl
+  ihave %Hlen := ownSlice_len $$ Hs
+  have Hlen' : fields.length = sint.nat s.len ∧ fields.length < 2 ^ 63 := by
+    simp only [List.length_map] at Hlen; constructor <;> word
+  clear Hlen
+  ihave HI : (∃ (before after : List Wandler.Field) (f : Field),
+      "i" ∷ i_ptr ↦ W64 (before.length : Int) ∗ "f" ∷ f_ptr ↦ f ∗
+      "%Hsplit" ∷ ⌜fields = before ++ after⌝ ∗
+      "%Hopen" ∷ ⌜before.all Wandler.Field.staysOpen = true⌝ : IProp GF) $$ [i f]
+  · iexists [], fields, _
+    iframe
+    ipureintro; exact ⟨rfl, rfl⟩
+  wp_for HI
+  subst Hsplit
+  cases after with
+  | nil =>
+    rw [List.append_nil] at *
+    rw [decide_false_of (P := sint.Z (W64 (before.length : Int)) < sint.Z s.len) (by word)]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    wp_auto
+    iapply HΦ $$ %true
+    iframe
+    ipureintro; exact fun _ => ⟨Hversion, Hopen⟩
+  | cons field after =>
+    rw [decide_true_of (P := sint.Z (W64 (before.length : Int)) < sint.Z s.len)
+      (by simp only [List.length_append, List.length_cons] at Hlen'; word)]
+    simp only [↓reduceIte]
+    wp_auto
+    have Hlt : before.length + after.length + 1 < 2 ^ 63 := by simp at Hlen'; omega
+    have Hi : sint.Z (W64 (before.length : Int)) = (before.length : Int) := by clear Hlen'; word
+    rw [ite_eq_left (by simp only [List.length_append, List.length_cons] at Hlen'; word)]
+    wp_apply wp_load_slice_index s _ _ (DFrac.own 1) field.toGo (by omega) $$ [Hs] as Hs
+    · iframe Hs
+      ipureintro
+      rw [Hi]; simp
+    have Hnext : W64 (before.length : Int) + W64 1 = W64 ((before ++ [field]).length : Int) := by
+      simp only [List.length_append, List.length_singleton]; word
+    wp_apply wp_equalLower
+    wp_join (v := #(!field.staysOpen)) at (if: _ then _ else #false) with [f]
+    · rw [Wandler.Field.staysOpen, show ascii "connection" = go!"connection" by decide,
+        show ascii "keep-alive" = go!"keep-alive" by decide]
+      cases Hname : decide (Bytes.toLower field.name = go!"connection") with
+      | false =>
+        wp_auto
+        iframe; ipureintro; rfl
+      | true =>
+        wp_auto
+        wp_apply wp_equalLower
+        iframe; ipureintro
+        cases decide (Bytes.toLower field.value = go!"keep-alive") <;> rfl
+    cases Hfield : field.staysOpen with
+    | true =>
+      wp_auto
+      wp_for_post
+      iframe
+      iexists before ++ [field], after, field.toGo
+      rw [Hnext]
+      iframe
+      ipureintro
+      refine ⟨by simp, ?_⟩
+      rw [List.all_append, Hopen]; simp [Hfield]
+    | false =>
+      wp_auto
+      wp_for_post
+      iapply HΦ $$ %false
+      iframe
+      ipureintro; exact fun h => nomatch h
+
+omit [HasExt dialExt] in
 /-- `otherFields` drops the fields that `Rfc9112.Response.toResponse` drops. -/
 theorem wp_otherFields (s : GoSlice) (fields : List Wandler.Field) :
     {{ (s ↦* fields.map Wandler.Field.toGo : IProp GF) }}
@@ -605,12 +692,14 @@ theorem wp_answerReader_readBody (p : Loc) (taken buf : Bytes) (method proto : G
         s ↦* fields.map Wandler.Field.toGo }}
       (App (App (App (App (App (Val (p @!! go.GoType.PointerType answerReader.ty @!! go!"readBody"))
         (Val #method)) (Val #proto)) (Val #status)) (Val #s)) (Val #config))
-    {{ (body : GoString) (ok : Bool), RET (PairV #body #ok);
+    {{ (body : GoString) (ends ok : Bool), RET (PairV (PairV #body #ends) #ok);
         s ↦* fields.map Wandler.Field.toGo ∗
         ∃ taken' buf' : Bytes, ownAnswerReader names c call number p taken' buf' ∗
           ⌜ok = true → ∃ after framing, taken' ++ buf' = taken ++ after ∧
             answerFraming method (answerVersion proto) status.toNat fields = some framing ∧
-            readAnswerBody framing after = some body⌝ }} := by
+            readAnswerBody framing after = some body ∧
+            (ends = true → framing ≠ .close ∧
+              ∃ bytes tree, after = bytes ++ buf' ∧ Rfc9112.IsBody framing bytes tree)⌝ }} := by
   wp_start as ⟨#Hcalls, Hp, Hs⟩
   wp_auto
   wp_join (v := #(decide (Bodiless method status.toNat))) at (if: _ then #true else _) with [status]
@@ -638,12 +727,12 @@ theorem wp_answerReader_readBody (p : Loc) (taken buf : Bytes) (method proto : G
   by_cases Hnone : Bodiless method status.toNat
   · rw [decide_true_of Hnone]
     wp_auto
-    iapply HΦ $$ %(go!"") %true
+    iapply HΦ $$ %(go!"") %true %true
     iframe Hs
     iexists taken, buf
     iframe Hp
     ipureintro; intro _
-    exact ⟨buf, .none, rfl, answerFraming_bodiless Hnone, rfl⟩
+    exact ⟨buf, .none, rfl, answerFraming_bodiless Hnone, rfl, fun _ => ⟨nofun, [], _, rfl, .none⟩⟩
   rw [decide_false_of Hnone]
   wp_auto
   wp_apply wp_bodyLength s fields (DFrac.own 1) $$ [$Hs] as %digits %chunked %ok ⟨Hs, %Hkind⟩
@@ -651,7 +740,7 @@ theorem wp_answerReader_readBody (p : Loc) (taken buf : Bytes) (method proto : G
   cases ok with
   | false =>
     wp_auto
-    iapply HΦ $$ %(go!"") %false
+    iapply HΦ $$ %(go!"") %false %false
     iframe Hs
     iexists taken, buf
     iframe Hp
@@ -666,7 +755,7 @@ theorem wp_answerReader_readBody (p : Loc) (taken buf : Bytes) (method proto : G
     case neg =>
       erw [decide_false_of Hversion]
       wp_auto
-      iapply HΦ $$ %(go!"") %false
+      iapply HΦ $$ %(go!"") %false %false
       iframe Hs
       iexists taken, buf
       iframe Hp
@@ -681,7 +770,7 @@ theorem wp_answerReader_readBody (p : Loc) (taken buf : Bytes) (method proto : G
       iframe #
       iexists t, _
       iframe
-    iapply HΦ $$ %data %ok
+    iapply HΦ $$ %data %true %ok
     iframe Hs
     cases ok with
     | false =>
@@ -697,7 +786,8 @@ theorem wp_answerReader_readBody (p : Loc) (taken buf : Bytes) (method proto : G
       iframe Hp
       ipureintro; intro _
       obtain ⟨body, Hbody, rfl⟩ := Hbody
-      refine ⟨bytes ++ buf', .chunked, by rw [List.append_assoc], ?_, readAnswerBody_chunked Hbody buf'⟩
+      refine ⟨bytes ++ buf', .chunked, by rw [List.append_assoc], ?_, readAnswerBody_chunked Hbody buf',
+        fun _ => ⟨nofun, bytes, body, rfl, .chunked Hbody⟩⟩
       rw [show answerVersion proto = .http11 by rw [Hversion]; rfl]
       exact answerFraming_chunked Hnone Hkind
   | false =>
@@ -711,7 +801,7 @@ theorem wp_answerReader_readBody (p : Loc) (taken buf : Bytes) (method proto : G
     wp_auto
     wp_apply wp_answerReader_readToEnd names c call number p taken buf $$ [$Hcalls $Hp]
       as %data %ok Hread
-    iapply HΦ $$ %data %ok
+    iapply HΦ $$ %data %false %ok
     iframe Hs
     cases ok with
     | false =>
@@ -725,7 +815,8 @@ theorem wp_answerReader_readBody (p : Loc) (taken buf : Bytes) (method proto : G
       iexists taken, data
       iframe Hread
       ipureintro; intro _
-      exact ⟨data, .close, rfl, answerFraming_close Hnone Hkind (by rw [Hname]; exact Hclose), rfl⟩
+      exact ⟨data, .close, rfl, answerFraming_close Hnone Hkind (by rw [Hname]; exact Hclose), rfl,
+        nofun⟩
   have Hpos := List.length_pos_iff.2 Hclose
   rw [decide_false_of (by word)]
   wp_auto
@@ -733,7 +824,7 @@ theorem wp_answerReader_readBody (p : Loc) (taken buf : Bytes) (method proto : G
   cases ok with
   | false =>
     wp_auto
-    iapply HΦ $$ %(go!"") %false
+    iapply HΦ $$ %(go!"") %false %false
     iframe Hs
     iexists taken, buf
     iframe Hp
@@ -746,7 +837,7 @@ theorem wp_answerReader_readBody (p : Loc) (taken buf : Bytes) (method proto : G
   cases ok with
   | false =>
     wp_auto
-    iapply HΦ $$ %(go!"") %false
+    iapply HΦ $$ %(go!"") %false %false
     iframe Hs
     iexists taken, buf'
     iframe Hp
@@ -763,25 +854,32 @@ theorem wp_answerReader_readBody (p : Loc) (taken buf : Bytes) (method proto : G
   wp_auto
   rw [ite_eq_left (by word)]
   wp_apply wp_string_before t body _ n (by word) $$ [$Ht] as Ht
-  iapply HΦ $$ %body %true
+  rw [ite_eq_left (by word)]
+  wp_auto
+  icases ownSlice_after t body rest n (by word) $$ [$Ht $Hcap] with ⟨Ht, Hcap⟩
+  iapply HΦ $$ %body %true %true
   iframe Hs
-  iexists taken, body ++ rest
+  iexists taken ++ body, rest
   isplitl [Hp Ht Hcap Hcall]
   · unfold ownAnswerReader
-    iexists t, left
+    iexists _, left
+    rw [List.append_assoc]
     iframe
   ipureintro; intro _
-  refine ⟨body ++ rest, .length body.length, rfl, ?_, ?_⟩
+  refine ⟨body ++ rest, .length body.length, by rw [List.append_assoc], ?_, ?_,
+    fun _ => ⟨nofun, body, _, rfl, .length⟩⟩
   · rw [Hbody, Hn.1]
     exact answerFraming_length Hnone Hkind (by rw [Hname]; exact Hclose)
   · simp [readAnswerBody]
 
-theorem wp_answerReader_readAnswer (p : Loc) (method : GoString) (config : AskConfig) :
+theorem wp_answerReader_readAnswer (p : Loc) (method : GoString) (config : AskConfig)
+    (connect : method ≠ ascii "CONNECT") :
     {{ callsInv (GF := GF) State names ∗ ownAnswerReader names c call number p [] [] }}
       (App (App (Val (p @!! go.GoType.PointerType answerReader.ty @!! go!"readAnswer")) (Val #method))
         (Val #config))
-    {{ (answer : Loc) (ok : Bool), RET (PairV #answer #ok);
+    {{ (answer : Loc) (open_ ok : Bool), RET (PairV (PairV #answer #open_) #ok);
         ∃ received : Bytes, onCall names c call number call.message received ∗
+          ⌜open_ = true → ok = true ∧ LeavesOpen method received⌝ ∗
           if ok then ∃ v, ⌜Wandler.readAnswer method received = some v⌝ ∗ ownAnswer answer v
           else True }} := by
   wp_start as ⟨#Hcalls, Hp⟩
@@ -792,15 +890,15 @@ theorem wp_answerReader_readAnswer (p : Loc) (method : GoString) (config : AskCo
   irename method => Hmethod
   ihave HI : (∃ taken buf : Bytes, "Hin" ∷ in_ptr ↦ p ∗ "Hmethod" ∷ method_ptr ↦ method ∗
       "Hp" ∷ ownAnswerReader names c call number p taken buf ∗
-      "%Hbefore" ∷ ⌜∀ rest, Wandler.readAnswer method (taken ++ rest) = Wandler.readAnswer method rest⌝ :
-        IProp GF) $$ [Hin Hmethod Hp Hs Hcap Hcall]
+      "%Hbefore" ∷ ⌜∀ rest, Wandler.readAnswer method (taken ++ rest) = Wandler.readAnswer method rest⌝ ∗
+      "%Hinterim" ∷ ⌜InterimBefore method taken⌝ : IProp GF) $$ [Hin Hmethod Hp Hs Hcap Hcall]
   · iexists [], []
     unfold ownAnswerReader
     iframe Hin Hmethod
     isplitl
     · iexists s, _
       iframe
-    · ipureintro; exact fun _ => rfl
+    · ipureintro; exact ⟨fun _ => rfl, InterimBefore.start⟩
   clear s left
   wp_for HI
   wp_apply wp_answerReader_readHead names c call number p taken buf $$ [$Hcalls $Hp]
@@ -813,10 +911,11 @@ theorem wp_answerReader_readAnswer (p : Loc) (method : GoString) (config : AskCo
     icases Hp with ⟨%s, %left, -, -, -, Hcall⟩
     wp_auto
     wp_for_post
-    iapply HΦ $$ %_ %false
+    iapply HΦ $$ %_ %false %false
     iexists taken' ++ buf'
     simp only [Bool.false_eq_true, ↓reduceIte]
     iframe
+    ipureintro; simp
   | true =>
   simp only [↓reduceIte]
   icases Hhead with ⟨%buf', %Hsplit, Hp⟩
@@ -828,10 +927,11 @@ theorem wp_answerReader_readAnswer (p : Loc) (method : GoString) (config : AskCo
     icases Hp with ⟨%s, %left, -, -, -, Hcall⟩
     wp_auto
     wp_for_post
-    iapply HΦ $$ %_ %false
+    iapply HΦ $$ %_ %false %false
     iexists _
     simp only [Bool.false_eq_true, ↓reduceIte]
     iframe
+    ipureintro; simp
   | true =>
   simp only [↓reduceIte]
   icases Hparsed with ⟨%start, %fields, %Hparsed, Hfields⟩
@@ -850,7 +950,7 @@ theorem wp_answerReader_readAnswer (p : Loc) (method : GoString) (config : AskCo
     iframe
     iexists taken ++ (head ++ crlf2), buf'
     iframe
-    ipureintro; exact Hread
+    ipureintro; exact ⟨Hread, Hinterim.interim Hsplit Hlines Hstatus Hfinal⟩
   simp only [ite_eq_right Hfinal] at Hread
   wp_auto
   wp_join (v := #true) at (if: _ then #true else _) with [status]
@@ -863,26 +963,68 @@ theorem wp_answerReader_readAnswer (p : Loc) (method : GoString) (config : AskCo
       rw [decide_true_of (P := uint.Z (W64 199) < uint.Z status) (by word)]
       iframe; ipureintro; rfl
   wp_apply wp_answerReader_readBody names c call number p _ buf' method proto status fs fields config
-    Hfinal $$ [$Hcalls $Hp $Hfields] as %body %ok ⟨Hfields, %taken', %buf'', Hp, %Hbody⟩
+    Hfinal $$ [$Hcalls $Hp $Hfields] as %body %ends %ok ⟨Hfields, %taken', %buf'', Hp, %Hbody⟩
   iunfold ownAnswerReader at Hp
-  icases Hp with ⟨%s, %left, -, -, -, Hcall⟩
+  icases Hp with ⟨%s, %left, Hp, Hs, -, Hcall⟩
+  icases ownSlice_len $$ Hs with %Hlen
   cases ok with
   | false =>
     wp_auto
     wp_for_post
-    iapply HΦ $$ %_ %false
+    iapply HΦ $$ %_ %false %false
     iexists _
     simp only [Bool.false_eq_true, ↓reduceIte]
     iframe
+    ipureintro; simp
   | true =>
-  obtain ⟨after, framing, Hall, Hframing, Hbody⟩ := Hbody rfl
+  obtain ⟨after, framing, Hall, Hframing, Hbody, Hends⟩ := Hbody rfl
+  wp_auto
+  wp_join (Q := fun v => iprop(∃ open_ : Bool, ⌜v = #open_⌝ ∗ ⌜open_ = true → ends = true ∧ buf'' = [] ∧
+        answerVersion proto = .http11 ∧ fields.all Wandler.Field.staysOpen = true⌝ ∗
+      "Hfields" ∷ fs ↦* fields.map Wandler.Field.toGo ∗ "fields" ∷ fields_ptr ↦ fs))
+    at (if: _ then _ else _) with [Hfields fields Hin Hp version]
+  · cases ends with
+    | false =>
+      wp_auto
+      iexists false
+      iframe
+      ipureintro; simp
+    | true =>
+    wp_auto
+    by_cases Hempty : buf'' = []
+    · subst Hempty
+      rw [decide_true_of (by simp only [List.length_nil] at Hlen; word)]
+      wp_auto
+      wp_apply wp_staysOpen proto fs fields $$ [$Hfields] as %stays ⟨Hfields, %Hstays⟩
+      iexists stays
+      iframe
+      ipureintro
+      exact ⟨rfl, fun h => ⟨rfl, rfl, Hstays h⟩⟩
+    · have := List.length_pos_iff.2 Hempty
+      rw [decide_false_of (by word)]
+      wp_auto
+      iexists false
+      iframe
+      ipureintro; simp
+  rename_i v
+  iintro ⟨%open_, %Hv, %Hopen, H⟩
+  subst Hv
+  iNamed H
   wp_auto
   wp_apply wp_otherFields fs fields $$ Hfields as %others Hothers
   wp_for_post
-  iapply HΦ $$ %(«$r0_ptr») %true
+  iapply HΦ $$ %(«$r0_ptr») %open_ %true
   iexists taken' ++ buf''
   simp only [↓reduceIte]
   iframe Hcall
+  isplitr
+  · ipureintro
+    intro isOpen
+    obtain ⟨rfl, rfl, Hversion, Hstays⟩ := Hopen isOpen
+    obtain ⟨Hclose, bytes, tree, rfl, HisBody⟩ := Hends rfl
+    rw [Hversion] at Hstatus Hframing
+    rw [Hall, List.append_nil]
+    exact ⟨trivial, Hinterim.leavesOpen connect Hsplit Hlines Hstatus Hfinal Hframing Hclose HisBody Hstays⟩
   iexists ⟨status.toNat, fields.filter (!·.isReserved), body⟩
   isplitr
   · ipureintro

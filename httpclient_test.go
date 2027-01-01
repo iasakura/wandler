@@ -143,7 +143,7 @@ func TestAskNetHTTP(t *testing.T) {
 		}
 		if got.Method != "POST" || got.RequestURI != r.Target || body != "the body" || got.Host != address(s) ||
 			got.ContentLength != 8 || got.Header.Get("Authorization") != "Bearer x" ||
-			strings.Join(got.Header["Accept"], ",") != "a,b" || !got.Close || got.Proto != "HTTP/1.1" {
+			strings.Join(got.Header["Accept"], ",") != "a,b" || got.Close || got.Proto != "HTTP/1.1" {
 			t.Errorf("%s: the server got %+v %q", kind, got, body)
 		}
 	}
@@ -418,7 +418,8 @@ func TestAskAgreesWithModel(t *testing.T) {
 		}()
 		c := tcp.AddDialed(ours)
 		in := &answerReader{conn: c}
-		got[i] = describe(in.readAnswer(method, AskConfig{}.withDefaults()))
+		response, _, ok := in.readAnswer(method, AskConfig{}.withDefaults())
+		got[i] = describe(response, ok)
 		tcp.CloseDialed(c)
 		inputs[i] = answer
 		queries[i] = fmt.Sprintf("answer %s %s", hx(method), hx(answer))

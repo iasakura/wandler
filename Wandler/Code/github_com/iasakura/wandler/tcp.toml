@@ -3,12 +3,13 @@
 translate = ["!*"]
 imports = ["!*"]
 trusted = ["Listen", "ListenTLS", "CloseListener", "Accept", "Read", "SetReadDeadline",
-  "SetIdleTimeout", "Write", "RemoteAddr", "Close", "Dial", "DialTLS", "ReadDialed",
-  "EndedDialed", "LimitDialed", "WriteDialed", "CloseDialed"]
+  "SetIdleTimeout", "Write", "RemoteAddr", "Close", "Dial", "DialTLS", "DialKept",
+  "ReadDialed", "EndedDialed", "LostDialed", "LimitDialed", "WriteDialed", "CloseDialed",
+  "KeepDialed"]
 
 [[skip]]
-names = ["listeners", "conns", "dialed"]
+names = ["listeners", "conns", "dialed", "kept"]
 reason = """
-The tables from numbers to sockets, used only by this package's trusted functions. They start as zero
-values, so initializing them runs no code.
+The tables from numbers to sockets, and the sockets that DialKept may use, used only by this package's
+trusted functions. They start as zero values, so initializing them runs no code.
 """

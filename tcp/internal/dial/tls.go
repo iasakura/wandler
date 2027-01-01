@@ -1,4 +1,3 @@
-// Package dial connects to servers that speak TLS. It is part of what is trusted in package tcp.
 package dial
 
 import (
@@ -16,7 +15,7 @@ import (
 // It is tls.DialWithDialer, but for how the connection ends. Read returns io.EOF only if the server has
 // said, inside TLS, that it sends no more (close_notify). Package crypto/tls alone also does so if the
 // connection below ends between two records, and anybody on the way can end that one.
-func TLS(addr string, patience time.Duration) (*tls.Conn, error) {
+func TLS(addr string, patience time.Duration) (*Conn, error) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -32,7 +31,7 @@ func TLS(addr string, patience time.Duration) (*tls.Conn, error) {
 		below.Close()
 		return nil, err
 	}
-	return conn, nil
+	return lend(conn, below, addr, true), nil
 }
 
 // errCut is the error when a connection ends below TLS, and not inside it.

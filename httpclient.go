@@ -21,7 +21,8 @@ type AskConfig struct {
 	// 1048576 (1 MiB).
 	MaxOverhead uint64
 	// Seconds is how many seconds Ask waits for a whole response, from when it has connected. It waits
-	// for a connection for a minute at most, and for each piece of the response too. The default is 60.
+	// for a connection for a minute at most, and for each piece of the response too. If it sends the
+	// request a second time, it waits as long again. The default is 60.
 	Seconds uint64
 }
 
@@ -53,27 +54,54 @@ func (a *Answer) Header(name string) (string, uint64) {
 	return lookup(a.Fields, lowerCase(name))
 }
 
-// Ask sends r to the server at the TCP address ("host:port"), on a connection of its own, and returns
-// the response. It returns false if there is none: there is no connection, or the server takes too
-// long, or the response is not valid, or is cut off, or is larger than config allows. Then the other
-// server may have got the request and acted on it, or not.
+// Ask sends r to the server at the TCP address ("host:port") and returns the response. It returns false if
+// there is none: there is no connection, or the server takes too long, or the response is not valid, or is
+// cut off, or is larger than config allows. Then the other server may have got the request and acted on
+// it, or not.
 //
 // Target is a path with or without a query, or "*" for OPTIONS. Ask adds the field host, with address as
-// its value, if r has none; content-length, if there is a body or the method is POST, PUT or PATCH; and
-// connection. So r may not have the last two, nor the others that AddHeader refuses. It may not be a
-// CONNECT request. If r is not such a request, Ask returns false and sends nothing. Proto and RemoteAddr
-// do not matter: the version is HTTP/1.1.
+// its value, if r has none, and content-length, if there is a body or the method is POST, PUT or PATCH. So
+// r may not have content-length, nor the others that AddHeader refuses. It may not be a CONNECT request. If
+// r is not such a request, Ask returns false and sends nothing. Proto and RemoteAddr do not matter: the
+// version is HTTP/1.1.
 //
 // A response with any status is a response: Ask follows no redirects.
+//
+// Ask keeps the connection for the next request to the same address, unless the server closes it
+// (tcp.KeepDialed says for how long). If a connection that was kept turns out to be closed, and nothing came
+// back on it, Ask sends the request again on a new one, but only if doing it twice is the same as doing it
+// once (isIdempotent). Any other request may fail for that reason, though the server is there.
 func Ask(address string, r *Request, config AskConfig) (*Answer, bool) {
 	if !isAskable(address, r) {
 		return nil, false
 	}
+	message, chosen := renderRequest(address, r), config.withDefaults()
+	c, ok := tcp.DialKept(address, config.TLS)
+	if !ok {
+		return askNew(address, message, r.Method, chosen)
+	}
+	response, ok, lost := askOn(c, message, r.Method, chosen)
+	if lost && isIdempotent(r.Method) {
+		return askNew(address, message, r.Method, chosen)
+	}
+	return response, ok
+}
+
+// isIdempotent says whether the effect of several requests with this method is meant to be that of one
+// (RFC 9110, section 9.2.2).
+func isIdempotent(method string) bool {
+	return method == "GET" || method == "HEAD" || method == "OPTIONS" || method == "TRACE" ||
+		method == "PUT" || method == "DELETE"
+}
+
+// askNew is askOn on a new connection to the server at address.
+func askNew(address string, message string, method string, config AskConfig) (*Answer, bool) {
 	c, ok := connect(address, config.TLS)
 	if !ok {
 		return nil, false
 	}
-	return askOn(c, renderRequest(address, r), r.Method, config.withDefaults())
+	response, ok, _ := askOn(c, message, method, config)
+	return response, ok
 }
 
 // connect opens a connection to the server at address, inside TLS or not.
@@ -84,17 +112,25 @@ func connect(address string, tls bool) (uint64, bool) {
 	return tcp.Dial(address)
 }
 
-// askOn sends message, a request with this method, on c, reads the response, and closes c.
-func askOn(c uint64, message string, method string, config AskConfig) (*Answer, bool) {
+// askOn sends message, a request with this method, on c, and reads the response. Then it ends c, and keeps
+// its TCP connection if that can be used again. The second result says whether there is a response. The
+// last one says whether there is none because the connection was closed or broken, and nothing came back.
+func askOn(c uint64, message string, method string, config AskConfig) (*Answer, bool, bool) {
 	tcp.LimitDialed(c, config.Seconds)
 	if !tcp.WriteDialed(c, message) {
+		lost := tcp.LostDialed(c)
 		tcp.CloseDialed(c)
-		return nil, false
+		return nil, false, lost
 	}
 	in := &answerReader{conn: c}
-	response, ok := in.readAnswer(method, config)
+	response, open, ok := in.readAnswer(method, config)
+	if open {
+		tcp.KeepDialed(c)
+		return response, true, false
+	}
+	lost := !ok && tcp.LostDialed(c)
 	tcp.CloseDialed(c)
-	return response, ok
+	return response, ok, lost
 }
 
 // isAskable says whether r can be sent to the server at address: a server reads back the same request.
@@ -133,5 +169,5 @@ func renderRequest(address string, r *Request) string {
 	if r.Body != "" || r.Method == "POST" || r.Method == "PUT" || r.Method == "PATCH" {
 		head = append(head, "\r\ncontent-length: "+decimal(uint64(len(r.Body)))...)
 	}
-	return string(head) + "\r\nconnection: close\r\n\r\n" + r.Body
+	return string(head) + "\r\n\r\n" + r.Body
 }

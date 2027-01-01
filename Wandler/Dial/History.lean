@@ -8,6 +8,8 @@ What the program does on the connections that it opens itself, to other servers.
 * `exchanges` is the same by connection: to which address each was opened, and what was sent and
   received on it so far.
 
+A connection of this list is not always a TCP connection of its own: see `DialEvent`.
+
 Two lists do not say which of two events in different lists came first. The theorems about a program
 say it in another way: they hold of both lists at any moment of an execution. "If the response has
 left, the other server has answered" then says that the answer came first, because it holds at the
@@ -23,12 +25,36 @@ namespace Wandler
 
 /-- One step on the connections that the program opened. A connection has the name `Conn` of a
 client's: the run of the server that opened it, and a number. It is a name in this history only: a
-connection of a client may have the same. -/
+connection of a client may have the same.
+
+**What a connection is here**: the use of a TCP connection, or of TLS on one, for one request and its
+answer. It lasts from `tcp.Dial`, `tcp.DialTLS` or `tcp.DialKept` until `tcp.CloseDialed` or
+`tcp.KeepDialed`. `KeepDialed` keeps the TCP connection, and `DialKept` uses it again, as another connection
+`c`. So there may be many connections `c` on one TCP connection, one after the other.
+
+What is recorded: the address of each `c`, and what the program sent and received from its `dial` to its
+`close`.
+
+What is not recorded:
+
+* whether two connections `c` were on the same TCP connection. So `dial` need not mean that one was opened
+  on the network then, nor `close` that one has ended.
+* what the other server sent and the program never received. If `DialKept` finds something like that on a
+  TCP connection, it closes that one, and no `c` has it. But what arrives after it has looked is the first
+  that the new `c` receives, also if the server sent it earlier, as more than an answer to a request on an
+  earlier `c`. Nothing in the history shows that.
+
+For a program that calls `KeepDialed` only as the rule `tcp.wp_KeepDialed` says
+(`Wandler/Proof/Keep.lean`), every request on the same TCP connection had its whole answer before the next
+`dial`. Then a server that speaks HTTP/1.1 as RFC 9112 says has sent nothing else, and what `c` received is
+its answer to what was sent on `c`. That the server does so is not a part of any theorem. Without
+`KeepDialed`, each `c` is a TCP connection of its own. -/
 inductive DialEvent where
-  /-- The program connected to `address`. Who answers there is not known. -/
+  /-- The program has a connection to `address`. Who answers there is not known. -/
   | dial (c : Conn) (address : Bytes)
   | recv (c : Conn) (data : Bytes)
   | send (c : Conn) (data : Bytes)
+  /-- The program is done with `c`. -/
   | close (c : Conn)
 deriving Repr, DecidableEq
 
@@ -70,7 +96,8 @@ def sent (c : Conn) : List DialEvent → Bytes
 
 end Dial
 
-/-- What happened so far on one connection that the program opened. -/
+/-- What happened so far on one connection that the program opened, which is one use of a TCP connection
+(`DialEvent`). -/
 structure Exchange where
   address : Bytes
   sent : Bytes

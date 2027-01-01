@@ -40,9 +40,10 @@ def Request.saysLength (request : Request) : Bool :=
   request.body ≠ [] || request.method = ascii "POST" || request.method = ascii "PUT" ||
     request.method = ascii "PATCH"
 
-/-- The request that the server at `address` gets when a program asks with `request`. It has three fields
-more: `host`, unless the program has chosen one, the length of the body, and `connection: close`, since
-a connection is for one request. -/
+/-- The request that the server at `address` gets when a program asks with `request`. It has two fields
+more: `host`, unless the program has chosen one, and the length of the body. It does not say
+`connection: close`, so the server may go on with the TCP connection after the response
+(`Wandler/Http/KeepAlive.lean`). -/
 def Request.asSent (address : Bytes) (request : Request) : Request where
   method := request.method
   target := request.target
@@ -50,8 +51,7 @@ def Request.asSent (address : Bytes) (request : Request) : Request where
     (if Fields.values request.fields (ascii "host") = [] then [⟨ascii "host", address⟩] else []) ++
     request.fields ++
     (if request.saysLength then
-      [⟨ascii "content-length", Bytes.ofNat request.body.length⟩] else []) ++
-    [⟨ascii "connection", ascii "close"⟩]
+      [⟨ascii "content-length", Bytes.ofNat request.body.length⟩] else [])
   body := request.body
   proto := ascii "HTTP/1.1"
 
@@ -113,7 +113,8 @@ structure Readable (method : Bytes) (tree : Rfc9112.Response) : Prop where
       Fields.values tree.fields (ascii "content-length") = [])
 
 /-- `received` is all that a program got on a connection on which it had sent one request, with the
-method `method`. The answer in it is the response with the tree `tree`. -/
+method `method`. The answer in it is the response with the tree `tree`. A connection is one of `DialEvent`
+(`Wandler/Dial/History.lean`): if the TCP connection had been used before, what came then does not count. -/
 inductive IsAnswer (method : Bytes) : (received : Bytes) → (tree : Rfc9112.Response) → Prop
   /-- "A client MUST be able to parse one or more 1xx responses received prior to a final response, even
   if the client does not expect one. A user agent MAY ignore unexpected 1xx responses"
@@ -124,7 +125,8 @@ inductive IsAnswer (method : Bytes) : (received : Bytes) → (tree : Rfc9112.Res
       IsAnswer method (message ++ received) tree
   /-- The response says where it ends. What the server sends after it is dropped: "If the final response
   to the last request on a connection has been completely received and there remains additional data to
-  read, a user agent MAY discard the remaining data" (RFC 9112, 6.3). -/
+  read, a user agent MAY discard the remaining data" (RFC 9112, 6.3). Then the TCP connection is not used
+  again (`LeavesOpen` in `Wandler/Http/KeepAlive.lean`). -/
   | final {message rest : Bytes} {tree : Rfc9112.Response} :
       IsResponse method message tree → Readable method tree → ¬ tree.Interim →
       ¬ tree.EndsWithConnection method →

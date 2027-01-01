@@ -59,10 +59,10 @@ def order : Request where
   body := ascii "{}"
 
 #guard (order.asSent (ascii "shop:80")).bytes =
-  ascii "POST /orders?dry=1 HTTP/1.1\r\nhost: shop:80\r\naccept: */*\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}"
+  ascii "POST /orders?dry=1 HTTP/1.1\r\nhost: shop:80\r\naccept: */*\r\ncontent-length: 2\r\n\r\n{}"
 #guard ({ order with method := ascii "GET", body := [], fields := [⟨ascii "Host", ascii "a"⟩] }.asSent
     (ascii "shop:80")).bytes =
-  ascii "GET /orders?dry=1 HTTP/1.1\r\nHost: a\r\nconnection: close\r\n\r\n"
+  ascii "GET /orders?dry=1 HTTP/1.1\r\nHost: a\r\n\r\n"
 #guard order.Askable (ascii "shop:80")
 #guard ¬ order.Askable (ascii "a b")
 #guard ¬ { order with method := ascii "CONNECT" }.Askable (ascii "shop:80")

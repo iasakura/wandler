@@ -8,6 +8,8 @@ connections in another way uses the specifications of `Wandler/Dial/Specs.lean`.
 
 `wp_DialAs` is `Dial` for whoever may ask other servers, a request or a job (`mayAsk`,
 `Wandler/Dial/Asker.lean`).
+
+`DialKept`, `LostDialed` and `KeepDialed` are in `Wandler/Proof/Keep.lean`.
 -/
 module
 
