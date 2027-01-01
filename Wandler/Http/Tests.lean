@@ -179,6 +179,13 @@ def pipelined : List NetEvent :=
 -- Bytes that are sent when every request has its response are not a response.
 #guard ¬ Wf (httpOf [.accept 1, .recv 1 get, .send 1 (ok.render false ++ ascii "HTTP")])
 
+-- Nothing is read of what the server sends after it has sent what it may not send. So a response
+-- that it began before the request arrived is not read again as the answer to that request.
+#guard httpOf [.accept 1, .send 1 ((ok.render false).take 9), .recv 1 get,
+    .send 1 ((ok.render false).drop 9)] = [.junk ⟨1, 0⟩, .req ⟨1, 0⟩ getReq]
+#guard httpOf [.accept 1, .recv 1 (get ++ get), .send 1 (ascii "hello\r\n\r\n"),
+    .send 1 (ok.render false)] = [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .junk ⟨1, 0⟩]
+
 -- The order between connections is kept: the response on 1 precedes the request on 2.
 #guard httpOf [.accept 1, .accept 2, .recv 1 get, .send 1 (ok.render true), .recv 2 get] =
   [.req ⟨1, 0⟩ getReq, .resp ⟨1, 0⟩ ok, .req ⟨2, 0⟩ getReq]

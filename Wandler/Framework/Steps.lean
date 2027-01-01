@@ -273,7 +273,7 @@ theorem http_send (c : Conn) (rs ss a d b : Bytes) (n : Nat) (m : Option Request
   · -- the last piece
     subst hlast
     rw [List.append_nil] at hr
-    have heq := httpOf_send_last hsent hss' hmeth hr hd
+    have heq := httpOf_send_last hsent hss' hmeth hr hd Hwf
     have hresp : (responsesOn c h).length = n := responsesOn_length hsent hss' hmeth (hr.part hd)
     have hlt : (responsesOn c h).length < (requestsOn c h).length := by
       rw [hresp, hreq]; exact (List.getElem?_eq_some_iff.1 hm).1
