@@ -2,6 +2,6 @@
 # (Wandler/TrustedCode/github_com/iasakura/wandler/cmd/shop.lean). They are all that uses the
 # standard library and the database behind package kv.
 translate = ["!*", "main", "setting", "newToken", "hex"]
-trusted = ["random", "waitForSignal", "waitForBalancers", "fail", "halt", "connect"]
+trusted = ["random", "waitForSignal", "waitForBalancers", "pause", "fail", "halt", "connect"]
 imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/examples/shop",
   "github.com/iasakura/wandler/settings", "github.com/iasakura/wandler/tcp"]

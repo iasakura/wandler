@@ -128,7 +128,7 @@ theorem wp_List_of (t : w64) (table after : GoString) (limit : w64) (txn : KvTxn
           (Val (PairV (PairV (PairV #t #table) #after) #limit))) {{ Ψ }}) -∗
       kvTxn t txn -∗
       ▷ (∀ (seen : Option (List KvRow)) (rows : GoSlice),
-        rows ↦* (seen.getD []).map KvRow.toGo -∗
+        ⌜(seen.getD []).length ≤ limit.toNat⌝ -∗ rows ↦* (seen.getD []).map KvRow.toGo -∗
         kvTxn t (txn.list ⟨table, after, limit.toNat⟩ seen) -∗ Φ #rows) -∗
       WP (App (App (App (App (Val (@! List')) (Val #t)) (Val #table)) (Val #after))
         (Val #limit)) {{ Φ }} := by
@@ -186,11 +186,11 @@ theorem wp_List_of (t : w64) (table after : GoString) (limit : w64) (txn : KvTxn
       ite_eq_right Bool.false_ne_true, ite_eq_right Bool.false_ne_true, List.take_length]
     wp_auto
     subst hrows hlisted
-    iapply HΦ $$ Hs Ht
+    iapply HΦ $$ %seen %sl %fits Hs Ht
 
 /-- `List`, in a transaction of the model `A`, whose state is in the database. It returns the rows
-`seen`, or none if it failed, and the transaction notes `seen`. What follows from it, `IsPage`, is
-said when the transaction commits (`KvTxn.current_list`). -/
+`seen`, `limit` at most, or none if it failed, and the transaction notes `seen`. What follows from
+it, `IsPage`, is said when the transaction commits (`KvTxn.current_list`). -/
 theorem wp_List (A : Wandler.App) [Pos.Countable A.State] [Pos.Countable A.Result]
     (names : AppNames) (Stores : KvStore → A.State → Prop) (t : w64) (table after : GoString)
     (limit : w64) (txn : KvTxn) :
@@ -198,16 +198,18 @@ theorem wp_List (A : Wandler.App) [Pos.Countable A.State] [Pos.Countable A.Resul
         A.inDatabase (GF := GF) names Stores ∗ A.isApp names ∗ kvTxn t txn }}
       (App (App (App (App (Val (@! List')) (Val #t)) (Val #table)) (Val #after)) (Val #limit))
     {{ (seen : Option (List KvRow)) (rows : GoSlice),
-        RET #rows; rows ↦* (seen.getD []).map KvRow.toGo ∗
+        RET #rows; ⌜(seen.getD []).length ≤ limit.toNat⌝ ∗
+          rows ↦* (seen.getD []).map KvRow.toGo ∗
           kvTxn t (txn.list ⟨table, after, limit.toNat⟩ seen) }} := by
   iintro %Φ ⟨#Hpkg, #Hdb, #Happ, Ht⟩ HΦ
   iapply wp_List_of t table after limit txn Φ $$ Hpkg [] Ht
   · iintro %Ψ Ht HΨ
     iapply A.wp_listTxn names Stores t table after limit txn Ψ $$ Hdb Happ Ht HΨ
   · inext
-    iintro %seen %rows Hrows Ht
+    iintro %seen %rows %fits Hrows Ht
     iapply HΦ
     iframe
+    ipureintro; exact fits
 
 omit [HasExt tcpExt] in
 theorem wp_Put (t : w64) (table key value : GoString) (txn : KvTxn) :

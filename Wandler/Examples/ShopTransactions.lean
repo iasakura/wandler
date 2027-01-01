@@ -159,7 +159,7 @@ theorem FindsUser.commits_logout {txn : KvTxn} {token : Token} {now : Seconds} {
 /-- The actions that need a tenant: those about an order. -/
 def NeedsTenant (token : Token) (now : Seconds) : Action → Prop
   | .place token' _ _ now' | .read token' _ now' => token' = token ∧ now' = now
-  | .clock | .login _ _ _ | .logout _ _ | .settle _ _ _ | .health => False
+  | .clock | .login _ _ _ | .logout _ _ | .settle _ _ _ | .find _ _ | .health => False
 
 /-- What the transaction `txn` has found out about the tenant for whom the session `token` acts at the
 time `now`. If there is none, it refuses what needs one. -/
@@ -205,6 +205,10 @@ theorem FindsUser.tenant {txn : KvTxn} {token : Token} {now : Seconds} {user : U
 
 /-! ## The transactions about an order -/
 
+/-- The keys that the shop takes have no spaces. -/
+theorem IsKey.noSpace {key : OrderKey} (isKey : IsKey key) : Byte.space ∉ key :=
+  fun mem => absurd (isKey.2.2 _ mem) (by decide)
+
 /-- The order that the two tables have for a key, from the amount and the state that were read. -/
 theorem Stores.order_of {store : KvStore} {state : State} (stores : Stores settings store state)
     {tenant : TenantName} {key : OrderKey} {amount : Bytes}
@@ -249,7 +253,8 @@ theorem FindsTenant.commits_place {txn : KvTxn} {token : Token} {now : Seconds} 
     (finds : FindsTenant settings txn token now (some tenant)) (key : OrderKey) (amount : Amount)
     {seen : Option (Option GoString)} (isNew : seen.join = none) :
     CommitsOwn (Step settings) (Stores settings)
-      (((txn.read (ascii "amounts/" ++ tenant, key) seen).write
+      ((((txn.read (ascii "amounts/" ++ tenant, key) seen).write
+        (unsettledRow tenant key) (some [])).write
         (ascii "amounts/" ++ tenant, key) (some amount)).write
         (ascii "states/" ++ tenant, key) (some (ascii "placed")))
       (.place token key amount now) (.charge tenant) := by
@@ -257,24 +262,36 @@ theorem FindsTenant.commits_place {txn : KvTxn} {token : Token} {now : Seconds} 
   simp only [KvTxn.current_write, KvTxn.current_read] at current
   obtain ⟨current, rfl⟩ := current
   refine ⟨_, .place (finds.2 store state stores current) (stores.noOrder isNew), ?_⟩
-  rw [KvTxn.apply_put, KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_of_writes_nil finds.1]
-  exact stores.setOrder tenant key ⟨amount, .placed⟩
+  rw [KvTxn.apply_put, KvTxn.apply_put, KvTxn.apply_put, KvTxn.apply_read,
+    KvTxn.apply_of_writes_nil finds.1]
+  exact (stores.addRow _ []).setOrder tenant key ⟨amount, .placed⟩ fun _ => by
+    rw [GMap.lookup_insert]; rfl
+
+/-- What the shop goes on with when the state of an order of `tenant` is `text`. No order has a
+state other than the three: the functions of the server return `""` if their transaction has failed.
+-/
+def stateResult (tenant : TenantName) (text : Bytes) : Result :=
+  match orderStateOf text with
+  | some .placed => .charge tenant
+  | some (.settled outcome) => .settled outcome
+  | none => .unavailable
+
+theorem stateResult_ne_issued (tenant : TenantName) (text : Bytes) (token : Token) :
+    stateResult tenant text ≠ .issued token := by
+  unfold stateResult
+  split <;> exact fun h => nomatch h
 
 /-- The result of the action `place` for an order that is there: `placedAmount` is its amount, and
 `text` its state. -/
 def placeResult (tenant : TenantName) (amount placedAmount text : Bytes) : Result :=
-  if amount ≠ placedAmount then .conflict
-  else match orderStateOf text with
-    | some .placed => .charge tenant
-    | some (.settled outcome) => .settled outcome
-    | none => .unavailable
+  if amount ≠ placedAmount then .conflict else stateResult tenant text
 
 theorem placeResult_conflict {tenant : TenantName} {amount placedAmount text : Bytes}
     (differs : amount ≠ placedAmount) :
     placeResult tenant amount placedAmount text = .conflict := ite_eq_left differs
 
-theorem placeResult_placed {tenant : TenantName} {amount : Bytes} :
-    placeResult tenant amount amount (ascii "placed") = .charge tenant :=
+theorem placeResult_same {tenant : TenantName} {amount text : Bytes} :
+    placeResult tenant amount amount text = stateResult tenant text :=
   ite_eq_right (fun h => h rfl)
 
 /-- A `PUT` of an order that is there. -/
@@ -294,7 +311,7 @@ theorem FindsTenant.commits_placeAgain {txn : KvTxn} {token : Token} {now : Seco
   refine ⟨state, ?_, by
     rw [KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_of_writes_nil finds.1]; exact stores⟩
   rw [isText]
-  simp only [placeResult, Option.join_some, Option.getD_some, orderStateOf_text]
+  simp only [placeResult, stateResult, Option.join_some, Option.getD_some, orderStateOf_text]
   split
   · next differs => exact .placeConflict isTenant found (fun h => differs h.symm)
   · next same =>
@@ -303,84 +320,67 @@ theorem FindsTenant.commits_placeAgain {txn : KvTxn} {token : Token} {now : Seco
     | placed => exact .placeAgain isTenant found
     | settled outcome => exact .placeSettled isTenant found
 
-/-- The result of the action `settle`, from the state that its transaction has read, which is not
-`placed`. -/
-def settledResult (text : Bytes) : Result :=
-  match orderStateOf text with
-  | some (.settled outcome) => .settled outcome
-  | _ => .unavailable
-
-theorem placeResult_settled {tenant : TenantName} {amount text : Bytes}
-    (settled : text ≠ ascii "placed") :
-    placeResult tenant amount amount text = settledResult text := by
-  unfold placeResult settledResult
-  rw [ite_eq_right (fun h => h rfl)]
-  cases h : orderStateOf text with
-  | none => rfl
-  | some state =>
-    cases state with
-    | settled _ => rfl
-    | placed =>
-      unfold orderStateOf at h
-      rw [ite_eq_right settled] at h
-      split at h
-      · cases h
-      · split at h <;> cases h
-
-/-- The transaction that settles an order which waits for its outcome. -/
-theorem commits_settle {tenant : TenantName} {key : OrderKey} {outcome : Outcome}
-    {text : Option (Option GoString)} (waits : text.join.getD [] = ascii "placed") :
-    CommitsOwn (Step settings) (Stores settings)
-      ((({} : KvTxn).read (ascii "states/" ++ tenant, key) text).write
-        (ascii "states/" ++ tenant, key) (some outcome.text))
-      (.settle tenant key outcome) (.settled outcome) := by
-  intro store state stores current
-  simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty,
-    _root_.true_and] at current
-  subst current
-  rw [Option.join_some, stores.state] at waits
+/-- The table `states/TENANT` says that an order is placed, so there is one that waits. -/
+theorem Stores.placed_of {store : KvStore} {state : State} (stores : Stores settings store state)
+    {tenant : TenantName} {key : OrderKey}
+    (waits : (store !! (ascii "states/" ++ tenant, key)).getD [] = ascii "placed") :
+    ∃ amount : Amount, state.orders !! (tenant, key) = some ⟨amount, .placed⟩ := by
+  rw [stores.state] at waits
   cases found : state.orders !! (tenant, key) with
   | none => rw [found] at waits; cases waits
   | some order =>
     rw [found] at waits
     obtain ⟨amount, orderState⟩ := order
-    obtain rfl : orderState = .placed := by
-      have h := orderStateOf_text orderState
-      rw [show orderState.text = ascii "placed" from waits] at h
-      exact (Option.some.inj h).symm
-    refine ⟨_, .settle found, ?_⟩
-    rw [KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_empty]
-    exact stores.settleOrder found outcome
+    have h := orderStateOf_text orderState
+    rw [show orderState.text = ascii "placed" from waits] at h
+    cases h
+    exact ⟨amount, rfl⟩
 
-theorem settledResult_text (outcome : Outcome) : settledResult outcome.text = .settled outcome := by
+/-- The transaction that settles an order which waits for its outcome. It removes the order from
+`unsettled`. -/
+theorem commits_settle {tenant : TenantName} {key : OrderKey} (noSpace : Byte.space ∉ key)
+    {outcome : Outcome} {text : Option (Option GoString)}
+    (waits : text.join.getD [] = ascii "placed") :
+    CommitsOwn (Step settings) (Stores settings)
+      (((({} : KvTxn).read (ascii "states/" ++ tenant, key) text).write
+        (ascii "states/" ++ tenant, key) (some outcome.text)).write (unsettledRow tenant key) none)
+      (.settle tenant key outcome) (.settled outcome) := by
+  intro store state stores current
+  simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty,
+    _root_.true_and] at current
+  subst current
+  obtain ⟨amount, found⟩ := stores.placed_of waits
+  refine ⟨_, .settle found, ?_⟩
+  rw [KvTxn.apply_delete, KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_empty]
+  refine (stores.settleOrder found outcome).deleteRow noSpace fun _ here => ?_
+  rw [GMap.lookup_insert] at here
+  cases here
+
+theorem stateResult_text (tenant : TenantName) (outcome : Outcome) :
+    stateResult tenant outcome.text = .settled outcome := by
   cases outcome <;> rfl
 
-theorem settledResult_of_ne {text : Bytes} (notPaid : text ≠ ascii "paid")
-    (notDeclined : text ≠ ascii "declined") : settledResult text = .unavailable := by
-  unfold settledResult orderStateOf
-  rw [ite_eq_right notPaid, ite_eq_right notDeclined]
-  split
-  · next h => split at h <;> cases h
-  · rfl
+theorem stateResult_of_ne {tenant : TenantName} {text : Bytes} (notPlaced : text ≠ ascii "placed")
+    (notPaid : text ≠ ascii "paid") (notDeclined : text ≠ ascii "declined") :
+    stateResult tenant text = .unavailable := by
+  unfold stateResult
+  rw [orderStateOf_of_ne notPlaced notPaid notDeclined]
 
-theorem settledResult_cases (text : Bytes) :
-    (∃ outcome : Outcome, settledResult text = .settled outcome) ∨
-      settledResult text = .unavailable := by
-  unfold settledResult
-  split
-  · next outcome _ => exact .inl ⟨outcome, rfl⟩
-  · exact .inr rfl
+theorem stateResult_cases {tenant : TenantName} {text : Bytes} (notPlaced : text ≠ ascii "placed") :
+    (∃ outcome : Outcome, stateResult tenant text = .settled outcome) ∨
+      stateResult tenant text = .unavailable := by
+  by_cases isPaid : text = ascii "paid"
+  · subst isPaid; exact .inl ⟨.paid, rfl⟩
+  by_cases isDeclined : text = ascii "declined"
+  · subst isDeclined; exact .inl ⟨.declined, rfl⟩
+  · exact .inr (stateResult_of_ne notPlaced isPaid isDeclined)
 
-theorem settledResult_ne_issued (text : Bytes) (token : Token) :
-    settledResult text ≠ .issued token := by
-  rcases settledResult_cases text with ⟨outcome, h⟩ | h <;> rw [h] <;> exact fun h => nomatch h
-
-/-- Another request has settled the order before. -/
+/-- Another request, or a job, has settled the order before. -/
 theorem commits_settleAgain {tenant : TenantName} {key : OrderKey} {outcome : Outcome}
     {text : Option (Option GoString)} (settled : text.join.getD [] ≠ ascii "placed") :
     CommitsOwn (Step settings) (Stores settings)
       (({} : KvTxn).read (ascii "states/" ++ tenant, key) text) (.settle tenant key outcome)
-      (settledResult (text.join.getD [])) := by
+      (stateResult tenant (text.join.getD [])) := by
   intro store state stores current
   simp only [KvTxn.current_read, KvTxn.current_empty, _root_.true_and] at current
   subst current
@@ -392,7 +392,43 @@ theorem commits_settleAgain {tenant : TenantName} {key : OrderKey} {outcome : Ou
     rw [found] at settled
     obtain ⟨amount, _ | outcome⟩ := order
     · exact absurd rfl settled
-    · simp only [settledResult, Option.map_some, Option.getD_some, orderStateOf_text]
+    · simp only [stateResult, Option.map_some, Option.getD_some, orderStateOf_text]
       exact .settleAgain found
+
+/-! ## The transaction that a job begins with -/
+
+/-- A job finds an order that waits. -/
+theorem commits_find {tenant : TenantName} {key : OrderKey}
+    {amount text : Option (Option GoString)} (waits : text.join.getD [] = ascii "placed") :
+    CommitsOwn (Step settings) (Stores settings)
+      ((({} : KvTxn).read (ascii "amounts/" ++ tenant, key) amount).read
+        (ascii "states/" ++ tenant, key) text)
+      (.find tenant key) (.order ⟨amount.join.getD [], .placed⟩) := by
+  intro store state stores current
+  simp only [KvTxn.current_read, KvTxn.current_empty, _root_.true_and] at current
+  obtain ⟨rfl, rfl⟩ := current
+  obtain ⟨placedAmount, found⟩ := stores.placed_of waits
+  refine ⟨state, ?_, by simpa using stores⟩
+  rw [Option.join_some, stores.amount, found]
+  exact .find found
+
+/-- A job finds that the order does not wait. It removes the order from `unsettled`. Then the job is
+over, so the result does not matter: the proof takes `unavailable`, which the model permits always.
+-/
+theorem commits_findOther {tenant : TenantName} {key : OrderKey} (noSpace : Byte.space ∉ key)
+    {amount text : Option (Option GoString)} (waitsNot : text.join.getD [] ≠ ascii "placed") :
+    CommitsOwn (Step settings) (Stores settings)
+      (((({} : KvTxn).read (ascii "amounts/" ++ tenant, key) amount).read
+        (ascii "states/" ++ tenant, key) text).write (unsettledRow tenant key) none)
+      (.find tenant key) .unavailable := by
+  intro store state stores current
+  simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty,
+    _root_.true_and] at current
+  obtain ⟨rfl, rfl⟩ := current
+  refine ⟨state, .unavailable, ?_⟩
+  rw [KvTxn.apply_delete, KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_empty]
+  refine stores.deleteRow noSpace fun placedAmount here => waitsNot ?_
+  rw [Option.join_some, stores.state, here]
+  rfl
 
 end Wandler.Shop

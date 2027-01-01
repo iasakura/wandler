@@ -77,16 +77,18 @@ theorem wp_ListAs (names : JobNames) (Stores : KvStore → State → Prop) (t : 
         (App.withJobs initial step procedure work).isApp names.calls.app ∗ kvTxn t txn }}
       (App (App (App (App (Val (@! List')) (Val #t)) (Val #table)) (Val #after)) (Val #limit))
     {{ (seen : Option (List KvRow)) (rows : GoSlice),
-        RET #rows; rows ↦* (seen.getD []).map KvRow.toGo ∗
+        RET #rows; ⌜(seen.getD []).length ≤ limit.toNat⌝ ∗
+          rows ↦* (seen.getD []).map KvRow.toGo ∗
           kvTxn t (txn.list ⟨table, after, limit.toNat⟩ seen) }} := by
   iintro %Φ ⟨#Hpkg, #Hdb, #Hcalls, #Happ, Ht⟩ HΦ
   iapply wp_List_of t table after limit txn Φ $$ Hpkg [] Ht
   · iintro %Ψ Ht HΨ
     iapply App.wp_listTxnAs names Stores t table after limit txn Ψ $$ Hdb Hcalls Happ Ht HΨ
   · inext
-    iintro %seen %rows Hrows Ht
+    iintro %seen %rows %fits Hrows Ht
     iapply HΦ
     iframe
+    ipureintro; exact fits
 
 /-- `Commit` takes the action `action` of the application itself, for `actor`, a request or a job. If
 the transaction commits, the action has the result `result`; if it fails, `refused`. If the outcome

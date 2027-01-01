@@ -2,10 +2,13 @@
 The handlers of examples/shop/shop.go follow the model of `Wandler/Examples/Shop.lean`: the route
 `PUT /orders/{key}`, and the server as a whole.
 
-A `PUT` is up to three steps, as in the model. `wp_place` places the order in a transaction. Then
-the handler asks the payment provider with `wandler.AskLine`, whose rule is `wp_AskLine`
-(`Wandler/Proof/AskLine.lean`). `wp_settle` settles the order in a second transaction, which may find
-that another request has settled it before.
+A `PUT` is up to three steps, as in the model. `wp_place` places the order in a transaction. The
+other two are `charge` (`wp_charge`): it asks the payment provider with `wandler.AskLine`, whose
+rule is `wp_AskLine` (`Wandler/Proof/AskLine.lean`), and `wp_settle` settles the order in a second
+transaction, which may find that somebody else has settled it before.
+
+`wp_charge` and `wp_settle` are for an `Actor`, a request or a job. The jobs are in
+`Wandler/Examples/ShopJobsProof.lean`.
 
 `isServer_isHandler` says that the server is a handler for the contract of the model, and `wp_New`
 that `New` makes such a server.
@@ -15,6 +18,7 @@ module
 public import Wandler.Examples.ShopProof
 public import Wandler.Proof.AskLine
 public import Wandler.Proof.Url
+public import Wandler.Service.Asker
 
 @[expose] public section
 
@@ -196,21 +200,32 @@ theorem wp_isAmount (amount : GoString) :
 
 /-! ## The transactions -/
 
-variable (settings : Shop.Settings) (provider : Bytes) (initial : Shop.State) (names : CallNames)
+variable (settings : Shop.Settings) (provider : Bytes) (initial : Shop.State) (names : JobNames)
 
-/-- The response for an order that is settled, by its state in the database. -/
-theorem wp_writeOutcome (w : Loc) (now : Shop.Seconds) (text : GoString) :
+/-- The response for an order, by its state in the database. -/
+theorem wp_writeState (w : Loc) (now : Shop.Seconds) (tenant text : GoString) :
     {{ (ownWriter w (timed now) : IProp GF) }}
-      (App (App (Val (@! writeOutcome)) (Val #w)) (Val #text))
-    {{ RET #(); ownWriter w ((Shop.settledResult text).responseAt now) }} := by
+      (App (App (Val (@! writeState)) (Val #w)) (Val #text))
+    {{ RET #(); ownWriter w ((Shop.stateResult tenant text).responseAt now) }} := by
   wp_start as Hw
+  wp_auto
+  by_cases isPlaced : text = ascii "placed"
+  · subst isPlaced
+    rw [decide_true_of (by rfl)]
+    wp_auto
+    wp_apply wp_ResponseWriter_WriteHeader w _ 202 (by omega) $$ [$Hw] as Hw
+    wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
+    rw [show (Shop.stateResult tenant (ascii "placed")).responseAt now =
+      { status := 202, fields := [Shop.timeField now], body := [] ++ go!"pending\n" } from rfl]
+    iapply HΦ $$ Hw
+  rw [decide_false_of (show ¬ text = go!"placed" from isPlaced)]
   wp_auto
   by_cases isPaid : text = ascii "paid"
   · subst isPaid
     rw [decide_true_of (by rfl)]
     wp_auto
     wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-    rw [show (Shop.settledResult (ascii "paid")).responseAt now =
+    rw [show (Shop.stateResult tenant (ascii "paid")).responseAt now =
       { status := 200, fields := [Shop.timeField now], body := [] ++ go!"paid\n" } from rfl]
     iapply HΦ $$ Hw
   rw [decide_false_of (show ¬ text = go!"paid" from isPaid)]
@@ -221,25 +236,30 @@ theorem wp_writeOutcome (w : Loc) (now : Shop.Seconds) (text : GoString) :
     wp_auto
     wp_apply wp_ResponseWriter_WriteHeader w _ 402 (by omega) $$ [$Hw] as Hw
     wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-    rw [show (Shop.settledResult (ascii "declined")).responseAt now =
+    rw [show (Shop.stateResult tenant (ascii "declined")).responseAt now =
       { status := 402, fields := [Shop.timeField now], body := [] ++ go!"declined\n" } from rfl]
     iapply HΦ $$ Hw
   rw [decide_false_of (show ¬ text = go!"declined" from isDeclined)]
   wp_auto
   wp_apply wp_unavailable $$ [$Hw] as Hw
-  rw [Shop.settledResult_of_ne isPaid isDeclined]
+  rw [Shop.stateResult_of_ne isPlaced isPaid isDeclined]
   iapply HΦ $$ Hw
 
-theorem wp_settle (s w : Loc) (now : Shop.Seconds) (tenant key : GoString)
-    (outcome : Shop.Outcome) :
-    Answers (GF := GF) settings provider initial names s w now
-      (.settle tenant key outcome)
-      (App (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"settle")) (Val #w))
-        (Val #tenant)) (Val #key)) (Val #(outcome.text : GoString))) := by
-  intro requestId
-  wp_start as ⟨#Hserver, Hw, Hleft⟩
+/-! ## What requests and jobs do alike -/
+
+/-- `settle` takes the action `settle`, for a request or a job, and returns the state of the order.
+-/
+theorem wp_settle (s : Loc) (actor : Actor) (tenant key : GoString) (noSpace : Byte.space ∉ key)
+    (outcome : Shop.Outcome) (next : Shop.Result → Shop.ShopProcedure) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
+        isServer settings provider initial names s ∗
+        left settings provider initial names actor (Shop.act (.settle tenant key outcome) next) }}
+      (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"settle"))
+        (Val #tenant)) (Val #key)) (Val #(outcome.text : GoString)))
+    {{ (state : GoString), RET #state;
+        left settings provider initial names actor (next (Shop.stateResult tenant state)) }} := by
+  wp_start as ⟨#Hserver, Hleft⟩
   icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
-  unfold Shop.answer
   wp_auto
   ipersist tenant
   ipersist key
@@ -247,9 +267,10 @@ theorem wp_settle (s w : Loc) (now : Shop.Seconds) (tenant key : GoString)
   ihave Hstate : (∃ state : GoString, state_ptr ↦ state : IProp GF) $$ [state]
   · iexists _
     iframe
-  wp_apply wp_transact settings provider initial names s requestId (.settle tenant key outcome) _ _
+  wp_apply wp_transact settings provider initial names s actor (.settle tenant key outcome) _ _
     iprop(∃ state : GoString, state_ptr ↦ state)
-    (fun result => iprop(∃ state : GoString, state_ptr ↦ state ∗ ⌜result = Shop.settledResult state⌝))
+    (fun result => iprop(∃ state : GoString, state_ptr ↦ state ∗
+      ⌜result = Shop.stateResult tenant state⌝))
     (fun result => by iintro ⟨%state, state, -⟩; iexists state; iframe)
     $$ [$Hpkg $Hserver $Hleft $Hstate] as %committed Hout
   · iintro !> %t %Ψ !> ⟨⟨%before, state⟩, Ht⟩ HΨ
@@ -257,20 +278,21 @@ theorem wp_settle (s w : Loc) (now : Shop.Seconds) (tenant key : GoString)
     wp_call
     wp_auto
     rw [show (go!"states/" : GoString) = ascii "states/" from rfl]
-    wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %seen Ht
+    wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %seen Ht
     by_cases waits : seen.join.getD [] = ascii "placed"
     · rw [decide_true_of (show seen.join.getD (go!"") = go!"placed" from waits)]
       wp_auto
       wp_apply kv.wp_Put $$ [$Ht] as Ht
+      wp_apply kv.wp_Delete $$ [$Ht] as Ht
       iapply HΨ $$ %true %_
       iframe Ht
       simp only [↓reduceIte]
       iexists _
       isplitr
-      · ipureintro; exact Shop.commits_settle waits
+      · ipureintro; exact Shop.commits_settle noSpace waits
       iexists _
       iframe state
-      ipureintro; exact (Shop.settledResult_text outcome).symm
+      ipureintro; exact (Shop.stateResult_text tenant outcome).symm
     · rw [decide_false_of (show ¬ seen.join.getD (go!"") = go!"placed" from waits)]
       wp_auto
       iapply HΨ $$ %true %_
@@ -286,27 +308,95 @@ theorem wp_settle (s w : Loc) (now : Shop.Seconds) (tenant key : GoString)
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
     wp_auto
-    wp_apply wp_unavailable $$ [$Hw] as Hw
-    iapply HΦ $$ %(Shop.Result.unavailable.responseAt now)
-    iframe
-    ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
+    iapply HΦ $$ %(go!"")
+    rw [show Shop.stateResult tenant (go!"") = .unavailable from rfl]
+    iexact Hout
   | true =>
     simp only [↓reduceIte]
     icases Hout with ⟨%result, Hleft, %state, state, %Hresult⟩
     subst Hresult
     wp_auto
-    wp_apply wp_writeOutcome $$ [$Hw] as Hw
-    iapply HΦ $$ %((Shop.settledResult state).responseAt now)
-    iframe
-    ipureintro; exact responseAt_valid _ _ fun _ h => absurd h (Shop.settledResult_ne_issued _ _)
+    iapply HΦ $$ Hleft
+
+/-- What is left after the call of the provider, by its answer. Without one, `AskLine` returns the
+empty string, which the shop does not understand. -/
+theorem settleProcedure_eq (tenant key : GoString) (next : Shop.Result → Shop.ShopProcedure)
+    (answer : Option Bytes) :
+    Shop.settleProcedure tenant key next answer =
+      if answer.getD [] = ascii "paid\n" then Shop.act (.settle tenant key .paid) next
+      else if answer.getD [] = ascii "declined\n" then Shop.act (.settle tenant key .declined) next
+      else next (Shop.stateResult tenant (ascii "placed")) := by
+  cases answer with
+  | none => rfl
+  | some answer =>
+    unfold Shop.settleProcedure Shop.outcomeOf
+    rw [Option.bind_some, Option.getD_some,
+      show Shop.Outcome.paid.line = ascii "paid\n" from rfl,
+      show Shop.Outcome.declined.line = ascii "declined\n" from rfl]
+    by_cases isPaid : answer = ascii "paid\n"
+    · rw [ite_eq_left isPaid, ite_eq_left isPaid]
+    rw [ite_eq_right isPaid, ite_eq_right isPaid]
+    by_cases isDeclined : answer = ascii "declined\n"
+    · rw [ite_eq_left isDeclined, ite_eq_left isDeclined]
+    · rw [ite_eq_right isDeclined, ite_eq_right isDeclined]; rfl
+
+/-- `charge` does `Shop.chargeProcedure`, for a request or a job, and returns the state of the
+order. -/
+theorem wp_charge (s : Loc) (actor : Actor) (tenant key amount : GoString)
+    (noSpace : Byte.space ∉ key) (next : Shop.Result → Shop.ShopProcedure) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
+        isServer settings provider initial names s ∗
+        left settings provider initial names actor
+          (Shop.chargeProcedure provider tenant key amount next) }}
+      (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"charge"))
+        (Val #tenant)) (Val #key)) (Val #amount))
+    {{ (state : GoString), RET #state;
+        left settings provider initial names actor (next (Shop.stateResult tenant state)) }} := by
+  wp_start as ⟨#Hserver, Hleft⟩
+  icases isServer_provider settings provider initial names s $$ Hserver
+    with ⟨%server, #Hs, %Hprovider⟩
+  icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
+  iStructNamed Hs
+  wp_auto
+  unfold Shop.chargeProcedure
+  rw [Hprovider, show Shop.chargeCall provider tenant key amount = ⟨provider,
+    go!"charge " ++ tenant ++ go!" " ++ key ++ go!" " ++ amount ++ go!"\n"⟩ from rfl]
+  ihave #Hasks := App.mayAsk_actor names (Shop.Stores settings) actor $$ Hdb Hcalls Happ
+  wp_apply wandler.wp_AskLine (State := WithJobs Shop.State Shop.OrderJob (CallResult Shop.Result))
+    names.calls _ provider _ (Shop.settleProcedure tenant key next) $$ [$Hasks $Hleft]
+    as %answer Hleft
+  rw [settleProcedure_eq]
+  generalize answer.getD [] = answer
+  by_cases isPaid : answer = ascii "paid\n"
+  · rw [ite_eq_left isPaid, decide_true_of (show answer = go!"paid\n" from isPaid)]
+    wp_auto
+    rw [show (go!"paid" : GoString) = Shop.Outcome.paid.text from rfl]
+    wp_apply wp_settle settings provider initial names s actor tenant key noSpace .paid next
+      $$ [$Hpkg $Hserver $Hleft] as %state Hleft
+    iapply HΦ $$ Hleft
+  rw [ite_eq_right isPaid, decide_false_of (show ¬ answer = go!"paid\n" from isPaid)]
+  wp_auto
+  by_cases isDeclined : answer = ascii "declined\n"
+  · rw [ite_eq_left isDeclined, decide_true_of (show answer = go!"declined\n" from isDeclined)]
+    wp_auto
+    rw [show (go!"declined" : GoString) = Shop.Outcome.declined.text from rfl]
+    wp_apply wp_settle settings provider initial names s actor tenant key noSpace .declined next
+      $$ [$Hpkg $Hserver $Hleft] as %state Hleft
+    iapply HΦ $$ Hleft
+  rw [ite_eq_right isDeclined,
+    decide_false_of (show ¬ answer = go!"declined\n" from isDeclined),
+    show (ascii "placed" : GoString) = go!"placed" from rfl]
+  wp_auto
+  iapply HΦ $$ Hleft
+
+/-! ## Placing an order -/
 
 /-- What is left of a `PUT` when it has read `now` on the clock. -/
 def placing (provider : Bytes) (token : Shop.Token) (key : Shop.OrderKey) (amount : Shop.Amount)
     (now : Shop.Seconds) : Shop.ShopProcedure :=
   Shop.act (.place token key amount now) fun
-    | .charge tenant =>
-      .ask (Shop.chargeCall provider tenant key amount) (Shop.settleProcedure now tenant key)
-    | result => .respond (result.responseAt now)
+    | .charge tenant => Shop.chargeProcedure provider tenant key amount (Shop.respondAt now)
+    | result => Shop.respondAt now result
 
 /-- `place` places the order. If the order then waits for the provider, the provider is to be asked,
 and there is no response yet. Otherwise the request is answered. -/
@@ -315,19 +405,18 @@ theorem wp_place (s w : Loc) (requestId : ReqId) (token key amount : GoString)
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
         isServer settings provider initial names s ∗
         ownWriter w (timed (uint.nat now)) ∗
-        (app settings provider initial).remaining names.app requestId
+        left settings provider initial names (.request requestId)
           (placing provider token key amount (uint.nat now)) }}
       (App (App (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"place"))
         (Val #w)) (Val #token)) (Val #key)) (Val #amount)) (Val #now))
     {{ (tenant : GoString) (isPlaced : Bool), RET (PairV #tenant #isPlaced);
         if isPlaced then
           ownWriter w (timed (uint.nat now)) ∗
-          (app settings provider initial).remaining names.app requestId
-            (.ask (Shop.chargeCall provider tenant key amount)
-              (Shop.settleProcedure (uint.nat now) tenant key))
+          left settings provider initial names (.request requestId)
+            (Shop.chargeProcedure provider tenant key amount (Shop.respondAt (uint.nat now)))
         else
           ∃ response : Response, ownWriter w response ∗ ⌜response.Valid⌝ ∗
-            (app settings provider initial).remaining names.app requestId
+            left settings provider initial names (.request requestId)
               (.respond response) }} := by
   wp_start as ⟨#Hserver, Hw, Hleft⟩
   unfold placing
@@ -343,7 +432,7 @@ theorem wp_place (s w : Loc) (requestId : ReqId) (token key amount : GoString)
     $$ [tenant placedAmount state found isPlaced]
   · iexists _, _, _, _, _
     iframe
-  wp_apply wp_transact settings provider initial names s requestId
+  wp_apply wp_transact settings provider initial names s (.request requestId)
     (.place token key amount (uint.nat now)) _ _
     iprop(∃ (tenant placedAmount state : GoString) (found isPlaced : Bool),
       tenant_ptr ↦ tenant ∗ placedAmount_ptr ↦ placedAmount ∗ state_ptr ↦ state ∗
@@ -385,12 +474,13 @@ theorem wp_place (s w : Loc) (requestId : ReqId) (token key amount : GoString)
     | some owner =>
       simp only [Option.isSome_some, Option.getD_some]
       wp_auto
-      wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %seen Ht
+      wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %seen Ht
       cases Hseen : seen.join with
       | none =>
         simp only [Option.isSome_none, Option.getD_none]
         wp_auto
         rw [show (go!"placed" : GoString) = ascii "placed" from rfl]
+        wp_apply kv.wp_Put $$ [$Ht] as Ht
         wp_apply kv.wp_Put $$ [$Ht] as Ht
         wp_apply kv.wp_Put $$ [$Ht] as Ht
         iapply HΨ $$ %true %_
@@ -405,7 +495,7 @@ theorem wp_place (s w : Loc) (requestId : ReqId) (token key amount : GoString)
       | some there =>
         simp only [Option.isSome_some, Option.getD_some]
         wp_auto
-        wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %text Ht
+        wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %text Ht
         iapply HΨ $$ %true %_
         iframe Ht
         simp only [↓reduceIte]
@@ -464,28 +554,27 @@ theorem wp_place (s w : Loc) (requestId : ReqId) (token key amount : GoString)
     subst same
     rw [decide_true_of rfl]
     wp_auto
+    rw [Shop.placeResult_same]
     by_cases waits : state = ascii "placed"
     · rw [decide_true_of (show state = go!"placed" from waits), waits,
-        Shop.placeResult_placed]
+        show Shop.stateResult tenant (ascii "placed") = .charge tenant from rfl]
       wp_auto
       iapply HΦ $$ %tenant %true
       simp only [↓reduceIte]
       iframe
-    · rw [decide_false_of (show ¬ state = go!"placed" from waits),
-        Shop.placeResult_settled waits]
+    · rw [decide_false_of (show ¬ state = go!"placed" from waits)]
       wp_auto
-      wp_apply wp_writeOutcome $$ [$Hw] as Hw
+      wp_apply wp_writeState w _ tenant $$ [$Hw] as Hw
       iapply HΦ $$ %(go!"") %false
       simp only [Bool.false_eq_true, ↓reduceIte]
-      rcases Shop.settledResult_cases (state) with ⟨outcome, isSettled⟩ | isNone
-      · rw [isSettled]
-        iexists ((Shop.Result.settled outcome).responseAt (uint.nat now))
-        iframe
-        ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
-      · rw [isNone]
-        iexists (Shop.Result.unavailable.responseAt (uint.nat now))
-        iframe
-        ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
+      iexists ((Shop.stateResult tenant state).responseAt (uint.nat now))
+      iframe Hw
+      isplitr
+      · ipureintro
+        exact responseAt_valid _ _ fun _ h => absurd h (Shop.stateResult_ne_issued _ _ _)
+      rcases Shop.stateResult_cases waits with ⟨outcome, isSettled⟩ | isNone
+      · rw [isSettled]; dsimp only [Shop.respondAt]; iexact Hleft
+      · rw [isNone]; dsimp only [Shop.respondAt]; iexact Hleft
 
 /-! ## The routes -/
 
@@ -516,12 +605,13 @@ theorem wp_requireToken (w r : Loc) (request : Wandler.Request) :
 theorem serveLogin_does (s : Loc) :
     ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop -∗
       isServer settings provider initial names s -∗
-      (app settings provider initial).does names.app
+      (app settings provider initial).does names.calls.app
         (methods (go.GoType.PointerType Server.ty) go!"serveLogin" #s)
         fun request values =>
           Shop.actOnce (.login (segmentOf values (ascii "user")) request.body ·) := by
   iintro #Hpkg #Hserver
   unfold App.does
+  simp only [left_request]
   iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
   wp_method_call
   wp_call
@@ -542,11 +632,12 @@ theorem serveLogin_does (s : Loc) :
 theorem serveLogout_does (s : Loc) :
     ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop -∗
       isServer settings provider initial names s -∗
-      (app settings provider initial).does names.app
+      (app settings provider initial).does names.calls.app
         (methods (go.GoType.PointerType Server.ty) go!"serveLogout" #s)
         fun request _ => Shop.withToken request fun token => Shop.actOnce (.logout token ·) := by
   iintro #Hpkg #Hserver
   unfold App.does
+  simp only [left_request]
   iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
   wp_method_call
   wp_call
@@ -570,13 +661,14 @@ theorem serveLogout_does (s : Loc) :
 theorem serveRead_does (s : Loc) :
     ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop -∗
       isServer settings provider initial names s -∗
-      (app settings provider initial).does names.app
+      (app settings provider initial).does names.calls.app
         (methods (go.GoType.PointerType Server.ty) go!"serveRead" #s)
         fun request values => Shop.withToken request fun token =>
           let key := segmentOf values (ascii "key")
           if Shop.IsKey key then Shop.actOnce (.read token key ·) else .respond Shop.badRequest := by
   iintro #Hpkg #Hserver
   unfold App.does
+  simp only [left_request]
   iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
   wp_method_call
   wp_call
@@ -609,31 +701,10 @@ theorem serveRead_does (s : Loc) :
       iframe
       ipureintro; decide
 
-/-- What is left after the call of the provider, by its answer. Without one, `AskLine` returns the
-empty string, which the shop does not understand. -/
-theorem settleProcedure_eq (now : Shop.Seconds) (tenant key : GoString) (answer : Option Bytes) :
-    Shop.settleProcedure now tenant key answer =
-      if answer.getD [] = ascii "paid\n" then Shop.answer now (.settle tenant key .paid)
-      else if answer.getD [] = ascii "declined\n" then Shop.answer now (.settle tenant key .declined)
-      else .respond ((Shop.Result.charge tenant).responseAt now) := by
-  cases answer with
-  | none => rfl
-  | some answer =>
-    unfold Shop.settleProcedure Shop.outcomeOf
-    rw [Option.bind_some, Option.getD_some,
-      show Shop.Outcome.paid.line = ascii "paid\n" from rfl,
-      show Shop.Outcome.declined.line = ascii "declined\n" from rfl]
-    by_cases isPaid : answer = ascii "paid\n"
-    · rw [ite_eq_left isPaid, ite_eq_left isPaid]
-    rw [ite_eq_right isPaid, ite_eq_right isPaid]
-    by_cases isDeclined : answer = ascii "declined\n"
-    · rw [ite_eq_left isDeclined, ite_eq_left isDeclined]
-    · rw [ite_eq_right isDeclined, ite_eq_right isDeclined]
-
 theorem serveOrder_does (s : Loc) :
     ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop -∗
       isServer settings provider initial names s -∗
-      (app settings provider initial).does names.app
+      (app settings provider initial).does names.calls.app
         (methods (go.GoType.PointerType Server.ty) go!"serveOrder" #s)
         fun request values => Shop.withToken request fun token =>
           let key := segmentOf values (ascii "key")
@@ -642,10 +713,8 @@ theorem serveOrder_does (s : Loc) :
           else .respond Shop.badRequest := by
   iintro #Hpkg #Hserver
   unfold App.does
+  simp only [left_request]
   iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
-  icases isServer_provider settings provider initial names s $$ Hserver
-    with ⟨%server, #Hs, %Hprovider⟩
-  iStructNamed Hs
   wp_method_call
   wp_call
   wp_auto
@@ -702,47 +771,24 @@ theorem serveOrder_does (s : Loc) :
   simp only [↓reduceIte]
   icases Hplaced with ⟨Hw, Hleft⟩
   wp_auto
-  rw [Hprovider, show Shop.chargeCall provider tenant key request.body = ⟨provider,
-    go!"charge " ++ tenant ++ go!" " ++ key ++ go!" " ++ request.body ++ go!"\n"⟩ from rfl]
-  ihave #Hasks := App.mayAsk_request names requestId $$ Hcalls Happ
-  wp_apply wandler.wp_AskLine (State := Shop.State) names _ provider _
-    (Shop.settleProcedure (uint.nat now) tenant key) $$ [$Hasks $Hleft] as %answer Hleft
-  rw [settleProcedure_eq]
-  generalize answer.getD [] = answer
-  by_cases isPaid : answer = ascii "paid\n"
-  · rw [ite_eq_left isPaid, decide_true_of (show answer = go!"paid\n" from isPaid)]
-    wp_auto
-    rw [show (go!"paid" : GoString) = Shop.Outcome.paid.text from rfl]
-    wp_apply wp_settle settings provider initial names s w _ tenant key .paid
-      $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
-    iapply HΦ $$ Hanswer
-  rw [ite_eq_right isPaid, decide_false_of (show ¬ answer = go!"paid\n" from isPaid)]
-  wp_auto
-  by_cases isDeclined : answer = ascii "declined\n"
-  · rw [ite_eq_left isDeclined, decide_true_of (show answer = go!"declined\n" from isDeclined)]
-    wp_auto
-    rw [show (go!"declined" : GoString) = Shop.Outcome.declined.text from rfl]
-    wp_apply wp_settle settings provider initial names s w _ tenant key .declined
-      $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
-    iapply HΦ $$ Hanswer
-  rw [ite_eq_right isDeclined,
-    decide_false_of (show ¬ answer = go!"declined\n" from isDeclined)]
-  wp_auto
-  wp_apply wp_ResponseWriter_WriteHeader w _ 202 (by omega) $$ [$Hw] as Hw
-  wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-  iapply HΦ $$ %((Shop.Result.charge tenant).responseAt (uint.nat now))
+  wp_apply wp_charge settings provider initial names s (.request requestId) tenant key request.body
+    isKey.noSpace _ $$ [$Hpkg $Hserver $Hleft] as %state Hleft
+  wp_apply wp_writeState w _ tenant $$ [$Hw] as Hw
+  iapply HΦ $$ %((Shop.stateResult tenant state).responseAt (uint.nat now))
   iframe
-  ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
+  ipureintro
+  exact responseAt_valid _ _ fun _ h => absurd h (Shop.stateResult_ne_issued _ _ _)
 
 /-- `serveHealth` answers 200 or 503, as `Serving` says. The model allows both. -/
 theorem serveHealth_does (s : Loc) :
     ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop -∗
       isServer settings provider initial names s -∗
-      (app settings provider initial).does names.app
+      (app settings provider initial).does names.calls.app
         (methods (go.GoType.PointerType Server.ty) go!"serveHealth" #s)
         fun _ _ => Shop.actOnce fun _ => .health := by
   iintro #Hpkg #Hserver
   unfold App.does isServer
+  simp only [left_request]
   iNamed Hserver
   iStructNamed Hs
   iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
@@ -756,10 +802,10 @@ theorem serveHealth_does (s : Loc) :
   cases serving with
   | false =>
     wp_auto
-    unfold Shop.answer Shop.act
+    unfold Shop.answer Shop.act Shop.respondAt
     iapply wp_fupd
     wp_apply wp_unavailable $$ [$Hw] as Hw
-    imod App.refuseOwn names (Shop.Stores settings) requestId _ _ .unavailable
+    imod App.refuseAs names (Shop.Stores settings) (.request requestId) _ _ .unavailable
       (fun _ => .unavailable) $$ Hdb Hcalls Happ Hleft with Hleft
     imodintro
     iapply HΦ $$ %(Shop.Result.unavailable.responseAt (uint.nat now))
@@ -767,10 +813,10 @@ theorem serveHealth_does (s : Loc) :
     ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
   | true =>
     wp_auto
-    unfold Shop.answer Shop.act
+    unfold Shop.answer Shop.act Shop.respondAt
     iapply wp_fupd
     wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-    imod App.refuseOwn names (Shop.Stores settings) requestId _ _ .healthy
+    imod App.refuseAs names (Shop.Stores settings) (.request requestId) _ _ .healthy
       (fun _ => .health) $$ Hdb Hcalls Happ Hleft with Hleft
     imodintro
     iapply HΦ $$ %(Shop.Result.healthy.responseAt (uint.nat now))
@@ -784,7 +830,7 @@ theorem serverRoutes_do (s : Loc) :
     ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop -∗
       isServer settings provider initial names s -∗
       [∗list] route ∈ serverRoutes (GF := GF) provider s,
-        (app settings provider initial).does names.app route.handler.1 route.handler.2 := by
+        (app settings provider initial).does names.calls.app route.handler.1 route.handler.2 := by
   iintro #Hpkg #Hserver
   unfold serverRoutes Shop.routes
   simp only [List.zipWith, Route.map]
@@ -810,28 +856,28 @@ theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) :
     ∀ requestId : ReqId,
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
         isServer settings provider initial names s ∗ ownRequest r request ∗ ownWriter w .initial ∗
-        (app settings provider initial).remaining names.app requestId
+        left settings provider initial names (.request requestId)
           (routedProcedure (Shop.routes provider) request) }}
       (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"ServeHTTP")) (Val #w)) (Val #r))
     {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
-        (app settings provider initial).remaining names.app requestId (.respond response) }} := by
+        left settings provider initial names (.request requestId) (.respond response) }} := by
   intro requestId
   wp_start as ⟨#Hserver, Hr, Hw, Hleft⟩
   ihave #Hroutes := serverRoutes_do settings provider initial names s $$ Hpkg Hserver
   unfold isServer
   iNamed Hserver
-  ihave #Hhandler := (app settings provider initial).mux_isHandler names.app server.mux'
+  ihave #Hhandler := (app settings provider initial).mux_isHandler names.calls.app server.mux'
     (serverRoutes provider s) rfl
     $$ Hmux Hroutes
   iStructNamed Hs
   wp_auto
   unfold isHandler
-  rw [show (Contract.ofApp (GF := GF) (app settings provider initial) names.app).pre =
-      fun requestId request => (app settings provider initial).remaining names.app requestId
+  rw [show (Contract.ofApp (GF := GF) (app settings provider initial) names.calls.app).pre =
+      fun requestId request => left settings provider initial names (.request requestId)
         (routedProcedure (Shop.routes provider) request) from rfl,
-    show (Contract.ofApp (GF := GF) (app settings provider initial) names.app).post =
+    show (Contract.ofApp (GF := GF) (app settings provider initial) names.calls.app).post =
       fun requestId _ response =>
-        (app settings provider initial).remaining names.app requestId (.respond response) from rfl]
+        left settings provider initial names (.request requestId) (.respond response) from rfl]
   wp_apply Hhandler $$ [$Hr $Hw $Hleft] as %response Hanswer
   iapply HΦ $$ Hanswer
 
@@ -841,7 +887,7 @@ theorem wp_New (lifetime : w64) (newToken stop : GoFunc) (health : Loc)
     (Hlifetime : uint.nat lifetime = settings.lifetime ∧ settings.lifetime < 2 ^ 63) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
         examples.docs.isTokenSource newToken ∗ isStop stop ∗ wandler.isHealth health ∗
-        (app settings provider initial).isApp names.app ∗ callsInv Shop.State names ∗
+        (app settings provider initial).isApp names.calls.app ∗ callsMade names ∗
         inDatabase settings provider initial names }}
       (App (App (App (App (App (Val (@! New)) (Val #(provider : GoString))) (Val #lifetime))
         (Val #newToken)) (Val #stop)) (Val #health))
@@ -892,17 +938,17 @@ theorem wp_New (lifetime : w64) (newToken stop : GoFunc) (health : Loc)
 theorem isServer_isHandler (s : Loc) :
     ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop -∗
       isServer settings provider initial names s -∗
-      isHandler (Contract.ofApp (app settings provider initial) names.app).pre
-        (Contract.ofApp (app settings provider initial) names.app).post
+      isHandler (Contract.ofApp (app settings provider initial) names.calls.app).pre
+        (Contract.ofApp (app settings provider initial) names.calls.app).post
         (interface.mk (go.PointerType Server.ty) #s) := by
   iintro #Hpkg #Hserver
   unfold isHandler
-  rw [show (Contract.ofApp (GF := GF) (app settings provider initial) names.app).pre =
-      fun requestId request => (app settings provider initial).remaining names.app requestId
+  rw [show (Contract.ofApp (GF := GF) (app settings provider initial) names.calls.app).pre =
+      fun requestId request => left settings provider initial names (.request requestId)
         (routedProcedure (Shop.routes provider) request) from rfl,
-    show (Contract.ofApp (GF := GF) (app settings provider initial) names.app).post =
+    show (Contract.ofApp (GF := GF) (app settings provider initial) names.calls.app).post =
       fun requestId _ response =>
-        (app settings provider initial).remaining names.app requestId (.respond response) from rfl]
+        left settings provider initial names (.request requestId) (.respond response) from rfl]
   iintro !> %w %r %requestId %request %Φ !> ⟨Hr, Hw, Hleft⟩ HΦ
   wp_apply wp_ServeHTTP settings provider initial names s w r request requestId
     $$ [$Hpkg $Hserver $Hr $Hw $Hleft] as %response Hanswer

@@ -38,7 +38,7 @@ the PostgreSQL server that takes changes. A **standby** is another one that gets
 * A supervisor, such as systemd, starts a node again when it has ended.
 * A node may be killed at any moment, and any number of nodes may be added. The theorems allow both.
 * The provider must charge an order once at most, however often it is asked. The shop asks again
-  after a crash and after a lost answer.
+  after a crash and after a lost answer, and several nodes may ask about one order at the same time.
 
 ## A first start
 
@@ -112,6 +112,8 @@ A setting is an argument `-name=value`, or a variable `NAME` of the environment.
 | `numbered` | `false` | `true`: use `store.SQL`, which uses the level SERIALIZABLE. Not together with `postgres` | **yes** |
 | `connections` | `20` | how many connections to PostgreSQL the node may open | no |
 | `drain` | `0s` | on SIGTERM, how long to go on before the listener closes | no |
+| `interval` | `10s` | how long a node waits between two searches for [orders that stay `placed`](#orders-that-stay-placed) | no |
+| `asking` | `8` | how many of these orders a node asks the provider about at the same time, 1000 at most. With `0` it does not search | no |
 
 * Give all settings but `dsn` as arguments. The program does not start if an argument has a name
   that it does not know. It does not notice a variable with a wrong name. Without `driver` a node
@@ -243,8 +245,8 @@ still cost one answer a 503, or end the node if a commit is the first to use it.
 
 So expect this when PostgreSQL restarts under load: nearly all nodes end, they are started again and
 end again with `failed to connect to` until PostgreSQL is there, and then they work. Nothing has to
-be repaired: an order that was placed and not settled stays `placed`, and the next `PUT` of it goes
-on from there. We restarted PostgreSQL twice, with `pg_ctl stop -m fast` and `-m immediate`, under
+be repaired: an order that was placed and not settled stays `placed`, and the nodes go on with it by
+themselves when they have started. We restarted PostgreSQL twice, with `pg_ctl stop -m fast` and `-m immediate`, under
 load, with a loop that started the nodes again after a second. Both nodes answered as before within
 about a second of the database.
 
@@ -369,12 +371,28 @@ HAProxy with the configuration above sends a request again only if it got no con
 Then the node has not seen it. Before you let a proxy do more (`retry-on` in HAProxy), check that
 every request of your service may be sent twice.
 
+### Orders that stay `placed`
+
+An order is `placed` from the moment when the shop has taken it until the answer of the provider is
+stored. If the provider does not answer, or the node is killed in between, it stays `placed`. Each
+node searches for such orders when it starts, and again after each `interval`, and asks the provider
+about them, `asking` at a time. The client need not send its `PUT` again, but it may.
+
+* Each node asks about all orders that wait, in each round. So with three nodes the provider is asked
+  up to three times in an interval about the same order, always with the same bytes.
+* A round waits for the slowest answer of each `asking` orders. While the provider takes connections
+  and does not answer, that can be a minute or more. With many orders, a larger `asking` helps.
+* No theorem says that an order is settled at some time. What is proved is that each order that waits
+  has a row in the table `unsettled`, where the nodes search.
+
 ### Replace the nodes one at a time
 
 On SIGTERM a node answers 503 at `/healthz`, goes on serving for the time `drain`, closes its
-listener, answers the requests that have begun to arrive, and ends with the status 0. Set `drain` to
-more than the time in which the proxy notices the 503: with the configuration above that is a
-second, and `-drain=5s` is enough. Send SIGTERM only once. The second one ends the process at once.
+listener, answers the requests that have begun to arrive, and ends with the status 0. It does not
+wait for the orders that it asks the provider about without a request: another node goes on with
+them. Set `drain` to more than the time in which the proxy notices the 503: with the configuration
+above that is a second, and `-drain=5s` is enough. Send SIGTERM only once. The second one ends the
+process at once.
 
 For each node:
 
@@ -401,7 +419,9 @@ While nodes are replaced, two versions run at the same time. The theorems also h
   `Wandler/Examples/ShopNodes.lean` lists the programs that may run together: `cmd/shop` and its
   first version `cmd/shopv1`. For your own service, `App.adequacy_service_of` asks for such a list;
 * both keep their data in the same tables in the same way, and use the same Store;
-* both are built with the same version of the packages of Wandler;
+* both are built with the same version of the packages of Wandler, and of `examples/shop` for the
+  shop. So a program that was built before the table `unsettled` existed is not one of them: see
+  [below](#from-a-version-without-the-table-unsettled);
 * the settings marked with **yes** [above](#settings) are the same. `cmd/shopv1` has the provider
   `localhost:8081` and the lifetime 43200, and no settings for them.
 
@@ -409,13 +429,35 @@ Going back to the old version has the same conditions. If they do not hold, as w
 has another model or other tables, stop all nodes, change the database, and start the new version.
 Its theorems ask that the database then holds a state of its model.
 
+### From a version without the table `unsettled`
+
+`cmd/shop` once did not go on with orders by itself, and did not write the rows in `unsettled`. Nodes
+of that version may run while they are replaced by newer ones, as the data that both use are the same.
+But no theorem is about this mixture, and the newer nodes do not find the orders that an older one has
+placed. These orders wait for a `PUT`, as before. So add the rows once, after the last of the older
+nodes has ended:
+
+```sh
+psql "$DSN" <<'SQL'
+INSERT INTO kv (tab, k, v)
+  SELECT 'unsettled', k || ' ' || substring(tab FROM 8), '' FROM kv
+  WHERE substring(tab FROM 1 FOR 7) = 'states/' AND v = 'placed'
+  ON CONFLICT DO NOTHING;
+SQL
+```
+
+The newer nodes may run meanwhile: a row for an order that is settled does no harm, and they delete
+it. `nodes_correct` is for a database in which every order that waits has its row, so it holds for the
+nodes that start after this.
+
 ### When all nodes have to stop
 
 These cannot be changed one node at a time:
 
 * **`provider`.** An order is `placed` when a provider may have charged it, and the answer was lost.
-  The next `PUT` would have another provider charge it a second time. Before you change the
-  provider, look for such orders, and settle them with the old one:
+  A node with another provider would have that one charge it a second time, as soon as it starts. So
+  let the nodes settle these orders with the old provider first: send them no more requests, wait
+  until this finds no row, and then stop them.
 
   ```sh
   psql "$DSN" -c "SELECT convert_from(substr(tab, 8), 'UTF8') AS tenant, convert_from(k, 'UTF8') AS key
@@ -490,8 +532,8 @@ the others take over.
 **In PostgreSQL:** the lag of the standby (`pg_stat_replication`), the connections in use, the waits
 that `log_lock_waits` writes, and the size of the table.
 
-**Orders that stay `placed`.** No node takes them up by itself. The client has to send the `PUT`
-again. The query is [above](#when-all-nodes-have-to-stop).
+**Orders that stay `placed`**, [see above](#orders-that-stay-placed). If there are more and more of
+them, the provider does not answer.
 
 There is no record of requests in the nodes yet, and there are no metrics (issue #112). The proxy
 can write such a record. The path of a login has the name of a user, and the cookie has the token:
@@ -535,9 +577,10 @@ the program, and there can be deadlocks. PostgreSQL notices one after `deadlock_
 and makes one of the transactions fail, which changes nothing. PostgreSQL ends a transaction that
 holds locks and does nothing for 10 seconds.
 
-**`kv.List`.** A transaction that lists a table and writes, to whatever table, waits at its commit
-for all transactions that write to the listed table, and these wait for it. If such transactions are
-frequent, the nodes work one after the other on that table. One that only reads makes nobody wait.
+**`kv.List` in a transaction that writes.** Such a transaction, to whatever table it writes, waits at
+its commit for all transactions that write to the listed table, and these wait for it. If such
+transactions are frequent, the nodes work one after the other on that table. One that only reads makes
+nobody wait. The shop lists a table only in such transactions.
 
 **HTTP/2 (`ServeAll`).** A connection carries up to 100 requests at a time, and the node works on
 them at the same time. So a proxy that speaks HTTP/2 to the nodes needs few connections, and
@@ -546,9 +589,6 @@ them at the same time. So a proxy that speaks HTTP/2 to the nodes needs few conn
 **Responses in parts (`Flush`).** The client gets a part when the handler sends it, if the proxy
 does not hold it back. For such a service, the limits of time of the proxy are about the pause
 between two parts. Only HTTP/1.1 has this.
-
-**Jobs (`App.withJobs`).** Every node starts its jobs, and starts them again after a crash. So what
-a job does may be done several times, and at several nodes at once. Nothing has to be set up for it.
 
 **Calls to servers with TLS (`tcp.DialTLS`, `Ask`).** The computer of the node has to trust the
 authority of the other server. `SSL_CERT_FILE` names a file with others. A server that is not
