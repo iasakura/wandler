@@ -236,6 +236,38 @@ theorem charactersAt_escape (s : Bytes) :
       · rfl
       · simp only [charactersAt, hchars, Option.bind_some, Option.map_map]; rfl
 
+/-! ## The steps of `escapeAt` -/
+
+/-- What `escapeAt` does with the first number `unit` of `\uXXXX`. -/
+def pairAt (unit : Nat) (rest : Bytes) : Option (Nat × Bytes) :=
+  if unit < 0xD800 ∨ 0xDFFF < unit then some (unit, rest)
+  else if 0xDBFF < unit ∨ rest.take 2 ≠ [0x5C, 0x75] then none
+  else (readUnit (rest.drop 2)).bind fun (low, rest) =>
+    if low < 0xDC00 ∨ 0xDFFF < low then none
+    else some (0x10000 + (unit - 0xD800) * 2 ^ 10 + (low - 0xDC00), rest)
+
+theorem escapeAt_letter {letter : Byte} (h : letter ≠ 0x75) (s : Bytes) :
+    escapeAt (letter :: s) = (escapes.lookup letter).map fun character => (character, s) := by
+  rw [escapeAt, ite_eq_right h]
+
+theorem escapeAt_unit (s : Bytes) :
+    escapeAt (0x75 :: s) = (readUnit s).bind fun result => pairAt result.1 result.2 := by
+  rw [escapeAt, ite_eq_left rfl]; rfl
+
+theorem pairAt_single {unit : Nat} (h : unit < 0xD800 ∨ 0xDFFF < unit) (rest : Bytes) :
+    pairAt unit rest = some (unit, rest) := ite_eq_left h
+
+theorem pairAt_none {unit : Nat} {rest : Bytes} (h : ¬ (unit < 0xD800 ∨ 0xDFFF < unit))
+    (hnone : 0xDBFF < unit ∨ rest.take 2 ≠ [0x5C, 0x75]) : pairAt unit rest = none := by
+  rw [pairAt, ite_eq_right h, ite_eq_left hnone]
+
+theorem pairAt_pair {unit : Nat} (h : ¬ (unit < 0xD800 ∨ 0xDFFF < unit)) (hhigh : ¬ 0xDBFF < unit)
+    (rest : Bytes) :
+    pairAt unit (0x5C :: 0x75 :: rest) = (readUnit rest).bind fun result =>
+      if result.1 < 0xDC00 ∨ 0xDFFF < result.1 then none
+      else some (0x10000 + (unit - 0xD800) * 2 ^ 10 + (result.1 - 0xDC00), result.2) := by
+  rw [pairAt, ite_eq_right h, ite_eq_right (not_or.2 ⟨hhigh, fun h => h rfl⟩)]; rfl
+
 /-! ## The text of a string -/
 
 theorem stringAt_quote (rest : Bytes) :
@@ -277,6 +309,20 @@ theorem stringAt_unescaped {b : Byte} {s : Bytes} (hquote : b ≠ quotationMark)
     congr 1
     funext ⟨cs, rest⟩
     simp only [Function.comp, List.flatMap_cons, (utf8_characterNumber (not_or.1 h).1).2.1]
+
+/-- A character is at the start of the string that it is read from. -/
+theorem characterSize_le (s : Bytes) : characterSize s ≤ s.length ∧ characterSize s ≤ 4 := by
+  by_cases h : characterSize s = 0
+  · omega
+  · have hsize := utf8_characterNumber h
+    have := utf8_length_le (characterNumber (s.take (characterSize s)))
+    rw [hsize.2.1, List.length_take] at this
+    omega
+
+theorem characterSize_ascii {b : Byte} (h : b.toNat < 0x80) (rest : Bytes) :
+    characterSize (b :: rest) = 1 := by
+  rw [characterSize.eq_def]
+  exact ite_eq_left h
 
 theorem escapeAt_lt {s rest : Bytes} {character : Nat} (h : escapeAt s = some (character, rest)) :
     character < 0x200000 := by

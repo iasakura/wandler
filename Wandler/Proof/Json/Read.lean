@@ -364,6 +364,406 @@ theorem wp_escapedCharacter (letter : w8) :
   rcases hpair with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     simpa using by assumption
 
+/-- `readEscape` reads an escape, and both escapes of a surrogate pair. -/
+theorem wp_readEscape (s : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! readEscape)) (Val #s))
+    {{ (character : w64) (rest : GoString) (ok : Bool), RET (PairV (PairV #character #rest) #ok);
+        ⌜Rfc8259.escapeAt s = if ok then some (uint.nat character, rest) else none⌝ }} := by
+  wp_start
+  wp_auto
+  cases s with
+  | nil =>
+    rw [decide_true_of rfl]
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    ipureintro; rfl
+  | cons letter s =>
+  rw [decide_false_of (by simp)]
+  wp_auto
+  by_cases hu : letter = W8 117
+  rotate_left
+  · rw [decide_false_of hu]
+    wp_auto
+    wp_apply wp_escapedCharacter as %character %ok %Hletter
+    wp_apply wp_string_len as %Hl
+    rw [slice_tail Hl]
+    wp_auto
+    iapply HΦ $$ %character %s %ok
+    ipureintro
+    rw [Rfc8259.escapeAt_letter hu, Hletter]
+    cases ok <;> rfl
+  subst hu
+  rw [decide_true_of rfl]
+  wp_auto
+  wp_apply wp_string_len as %Hl
+  rw [slice_tail Hl]
+  wp_auto
+  wp_apply wp_readUnit as %unit %rest %ok %Hunit
+  have Hescape : Rfc8259.escapeAt (W8 117 :: s) = _ := Rfc8259.escapeAt_unit s
+  rw [Hunit] at Hescape
+  cases ok with
+  | false =>
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    ipureintro; exact Hescape
+  | true =>
+  replace Hescape : Rfc8259.escapeAt (W8 117 :: s) = Rfc8259.pairAt (uint.nat unit) rest := Hescape
+  wp_auto
+  by_cases h1 : uint.nat unit < 0xD800
+  · rw [decide_true_of (by clear Hescape Hunit; word)]
+    wp_auto
+    iapply HΦ $$ %_ %_ %true
+    ipureintro; rw [Hescape, Rfc8259.pairAt_single (.inl h1)]; rfl
+  rw [decide_false_of (by clear Hescape Hunit; word)]
+  wp_auto
+  by_cases h2 : 0xDFFF < uint.nat unit
+  · rw [decide_true_of (by clear Hescape Hunit; word)]
+    wp_auto
+    iapply HΦ $$ %_ %_ %true
+    ipureintro; rw [Hescape, Rfc8259.pairAt_single (.inr h2)]; rfl
+  rw [decide_false_of (by clear Hescape Hunit; word)]
+  wp_auto
+  have hhalf := not_or.2 ⟨h1, h2⟩
+  by_cases h3 : 0xDBFF < uint.nat unit
+  · rw [decide_true_of (by clear Hescape Hunit; word)]
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    ipureintro; rw [Hescape, Rfc8259.pairAt_none hhalf (.inl h3)]; rfl
+  rw [decide_false_of (by clear Hescape Hunit; word)]
+  wp_auto
+  wp_apply wp_string_len as %Hrest
+  rcases rest with _ | ⟨a, _ | ⟨b, rest⟩⟩
+  · rw [decide_true_of (by decide)]
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    ipureintro; rw [Hescape, Rfc8259.pairAt_none hhalf (.inr (by simp))]; rfl
+  · rw [decide_true_of (by show (1 : Int) < 2; decide)]
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    ipureintro; rw [Hescape, Rfc8259.pairAt_none hhalf (.inr (by simp))]; rfl
+  rw [decide_false_of (by simp only [List.length_cons] at Hrest ⊢; clear Hescape Hunit; word)]
+  wp_auto
+  by_cases ha : a = W8 92
+  rotate_left
+  · rw [decide_false_of ha]
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    ipureintro
+    rw [Hescape, Rfc8259.pairAt_none hhalf (.inr fun h => ha (by simpa using congrArg List.head? h))]; rfl
+  subst ha
+  rw [decide_true_of rfl]
+  wp_auto
+  by_cases hb : b = W8 117
+  rotate_left
+  · rw [decide_false_of hb]
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    ipureintro
+    rw [Hescape, Rfc8259.pairAt_none hhalf
+      (.inr fun h => hb (by simpa using congrArg (List.head? ∘ List.tail) h))]; rfl
+  subst hb
+  rw [decide_true_of rfl]
+  wp_auto
+  replace Hescape := Hescape.trans (Rfc8259.pairAt_pair hhalf h3 rest)
+  wp_apply wp_string_len as -
+  have hdrop : (W8 92 :: W8 117 :: rest).drop 2 = rest := rfl
+  rw [ite_eq_left (by simp only [List.length_cons] at Hrest ⊢; clear Hescape Hunit; word), hdrop,
+    List.take_of_length_le (by simp only [List.length_cons] at Hrest ⊢; clear Hescape Hunit; word)]
+  wp_auto
+  wp_apply wp_readUnit as %low %rest' %ok %Hlow
+  rw [Hlow] at Hescape
+  cases ok with
+  | false =>
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    ipureintro; exact Hescape
+  | true =>
+  replace Hescape : Rfc8259.escapeAt (W8 117 :: s) =
+    if uint.nat low < 0xDC00 ∨ 0xDFFF < uint.nat low then none
+    else some (0x10000 + (uint.nat unit - 0xD800) * 2 ^ 10 + (uint.nat low - 0xDC00), rest') := Hescape
+  wp_auto
+  by_cases h4 : uint.nat low < 0xDC00
+  · rw [decide_true_of (by clear Hescape Hunit Hlow; word)]
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    ipureintro; rw [Hescape, ite_eq_left (.inl h4)]; rfl
+  rw [decide_false_of (by clear Hescape Hunit Hlow; word)]
+  wp_auto
+  by_cases h5 : 0xDFFF < uint.nat low
+  · rw [decide_true_of (by clear Hescape Hunit Hlow; word)]
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    ipureintro; rw [Hescape, ite_eq_left (.inr h5)]; rfl
+  rw [decide_false_of (by clear Hescape Hunit Hlow; word)]
+  wp_auto
+  iapply HΦ $$ %_ %_ %true
+  ipureintro
+  rw [Hescape, ite_eq_right (not_or.2 ⟨h4, h5⟩), ite_eq_left rfl]
+  have hvalue : uint.nat (W64 65536 + (unit - W64 55296) * W64 1024 + (low - W64 56320)) =
+      0x10000 + (uint.nat unit - 0xD800) * 2 ^ 10 + (uint.nat low - 0xDC00) := by
+    clear Hescape Hunit Hlow
+    word
+  rw [← hvalue]
+
+omit [GooseSemantics] [GooseInterp] in
+/-- `s[:j]`, where `s` is `a ++ c` and `j` is where `c` starts, if only `a` is known to be short. -/
+theorem slice_to_short {a c : GoString} {e : Expr} (h : a.length < 2 ^ 63) :
+    (if 0 ≤ sint.Z (W64 0) ∧ sint.Z (W64 0) ≤ sint.Z (W64 (a.length : Int)) ∧
+        sint.Z (W64 (a.length : Int)) ≤ ((a ++ c).length : Int) then
+      Val #(((a ++ c).drop 0).take (sint.nat (W64 (a.length : Int)) - 0)) else e) = Val #a := by
+  have hs : sint.Z (W64 (a.length : Int)) = (a.length : Int) := by word
+  rw [ite_eq_left ⟨by decide, by rw [hs]; word, by rw [hs, List.length_append]; omega⟩,
+    show sint.nat (W64 (a.length : Int)) = a.length by word, List.drop_zero, Nat.sub_zero,
+    List.take_left]
+
+/-- `readEscaped(start, s)` is `readString(s)` with `start` before the text. -/
+theorem wp_readEscaped (start s : GoString) :
+    {{ (True : IProp GF) }} (App (App (Val (@! readEscaped)) (Val #start)) (Val #s))
+    {{ (text rest : GoString) (ok : Bool), RET (PairV (PairV #text #rest) #ok);
+        ⌜(Rfc8259.stringAt s).map (fun (text, rest) => (start ++ text, rest)) =
+          if ok then some (text, rest) else none⌝ }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_string_to_bytes as %out ⟨Hout, Hcap⟩
+  let prepend (done : GoString) : GoString × GoString → GoString × GoString :=
+    fun (text, rest) => (done ++ text, rest)
+  ihave HI : (∃ (post done : GoString) (out : GoSlice), "s" ∷ s_ptr ↦ post ∗
+      "text" ∷ text_ptr ↦ out ∗ "Hout" ∷ out ↦* done ∗
+      "Hcap" ∷ ownSliceCap w8 out (DFrac.own 1) ∗
+      "%Hread" ∷ ⌜(Rfc8259.stringAt s).map (prepend start) =
+        (Rfc8259.stringAt post).map (prepend done)⌝ : IProp GF) $$ [s text Hout Hcap]
+  · iexists s, start, out
+    iframe
+    ipureintro; rfl
+  wp_for HI
+  cases post with
+  | nil =>
+    rw [decide_true_of rfl, Bool.not_true, loop_false]
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    ipureintro; rw [Hread]; rfl
+  | cons b post =>
+  rw [decide_false_of (List.cons_ne_nil b post), Bool.not_false, loop_true]
+  wp_auto
+  by_cases hquote : b = W8 34
+  · subst hquote
+    rw [decide_true_of rfl]
+    wp_auto
+    wp_apply wp_bytes_to_string $$ Hout as -
+    wp_apply wp_string_len as %Hl
+    rw [slice_tail Hl]
+    wp_auto
+    wp_apply wp_skipSpace
+    wp_for_post
+    iapply HΦ $$ %_ %_ %true
+    ipureintro
+    rw [Hread, show Rfc8259.stringAt (W8 34 :: post) = _ from Rfc8259.stringAt_quote post]
+    simp [prepend]
+  rw [decide_false_of hquote]
+  wp_auto
+  by_cases hescape : b = W8 92
+  · subst hescape
+    rw [decide_true_of rfl]
+    wp_auto
+    wp_apply wp_string_len as %Hl
+    rw [slice_tail Hl]
+    wp_auto
+    wp_apply wp_readEscape as %character %rest %ok %Hescape
+    rw [show Rfc8259.stringAt (W8 92 :: post) = _ from Rfc8259.stringAt_escape post, Hescape] at Hread
+    cases ok with
+    | false =>
+      wp_auto
+      wp_for_post
+      iapply HΦ $$ %_ %_ %false
+      ipureintro; exact Hread
+    | true =>
+    wp_auto
+    wp_apply wp_appendCharacter _ _ _ (Rfc8259.escapeAt_lt (by rw [Hescape]; rfl)) $$ [$Hout $Hcap]
+      as %out' ⟨Hout, Hcap⟩
+    wp_for_post
+    iframe
+    iexists rest, done ++ utf8 (uint.nat character), out'
+    iframe
+    ipureintro
+    rw [Hread, ite_eq_left rfl, Option.bind_some, Option.map_map]
+    congr 1
+    funext ⟨text, rest⟩
+    simp [prepend]
+  rw [decide_false_of hescape]
+  wp_auto
+  wp_apply wp_characterSize
+  have Hnext : Rfc8259.stringAt (b :: post) = _ := Rfc8259.stringAt_unescaped hquote hescape
+  have Hsize := Rfc8259.characterSize_le (b :: post)
+  rw [Hnext] at Hread
+  by_cases hcontrol : b.toNat < 0x20
+  · rw [byte_lt b (W8 32) hcontrol]
+    wp_auto
+    wp_for_post
+    iapply HΦ $$ %_ %_ %false
+    ipureintro
+    rw [Hread, ite_eq_left (.inr hcontrol)]; rfl
+  rw [byte_not_lt b (W8 32) hcontrol]
+  wp_auto
+  generalize Rfc3629.characterSize (b :: post) = size at *
+  by_cases hzero : size = 0
+  · subst hzero
+    rw [decide_true_of (show W64 ((0 : Nat) : Int) = W64 0 from rfl)]
+    wp_auto
+    wp_for_post
+    iapply HΦ $$ %_ %_ %false
+    ipureintro
+    rw [Hread, ite_eq_left (.inl rfl)]; rfl
+  rw [decide_false_of (by clear Hread Hnext; word)]
+  wp_auto
+  rw [ite_eq_right (not_or.2 ⟨hzero, hcontrol⟩), Option.map_map] at Hread
+  generalize b :: post = s at *
+  obtain ⟨first, rest, rfl, rfl⟩ : ∃ first rest : GoString, s = first ++ rest ∧ size = first.length :=
+    ⟨s.take size, s.drop size, by simp, by rw [List.length_take]; omega⟩
+  rw [List.take_left, List.drop_left] at Hread
+  rw [slice_to_short (by omega)]
+  wp_apply wp_string_to_bytes as %more ⟨Hmore, -⟩
+  wp_apply wp_slice_append $$ [$Hout $Hcap $Hmore] as %out' ⟨Hout, Hcap, -⟩
+  wp_apply wp_string_len as %Hl
+  rw [slice_from Hl]
+  wp_auto
+  wp_for_post
+  iframe
+  iexists rest, done ++ first, out'
+  iframe
+  ipureintro
+  rw [Hread]
+  congr 1
+  funext ⟨text, rest⟩
+  simp [prepend]
+
+/-- `readString` reads the characters of a string, and returns the text that they stand for. -/
+theorem wp_readString (s : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! readString)) (Val #s))
+    {{ (text rest : GoString) (ok : Bool), RET (PairV (PairV #text #rest) #ok);
+        ⌜Rfc8259.stringAt s = if ok then some (text, rest) else none⌝ }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_string_len as %Hl
+  let prepend (done : GoString) : GoString × GoString → GoString × GoString :=
+    fun (text, rest) => (done ++ text, rest)
+  ihave HI : (∃ (pre post : GoString), "i" ∷ i_ptr ↦ W64 (pre.length : Int) ∗
+      "%Hsplit" ∷ ⌜s = pre ++ post⌝ ∗
+      "%Hread" ∷ ⌜Rfc8259.stringAt s = (Rfc8259.stringAt post).map (prepend pre)⌝ : IProp GF)
+      $$ [i]
+  · iexists [], s
+    iframe
+    ipureintro
+    exact ⟨rfl, by cases Rfc8259.stringAt s <;> rfl⟩
+  wp_for HI
+  subst Hsplit
+  cases post with
+  | nil =>
+    rw [loop_off (not_index_lt pre)]
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    ipureintro; rw [Hread]; rfl
+  | cons b post =>
+  rw [loop_on (index_lt Hl)]
+  wp_auto
+  rw [byte_at Hl]
+  wp_auto
+  by_cases hquote : b = W8 34
+  · subst hquote
+    rw [decide_true_of rfl]
+    wp_auto
+    rw [slice_to Hl rfl]
+    wp_auto
+    wp_apply wp_string_len as -
+    rw [slice_from_word (k := pre.length + 1) Hl
+      (by simp only [List.length_append, List.length_cons] at Hl; clear Hread; word) (by simp)
+      (r := post) (by rw [Nat.add_comm, List.drop_append]; simp)]
+    wp_auto
+    wp_apply wp_skipSpace
+    wp_for_post
+    iapply HΦ $$ %_ %_ %true
+    ipureintro
+    rw [Hread, show Rfc8259.stringAt (W8 34 :: post) = _ from Rfc8259.stringAt_quote post]
+    simp [prepend]
+  rw [decide_false_of hquote]
+  wp_auto
+  by_cases hescape : b = W8 92
+  · subst hescape
+    rw [decide_true_of rfl]
+    wp_auto
+    rw [slice_to Hl rfl]
+    wp_auto
+    wp_apply wp_string_len as -
+    rw [slice_from Hl]
+    wp_auto
+    wp_apply wp_readEscaped as %text %rest %ok %Htext
+    wp_for_post
+    iapply HΦ $$ %_ %_ %_
+    ipureintro
+    exact Hread.trans Htext
+  rw [decide_false_of hescape]
+  wp_auto
+  have Hnext : Rfc8259.stringAt (b :: post) = _ := Rfc8259.stringAt_unescaped hquote hescape
+  have Hsize := Rfc8259.characterSize_le (b :: post)
+  rw [Hnext] at Hread
+  by_cases hcontrol : b.toNat < 0x20
+  · rw [byte_lt b (W8 32) hcontrol]
+    wp_auto
+    wp_for_post
+    iapply HΦ $$ %_ %_ %false
+    ipureintro
+    rw [Hread, ite_eq_left (.inr hcontrol)]; rfl
+  rw [byte_not_lt b (W8 32) hcontrol]
+  wp_auto
+  by_cases hascii : b.toNat < 0x80
+  · rw [byte_lt b (W8 128) hascii]
+    wp_auto
+    rw [next_index pre b]
+    wp_for_post
+    iframe
+    iexists pre ++ [b], post
+    iframe
+    ipureintro
+    refine ⟨by simp, ?_⟩
+    rw [Hread, Rfc8259.characterSize_ascii hascii, ite_eq_right (not_or.2 ⟨by decide, hcontrol⟩),
+      Option.map_map]
+    congr 1
+    funext ⟨text, rest⟩
+    simp [prepend]
+  rw [byte_not_lt b (W8 128) hascii]
+  wp_auto
+  wp_apply wp_string_len as -
+  rw [slice_from Hl]
+  wp_auto
+  wp_apply wp_characterSize
+  generalize Rfc3629.characterSize (b :: post) = size at *
+  by_cases hzero : size = 0
+  · subst hzero
+    rw [decide_true_of (show W64 ((0 : Nat) : Int) = W64 0 from rfl)]
+    wp_auto
+    wp_for_post
+    iapply HΦ $$ %_ %_ %false
+    ipureintro
+    rw [Hread, ite_eq_left (.inl rfl)]; rfl
+  rw [decide_false_of (by clear Hread Hnext Hl; word)]
+  wp_auto
+  rw [ite_eq_right (not_or.2 ⟨hzero, hcontrol⟩), Option.map_map] at Hread
+  generalize b :: post = s at *
+  obtain ⟨first, rest, rfl, rfl⟩ : ∃ first rest : GoString, s = first ++ rest ∧ size = first.length :=
+    ⟨s.take size, s.drop size, by simp, by rw [List.length_take]; omega⟩
+  rw [List.take_left, List.drop_left] at Hread
+  wp_for_post
+  iframe
+  iexists pre ++ first, rest
+  rw [show W64 (pre.length : Int) + W64 (first.length : Int) = W64 ((pre ++ first).length : Int) by
+    rw [List.length_append]; clear Hread Hnext Hl; word]
+  iframe
+  ipureintro
+  refine ⟨by simp, ?_⟩
+  rw [Hread]
+  congr 1
+  funext ⟨text, rest⟩
+  simp [prepend]
+
 end github_com.iasakura.wandler.json
 
 end proof
