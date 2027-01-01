@@ -29,6 +29,7 @@ variable [package_sem : github_com.iasakura.wandler.kv.Assumptions]
 variable {State Action Result : Type} [Pos.Countable State] [Pos.Countable Result]
 variable {initial : State} {step : State → Action → Result → State → Prop}
   {procedure : Wandler.Request → Procedure (CallAction Action) (CallResult Result)}
+  {environment : WithCalls State → WithCalls State → Prop}
 
 namespace github_com.iasakura.wandler.kv
 
@@ -37,8 +38,9 @@ namespace github_com.iasakura.wandler.kv
 said when the transaction commits. -/
 theorem wp_GetOwn (names : CallNames) (Stores : KvStore → State → Prop) (t : w64)
     (table key : GoString) (txn : KvTxn) :
-    {{ ownInDatabase (GF := GF) initial step procedure names Stores ∗ callsInv State names ∗
-        (App.withCalls initial step procedure).isApp names.app ∗ kvTxn t txn }}
+    {{ ownInDatabase (GF := GF) initial step procedure names Stores environment ∗
+      callsInv State names ∗
+        (App.withCalls initial step procedure environment).isApp names.app ∗ kvTxn t txn }}
       (App (App (App (Val (@! Get)) (Val #t)) (Val #table)) (Val #key))
     {{ (seen : Option (Option GoString)),
         RET (PairV #(seen.join.getD (go!"")) #seen.join.isSome);
@@ -57,17 +59,18 @@ theorem wp_CommitOwn (names : CallNames) (Stores : KvStore → State → Prop) (
     (t : w64) (txn : KvTxn) (result refused : Result)
     (commits : CommitsOwn step Stores txn action result)
     (refuses : ∀ value : State, step value action refused value) :
-    {{ ownInDatabase (GF := GF) initial step procedure names Stores ∗ callsInv State names ∗
-        (App.withCalls initial step procedure).isApp names.app ∗ kvTxn t txn ∗
-        (App.withCalls initial step procedure).remaining names.app requestId
+    {{ ownInDatabase (GF := GF) initial step procedure names Stores environment ∗
+      callsInv State names ∗
+        (App.withCalls initial step procedure environment).isApp names.app ∗ kvTxn t txn ∗
+        (App.withCalls initial step procedure environment).remaining names.app requestId
           (.perform (.own action) next) }}
       (App (Val (@! Commit)) (Val #t))
     {{ (outcome : w64), RET #outcome;
         (⌜outcome = kvCommitted⌝ ∗
-          (App.withCalls initial step procedure).remaining names.app requestId
+          (App.withCalls initial step procedure environment).remaining names.app requestId
             (next (.own result))) ∨
         (⌜outcome = kvFailed⌝ ∗
-          (App.withCalls initial step procedure).remaining names.app requestId
+          (App.withCalls initial step procedure environment).remaining names.app requestId
             (next (.own refused))) ∨
         ⌜outcome = kvUnknown⌝ }} := by
   wp_start as ⟨#Hdb, #Hcalls, #Happ, Ht, Hleft⟩

@@ -20,6 +20,7 @@ import Wandler.Framework.Order
 import Wandler.Framework.Prod
 import Wandler.Framework.Pure
 import Wandler.Framework.Steps
+import Wandler.App.Jobs
 import Wandler.App.Clock
 import Wandler.App.ClockAdequacy
 import Wandler.App.Contract
