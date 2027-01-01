@@ -148,7 +148,7 @@ of these relations that Wandler supports.
 | Settings, and servers that do not all run the same program. A program reads the settings that its process was started with, by name (`settings/`, `wp_Get` in `Wandler/Proof/Settings.lean`), and a theorem about it says for which settings it holds: the model may depend on them, such as on the address of a server that the program asks. The nodes of a service may run different programs, with different settings, if each of them is proved with the same invariants, which is what an update of one process at a time needs (`ServiceExecutionOf`, `App.adequacy_service_of`) | proved |
 | Jobs: what a server does without a request, such as sending what it has stored. In a model a job is a procedure, as the work of a request is, and the state has the jobs that were started (`App.withJobs` in `Wandler/App/Jobs.lean`). A step of a job is a change of the state without a request, so the runs and the histories of a model are what they were. If no request and no job starts a call that is not allowed, no such call is made (`App.Run.calls_allowed`). In proofs, a thread has what is left of its job, and the rules for the calls of requests have their like for jobs (`App.startJob`, `App.wp_startJobCall`, `App.commitOwnJob` in `Wandler/Service/Jobs.lean`). For a program that is proved with the invariant of the jobs, the theorem about services holds, for the threads and the connections of jobs too (`App.adequacy_service_jobs` in `Wandler/Service/JobsAdequacy.lean`). Where the application keeps its own state in the database, a transaction is an action of a request or of a job (`App.wp_commitTxnAs` in `Wandler/Service/JobsDatabase.lean`, `App.adequacy_service_jobs_database`) | proved |
 | **Every execution of the program `cmd/herald`**, which starts a thread that tells another server that it is up, on several nodes, each with any number of crashes and restarts: the history of all of them together is what clients see of a history of the model, no thread panics, also not that of the job, and on every connection that a node opened it has sent the line "up", or the start of it, to `localhost:8081` (`Wandler/Examples/HeraldServer.lean`) | proved |
-| **Every execution of several processes of `cmd/shop`**, which use one database and ask a payment provider, each with any number of crashes and restarts. The HTTP history of all of them together and the connections that they opened come from one run of the model of the shop, and no thread panics (`program_correct`, `program_safe` in `Wandler/Examples/ShopServer.lean`, from `App.adequacy_service`). For a shop without sessions and orders at first: nobody is told of an order without a login with the right password, or with a token after its logout; users are shown only the orders of their own tenant, and cannot tell that there are others; an order has one amount, is not both `paid` and `declined`, and once a user is told of it, it is not lost in a crash; the shop says `paid` only if the provider has said so; and the provider is asked only to charge orders that users have sent, with the same bytes for the same order (`Wandler/Examples/ShopGuarantees.lean`) | proved |
+| **Every execution of several processes of `cmd/shop`**, which use one database and ask a payment provider, each with any number of crashes and restarts. The HTTP history of all of them together and the connections that they opened come from one run of the model of the shop, and no thread panics (`nodes_correct`, `nodes_safe` in `Wandler/Examples/ShopNodes.lean`, from `App.adequacy_service_of`). For a shop without sessions and orders at first: nobody is told of an order without a login with the right password, or with a token after its logout; users are shown only the orders of their own tenant, and cannot tell that there are others; an order has one amount, is not both `paid` and `declined`, and once a user is told of it, it is not lost in a crash; the shop says `paid` only if the provider has said so; and the provider is asked only to charge orders that users have sent, with the same bytes for the same order (`Wandler/Examples/ShopGuarantees.lean`). All this also holds while the service is updated one process at a time, when some processes run `cmd/shop` and others its first version `cmd/shopv1`, and whatever address each process listens on, if all ask the same payment provider (`ShopExecution`) | proved |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
 | Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved |
 | **Every execution of the program `cmd/tickets`**, whatever the computer's clocks do: the history is what clients see of a history of the model, it does not panic, and once a ticket that it gave out has been refused, that ticket is refused for ever (`Wandler/Examples/TicketsServer.lean`) | proved |
@@ -193,7 +193,8 @@ token tells nothing about the document (`login_may_return_content`).
 | `cmd/docstls/` | a program that serves the same application to clients that speak HTTP/1.1 or HTTP/2 inside TLS |
 | `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
 | `examples/docssnap/`, `cmd/docssnap/` | the same application on a database with snapshot isolation, and a program that serves it |
-| `examples/shop/`, `cmd/shop/` | an application where users of several tenants place orders that another server charges, with all its data in the database, and a program that serves it. The model and the proofs are `Wandler/Examples/Shop*.lean`; what users and the payment provider can rely on is in `Wandler/Examples/ShopGuarantees.lean`. `scripts/demo-shop.sh` runs two of these servers on one PostgreSQL, and kills one. `scripts/update-shop.sh` replaces them one after the other under load |
+| `examples/shop/`, `cmd/shop/` | an application where users of several tenants place orders that another server charges, with all its data in the database, and a program that serves it. The model and the proofs are `Wandler/Examples/Shop*.lean`; what users and the payment provider can rely on is in `Wandler/Examples/ShopGuarantees.lean`. `scripts/demo-shop.sh` runs two of these servers on one PostgreSQL, kills one, and updates one. `scripts/update-shop.sh` replaces them one after the other under load |
+| `cmd/shopv1/` | the first version of `cmd/shop`, kept as an example of an update: both versions may run together |
 | `cmd/provider/` | a stand-in for the payment provider of `cmd/shop`, for tests and demonstrations |
 | `cmd/balance/` | sends orders to several servers of `cmd/shop` as a load balancer does, and counts those without a response |
 | `cmd/expiry/` | a program that shows a document for an hour |
@@ -257,7 +258,8 @@ services, read `Wandler/Settings/Impl.lean`, `ServiceExecutionOf` and `ServiceEx
 `Wandler/Service/Database.lean`, the statement of `App.adequacy_service` in
 `Wandler/Service/Adequacy.lean`, and the last section of `Wandler/Examples/GateNodes.lean`.
 For a service as a whole, read `Wandler/Examples/Shop.lean`, the first section of
-`Wandler/Examples/ShopHistory.lean`, and `Wandler/Examples/ShopGuarantees.lean`. For
+`Wandler/Examples/ShopHistory.lean`, `ShopExecution` in `Wandler/Examples/ShopNodes.lean`, and
+`Wandler/Examples/ShopGuarantees.lean`. For
 jobs, read `Wandler/App/Jobs.lean` up to `App.withJobs`, `Wandler/Examples/Herald.lean`, and the
 last section of `Wandler/Examples/HeraldServer.lean`. For
 compressed header fields, read `Wandler/Http/Hpack/Spec.lean` next to RFC 7541, and the statements in
@@ -392,10 +394,10 @@ come at any time in the model. They are about safety, so that every such request
 
 A connection that a client opens at the moment when the listener closes may still end without a
 response. `cmd/shop` avoids this behind a load balancer. On SIGTERM it first answers 503 to
-`GET /healthz` for the time of its flag `-drain`, and serves all else. The load balancer sends it no
+`GET /healthz` for the time of its setting `drain`, and serves all else. The load balancer sends it no
 more requests, and then the listener closes. In the model, `GET /healthz` is an action that changes
 nothing and may have either answer at any time, so no theorem says when it is 503. Measured with
-`scripts/update-shop.sh`: 24 replacements of a server with `-drain 500ms`, under load, lost none of
+`scripts/update-shop.sh`: 24 replacements of a server with `-drain=500ms`, under load, lost none of
 27546 requests, and 6 replacements without it lost 159 of 5133.
 
 A handler sees the address of the client in `Request.RemoteAddr`. The model says nothing about it: the
@@ -439,15 +441,14 @@ For a program that uses the clock, also: Perennial's models of the computer's cl
 reflection that Go's package `time` uses, and for `cmd/tickets` the models of `random` and `fail` in
 its `main.go`.
 
-For a program that uses the database, also: that `kv/` and the database behind it do nothing
-that `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb` and `cmd/shop` the models of
-`random`, `waitForSignal`, `fail`, `halt` and `connect` in their `main.go`, and for `cmd/shop` that
-of `waitForBalancers`. `cmd/shop` built with the tag `pgx` also
-has the driver [pgx](https://github.com/jackc/pgx) for PostgreSQL, which is trusted as the database is;
-without the tag, nothing here needs another module. The model of `kv/` asks the database to be strict
-serializable and to keep what it has committed; `kv/store/sql.go` says which settings of which
-databases do. The model has no crash of the database, no other program that writes to it, and no
-weaker isolation.
+For a program that uses the database, also: that `kv/` and the database behind it do nothing that
+`Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb`, `cmd/shop` and `cmd/shopv1` the models of
+`random`, `waitForSignal`, `fail`, `halt` and `connect` in their `main.go`, and for the last two that
+of `waitForBalancers`. `cmd/shop` and `cmd/shopv1` built with the tag `pgx` also have the driver
+[pgx](https://github.com/jackc/pgx) for PostgreSQL, which is trusted as the database is; without the
+tag, nothing here needs another module. The model of `kv/` asks the database to be strict serializable
+and to keep what it has committed; `kv/store/sql.go` says which settings of which databases do. The
+model has no crash of the database, no other program that writes to it, and no weaker isolation.
 
 A crash of the server is in the models: the history and the database stay, the connections are
 gone, and a transaction that was being committed may still be committed later. The theorems
@@ -481,8 +482,9 @@ so an application that must not lose it writes to the database before it calls.
 The theorems about `cmd/shop` do not say that a request is answered, that the payment provider charges
 an order once, or that tokens are hard to guess. They say that the provider gets the same bytes for the
 same order, so that it can tell that it has had it before. They are about a database that has no
-sessions and no orders when the first node starts; `program_correct` is about any database that holds a
-state of the model.
+sessions and no orders when the first node starts; `nodes_correct` is about any database that holds a
+state of the model. The theorems about a mix of versions are for versions that use the same code of the
+libraries and the same tables, and that are proved for the same model.
 
 For a program that uses the database with snapshot isolation, instead: that `snapkv/` and the
 database behind it do nothing that `Wandler/SnapKv/Impl.lean` does not allow, and for

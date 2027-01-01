@@ -20,8 +20,10 @@ import (
 	"time"
 )
 
-// This test runs two processes of this program on one real PostgreSQL, which WANDLER_PG_DSN names, and
-// cmd/provider on localhost:8081. It makes a table of its own and drops it at the end:
+// This test runs two processes on one real PostgreSQL, which WANDLER_PG_DSN names, and cmd/provider on
+// localhost:8081. At first one process runs cmd/shopv1, the first version of this program, and the other
+// this one. Then the first is updated, and both run this one. The test makes a table of its own and drops
+// it at the end:
 //
 //	WANDLER_PG_DSN=postgres://localhost/postgres go test -tags pgx ./cmd/shop
 
@@ -29,27 +31,28 @@ import (
 type node struct {
 	address string
 	mu      sync.Mutex
+	command []string    // what it runs when it is started
 	process *os.Process // the one that runs
 	starts  int
 	stopped bool
 }
 
-// startNode starts the program with args and -listen. At the end of the test it stops it for good.
-func startNode(t *testing.T, name string, program string, args ...string) *node {
+// startNode starts a node at address that runs command. At the end of the test it stops it for good.
+func startNode(t *testing.T, name string, address string, command []string) *node {
 	t.Helper()
-	n := &node{address: freeAddress(t)}
+	n := &node{address: address, command: command}
 	done := make(chan bool)
 	go func() {
 		defer close(done)
 		for {
-			c := exec.Command(program, append(args, "-listen", n.address)...)
-			c.Env = append(os.Environ(), "PGAPPNAME="+name)
-			c.Stderr = t.Output()
 			n.mu.Lock()
 			if n.stopped {
 				n.mu.Unlock()
 				return
 			}
+			c := exec.Command(n.command[0], n.command[1:]...)
+			c.Env = append(os.Environ(), "PGAPPNAME="+name)
+			c.Stderr = t.Output()
 			if err := c.Start(); err != nil {
 				n.mu.Unlock()
 				t.Error(err)
@@ -103,6 +106,14 @@ func (n *node) replace(t *testing.T) {
 	n.process.Signal(syscall.SIGTERM)
 	n.mu.Unlock()
 	await(t, "the new process", func() bool { return n.startCount() > starts && dials(n.address) })
+}
+
+// update ends the process, and the node runs command from then on.
+func (n *node) update(command []string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.command = command
+	n.process.Kill()
 }
 
 func (n *node) startCount() int {
@@ -181,7 +192,10 @@ func TestPostgres(t *testing.T) {
 		t.Fatal("localhost:8081 is in use, and this test needs it for the provider")
 	}
 	dir := t.TempDir()
-	programs := map[string][]string{"shop": {"-tags", "pgx", "."}, "provider": {"../provider"}, "balance": {"../balance"}}
+	programs := map[string][]string{
+		"shop": {"-tags", "pgx", "."}, "shopv1": {"-tags", "pgx", "../shopv1"}, "provider": {"../provider"},
+		"balance": {"../balance"},
+	}
 	for name, args := range programs {
 		build := exec.Command("go", append([]string{"build", "-o", filepath.Join(dir, name)}, args...)...)
 		if out, err := build.CombinedOutput(); err != nil {
@@ -228,12 +242,18 @@ func TestPostgres(t *testing.T) {
 		return strings.Count(string(got), line+"\n")
 	}
 
-	// The names of the connections to the database are those of the nodes.
-	start := func(name string) *node {
-		return startNode(t, table+name, filepath.Join(dir, "shop"),
-			"-driver", "pgx", "-dsn", dsn, "-table", table, "-numbered", "-drain", "500ms")
+	old := func(address string) []string {
+		return []string{filepath.Join(dir, "shopv1"), "-listen", address,
+			"-driver", "pgx", "-dsn", dsn, "-table", table, "-numbered"}
 	}
-	first, second := start("a"), start("b")
+	current := func(address string) []string {
+		return []string{filepath.Join(dir, "shop"), "-listen=" + address, "-provider=localhost:8081",
+			"-driver=pgx", "-dsn=" + dsn, "-table=" + table, "-numbered=true", "-drain=500ms"}
+	}
+	// The names of the connections to the database are those of the nodes.
+	address, address2 := freeAddress(t), freeAddress(t)
+	first := startNode(t, table+"a", address, old(address))
+	second := startNode(t, table+"b", address2, current(address2))
 	both := []*node{first, second}
 
 	t.Run("two nodes", func(t *testing.T) {
@@ -268,6 +288,34 @@ func TestPostgres(t *testing.T) {
 	})
 
 	// A node dies after the provider has charged the order and before it has answered.
+	// The first node is updated while it waits for the provider. Its order is charged once, and what it has
+	// answered before holds in the new version.
+	t.Run("update", func(t *testing.T) {
+		_, _, alice := until(t, both, "POST", "/login/alice", "", "alice-secret")
+		lost := make(chan int)
+		go func() {
+			status, _, _ := send(first, "PUT", "/orders/update", alice, "104")
+			lost <- status
+		}()
+		await(t, "the charge", func() bool { return recorded("charged north update 104") == 1 })
+		starts := first.startCount()
+		first.update(current(first.address))
+		if status := <-lost; status != 0 {
+			t.Errorf("the process that was stopped answered %d", status)
+		}
+		await(t, "the new version", func() bool { return first.startCount() > starts && dials(first.address) })
+		for _, c := range []struct{ method, key, body, want string }{
+			{"GET", "update", "", "placed 104\n"}, {"PUT", "update", "104", "paid\n"}, {"GET", "k1", "", "paid 100\n"},
+		} {
+			if _, answer, _ := until(t, both[:1], c.method, "/orders/"+c.key, alice, c.body); answer != c.want {
+				t.Errorf("after the update: %s %s: %q, not %q", c.method, c.key, answer, c.want)
+			}
+		}
+		if n := recorded("charged north update 104"); n != 1 {
+			t.Errorf("the order was charged %d times", n)
+		}
+	})
+
 	t.Run("killed while it waits", func(t *testing.T) {
 		_, _, alice := until(t, both, "POST", "/login/alice", "", "alice-secret")
 		lost := make(chan int)
@@ -394,7 +442,7 @@ func TestPostgres(t *testing.T) {
 			t.Errorf("the order %s is %s and was charged %d times", order, state, got)
 		}
 	}
-	if err := rows.Err(); err != nil || checked != 104 {
+	if err := rows.Err(); err != nil || checked != 105 {
 		t.Errorf("%d orders, %v", checked, err)
 	}
 	if got, _ := os.ReadFile(record); strings.Contains(string(got), "mismatch") {
