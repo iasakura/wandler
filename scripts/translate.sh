@@ -15,7 +15,7 @@ fi
 
 for tool in goose:Code proofgen:GeneratedProof; do
   "$GOOSE_BIN/${tool%%:*}" -lean-root github.com/iasakura/wandler=Wandler \
-    -out "Wandler/${tool##*:}" -configdir Wandler/Code . ./tcp ./clock ./hpack ./kv ./snapkv \
+    -out "Wandler/${tool##*:}" -configdir Wandler/Code . ./tcp ./clock ./hpack ./h2 ./kv ./snapkv \
     ./examples/docs ./examples/docsdb ./examples/docssnap ./examples/tickets ./cmd/docs \
     ./cmd/docsdb ./cmd/docssnap ./cmd/expiry ./cmd/tickets
 done
