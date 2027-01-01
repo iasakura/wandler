@@ -33,9 +33,6 @@ attribute [irreducible] Decoder.ty
 @[reducible] noncomputable def MaxTable [GooseExts] [GoGlobalContext] : val :=
   #(W64 4096)
 
-@[reducible] noncomputable def MaxList [GooseExts] [GoGlobalContext] : val :=
-  #(W64 65536)
-
 @[reducible] noncomputable def staticLength [GooseExts] [GoGlobalContext] : val :=
   #(W64 61)
 
@@ -56,6 +53,9 @@ attribute [irreducible] Decoder.ty
 
 noncomputable def NewDecoder [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/hpack.NewDecoder"
+
+noncomputable def fits [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/hpack.fits"
 
 noncomputable def entrySize [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/hpack.entrySize"
@@ -83,7 +83,7 @@ noncomputable def staticField [GooseExts] [GoGlobalContext] : GoString :=
 
 /-- NewDecoder makes the decoder of a new connection.
 
-    go: hpack.go:33:6 -/
+    go: hpack.go:26:6 -/
 noncomputable def NewDecoder.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Decoder.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Decoder.ty)))) (Val #())))
@@ -97,18 +97,32 @@ noncomputable def NewDecoder.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType Decoder.ty)))) (Pair (Var "$res0") (Var "$r0")))))))
   (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Decoder.ty)))) (Var "$res0")))))
 
-/-- Decode reads a block. It returns false if the block is not an encoding of fields, or of fields that
-    are larger than MaxList. Then the state of the connection is lost: the server must close it with a
-    COMPRESSION_ERROR (RFC 9113, 4.3), and must not use the decoder again.
+/-- Decode reads a block, and returns its fields if their size together is at most maxList. The size of
+    a field is the length of its name and its value, and 32, as for SETTINGS_MAX_HEADER_LIST_SIZE (RFC
+    9113, 6.5.2).
 
-    go: hpack.go:40:19 -/
+    If the fields are larger, Decode returns no fields, and true as the second result. It has read the
+    whole block then too, because the next blocks need the dynamic table that it leaves. So the server
+    can refuse the request, and go on with the connection (RFC 9113, 10.5.1).
+
+    The last result is false if the block is not an encoding of fields. Then the state of the connection
+    is lost: the server must close it with a COMPRESSION_ERROR (RFC 9113, 4.3), and must not use the
+    decoder again.
+
+    Time and memory are proportional to the length of the block, which the caller has to limit. One octet
+    can stand for a field of 4096 octets, but the strings of the table are not copied.
+
+    go: hpack.go:44:19 -/
 noncomputable def Decoder.Decode.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "d"
   (Lam "block"
+  (Lam "maxList"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Field.ty)))) (Val #())))
   (Let "$res1" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "$res2" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "d" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Decoder.ty)))) (Var "d"))
+  (Let "maxList" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "maxList"))
   (Let "block" (App (Val (GoInstruction (GoAlloc go.string))) (Var "block"))
   (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "block"))
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Decoder.ty) go!"readResizes"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Decoder.ty)))) (Var "d"))) (Var "$a0")))
@@ -122,20 +136,27 @@ noncomputable def Decoder.Decode.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "fields" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Field.ty)))) (Val #())))
-  (Let "$r0" (Val #(W64 0))
-  (Let "total" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "maxList"))
+  (Let "left" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #false)
+  (Let "long" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "fields"))
-  (Let "$r1" (Val #true)
+  (Let "$r1" (App (Val (GoInstruction (GoLoad go.bool))) (Var "long"))
+  (Let "$r2" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Field.ty)))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Field.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))))
   (App (App (App (Val doFor) (Lam BAnon
   (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "rest")) (Val #(go!""))))))) (Lam BAnon
   (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "rest"))
@@ -153,45 +174,48 @@ noncomputable def Decoder.Decode.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "after"))
   (App (App (Val exceptionSeq) (Lam BAnon
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "long")))
+  (If (Let "$a0" (App (Val (GoInstruction (GoLoad Field.ty))) (Var "field"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "left"))
+  (App (App (App (Val (GoInstruction (FuncResolve fits []))) (Val #())) (Var "$a0")) (Var "$a1"))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "fields"))
   (Let "$a1" (Let "$sl0" (App (Val (GoInstruction (GoLoad Field.ty))) (Var "field"))
   (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType Field.ty)))) (LiteralValue [(KeyedElement none (ElementExpression Field.ty (Var "$sl0")))])))
   (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType Field.ty)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Field.ty)))) (Pair (Var "fields") (Var "$r0")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "left") (App (Val (GoInstruction (GoOp GoSub go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "left")) (Let "$a0" (App (Val (GoInstruction (GoLoad Field.ty))) (Var "field"))
+  (App (App (Val (GoInstruction (FuncResolve entrySize []))) (Val #())) (Var "$a0")))))))))
+  (Let "$r0" (Val #true)
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "after"))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "rest") (Var "$r0")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Field.ty)))) (Pair (Var "fields") (Var "$r0"))))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoGt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "total")) (Val MaxList))))
   (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType Field.ty)))) (Val UntypedNil))
-  (Let "$r1" (Val #false)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Field.ty)))) (Pair (Var "fields") (Var "$r0")))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Field.ty)))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "long") (Var "$r0")))))))
   (App (Val doExecute)
-  (Val #()))))))
+  (Val #())))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "total") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "total")) (Let "$a0" (App (Val (GoInstruction (GoLoad Field.ty))) (Var "field"))
-  (App (App (Val (GoInstruction (FuncResolve entrySize []))) (Val #())) (Var "$a0")))))))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "rest") (Var "$r0"))))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
   (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType Field.ty)))) (Val UntypedNil))
   (Let "$r1" (Val #false)
+  (Let "$r2" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Field.ty)))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Field.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
@@ -203,30 +227,66 @@ noncomputable def Decoder.Decode.impl [GooseExts] [GoGlobalContext] : val :=
   (Lam BAnon
   (Val #()))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "total") (Var "$r0"))))))))))
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "long") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "left") (Var "$r0"))))))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
   (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType Field.ty)))) (Val UntypedNil))
   (Let "$r1" (Val #false)
+  (Let "$r2" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Field.ty)))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Field.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "rest") (Var "$r0")))))))))))))))
-  (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "rest") (Var "$r0"))))))))))))))))
+  (Pair (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res2"))))))))))
+
+/-- fits says whether the size of a field is at most limit.
+
+    go: hpack.go:72:6 -/
+noncomputable def fits.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "field"
+  (Lam "limit"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "limit" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "limit"))
+  (Let "field" (App (Val (GoInstruction (GoAlloc Field.ty))) (Var "field"))
+  (Let "$r0" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Name"))) (Var "field")))
+  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))))
+  (Let "$r1" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Value"))) (Var "field")))
+  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))))
+  (Let "value" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Let "name" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (If (If (App (Val (GoInstruction (GoOp GoLe go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "name")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "limit")))) (App (Val (GoInstruction (GoOp GoLe go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "value")) (App (Val (GoInstruction (GoOp GoSub go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "limit")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "name")))))) (Val #false)) (App (Val (GoInstruction (GoOp GoLe go.uint64))) (Pair (Val #(W64 32)) (App (Val (GoInstruction (GoOp GoSub go.uint64))) (Pair (App (Val (GoInstruction (GoOp GoSub go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "limit")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "name")))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "value")))))) (Val #false))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "value") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "name") (Var "$r0"))))))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
 /-- readResizes follows the changes of the table's maximum size at the start of a block (6.3), and
     returns what is after them.
 
-    go: hpack.go:64:19 -/
+    go: hpack.go:79:19 -/
 noncomputable def Decoder.readResizes.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "d"
   (Lam "block"
@@ -301,7 +361,7 @@ noncomputable def Decoder.readResizes.impl [GooseExts] [GoGlobalContext] : val :
 /-- readField reads the field at the start of s, which is not empty. It returns the field and what is
     after it.
 
-    go: hpack.go:79:19 -/
+    go: hpack.go:94:19 -/
 noncomputable def Decoder.readField.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "d"
   (Lam "s"
@@ -467,10 +527,9 @@ noncomputable def Decoder.readField.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))))
   (Pair (Pair (App (Val (GoInstruction (GoLoad Field.ty))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.string))) (Var "$res1"))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res2")))))))))
 
-/-- readLiteral reads a field whose value is a string (6.2). It refuses strings that are longer than
-    MaxList.
+/-- readLiteral reads a field whose value is a string (6.2).
 
-    go: hpack.go:103:19 -/
+    go: hpack.go:117:19 -/
 noncomputable def Decoder.readLiteral.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "d"
   (Lam "s"
@@ -532,9 +591,7 @@ noncomputable def Decoder.readLiteral.impl [GooseExts] [GoGlobalContext] : val :
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res1") (Var "$r1")))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore Field.ty))) (Pair (Var "$res0") (Var "$r0"))))))))))
-  (If (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))) (Val #true) (App (Val (GoInstruction (GoOp GoGt go.uint64))) (Pair (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0")))) (Val MaxList)))) (Val #true) (App (Val (GoInstruction (GoOp GoGt go.uint64))) (Pair (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0")))) (Val MaxList))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
   (Let "$r0" (App (Val (GoInstruction (CompositeLiteral Field.ty))) (LiteralValue []))
   (Let "$r1" (Val #(go!""))
   (Let "$r2" (Val #false)
@@ -636,7 +693,7 @@ noncomputable def Decoder.readLiteral.impl [GooseExts] [GoGlobalContext] : val :
 
 /-- lookup returns the entry with an index of both tables (2.3.3).
 
-    go: hpack.go:127:19 -/
+    go: hpack.go:141:19 -/
 noncomputable def Decoder.lookup.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "d"
   (Lam "index"
@@ -702,25 +759,21 @@ noncomputable def Decoder.lookup.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- insert adds a new entry to the dynamic table (4.4).
 
-    go: hpack.go:140:19 -/
+    go: hpack.go:154:19 -/
 noncomputable def Decoder.insert.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "d"
   (Lam "field"
   (Seq (App (Val exceptionDo)
   (Let "d" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Decoder.ty)))) (Var "d"))
   (Let "field" (App (Val (GoInstruction (GoAlloc Field.ty))) (Var "field"))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad Field.ty))) (Var "field"))
   (App (App (Val (GoInstruction (FuncResolve entrySize []))) (Val #())) (Var "$a0")))
   (Let "size" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef Decoder.ty go!"entries"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Decoder.ty)))) (Var "d"))))
-  (Let "$a1" (Let "$sl0" (Let "$v0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Name"))) (Var "field")))
-  (App (App (Val (GoInstruction (FuncResolve clone []))) (Val #())) (Var "$a0")))
-  (Let "$v1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Value"))) (Var "field")))
-  (App (App (Val (GoInstruction (FuncResolve clone []))) (Val #())) (Var "$a0")))
-  (App (Val (GoInstruction (CompositeLiteral Field.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"Name")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"Value")) (ElementExpression go.string (Var "$v1")))]))))
+  (Let "$a1" (Let "$sl0" (App (Val (GoInstruction (GoLoad Field.ty))) (Var "field"))
   (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType Field.ty)))) (LiteralValue [(KeyedElement none (ElementExpression Field.ty (Var "$sl0")))])))
   (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType Field.ty)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -731,7 +784,11 @@ noncomputable def Decoder.insert.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoOp GoSub go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef Decoder.ty go!"maxSize"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Decoder.ty)))) (Var "d")))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size"))))
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Decoder.ty) go!"evict"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Decoder.ty)))) (Var "d"))) (Var "$a0")))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoGt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size")) (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef Decoder.ty go!"maxSize"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Decoder.ty)))) (Var "d")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "size") (Var "$r0")))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad Field.ty))) (Var "field"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef Decoder.ty go!"maxSize"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Decoder.ty)))) (Var "d"))))
+  (App (App (App (Val (GoInstruction (FuncResolve fits []))) (Val #())) (Var "$a0")) (Var "$a1")))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
@@ -739,14 +796,12 @@ noncomputable def Decoder.insert.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a0" (Val #(W64 0))
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Decoder.ty) go!"evict"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Decoder.ty)))) (Var "d"))) (Var "$a0")))))
   (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "size") (Var "$r0"))))))))))
+  (Val #())))))))
   (Val #()))))
 
 /-- evict drops the oldest entries until the size of the others is at most size (4.3).
 
-    go: hpack.go:154:19 -/
+    go: hpack.go:166:19 -/
 noncomputable def Decoder.evict.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "d"
   (Lam "size"
@@ -781,7 +836,7 @@ noncomputable def Decoder.evict.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- entrySize is the size of a field in a table (4.1).
 
-    go: hpack.go:165:6 -/
+    go: hpack.go:177:6 -/
 noncomputable def entrySize.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "field"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -797,7 +852,7 @@ noncomputable def entrySize.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")))))
 
-/-- go: hpack.go:169:6 -/
+/-- go: hpack.go:181:6 -/
 noncomputable def clone.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -811,9 +866,12 @@ noncomputable def clone.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- readString reads the string at the start of s (5.2). It returns the string and what is after it.
+/-- readString reads the string at the start of s (5.2). It returns the string and what is after it. The
+    string is a copy: as a part of the block, a small entry of the table would keep all of the block in
+    memory. Copying it here and not in insert costs no more than the length of the block: an entry may
+    have the name of another one, which takes one octet in the block.
 
-    go: hpack.go:174:6 -/
+    go: hpack.go:189:6 -/
 noncomputable def readString.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -868,8 +926,9 @@ noncomputable def readString.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "decoded") (Var "$r0")))))))))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoLt go.byte))) (Pair (App (Val (GoInstruction (Index go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "s")) (Val #(W64 0)))) (Val #(W8 128)))))
-  (Let "$r0" (Let "$s" (App (Val (GoInstruction (GoLoad go.string))) (Var "rest"))
+  (Let "$r0" (Let "$a0" (Let "$s" (App (Val (GoInstruction (GoLoad go.string))) (Var "rest"))
   (App (Val (GoInstruction (Slice go.string))) (Pair (Pair (Var "$s") (Val #(W64 0))) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "length"))))))
+  (App (App (Val (GoInstruction (FuncResolve clone []))) (Val #())) (Var "$a0")))
   (Let "$r1" (Let "$s" (App (Val (GoInstruction (GoLoad go.string))) (Var "rest"))
   (App (Val (GoInstruction (Slice go.string))) (Pair (Pair (Var "$s") (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "length")))) (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$s")))))
   (Let "$r2" (Val #true)
@@ -914,7 +973,7 @@ noncomputable def readString.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readHuffman decodes a string in Huffman code (5.2), bit by bit.
 
-    go: hpack.go:187:6 -/
+    go: hpack.go:202:6 -/
 noncomputable def readHuffman.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "encoded"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1037,7 +1096,7 @@ noncomputable def readHuffman.impl [GooseExts] [GoGlobalContext] : val :=
     returns the integer and what is after it. It also returns false for integers from 2^63, which are
     too large wherever an integer can stand.
 
-    go: hpack.go:222:6 -/
+    go: hpack.go:237:6 -/
 noncomputable def readInteger.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "mask"
@@ -1176,7 +1235,7 @@ noncomputable def readInteger.impl [GooseExts] [GoGlobalContext] : val :=
     client's table to 0, so the block is right for every client, whatever was sent before it and whatever
     SETTINGS_HEADER_TABLE_SIZE the client has sent.
 
-    go: hpack.go:250:6 -/
+    go: hpack.go:265:6 -/
 noncomputable def Encode.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "fields"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1228,7 +1287,7 @@ noncomputable def Encode.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- appendString writes a string as it is, after its length (5.2).
 
-    go: hpack.go:261:6 -/
+    go: hpack.go:276:6 -/
 noncomputable def appendString.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "block"
   (Lam "s"
@@ -2193,7 +2252,7 @@ class Decoder.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [Go
   get_maxSize : ∀ (x : Decoder), go.IsGoStepPureDetTagged under (StructFieldGet Decoder.underlying go!"maxSize") #x (Val #(x.maxSize'))
   set_maxSize : ∀ (x : Decoder) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet Decoder.underlying go!"maxSize") (PairV #x #y) (Val #(({ x with maxSize' := y } : Decoder)))
   method_set : go.MethodSetIs Decoder.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Decoder.ty) [(go!"Decode", (some (go.signature.Signature [go.string] false [(go.GoType.SliceType Field.ty), go.bool]))), (go!"github.com/iasakura/wandler/hpack.evict", (some (go.signature.Signature [go.uint64] false []))), (go!"github.com/iasakura/wandler/hpack.insert", (some (go.signature.Signature [Field.ty] false []))), (go!"github.com/iasakura/wandler/hpack.lookup", (some (go.signature.Signature [go.uint64] false [Field.ty, go.bool]))), (go!"github.com/iasakura/wandler/hpack.readField", (some (go.signature.Signature [go.string] false [Field.ty, go.string, go.bool]))), (go!"github.com/iasakura/wandler/hpack.readLiteral", (some (go.signature.Signature [go.string, go.uint64] false [Field.ty, go.string, go.bool]))), (go!"github.com/iasakura/wandler/hpack.readResizes", (some (go.signature.Signature [go.string] false [go.string, go.bool])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Decoder.ty) [(go!"Decode", (some (go.signature.Signature [go.string, go.uint64] false [(go.GoType.SliceType Field.ty), go.bool, go.bool]))), (go!"github.com/iasakura/wandler/hpack.evict", (some (go.signature.Signature [go.uint64] false []))), (go!"github.com/iasakura/wandler/hpack.insert", (some (go.signature.Signature [Field.ty] false []))), (go!"github.com/iasakura/wandler/hpack.lookup", (some (go.signature.Signature [go.uint64] false [Field.ty, go.bool]))), (go!"github.com/iasakura/wandler/hpack.readField", (some (go.signature.Signature [go.string] false [Field.ty, go.string, go.bool]))), (go!"github.com/iasakura/wandler/hpack.readLiteral", (some (go.signature.Signature [go.string, go.uint64] false [Field.ty, go.string, go.bool]))), (go!"github.com/iasakura/wandler/hpack.readResizes", (some (go.signature.Signature [go.string] false [go.string, go.bool])))]
   ptr_Decode_unfold : MethodUnfold (go.GoType.PointerType Decoder.ty) go!"Decode" Decoder.Decode.impl
   ptr_evict_unfold : MethodUnfold (go.GoType.PointerType Decoder.ty) go!"evict" Decoder.evict.impl
   ptr_insert_unfold : MethodUnfold (go.GoType.PointerType Decoder.ty) go!"insert" Decoder.insert.impl
@@ -2224,6 +2283,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Field_instance : Field.TypeAssumptions
   Decoder_instance : Decoder.TypeAssumptions
   NewDecoder_unfold : FuncUnfold NewDecoder [] NewDecoder.impl
+  fits_unfold : FuncUnfold fits [] fits.impl
   entrySize_unfold : FuncUnfold entrySize [] entrySize.impl
   clone_unfold : FuncUnfold clone [] clone.impl
   readString_unfold : FuncUnfold readString [] readString.impl
@@ -2236,6 +2296,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
 attribute [instance] Assumptions.Field_instance
   Assumptions.Decoder_instance
   Assumptions.NewDecoder_unfold
+  Assumptions.fits_unfold
   Assumptions.entrySize_unfold
   Assumptions.clone_unfold
   Assumptions.readString_unfold

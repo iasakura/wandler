@@ -456,6 +456,20 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   daysInYear_unfold : FuncUnfold daysInYear [] daysInYear.impl
   daysInMonth_unfold : FuncUnfold daysInMonth [] daysInMonth.impl
   twoDigits_unfold : FuncUnfold twoDigits [] twoDigits.impl
+  readH2Request_unfold : FuncUnfold readH2Request [] readH2Request.impl
+  h2Request_unfold : FuncUnfold h2Request [] h2Request.impl
+  cutPseudo_unfold : FuncUnfold cutPseudo [] cutPseudo.impl
+  isLowerField_unfold : FuncUnfold isLowerField [] isLowerField.impl
+  isH2Field_unfold : FuncUnfold isH2Field [] isH2Field.impl
+  pseudoValue_unfold : FuncUnfold pseudoValue [] pseudoValue.impl
+  isH2Path_unfold : FuncUnfold isH2Path [] isH2Path.impl
+  agreesWithLength_unfold : FuncUnfold agreesWithLength [] agreesWithLength.impl
+  agreesWithHost_unfold : FuncUnfold agreesWithHost [] agreesWithHost.impl
+  withHost_unfold : FuncUnfold withHost [] withHost.impl
+  joinCookies_unfold : FuncUnfold joinCookies [] joinCookies.impl
+  allCookies_unfold : FuncUnfold allCookies [] allCookies.impl
+  isH2Trailer_unfold : FuncUnfold isH2Trailer [] isH2Trailer.impl
+  h2ResponseFields_unfold : FuncUnfold h2ResponseFields [] h2ResponseFields.impl
   refusal_unfold : FuncUnfold refusal [] refusal.impl
   parseHead_unfold : FuncUnfold parseHead [] parseHead.impl
   cutLine_unfold : FuncUnfold cutLine [] cutLine.impl
@@ -535,6 +549,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Serve_unfold : FuncUnfold Serve [] Serve.impl
   callHandler_unfold : FuncUnfold callHandler [] callHandler.impl
   logPanic_unfold : FuncUnfold logPanic [] logPanic.impl
+  import_hpack_Assumption : _root_.Perennial.github_com.iasakura.wandler.hpack.Assumptions
   import_sync_Assumption : _root_.Perennial.sync.Assumptions
   import_tcp_Assumption : _root_.Perennial.github_com.iasakura.wandler.tcp.Assumptions
 
@@ -577,6 +592,20 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.daysInYear_unfold
   Assumptions.daysInMonth_unfold
   Assumptions.twoDigits_unfold
+  Assumptions.readH2Request_unfold
+  Assumptions.h2Request_unfold
+  Assumptions.cutPseudo_unfold
+  Assumptions.isLowerField_unfold
+  Assumptions.isH2Field_unfold
+  Assumptions.pseudoValue_unfold
+  Assumptions.isH2Path_unfold
+  Assumptions.agreesWithLength_unfold
+  Assumptions.agreesWithHost_unfold
+  Assumptions.withHost_unfold
+  Assumptions.joinCookies_unfold
+  Assumptions.allCookies_unfold
+  Assumptions.isH2Trailer_unfold
+  Assumptions.h2ResponseFields_unfold
   Assumptions.refusal_unfold
   Assumptions.parseHead_unfold
   Assumptions.cutLine_unfold
@@ -656,6 +685,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.Serve_unfold
   Assumptions.callHandler_unfold
   Assumptions.logPanic_unfold
+  Assumptions.import_hpack_Assumption
   Assumptions.import_sync_Assumption
   Assumptions.import_tcp_Assumption
 

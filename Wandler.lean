@@ -43,6 +43,8 @@ import Wandler.Proof.Clock
 import Wandler.Proof.Dial
 import Wandler.Proof.Mux
 import Wandler.Proof.Serve
+import Wandler.Proof.H2
+import Wandler.Proof.H2Message
 import Wandler.Proof.Hpack
 import Wandler.Proof.Kv
 import Wandler.Proof.Url

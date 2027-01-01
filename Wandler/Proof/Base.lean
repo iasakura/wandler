@@ -1,6 +1,6 @@
 /-
-What the proofs of the Go packages share: the state of an initialized package. Neither package
-has any: `isPkgInit` is trivial.
+What the proofs of the Go packages share: the state of an initialized package. None of these
+packages has any: `isPkgInit` is trivial.
 -/
 module
 
@@ -34,6 +34,16 @@ instance get_isPkgInit_wf_inst :
   build_get_is_pkg_init_wf
 
 end github_com.iasakura.wandler.tcp
+
+namespace github_com.iasakura.wandler.hpack
+
+instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.hpack :=
+  define_is_pkg_init iprop(True)
+instance get_isPkgInit_wf_inst :
+    GetIsPkgInitWf (IProp GF) pkg_id.github_com.iasakura.wandler.hpack :=
+  build_get_is_pkg_init_wf
+
+end github_com.iasakura.wandler.hpack
 
 namespace github_com.iasakura.wandler
 
