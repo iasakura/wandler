@@ -362,6 +362,7 @@ theorem wp_charge (s : Loc) (actor : Actor) (tenant key amount : GoString)
   rw [Hprovider, show Shop.chargeCall provider tenant key amount = ⟨provider,
     go!"charge " ++ tenant ++ go!" " ++ key ++ go!" " ++ amount ++ go!"\n"⟩ from rfl]
   ihave #Hasks := App.mayAsk_actor names (Shop.Stores settings) actor $$ Hdb Hcalls Happ
+  wp_apply observe.wp_Event
   wp_apply wandler.wp_AskLine (State := WithJobs Shop.State Shop.OrderJob (CallResult Shop.Result))
     names.calls _ provider _ (Shop.settleProcedure tenant key next) $$ [$Hasks $Hleft]
     as %answer Hleft
@@ -387,6 +388,7 @@ theorem wp_charge (s : Loc) (actor : Actor) (tenant key amount : GoString)
     decide_false_of (show ¬ answer = go!"declined\n" from isDeclined),
     show (ascii "placed" : GoString) = go!"placed" from rfl]
   wp_auto
+  wp_apply observe.wp_Event
   iapply HΦ $$ Hleft
 
 /-! ## Placing an order -/

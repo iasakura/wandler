@@ -8,7 +8,7 @@
 //	go build -tags pgx ./cmd/shopv1
 //	./shopv1 -driver pgx -dsn postgres://localhost/shop -postgres -listen localhost:8080
 //
-// The flags are the settings of cmd/shop, but for provider and lifetime. cmd/shop says what they mean.
+// Its flags are some of the settings of cmd/shop, which says what they mean.
 package main
 
 import (
@@ -26,14 +26,19 @@ import (
 	"github.com/iasakura/wandler/examples/shop"
 	"github.com/iasakura/wandler/kv"
 	"github.com/iasakura/wandler/kv/store"
+	"github.com/iasakura/wandler/observe"
 	"github.com/iasakura/wandler/tcp"
 )
 
 func main() {
-	address := connect()
+	address, metrics := connect()
 	l, ok := tcp.Listen(address)
 	if !ok {
 		fail("cannot listen on " + address)
+		return
+	}
+	if !observe.Serve(metrics) {
+		fail("cannot listen on " + metrics)
 		return
 	}
 	health := wandler.NewHealth()
@@ -43,7 +48,7 @@ func main() {
 		waitForBalancers()
 		tcp.CloseListener(l)
 	}()
-	wandler.Serve(l, shop.New("localhost:8081", 43200, newToken, halt, health), wandler.Config{})
+	wandler.Serve(l, shop.New("localhost:8081", 43200, newToken, halt, health), wandler.Config{Log: observe.Count})
 }
 
 // newToken returns 128 random bits in hexadecimal.
@@ -99,9 +104,9 @@ func halt() {
 }
 
 // connect reads the flags. It chooses the database of package kv, and returns the address to listen
-// on. In the model it does nothing and returns any string: the model has one database, which holds
-// anything when the program starts.
-func connect() string {
+// on and that for metrics. In the model it does nothing and returns any two strings: the model has one database,
+// which holds anything when the program starts.
+func connect() (string, string) {
 	listen := flag.String("listen", "localhost:8080", "the address to listen on")
 	driver := flag.String("driver", "", "the database/sql driver; without it, a database in memory")
 	dsn := flag.String("dsn", "", "the data source name for the driver")
@@ -110,6 +115,7 @@ func connect() string {
 	postgres := flag.Bool("postgres", false, "the database is PostgreSQL: lock the keys of a transaction. "+
 		"Servers that use one table must all have this flag, or none")
 	connections := flag.Int("connections", 20, "how many connections to the database may be open")
+	metrics := flag.String("metrics", "", "the address to answer GET /metrics on; without it, no such port")
 	flag.DurationVar(&drain, "drain", 0, "on SIGTERM, how long to answer 503 to GET /healthz before the listener closes")
 	flag.Parse()
 	if *driver == "" {
@@ -119,7 +125,7 @@ func connect() string {
 			m.Set("tenants", user, tenant)
 		}
 		kv.Use(m)
-		return *listen
+		return *listen, *metrics
 	}
 	var db *sql.DB
 	switch {
@@ -148,5 +154,5 @@ func connect() string {
 	// gets errors when the database has no more.
 	db.SetMaxOpenConns(*connections)
 	db.SetMaxIdleConns(*connections)
-	return *listen
+	return *listen, *metrics
 }

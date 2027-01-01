@@ -4,4 +4,4 @@
 translate = ["!*", "main", "newToken", "hex"]
 trusted = ["random", "waitForSignal", "waitForBalancers", "fail", "halt", "connect"]
 imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/examples/shop",
-  "github.com/iasakura/wandler/tcp"]
+  "github.com/iasakura/wandler/observe", "github.com/iasakura/wandler/tcp"]
