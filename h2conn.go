@@ -263,7 +263,7 @@ func (l *h2Link) isIdle() bool {
 // handle calls the handler for the request r of job, and sends the response if the stream still waits
 // for it. It is the goroutine of a handler.
 func (l *h2Link) handle(job *h2Job, h Handler, r *Request) {
-	e := arrived(l.log.log, r.Method, r.Target, r.Proto)
+	e := startEntry(l.log.log, r.Method, r.Target, r.Proto)
 	w := &ResponseWriter{status: 200}
 	returned := callHandler(h, w, r)
 	l.mu.Lock()
@@ -276,7 +276,7 @@ func (l *h2Link) handle(job *h2Job, h Handler, r *Request) {
 }
 
 // conclude sends the response of a handler that has returned, unless nothing is sent on the connection
-// any more. e is what arrived has returned for the request. Its caller holds l.mu.
+// any more. e is what startEntry has returned for the request. Its caller holds l.mu.
 func (l *h2Link) conclude(job *h2Job, w *ResponseWriter, returned bool, e LogEntry) {
 	status := w.status
 	if !returned {
@@ -751,7 +751,7 @@ func (p *h2Conn) answer(st *h2Stream, l *h2Link, h Handler) bool {
 
 // refuse answers a message that is no request that the server serves. verdict is the status.
 func (p *h2Conn) refuse(st *h2Stream, verdict uint64) bool {
-	p.log.begin(st.id, refusing(p.log.log, "HTTP/2.0"), verdict)
+	p.log.begin(st.id, refusedEntry(p.log.log, "HTTP/2.0"), verdict)
 	return p.respond(st, verdict, nil, []byte(refusal(verdict)), false)
 }
 

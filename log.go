@@ -40,17 +40,17 @@ func ticks() uint64 {
 	return uint64(time.Since(startup))
 }
 
-// arrived returns what log will hear of a request that has arrived. Until conclude, Nanos is the time
-// at which it arrived. If log is nil, the clock is not read.
-func arrived(log func(LogEntry), method string, target string, proto string) LogEntry {
+// startEntry returns what log will hear of a request that has arrived. Until conclude, Nanos is the
+// time at which it arrived. If log is nil, the clock is not read.
+func startEntry(log func(LogEntry), method string, target string, proto string) LogEntry {
 	if log == nil {
 		return LogEntry{}
 	}
 	return LogEntry{Method: method, Path: pathOf(target), Proto: proto, Nanos: ticks()}
 }
 
-// refusing is arrived for a message that the server refuses.
-func refusing(log func(LogEntry), proto string) LogEntry {
+// refusedEntry is startEntry for a message that the server refuses.
+func refusedEntry(log func(LogEntry), proto string) LogEntry {
 	if log == nil {
 		return LogEntry{}
 	}
@@ -66,7 +66,7 @@ func pathOf(target string) string {
 	return path
 }
 
-// conclude has log hear of the response to the request of e, which arrived or refusing has returned.
+// conclude has log hear of the response to the request of e, which startEntry or refusedEntry has returned.
 // sent is how much of its body the server has sent.
 func conclude(log func(LogEntry), e LogEntry, status uint64, sent uint64, cut bool) {
 	if log == nil {
@@ -101,7 +101,7 @@ func newH2Log(log func(LogEntry)) *h2Log {
 	return &h2Log{log: log, open: make(map[uint64]LogEntry)}
 }
 
-// begin notes that the response to the request of e, which arrived or refusing has returned, is on its
+// begin notes that the response to the request of e, which startEntry or refusedEntry has returned, is on its
 // way.
 func (g *h2Log) begin(stream uint64, e LogEntry, status uint64) {
 	if g.log == nil {

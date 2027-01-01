@@ -1041,8 +1041,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   AskLine_unfold : FuncUnfold AskLine [] AskLine.impl
   readAnswerLine_unfold : FuncUnfold readAnswerLine [] readAnswerLine.impl
   ticks_unfold : FuncUnfold ticks [] ticks.impl
-  arrived_unfold : FuncUnfold arrived [] arrived.impl
-  refusing_unfold : FuncUnfold refusing [] refusing.impl
+  startEntry_unfold : FuncUnfold startEntry [] startEntry.impl
+  refusedEntry_unfold : FuncUnfold refusedEntry [] refusedEntry.impl
   pathOf_unfold : FuncUnfold pathOf [] pathOf.impl
   conclude_unfold : FuncUnfold conclude [] conclude.impl
   sentBytes_unfold : FuncUnfold sentBytes [] sentBytes.impl
@@ -1218,8 +1218,8 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.AskLine_unfold
   Assumptions.readAnswerLine_unfold
   Assumptions.ticks_unfold
-  Assumptions.arrived_unfold
-  Assumptions.refusing_unfold
+  Assumptions.startEntry_unfold
+  Assumptions.refusedEntry_unfold
   Assumptions.pathOf_unfold
   Assumptions.conclude_unfold
   Assumptions.sentBytes_unfold

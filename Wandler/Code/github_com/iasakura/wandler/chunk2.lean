@@ -7206,7 +7206,7 @@ noncomputable def server.serveRequests.impl [GooseExts] [GoGlobalContext] : val 
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
   (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Target"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
   (Let "$a3" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Proto"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
-  (App (App (App (App (App (Val (GoInstruction (FuncResolve arrived []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve startEntry []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
   (Let "e" (App (Val (GoInstruction (GoAlloc LogEntry.ty))) (App (Val (GoInstruction (GoZeroVal LogEntry.ty))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (GoAlloc ResponseWriter.ty))) (Let "$v0" (Val #(W64 200))
@@ -7364,7 +7364,7 @@ noncomputable def server.serveRequests.impl [GooseExts] [GoGlobalContext] : val 
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict")) (Val complete)))))
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false []))))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"Log"))) (Var "config")))
   (Let "$a1" (Val #(go!""))
-  (App (App (App (Val (GoInstruction (FuncResolve refusing []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (App (App (Val (GoInstruction (FuncResolve refusedEntry []))) (Val #())) (Var "$a0")) (Var "$a1"))))
   (Let "e" (App (Val (GoInstruction (GoAlloc LogEntry.ty))) (App (Val (GoInstruction (GoZeroVal LogEntry.ty))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict"))

@@ -182,7 +182,7 @@ func (s *server) serveRequests(c *conn, h Handler, config Config, reader *reques
 			continue
 		}
 		if verdict != complete {
-			e := refusing(config.Log, "")
+			e := refusedEntry(config.Log, "")
 			text := refusal(verdict)
 			sent := tcp.Write(c.number, renderResponse(verdict, nil, []byte(text), true, false,
 				dates.at(unixTime())))
@@ -194,7 +194,7 @@ func (s *server) serveRequests(c *conn, h Handler, config Config, reader *reques
 		closing := wantsClose(r)
 		r.RemoteAddr = addr
 		headOnly := r.Method == "HEAD"
-		e := arrived(config.Log, r.Method, r.Target, r.Proto)
+		e := startEntry(config.Log, r.Method, r.Target, r.Proto)
 		w := &ResponseWriter{status: 200}
 		stream.start(closing)
 		if !headOnly && r.Proto == "HTTP/1.1" {

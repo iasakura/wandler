@@ -305,7 +305,7 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config :
     wp_auto
     rw [decide_false_of (refusedWith_ne_complete why)]
     wp_auto
-    wp_apply wp_refusing as %e -
+    wp_apply wp_refusedEntry as %e -
     wp_apply wp_refusal why
     unfold refusedWith
     -- `renderResponse` adds the type, so the server passes the response without it.
@@ -349,7 +349,7 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config :
     unfold ownRequest
     icases Hr with ⟨%reqFields, %-, Hr, HreqFields⟩
     wp_auto
-    wp_apply wp_arrived as %e -
+    wp_apply wp_startEntry as %e -
     icases pending_done config.words C (tcpConn GF c) n Hparse
       $$ Hpending with ⟨Hqueued, Hpending⟩
     imod K.turn c rs buf ss n told r Hss (Hnext.trans Hmsg) $$ Hinv Hc Hqueued Hlc1

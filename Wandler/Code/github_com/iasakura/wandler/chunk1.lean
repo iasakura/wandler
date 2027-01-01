@@ -1709,7 +1709,7 @@ noncomputable def h2Link.handle.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
   (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Target"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
   (Let "$a3" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Proto"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
-  (App (App (App (App (App (Val (GoInstruction (FuncResolve arrived []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve startEntry []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
   (Let "e" (App (Val (GoInstruction (GoAlloc LogEntry.ty))) (App (Val (GoInstruction (GoZeroVal LogEntry.ty))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (GoAlloc ResponseWriter.ty))) (Let "$v0" (Val #(W64 200))
@@ -1755,7 +1755,7 @@ noncomputable def h2Link.handle.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
 
 /-- conclude sends the response of a handler that has returned, unless nothing is sent on the connection
-    any more. e is what arrived has returned for the request. Its caller holds l.mu.
+    any more. e is what startEntry has returned for the request. Its caller holds l.mu.
 
     go: h2conn.go:280:18 -/
 noncomputable def h2Link.conclude.impl [GooseExts] [GoGlobalContext] : val :=
@@ -3562,7 +3562,7 @@ noncomputable def h2Conn.refuse.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"id"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))))
   (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false []))))) (App (Val (GoInstruction (StructFieldRef h2Log.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Conn.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))))))
   (Let "$a1" (Val #(go!"HTTP/2.0"))
-  (App (App (App (Val (GoInstruction (FuncResolve refusing []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (App (App (Val (GoInstruction (FuncResolve refusedEntry []))) (Val #())) (Var "$a0")) (Var "$a1"))))
   (Let "$a2" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict"))
   (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"begin"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Conn.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))))) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))))
@@ -6940,11 +6940,11 @@ noncomputable def readAnswerLine.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "line") (Var "$r0")))))))))
   (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))
 
-/-- arrived returns what log will hear of a request that has arrived. Until conclude, Nanos is the time
-    at which it arrived. If log is nil, the clock is not read.
+/-- startEntry returns what log will hear of a request that has arrived. Until conclude, Nanos is the
+    time at which it arrived. If log is nil, the clock is not read.
 
     go: log.go:45:6 -/
-noncomputable def arrived.impl [GooseExts] [GoGlobalContext] : val :=
+noncomputable def startEntry.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "log"
   (Lam "method"
   (Lam "target"
@@ -6978,10 +6978,10 @@ noncomputable def arrived.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))))))
   (App (Val (GoInstruction (GoLoad LogEntry.ty))) (Var "$res0"))))))))
 
-/-- refusing is arrived for a message that the server refuses.
+/-- refusedEntry is startEntry for a message that the server refuses.
 
     go: log.go:53:6 -/
-noncomputable def refusing.impl [GooseExts] [GoGlobalContext] : val :=
+noncomputable def refusedEntry.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "log"
   (Lam "proto"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc LogEntry.ty))) (App (Val (GoInstruction (GoZeroVal LogEntry.ty))) (Val #())))
@@ -7055,7 +7055,7 @@ noncomputable def pathOf.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "path") (Var "$r0"))))))))))))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- conclude has log hear of the response to the request of e, which arrived or refusing has returned.
+/-- conclude has log hear of the response to the request of e, which startEntry or refusedEntry has returned.
     sent is how much of its body the server has sent.
 
     go: log.go:71:6 -/
@@ -7148,7 +7148,7 @@ noncomputable def newH2Log.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Log.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (Var "$res0")))))
 
-/-- begin notes that the response to the request of e, which arrived or refusing has returned, is on its
+/-- begin notes that the response to the request of e, which startEntry or refusedEntry has returned, is on its
     way.
 
     go: log.go:106:17 -/

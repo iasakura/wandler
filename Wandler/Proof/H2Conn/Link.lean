@@ -75,6 +75,7 @@ def isLink (mu : internal.sync.LockNames) (l s conn p reader jobs ended : Loc) (
     "#c" ∷ structFieldRef h2Link go!"c" l ↦□ conn ∗
     "#number" ∷ structFieldRef h2Link go!"number" l ↦□ c ∗
     "#conn" ∷ structFieldRef h2Link go!"conn" l ↦□ p ∗
+    "#Hrecord" ∷ (∃ log : Loc, structFieldRef h2Link go!"log" l ↦□ log ∗ isH2Log log) ∗
     "#jobs" ∷ structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
     "#ended" ∷ structFieldRef h2Link go!"ended" l ↦□ ended ∗
     "#Hmu" ∷ sync.isMutex mu (structFieldRef h2Link go!"mu" l)
@@ -116,20 +117,20 @@ theorem wp_h2Conn_deliver (p job w : Loc) (stream : w64) (request : Wandler.Requ
   iunfold ownConn at Hp
   icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
   obtain rfl := same.streams
+  ihave #Hlog := ownNotes_log $$ Hdates
   wp_auto
   wp_apply wp_h2Conn_find config C c p pv stream all heard $$ [$Hp $Hstreams]
     as %st ⟨Hp, Hfound⟩
-  ihave Hserial : (ownSerial config C γ c p pv.streams' receiving octets heard all :
-      IProp GF) $$ [Hc Hp Hdecoder Hdates]
-  · iapply ownSerial_intro config C γ c same agrees isReceiving isAll
-    iframe
   icases Hfound with (⟨%absent, Hstreams⟩ | ⟨%front, %kept, %back, %found, Hst, Hothers⟩)
   · obtain ⟨rfl, -⟩ := absent
     wp_auto
+    wp_apply wp_h2Log_end $$ Hlog
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     unfold ownKeeping
     iexists pv.streams', heard, all
+    iframe Hstreams
+    iapply ownSerial_intro config C γ c same agrees isReceiving isAll
     iframe
   obtain ⟨notNull, rfl, isStream⟩ := found
   iunfold ownKept at Hst
@@ -138,20 +139,25 @@ theorem wp_h2Conn_deliver (p job w : Loc) (stream : w64) (request : Wandler.Requ
   wp_auto
   -- The stream waits for another handler, or for none: nothing is sent.
   have leave : ∀ v' : h2Stream, v' = v →
-      ownSerial config C γ c p pv.streams' receiving octets heard (front ++ kept :: back) ∗
+      (ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ pv ∗
+          hpack.ownDecoder pv.decoder' serial.decoder ∗ ownNotes pv.dates' pv.log') ∗
         st ↦ v' ∗ ownProgress config C c heard v kept kept.progress ∗
         ownOthers config C c heard pv.streams' st front back ⊢
       ownKeeping config C γ c receiving p octets := fun v' isV => by
     subst isV
     iintro ⟨Hserial, Hst, Hmessage, Hothers⟩
     iapply ownKeeping_put config C γ c receiving p st octets pv.streams' heard front back kept
-    iframe Hserial Hothers
+    iframe Hothers
+    isplitl [Hserial]
+    · iapply ownSerial_intro config C γ c same agrees isReceiving isAll
+      iexact Hserial
     iapply ownKept_intro config C c keeps
     iframe
   by_cases isHandling : v.progress' = W64 4
   rotate_left
   · rw [decide_false_of isHandling]
     wp_auto
+    wp_apply wp_h2Log_end $$ Hlog
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     iapply leave v rfl
@@ -162,6 +168,7 @@ theorem wp_h2Conn_deliver (p job w : Loc) (stream : w64) (request : Wandler.Requ
   rotate_left
   · rw [decide_false_of mine]
     wp_auto
+    wp_apply wp_h2Log_end $$ Hlog
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     iapply leave v rfl
@@ -181,15 +188,11 @@ theorem wp_h2Conn_deliver (p job w : Loc) (stream : w64) (request : Wandler.Requ
     iexact Hjob
   obtain ⟨-, rfl⟩ := agree
   have isStream' : uint.nat stream = kept.stream := isStream.symm
-  iunfold ownSerial at Hserial
-  icases Hserial with ⟨%seen', %serial', Hc, Hp, %agrees', %isReceiving', %isAll'⟩
-  iunfold ownConn at Hp
-  icases Hp with ⟨%pv', Hp, %same', Hdecoder, Hdates⟩
   ihave Hserial : (ownSerial config C γ c p pv.streams' receiving octets heard
       (front ++ { kept with progress := .arrived (.ok request') } :: back) : IProp GF)
     $$ [Hc Hp Hdecoder Hdates]
-  · iapply ownSerial_intro config C γ c (same'.keep config c _)
-      (agrees'.handled isAll' isRequest) isReceiving' rfl
+  · iapply ownSerial_intro config C γ c (same.keep config c _)
+      (agrees.handled isAll isRequest) isReceiving rfl
     iframe
   unfold ownWriterAfter
   icases Hw with
@@ -271,16 +274,25 @@ theorem wp_h2Link_isIdle (mu : internal.sync.LockNames) (l s conn p reader jobs 
 
 /-- `conclude` does nothing on a connection that is dead. -/
 theorem wp_h2Link_conclude_dead (mu : internal.sync.LockNames)
-    (l s conn p reader jobs ended : Loc) (maxBlock : Nat) (job w : Loc) (returned : Bool) :
+    (l s conn p reader jobs ended : Loc) (maxBlock : Nat) (job w : Loc) (stream : w64)
+    (headOnly : Bool) (response : Response) (flushed : Bool) (e : LogEntry) :
     {{ isLink config C γ c R total mu l s conn p reader jobs ended maxBlock ∗
+        isJob job stream headOnly ∗ ownWriterAfter flushed w response ∗
         structFieldRef h2Link go!"dead" l ↦ true }}
-      (App (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"conclude")) (Val #job))
-        (Val #w)) (Val #returned))
+      (App (App (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"conclude"))
+        (Val #job)) (Val #w)) (Val #true)) (Val #e))
     {{ RET #(); structFieldRef h2Link go!"dead" l ↦ true }} := by
-  wp_start as ⟨#Hlink, Hdead⟩
+  wp_start as ⟨#Hlink, #HisJob, Hw, Hdead⟩
   iunfold isLink at Hlink
   iNamed Hlink
+  icases Hrecord with ⟨%log, #log, #Hlog⟩
+  iunfold isJob at HisJob
+  icases HisJob with ⟨#Hstream, -⟩
+  iunfold ownWriterAfter at Hw
+  iNamed Hw
   wp_auto
+  wp_apply wp_h2Log_begin $$ Hlog
+  wp_apply wp_h2Log_end $$ Hlog
   iapply HΦ $$ Hdead
 
 /-- `conclude` sends the response of a handler that has returned. If that fails, the connection is
@@ -288,7 +300,7 @@ dead. -/
 theorem wp_h2Link_conclude (γs : ServerNames) (mu : internal.sync.LockNames)
     (l s conn p reader jobs ended : Loc) (maxBlock : Nat) (job w : Loc) (stream : w64)
     (request : Wandler.Request) (share : Qp) (response : Response) (valid : response.Valid)
-    (flushed : Bool) :
+    (flushed : Bool) (e : LogEntry) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
         httpInvAllAt config.words H2.hpack γ C ∗ isServer γs R s ∗
         isLink config C γ c R total mu l s conn p reader jobs ended maxBlock ∗
@@ -297,8 +309,8 @@ theorem wp_h2Link_conclude (γs : ServerNames) (mu : internal.sync.LockNames)
         isJob job stream (decide (request.method = ascii "HEAD")) ∗ isHanded job share request ∗
         ownWriterAfter flushed w response ∗
         C.toStream.mayGive ⟨tcpConn GF c, uint.nat stream⟩ request response true }}
-      (App (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"conclude")) (Val #job))
-        (Val #w)) (Val #true))
+      (App (App (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"conclude"))
+        (Val #job)) (Val #w)) (Val #true)) (Val #e))
     {{ RET #(); ∃ dead : Bool, structFieldRef h2Link go!"dead" l ↦ dead ∗ ownJobs R total jobs ∗
         if dead then True else ownAlive config C γ c p reader maxBlock }} := by
   wp_start as ⟨#Hinv, #Hserver, #Hlink, Hdead, Hjobs, Halive, #HisJob, #Hhanded, Hw, Hpost⟩
@@ -309,7 +321,20 @@ theorem wp_h2Link_conclude (γs : ServerNames) (mu : internal.sync.LockNames)
   iNamed Hfields
   iunfold ownAlive at Halive
   icases Halive with ⟨%receiving, %octets, Hkeeping, Hreader⟩
+  icases Hrecord with ⟨%log, #log, #Hlog⟩
+  ihave #Hjob : (isJob job stream (decide (request.method = ascii "HEAD")) : IProp GF) $$ []
+  · iexact HisJob
+  iunfold isJob at Hjob
+  icases Hjob with ⟨#Hstream, -⟩
+  iunfold ownWriterAfter at Hw
+  iNamed Hw
   wp_auto
+  wp_apply wp_h2Log_begin $$ Hlog
+  ihave Hw : (ownWriterAfter flushed w response : IProp GF)
+    $$ [Hstatus HfieldsAt HbodyAt Hflushed Hfields HfieldsCap Hbody HbodyCap]
+  · unfold ownWriterAfter
+    iexists fields, body
+    iframe
   wp_apply wp_h2Conn_deliver config C γ c p job w stream request share response valid flushed
     receiving octets $$ [$Hinv $Hkeeping $HisJob $Hhanded $Hw $Hpost] as %ok Hafter
   cases ok with
@@ -380,7 +405,17 @@ theorem wp_h2Link_handle (γs : ServerNames) (h : GoInterfaceOk) (mu : internal.
   · iexact Hlink
   iunfold isLink at Hfields
   iNamed Hfields
+  icases Hrecord with ⟨%log, #log, #Hlog⟩
+  iunfold isH2Log at Hlog
+  icases Hlog with ⟨%function, %lock, -, -, #Hfunction, -⟩
+  iunfold ownRequest at Hr
+  icases Hr with ⟨%reqFields, %capacity, Hr, HreqFields⟩
   wp_auto
+  wp_apply wp_startEntry as %e -
+  ihave Hr : (ownRequest rp request : IProp GF) $$ [Hr HreqFields]
+  · unfold ownRequest
+    iexists reqFields, capacity
+    iframe
   irename «$r0» => Hw
   generalize «$r0_ptr» = w at *
   iStructNamed Hw
@@ -427,7 +462,7 @@ theorem wp_h2Link_handle (γs : ServerNames) (h : GoInterfaceOk) (mu : internal.
         rw [GMap.lookup_delete_iff]; split <;> rfl
     rw [empty]
     wp_apply wp_h2Link_conclude_dead config C γ c R total mu l s conn p reader jobs ended
-      maxBlock job _ true $$ [$Hlink $Hdead] as Hdead
+      maxBlock job _ stream _ response flushed e $$ [$Hlink $HisJob $Hw $Hdead] as Hdead
     wp_apply wp_map_len $$ Hrunning as Hrunning
     rw [show GMap.size (∅ : GMap Loc Bool) = 0 from (GMap.map_size_empty_iff _).2 rfl]
     wp_auto
@@ -449,7 +484,7 @@ theorem wp_h2Link_handle (γs : ServerNames) (h : GoInterfaceOk) (mu : internal.
   cases dead with
   | true =>
     wp_apply wp_h2Link_conclude_dead config C γ c R total mu l s conn p reader jobs ended
-      maxBlock job _ true $$ [$Hlink $Hdead] as Hdead
+      maxBlock job _ stream _ response flushed e $$ [$Hlink $HisJob $Hw $Hdead] as Hdead
     icases ownJobs_running R total jobs $$ Hjobs with ⟨%left, Hrunning, Hclose⟩
     wp_apply wp_map_len $$ Hrunning as Hrunning
     ihave Hjobs := Hclose $$ Hrunning
@@ -484,7 +519,7 @@ theorem wp_h2Link_handle (γs : ServerNames) (h : GoInterfaceOk) (mu : internal.
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
     wp_apply wp_h2Link_conclude config C γ c R total γs mu l s conn p reader jobs ended maxBlock job
-      w stream request share response valid flushed
+      w stream request share response valid flushed e
       $$ [$Hinv $Hserver $Hlink $Hdead $Hjobs $Halive $HisJob $Hhanded $Hw $Hpost]
       as ⟨%dead, Hdead, Hjobs, Halive⟩
     icases ownJobs_running R total jobs $$ Hjobs with ⟨%left, Hrunning, Hclose⟩

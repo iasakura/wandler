@@ -412,11 +412,11 @@ noncomputable def readAnswerLine [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def ticks [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.ticks"
 
-noncomputable def arrived [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler.arrived"
+noncomputable def startEntry [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.startEntry"
 
-noncomputable def refusing [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler.refusing"
+noncomputable def refusedEntry [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.refusedEntry"
 
 noncomputable def pathOf [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.pathOf"

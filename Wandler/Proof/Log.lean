@@ -42,9 +42,10 @@ theorem wp_pathOf (target : GoString) :
   | false => wp_auto; iapply HΦ; itrivial
   | true => wp_auto; iapply HΦ; itrivial
 
-theorem wp_arrived (log : GoFunc) (method target proto : GoString) :
+theorem wp_startEntry (log : GoFunc) (method target proto : GoString) :
     {{ (True : IProp GF) }}
-      (App (App (App (App (Val (@! arrived)) (Val #log)) (Val #method)) (Val #target)) (Val #proto))
+      (App (App (App (App (Val (@! startEntry)) (Val #log)) (Val #method)) (Val #target))
+        (Val #proto))
     {{ (e : LogEntry), RET #e; (True : IProp GF) }} := by
   wp_start as -
   wp_auto
@@ -58,8 +59,8 @@ theorem wp_arrived (log : GoFunc) (method target proto : GoString) :
   wp_apply wp_ticks as %now -
   iapply HΦ; itrivial
 
-theorem wp_refusing (log : GoFunc) (proto : GoString) :
-    {{ (True : IProp GF) }} (App (App (Val (@! refusing)) (Val #log)) (Val #proto))
+theorem wp_refusedEntry (log : GoFunc) (proto : GoString) :
+    {{ (True : IProp GF) }} (App (App (Val (@! refusedEntry)) (Val #log)) (Val #proto))
     {{ (e : LogEntry), RET #e; (True : IProp GF) }} := by
   wp_start as -
   wp_auto
@@ -119,10 +120,12 @@ def h2LogInv (g : Loc) : IProp GF :=
   iprop(∃ (onWay : Loc) (responses : GMap w64 LogEntry),
     "Hopen" ∷ structFieldRef h2Log go!"open" g ↦ onWay ∗ "Hresponses" ∷ onWay ↦$ responses)
 
-/-- `g` is an `h2Log` with the function `log`, which satisfies `isLog`. Nothing is said of the
-responses that `g` has, so this is all that the connection needs to know. -/
+/-- `g` is an `h2Log` with a function that satisfies `isLog`. Nothing is said of the responses that `g`
+has, so this is all that the connection needs to know. -/
 def isH2Log (g : Loc) : IProp GF :=
-  iprop(∃ (log : GoFunc) (lock : internal.sync.LockNames), "#Hlog" ∷ isLog log ∗
+  iprop(∃ (log : GoFunc) (lock : internal.sync.LockNames),
+    "#Hinit" ∷ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
+    "#Hlog" ∷ isLog log ∗
     "#Hfunction" ∷ structFieldRef h2Log go!"log" g ↦□ log ∗
     "#Hlock" ∷ sync.isMutex lock (structFieldRef h2Log go!"mu" g) (h2LogInv g))
 
@@ -154,7 +157,7 @@ theorem wp_newH2Log (log : GoFunc) :
   iframe #
 
 theorem wp_h2Log_begin (g : Loc) (stream : w64) (e : LogEntry) (status : w64) :
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ isH2Log g }}
+    {{ (isH2Log g : IProp GF) }}
       (App (App (App (Val (g @!! go.GoType.PointerType h2Log.ty @!! go!"begin")) (Val #stream))
         (Val #e)) (Val #status))
     {{ RET #(); True }} := by
@@ -181,7 +184,7 @@ theorem wp_h2Log_begin (g : Loc) (stream : w64) (e : LogEntry) (status : w64) :
   iapply HΦ; itrivial
 
 theorem wp_h2Log_sent (g : Loc) (stream size : w64) :
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ isH2Log g }}
+    {{ (isH2Log g : IProp GF) }}
       (App (App (Val (g @!! go.GoType.PointerType h2Log.ty @!! go!"sent")) (Val #stream))
         (Val #size))
     {{ RET #(); True }} := by
@@ -220,7 +223,7 @@ theorem wp_h2Log_sent (g : Loc) (stream size : w64) :
   iapply HΦ; itrivial
 
 theorem wp_h2Log_end (g : Loc) (stream : w64) (cut : Bool) :
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ isH2Log g }}
+    {{ (isH2Log g : IProp GF) }}
       (App (App (Val (g @!! go.GoType.PointerType h2Log.ty @!! go!"end")) (Val #stream))
         (Val #cut))
     {{ RET #(); True }} := by
@@ -253,7 +256,7 @@ theorem wp_h2Log_end (g : Loc) (stream : w64) (cut : Bool) :
   iapply HΦ; itrivial
 
 theorem wp_h2Log_endAll (g : Loc) :
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ isH2Log g }}
+    {{ (isH2Log g : IProp GF) }}
       (App (Val (g @!! go.GoType.PointerType h2Log.ty @!! go!"endAll")) (Val #()))
     {{ RET #(); True }} := by
   wp_start as #Hg

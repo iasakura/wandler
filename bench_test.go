@@ -232,7 +232,7 @@ func BenchmarkLog(b *testing.B) {
 		b.Run(c.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				e := arrived(c.log, "GET", "/documents/plan?x=1", "HTTP/1.1")
+				e := startEntry(c.log, "GET", "/documents/plan?x=1", "HTTP/1.1")
 				conclude(c.log, e, 200, sentBytes(true, 200, 5, false), false)
 			}
 		})
