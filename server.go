@@ -70,6 +70,19 @@ func (s *server) setIdle(c *conn, idle bool) bool {
 	return !stopping
 }
 
+// settle is setIdle(c, true) for a goroutine that is not the one of c: it does nothing if c has
+// finished.
+func (s *server) settle(c *conn) bool {
+	s.mu.Lock()
+	_, ok := s.conns[c]
+	if ok {
+		s.conns[c] = true
+	}
+	stopping := s.stopping
+	s.mu.Unlock()
+	return !stopping
+}
+
 func (s *server) isStopping() bool {
 	s.mu.Lock()
 	stopping := s.stopping

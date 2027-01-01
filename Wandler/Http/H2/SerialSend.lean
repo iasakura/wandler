@@ -205,10 +205,10 @@ theorem Progress.Agrees.unanswered {state : State Table} {stream : Nat} {progres
     state.server.responses stream = .none := by
   cases progress with
   | receiving | arrived => exact agrees.2.1
-  | sending | discarding => exact absurd trivial notPast
+  | handling | sending | discarding => exact absurd trivial notPast
 
 /-- 6.4: the server resets a stream. What the client still sends on it is discarded. 8.7: it does not
-refuse a stream whose response has begun. -/
+refuse a stream whose response has begun, nor one whose request a handler has got. -/
 theorem Serial.Agrees.sendReset {state : State hpack.Table} {serial : Serial hpack.Table}
     {front back : List Kept} {kept : Kept} (agrees : serial.Agrees state)
     (isAt : serial.streams = front ++ kept :: back)
@@ -283,6 +283,39 @@ theorem Serial.Agrees.sendContinue {state : State hpack.Table} {serial : Serial 
         rcases List.mem_cons.1 mem with rfl | before
         · exact isStream.2
         · exact agrees.continued other before }
+
+/-! ## Handlers -/
+
+/-- The server gives the request of a stream to a handler. Nothing is sent, and nothing changes but
+what the server may still do with the stream. -/
+theorem Serial.Agrees.hand {state : State Table} {serial : Serial Table}
+    {front back : List Kept} {kept : Kept} {request : Request} (agrees : serial.Agrees state)
+    (isAt : serial.streams = front ++ kept :: back)
+    (arrived : kept.progress = .arrived (.ok request)) :
+    (serial.keep (front ++ { kept with progress := .handling request } :: back)).Agrees state := by
+  have right := agrees.at isAt
+  have progress := right.progress
+  rw [arrived] at progress
+  exact agrees.update isAt rfl { agrees.toAgreesWithout with } rfl
+    ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _,
+      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id⟩
+    ⟨right.opened, right.credit, right.sent, right.granted, progress⟩
+
+/-- The handler of a stream has returned: the request is one that has arrived and is not answered
+yet, as before the handler got it. -/
+theorem Serial.Agrees.handled {state : State Table} {serial : Serial Table}
+    {front back : List Kept} {kept : Kept} {request : Request} (agrees : serial.Agrees state)
+    (isAt : serial.streams = front ++ kept :: back)
+    (handling : kept.progress = .handling request) :
+    (serial.keep (front ++ { kept with progress := .arrived (.ok request) } :: back)).Agrees
+      state := by
+  have right := agrees.at isAt
+  have progress := right.progress
+  rw [handling] at progress
+  exact agrees.update isAt rfl { agrees.toAgreesWithout with } rfl
+    ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _,
+      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id⟩
+    ⟨right.opened, right.credit, right.sent, right.granted, progress⟩
 
 /-! ## Responses -/
 

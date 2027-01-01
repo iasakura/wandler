@@ -2,6 +2,7 @@
 What the Go program keeps of a connection of HTTP/2 (`h2conn.go`), as `Serial` of
 `Wandler/Http/H2/Serial.lean`, and the methods that only look at it or change it.
 
+* `LinkNames`: the names of the ghost state that the goroutines of a connection share.
 * `ownConn`: the fields of an `h2Conn`, but for the streams.
 * `ownKept`: an `h2Stream`.
 * `ownSerial`: the connection, as `ownHttp2` of `Wandler/Framework/StepsH2.lean` has it, together
@@ -15,6 +16,7 @@ public import Wandler.Proof.H2
 public import Wandler.Proof.Hpack
 public import Wandler.Proof.TcpH2
 public import Wandler.Proof.Config
+public import Wandler.Framework.Countable
 
 @[expose] public section
 
@@ -24,12 +26,22 @@ namespace Perennial
 
 open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
 
+/-- The names of the ghost state that the goroutines of a connection of HTTP/2 share: the one that
+reads it, and those of its handlers (`Wandler/Proof/H2Conn/Link.lean`). -/
+class LinkNames where
+  /-- For each `h2Job`, the request that its handler has got, and the share of what the handlers use
+  that it has while it runs. An entry never changes. -/
+  jobs : GName
+  /-- The goroutine that reads the connection has not ended. -/
+  reading : GName
+
 section proof
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
 variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
+variable [names : LinkNames]
 variable (config : Config) (C : Contract GF) (γ : GName) (c : w64)
 
 namespace github_com.iasakura.wandler
@@ -76,8 +88,9 @@ structure KeepsStream (v : h2Stream) (kept : H2.Kept) : Prop where
   creditSmall : kept.credit ≤ 2 ^ 31 + kept.sent
   sentSmall : kept.sent < 2 ^ 63
 
-/-- What the program has for the progress of a stream. Once the header section of a response has
-left, it has what the handler has returned. -/
+/-- What the program has for the progress of a stream. While a handler has the request, it knows
+which request that is, by the `h2Job` of the handler. Once the header section of a response has left,
+it has what the handler has returned. -/
 def ownProgress (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2Stream)
     (kept : H2.Kept) : H2.Progress → IProp GF
   | .receiving fields content =>
@@ -87,6 +100,9 @@ def ownProgress (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2St
       v.fields' ↦* fields.map Wandler.Field.toHpack ∗
       v.content' ↦* content ∗ ownSliceCap w8 v.content' (DFrac.own 1))
   | .arrived _ => iprop(False)
+  | .handling request =>
+    iprop(⌜v.progress' = W64 4 ∧ kept.sent = 0 ∧ (kept.stream, .ok request) ∈ heard⌝ ∗
+      ∃ share : Qp, v.job' ↪[names.jobs]□ (share, request))
   | .sending _ response rest =>
     iprop(⌜v.progress' = W64 1 ∧ v.rest' = rest ∧ kept.sent + rest.length < 2 ^ 63⌝ ∗
       C.completes (tcpConn GF c) heard (kept.stream, .ended response))
@@ -146,9 +162,10 @@ theorem ownKept_intro {heard : List (Nat × Except Refusal Wandler.Request)} {st
 
 /-! ## Writing -/
 
-omit go_gctx [HasExt tcpExt] [GooseSemantics] [GooseInterp] in
+omit go_gctx [HasExt tcpExt] [GooseSemantics] [GooseInterp] names in
 theorem word_nat (x : w64) : W64 ((uint.nat x : Nat) : Int) = x := by word
 
+omit names in
 /-- `write` sends octets that the server may send by what it has read. -/
 theorem wp_h2Conn_write (p : Loc) (v : h2Conn) (number : v.number' = c)
     (seen : H2.Reading H2.hpack.Table) (octets : Bytes)
@@ -171,6 +188,7 @@ theorem wp_h2Conn_write (p : Loc) (v : h2Conn) (number : v.number' = c)
   iapply HΦ
   iframe
 
+omit names in
 /-- `goaway` ends the connection. `serial` is what the program has kept of the state `seen`; after
 the decoder has read a field block, its table is another one. -/
 theorem wp_h2Conn_goaway (p : Loc) (v : h2Conn) (number : v.number' = c)
@@ -235,6 +253,12 @@ theorem ownKept_mono {heard more : List (Nat × Except Refusal Wandler.Request)}
   generalize kept.progress = progress
   cases progress with
   | receiving | arrived | discarding => unfold ownProgress; iexact Hmessage
+  | handling request =>
+    unfold ownProgress
+    icases Hmessage with ⟨%right, Hjob⟩
+    isplitr
+    · ipureintro; exact ⟨right.1, right.2.1, sub _ right.2.2⟩
+    · iexact Hjob
   | sending request response rest =>
     unfold ownProgress Contract.completes
     icases Hmessage with ⟨%right, %m, %mem, Howed⟩
@@ -273,6 +297,7 @@ theorem ownKept_not_null (heard : List (Nat × Except Refusal Wandler.Request)) 
   iintro ⟨%v, Hst, -⟩
   iapply typedPointsto_not_null $$ Hst
 
+omit names in
 /-- `isIdle` says whether a stream is not one that the client has opened. -/
 theorem wp_h2Conn_isIdle (p : Loc) (v : h2Conn) (id : w64) :
     {{ (p ↦ v : IProp GF) }}

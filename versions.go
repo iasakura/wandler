@@ -34,8 +34,10 @@ func versionOf(received string) uint64 {
 // ServeAll is Serve for clients that speak HTTP/1.1 or HTTP/2. Each client chooses with the first
 // bytes that it sends.
 //
-// On a connection of HTTP/2, the handler is called for one request after the other, as on a connection
-// of HTTP/1.1. What is not a request is refused with the same status, and the connection goes on.
+// On a connection of HTTP/2, the handler is called for each request on a goroutine of its own, so it
+// runs for several requests of one connection at the same time. What is not a request is refused with
+// the same status as in HTTP/1.1, and the connection goes on. When ServeAll returns, no handler is
+// running, as for Serve.
 func ServeAll(l uint64, h Handler, config Config) {
 	limits := config.withDefaults()
 	s := newServer()

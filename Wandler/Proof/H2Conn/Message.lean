@@ -24,6 +24,7 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
+variable [names : LinkNames]
 variable (config : Config) (C : Contract GF) (γ : GName) (c : w64)
 
 namespace github_com.iasakura.wandler
@@ -40,6 +41,10 @@ theorem ownProgress_past (heard : List (Nat × Except Refusal Wandler.Request)) 
   cases progress with
   | receiving fields content => exact absurd past id
   | arrived request => exact absurd past id
+  | handling request =>
+    iintro ⟨%right, -⟩
+    ipureintro
+    rw [right.1]; decide
   | sending request response rest =>
     iintro ⟨%right, -⟩
     ipureintro
@@ -59,6 +64,7 @@ theorem ownProgress_ended (heard : List (Nat × Except Refusal Wandler.Request))
   cases progress with
   | receiving fields content => exact absurd past id
   | arrived request => exact absurd past id
+  | handling request => exact BIBase.Entails.rfl
   | sending request response rest => exact BIBase.Entails.rfl
   | discarding =>
     iintro %right
@@ -73,6 +79,7 @@ theorem progress_cases (progress : H2.Progress) :
   cases progress with
   | receiving fields content => exact .inl ⟨fields, content, rfl⟩
   | arrived request => exact .inr (.inl ⟨request, rfl⟩)
+  | handling => exact .inr (.inr trivial)
   | sending => exact .inr (.inr trivial)
   | discarding => exact .inr (.inr trivial)
 
@@ -168,29 +175,31 @@ theorem wp_h2Conn_refuse_arrived (p st : Loc) (v : h2Stream) (kept : H2.Kept)
     iexact Hothers
 
 /-- `answer`, for a message that has just arrived on a stream that the server keeps. -/
-theorem wp_h2Conn_answer_arrived (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p st : Loc)
+theorem wp_h2Conn_answer_arrived (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInterfaceOk)
+    (p st l jobs : Loc)
     (v : h2Stream) (kept : H2.Kept) (keeps : KeepsStream v kept) (streams : GoSlice)
     (octets : Bytes) (heard : List (Nat × Except Refusal Wandler.Request))
     (front back : List H2.Kept) (fields : List Wandler.Field) (content : Bytes)
     (isArrived : kept.progress = .arrived (H2.readRequest config.words fields content))
     (unsent : kept.sent = 0) (notLong : Hpack.listSize fields ≤ config.words.head) :
-    {{ httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandlerUsing R C.pre C.post h ∗
+    {{ httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandle R C c h l ∗
+        structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
         ownSerial config C.onWire γ c p streams none octets
           ((kept.stream, H2.readRequest config.words fields content) :: heard)
           (front ++ kept :: back) ∗
         st ↦ v ∗ v.fields' ↦* fields.map Wandler.Field.toHpack ∗ v.content' ↦* content ∗
         C.onWire.arrival (H2.arrivedEvent (tcpConn GF c)
-          (kept.stream, H2.readRequest config.words fields content)) ∗ R q ∗
+          (kept.stream, H2.readRequest config.words fields content)) ∗ ownJobs R q jobs ∗
         ownOthers config C.onWire c heard streams st front back }}
-      (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"answer")) (Val #st))
-        (Val #(interface.ok h)))
-    {{ (ok : Bool), RET #ok; R q ∗
+      (App (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"answer")) (Val #st))
+        (Val #l)) (Val #(interface.ok h)))
+    {{ (ok : Bool), RET #ok; ownJobs R q jobs ∗
         if ok then ownServed config C.onWire γ c p octets else True }} := by
-  iintro %Φ ⟨#Hinv, #Hhandler, Hserial, Hst, Hfields, Hcontent, Hgiven, HR, Hothers⟩ HΦ
-  wp_apply wp_h2Conn_answer config C γ c R q h p st v kept keeps streams none octets
+  iintro %Φ ⟨#Hinv, #Hhandler, #Hjobs, Hserial, Hst, Hfields, Hcontent, Hgiven, HR, Hothers⟩ HΦ
+  wp_apply wp_h2Conn_answer config C γ c R q h p st l jobs v kept keeps streams none octets
     ((kept.stream, H2.readRequest config.words fields content) :: heard) front back fields content
     isArrived unsent notLong (by simp)
-    $$ [$Hinv $Hhandler $Hserial $Hst $Hfields $Hcontent $Hgiven $HR] as %ok ⟨HR, Hafter⟩
+    $$ [$Hinv $Hhandler $Hjobs $Hserial $Hst $Hfields $Hcontent $Hgiven $HR] as %ok ⟨HR, Hafter⟩
   iapply HΦ
   iframe HR
   cases ok with
@@ -207,7 +216,8 @@ theorem wp_h2Conn_answer_arrived (R : Qp → IProp GF) (q : Qp) (h : GoInterface
 
 /-- `receiveData` reads content. If it is the last of a request, the handler gets the share of the
 connection while it runs. -/
-theorem wp_h2Conn_receiveData (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p : Loc)
+theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInterfaceOk)
+    (p l jobs : Loc)
     (streams s : GoSlice) (stream : Nat) (endStream : Bool) (data : Bytes)
     (padding : Option Bytes)
     (fits : stream < 2 ^ 31 ∧ H2.dataLength data padding ≤ 16384)
@@ -217,15 +227,17 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk)
       .piece (.frame (.data stream endStream data padding)) rest)
     {serial : H2.Serial H2.hpack.Table} (agrees : serial.Agrees seen.state)
     (started : serial.started = true) :
-    {{ httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandlerUsing R C.pre C.post h ∗
+    {{ httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandle R C c h l ∗
+        structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
         ownHttp2 config.words H2.hpack C.onWire γ (tcpConn GF c) seen octets heard ∗
         ownConn config c p streams serial ∗
-        ownStreams config C.onWire c heard streams serial.streams ∗ R q }}
-      (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"receiveData"))
-        (Val #((H2.Frame.data stream endStream data padding).toGo s))) (Val #(interface.ok h)))
-    {{ (ok : Bool), RET #ok; R q ∗
+        ownStreams config C.onWire c heard streams serial.streams ∗ ownJobs R q jobs }}
+      (App (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"receiveData"))
+        (Val #((H2.Frame.data stream endStream data padding).toGo s))) (Val #l))
+        (Val #(interface.ok h)))
+    {{ (ok : Bool), RET #ok; ownJobs R q jobs ∗
         if ok then ownServed config C.onWire γ c p rest else True }} := by
-  wp_start as ⟨#Hinv, #Hhandler, Hc, Hp, Hstreams, HR⟩
+  wp_start as ⟨#Hinv, #Hhandler, #Hjobs, Hc, Hp, Hstreams, HR⟩
   iunfold ownConn at Hp
   icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
   obtain rfl := same.streams
@@ -503,11 +515,11 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk)
     rw [Option.toList_some, List.singleton_append]
     icases BigSepL.bigSepL_singleton.1 $$ Hgiven with Hgiven
     wp_auto
-    wp_apply wp_h2Conn_answer_arrived config C γ c R q h p st _ _
+    wp_apply wp_h2Conn_answer_arrived config C γ c R q h p st l jobs _ _
       (keeps' (.arrived (H2.readRequest config.words fields (content ++ data)))
         content' (v.consumed' + length) _ isRead)
       pv.streams' rest heard front back fields (content ++ data) rfl unsent headFits
-      $$ [$Hinv $Hhandler Hserial Hst Hfields Hcontent Hgiven $HR Hothers] as %ok Hafter
+      $$ [$Hinv $Hhandler $Hjobs Hserial Hst Hfields Hcontent Hgiven $HR Hothers] as %ok Hafter
     · isplitl [Hserial]
       · iexact Hserial
       iframe
@@ -573,7 +585,8 @@ theorem ownOthers_add (heard : List (Nat × Except Refusal Wandler.Request)) (st
   itrivial
 
 /-- `open` opens a stream. The decoder has read the header section `fields` of the frame. -/
-theorem wp_h2Conn_open (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p : Loc)
+theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInterfaceOk)
+    (p l jobs : Loc)
     (s section' : GoSlice) (stream : Nat) (endStream : Bool) (block : Bytes) (long : Bool)
     (byClient : H2.byClient stream) (small : stream < 2 ^ 31) (fields : List Wandler.Field)
     (decoder : H2.hpack.Table)
@@ -587,22 +600,26 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p : L
       decoder)
     (isLong : long = decide (config.words.head < Hpack.listSize fields))
     (pv : h2Conn) (same : Keeps config c pv pv.streams' serial) :
-    {{ httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandlerUsing R C.pre C.post h ∗
+    {{ httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandle R C c h l ∗
+        structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
         ownHttp2 config.words H2.hpack C.onWire γ (tcpConn GF c) seen octets heard ∗ p ↦ pv ∗
         hpack.ownDecoder pv.decoder' decoder ∗ ownDateCache pv.dates' ∗
         ownStreams config C.onWire c heard pv.streams' serial.streams ∗
-        section' ↦* (if long then [] else fields).map Wandler.Field.toHpack ∗ R q }}
-      (App (App (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"open"))
+        section' ↦* (if long then [] else fields).map Wandler.Field.toHpack ∗ ownJobs R q jobs }}
+      (App (App (App (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"open"))
         (Val #((h2.pieceFrame (.block stream endStream block)).toGo s))) (Val #section'))
-        (Val #long)) (Val #(interface.ok h)))
-    {{ (ok : Bool), RET #ok; R q ∗
+        (Val #long)) (Val #l)) (Val #(interface.ok h)))
+    {{ (ok : Bool), RET #ok; ownJobs R q jobs ∗
         if ok then ownServed config C.onWire γ c p rest else True }} := by
-  wp_start as ⟨#Hinv, #Hhandler, Hc, Hp, Hdecoder, Hdates, Hstreams, Hsection, HR⟩
+  wp_start as ⟨#Hinv, #Hhandler, #Hjobs, Hc, Hp, Hdecoder, Hdates, Hstreams, Hsection, HR⟩
   unfold h2.pieceFrame H2.Frame.toGo receiving maxStreams
   dsimp only
   wp_auto
   wp_apply wp_h2Conn_active config C.onWire c p pv serial.streams heard $$ [$Hp $Hstreams]
     as %count ⟨Hp, Hstreams⟩
+  icases ownJobs_running R q jobs $$ HR with ⟨%running, Hrunning, Hclose⟩
+  wp_apply wp_map_len $$ Hrunning as Hrunning
+  ihave HR := Hclose $$ Hrunning
   iunfold ownStreams at Hstreams
   icases Hstreams with ⟨%pointers, Hs, Hcap, Hall⟩
   wp_apply wp_slice_literal
@@ -620,32 +637,34 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p : L
           [H2.Kept.new stream (H2.opening config.words endStream fields)] } :=
     { same with last := rfl, streams := rfl }
   have keeps (progress : H2.Progress) : KeepsStream
-      (⟨W64 (stream : Int), W64 0, endStream, W64 0, W64 0, W64 0, section', slice.nil, []⟩ :
+      (⟨W64 (stream : Int), W64 0, endStream, W64 0, W64 0, W64 0, section', slice.nil, [], null,
+        false⟩ :
         h2Stream) (H2.Kept.new stream progress) :=
     ⟨rfl, small, rfl, rfl, Nat.le_refl _, Nat.zero_le _, by show 0 < 2 ^ 63; decide⟩
   ihave Hst : («$r0_ptr» ↦ (⟨W64 (stream : Int), W64 0, endStream, W64 0, W64 0, W64 0, section',
-    slice.nil, []⟩ : h2Stream) : IProp GF) $$ [«$r0»]
+    slice.nil, [], null, false⟩ : h2Stream) : IProp GF) $$ [«$r0»]
   · rw [show (0 : w64) = W64 0 by decide]
     iexact «$r0»
   ihave Hp : (p ↦ { pv with last' := W64 (stream : Int), streams' := streams } : IProp GF) $$ [Hp]
   · iexact Hp
   wp_bind (If _ (Val #true) _)
-  iapply wp_wand (Φ := fun answer => iprop(∃ refuses : Bool, ⌜answer = #refuses⌝ ∗ p_ptr ↦ p ∗
-    count_ptr ↦ count ∗ p ↦ { pv with last' := W64 (stream : Int), streams' := streams }))
+  iapply wp_wand (Φ := fun answer => iprop(∃ (refuses : Bool) (all : w64), ⌜answer = #refuses⌝ ∗
+    p_ptr ↦ p ∗ count_ptr ↦ all ∗
+    p ↦ { pv with last' := W64 (stream : Int), streams' := streams }))
     $$ [p count Hp]
   · dsimp only
     cases pv.stopping' with
     | true =>
       wp_auto
-      iexists true
+      iexists true, _
       iframe
       itrivial
     | false =>
       wp_auto
-      iexists _
+      iexists _, _
       iframe
       itrivial
-  iintro %answer ⟨%refuses, %isAnswer, p, count, Hp⟩
+  iintro %answer ⟨%refuses, %all, %isAnswer, p, count, Hp⟩
   subst isAnswer
   cases refuses with
   | true =>
@@ -710,11 +729,11 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p : L
         IProp GF) $$ [Hs Hcap Hall]
     · iapply ownOthers_add config C.onWire c heard streams «$r0_ptr» pointers serial.streams
       iframe
-    wp_apply wp_h2Conn_answer_arrived config C γ c R q h p «$r0_ptr» _ _
+    wp_apply wp_h2Conn_answer_arrived config C γ c R q h p «$r0_ptr» l jobs _ _
       (keeps (.arrived (H2.readRequest config.words fields []))) streams rest heard
       serial.streams []
       fields [] rfl rfl (Nat.not_lt.1 tooLong)
-      $$ [$Hinv $Hhandler Hserial $Hst $Hsection Hgiven $HR $Hothers] as %ok Hafter
+      $$ [$Hinv $Hhandler $Hjobs Hserial $Hst $Hsection Hgiven $HR $Hothers] as %ok Hafter
     · unfold H2.Kept.new
       isplitl [Hserial]
       · iexact Hserial
@@ -797,7 +816,8 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p : L
 
 /-- `receiveHeaders` reads a header section. If it completes a request, the handler gets the share
 of the connection while it runs. -/
-theorem wp_h2Conn_receiveHeaders (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p : Loc)
+theorem wp_h2Conn_receiveHeaders (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInterfaceOk)
+    (p l jobs : Loc)
     (streams s : GoSlice) (stream : Nat) (endStream : Bool) (block : Bytes)
     (small : stream < 2 ^ 31)
     {seen : H2.Reading H2.hpack.Table} {octets rest : Bytes}
@@ -806,15 +826,17 @@ theorem wp_h2Conn_receiveHeaders (R : Qp → IProp GF) (q : Qp) (h : GoInterface
       .piece (.block stream endStream block) rest)
     {serial : H2.Serial H2.hpack.Table} (agrees : serial.Agrees seen.state)
     (started : serial.started = true) :
-    {{ httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandlerUsing R C.pre C.post h ∗
+    {{ httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandle R C c h l ∗
+        structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
         ownHttp2 config.words H2.hpack C.onWire γ (tcpConn GF c) seen octets heard ∗
         ownConn config c p streams serial ∗
-        ownStreams config C.onWire c heard streams serial.streams ∗ R q }}
-      (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"receiveHeaders"))
-        (Val #((h2.pieceFrame (.block stream endStream block)).toGo s))) (Val #(interface.ok h)))
-    {{ (ok : Bool), RET #ok; R q ∗
+        ownStreams config C.onWire c heard streams serial.streams ∗ ownJobs R q jobs }}
+      (App (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"receiveHeaders"))
+        (Val #((h2.pieceFrame (.block stream endStream block)).toGo s))) (Val #l))
+        (Val #(interface.ok h)))
+    {{ (ok : Bool), RET #ok; ownJobs R q jobs ∗
         if ok then ownServed config C.onWire γ c p rest else True }} := by
-  wp_start as ⟨#Hinv, #Hhandler, Hc, Hp, Hstreams, HR⟩
+  wp_start as ⟨#Hinv, #Hhandler, #Hjobs, Hc, Hp, Hstreams, HR⟩
   iunfold ownConn at Hp
   icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
   obtain rfl := same.streams
@@ -858,9 +880,9 @@ theorem wp_h2Conn_receiveHeaders (R : Qp → IProp GF) (q : Qp) (h : GoInterface
   · rw [decide_true_of (by word)]
     wp_auto
     rw [← isFrame]
-    wp_apply wp_h2Conn_open config C γ c R q h p s section' stream endStream block long byClient
+    wp_apply wp_h2Conn_open config C γ c R q h p l jobs s section' stream endStream block long byClient
       small fields decoder heard next agrees started isNew isBlock isLong pv same
-      $$ [$Hinv $Hhandler $Hc $Hp $Hdecoder $Hdates $Hstreams $Hsection $HR] as %ok Hafter
+      $$ [$Hinv $Hhandler $Hjobs $Hc $Hp $Hdecoder $Hdates $Hstreams $Hsection $HR] as %ok Hafter
     iapply HΦ $$ Hafter
   rw [decide_false_of (by word)]
   wp_auto
@@ -1003,10 +1025,10 @@ theorem wp_h2Conn_receiveHeaders (R : Qp → IProp GF) (q : Qp) (h : GoInterface
   rw [Option.toList_some, List.singleton_append, decide_true_of isTrailer]
   icases BigSepL.bigSepL_singleton.1 $$ Hgiven with Hgiven
   wp_auto
-  wp_apply wp_h2Conn_answer_arrived config C γ c R q h p st _ _
+  wp_apply wp_h2Conn_answer_arrived config C γ c R q h p st l jobs _ _
     (keeps' (.arrived (H2.readRequest config.words request content))) pv.streams' rest heard front
     back request content rfl unsent headFits
-    $$ [$Hinv $Hhandler Hserial Hst Hfields Hcontent Hgiven $HR Hothers] as %ok Hafter
+    $$ [$Hinv $Hhandler $Hjobs Hserial Hst Hfields Hcontent Hgiven $HR Hothers] as %ok Hafter
   · isplitl [Hserial]
     · iexact Hserial
     iframe
