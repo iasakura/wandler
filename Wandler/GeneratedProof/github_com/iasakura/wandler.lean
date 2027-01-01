@@ -499,7 +499,7 @@ noncomputable instance h2Conn_access_load_dates (l : Loc) (v : github_com.iasaku
  by
   solve_pointsto_access_struct
 
-noncomputable instance h2Conn_access_store_dates (l : Loc) (v : github_com.iasakura.wandler.h2Conn) (dates' : github_com.iasakura.wandler.dateCache) :
+noncomputable instance h2Conn_access_store_dates (l : Loc) (v : github_com.iasakura.wandler.h2Conn) (dates' : Loc) :
     AccessStrict (PROP := IProp GF)
       (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"dates" l) v.dates' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"dates" l) dates' (DFrac.own 1))

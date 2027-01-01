@@ -138,7 +138,7 @@ class h2Conn.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   get_decoder : ∀ (x : h2Conn), go.IsGoStepPureDetTagged under (StructFieldGet h2Conn.underlying go!"decoder") #x (Val #(x.decoder'))
   set_decoder : ∀ (x : h2Conn) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet h2Conn.underlying go!"decoder") (PairV #x #y) (Val #(({ x with decoder' := y } : h2Conn)))
   get_dates : ∀ (x : h2Conn), go.IsGoStepPureDetTagged under (StructFieldGet h2Conn.underlying go!"dates") #x (Val #(x.dates'))
-  set_dates : ∀ (x : h2Conn) (y : dateCache), go.IsGoStepPureDetTagged under (StructFieldSet h2Conn.underlying go!"dates") (PairV #x #y) (Val #(({ x with dates' := y } : h2Conn)))
+  set_dates : ∀ (x : h2Conn) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet h2Conn.underlying go!"dates") (PairV #x #y) (Val #(({ x with dates' := y } : h2Conn)))
   get_started : ∀ (x : h2Conn), go.IsGoStepPureDetTagged under (StructFieldGet h2Conn.underlying go!"started") #x (Val #(x.started'))
   set_started : ∀ (x : h2Conn) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet h2Conn.underlying go!"started") (PairV #x #y) (Val #(({ x with started' := y } : h2Conn)))
   get_last : ∀ (x : h2Conn), go.IsGoStepPureDetTagged under (StructFieldGet h2Conn.underlying go!"last") #x (Val #(x.last'))

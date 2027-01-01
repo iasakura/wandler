@@ -653,7 +653,7 @@ structure h2Conn [GooseExts] where
   maxBody' : w64
   requestSeconds' : w64
   decoder' : Loc
-  dates' : dateCache
+  dates' : Loc
   started' : Bool
   last' : w64
   window' : w64
@@ -672,7 +672,7 @@ noncomputable instance h2Conn.zero_val [GooseExts] : ZeroVal h2Conn :=
 (go.field_decl.FieldDecl go!"maxBody" go.uint64),
 (go.field_decl.FieldDecl go!"requestSeconds" go.uint64),
 (go.field_decl.FieldDecl go!"decoder" (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.hpack.Decoder.ty)),
-(go.field_decl.FieldDecl go!"dates" dateCache.ty),
+(go.field_decl.FieldDecl go!"dates" (go.GoType.PointerType dateCache.ty)),
 (go.field_decl.FieldDecl go!"started" go.bool),
 (go.field_decl.FieldDecl go!"last" go.uint64),
 (go.field_decl.FieldDecl go!"window" go.uint64),

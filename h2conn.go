@@ -63,7 +63,7 @@ type h2Conn struct {
 	maxBody        uint64
 	requestSeconds uint64
 	decoder        *hpack.Decoder
-	dates          dateCache
+	dates          *dateCache
 	started        bool   // the client's first SETTINGS frame has arrived
 	last           uint64 // the greatest stream that the client has opened
 	window         uint64 // how many octets of DATA the client allows on the connection
@@ -87,6 +87,7 @@ func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) 
 		maxBody:        config.MaxBody,
 		requestSeconds: config.RequestSeconds,
 		decoder:        hpack.NewDecoder(),
+		dates:          &dateCache{},
 		window:         65535,
 		initial:        65535,
 		maxFrame:       16384,
