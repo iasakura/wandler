@@ -162,6 +162,21 @@ theorem _root_.Wandler.App.Run.prefix_follows {follows : A.State → A.State →
     | action _ _ _ _ => obtain ⟨rfl, step⟩ := moves; exact steps _ _ _ _ step
     | environment _ _ => obtain ⟨rfl, rfl, changes⟩ := moves; exact environment _ _ changes
 
+/-- After an action of a run, the state is one that comes before the last one. -/
+theorem _root_.Wandler.App.Run.action_follows {follows : A.State → A.State → Prop}
+    (refl : ∀ s, follows s s) (trans : ∀ s t u, follows s t → follows t u → follows s u)
+    (steps : ∀ s a x s', A.step s a x s' → follows s s')
+    (environment : ∀ s s', A.environment s s' → follows s s')
+    {trace : List (TraceItem A)} {state : A.State} {pending : A.Pending}
+    (run : A.Run trace state pending) {action : A.Action} {result : A.Result}
+    {stateBefore : A.State} (here : .action requestId action result stateBefore ∈ trace) :
+    ∃ stateAfter, A.step stateBefore action result stateAfter ∧ follows stateAfter state := by
+  obtain ⟨past, rest, rfl⟩ := List.append_of_mem here
+  rw [List.append_cons] at run
+  obtain ⟨stateAfter, _, run, sofar⟩ := run.prefix_follows refl trans steps environment
+  obtain ⟨_, _, _, rfl, step⟩ := run.snoc
+  exact ⟨stateAfter, step, sofar⟩
+
 theorem arrivesAfter (explains : A.Explains trace history) {laterId firstId : ReqId}
     (after : ArrivesAfter history laterId firstId) :
     ArrivesAfter (httpEvents trace) laterId firstId := by
@@ -207,18 +222,11 @@ theorem in_order (explains : A.Explains trace history) {follows : A.State → A.
     rcases List.mem_cons.1 here with here | here
     · cases here
     · exact here
-  obtain ⟨a, b, rfl⟩ := List.append_of_mem inPast
-  obtain ⟨c, d, rfl⟩ := List.append_of_mem inRest
-  rw [show a ++ .action firstId firstAction firstResult firstState :: b ++
-      .http (.resp firstId response) :: t2 ++ .http (.req laterId request) ::
-      (c ++ .action laterId laterAction laterResult laterState :: d) =
-    ((a ++ [.action firstId firstAction firstResult firstState]) ++ (b ++
-      .http (.resp firstId response) :: t2 ++ .http (.req laterId request) :: c)) ++
-      .action laterId laterAction laterResult laterState :: d by simp] at run
+  obtain ⟨t4, t5, rfl⟩ := List.append_of_mem inRest
+  rw [← List.cons_append, ← List.append_assoc] at run
   obtain ⟨_, _, _, run, -⟩ := run.at_action
-  obtain ⟨stateAfter, _, run, sofar⟩ := run.prefix_follows refl trans steps environment
-  obtain ⟨_, _, _, rfl, step⟩ := run.snoc
-  exact ⟨stateAfter, step, sofar⟩
+  exact run.action_follows refl trans steps environment
+    (List.mem_append_left _ (List.mem_append_left _ inPast))
 
 end App.Explains
 
