@@ -42,6 +42,9 @@ import Wandler.Service.Example
 import Wandler.Examples.GateServer
 import Wandler.Examples.GateNodes
 import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.shop
+import Wandler.Examples.ShopExample
+import Wandler.Examples.ShopStores
+import Wandler.Examples.ShopTenants
 import Wandler.Examples.TicketsHistory
 import Wandler.Examples.TicketsProof
 import Wandler.Examples.TicketsServer
