@@ -684,35 +684,29 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
     (streams : GoSlice) (receiving : Option H2.Unfinished) (octets : Bytes)
     (heard : List (Nat × Except Refusal Wandler.Request)) (front back : List H2.Kept)
     (request : Except Refusal Wandler.Request) (arrived : kept.progress = .arrived request)
-    (unsent : kept.sent = 0) (response : Response) (valid : response.Valid) (fields body : GoSlice)
-    (dq dq' : DFrac) (headOnly : Bool)
+    (unsent : kept.sent = 0) (response : Response) (valid : response.Valid) (fields : GoSlice)
+    (dq : DFrac) (headOnly : Bool)
     (isHead : headOnly = decide ((H2.RequestState.arrived request).method = ascii "HEAD")) :
     {{ httpInvAllAt config.words H2.hpack γ C ∗
         ownSerial config C γ c p streams receiving octets heard (front ++ kept :: back) ∗ st ↦ v ∗
-        fields ↦*{dq} response.fields.map Wandler.Field.toGo ∗ body ↦*{dq'} response.body ∗
+        fields ↦*{dq} response.fields.map Wandler.Field.toGo ∗
         owesAnswer C c heard kept.stream
           (response.onWire (H2.RequestState.arrived request).method) }}
       (App (App (App (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"respond"))
-        (Val #st)) (Val #(W64 (response.status : Int)))) (Val #fields)) (Val #body))
-        (Val #headOnly))
+        (Val #st)) (Val #(W64 (response.status : Int)))) (Val #fields))
+        (Val #(response.body : GoString))) (Val #headOnly))
     {{ (ok : Bool), RET #ok;
         if ok then ∃ kept,
           ownSerial config C γ c p streams receiving octets heard (front ++ kept :: back) ∗
           ownKept config C c heard st kept
         else True }} := by
-  wp_start as ⟨#Hinv, Hserial, Hst, Hfields, Hbody, Hdone⟩
+  wp_start as ⟨#Hinv, Hserial, Hst, Hfields, Hdone⟩
   unfold sending
   iunfold ownSerial at Hserial
   icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
   iunfold ownConn at Hp
   icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
-  ihave %Hbodylen := ownSlice_len $$ Hbody
   wp_auto
-  have isEmpty : decide (W64 (response.body.length : Int) = W64 0) =
-      decide (response.body = []) := by
-    have small := valid.1.2.1
-    rw [decide_eq_decide, ← List.length_eq_zero_iff]
-    constructor <;> intro h <;> word
   generalize isSized : Bool.or (!headOnly) (!decide (response.body = [])) = sized
   wp_join (v := #sized) at (if: _ then #true else _) with [headOnly body]
   · rw [← isSized]
@@ -720,11 +714,16 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
     | false => wp_auto; iframe; ipureintro; rfl
     | true =>
       wp_auto
-      rw [show body.len = W64 (response.body.length : Int) by word]
+      wp_apply github_com.mit_pdos.perennial.goose.model.strings.wp_string_len as %Hsmall
+      have isEmpty : decide (W64 (response.body.length : Int) = W64 0) =
+          decide (response.body = []) := by
+        rw [decide_eq_decide, ← List.length_eq_zero_iff]
+        constructor <;> intro h <;> word
       iframe
       ipureintro
       rw [← isEmpty]
       rfl
+  wp_apply github_com.mit_pdos.perennial.goose.model.strings.wp_string_len as %Hbodylen
   wp_apply wp_unixTime as %now -
   iunfold ownNotes at Hdates
   icases Hdates with ⟨Hdates, #Hnotes⟩
@@ -732,14 +731,13 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
   ihave Hdates : (ownNotes pv.dates' pv.log' pv.moved' : IProp GF) $$ [Hdates]
   · unfold ownNotes
     iframe Hdates Hnotes
-  rw [show body.len = W64 (response.body.length : Int) by word]
   wp_apply wp_h2ResponseFields (uint.nat now) response sized fields dq
     (by have := valid.1.2.1; omega) (by word) $$ Hfields as %section' ⟨Hsection, -⟩
   wp_apply hpack.wp_Encode $$ Hsection as -
   wp_bind (If _ _ _)
   iapply wp_wand (Φ := fun answer => iprop(⌜answer = executeVal⌝ ∗
     content_ptr ↦ (response.onWire (H2.RequestState.arrived request).method).body))
-    $$ [status body content Hbody]
+    $$ [status body content]
   · have onWire : (response.onWire (H2.RequestState.arrived request).method).body =
         if headOnly then [] else response.body := by
       unfold Response.onWire
@@ -771,7 +769,6 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
         ipureintro; rfl
       | false =>
         wp_auto
-        wp_apply wp_bytes_to_string $$ Hbody as -
         iframe content
         ipureintro; rfl
   iintro %answer ⟨%isAnswer, content⟩
@@ -902,11 +899,10 @@ theorem wp_h2Conn_refuse (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
   let bare : Response := { Response.refusal why with fields := [] }
   ihave Hnil : (slice.nil ↦* bare.fields.map Wandler.Field.toGo : IProp GF) $$ []
   · rw [show bare.fields.map Wandler.Field.toGo = [] from rfl]; iapply ownSlice_nil
-  wp_apply wp_string_to_bytes as %body ⟨Hbody, -⟩
   unfold refusedWith
   wp_apply wp_h2Conn_respond config C γ c p st v kept keeps streams receiving octets heard front
-    back (.error why) arrived unsent bare (by cases why <;> decide) slice.nil body _ _ false rfl
-    $$ [$Hinv $Hserial $Hst $Hnil $Hbody] as %ok Hafter
+    back (.error why) arrived unsent bare (by cases why <;> decide) slice.nil _ false rfl
+    $$ [$Hinv $Hserial $Hst $Hnil] as %ok Hafter
   · unfold owesAnswer
     iexists .error why
     isplitr

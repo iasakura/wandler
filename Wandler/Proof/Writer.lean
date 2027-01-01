@@ -134,7 +134,45 @@ theorem wp_ResponseWriter_Write_after (flushed : Bool) (w : Loc) (v : Response) 
     iframe
     ipureintro; rw [Hparts, List.append_assoc]
 
+theorem wp_ResponseWriter_Write (w : Loc) (v : Response) (p : GoString) :
+    {{ (ownWriter w v : IProp GF) }}
+      (App (Val (w @!! go.GoType.PointerType ResponseWriter.ty @!! go!"Write")) (Val #p))
+    {{ RET #(); ownWriter w { v with body := v.body ++ p } }} :=
+  wp_ResponseWriter_Write_after false w v p
+
+/-! ## A function as a handler -/
+
+/-- `HandlerFunc(f)` is a handler if `f` is one. -/
+theorem isHandler_HandlerFunc (pre : ReqId → Wandler.Request → IProp GF)
+    (post : ReqId → Wandler.Request → Response → IProp GF) (f : GoFunc) :
+    □ (∀ (w : Loc) (p : Loc) (i : ReqId) (r : Wandler.Request),
+      {{ ownRequest p r ∗ ownWriter w .initial ∗ pre i r }}
+        (App (App (Val #f) (Val #w)) (Val #p))
+      {{ (v : Response), RET #(); ownWriter w v ∗ ⌜v.Valid⌝ ∗ post i r v }})
+    ⊢ isHandler pre post (interface.mk HandlerFunc.ty #f) := by
+  unfold isHandler
+  iintro #Hf !> %w %p %i %r
+  wp_start as ⟨Hr, Hw, Hpre⟩
+  wp_auto
+  wp_apply Hf $$ [$Hr $Hw $Hpre] as %v Hv
+  iapply HΦ $$ Hv
+
 /-! ## The body, for the server -/
+
+omit package_sem in
+/-- A new writer has no body. -/
+theorem ownBody_nil (w : Loc) :
+    ⊢ structFieldRef ResponseWriter go!"first" w ↦ go!"" -∗
+      structFieldRef ResponseWriter go!"body" w ↦ slice.nil -∗ (ownBody w [] : IProp GF) := by
+  iintro Hfirst Hbody
+  unfold ownBody
+  iexists go!"", slice.nil, []
+  iframe
+  isplitl []
+  · iapply ownSlice_nil
+  isplitl []
+  · iapply ownSliceCap_nil
+  ipureintro; rfl
 
 /-- `w.size()` is the length of the body that `w` has. -/
 theorem wp_ResponseWriter_size (w : Loc) (bs : Bytes) :
@@ -180,17 +218,11 @@ theorem wp_ResponseWriter_take (w : Loc) (bs : Bytes) :
   wp_start as Hbody
   wp_auto
   wp_apply wp_ResponseWriter_content $$ Hbody as Hbody
-  unfold ownBody
+  iunfold ownBody at Hbody
   iNamed Hbody
   wp_auto
   iapply HΦ
-  iexists [], slice.nil, []
-  iframe
-  isplitl []
-  · iapply ownSlice_nil
-  isplitl []
-  · iapply ownSliceCap_nil
-  ipureintro; rfl
+  iapply ownBody_nil $$ HfirstAt HbodyAt
 
 end github_com.iasakura.wandler
 

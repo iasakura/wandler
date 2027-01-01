@@ -435,14 +435,7 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config :
         iframe
         rw [List.map_nil]
         isplitl [first body]
-        · unfold ownBody
-          iexists go!"", slice.nil, []
-          iframe
-          isplitl []
-          · iapply ownSlice_nil
-          isplitl []
-          · iapply ownSliceCap_nil
-          ipureintro; rfl
+        · iapply ownBody_nil $$ first body
         isplitl []
         · iapply ownSlice_nil
         · iapply ownSliceCap_nil
