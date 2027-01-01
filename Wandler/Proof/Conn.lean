@@ -110,8 +110,9 @@ theorem Http1Conn.wp_ReadFull (c n : w64) (rs ss : Bytes) :
   iapply HΦ $$ H
 
 theorem Http1Conn.wp_Write (c : w64) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
-    (m : Except Refusal Wandler.Request) (v : Response) (ended : Bool) (last : b = [] → ended = true)
-    (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v (a ++ d ++ b))
+    (m : Except Refusal Wandler.Request) (v : Response) (ended : Bool)
+    (last : b = [] → ended = true) (hss : Sent limits rs buf ss n told)
+    (hr : Renders (questionOf m) v (a ++ d ++ b))
     (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m) :
     {{ K.inv ∗ K.own c rs (ss ++ a) ∗ C.owed ⟨tcpConn GF c, n⟩ v ended m }}
       (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(d : GoString)))

@@ -49,7 +49,7 @@ def beforeHead (config : Config) (p : Loc) (bs : Bytes) : IProp GF :=
     s ↦* bs ∗ ownSliceCap w8 s (DFrac.own 1) ∗ ⌜Searched bs searched⌝)
 
 /-- The reader at `p` has the bytes `bs`. It has read the head at their start, which says that the
-body has `n` bytes, and `buf ++ more` is what follows the head. Only the field `rest` has `more`. It is
+body has `n` bytes, and `buf ++ more` is what follows the head. `more` is in the field `rest`. It is
 empty, or the body ends with it. -/
 def afterHead (config : Config) (p : Loc) (bs : Bytes) : IProp GF :=
   iprop(∃ (s : GoSlice) (buf more : Bytes) (request : Loc) (r : Wandler.Request) (n : Nat)
@@ -1411,7 +1411,8 @@ theorem wp_requestReader_next (config : Config) (p : Loc) (bs : Bytes) :
       iapply HΦ
       ipureintro; rfl
     · subst Hverdict
-      icases afterHead_open $$ Hp with ⟨%s, %more, %request, %length, %left, %ended, %size, -, Hp, Hback⟩
+      icases afterHead_open $$ Hp with ⟨%s, %more, %request, %length, %left, %ended, %size, -, Hp,
+        Hback⟩
       rw [decide_true_of rfl]
       wp_auto
       ihave Hp := Hback $$ Hp

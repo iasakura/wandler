@@ -50,6 +50,36 @@ func TestReadMax(t *testing.T) {
 	}
 }
 
+// ReadFull takes no memory for what the client has not sent.
+func TestReadFullMax(t *testing.T) {
+	l := listen(t)
+	n := tcp.AddListener(l)
+	defer tcp.CloseListener(n)
+	client, err := net.Dial("tcp", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := tcp.Accept(n, 1)
+	defer tcp.Close(c)
+	if data, ok := tcp.ReadFull(c, 0); ok {
+		t.Errorf("ReadFull(c, 0) = %q", data)
+	}
+	sent := strings.Repeat("0123456789", most/2)
+	go func() {
+		client.Write([]byte(sent))
+		client.Close()
+	}()
+	if data, ok := tcp.ReadFull(c, math.MaxUint64); ok {
+		t.Errorf("ReadFull returned %d bytes", len(data))
+	}
+	if got := readAll(t, tcp.Read, c, len(sent)); got != sent {
+		t.Error("not the data that the client sent")
+	}
+	if data, ok := tcp.Read(c, 1); ok {
+		t.Errorf("Read after the end = %q", data)
+	}
+}
+
 func TestReadDialedMax(t *testing.T) {
 	l := listen(t)
 	c, ok := tcp.Dial(l.Addr().String())

@@ -101,10 +101,13 @@ theorem wp_writeOp_all1 (c : w64) (rs buf ss a d b : Bytes) (n : Nat) (told : Bo
     (m : Except Refusal Wandler.Request) (v : Response) (ended : Bool)
     (last : b = [] → ended = true)
     (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v (a ++ d ++ b))
-    (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m) (Φ : val → IProp GF) :
-    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ (tcpConn GF c) rs (ss ++ a) -∗ C.toStream.owed ⟨tcpConn GF c, n⟩ v ended m -∗
+    (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m)
+    (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ (tcpConn GF c) rs (ss ++ a) -∗
+      C.toStream.owed ⟨tcpConn GF c, n⟩ v ended m -∗
       (∀ ok : Bool,
-        (if ok then ownHttp1 γ (tcpConn GF c) rs (ss ++ a ++ d) ∗ (⌜b = []⌝ ∨ C.toStream.owed ⟨tcpConn GF c, n⟩ v ended m)
+        (if ok then ownHttp1 γ (tcpConn GF c) rs (ss ++ a ++ d) ∗
+            (⌜b = []⌝ ∨ C.toStream.owed ⟨tcpConn GF c, n⟩ v ended m)
           else True) -∗ Φ #ok) -∗
       WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(d : GoString)))) {{ Φ }} := by
   iintro #Hinv Hc Howed HΦ

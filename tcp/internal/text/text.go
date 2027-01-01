@@ -68,9 +68,10 @@ const (
 // ReadFull waits for n bytes and returns them. n is not 0. If it fails, the next Read returns the bytes that
 // have come, or fails too if there are none.
 //
-// The caller says n before the client has sent anything, so the client may have made it up. So ReadFull
-// has never more memory for it than firstPart, or growth times what the client has sent. Most
-// of the bytes are copied once, or not at all: from the buffer that became full, into the next.
+// n may come from the client, who has to send nothing for it, and could open many connections. So ReadFull
+// never has a buffer that is larger than firstPart and than growth times what the client has sent. A buffer
+// that is full is copied into the next: with 4 times the size each time, all copies together are less than a
+// third of the largest buffer if that is full, and less than 4 thirds of what was sent.
 func (c *Conn) ReadFull(n uint64) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -163,8 +164,8 @@ func (c *Conn) WriteBoth(head string, body string) error {
 	return c.Write(body[n:])
 }
 
-// joined is the length of the longest body that WriteBoth copies: for these, a copy takes less time than
-// to give the operating system two parts.
+// joined is the length of the longest body that WriteBoth copies. Without TLS, sending up to 16 KiB took
+// about the same time with the copy and without it. With TLS, the copy saves a record.
 const joined = 4 << 10
 
 // bytesOf returns the bytes of s without a copy. Nothing may write to them.

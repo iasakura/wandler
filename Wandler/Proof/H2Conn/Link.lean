@@ -489,7 +489,8 @@ theorem wp_h2Link_handle (γs : ServerNames) (h : GoInterfaceOk) (mu : internal.
   · iPkgInit
   wp_apply wp_callHandler_stream R C.pre C.toStream.mayGive h w _ ⟨tcpConn GF c, uint.nat stream⟩
     request share (partsTaken job w request) (partsLost w)
-    $$ [$Hhandler $Hr status fields first body flushed begun lost Hturn $Hflush $Hpre $HR] as ⟨Hw, HR⟩
+    $$ [$Hhandler $Hr status fields first body flushed begun lost Hturn $Hflush $Hpre $HR]
+    as ⟨Hw, HR⟩
   · unfold ownStreamWriter ownWriterAfter Response.initial
     iexists [], []
     isplitr

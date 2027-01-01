@@ -111,16 +111,19 @@ theorem wp_SetIdleTimeout (c seconds : w64) :
   itrivial
 
 /-- `d` is a piece of the bytes `a ++ d ++ b` of a response, and the whole of it if `a` and `b` are
-empty. What is owed for the response is taken with the last piece. This is the operation `Write` of the
-model, which `tcp.Write` and `tcp.WriteBoth` are. -/
+empty. What is owed for the response is taken with the last piece. This is the operation `Write` of
+the model, which `tcp.Write` and `tcp.WriteBoth` are. -/
 theorem wp_writeOp (limits : Limits) (C : StreamContract GF) (γ : GName) (c : w64)
     (rs buf ss a d b : Bytes) (n : Nat) (told : Bool) (m : Except Refusal Wandler.Request)
     (v : Response) (ended : Bool) (last : b = [] → ended = true)
     (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v (a ++ d ++ b))
-    (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m) (Φ : val → IProp GF) :
-    ⊢ httpInvAt limits γ C -∗ ownConn γ (tcpConn GF c) rs (ss ++ a) -∗ C.owed ⟨tcpConn GF c, n⟩ v ended m -∗
+    (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m)
+    (Φ : val → IProp GF) :
+    ⊢ httpInvAt limits γ C -∗ ownConn γ (tcpConn GF c) rs (ss ++ a) -∗
+      C.owed ⟨tcpConn GF c, n⟩ v ended m -∗
       (∀ ok : Bool,
-        (if ok then ownConn γ (tcpConn GF c) rs (ss ++ a ++ d) ∗ (⌜b = []⌝ ∨ C.owed ⟨tcpConn GF c, n⟩ v ended m)
+        (if ok then ownConn γ (tcpConn GF c) rs (ss ++ a ++ d) ∗
+            (⌜b = []⌝ ∨ C.owed ⟨tcpConn GF c, n⟩ v ended m)
           else True) -∗ Φ #ok) -∗
       WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(d : GoString)))) {{ Φ }} := by
   iintro #Hinv Hc Howed HΦ

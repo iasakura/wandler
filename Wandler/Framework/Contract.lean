@@ -451,8 +451,8 @@ def ownRequest (p : Loc) (r : Request) : IProp GF :=
     p ↦ wandler.Request.mk r.method r.target fields r.body r.proto addr ∗
     fields ↦* r.fields.map Field.toGo)
 
-/-- The writer at `p` has the body `bs`. It is in two parts: the string of the first `Write`, and the
-bytes of the others. -/
+/-- The writer at `p` has the body `bs`. It is in two parts: the string of the first `Write`, and
+the bytes of the others. -/
 def ownBody (p : Loc) (bs : Bytes) : IProp GF :=
   iprop(∃ (first : GoString) (body : GoSlice) (more : Bytes),
     "HfirstAt" ∷ structFieldRef wandler.ResponseWriter go!"first" p ↦ first ∗

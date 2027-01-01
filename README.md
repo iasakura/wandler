@@ -534,7 +534,9 @@ not that it advances. Linux's stops while the computer sleeps, so what expires t
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
 nothing that `Wandler/Net/Impl.lean` does not allow, where what `tcp.Wait` has read ahead counts as
-received when `tcp.Read` returns it (in the model `tcp.Wait` does nothing), and the models of
+received when `tcp.Read` returns it (in the model `tcp.Wait` does nothing), what `tcp.ReadFull` waits for
+counts as received when it returns all of it (in the model it is `tcp.Read`), and `tcp.WriteBoth` of two
+strings is `tcp.Write` of the two joined, and the models of
 `random`, `waitForSignal` and `fail` in `cmd/docs/main.go` and `cmd/docstls/main.go`, of
 `waitAnHour` and `fail` in `cmd/expiry/main.go`, of `fail` in `cmd/first/main.go` and
 `cmd/stock/main.go`, and of `waitAWhile` and `fail` in `cmd/news/main.go`. That tokens are hard to guess
