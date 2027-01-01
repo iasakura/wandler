@@ -483,8 +483,9 @@ theorem not_connectionSpecific_of_addable {field : Field} (addable : field.Addab
 /-- What Wandler writes for the response `v` of a handler (`responseSection`) is read as what a
 client gets of `v` (`Response.onWire`, as in HTTP/1.1): with its type, and without its content if the
 request was HEAD. -/
-theorem isResponse_responseSection {method : Bytes} {v : Response} (valid : v.Valid) :
-    IsResponse method (responseSection v) (v.onWire method).body (v.onWire method) := by
+theorem isResponse_responseSection {method : Bytes} {v : Response} (valid : v.Valid)
+    (sized : Bool := true) :
+    IsResponse method (responseSection v sized) (v.onWire method).body (v.onWire method) := by
   have addable : ∀ field ∈ v.sentFields, field.Addable := sentFields_addable valid
   have sent : ∀ field ∈ v.sentFields, field ∈ v.fields ∨ field = defaultType := fun field mem => by
     unfold Response.sentFields at mem
@@ -514,22 +515,30 @@ theorem isResponse_responseSection {method : Bytes} {v : Response} (valid : v.Va
     ⟨(addable field mem).1, lowerCase field mem⟩
   unfold responseSection
   rw [lower]
-  by_cases noBody : v.noBody = true
-  · -- No content, and no `content-length`.
-    rw [ite_eq_left noBody, List.nil_append]
-    have isEmpty : (v.onWire method).body = [] := by
+  by_cases says : (sized && !v.noBody) = true
+  rotate_left
+  · -- No `content-length`.
+    rw [ite_eq_right says, List.nil_append]
+    have same : v.onWire method =
+        ⟨v.status, v.sentFields.filter (!·.isReserved), (v.onWire method).body⟩ := by
+      rw [kept]
+      rfl
+    conv => rhs; rw [same]
+    refine .response ⟨_, rfl, status, Bytes.toNat?_ofNat _, plain⟩ final validFields noConnection
+      noTe ?_ (fun _ => noLength)
+    split
+    · next without =>
       unfold Response.onWire
       split
       · rfl
-      · exact empty noBody
-    have same : v.onWire method = ⟨v.status, v.sentFields.filter (!·.isReserved), []⟩ := by
-      rw [kept, ← isEmpty]
-      rfl
-    rw [isEmpty, same]
-    exact .response ⟨_, rfl, status, Bytes.toNat?_ofNat _, plain⟩ final validFields noConnection
-      noTe (by rw [ite_eq_left (.inr noBody)]) (fun _ => noLength)
+      · next notHead => exact empty (without.resolve_left notHead)
+    · intro value mem
+      rw [noLength] at mem
+      cases mem
   · -- `content-length` is the length of the handler's content.
-    rw [ite_eq_right noBody]
+    have noBody : ¬ v.noBody = true := by
+      intro h; rw [h, Bool.not_true, Bool.and_false] at says; cases says
+    rw [ite_eq_left says]
     have length : (lengthField v).WellFormed := lengthField_wellFormed v
     have lowerName : Bytes.toLower (ascii "content-length") = ascii "content-length" := by decide
     have notTe : ascii "content-length" ≠ ascii "te" := by decide

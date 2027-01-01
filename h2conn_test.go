@@ -89,6 +89,32 @@ func TestHTTP2Client(t *testing.T) {
 	}
 }
 
+// If the handler writes no body for a HEAD request, the response does not say that the body is empty:
+// the response to GET has one. The connection goes on.
+func TestHTTP2HeadWithoutLength(t *testing.T) {
+	addr := serveAllWith(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		if r.Method == "GET" {
+			w.Write("hello")
+		}
+	}, wandler.Config{})
+	client := h2Client(t)
+	for _, test := range []struct {
+		method string
+		length int64
+	}{{"HEAD", -1}, {"GET", 5}, {"HEAD", -1}, {"POST", 0}} {
+		request, err := http.NewRequest(test.method, "http://"+addr+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := client.Do(request)
+		bodyOf(t, response, err)
+		if response.ProtoMajor != 2 || response.StatusCode != 200 || response.ContentLength != test.length {
+			t.Errorf("%s: %s %s, Content-Length %d", test.method, response.Proto, response.Status,
+				response.ContentLength)
+		}
+	}
+}
+
 // Bodies that are larger than the windows arrive in both directions, also on many streams at a time.
 func TestHTTP2LargeBodies(t *testing.T) {
 	addr := serveAllWith(t, func(w *wandler.ResponseWriter, r *wandler.Request) {

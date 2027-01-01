@@ -304,9 +304,9 @@ def answer (line : String) : String :=
     toString (decide (H2.IsTrailerSection (readFields fields.toList)))
   else if let ["h2-expects", fields] := words then
     toString (decide (H2.ExpectsContinue (readFields fields.toList)))
-  else if let ["h2-response", now, status, fields, body] := words then
+  else if let ["h2-response", now, status, fields, body, sized] := words then
     writeFields (H2.datedSection (now.toNat?.getD 0)
-      ⟨status.toNat?.getD 0, readFields fields.toList, ofHex body.toList⟩)
+      ⟨status.toNat?.getD 0, readFields fields.toList, ofHex body.toList⟩ (sized == "true"))
   else if let "kv" :: steps := words then answerKv (steps.filter (!·.isEmpty))
   else if let "h2-history" :: head :: body :: events := words then
     answerH2History ⟨head.toNat?.getD 0, body.toNat?.getD 0, 0⟩ events

@@ -31,12 +31,13 @@ def lowered (field : Wandler.Field) : Wandler.Field := ⟨Bytes.toLower field.na
 
 /-- The header section of a response. `date` is the line of the date that HTTP/1.1 sends, so one
 `dateCache` serves both versions. -/
-theorem wp_h2ResponseFields (now : Nat) (v : Response) (fields : GoSlice) (dq : DFrac)
-    (hv : v.status < 2 ^ 64) (hb : v.body.length < 2 ^ 64) :
+theorem wp_h2ResponseFields (now : Nat) (v : Response) (sized : Bool) (fields : GoSlice)
+    (dq : DFrac) (hv : v.status < 2 ^ 64) (hb : v.body.length < 2 ^ 64) :
     {{ (fields ↦*{dq} v.fields.map Wandler.Field.toGo : IProp GF) }}
-      (App (App (App (App (Val (@! h2ResponseFields)) (Val #(W64 (v.status : Int))))
-        (Val #fields)) (Val #(W64 (v.body.length : Int)))) (Val #(Wandler.dateLine now)))
-    {{ (out : GoSlice), RET #out; out ↦* (H2.datedSection now v).map Wandler.Field.toHpack ∗
+      (App (App (App (App (App (Val (@! h2ResponseFields)) (Val #(W64 (v.status : Int))))
+        (Val #fields)) (Val #(W64 (v.body.length : Int)))) (Val #sized))
+        (Val #(Wandler.dateLine now)))
+    {{ (out : GoSlice), RET #out; out ↦* (H2.datedSection now v sized).map Wandler.Field.toHpack ∗
         fields ↦*{dq} v.fields.map Wandler.Field.toGo }} := by
   wp_start as Hs
   have Hno : Bool.or (decide (W64 (v.status : Int) = W64 204))
@@ -52,27 +53,32 @@ theorem wp_h2ResponseFields (now : Nat) (v : Response) (fields : GoSlice) (dq : 
   · ipureintro; rfl
   iintro %out₀ ⟨Hout, Hcap⟩
   wp_auto
-  wp_apply wp_noBody
-  rw [Hno]
   generalize Hb : v.noBody = nb
+  generalize Hc : (sized && !nb) = c
+  wp_join (v := #c) at (if: _ then _ else #false) with [status]
+  · cases sized with
+    | false => wp_auto; iframe; ipureintro; rw [← Hc]
+    | true =>
+      wp_auto
+      wp_apply wp_noBody
+      rw [Hno, Hb]
+      iframe
+      ipureintro; rw [← Hc]
   have Hone : [(⟨go!":status", Bytes.ofNat v.status⟩ : hpack.Field)] =
       [(⟨ascii ":status", Bytes.ofNat v.status⟩ : Wandler.Field)].map Wandler.Field.toHpack := rfl
   rw [Hone]
   clear Hone
   generalize Hstart : [(⟨ascii ":status", Bytes.ofNat v.status⟩ : Wandler.Field)] = start
-  generalize Hmore : start ++ (if nb then []
-    else [(⟨ascii "content-length", Bytes.ofNat v.body.length⟩ : Wandler.Field)]) = more
-  generalize Hc : (!nb) = c
+  generalize Hmore : start ++ (if c then
+    [(⟨ascii "content-length", Bytes.ofNat v.body.length⟩ : Wandler.Field)] else []) = more
   wp_join iprop(∃ out : GoSlice, "out" ∷ out_ptr ↦ out ∗
       "Hout" ∷ out ↦* more.map Wandler.Field.toHpack ∗
       "Hcap" ∷ ownSliceCap hpack.Field out (DFrac.own 1)) with [out Hout Hcap length] as Hh
-  · obtain rfl : nb = true := by cases nb <;> simp_all
-    rw [ite_eq_left rfl, List.append_nil] at Hmore
+  · rw [ite_eq_right (by simp_all), List.append_nil] at Hmore
     subst Hmore
     iexists _
     iframe
-  · obtain rfl : nb = false := by cases nb <;> simp_all
-    rw [ite_eq_right (show ¬ false = true by decide)] at Hmore
+  · rw [ite_eq_left (by simp_all)] at Hmore
     wp_apply wp_decimal
     rw [show uint.nat (W64 (v.body.length : Int)) = v.body.length by word]
     wp_apply wp_slice_literal
@@ -143,6 +149,7 @@ theorem wp_h2ResponseFields (now : Nat) (v : Response) (fields : GoSlice) (dq : 
     iframe
     ipureintro; rfl
   wp_for HI
+  cleanup_bool_decide
   cases after with
   | nil =>
     rw [List.append_nil] at Hsplit
@@ -151,10 +158,10 @@ theorem wp_h2ResponseFields (now : Nat) (v : Response) (fields : GoSlice) (dq : 
     wp_apply wp_lookup fields v.fields go!"content-type" $$ Hs as Hs
     wp_apply wp_noBody
     rw [Hno, Hb]
-    have Hsection : H2.datedSection now v = (dated ++ before.map lowered) ++
+    have Hsection : H2.datedSection now v sized = (dated ++ before.map lowered) ++
         if !nb && decide (Fields.values v.fields (ascii "content-type") = []) then
           [Wandler.defaultType] else [] := by
-      rw [← Hsplit, H2.datedSection, Response.sentFields, Hb, ← Hdated, ← Hmore, ← Hstart]
+      rw [← Hsplit, H2.datedSection, Response.sentFields, Hb, Hc, ← Hdated, ← Hmore, ← Hstart]
       have Htype : (⟨Bytes.toLower Wandler.defaultType.name, Wandler.defaultType.value⟩ :
           Wandler.Field) = Wandler.defaultType := by decide
       cases nb <;> by_cases h : Fields.values v.fields (ascii "content-type") = [] <;>

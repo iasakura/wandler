@@ -578,10 +578,27 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
   icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
   ihave %Hbodylen := ownSlice_len $$ Hbody
   wp_auto
+  have isEmpty : decide (W64 (response.body.length : Int) = W64 0) =
+      decide (response.body = []) := by
+    have small := valid.1.2.1
+    rw [decide_eq_decide, ← List.length_eq_zero_iff]
+    constructor <;> intro h <;> word
+  generalize isSized : Bool.or (!headOnly) (!decide (response.body = [])) = sized
+  wp_join (v := #sized) at (if: _ then #true else _) with [headOnly body]
+  · rw [← isSized]
+    cases headOnly with
+    | false => wp_auto; iframe; ipureintro; rfl
+    | true =>
+      wp_auto
+      rw [show body.len = W64 (response.body.length : Int) by word]
+      iframe
+      ipureintro
+      rw [← isEmpty]
+      rfl
   wp_apply wp_unixTime as %now -
   wp_apply wp_dateCache_at $$ Hdates as Hdates
   rw [show body.len = W64 (response.body.length : Int) by word]
-  wp_apply wp_h2ResponseFields (uint.nat now) response fields dq
+  wp_apply wp_h2ResponseFields (uint.nat now) response sized fields dq
     (by have := valid.1.2.1; omega) (by word) $$ Hfields as %section' ⟨Hsection, -⟩
   wp_apply hpack.wp_Encode $$ Hsection as -
   wp_bind (If _ _ _)
@@ -625,12 +642,12 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
   iintro %answer ⟨%isAnswer, content⟩
   subst isAnswer
   have isResponse := H2.isResponse_datedSection (method := (H2.RequestState.arrived request).method)
-    (uint.nat now) valid
+    (uint.nat now) valid sized
   generalize isAnswer : response.onWire (H2.RequestState.arrived request).method = answer
     at isResponse ⊢
   obtain ⟨server, maySend, next⟩ := agrees.sendHead isAll arrived
     (Hpack.encode_ok seen.state.peer.headerTableSize seen.state.server.encoder
-      (H2.datedSection (uint.nat now) response)) (Hpack.encode_signals _ _ _) isResponse
+      (H2.datedSection (uint.nat now) response sized)) (Hpack.encode_signals _ _ _) isResponse
   have isStream := agrees.isStream (kept := kept) (by rw [isAll]; simp)
   wp_auto
   ihave Hst : (st ↦ (⟨v.id', W64 1, v.ended', v.credit', v.sent', v.consumed', slice.nil,
@@ -639,7 +656,7 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
   have sizes := agrees.sizes
   rw [keeps.id, same.maxFrame]
   wp_apply h2.wp_EncodeBlock kept.stream (decide (answer.body = []))
-    (Hpack.encode (H2.datedSection (uint.nat now) response)) serial.maxFrame isStream
+    (Hpack.encode (H2.datedSection (uint.nat now) response sized)) serial.maxFrame isStream
     ⟨by omega, by omega⟩
   icases completes_lastPart C c heard kept.stream answer answer.body $$ Hdone with ⟨Hended, Hdone⟩
   wp_apply wp_h2Conn_write config C γ c p pv same.number seen octets heard _ server _

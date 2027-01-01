@@ -229,11 +229,12 @@ func isH2Trailer(fields []hpack.Field) bool {
 }
 
 // h2ResponseFields is the header section of a response (section 8.3.2). length is the length of the
-// body that the handler wrote, also if it is not sent, in the response to a HEAD request. date is the
-// line of Date, as dateLine gives it. The fields are the same as those of renderResponse.
-func h2ResponseFields(status uint64, fields []Field, length uint64, date string) []hpack.Field {
+// body that the handler wrote, also if it is not sent, in the response to a HEAD request. If sized is
+// false, the section does not say the length. date is the line of Date, as dateLine gives it. The
+// fields are the same as those of renderResponse.
+func h2ResponseFields(status uint64, fields []Field, length uint64, sized bool, date string) []hpack.Field {
 	out := []hpack.Field{{Name: ":status", Value: decimal(status)}}
-	if !noBody(status) {
+	if sized && !noBody(status) {
 		out = append(out, hpack.Field{Name: "content-length", Value: decimal(length)})
 	}
 	if date != "" {
