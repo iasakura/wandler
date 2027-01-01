@@ -227,137 +227,114 @@ theorem decode_eq_none {table : hpack.Table} {block : Bytes} :
 
 /-! ## What a piece of the client does, as a function -/
 
-open Classical in
 /-- What a field block does. -/
 noncomputable def receiveBlock (hpack : Compression) (state : State hpack.Table) (stream : Nat)
     (endStream : Bool) (block : Bytes) : Outcome hpack.Table :=
-  match decode hpack state.decoder block with
+  match decode hpack state.client.decoder block with
   | none => .error .compressionError
   | some (fields, decoder) =>
-    match state.streams stream with
-    | none =>
-      if state.Idle stream then
-        if byClient stream then
-          if ∃ last, state.goaway = some last ∧ last < stream then
-            .next { state with decoder, lastStream := stream } none
-          else if endStream = true then
-            .next
-              ({ state with decoder, lastStream := stream }.setStream stream
-                (some ⟨.arrived (arrival fields []), .none, state.client.initialWindowSize⟩))
-              (some (stream, arrival fields []))
-          else
-            .next
-              ({ state with decoder, lastStream := stream }.setStream stream
-                (some ⟨.started fields [], .none, state.client.initialWindowSize⟩))
-              none
-        else .error .protocolError
-      else if state.Discards stream then .next { state with decoder } none
-      else .error .protocolError
-    | some found =>
-      match found.request with
-      | .started requestFields content =>
+    if ¬ byClient stream then .error .protocolError
+    else if state.client.lastStream < stream then
+      if endStream = true then
+        .next
+          ({ state.client with decoder, lastStream := stream }.setRequest stream
+            (.arrived (arrival fields [])))
+          (state.server.hears stream (arrival fields []))
+      else
+        .next
+          ({ state.client with decoder, lastStream := stream }.setRequest stream
+            (.started fields []))
+          none
+    else
+      match state.client.requests stream with
+      | none => .error .protocolError
+      | some (.started requestFields content) =>
         if endStream = true then
           .next
-            ({ state with decoder }.setStream stream
-              { found with
-                request :=
-                  .arrived (if IsTrailerSection fields then arrival requestFields content
-                    else none) }.closedIfEnded)
-            (some (stream, if IsTrailerSection fields then arrival requestFields content else none))
+            ({ state.client with decoder }.setRequest stream
+              (.arrived (if IsTrailerSection fields then arrival requestFields content else none)))
+            (state.server.hears stream
+              (if IsTrailerSection fields then arrival requestFields content else none))
         else
-          .next
-            ({ state with decoder }.setStream stream (some { found with request := .refused }))
-            (some (stream, none))
-      | _ => .next { state with decoder } none
+          .next ({ state.client with decoder }.setRequest stream .refused)
+            (state.server.hears stream none)
+      | some _ => .next { state.client with decoder } none
 
 variable {Table : Type}
 
-open Classical in
 /-- What a DATA frame does. -/
 noncomputable def receiveData (state : State Table) (stream : Nat) (endStream : Bool)
     (data : Bytes) : Outcome Table :=
-  if state.Idle stream then .error .protocolError
+  if state.client.Idle stream then .error .protocolError
   else
-    match state.streams stream with
-    | none => .next state none
-    | some found =>
-      match found.request with
-      | .started fields content =>
-        if endStream = true then
-          .next
-            (state.setStream stream
-              { found with
-                request := .arrived (arrival fields (content ++ data)) }.closedIfEnded)
-            (some (stream, arrival fields (content ++ data)))
-        else
-          .next
-            (state.setStream stream
-              (some { found with request := .started fields (content ++ data) }))
-            none
-      | _ => .next state none
+    match state.client.requests stream with
+    | some (.started fields content) =>
+      if endStream = true then
+        .next (state.client.setRequest stream (.arrived (arrival fields (content ++ data))))
+          (state.server.hears stream (arrival fields (content ++ data)))
+      else .next (state.client.setRequest stream (.started fields (content ++ data))) none
+    | _ => .next state.client none
 
-open Classical in
+/-- What a RST_STREAM frame does. -/
+def receiveReset (state : State Table) (stream : Nat) : Outcome Table :=
+  if state.client.Idle stream then .error .protocolError
+  else
+    match state.client.requests stream with
+    | some (.started _ _) => .next (state.client.setRequest stream .failed) none
+    | _ => .next state.client none
+
 /-- What a SETTINGS frame does. -/
-noncomputable def receiveSettings (state : State Table) (settings : List (Nat × Nat)) :
-    Outcome Table :=
-  match state.client.setAll settings with
+def receiveSettings (state : State Table) (settings : List (Nat × Nat)) : Outcome Table :=
+  match (state.client.settings.getLastD {}).setAll settings with
   | .error code => .error code
-  | .ok client =>
-    if ∃ identifier stream, state.streams identifier = some stream ∧
-        maxWindow <
-          stream.window + ((client.initialWindowSize : Int) - state.client.initialWindowSize) then
-      .error .flowControlError
-    else
-      .next
-        ({ state with
-            clientStarted := true, client,
-            unacknowledged := state.unacknowledged ++ [client.headerTableSize] }.adjustWindows
-          ((client.initialWindowSize : Int) - state.client.initialWindowSize))
-        none
+  | .ok next =>
+    .next { state.client with started := true, settings := state.client.settings ++ [next] } none
 
-open Classical in
 /-- What a WINDOW_UPDATE frame does. -/
-noncomputable def receiveWindowUpdate (state : State Table) (stream increment : Nat) :
-    Outcome Table :=
-  if stream = 0 then
-    if state.window + increment ≤ maxWindow then
-      .next { state with window := state.window + increment } none
-    else .error .flowControlError
-  else if state.Idle stream then .error .protocolError
+def receiveWindowUpdate (state : State Table) (stream increment : Nat) : Outcome Table :=
+  if stream = 0 then .next { state.client with credit := state.client.credit + increment } none
+  else if state.client.Idle stream then .error .protocolError
   else
-    match state.streams stream with
-    | none => .next state none
-    | some found =>
-      if found.window + increment ≤ maxWindow then
-        .next (state.setStream stream (some { found with window := found.window + increment }))
-          none
-      else .next (state.setStream stream (some { found with request := .failed })) none
+    .next
+      { state.client with
+        streamCredit := fun other =>
+          if other = stream then state.client.streamCredit other + increment
+          else state.client.streamCredit other }
+      none
 
-open Classical in
 /-- What a frame that is a piece does. HEADERS and CONTINUATION frames are never pieces
 (`assemble`), so what stands for them here does not matter. -/
 noncomputable def receiveFrame (state : State Table) : Frame → Outcome Table
   | .data stream endStream data _ => receiveData state stream endStream data
-  | .rstStream stream _ =>
-    if state.Idle stream then .error .protocolError else .next (state.setStream stream none) none
+  | .rstStream stream _ => receiveReset state stream
   | .settings settings => receiveSettings state settings
-  | .settingsAck => .next state none
+  | .settingsAck => .next state.client none
   | .pushPromise .. => .error .protocolError
   | .ping ack data =>
-    if ack = true then .next state none
-    else .next { state with pings := state.pings ++ [data] } none
-  | .goaway .. => .next state none
+    if ack = true then .next state.client none
+    else .next { state.client with pings := state.client.pings ++ [data] } none
+  | .goaway .. => .next state.client none
   | .windowUpdate stream increment => receiveWindowUpdate state stream increment
-  | .priority .. => .next state none
-  | .unknown .. => .next state none
+  | .priority .. => .next state.client none
+  | .unknown .. => .next state.client none
   | .headers .. => .error .protocolError
   | .continuation .. => .error .protocolError
 
-open Classical in
+/-- The piece is a SETTINGS frame. -/
+def Piece.isSettings : Piece → Bool
+  | .frame (.settings _) => true
+  | _ => false
+
+instance (piece : Piece) : Decidable (∀ settings, piece ≠ .frame (.settings settings)) :=
+  decidable_of_iff (piece.isSettings = false) (by
+    cases piece with
+    | block => simp [Piece.isSettings]
+    | frame frame => cases frame <;> simp [Piece.isSettings])
+
 /-- What a piece of the client does. -/
 noncomputable def receive (hpack : Compression) (state : State hpack.Table) (piece : Piece) :
     Outcome hpack.Table :=
-  if state.clientStarted = false ∧ ∀ settings, piece ≠ .frame (.settings settings) then
+  if state.client.started = false ∧ ∀ settings, piece ≠ .frame (.settings settings) then
     .error .protocolError
   else
     match piece with
@@ -397,7 +374,18 @@ theorem assemble_proper {unfinished next : Option Unfinished} {frame : Frame} {p
     · cases h
   · cases h
 
-theorem receiveBlock_receives {state : State hpack.Table} (started : state.clientStarted = true)
+theorem not_idle_iff {client : ClientSide Table} {stream : Nat} :
+    ¬ client.Idle stream ↔ byClient stream ∧ ¬ client.lastStream < stream := by
+  unfold ClientSide.Idle
+  constructor
+  · intro notIdle
+    exact ⟨Decidable.byContradiction fun server => notIdle (.inl server),
+      fun above => notIdle (.inr above)⟩
+  · rintro ⟨client, below⟩ (server | above)
+    · exact server client
+    · exact below above
+
+theorem receiveBlock_receives {state : State hpack.Table} (started : state.client.started = true)
     (stream : Nat) (endStream : Bool) (block : Bytes) :
     Receives hpack state (.block stream endStream block)
       (receiveBlock hpack state stream endStream block) := by
@@ -406,106 +394,101 @@ theorem receiveBlock_receives {state : State hpack.Table} (started : state.clien
   · next undecoded => exact .notDecoded started (decode_eq_none.1 undecoded)
   · next fields decoder decoded =>
     have isBlock := isFieldBlock_of_decode decoded
-    split
-    · next noStream =>
-      split
-      · next idle =>
-        split
-        · next client =>
-          split
-          · next above =>
-            obtain ⟨last, isLast, lt⟩ := above
-            exact .opensAfterGoaway started isBlock idle client isLast lt
-          · next notAbove =>
-            have below : ∀ last ∈ state.goaway, stream ≤ last := fun last isLast =>
-              Nat.le_of_not_lt fun lt => notAbove ⟨last, isLast, lt⟩
-            cases endStream with
-            | true => exact .opensAndEnds started isBlock idle client below (arrives_iff.2 rfl)
-            | false => exact .opens started isBlock idle client below
-        · next server => exact .headersOnServerStream started isBlock idle server
-      · next notIdle =>
-        split
-        · next discards => exact .headersDiscarded started isBlock ⟨notIdle, noStream⟩ discards
-        · next keeps => exact .headersOnClosed started isBlock ⟨notIdle, noStream⟩ keeps
-    · next found isStream =>
-      split
-      · next requestFields content isStarted =>
+    by_cases client : byClient stream
+    · rw [ite_eq_right (not_not_intro client)]
+      by_cases above : state.client.lastStream < stream
+      · rw [ite_eq_left above]
         cases endStream with
-        | true =>
-          refine .trailers started isBlock isStream isStarted ?_
-          split
-          · exact arrives_iff.2 rfl
-          · rfl
-        | false => exact .secondHeaders started isBlock isStream isStarted
-      · next notStarted =>
-        refine .headersAfterEnd started isBlock isStream ?_
-        cases request : found.request with
-        | started requestFields content => exact (notStarted requestFields content request).elim
-        | ended method => exact .inl trivial
-        | refused => exact .inl trivial
-        | failed => exact .inr rfl
+        | true => exact .opensAndEnds started isBlock client above (arrives_iff.2 rfl)
+        | false => exact .opens started isBlock client above
+      · rw [ite_eq_right above]
+        have notIdle : ¬ state.client.Idle stream := not_idle_iff.2 ⟨client, above⟩
+        cases isRequest : state.client.requests stream with
+        | none => exact .headersOnSkipped started isBlock notIdle isRequest
+        | some request =>
+          cases request with
+          | started requestFields content =>
+            cases endStream with
+            | true =>
+              refine .trailers started isBlock notIdle isRequest ?_
+              split
+              · exact arrives_iff.2 rfl
+              · rfl
+            | false => exact .secondHeaders started isBlock notIdle isRequest
+          | ended method => exact .headersAfterEnd started isBlock notIdle isRequest nofun
+          | refused => exact .headersAfterEnd started isBlock notIdle isRequest nofun
+          | failed => exact .headersAfterEnd started isBlock notIdle isRequest nofun
+    · rw [ite_eq_left client]
+      exact .headersOnServerStream started isBlock client
 
-theorem receiveData_receives {state : State hpack.Table} (started : state.clientStarted = true)
+theorem receiveData_receives {state : State hpack.Table} (started : state.client.started = true)
     (stream : Nat) (endStream : Bool) (data : Bytes) (padding : Option Bytes) :
     Receives hpack state (.frame (.data stream endStream data padding))
       (receiveData state stream endStream data) := by
   unfold receiveData
-  split
-  · next idle => exact .dataOnIdle started idle
-  · next notIdle =>
-    split
-    · next noStream =>
-      exact .dataDiscarded started notIdle fun found fields content isStream => by
-        rw [noStream] at isStream
-        cases isStream
-    · next found isStream =>
-      split
-      · next fields content isStarted =>
+  by_cases idle : state.client.Idle stream
+  · rw [ite_eq_left idle]
+    exact .dataOnIdle started idle
+  · rw [ite_eq_right idle]
+    cases isRequest : state.client.requests stream with
+    | none =>
+      exact .dataDiscarded started idle fun _ _ same => by rw [isRequest] at same; cases same
+    | some request =>
+      cases request with
+      | started fields content =>
         cases endStream with
-        | true => exact .lastContent started isStream isStarted (arrives_iff.2 rfl)
-        | false => exact .content started isStream isStarted
-      · next notStarted =>
-        exact .dataDiscarded started notIdle fun other fields content isOther => by
-          rw [isStream] at isOther
-          cases isOther
-          exact notStarted fields content
+        | true => exact .lastContent started idle isRequest (arrives_iff.2 rfl)
+        | false => exact .content started idle isRequest
+      | ended method =>
+        exact .dataDiscarded started idle fun _ _ same => by rw [isRequest] at same; cases same
+      | refused =>
+        exact .dataDiscarded started idle fun _ _ same => by rw [isRequest] at same; cases same
+      | failed =>
+        exact .dataDiscarded started idle fun _ _ same => by rw [isRequest] at same; cases same
+
+theorem receiveReset_receives {state : State hpack.Table} (started : state.client.started = true)
+    (stream code : Nat) :
+    Receives hpack state (.frame (.rstStream stream code)) (receiveReset state stream) := by
+  unfold receiveReset
+  by_cases idle : state.client.Idle stream
+  · rw [ite_eq_left idle]
+    exact .resetIdle started idle
+  · rw [ite_eq_right idle]
+    cases isRequest : state.client.requests stream with
+    | none =>
+      exact .resetAfterEnd started idle fun _ _ same => by rw [isRequest] at same; cases same
+    | some request =>
+      cases request with
+      | started fields content => exact .resetBeforeEnd started idle isRequest
+      | ended method =>
+        exact .resetAfterEnd started idle fun _ _ same => by rw [isRequest] at same; cases same
+      | refused =>
+        exact .resetAfterEnd started idle fun _ _ same => by rw [isRequest] at same; cases same
+      | failed =>
+        exact .resetAfterEnd started idle fun _ _ same => by rw [isRequest] at same; cases same
 
 theorem receiveSettings_receives (state : State hpack.Table) (settings : List (Nat × Nat)) :
     Receives hpack state (.frame (.settings settings)) (receiveSettings state settings) := by
   unfold receiveSettings
   split
-  · next code bad => exact .badSettings (.inl bad)
-  · next client good =>
-    split
-    · next tooLarge =>
-      obtain ⟨identifier, stream, isStream, large⟩ := tooLarge
-      exact .badSettings (.inr ⟨rfl, client, identifier, stream, good, isStream, large⟩)
-    · next fits =>
-      exact .settings good fun identifier stream isStream =>
-        Int.not_lt.1 fun large => fits ⟨identifier, stream, isStream, large⟩
+  · next code isError => exact .badSettings isError
+  · next next isOk => exact .settings isOk
 
 theorem receiveWindowUpdate_receives {state : State hpack.Table}
-    (started : state.clientStarted = true) (stream increment : Nat) :
+    (started : state.client.started = true) (stream increment : Nat) :
     Receives hpack state (.frame (.windowUpdate stream increment))
       (receiveWindowUpdate state stream increment) := by
   unfold receiveWindowUpdate
-  split
-  · next connection =>
-    subst connection
-    split
-    · next fits => exact .connectionWindow started fits
-    · next tooLarge => exact .connectionWindowTooLarge started (Int.not_le.1 tooLarge)
-  · next onStream =>
-    split
-    · next idle => exact .windowOnIdle started onStream idle
-    · next notIdle =>
-      split
-      · next noStream => exact .windowOnClosed started onStream ⟨notIdle, noStream⟩
-      · next found isStream =>
-        split
-        · next fits => exact .streamWindow started onStream isStream fits
-        · next tooLarge =>
-          exact .streamWindowTooLarge started onStream isStream (Int.not_le.1 tooLarge)
+  by_cases connection : stream = 0
+  · subst connection
+    rw [ite_eq_left rfl]
+    exact .connectionWindow started
+  · rw [ite_eq_right connection]
+    by_cases idle : state.client.Idle stream
+    · rw [ite_eq_left idle]
+      exact .windowOnIdle started connection idle
+    · rw [ite_eq_right idle]
+      exact .streamWindow started connection idle
 
 /-- Some rule applies to every piece that `assemble` gives, in every state. -/
 theorem receive_receives (state : State hpack.Table) {piece : Piece} (proper : piece.Proper) :
@@ -515,8 +498,8 @@ theorem receive_receives (state : State hpack.Table) {piece : Piece} (proper : p
   · next first => exact .noSettingsFirst first.1 first.2
   · next notFirst =>
     have started : (∀ settings, piece ≠ .frame (.settings settings)) →
-        state.clientStarted = true := fun notSettings => by
-      cases isStarted : state.clientStarted with
+        state.client.started = true := fun notSettings => by
+      cases isStarted : state.client.started with
       | true => rfl
       | false => exact absurd ⟨isStarted, notSettings⟩ notFirst
     cases piece with
@@ -528,12 +511,7 @@ theorem receive_receives (state : State hpack.Table) {piece : Piece} (proper : p
         exact receiveData_receives (started fun _ h => by cases h) stream endStream data padding
       | headers => exact proper.elim
       | priority stream priority => exact .priority (started fun _ h => by cases h)
-      | rstStream stream code =>
-        have isStarted := started fun _ h => by cases h
-        show Receives hpack state _ (if state.Idle stream then _ else _)
-        split
-        · next idle => exact .resetIdle isStarted idle
-        · next notIdle => exact .resetByClient isStarted notIdle
+      | rstStream stream code => exact receiveReset_receives (started fun _ h => by cases h) _ _
       | settings settings => exact receiveSettings_receives state settings
       | settingsAck => exact .settingsAck (started fun _ h => by cases h)
       | pushPromise => exact .pushPromise (started fun _ h => by cases h)
@@ -550,7 +528,7 @@ theorem receive_receives (state : State hpack.Table) {piece : Piece} (proper : p
 
 /-! ## All rules that apply give the same -/
 
-theorem receive_started {state : State hpack.Table} (started : state.clientStarted = true)
+theorem receive_started {state : State hpack.Table} (started : state.client.started = true)
     (piece : Piece) :
     receive hpack state piece =
       match piece with
@@ -565,50 +543,36 @@ theorem receive_settings (state : State hpack.Table) (settings : List (Nat × Na
   rw [ite_eq_right fun first => first.2 settings rfl]
   rfl
 
-theorem not_idle_of_stream {state : State Table} {identifier : Nat} {stream : Stream}
-    (isStream : state.streams identifier = some stream) : ¬ state.Idle identifier := fun idle => by
-  rw [idle.1] at isStream
-  cases isStream
-
-/-- What a rule of `Receives` gives is what `receive` gives. -/
+/-- What a rule says is what the function computes. -/
 theorem Receives.eq_receive (unique : hpack.Unique) {state : State hpack.Table} {piece : Piece}
     {outcome : Outcome hpack.Table} (h : Receives hpack state piece outcome) :
     outcome = receive hpack state piece := by
   cases h with
-  | noSettingsFirst first notSettings =>
+  | noSettingsFirst notStarted notSettings =>
     unfold receive
-    rw [ite_eq_left ⟨first, notSettings⟩]
+    rw [ite_eq_left ⟨notStarted, notSettings⟩]
   | notDecoded started undecoded =>
     simp only [receive_started started, receiveBlock, decode_eq_none.2 undecoded]
-  | headersOnServerStream started isBlock idle server =>
-    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock, idle.1]
-    rw [ite_eq_left idle, ite_eq_right server]
-  | headersOnClosed started isBlock closed keeps =>
-    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock, closed.2]
-    rw [ite_eq_right closed.1, ite_eq_right keeps]
-  | headersDiscarded started isBlock closed discards =>
-    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock, closed.2]
-    rw [ite_eq_right closed.1, ite_eq_left discards]
-  | @opensAfterGoaway stream last endStream block fields decoder started isBlock idle client isLast
-      above =>
-    have isAbove : ∃ last, state.goaway = some last ∧ last < stream := ⟨last, isLast, above⟩
-    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock, idle.1]
-    rw [ite_eq_left idle, ite_eq_left client, ite_eq_left isAbove]
-  | @opens stream block fields decoder started isBlock idle client below =>
-    have notAbove : ¬ ∃ last, state.goaway = some last ∧ last < stream :=
-      fun ⟨last, isLast, above⟩ => Nat.not_lt.2 (below last isLast) above
-    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock, idle.1]
-    rw [ite_eq_left idle, ite_eq_left client, ite_eq_right notAbove]
+  | headersOnServerStream started isBlock server =>
+    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock]
+    rw [ite_eq_left server]
+  | headersOnSkipped started isBlock notIdle noRequest =>
+    obtain ⟨client, below⟩ := not_idle_iff.1 notIdle
+    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock]
+    rw [ite_eq_right (not_not_intro client), ite_eq_right below]
+    simp only [noRequest]
+  | opens started isBlock client above =>
+    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock]
+    rw [ite_eq_right (not_not_intro client), ite_eq_left above]
     simp only [Bool.false_eq_true, ↓reduceIte]
-  | @opensAndEnds stream block fields decoder request started isBlock idle client below arrives =>
-    have notAbove : ¬ ∃ last, state.goaway = some last ∧ last < stream :=
-      fun ⟨last, isLast, above⟩ => Nat.not_lt.2 (below last isLast) above
+  | opensAndEnds started isBlock client above arrives =>
     cases arrives_iff.1 arrives
-    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock, idle.1]
-    rw [ite_eq_left idle, ite_eq_left client, ite_eq_right notAbove]
+    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock]
+    rw [ite_eq_right (not_not_intro client), ite_eq_left above]
     simp only [↓reduceIte]
-  | @trailers identifier stream block fields trailer content decoder request started isBlock
-      isStream isStarted arrives =>
+  | @trailers stream block fields trailer content decoder request started isBlock notIdle
+      isStarted arrives =>
+    obtain ⟨client, below⟩ := not_idle_iff.1 notIdle
     have isRequest :
         request = if IsTrailerSection trailer then arrival fields content else none := by
       by_cases isTrailer : IsTrailerSection trailer
@@ -617,104 +581,71 @@ theorem Receives.eq_receive (unique : hpack.Unique) {state : State hpack.Table} 
       · rw [ite_eq_right isTrailer] at arrives ⊢
         exact arrives
     cases isRequest
-    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock, isStream,
-      isStarted]
-    rfl
-  | secondHeaders started isBlock isStream isStarted =>
-    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock, isStream,
-      isStarted]
-    rfl
-  | @headersAfterEnd identifier stream endStream block fields decoder started isBlock isStream
-      ended =>
-    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock, isStream]
-    cases request : stream.request with
-    | started fields content =>
-      rw [request] at ended
-      rcases ended with arrived | failed
-      · exact arrived.elim
-      · cases failed
-    | ended method => rfl
-    | refused => rfl
-    | failed => rfl
+    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock]
+    rw [ite_eq_right (not_not_intro client), ite_eq_right below]
+    simp only [isStarted, ↓reduceIte]
+  | secondHeaders started isBlock notIdle isStarted =>
+    obtain ⟨client, below⟩ := not_idle_iff.1 notIdle
+    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock]
+    rw [ite_eq_right (not_not_intro client), ite_eq_right below]
+    simp only [isStarted, Bool.false_eq_true, ↓reduceIte]
+  | @headersAfterEnd stream endStream block fields decoder request started isBlock notIdle
+      isRequest notStarted =>
+    obtain ⟨client, below⟩ := not_idle_iff.1 notIdle
+    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock]
+    rw [ite_eq_right (not_not_intro client), ite_eq_right below]
+    cases request with
+    | started requestFields content => exact absurd rfl (notStarted requestFields content)
+    | ended method => simp only [isRequest]
+    | refused => simp only [isRequest]
+    | failed => simp only [isRequest]
   | dataOnIdle started idle =>
     simp only [receive_started started, receiveFrame, receiveData]
     rw [ite_eq_left idle]
-  | dataDiscarded started notIdle noRequest =>
+  | @dataDiscarded stream endStream data padding started notIdle notStarted =>
     simp only [receive_started started, receiveFrame, receiveData]
     rw [ite_eq_right notIdle]
-    split
-    · rfl
-    · next found isStream =>
-      split
-      · next fields content isStarted =>
-        exact (noRequest found fields content isStream isStarted).elim
-      · rfl
-  | content started isStream isStarted =>
+  | content started notIdle isStarted =>
     simp only [receive_started started, receiveFrame, receiveData]
-    rw [ite_eq_right (not_idle_of_stream isStream)]
-    simp only [isStream, isStarted]
-    rfl
-  | lastContent started isStream isStarted arrives =>
+    rw [ite_eq_right notIdle]
+    simp only [isStarted, Bool.false_eq_true, ↓reduceIte]
+  | lastContent started notIdle isStarted arrives =>
     cases arrives_iff.1 arrives
     simp only [receive_started started, receiveFrame, receiveData]
-    rw [ite_eq_right (not_idle_of_stream isStream)]
-    simp only [isStream, isStarted]
-    rfl
-  | resetIdle started idle =>
-    simp only [receive_started started, receiveFrame]
-    rw [ite_eq_left idle]
-  | resetByClient started notIdle =>
-    simp only [receive_started started, receiveFrame]
     rw [ite_eq_right notIdle]
-  | badSettings bad =>
-    rw [receive_settings]
-    unfold receiveSettings
-    rcases bad with bad | ⟨rfl, client, identifier, stream, good, isStream, large⟩
-    · simp only [bad]
-    · simp only [good]
-      rw [ite_eq_left ⟨identifier, stream, isStream, large⟩]
-  | settings good fits =>
-    rw [receive_settings]
-    unfold receiveSettings
-    simp only [good]
-    rw [ite_eq_right fun ⟨identifier, stream, isStream, large⟩ =>
-      absurd (fits identifier stream isStream) (Int.not_le.2 large)]
+    simp only [isStarted, ↓reduceIte]
+  | resetIdle started idle =>
+    simp only [receive_started started, receiveFrame, receiveReset]
+    rw [ite_eq_left idle]
+  | resetBeforeEnd started notIdle isStarted =>
+    simp only [receive_started started, receiveFrame, receiveReset]
+    rw [ite_eq_right notIdle]
+    simp only [isStarted]
+  | @resetAfterEnd stream code started notIdle notStarted =>
+    simp only [receive_started started, receiveFrame, receiveReset]
+    rw [ite_eq_right notIdle]
+  | badSettings isError =>
+    simp only [receive_settings, receiveSettings, isError]
+  | settings isOk =>
+    simp only [receive_settings, receiveSettings, isOk]
   | settingsAck started => simp only [receive_started started, receiveFrame]
   | pushPromise started => simp only [receive_started started, receiveFrame]
   | ping started =>
-    simp only [receive_started started, receiveFrame]
-    rfl
-  | pingAck started =>
-    simp only [receive_started started, receiveFrame]
-    rfl
+    simp only [receive_started started, receiveFrame, Bool.false_eq_true, ↓reduceIte]
+  | pingAck started => simp only [receive_started started, receiveFrame, ↓reduceIte]
   | goaway started => simp only [receive_started started, receiveFrame]
-  | connectionWindow started fits =>
+  | connectionWindow started =>
     simp only [receive_started started, receiveFrame, receiveWindowUpdate, ↓reduceIte]
-    rw [ite_eq_left fits]
-  | connectionWindowTooLarge started large =>
-    simp only [receive_started started, receiveFrame, receiveWindowUpdate, ↓reduceIte]
-    rw [ite_eq_right (Int.not_le.2 large)]
-  | windowOnIdle started onStream idle =>
+  | windowOnIdle started notConnection idle =>
     simp only [receive_started started, receiveFrame, receiveWindowUpdate]
-    rw [ite_eq_right onStream, ite_eq_left idle]
-  | windowOnClosed started onStream closed =>
+    rw [ite_eq_right notConnection, ite_eq_left idle]
+  | streamWindow started notConnection notIdle =>
     simp only [receive_started started, receiveFrame, receiveWindowUpdate]
-    rw [ite_eq_right onStream, ite_eq_right closed.1]
-    simp only [closed.2]
-  | streamWindow started onStream isStream fits =>
-    simp only [receive_started started, receiveFrame, receiveWindowUpdate]
-    rw [ite_eq_right onStream, ite_eq_right (not_idle_of_stream isStream)]
-    simp only [isStream]
-    rw [ite_eq_left fits]
-  | streamWindowTooLarge started onStream isStream large =>
-    simp only [receive_started started, receiveFrame, receiveWindowUpdate]
-    rw [ite_eq_right onStream, ite_eq_right (not_idle_of_stream isStream)]
-    simp only [isStream]
-    rw [ite_eq_right (Int.not_le.2 large)]
+    rw [ite_eq_right notConnection, ite_eq_right notIdle]
   | priority started => simp only [receive_started started, receiveFrame]
   | unknown started => simp only [receive_started started, receiveFrame]
 
-/-- A rule of `Receives` applies to a piece exactly if its outcome is what `receive` gives. -/
+/-- The function computes the relation, for the pieces that `assemble` gives. -/
 theorem receives_iff (unique : hpack.Unique) {state : State hpack.Table} {piece : Piece}
     (proper : piece.Proper) {outcome : Outcome hpack.Table} :
     Receives hpack state piece outcome ↔ outcome = receive hpack state piece :=
@@ -741,53 +672,70 @@ theorem IsResponse.unique {method : Bytes} {fields : List Field} {content : Byte
   cases isStatus'
   rfl
 
-/-- All rules of `Sends` that apply to a piece give the same state and the same response. -/
-theorem Sends.unique (unique : hpack.Unique) {state next next' : State hpack.Table} {piece : Piece}
-    {response response' : Option (Nat × Response)} (h : Sends hpack state piece next response)
-    (h' : Sends hpack state piece next' response') : next = next' ∧ response = response' := by
+/-- The status and the fields of a response do not depend on its content. -/
+theorem IsResponse.head_unique {method : Bytes} {fields : List Field} {content content' : Bytes}
+    {response response' : Response}
+    (h : IsResponse method fields content response)
+    (h' : IsResponse method fields content' response') :
+    response.status = response'.status ∧ response.fields = response'.fields := by
+  obtain ⟨⟨code, isFields, -, isStatus, -⟩, -⟩ := h
+  obtain ⟨⟨code', isFields', -, isStatus', -⟩, -⟩ := h'
+  rw [isFields] at isFields'
+  cases isFields'
+  rw [isStatus] at isStatus'
+  cases isStatus'
+  exact ⟨rfl, rfl⟩
+
+/-- The method of the request that the server answers on a stream. -/
+theorem State.Answers.method_unique {state : State hpack.Table} {stream : Nat}
+    {method method' : Bytes} (h : state.Answers stream method)
+    (h' : state.Answers stream method') : method = method' := by
+  obtain ⟨request, isRequest, -, isMethod⟩ := h.arrived
+  obtain ⟨request', isRequest', -, isMethod'⟩ := h'.arrived
+  rw [isRequest] at isRequest'
+  cases isRequest'
+  exact isMethod.symm.trans isMethod'
+
+/-- All rules of `Sends` that apply to a piece give the same server's side and the same parts. -/
+theorem Sends.unique (unique : hpack.Unique) {state : State hpack.Table} {piece : Piece}
+    {server server' : ServerSide hpack.Table} {parts parts' : List (Nat × Part)}
+    (h : Sends hpack state piece server parts) (h' : Sends hpack state piece server' parts') :
+    server = server' ∧ parts = parts' := by
   cases h with
-  | settings => cases h'; exact ⟨rfl, rfl⟩
-  | settingsAck started isOldest =>
+  | settings allowed => cases h'; exact ⟨rfl, rfl⟩
+  | settingsAck started pending => cases h'; exact ⟨rfl, rfl⟩
+  | responseHead started answers isNone isBlock isResponse =>
     cases h' with
-    | settingsAck started' isOldest' =>
-      rw [isOldest] at isOldest'
-      cases isOldest'
-      exact ⟨rfl, rfl⟩
-  | responseHead started isStream isNone arrived isBlock isResponse =>
-    cases h' with
-    | responseHead started' isStream' isNone' arrived' isBlock' isResponse' =>
+    | responseHead started' answers' isNone' isBlock' isResponse' =>
       obtain ⟨rfl, rfl⟩ := unique isBlock isBlock'
-      rw [isStream] at isStream'
-      cases isStream'
+      cases answers.method_unique answers'
+      obtain ⟨sameStatus, sameFields⟩ := isResponse.head_unique isResponse'
+      rw [sameStatus, sameFields]
       exact ⟨rfl, rfl⟩
-  | responseWithoutContent started isStream isNone arrived isBlock isResponse =>
+  | responseWithoutContent started answers isNone isBlock isResponse =>
     cases h' with
-    | responseWithoutContent started' isStream' isNone' arrived' isBlock' isResponse' =>
+    | responseWithoutContent started' answers' isNone' isBlock' isResponse' =>
       obtain ⟨rfl, rfl⟩ := unique isBlock isBlock'
-      rw [isStream] at isStream'
-      cases isStream'
+      cases answers.method_unique answers'
       cases isResponse.unique isResponse'
       exact ⟨rfl, rfl⟩
-  | content started isStream isOpen arrived fitsStream fits =>
+  | content started answers isOpen fitsStream fits =>
     cases h' with
-    | content started' isStream' isOpen' arrived' fitsStream' fits' =>
-      rw [isStream] at isStream'
-      cases isStream'
+    | content started' answers' isOpen' fitsStream' fits' =>
       rw [isOpen] at isOpen'
       cases isOpen'
       exact ⟨rfl, rfl⟩
-  | lastContent started isStream isOpen arrived fits isResponse =>
+  | lastContent started answers isOpen fits isResponse =>
     cases h' with
-    | lastContent started' isStream' isOpen' arrived' fits' isResponse' =>
-      rw [isStream] at isStream'
-      cases isStream'
+    | lastContent started' answers' isOpen' fits' isResponse' =>
       rw [isOpen] at isOpen'
       cases isOpen'
+      cases answers.method_unique answers'
       cases isResponse.unique isResponse'
       exact ⟨rfl, rfl⟩
-  | reset => cases h'; exact ⟨rfl, rfl⟩
-  | pingAck => cases h'; exact ⟨rfl, rfl⟩
-  | goaway => cases h'; exact ⟨rfl, rfl⟩
-  | windowUpdate => cases h'; exact ⟨rfl, rfl⟩
+  | reset started notIdle => cases h'; exact ⟨rfl, rfl⟩
+  | pingAck started owed => cases h'; exact ⟨rfl, rfl⟩
+  | goaway started notHigher => cases h'; exact ⟨rfl, rfl⟩
+  | windowUpdate started allowed => cases h'; exact ⟨rfl, rfl⟩
 
 end Wandler.H2

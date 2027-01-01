@@ -54,11 +54,12 @@ def rawFrames (octets : Bytes) : List (RawFrame × Bytes) × Bytes :=
 /-! ## The state of the reading -/
 
 /-- 5.4.2: a stream error. If the stream has a request that has not arrived, it does not arrive, and
-what the client sends on the stream after it is discarded. -/
-def State.failStream (state : State Table) (identifier : Nat) : State Table :=
-  match state.streams identifier with
-  | some stream => state.setStream identifier (some { stream with request := .failed })
-  | none => state
+what the client sends on the stream after it is discarded. A request that has arrived has
+arrived. -/
+def ClientSide.failStream (client : ClientSide Table) (stream : Nat) : ClientSide Table :=
+  match client.requests stream with
+  | some (.started _ _) => client.setRequest stream .failed
+  | _ => client
 
 /-- What the octets of a connection have been read as, so far. -/
 structure Reading (Table : Type) where
@@ -96,7 +97,9 @@ error, as every frame is that does not continue the block, and "If a frame cause
 error, that error MUST be reported" (5.4). -/
 def Reading.streamError (reading : Reading Table) (stream : Nat) : Reading Table :=
   if reading.receiving.isSome then { reading with failed := true }
-  else { reading with state := reading.state.failStream stream }
+  else
+    { reading with
+      state := { reading.state with client := reading.state.client.failStream stream } }
 
 /-- What a frame of the client does, and the requests that it completes: the stream, with the
 request, or with nothing if what arrived is no request that Wandler serves. -/
@@ -118,7 +121,8 @@ noncomputable def receiveRaw (hpack : Compression) (reading : Reading hpack.Tabl
       | .ok (receiving, some piece) =>
         match receive hpack reading.state piece with
         | .error _ => ({ reading with receiving, failed := true }, none)
-        | .next state arrived => ({ reading with receiving, state }, arrived)
+        | .next client arrived =>
+          ({ reading with receiving, state := { reading.state with client } }, arrived)
 
 /-- What frames of the client do, one after the other, until a connection error. -/
 noncomputable def receiveFrames (hpack : Compression) (reading : Reading hpack.Table) :
@@ -160,35 +164,42 @@ open Classical in
 /-- What a piece of the server does, if the server may send it: the one thing that `Sends`
 allows. -/
 noncomputable def send (hpack : Compression) (state : State hpack.Table) (piece : Piece) :
-    Option (State hpack.Table × Option (Nat × Response)) :=
-  if h : ∃ result : State hpack.Table × Option (Nat × Response),
+    Option (ServerSide hpack.Table × List (Nat × Part)) :=
+  if h : ∃ result : ServerSide hpack.Table × List (Nat × Part),
       Sends hpack state piece result.1 result.2 then some h.choose
   else none
 
 open Classical in
-/-- What a frame of the server does, and the response that it completes. The octets must be those
-of a frame that the server may send (`Frame.encode`, `MaySend`), and its piece must be one that
-`Sends` allows. If not, the server has sent what it may not send. -/
+/-- What a frame of the server does, and the parts of responses that it shows to the client. The
+octets must be those of a frame that the server may send (`Frame.encode`, `MaySend`), and its
+piece must be one that `Sends` allows. If not, the server has sent what it may not send. -/
 noncomputable def sendRaw (hpack : Compression) (reading : Reading hpack.Table) (raw : RawFrame)
-    (octets : Bytes) : Reading hpack.Table × Option (Nat × Response) :=
+    (octets : Bytes) : Reading hpack.Table × List (Nat × Part) :=
   match readFrame raw with
-  | .error _ => ({ reading with junk := true }, none)
+  | .error _ => ({ reading with junk := true }, [])
   | .ok frame =>
     if frame.encode = octets ∧ MaySend reading.state frame then
       match assemble reading.sending frame with
-      | .error _ => ({ reading with junk := true }, none)
-      | .ok (sending, none) => ({ reading with sending }, none)
+      | .error _ => ({ reading with junk := true }, [])
+      | .ok (sending, none) => ({ reading with sending }, [])
       | .ok (sending, some piece) =>
         match send hpack reading.state piece with
-        | none => ({ reading with junk := true }, none)
-        | some (state, response) => ({ reading with sending, state }, response)
-    else ({ reading with junk := true }, none)
+        | none => ({ reading with junk := true }, [])
+        | some (server, parts) =>
+          ({ reading with sending, state := { reading.state with server } }, parts)
+    else ({ reading with junk := true }, [])
+
+/-- The responses that are complete with these parts, as events of the connection `connection`. A
+header section and content that have left are no events of this history. -/
+def responsesOf (connection : Conn) : List (Nat × Part) → List Event
+  | [] => []
+  | (stream, .ended response) :: parts =>
+    .resp ⟨connection, stream⟩ response :: responsesOf connection parts
+  | _ :: parts => responsesOf connection parts
 
 /-- What a frame of the server adds to the history of the connection `connection`. -/
-def sentEvent (connection : Conn) (junk : Bool) (response : Option (Nat × Response)) :
-    List Event :=
-  (response.map fun (stream, response) => Event.resp ⟨connection, stream⟩ response).toList ++
-    if junk then [.junk ⟨connection, 0⟩] else []
+def sentEvent (connection : Conn) (junk : Bool) (parts : List (Nat × Part)) : List Event :=
+  responsesOf connection parts ++ if junk then [.junk ⟨connection, 0⟩] else []
 
 /-- What frames of the server do, one after the other, until one that it may not send. -/
 noncomputable def sendFrames (hpack : Compression) (connection : Conn)
@@ -198,9 +209,9 @@ noncomputable def sendFrames (hpack : Compression) (connection : Conn)
   | (raw, octets) :: frames =>
     if reading.junk then (reading, [])
     else
-      let (next, response) := sendRaw hpack reading raw octets
+      let (next, parts) := sendRaw hpack reading raw octets
       let (last, more) := sendFrames hpack connection next frames
-      (last, sentEvent connection next.junk response ++ more)
+      (last, sentEvent connection next.junk parts ++ more)
 
 /-- What octets of the server do, and what they add to the history. -/
 noncomputable def Reading.send (hpack : Compression) (connection : Conn)
@@ -244,19 +255,19 @@ again, for the functions: what a proof about a server uses. -/
 
 variable {hpack : Compression}
 
-theorem send_of_sends (unique : hpack.Unique) {state next : State hpack.Table} {piece : Piece}
-    {response : Option (Nat × Response)} (h : Sends hpack state piece next response) :
-    send hpack state piece = some (next, response) := by
-  have found : ∃ result : State hpack.Table × Option (Nat × Response),
-      Sends hpack state piece result.1 result.2 := ⟨(next, response), h⟩
+theorem send_of_sends (unique : hpack.Unique) {state : State hpack.Table}
+    {server : ServerSide hpack.Table} {piece : Piece} {parts : List (Nat × Part)}
+    (h : Sends hpack state piece server parts) : send hpack state piece = some (server, parts) := by
+  have found : ∃ result : ServerSide hpack.Table × List (Nat × Part),
+      Sends hpack state piece result.1 result.2 := ⟨(server, parts), h⟩
   unfold send
   rw [dite_eq_left found]
-  obtain ⟨sameState, sameResponse⟩ := Sends.unique unique found.choose_spec h
-  exact congrArg some (Prod.ext sameState sameResponse)
+  obtain ⟨sameServer, sameParts⟩ := Sends.unique unique found.choose_spec h
+  exact congrArg some (Prod.ext sameServer sameParts)
 
-theorem sends_of_send {state next : State hpack.Table} {piece : Piece}
-    {response : Option (Nat × Response)} (h : send hpack state piece = some (next, response)) :
-    Sends hpack state piece next response := by
+theorem sends_of_send {state : State hpack.Table} {server : ServerSide hpack.Table}
+    {piece : Piece} {parts : List (Nat × Part)}
+    (h : send hpack state piece = some (server, parts)) : Sends hpack state piece server parts := by
   unfold send at h
   split at h
   · next found =>
@@ -268,11 +279,12 @@ theorem sends_of_send {state next : State hpack.Table} {piece : Piece}
 /-- A frame of the client that is a piece does what `Receives` says. -/
 theorem receiveRaw_of_receives (unique : hpack.Unique) {reading : Reading hpack.Table}
     {raw : RawFrame} {frame : Frame} {receiving : Option Unfinished} {piece : Piece}
-    {state : State hpack.Table} {arrived : Option (Nat × Option Request)}
+    {client : ClientSide hpack.Table} {arrived : Option (Nat × Option Request)}
     (small : raw.payload.length ≤ serverSettings.maxFrameSize) (isFrame : IsFrame raw frame)
     (assembled : assemble reading.receiving frame = .ok (receiving, some piece))
-    (receives : Receives hpack reading.state piece (.next state arrived)) :
-    receiveRaw hpack reading raw = ({ reading with receiving, state }, arrived) := by
+    (receives : Receives hpack reading.state piece (.next client arrived)) :
+    receiveRaw hpack reading raw =
+      ({ reading with receiving, state := { reading.state with client } }, arrived) := by
   unfold receiveRaw
   rw [ite_eq_right (Nat.not_lt.2 small)]
   simp only [readFrame_of_isFrame isFrame, assembled, ← receives.eq_receive unique]
@@ -280,11 +292,12 @@ theorem receiveRaw_of_receives (unique : hpack.Unique) {reading : Reading hpack.
 /-- A frame of the server that is a piece does what `Sends` says. -/
 theorem sendRaw_of_sends (unique : hpack.Unique) {reading : Reading hpack.Table}
     {raw : RawFrame} {frame : Frame} {sending : Option Unfinished} {piece : Piece}
-    {state : State hpack.Table} {response : Option (Nat × Response)}
+    {server : ServerSide hpack.Table} {parts : List (Nat × Part)}
     (isFrame : IsFrame raw frame) (maySend : MaySend reading.state frame)
     (assembled : assemble reading.sending frame = .ok (sending, some piece))
-    (sends : Sends hpack reading.state piece state response) :
-    sendRaw hpack reading raw frame.encode = ({ reading with sending, state }, response) := by
+    (sends : Sends hpack reading.state piece server parts) :
+    sendRaw hpack reading raw frame.encode =
+      ({ reading with sending, state := { reading.state with server } }, parts) := by
   unfold sendRaw
   simp only [readFrame_of_isFrame isFrame, assembled, send_of_sends unique sends]
   rw [ite_eq_left ⟨rfl, maySend⟩]
