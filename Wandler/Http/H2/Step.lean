@@ -82,6 +82,115 @@ def nextStep (maxBlock : Nat) (receiving : Option Unfinished) (octets : Bytes) :
       | none => .more
       | some (raw, rest) => frameStep maxBlock receiving raw rest
 
+/-! ## What is read fits the words of a program -/
+
+/-- The numbers of a frame that has arrived are as large as their fields allow, and its payload has
+at most `longest` octets. -/
+def Frame.Fits (longest : Nat) : Frame → Prop
+  | .data stream _ content padding =>
+    stream ≠ 0 ∧ stream < 2 ^ 31 ∧ dataLength content padding ≤ longest
+  | .headers stream _ _ _ fragment _ => stream ≠ 0 ∧ stream < 2 ^ 31 ∧ fragment.length ≤ longest
+  | .priority stream _ => stream ≠ 0 ∧ stream < 2 ^ 31
+  | .rstStream stream code => stream ≠ 0 ∧ stream < 2 ^ 31 ∧ code < 2 ^ 32
+  | .settings list =>
+    list.length ≤ longest ∧ ∀ setting ∈ list, setting.1 < 2 ^ 16 ∧ setting.2 < 2 ^ 32
+  | .settingsAck => True
+  | .pushPromise stream _ _ _ _ => stream ≠ 0 ∧ stream < 2 ^ 31
+  | .ping _ octets => octets.length = 8
+  | .goaway last code _ => last < 2 ^ 31 ∧ code < 2 ^ 32
+  | .windowUpdate stream increment => stream < 2 ^ 31 ∧ increment ≠ 0 ∧ increment < 2 ^ 31
+  | .continuation stream _ fragment => stream ≠ 0 ∧ stream < 2 ^ 31 ∧ fragment.length ≤ longest
+  | .unknown type stream _ => 0x09 < type ∧ type < 256 ∧ stream < 2 ^ 31
+
+/-- A part of a field block that a server with the limit `maxBlock` has read. -/
+def Unfinished.Fits (maxBlock : Nat) (block : Unfinished) : Prop :=
+  block.stream ≠ 0 ∧ block.stream < 2 ^ 31 ∧ block.fragments.length ≤ maxBlock
+
+/-- A piece that a server with the limit `maxBlock` has read. -/
+def Piece.Fits (maxBlock : Nat) : Piece → Prop
+  | .block id _ octets => id ≠ 0 ∧ id < 2 ^ 31 ∧ octets.length ≤ maxBlock
+  | .frame other => other.Fits serverSettings.maxFrameSize
+
+theorem uint_lt_of_length {octets : Bytes} {size : Nat} (length : octets.length = size) :
+    uint octets < 256 ^ size := by rw [← length]; exact uint_lt octets
+
+theorem areSettings_fits {octets : Bytes} {list : List (Nat × Nat)} (h : AreSettings octets list) :
+    list.length ≤ octets.length ∧ ∀ setting ∈ list, setting.1 < 2 ^ 16 ∧ setting.2 < 2 ^ 32 := by
+  induction h with
+  | nil => exact ⟨Nat.le_refl _, by simp⟩
+  | cons two four _ ih =>
+    refine ⟨by simp only [List.length_cons, List.length_append]; omega, fun setting mem => ?_⟩
+    cases mem with
+    | head => exact ⟨uint_lt_of_length two, uint_lt_of_length four⟩
+    | tail _ mem => exact ih.2 setting mem
+
+/-- 6.9.1: a DATA frame counts with its whole payload. -/
+theorem IsPadded.dataLength {padded : Bool} {payload content : Bytes} {padding : Option Bytes}
+    (h : IsPadded padded payload content padding) :
+    dataLength content padding = payload.length := by
+  cases h <;> simp [H2.dataLength] <;> omega
+
+theorem IsHeadersContent.length_le {hasPriority : Bool} {content fragment : Bytes}
+    {priority : Option Priority} (h : IsHeadersContent hasPriority content priority fragment) :
+    fragment.length ≤ content.length := by
+  cases h <;> simp
+
+theorem readFrame_fits {raw : RawFrame} {frame : Frame} {longest : Nat} (isType : raw.type < 256)
+    (isStream : raw.stream < 2 ^ 31) (small : raw.payload.length ≤ longest)
+    (read : readFrame raw = .ok frame) : frame.Fits longest := by
+  have isFrame : IsFrame raw frame := by
+    have := readFrame_agrees raw
+    rw [read] at this
+    exact this
+  cases isFrame with
+  | data _ stream padded => exact ⟨stream, isStream, by rw [padded.dataLength]; exact small⟩
+  | headers _ stream padded content =>
+    refine ⟨stream, isStream, ?_⟩
+    have := padded.dataLength
+    have := content.length_le
+    unfold dataLength at *
+    omega
+  | priority _ stream _ => exact ⟨stream, isStream⟩
+  | rstStream _ stream four => exact ⟨stream, isStream, uint_lt_of_length four⟩
+  | settings _ _ _ settings =>
+    have := areSettings_fits settings
+    exact ⟨by omega, this.2⟩
+  | settingsAck => trivial
+  | pushPromise _ stream _ _ => exact ⟨stream, isStream⟩
+  | ping _ _ eight => exact eight
+  | goaway _ _ _ first four => exact ⟨first.2.2, uint_lt_of_length four⟩
+  | windowUpdate _ bit positive => exact ⟨isStream, positive, bit.2.2⟩
+  | continuation _ stream => exact ⟨stream, isStream, small⟩
+  | unknown other => exact ⟨other, isType, isStream⟩
+
+/-- A frame that fits, after a part that fits, makes a part or a piece that fits. -/
+theorem assemble_fits {maxBlock : Nat} {receiving after : Option Unfinished} {frame : Frame}
+    {piece : Option Piece} (isFrame : frame.Fits serverSettings.maxFrameSize)
+    (isPart : ∀ block ∈ receiving, block.Fits maxBlock)
+    (result : assemble receiving frame = .ok (after, piece))
+    (small : ¬ maxBlock < blockLength after piece) :
+    (∀ block ∈ after, block.Fits maxBlock) ∧ ∀ found ∈ piece, found.Fits maxBlock := by
+  replace small := Nat.not_lt.1 small
+  unfold assemble at result
+  split at result
+  · cases result
+    exact ⟨by simp, fun _ mem => by cases mem; exact ⟨isFrame.1, isFrame.2.1, small⟩⟩
+  · cases result
+    exact ⟨fun _ mem => by cases mem; exact ⟨isFrame.1, isFrame.2.1, small⟩, by simp⟩
+  · cases result
+  · cases result
+    exact ⟨by simp, fun _ mem => by cases mem; exact isFrame⟩
+  · next block _ _ _ =>
+    have before := isPart block rfl
+    split at result
+    · split at result
+      · cases result
+        exact ⟨by simp, fun _ mem => by cases mem; exact ⟨before.1, before.2.1, small⟩⟩
+      · cases result
+        exact ⟨fun _ mem => by cases mem; exact ⟨before.1, before.2.1, small⟩, by simp⟩
+    · cases result
+  · cases result
+
 /-! ## Frames of octets, one at a time -/
 
 theorem readRaw_cases (octets : Bytes) :
