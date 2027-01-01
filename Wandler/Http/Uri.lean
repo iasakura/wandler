@@ -4,8 +4,6 @@ The request parser's checks of a request target and of `Host`, as functions.
 These are not the definition of a URI: that is `Wandler/Http/Rfc3986.lean`, which follows the RFC
 rule by rule. These functions decide those rules in the way the Go code does, by cutting a string at
 its delimiters. `Wandler/Http/UriAgree.lean` proves that they decide them.
-
-None of them accepts a host in brackets (`IP-literal`): see `Supported.noBracket`.
 -/
 module
 
@@ -54,13 +52,102 @@ def isScheme : Bytes → Bool
   | [] => false
   | b :: bs => b.isAlpha && bs.all Byte.isScheme
 
-/-- `reg-name [ ":" port ]`: a host that is not in brackets, with or without a port. -/
-def isHostPort (bs : Bytes) : Bool :=
-  match cutByte 58 bs with
-  | none => isEncoded [] bs
-  | some (host, port) => isEncoded [] host && port.all Byte.isDigit
+/-! ## Addresses in brackets -/
 
-/-- `authority`, with a host that is not in brackets. -/
+/-- `dec-octet`: a number up to 255, without leading zeros. -/
+def isDecOctet : Bytes → Bool
+  | [a] => a.isDigit
+  | [a, b] => a.isDigit && b.isDigit && a ≠ 48
+  | [a, b, c] => a.isDigit && b.isDigit && c.isDigit &&
+      (a = 49 || a = 50 && (b.toNat < 53 || b = 53 && c.toNat ≤ 53))
+  | _ => false
+
+/-- `dots` times `dec-octet "."`, then `dec-octet`. -/
+def isDotted : (dots : Nat) → Bytes → Bool
+  | 0, bs => isDecOctet bs
+  | dots + 1, bs =>
+    match cutByte 46 bs with
+    | none => false
+    | some (octet, rest) => isDecOctet octet && isDotted dots rest
+
+/-- `IPv4address`. -/
+def isIPv4 (bs : Bytes) : Bool := isDotted 3 bs
+
+/-- `h16`: 16 bits of an IPv6 address. -/
+def isH16 (bs : Bytes) : Bool := bs ≠ [] && bs.length ≤ 4 && bs.all Byte.isHex
+
+theorem cutByte_rest_lt {sep : Byte} {bs before after : Bytes}
+    (h : cutByte sep bs = some (before, after)) : after.length < bs.length := by
+  induction bs generalizing before with
+  | nil => cases h
+  | cons b bs ih =>
+    rw [cutByte] at h
+    split at h
+    · cases h; simp
+    · obtain ⟨⟨before', after'⟩, h', e⟩ := Option.map_eq_some_iff.1 h
+      cases e
+      have := ih h'
+      simp only [List.length_cons]; omega
+
+/-- How many times 16 bits a part of an IPv6 address has: one or more `h16` with colons between
+them. If `dotted`, the last may be an `IPv4address`, which has 32 bits. -/
+def countH16 (dotted : Bool) (bs : Bytes) : Option Nat :=
+  match h : cutByte 58 bs with
+  | none =>
+    if isH16 bs then some 1
+    else if dotted && isIPv4 bs then some 2
+    else none
+  | some (first, rest) =>
+    if isH16 first then (countH16 dotted rest).map (· + 1) else none
+termination_by bs.length
+decreasing_by exact cutByte_rest_lt h
+
+/-- The same for a part that may be empty. -/
+def countPart (dotted : Bool) (bs : Bytes) : Option Nat :=
+  if bs = [] then some 0 else countH16 dotted bs
+
+/-- What is before and after the first `::`. -/
+def cutColons : Bytes → Option (Bytes × Bytes)
+  | [] => none
+  | b :: bs =>
+    if b = 58 ∧ bs.head? = some 58 then some ([], bs.tail)
+    else (cutColons bs).map fun (before, after) => (b :: before, after)
+
+/-- `IPv6address`: 128 bits, of which one `::` may stand for 16 or more that are zero. -/
+def isIPv6 (bs : Bytes) : Bool :=
+  match cutColons bs with
+  | none => countPart true bs = some 8
+  | some (left, right) =>
+    match countPart false left, countPart true right with
+    | some a, some b => a + b ≤ 7
+    | _, _ => false
+
+/-- `IPvFuture`. -/
+def isIPvFuture : Bytes → Bool
+  | [] => false
+  | v :: bs => v.toLower = 118 &&
+    match cutByte 46 bs with
+    | none => false
+    | some (version, address) =>
+      version ≠ [] && version.all Byte.isHex && address ≠ [] && !address.contains 37 &&
+        isEncoded (ascii ":") address
+
+/-! ## Hosts and URIs -/
+
+/-- `host [ ":" port ]`. -/
+def isHostPort (bs : Bytes) : Bool :=
+  if bs.head? = some 91 then
+    match cutByte 93 bs.tail with
+    | none => false
+    | some (address, rest) =>
+      (isIPv6 address || isIPvFuture address) &&
+        (rest = [] || rest.head? = some 58 && rest.tail.all Byte.isDigit)
+  else
+    match cutByte 58 bs with
+    | none => isEncoded [] bs
+    | some (host, port) => isEncoded [] host && port.all Byte.isDigit
+
+/-- `authority`. -/
 def isAuthority (bs : Bytes) : Bool :=
   match cutByte 64 bs with
   | none => isHostPort bs
