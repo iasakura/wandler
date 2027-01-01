@@ -8,8 +8,9 @@ step: it checks that every key that the transaction read still has the value tha
 (`KvTxn.Current`), and writes (`KvTxn.apply`). So a transaction that is committed is one step:
 the database is as the transaction saw it, and changes as the transaction asked.
 
-This is a specification of what `kv/` and the database behind it may do, for one server that may
-crash and start again:
+This is a specification of what `kv/` and the database behind it may do, for servers on several
+nodes that all use the one database, each of which may crash and start again. The database is the
+state that the nodes share. The transactions that a node is building are its own:
 
 * `Begin` returns a number that no open transaction has.
 * `Get` returns the value that the key has at that step, or fails, or waits. A failed `Get`
@@ -19,22 +20,24 @@ crash and start again:
 * `Commit` may also answer that it does not know (`kvUnknown`). Then the transaction is in doubt
   (`KvDb.inDoubt`): the database may commit it at any later step, once, or never. A transaction
   that writes nothing never ends so.
-* A crash of the server ends the transactions that it was building. The database keeps what it
-  holds and the transactions in doubt. A `Commit` that had not answered when the server crashed
+* A crash of a node ends the transactions that it was building. The database keeps what it
+  holds and the transactions in doubt. A `Commit` that had not answered when the node crashed
   is one that answered that it does not know.
 
-A transaction in doubt is committed, if at all, just before a later `Get` or `Commit` of the
-server takes effect (`KvDb.Settles`). Nothing else looks at the database, so this is every moment
-that matters.
+A transaction in doubt is committed, if at all, just before a later `Get` or `Commit` of a node
+takes effect (`KvDb.Settles`). Nothing else looks at the database, so this is every moment that
+matters.
 
 What the model assumes of the real database: each `Get` and each `Commit` takes effect at one
 moment after its call, and before its return if it returns with another answer than "unknown"
 (the database is strict serializable for these operations); a `Commit` that failed has written
-nothing and never will; the database keeps what it has committed; and nothing else changes it.
-`kv/store/sql.go` says which settings of which databases give that. The model has no crash of
-the database, no other program that writes, and no weaker isolation.
+nothing and never will; the database keeps what it has committed; and nothing but the nodes
+changes it. The moments are in one order for all nodes: the database must be strict serializable
+across its connections, not only on each. `kv/store/sql.go` says which settings of which databases
+give that. The model has no crash of the database, no other program that writes, and no weaker
+isolation.
 
-When the server first starts, the database may hold anything, and no transaction is in doubt.
+When the nodes first start, the database may hold anything, and no transaction is in doubt.
 -/
 module
 
@@ -91,7 +94,7 @@ end KvTxn
 structure KvDb where
   /-- What it holds. -/
   store : KvStore
-  /-- The transactions in doubt: the server sent them, and did not learn whether the database
+  /-- The transactions in doubt: a node sent them, and did not learn whether the database
   commits them. -/
   inDoubt : List KvTxn := []
 
@@ -165,8 +168,8 @@ def KvStep (op : String) (v : val) (opened : KvOpen) (db : KvDb) (e' : Expr)
 
 end kv
 
-/-- The extension's semantics. It does not touch the heap. A crash of the server ends the
-transactions that it was building and leaves the database as it is. When the server first starts,
+/-- The extension's semantics. It does not touch the heap. A crash of a node ends the
+transactions that it was building and leaves the database as it is. When the nodes first start,
 the database may hold anything, and no transaction is in doubt. -/
 instance kv_semantics : ExtSemantics kvExt where
   step := fun _ op v σ opened db e' σ' opened' db' =>
