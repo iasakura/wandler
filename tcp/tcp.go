@@ -10,23 +10,33 @@
 // with no ownership to track. The numbers start again when the process starts again, and
 // another process gives out the same numbers. The model names a connection by the process, by
 // how often it had started before, and by the number, so these are different connections.
+//
+// In the model the steps of all goroutines come one after the other. Here calls for one connection may
+// run at the same time. The steps are these, each at a moment between the start and the end of its call:
+//   - Accept gives out a number when the table has the connection. Nobody knows the number before.
+//   - Read receives at a moment when the data has arrived, and Write sends when the operating system takes
+//     the data.
+//   - Close closes when the operating system has closed the connection. After that nothing arrives, and
+//     nothing is taken. A Read or a Write that has not returned then has found the connection before Close
+//     took it out of the table, so what it receives or sends has its moment before. A call that starts
+//     after Close has returned finds no connection and fails.
+//
+// What Read returns is a copy that nothing writes to, and nothing writes to the data of Write.
 package tcp
 
 import (
 	"errors"
 	"log"
 	"net"
-	"sync"
 	"time"
 
-	"github.com/iasakura/wandler/tcp/internal/limit"
+	"github.com/iasakura/wandler/tcp/internal/client"
+	"github.com/iasakura/wandler/tcp/internal/table"
 )
 
 var (
-	mu        sync.Mutex
-	last      uint64 // the last number given out
-	listeners = map[uint64]*limit.Listener{}
-	conns     = map[uint64]*limit.Conn{}
+	listeners table.Table[client.Listener]
+	conns     table.Table[client.Conn]
 )
 
 // Listen listens on the TCP address addr ("host:port"). It returns the listener and whether
@@ -42,20 +52,12 @@ func Listen(addr string) (uint64, bool) {
 // AddListener gives l a number. It is for callers that already have a listener (tests, socket
 // activation) and is not part of the model.
 func AddListener(l net.Listener) uint64 {
-	mu.Lock()
-	defer mu.Unlock()
-	last++
-	listeners[last] = limit.NewListener(l)
-	return last
+	return listeners.Add(client.NewListener(l))
 }
 
 // CloseListener closes l. Closing it again does nothing.
 func CloseListener(l uint64) {
-	mu.Lock()
-	lis := listeners[l]
-	delete(listeners, l)
-	mu.Unlock()
-	if lis != nil {
+	if lis := listeners.Remove(l); lis != nil {
 		lis.Close()
 	}
 }
@@ -72,13 +74,11 @@ func Accept(l uint64, max uint64) (uint64, bool) {
 	const minPause, maxPause = 5 * time.Millisecond, time.Second // as in net/http
 	pause := minPause
 	for {
-		mu.Lock()
-		lis := listeners[l]
-		mu.Unlock()
+		lis := listeners.Get(l)
 		if lis == nil {
 			return 0, false
 		}
-		conn, err := lis.Accept(max)
+		c, err := lis.Accept(max)
 		if errors.Is(err, net.ErrClosed) {
 			return 0, false
 		}
@@ -88,43 +88,20 @@ func Accept(l uint64, max uint64) (uint64, bool) {
 			pause = min(2*pause, maxPause)
 			continue
 		}
-		mu.Lock()
-		last++
-		c := last
-		conns[c] = conn
-		mu.Unlock()
-		return c, true
+		return conns.Add(c), true
 	}
 }
-
-func get(c uint64) *limit.Conn {
-	mu.Lock()
-	defer mu.Unlock()
-	return conns[c]
-}
-
-// maxRead is the most that one call of Read or ReadDialed returns. The caller may pass any max, also
-// one for which there is no memory.
-const maxRead = 64 << 10
 
 // Read waits for data on c and returns some of it: at least one byte, at most max, and never more than
 // 64 KiB. It returns false when there will be no more data, the client takes too long (SetIdleTimeout
 // and SetReadDeadline), or the connection failed or is closed.
 func Read(c uint64, max uint64) (string, bool) {
-	conn := get(c)
+	conn := conns.Get(c)
 	if conn == nil || max == 0 {
 		return "", false
 	}
-	buf := make([]byte, min(max, maxRead))
-	for {
-		n, err := conn.Read(buf)
-		if n > 0 {
-			return string(buf[:n]), true
-		}
-		if err != nil {
-			return "", false
-		}
-	}
+	data, err := conn.Read(max)
+	return data, err == nil
 }
 
 // SetReadDeadline gives the client on c this many seconds from now: then Read fails, however much
@@ -134,7 +111,7 @@ func Read(c uint64, max uint64) (string, bool) {
 // Package tcp does not know what the client sends. The caller says with this that it waits for
 // something new, such as the next request.
 func SetReadDeadline(c uint64, seconds uint64) {
-	if conn := get(c); conn != nil {
+	if conn := conns.Get(c); conn != nil {
 		conn.SetReadDeadline(time.Now().Add(duration(seconds)))
 	}
 }
@@ -147,7 +124,7 @@ func SetReadDeadline(c uint64, seconds uint64) {
 // caller can return to a short limit when the reason is gone. A client whose computer or network is
 // gone is found out by TCP keep-alive, also if seconds is very large.
 func SetIdleTimeout(c uint64, seconds uint64) {
-	if conn := get(c); conn != nil {
+	if conn := conns.Get(c); conn != nil {
 		conn.SetIdleTimeout(duration(seconds))
 	}
 }
@@ -160,18 +137,17 @@ func duration(seconds uint64) time.Duration {
 // Write sends data on c. It returns false if the client takes no data for too long, or the
 // connection failed or is closed; part of data may have been sent.
 func Write(c uint64, data string) bool {
-	conn := get(c)
+	conn := conns.Get(c)
 	if conn == nil {
 		return data == ""
 	}
-	_, err := conn.Write([]byte(data))
-	return err == nil
+	return conn.Write(data) == nil
 }
 
 // RemoteAddr returns the address of the client on c ("host:port"), or "" if it is not known. The
 // model says nothing about the result: it may be any string.
 func RemoteAddr(c uint64) string {
-	conn := get(c)
+	conn := conns.Get(c)
 	if conn == nil {
 		return ""
 	}
@@ -193,11 +169,7 @@ func RemoteAddr(c uint64) string {
 // waits in Read on c. To end a connection on which another goroutine reads, it is better to call
 // SetReadDeadline(c, 0): then Read fails, and that goroutine can close c.
 func Close(c uint64) {
-	mu.Lock()
-	conn := conns[c]
-	delete(conns, c)
-	mu.Unlock()
-	if conn != nil {
+	if conn := conns.Remove(c); conn != nil {
 		conn.Close()
 	}
 }

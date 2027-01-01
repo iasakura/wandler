@@ -2,13 +2,13 @@
 # (Wandler/TrustedCode/github_com/iasakura/wandler/tcp.lean) and nothing of it is translated.
 translate = ["!*"]
 imports = ["!*"]
-trusted = ["Listen", "CloseListener", "Accept", "Read", "SetReadDeadline",
-  "SetIdleTimeout", "Write", "RemoteAddr", "Close", "Dial", "ReadDialed", "WriteDialed",
+trusted = ["Listen", "ListenTLS", "CloseListener", "Accept", "Read", "SetReadDeadline",
+  "SetIdleTimeout", "Write", "RemoteAddr", "Close", "Dial", "DialTLS", "ReadDialed", "WriteDialed",
   "CloseDialed"]
 
 [[skip]]
-names = ["mu", "last", "listeners", "conns", "dialed"]
+names = ["listeners", "conns", "dialed"]
 reason = """
-The tables from numbers to sockets, used only by this package's trusted functions. Initializing them
-makes empty maps: it terminates, cannot panic, and nothing else can observe it.
+The tables from numbers to sockets, used only by this package's trusted functions. They start as zero
+values, so initializing them runs no code.
 """

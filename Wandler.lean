@@ -42,7 +42,11 @@ import Wandler.Service.Adequacy
 import Wandler.Service.Example
 import Wandler.Examples.GateServer
 import Wandler.Examples.GateNodes
+import Wandler.Examples.ShopOrderProof
 import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.shop
+import Wandler.Examples.ShopExample
+import Wandler.Examples.ShopStores
+import Wandler.Examples.ShopTenants
 import Wandler.Examples.TicketsHistory
 import Wandler.Examples.TicketsProof
 import Wandler.Examples.TicketsServer
@@ -52,6 +56,7 @@ import Wandler.Proof.Clock
 import Wandler.Proof.Dial
 import Wandler.Proof.Mux
 import Wandler.Proof.Serve
+import Wandler.Proof.Settings
 import Wandler.Proof.H2
 import Wandler.Proof.H2Message
 import Wandler.Proof.H2Message.Expect
@@ -64,3 +69,4 @@ import Wandler.Proof.SnapKv
 import Wandler.SnapKv.Adequacy
 import Wandler.Examples.DocsSnapProof
 import Wandler.Examples.DocsSnapServer
+import Wandler.Examples.DocsTlsServer

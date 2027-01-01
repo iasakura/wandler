@@ -116,8 +116,10 @@ of these relations that Wandler supports.
 | The contract of a model, and what holds for every model, do not use the order of HTTP/1.1: they need `Wf` only, which also holds where responses leave in any order, as in HTTP/2 (`Contract.ofApp`, `Wandler/App/Facts.lean`) | proved |
 | Specifications of the database operations against the model (`Wandler/Kv/Specs.lean`), and the rule by which a transaction is one action of a model whose state is in the database (`App.wp_commitTxn` in `Wandler/Kv/App.lean`) | proved |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
+| What clients of a shop with several tenants can rely on, in the model of the example `shop`, which uses a database and asks a payment provider (`Wandler/Examples/Shop.lean`): orders only after a login and not after a logout, one amount and one outcome for each order, `paid` only if the provider said so, and no call of the provider that is not for an order (`Wandler/Examples/ShopHistory.lean`); and that a tenant cannot tell from the answers that there are others (`Wandler/Examples/ShopTenants.lean`) | proved, for the model |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | The handlers of the same application with all its data in a database (`examples/docsdb/`) follow the same model, for any database and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
+| The handlers of an application that uses a database and asks another server (`examples/shop/`) follow its model (`Wandler/Examples/Shop.lean`), for any database that holds a state of the model and any source of tokens: a shop where users of several tenants place orders, which a payment provider is asked to charge. Each transaction is one action of the model, and each connection to the provider one call (`isServer_isHandler`, `wp_New` in `Wandler/Examples/ShopOrderProof.lean`). There is no theorem yet about the executions of `cmd/shop` | proved |
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model, with a `Content-Type` where its responses have none, and the responses to `HEAD` requests sent without their bodies (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` and `App.adequacy_snapshot` in `Wandler/SnapKv/Adequacy.lean` for a program that also uses a database, and `App.adequacy_clock` in `Wandler/App/ClockAdequacy.lean` for one that uses the clock) | proved |
 | The same for a server that crashes and starts again, if the state of its model is in the database: the history of all its runs together is what clients see of one of the model (`App.adequacy_database_crash`, from `goose_crash_invariance` in `Wandler/App/CrashInvariance.lean`) | proved |
 | The same for several servers that all use one database, each of which may crash and start again: the history of all of them together is what clients see of one of the model (`App.adequacy_database_nodes` in `Wandler/Kv/Nodes.lean`, from `goose_dist_crash_invariance` in `Wandler/App/NodesInvariance.lean`) | proved |
@@ -134,10 +136,11 @@ of these relations that Wandler supports.
 | What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
 | **Every execution of the program `cmd/expiry`**, which stops showing its document by itself: the same as for `cmd/docs`, and after a response that says that the document is gone, every request that arrives is told the same (`Wandler/Examples/ExpiryServer.lean`) | proved |
 | **Every execution of the program `cmd/first`**, which calls `ServeAll`: the history of all connections, each in the version of HTTP that its client speaks, is what clients see of a history of the model, it does not panic, and at most one request is told that it is the first (`Wandler/Examples/FirstServer.lean`) | proved |
+| **Every execution of the program `cmd/docstls`**, which serves the application of `cmd/docs` inside TLS with `tcp.ListenTLS` and `ServeAll`: the same as for `cmd/docs`, for clients of HTTP/1.1 and of HTTP/2. The history has the data inside TLS (`Wandler/Examples/DocsTlsServer.lean`) | proved |
 | Models of applications that ask other servers (`App.withCalls` in `Wandler/App/Calls.lean`). For a program that is proved to serve such a model, the HTTP history and the connections that it opened come from one run of the model: the calls of the run are what the program sent there, and the answers are what it received (`App.adequacy_calls` in `Wandler/Dial/CallsAdequacy.lean`) | proved |
-| **Every execution of the program `cmd/gate`**, which asks another server about the token of each request: the same as for `cmd/docs`; the document is sent only after the other server has said yes, for each request again; and nothing is sent to other servers but the tokens of requests that arrived (`Wandler/Examples/GateServer.lean`) | proved |
-| A service: several servers that use one database and call other servers, each of which may crash and start again. Its machine has the network, the database of `kv/`, `tcp.Dial` and the clocks (`ServiceExecution` in `Wandler/Service/Machine.lean`). The state of the application itself is in the database, and a transaction is one of its actions (`ownInDatabase`, `App.wp_commitOwnTxn` in `Wandler/Service/Database.lean`); the rules for calls are the same as without a database. For a program that is proved with these invariants, the HTTP history of all the servers and all their runs together, and the connections that all of them opened, come from one run of the model (`App.adequacy_service` in `Wandler/Service/Adequacy.lean`, and `App.adequacy_service_all` for programs that call `ServeAll`) | proved |
-| **Every execution of several processes of `cmd/gate`**, each with any number of crashes and restarts: the same as for one process, for the history of all of them together and the connections that all of them opened. The document is sent only after the other server has said yes, on a connection of that request alone, and no process sends anything to other servers but the tokens of requests that arrived (`Wandler/Examples/GateNodes.lean`, from `App.adequacy_service`) | proved |
+| **Every execution of the program `cmd/gate`**, which asks another server about the token of each request, on several nodes, each with any number of crashes and restarts. The address of the other server is a setting of the program, and the theorems are for nodes that are started with the same one: the history of all of them together is what clients see of a history of the model for that address; the document is sent only after the other server has said yes, on a connection of that request alone; and no node sends anything to other servers but the tokens of requests that arrived, and only to that address (`Wandler/Examples/GateNodes.lean`, from `App.adequacy_service`; the proof of the program is in `Wandler/Examples/GateServer.lean`) | proved |
+| A service: several servers that use one database and call other servers, each of which may crash and start again. Its machine has the network, the database of `kv/`, `tcp.Dial`, the clocks and the settings of each node (`ServiceExecution` in `Wandler/Service/Machine.lean`). The state of the application itself is in the database, and a transaction is one of its actions (`ownInDatabase`, `App.wp_commitOwnTxn` in `Wandler/Service/Database.lean`); the rules for calls are the same as without a database. For a program that is proved with these invariants, the HTTP history of all the servers and all their runs together, and the connections that all of them opened, come from one run of the model (`App.adequacy_service` in `Wandler/Service/Adequacy.lean`, and `App.adequacy_service_all` for programs that call `ServeAll`) | proved |
+| Settings, and servers that do not all run the same program. A program reads the settings that its process was started with, by name (`settings/`, `wp_Get` in `Wandler/Proof/Settings.lean`), and a theorem about it says for which settings it holds: the model may depend on them, such as on the address of a server that the program asks. The nodes of a service may run different programs, with different settings, if each of them is proved with the same invariants, which is what an update of one process at a time needs (`ServiceExecutionOf`, `App.adequacy_service_of`) | proved |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
 | Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved |
 | **Every execution of the program `cmd/tickets`**, whatever the computer's clocks do: the history is what clients see of a history of the model, it does not panic, and once a ticket that it gave out has been refused, that ticket is refused for ever (`Wandler/Examples/TicketsServer.lean`) | proved |
@@ -173,13 +176,15 @@ token tells nothing about the document (`login_may_return_content`).
 | `tcp/` | the network, trusted |
 | `hpack/` | the compression of header fields for HTTP/2 |
 | `h2/` | the frames of HTTP/2 |
+| `settings/` | the settings that a process was started with, from its arguments and its environment, trusted |
 | `kv/` | a database of keys and values with transactions, trusted. `kv/store` has the interface to a database, and implementations in memory, on PostgreSQL and on `database/sql` |
 | `kv/retry/` | transactions that are done again if they fail |
 | `snapkv/` | the same for a database with snapshot isolation, trusted. `snapkv/store` has the interface to a database, and an implementation in memory |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
+| `cmd/docstls/` | a program that serves the same application to clients that speak HTTP/1.1 or HTTP/2 inside TLS |
 | `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
 | `examples/docssnap/`, `cmd/docssnap/` | the same application on a database with snapshot isolation, and a program that serves it |
-| `examples/shop/`, `cmd/shop/` | an application where users of several tenants place orders that another server charges, with all its data in the database, and a program that serves it. Nothing is proved about it yet. `scripts/demo-shop.sh` runs two of these servers on one PostgreSQL, and kills one |
+| `examples/shop/`, `cmd/shop/` | an application where users of several tenants place orders that another server charges, with all its data in the database, and a program that serves it. The model and the proofs are `Wandler/Examples/Shop*.lean`. `scripts/demo-shop.sh` runs two of these servers on one PostgreSQL, and kills one |
 | `cmd/provider/` | a stand-in for the payment provider of `cmd/shop`, for tests and demonstrations |
 | `cmd/expiry/` | a program that shows a document for an hour |
 | `cmd/first/` | a program that tells one request that it is the first, for clients that speak HTTP/1.1 or HTTP/2 |
@@ -194,6 +199,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Dial/` | the same for the connections that a program opens to other servers, and the rules for applications whose model has calls of other servers |
 | `Wandler/Kv/` | the model of the database, its Iris specifications, and the rules for applications that keep their state in it. `Replay.lean` checks histories of a real database against the model |
 | `Wandler/SnapKv/` | the model of the database with snapshot isolation, its Iris specifications, and its operations as actions of `Snapshot.app` |
+| `Wandler/Settings/` | the model of the settings of a process, and its Iris specification |
 | `Wandler/Service/` | services, which use the database and call other servers on several nodes: the machine, the rule for applications that keep their own state in the database, and what a proof in Iris says of executions |
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, the framework's invariant, and what clients see of what handlers answer (`Wire.lean`) |
 | `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, their contract, and what a proof in Iris says of executions; models in two layers, and a database with snapshot isolation as the lower one |
@@ -227,11 +233,12 @@ section of `Wandler/Examples/DocsSnapServer.lean`. For the clock, read `Wandler/
 `Wandler/Examples/TicketsServer.lean`. For connections to other servers, read
 `Wandler/Dial/History.lean`, `Wandler/Dial/Impl.lean`, and `DialExecution` in
 `Wandler/Dial/Adequacy.lean`. For models that call other servers, read the first two sections of
-`Wandler/App/Calls.lean`, `App.ProducesWithCalls` in `Wandler/Dial/App.lean`,
-`Wandler/Examples/Gate.lean`, and the last section of `Wandler/Examples/GateServer.lean`. For
-services, read `ServiceExecution` in `Wandler/Service/Machine.lean`, `CommitsOwn` and the statement of
-`App.wp_commitOwnTxn` in `Wandler/Service/Database.lean`, and the statement of `App.adequacy_service`
-in `Wandler/Service/Adequacy.lean`. For
+`Wandler/App/Calls.lean`, `App.ProducesWithCalls` in `Wandler/Dial/App.lean`, and
+`Wandler/Examples/Gate.lean`. For
+services, read `Wandler/Settings/Impl.lean`, `ServiceExecutionOf` and `ServiceExecution` in
+`Wandler/Service/Machine.lean`, `CommitsOwn` and the statement of `App.wp_commitOwnTxn` in
+`Wandler/Service/Database.lean`, the statement of `App.adequacy_service` in
+`Wandler/Service/Adequacy.lean`, and the last section of `Wandler/Examples/GateNodes.lean`. For
 compressed header fields, read `Wandler/Http/Hpack/Spec.lean` next to RFC 7541, and the statements in
 `Wandler/Proof/Hpack.lean`.
 
@@ -265,8 +272,9 @@ is not the answer to the request, so it is no event of `httpOf`; at any other pl
 the server may not send. That the server does send it is tested, not proved. Any other expectation is
 ignored, and a handler cannot answer before the body has arrived.
 
-`ServeAll` serves clients that speak HTTP/2 too, if they start with its preface: there is no TLS, and
-no change from HTTP/1.1 to HTTP/2 on a connection. The server calls the handler for one request of a
+`ServeAll` serves clients that speak HTTP/2 too, if they start with its preface: there is no change
+from HTTP/1.1 to HTTP/2 on a connection. Inside TLS (below) a client learns from the handshake that it
+may do so. The server calls the handler for one request of a
 connection after the other, and reads nothing from the connection while the handler runs. A client
 may have 100 requests open at a time. Of the body of each, it can send 65535 bytes, and more only of
 the oldest request that has not arrived yet. So a connection keeps at most 65535 bytes of each body,
@@ -307,10 +315,28 @@ that, and the others have five minutes together. It ends such a connection with 
 when a client has taken too long, so that the client knows which requests it can send again. Handlers
 have no limit. The theorems do not say which connections it closes, or that it returns; tests do.
 
+`tcp.ListenTLS(address, certificateFile, keyFile)` is `tcp.Listen` for clients that speak TLS 1.2 or
+1.3 (`tcp/tls.go`). In the handshake the client chooses `h2` or `http/1.1` (ALPN), and `ServeAll`
+speaks both; `Serve` speaks HTTP/1.1 only, so it is not for such a listener. When the two files change,
+new connections get the new certificate; while they do not fit together, the one before stays. In the
+model it is `tcp.Listen`: the history of a connection is the data inside TLS, and the theorems are
+about that. They do not say that nobody else reads or changes the data, or whom the certificate names.
+Client certificates are not supported.
+
+TLS may also end in a proxy in front of the server. Then the theorems are about the bytes between the
+proxy and the server, and `Request.RemoteAddr` is the address of the proxy. The address of the client
+is only in a field that the proxy adds, such as `X-Forwarded-For` or `Forwarded`. Any client can send
+these fields too. So a handler may believe them only if `RemoteAddr` is a proxy that the operator
+named, and of several addresses in `X-Forwarded-For` only the last, which that proxy added. Wandler
+does not do this for a handler.
+
 A handler can connect to other servers with `tcp.Dial` (`tcp/dial.go`), and then has other functions to
 send and receive than the server has for its clients. Each call waits for at most a minute. The
 history of these connections has the address that the program asked for and the bytes that it gave to
-the network. It does not say who was there, or whether the bytes arrived. There is no TLS. A model
+the network. It does not say who was there, or whether the bytes arrived. `tcp.DialTLS` is the same
+for servers that speak TLS, which nearly all public ones do, and has the same model. It fails if the
+server has no valid certificate for the host of the address from an authority that the system trusts;
+the environment variable `SSL_CERT_FILE` names a file with other authorities (`crypto/x509`). A model
 says what is sent to other servers if it is written with `App.withCalls`, where a call is one message
 and one answer on a connection of its own.
 
@@ -328,13 +354,22 @@ not that it advances. Linux's stops while the computer sleeps, so what expires t
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
 nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and
-`fail` in `cmd/docs/main.go`, of `waitAnHour` and `fail` in `cmd/expiry/main.go`, and of `fail` in
+`fail` in `cmd/docs/main.go` and `cmd/docstls/main.go`, of `waitAnHour` and `fail` in `cmd/expiry/main.go`, and of `fail` in
 `cmd/first/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go`
 is not translated either, but nothing is trusted about it: the proofs show that a handler that
 follows a contract never leads to a call.
 
 For a program that connects to other servers, also: that `tcp/dial.go` does nothing that
 `Wandler/Dial/Impl.lean` does not allow, and for `cmd/gate` the model of `fail` in its `main.go`.
+
+For a program that reads its settings, also: that `settings/` does nothing that
+`Wandler/Settings/Impl.lean` does not allow, which is that `Get` returns the same string for a name
+every time. What the settings of a process are is not in the model: a theorem holds for the processes
+whose settings are as it says.
+
+For a program that uses TLS, with `tcp.ListenTLS` or `tcp.DialTLS`, also: that Go's `crypto/tls` gives
+the program the data that the other side sent, and what the model does not say, that nobody else can
+read it, and that the other side is the one that its certificate names.
 
 For a program that uses the clock, also: Perennial's models of the computer's clocks and of the
 reflection that Go's package `time` uses, and for `cmd/tickets` the models of `random` and `fail` in
@@ -382,8 +417,14 @@ on both. `cmd/docsdb` listens on one fixed address, so two of them need two mach
 network namespaces.
 
 A service uses the database and calls other servers, on several nodes (`Wandler/Service/`). Its
-machine is made of the models above, of the network, of `kv/`, of `tcp/dial.go` and of the clocks, and
-nothing else is trusted for it. When a node crashes while it calls another server, the call stays
+machine is made of the models above, of the network, of `kv/`, of `tcp/dial.go`, of `settings/` and of
+the clocks, and nothing else is trusted for it. A node runs one program with one table of settings,
+also after a crash. A process that is started again with another program or with other settings is
+another node in the model, and the node that it was takes no more steps: a crash keeps nothing of a
+node but its settings and the names of its runs, so the other nodes, the database and the records
+cannot tell the two apart. The theorem for nodes with different programs asks that each program is
+proved for the same model, with its state in the database in the same way. A new version with another
+model, or with other tables, is not covered. When a node crashes while it calls another server, the call stays
 without an answer in the model, and its request without a response. The other server may have got
 the message: the model says so of every call. The node that starts again knows nothing of the call,
 so an application that must not lose it writes to the database before it calls.
