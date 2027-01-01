@@ -257,8 +257,10 @@ def Checks (pseudo regular : List Field) (method scheme path : Bytes) (authority
     (length : Nat) : Prop :=
   pseudo.length = (if authority.isSome then 4 else 3) ∧
     (method ≠ [] ∧ method.all Byte.isToken = true) ∧ isScheme scheme = true ∧
-    isPath method path = true ∧ ContentLengthIs regular length ∧ HostAgrees authority regular ∧
-    hostSupported (withHost authority regular) = true
+    isPath method path = true ∧
+    ((Fields.values regular (ascii "content-length")).length ≤ 1 ∧
+      ContentLengthIs regular length) ∧
+    HostAgrees authority regular ∧ hostSupported (withHost authority regular) = true
 
 instance (pseudo regular : List Field) (method scheme path : Bytes) (authority : Option Bytes)
     (length : Nat) : Decidable (Checks pseudo regular method scheme path authority length) := by
@@ -303,11 +305,11 @@ theorem readMessage_steps {pseudo regular : List Field} {content : Bytes}
   rw [isPerm_controlData isMethod isScheme isPath]
   simp only [eq_iff_iff, Checks]
   constructor
-  · rintro ⟨count, -, token, schemeOk, pathOk, -, -, agrees, length, host⟩
-    exact ⟨count, token, schemeOk, pathOk, length, agrees, host⟩
-  · rintro ⟨count, token, schemeOk, pathOk, length, agrees, host⟩
+  · rintro ⟨count, -, token, schemeOk, pathOk, -, -, agrees, length, host, lengths⟩
+    exact ⟨count, token, schemeOk, pathOk, ⟨lengths, length⟩, agrees, host⟩
+  · rintro ⟨count, token, schemeOk, pathOk, ⟨lengths, length⟩, agrees, host⟩
     exact ⟨count, plain, token, schemeOk, pathOk, fun field mem => (isRegular field mem).2.1,
-      fun field mem => (isRegular field mem).2.2, agrees, length, host⟩
+      fun field mem => (isRegular field mem).2.2, agrees, length, host, lengths⟩
 
 /-- The names of these fields are in lower case, as `joinCookies_eq` needs them. -/
 theorem lower_withHost {authority : Option Bytes} {regular : List Field}

@@ -144,6 +144,7 @@ func TestMalformedH2Requests(t *testing.T) {
 		{"a content-length with a sign", getWith("content-length", "+1"), "a"},
 		{"a content-length of 2^64 + 1", getWith("content-length", "18446744073709551617"), "a"},
 		{"content-lengths that differ", getWith("content-length", "1", "content-length", "2"), "a"},
+		{"a content-length twice", getWith("content-length", "1", "content-length", "1"), "a"},
 	} {
 		if verdict, r := readH2Request(c.fields, false, c.content, 100); verdict != malformed || r != nil {
 			t.Errorf("%s: verdict %d, %+v", c.name, verdict, r)
