@@ -5,7 +5,8 @@ Reasoning principles for the extension of the database with snapshot isolation.
 committed. There is one for the whole program. Whoever owns it decides what may be committed, so
 an application puts it in an invariant. The specs of `Begin` and `Commit`, which look at the
 database, are logically atomic: they borrow `snapStored` for the step at which the operation
-takes effect. They also hand over the later credit of that step.
+takes effect, and give the later credit of that step back with it (`Wandler/Kv/Specs.lean` explains
+the notation).
 
 `snapTxn t txn` says that the transaction `t` is open and is `txn`: its snapshot, and what it
 will write. It belongs to the thread that builds the transaction. `Get`, `Put`, `Delete` and
@@ -17,6 +18,7 @@ public import Perennial.GooseLang.Lifting
 public import Perennial.Ghost.GhostVar
 public import Perennial.Ghost.GhostMap
 public import Perennial.Golang.Defn.PostLang
+public import Perennial.ProgramLogic.AtomicFupd
 public import Wandler.SnapKv.Impl
 
 @[expose] public section
@@ -170,14 +172,15 @@ theorem SnapOpen.change_of_open {opened : SnapOpen} {t : w64} {txn : SnapTxn}
 /-- `Begin()` starts a transaction that writes nothing yet. At one step it takes its snapshot: what
 the database holds, and how many transactions have committed. Or it fails at that step, and the
 transaction has no snapshot. -/
-theorem wp_snapBegin (Φ : val → IProp GF) :
-    (£ 1 -∗ |={E,∅}=> ∃ state : SnapState, snapStored state ∗
-      ∀ snapshot : Option (Nat × SnapStore),
-        ⌜snapshot = none ∨ snapshot = some (state.commits.length, state.store)⌝ -∗
-        snapStored state ={∅,E}=∗ ∀ t : w64, snapTxn t { snapshot := snapshot } -∗ Φ #t)
-    ⊢ WP (ExternalOp snapExt.name "Begin" (Val #())) @ s; E {{ Φ }} := by
+theorem wp_snapBegin :
+    <<{ ∀∀ state, snapStored (GF := GF) state }>>
+      (ExternalOp snapExt.name "Begin" (Val #())) @@ ∅
+    <<{ ∃∃ snapshot : Option (Nat × SnapStore), £ 1 ∗ snapStored state ∗
+        ⌜snapshot = none ∨ snapshot = some (state.commits.length, state.store)⌝ }>>
+    {{ (t : w64), RET #t; snapTxn t { snapshot := snapshot } }} := by
+  iintro %Φ HAU
+  rw [Std.LawfulSet.diff_empty]
   iloeb as IH
-  iintro HAU
   iapply wp_extStep "Begin" #() Φ (by simp)
   iintro %σ %opened %state Hheap Hl Hg
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
@@ -194,10 +197,11 @@ theorem wp_snapBegin (Φ : val → IProp GF) :
     iframe Hheap Hl Hg
     iapply IH
     iexact HAU
-  · imod HAU $$ Hlc with ⟨%state₁, Hs, Hdone⟩
+  · imod HAU with ⟨%state₁, Hs, Hdone⟩
     icases snapHalf_agree _ _ _ $$ Hg Hs with %Heq
     subst Heq
-    imod Hdone $$ %snapshot %taken Hs with HΦ
+    imod Hdone $$ %snapshot [$Hlc $Hs] with HΦ
+    · ipureintro; exact taken
     imod snapOwn_begin _ opened t { snapshot := snapshot } free $$ Hl with ⟨Hl, Ht⟩
     imodintro
     iframe Hheap Hl Hg
@@ -312,22 +316,23 @@ theorem wp_snapWrite (op : String) (v : val) (t : w64) (table key : GoString)
 and no transaction that committed since has written one of its keys. Or it fails, and writes
 nothing. Or it does not know which of the two it did; then the transaction has its snapshot and
 something to write. -/
-theorem wp_snapCommit (t : w64) (txn : SnapTxn) (Φ : val → IProp GF) :
-    ⊢ snapTxn t txn -∗
-      (£ 1 -∗ |={E,∅}=> ∃ state : SnapState, snapStored state ∗
-        ((∀ (start : Nat) (view : SnapStore),
-            ⌜txn.snapshot = some (start, view) ∧ Snapshot.NoConflict state start txn.writes⌝ -∗
-            snapStored (state.commit txn.writes) ={∅,E}=∗ Φ #snapCommitted) ∧
-         (snapStored state ={∅,E}=∗ Φ #snapFailed) ∧
-         (∀ (start : Nat) (view : SnapStore) (state' : SnapState),
-            ⌜txn.snapshot = some (start, view) ∧ txn.writes ≠ ∅ ∧
-              (state' = state ∨
-                (Snapshot.NoConflict state start txn.writes ∧
-                  state' = state.commit txn.writes))⌝ -∗
-            snapStored state' ={∅,E}=∗ Φ #snapUnknown))) -∗
-      WP (ExternalOp snapExt.name "Commit" (Val #t)) @ s; E {{ Φ }} := by
+theorem wp_snapCommit (t : w64) (txn : SnapTxn) :
+    {{ snapTxn (GF := GF) t txn }}
+    <<{ ∀∀ state, snapStored state }>>
+      (ExternalOp snapExt.name "Commit" (Val #t)) @@ ∅
+    <<{ ∃∃ (state' : SnapState) (result : w64), £ 1 ∗ snapStored state' ∗
+        ⌜(result = snapFailed ∧ state' = state) ∨
+          ∃ (start : Nat) (view : SnapStore), txn.snapshot = some (start, view) ∧
+            ((result = snapCommitted ∧ Snapshot.NoConflict state start txn.writes ∧
+                state' = state.commit txn.writes) ∨
+             (result = snapUnknown ∧ txn.writes ≠ ∅ ∧
+                (state' = state ∨
+                  (Snapshot.NoConflict state start txn.writes ∧
+                    state' = state.commit txn.writes))))⌝ }>>
+    {{ RET #result; True }} := by
+  iintro %Φ Ht HAU
+  rw [Std.LawfulSet.diff_empty]
   iloeb as IH
-  iintro Ht HAU
   iapply wp_extStep "Commit" #t Φ (by simp)
   iintro %σ %opened %state Hheap Hl Hg
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
@@ -346,32 +351,34 @@ theorem wp_snapCommit (t : w64) (txn : SnapTxn) (Φ : val → IProp GF) :
     iframe Hheap Hl Hg
     iapply IH $$ Ht HAU
   imod snapOwn_end _ _ _ _ $$ Hl Ht with Hl
-  imod HAU $$ Hlc with ⟨%state₁, Hs, Hdone⟩
+  imod HAU with ⟨%state₁, Hs, Hdone⟩
   icases snapHalf_agree _ _ _ $$ Hg Hs with %Heq
   subst Heq
+  imod snapHalf_update _ _ _ state' $$ Hg Hs with ⟨Hg, Hs⟩
   rcases Hst with ⟨rfl, rfl⟩ | ⟨txn', start, view, isOpen', taken, Hst⟩
-  · icases Hdone with ⟨-, Hdone, -⟩
-    imod Hdone $$ Hs with HΦ
+  · imod Hdone $$ %state' %snapFailed [$Hlc $Hs] with HΦ
+    · ipureintro; exact .inl ⟨rfl, rfl⟩
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
+    iapply HΦ
+    itrivial
   obtain rfl : txn' = txn := Option.some.inj (isOpen'.symm.trans isOpen)
   rcases Hst with ⟨noConflict, rfl, rfl⟩ | ⟨writes, effect, rfl⟩
-  · icases Hdone with ⟨Hdone, -⟩
-    imod snapHalf_update _ _ _ (state.commit txn'.writes) $$ Hg Hs with ⟨Hg, Hs⟩
-    imod Hdone $$ %start %view %(⟨taken, noConflict⟩ : _ ∧ _) Hs with HΦ
+  · imod Hdone $$ %_ %snapCommitted [$Hlc $Hs] with HΦ
+    · ipureintro; exact .inr ⟨start, view, taken, .inl ⟨rfl, noConflict, rfl⟩⟩
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
-  · icases Hdone with ⟨-, -, Hdone⟩
-    imod snapHalf_update _ _ _ state' $$ Hg Hs with ⟨Hg, Hs⟩
-    imod Hdone $$ %start %view %state' %(⟨taken, writes, effect⟩ : _ ∧ _ ∧ _) Hs with HΦ
+    iapply HΦ
+    itrivial
+  · imod Hdone $$ %state' %snapUnknown [$Hlc $Hs] with HΦ
+    · ipureintro; exact .inr ⟨start, view, taken, .inr ⟨rfl, writes, effect⟩⟩
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
+    iapply HΦ
+    itrivial
 
 /-- `Abort(t)` ends the transaction. -/
 theorem wp_snapAbort (t : w64) (txn : SnapTxn) (Φ : val → IProp GF) :

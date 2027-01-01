@@ -7,8 +7,6 @@
 # $PG_BIN, on the PATH and in /usr/lib/postgresql. It starts a database of its own in a new directory,
 # and uses the ports 8080, 8081, 8082 and $PG_PORT (5433) of localhost. At the end it stops all that it
 # has started and removes the directory.
-#
-# With LOAD=SECONDS it also measures how many orders the two servers take (scripts/load-shop.go).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
