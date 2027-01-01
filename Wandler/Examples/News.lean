@@ -3,7 +3,7 @@ The model of cmd/news: a board of messages that clients read along, as Server-Se
 
 A client that reads along gets a response that goes on while messages come, so most of the time it
 has only a part of one. The theorem about this model, `explained`, is therefore about the history
-with the parts of responses (`streamOf`). It says that at every moment there is one list of messages
+with the parts of responses (`streamAllOf`). It says that at every moment there is one list of messages
 on the board (`Explains`), for all clients:
 
 * messages stay, in their order, and each was posted by a request of its own (`grows`, `posted`);

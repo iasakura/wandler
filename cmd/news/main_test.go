@@ -22,7 +22,7 @@ func start(t *testing.T, b *board) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go wandler.Serve(tcp.AddListener(l), b, wandler.Config{})
+	go wandler.ServeAll(tcp.AddListener(l), b, wandler.Config{})
 	return "http://" + l.Addr().String()
 }
 
@@ -167,8 +167,22 @@ func TestNewsOrder(t *testing.T) {
 	}
 }
 
+// http2Client is a client of the standard library that speaks HTTP/2 without TLS.
+func http2Client(t *testing.T) *http.Client {
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	transport := &http.Transport{Protocols: &protocols}
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Transport: transport, Timeout: 20 * time.Second}
+}
+
 func TestPages(t *testing.T) {
 	url := start(t, newBoard())
+	t.Run("HTTP/1.1", func(t *testing.T) { testPages(t, url, http.DefaultClient) })
+	t.Run("HTTP/2.0", func(t *testing.T) { testPages(t, url, http2Client(t)) })
+}
+
+func testPages(t *testing.T, url string, client *http.Client) {
 	for _, test := range []struct {
 		method, path string
 		status       int
@@ -185,11 +199,14 @@ func TestPages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
+		if t.Name() != "TestPages/"+resp.Proto {
+			t.Errorf("%s %s: the response is %s", test.method, test.path, resp.Proto)
+		}
 		if got := resp.Header.Get("Content-Type"); resp.StatusCode != test.status || got != test.contentType {
 			t.Errorf("%s %s: %s, %q", test.method, test.path, resp.Status, got)
 		}

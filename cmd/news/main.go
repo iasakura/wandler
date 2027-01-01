@@ -188,7 +188,7 @@ func main() {
 			b.tick()
 		}
 	}()
-	wandler.Serve(l, b, wandler.Config{})
+	wandler.ServeAll(l, b, wandler.Config{})
 }
 
 // The rest is trusted: its model is in Wandler/TrustedCode.
