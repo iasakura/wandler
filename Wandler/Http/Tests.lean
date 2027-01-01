@@ -15,12 +15,12 @@ def ok : Response := { status := 200, body := ascii "hi" }
 
 /-! Requests: read, incomplete, refused. -/
 
-#guard parseRequest get = .done getReq []
+#guard parseRequest .default get = .done getReq []
 #guard parseRequest (get ++ ascii "GET") = .done getReq (ascii "GET")
-#guard parseRequest (ascii "GET /a HTTP/1.1\r\nHost: x\r\n") = .more
-#guard parseRequest (ascii "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nab") = .more
+#guard parseRequest .default (ascii "GET /a HTTP/1.1\r\nHost: x\r\n") = .more
+#guard parseRequest .default (ascii "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nab") = .more
 
-def refused (s : String) : Bool := parseRequest (ascii s) = .bad
+def refused (s : String) : Bool := parseRequest .default (ascii s) = .bad
 
 -- request smuggling: two readings of where the body ends
 #guard refused "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\n"
@@ -48,8 +48,20 @@ def refused (s : String) : Bool := parseRequest (ascii s) = .bad
 #guard refused "GET http://[::1]x/ HTTP/1.1\r\nHost: x\r\n\r\n"
 #guard refused "GET /[::1] HTTP/1.1\r\nHost: x\r\n\r\n"
 
+/-! The limits. Each is the length that is still accepted. A head that has not ended is refused when it
+is longer than the limit, and a body when its `Content-Length` says so, before it arrives. -/
+
+def post : Bytes := ascii "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\n"
+
+#guard parseRequest { head := 28 } get = .done getReq []
+#guard parseRequest { head := 27 } get = .bad
+#guard parseRequest { head := 28 } (ascii "GET /a HTTP/1.1\r\nHost: xxx\r\n") = .bad
+#guard parseRequest { head := 29 } (ascii "GET /a HTTP/1.1\r\nHost: xxx\r\n") = .more
+#guard parseRequest { body := 3 } post = .more
+#guard parseRequest { body := 2 } post = .bad
+
 def accepted (s : String) : Bool :=
-  match parseRequest (ascii s) with
+  match parseRequest .default (ascii s) with
   | .done _ rest => rest = []
   | _ => false
 
@@ -73,9 +85,9 @@ def accepted (s : String) : Bool :=
 #guard ["v.a", "v1.", "v1", "v1.%41", "::1"].all fun s => !isIPvFuture (ascii s)
 
 /-- The theorem turns a run of the parser into a fact about the relation of the RFC. -/
-example : ∃ tree, Rfc9112.IsRequest get tree ∧ Supported get tree ∧ tree.toRequest = getReq := by
+example : ∃ tree, Rfc9112.IsRequest get tree ∧ Supported .default get tree ∧ tree.toRequest = getReq := by
   obtain ⟨message, tree, e, h⟩ :=
-    parseRequest_done.1 (show parseRequest get = .done getReq [] by decide)
+    parseRequest_done.1 (show parseRequest .default get = .done getReq [] by decide)
   rw [List.append_nil] at e
   exact ⟨tree, e ▸ h⟩
 
@@ -85,7 +97,7 @@ def old : Bytes := ascii "GET /a HTTP/1.0\r\n\r\n"
 def oldReq : Request :=
   { method := ascii "GET", target := ascii "/a", fields := [], body := [], proto := ascii "HTTP/1.0" }
 
-#guard parseRequest old = .done oldReq []
+#guard parseRequest .default old = .done oldReq []
 #guard oldReq.wantsClose
 #guard ¬ getReq.wantsClose
 #guard accepted "GET /a HTTP/1.0\r\nHost: x\r\n\r\n"
@@ -100,15 +112,15 @@ def chunked : String := "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: Chunke
 
 /-- The body of the request at the start of `s`, and the bytes after the request. -/
 def bodyOf (s : String) : Option (Bytes × Bytes) :=
-  match parseRequest (ascii s) with
+  match parseRequest .default (ascii s) with
   | .done r rest => some (r.body, rest)
   | _ => none
 
 #guard bodyOf (chunked ++ "3\r\nabc\r\nA\r\n0123456789\r\n0\r\n\r\nrest") =
   some (ascii "abc0123456789", ascii "rest")
 #guard bodyOf (chunked ++ "0\r\n\r\n") = some ([], [])
-#guard parseRequest (ascii (chunked ++ "3\r\nabc\r\n0\r\n")) = .more
-#guard parseRequest (ascii (chunked ++ "3\r\nab")) = .more
+#guard parseRequest .default (ascii (chunked ++ "3\r\nabc\r\n0\r\n")) = .more
+#guard parseRequest .default (ascii (chunked ++ "3\r\nab")) = .more
 #guard refused (chunked ++ "3\r\nabcd\r\n0\r\n\r\n")
 #guard refused (chunked ++ "3;a=b\r\nabc\r\n0\r\n\r\n")
 #guard refused (chunked ++ "0\r\nX: y\r\n\r\n")
@@ -159,7 +171,7 @@ def notModified : Response := { status := 304, fields := [⟨ascii "etag", ascii
 def head : Bytes := ascii "HEAD /a HTTP/1.1\r\nHost: x\r\n\r\n"
 def headReq : Request := { getReq with method := ascii "HEAD" }
 
-#guard parseRequest head = .done headReq []
+#guard parseRequest .default head = .done headReq []
 #guard ok.render false true = ascii "HTTP/1.1 200 \r\nContent-Length: 2\r\n\r\n"
 #guard ok.onWire (ascii "HEAD") = { ok with body := [] }
 #guard ok.onWire (ascii "GET") = ok

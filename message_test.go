@@ -14,7 +14,12 @@ import (
 // parseRequest reads the first request of a stream that arrives in these pieces. It returns the
 // verdict, the request if there is one, and the bytes after it.
 func parseRequest(pieces ...string) (uint64, *Request, string) {
-	in := newReader(Config{}.withDefaults())
+	return parseWith(Config{}, pieces...)
+}
+
+// parseWith is parseRequest for a server with this Config.
+func parseWith(config Config, pieces ...string) (uint64, *Request, string) {
+	in := newReader(config.withDefaults())
 	for i, piece := range pieces {
 		in.add(piece)
 		verdict, r := in.next()
@@ -139,6 +144,17 @@ func TestLimits(t *testing.T) {
 	if v, _, _ := parseRequest(strings.Replace(post, "%d", "18446744073709551617", 1)); v != refused {
 		t.Errorf("a length that overflows 64 bits: verdict %d", v)
 	}
+	// A limit near 2^64 does not overflow.
+	most := Config{MaxBody: 1<<64 - 1}
+	if v, _, _ := parseWith(most, strings.Replace(post, "%d", "18446744073709551615", 1)); v != needMore {
+		t.Errorf("a body of 2^64-1 bytes, which are allowed: verdict %d", v)
+	}
+	if v, _, _ := parseWith(most, strings.Replace(post, "%d", "18446744073709551616", 1)); v != refused {
+		t.Errorf("a body of 2^64 bytes: verdict %d", v)
+	}
+	if v, _, _ := parseWith(Config{MaxBody: 5}, strings.Replace(post, "%d", "7", 1)); v != refused {
+		t.Errorf("a body of 7 bytes, where 5 are allowed: verdict %d", v)
+	}
 	chunked := "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
 	half := fmt.Sprintf("%x\r\n%s\r\n", defaultMaxBody/2, strings.Repeat("a", int(defaultMaxBody/2)))
 	if v, r, _ := parseRequest(chunked + half + half + "0\r\n\r\n"); v != complete || uint64(len(r.Body)) != defaultMaxBody {
@@ -178,8 +194,13 @@ func askModel(t *testing.T, queries []string) []string {
 
 func hx(s string) string { return hex.EncodeToString([]byte(s)) }
 
-func describe(pieces ...string) string {
-	verdict, r, rest := parseRequest(pieces...)
+// parseQuery asks the model for what describe computes.
+func parseQuery(config Config, s string) string {
+	return fmt.Sprintf("parse %d %d %s", config.MaxHead, config.MaxBody, hx(s))
+}
+
+func describe(config Config, pieces ...string) string {
+	verdict, r, rest := parseWith(config, pieces...)
 	switch verdict {
 	case needMore:
 		return "more"
@@ -262,11 +283,11 @@ func TestHostsAgreeWithModel(t *testing.T) {
 			target, host = "http://"+[]string{"", "u@", "u:p@"}[rng.Intn(3)]+host+[]string{"", "/", "/a?b"}[rng.Intn(3)], "x"
 		}
 		inputs[i] = "GET " + target + " HTTP/1.1\r\nHost: " + host + "\r\n\r\n"
-		queries[i] = "parse " + hx(inputs[i])
+		queries[i] = parseQuery(Config{}, inputs[i])
 	}
 	verdicts := map[string]int{}
 	for i, want := range askModel(t, queries) {
-		if got := describe(inputs[i]); got != want {
+		if got := describe(Config{}, inputs[i]); got != want {
 			t.Fatalf("parseRequest(%q)\n   Go: %s\n Lean: %s", inputs[i], got, want)
 		}
 		verdicts[strings.Fields(want)[0]]++
@@ -349,20 +370,35 @@ func randomPieces(rng *rand.Rand, s string) []string {
 	return append(pieces, s)
 }
 
+// randomConfig has the defaults in half of the cases, and otherwise limits that requests of
+// randomRequest may reach.
+func randomConfig(rng *rand.Rand) Config {
+	var config Config
+	if rng.Intn(2) == 0 {
+		config.MaxHead = uint64(rng.Intn(150))
+	}
+	if rng.Intn(2) == 0 {
+		config.MaxBody = uint64(rng.Intn(16))
+	}
+	return config
+}
+
 func TestParseAgreesWithModel(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	inputs := make([]string, 200000)
+	configs := make([]Config, len(inputs))
 	queries := make([]string, len(inputs))
 	for i := range inputs {
 		inputs[i] = randomRequest(rng)
-		queries[i] = "parse " + hx(inputs[i])
+		configs[i] = randomConfig(rng)
+		queries[i] = parseQuery(configs[i], inputs[i])
 	}
 	verdicts := map[string]int{}
 	for i, want := range askModel(t, queries) {
 		pieces := randomPieces(rng, inputs[i])
-		got := describe(pieces...)
+		got := describe(configs[i], pieces...)
 		if got != want {
-			t.Fatalf("parseRequest(%q)\n   Go: %s\n Lean: %s", pieces, got, want)
+			t.Fatalf("parseWith(%+v, %q)\n   Go: %s\n Lean: %s", configs[i], pieces, got, want)
 		}
 		verdicts[strings.Fields(want)[0]]++
 	}
