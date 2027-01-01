@@ -4,9 +4,9 @@ keep their own state in the database (`Wandler/Service/Database.lean`).
 
 `GetOwn` is `App.wp_getOwnTxn` and `CommitOwn` is `App.wp_commitOwnTxn`, as specifications of the
 Go functions `Get` and `Commit`: the transaction is one action of the application itself.
-`GetForUpdateOwn` is that of `GetForUpdate`, and says the same as `GetOwn`. `Begin`, `Put`, `Delete`
-and `Abort` are as in `Wandler/Proof/Kv.lean`, and the functions of `tcp/dial.go` as in
-`Wandler/Proof/Dial.lean`.
+`GetForUpdateOwn` is that of `GetForUpdate`, and says the same as `GetOwn`, and `ListOwn` that of
+`List`. `Begin`, `Put`, `Delete` and `Abort` are as in `Wandler/Proof/Kv.lean`, and the functions
+of `tcp/dial.go` as in `Wandler/Proof/Dial.lean`.
 -/
 module
 
@@ -64,6 +64,27 @@ theorem wp_GetForUpdateOwn (names : CallNames) (Stores : KvStore → State → P
   iapply App.wp_getOwnTxn names Stores t table key txn Φ $$ Hdb Hcalls Happ Ht
   iintro %seen Ht
   iapply HΦ $$ Ht
+
+/-- `List`, in a transaction of a service, as `wp_GetOwn`. It returns the rows `seen`, or none if it
+failed. -/
+theorem wp_ListOwn (names : CallNames) (Stores : KvStore → State → Prop) (t : w64)
+    (table after : GoString) (limit : w64) (txn : KvTxn) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv ∗
+        ownInDatabase (GF := GF) initial step procedure names Stores environment ∗
+        callsInv State names ∗
+        (App.withCalls initial step procedure environment).isApp names.app ∗ kvTxn t txn }}
+      (App (App (App (App (Val (@! List')) (Val #t)) (Val #table)) (Val #after)) (Val #limit))
+    {{ (seen : Option (List KvRow)) (rows : GoSlice),
+        RET #rows; rows ↦* (seen.getD []).map KvRow.toGo ∗
+          kvTxn t (txn.list ⟨table, after, limit.toNat⟩ seen) }} := by
+  iintro %Φ ⟨#Hpkg, #Hdb, #Hcalls, #Happ, Ht⟩ HΦ
+  iapply wp_List_of t table after limit txn Φ $$ Hpkg [] Ht
+  · iintro %Ψ Ht HΨ
+    iapply App.wp_listOwnTxn names Stores t table after limit txn Ψ $$ Hdb Hcalls Happ Ht HΨ
+  · inext
+    iintro %seen %rows Hrows Ht
+    iapply HΦ
+    iframe
 
 /-- `Commit` takes the action `action` of the application itself, whose state is in the database.
 If the transaction commits, the action has the result `result`; if it fails, `refused`. If the

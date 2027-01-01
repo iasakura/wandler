@@ -7,12 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 )
 
-// A fakeDB is a database for the tests of SQL. It understands the three statements that SQL
+// A fakeDB is a database for the tests of SQL. It understands the four statements that SQL
 // sends, and runs one transaction at a time. Its fields say what goes wrong next.
 type fakeDB struct {
 	lock sync.Mutex // held by the transaction that is running
@@ -98,6 +99,10 @@ func (c *fakeConn) check(text string, want string, args []driver.NamedValue, fai
 	}
 	var strs []string
 	for _, arg := range args {
+		if limit, ok := arg.Value.(int64); ok && arg.Ordinal == 3 {
+			strs = append(strs, strconv.FormatInt(limit, 10))
+			continue
+		}
 		bytes, ok := arg.Value.([]byte)
 		if !ok || bytes == nil {
 			return nil, fmt.Errorf("argument %v is not a string of bytes", arg.Value)
@@ -108,6 +113,15 @@ func (c *fakeConn) check(text string, want string, args []driver.NamedValue, fai
 }
 
 func (c *fakeConn) QueryContext(_ context.Context, text string, args []driver.NamedValue) (driver.Rows, error) {
+	if strings.HasPrefix(text, "SELECT k") {
+		strs, err := c.check(text, "SELECT k, v FROM docs WHERE tab = $1 AND k > $2 ORDER BY k LIMIT $3", args,
+			&c.db.failQuery)
+		if err != nil {
+			return nil, err
+		}
+		limit, err := strconv.ParseUint(strs[2], 10, 64)
+		return &fakePage{rows: (&Memory{rows: c.staged}).page(strs[0], strs[1], limit)}, err
+	}
 	strs, err := c.check(text, "SELECT v FROM docs WHERE tab = $1 AND k = $2", args, &c.db.failQuery)
 	if err != nil {
 		return nil, err
@@ -152,6 +166,19 @@ func (r *fakeRows) Next(dest []driver.Value) error {
 	return nil
 }
 
+type fakePage struct{ rows []Row }
+
+func (r *fakePage) Columns() []string { return []string{"k", "v"} }
+func (r *fakePage) Close() error      { return nil }
+func (r *fakePage) Next(dest []driver.Value) error {
+	if len(r.rows) == 0 {
+		return io.EOF
+	}
+	dest[0], dest[1] = []byte(r.rows[0].Key), []byte(r.rows[0].Value)
+	r.rows = r.rows[1:]
+	return nil
+}
+
 var fakes int
 
 // openFake returns a SQL on a new fakeDB.
@@ -178,7 +205,7 @@ func TestSQL(t *testing.T) {
 		writes := []Write{{Table: "a", Key: "x", Value: "1"}, {Table: "a", Key: "y", Value: ""},
 			{Table: "", Key: "", Value: "empty"}, {Table: "a", Key: "x", Value: "2"},
 			{Table: "a", Key: "z", Value: "3"}, {Table: "a", Key: "z", Delete: true}}
-		if got := s.Commit([]Read{{Table: "a", Key: "x"}}, writes); got != Committed {
+		if got := s.Commit([]Read{{Table: "a", Key: "x"}}, nil, writes); got != Committed {
 			t.Fatalf("Commit = %d", got)
 		}
 		want := map[[2]string]string{{"a", "x"}: "2", {"a", "y"}: "", {"", ""}: "empty"}
@@ -196,7 +223,7 @@ func TestSQL(t *testing.T) {
 		for _, read := range []Read{{Table: "a", Key: "x", Value: "1", Found: true},
 			{Table: "a", Key: "x"}, {Table: "a", Key: "w", Value: "", Found: true}} {
 			reads := []Read{{Table: "a", Key: "y", Found: true}, read}
-			if got := s.Commit(reads, []Write{{Table: "a", Key: "x", Value: "9"}}); got != Failed {
+			if got := s.Commit(reads, nil, []Write{{Table: "a", Key: "x", Value: "9"}}); got != Failed {
 				t.Errorf("Commit with the read %+v = %d", read, got)
 			}
 		}
@@ -205,7 +232,7 @@ func TestSQL(t *testing.T) {
 		}
 		// Reads that hold, and no writes.
 		reads := []Read{{Table: "a", Key: "x", Value: "2", Found: true}, {Table: "a", Key: "w"}}
-		if got := s.Commit(reads, nil); got != Committed {
+		if got := s.Commit(reads, nil, nil); got != Committed {
 			t.Errorf("Commit without writes = %d", got)
 		}
 		for _, level := range db.levels {
@@ -229,7 +256,7 @@ func TestSQLFailures(t *testing.T) {
 			t.Errorf("x = %q, %v, %v", got, found, err)
 		}
 	}
-	if got := s.Commit(nil, []Write{{Table: "a", Key: "x", Value: "old"}}); got != Committed {
+	if got := s.Commit(nil, nil, []Write{{Table: "a", Key: "x", Value: "old"}}); got != Committed {
 		t.Fatalf("Commit = %d", got)
 	}
 
@@ -247,15 +274,15 @@ func TestSQLFailures(t *testing.T) {
 	}
 
 	db.failBegin = true
-	if got := s.Commit(nil, write); got != Failed {
+	if got := s.Commit(nil, nil, write); got != Failed {
 		t.Errorf("Commit, when no transaction begins = %d", got)
 	}
 	db.failQuery = true
-	if got := s.Commit([]Read{{Table: "a", Key: "x", Value: "old", Found: true}}, write); got != Failed {
+	if got := s.Commit([]Read{{Table: "a", Key: "x", Value: "old", Found: true}}, nil, write); got != Failed {
 		t.Errorf("Commit, when a query fails = %d", got)
 	}
 	db.failExec = true
-	if got := s.Commit(nil, write); got != Failed {
+	if got := s.Commit(nil, nil, write); got != Failed {
 		t.Errorf("Commit, when a write fails = %d", got)
 	}
 	old()
@@ -263,7 +290,7 @@ func TestSQLFailures(t *testing.T) {
 	// The database says that it rolled back.
 	for _, state := range []string{"40001", "40P01"} {
 		db.commitErr = fmt.Errorf("commit: %w", stateError(state))
-		if got := s.Commit(nil, write); got != Failed {
+		if got := s.Commit(nil, nil, write); got != Failed {
 			t.Errorf("Commit, when the database rolled back (%s) = %d", state, got)
 		}
 		old()
@@ -272,10 +299,10 @@ func TestSQLFailures(t *testing.T) {
 	for _, err := range []error{errors.New("connection lost"), stateError("40003"), stateError("57P01")} {
 		for _, does := range []bool{false, true} {
 			db.commitErr, db.commitDoes = err, does
-			if got := s.Commit(nil, write); got != Unknown {
+			if got := s.Commit(nil, nil, write); got != Unknown {
 				t.Errorf("Commit, when COMMIT fails with %v = %d", err, got)
 			}
-			if got := s.Commit(nil, []Write{{Table: "a", Key: "x", Value: "old"}}); got != Committed {
+			if got := s.Commit(nil, nil, []Write{{Table: "a", Key: "x", Value: "old"}}); got != Committed {
 				t.Fatalf("Commit = %d", got)
 			}
 		}

@@ -115,6 +115,7 @@ of these relations that Wandler supports.
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`), as clients see it (`ofApp_wire_good`) | proved, from the framework's invariant |
 | The contract of a model, and what holds for every model, do not use the order of HTTP/1.1: they need `Wf` only, which also holds where responses leave in any order, as in HTTP/2 (`Contract.ofApp`, `Wandler/App/Facts.lean`) | proved |
 | Specifications of the database operations against the model (`Wandler/Kv/Specs.lean`), and the rule by which a transaction is one action of a model whose state is in the database (`App.wp_commitTxn` in `Wandler/Kv/App.lean`) | proved |
+| A transaction can read a table page by page (`kv.List`, `kv.wp_List` in `Wandler/Proof/Kv.lean`). It commits only if the pages it has read are still the same, so also if nobody has added a key to them (`KvTxn.Current` in `Wandler/Kv/Impl.lean`). Every range of a table has exactly one page (`Wandler/Kv/Pages.lean`) | proved |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | What clients of a shop with several tenants can rely on, in the model of the example `shop`, which uses a database and asks a payment provider (`Wandler/Examples/Shop.lean`): orders only after a login and not after a logout, one amount and one outcome for each order, `paid` only if the provider said so, and no call of the provider that is not for an order (`Wandler/Examples/ShopHistory.lean`); and that a tenant cannot tell from the answers that there are others (`Wandler/Examples/ShopTenants.lean`) | proved, for the model |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
@@ -216,7 +217,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Http/H2/` | HTTP/2: frames, messages and connections, next to RFC 9113. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Dial/` | the same for the connections that a program opens to other servers, and the rules for applications whose model has calls of other servers |
-| `Wandler/Kv/` | the model of the database, its Iris specifications, and the rules for applications that keep their state in it. `Replay.lean` checks histories of a real database against the model |
+| `Wandler/Kv/` | the model of the database, its Iris specifications, and the rules for applications that keep their state in it. `Pages.lean`: every range of a table has exactly one page, and pages read one after another are one longer page. `Replay.lean` checks histories of a real database against the model |
 | `Wandler/SnapKv/` | the model of the database with snapshot isolation, its Iris specifications, and its operations as actions of `Snapshot.app` |
 | `Wandler/Settings/` | the model of the settings of a process, and its Iris specification |
 | `Wandler/Service/` | services, which use the database and call other servers on several nodes: the machine, the rule for applications that keep their own state in the database, and what a proof in Iris says of executions |
@@ -507,6 +508,8 @@ There are two ways to get that from a real database, and what is trusted differs
   strict serializability follows. Every program that changes the table must take the same locks. With
   `kv.GetForUpdate` a transaction takes the lock of a key when it reads it, so that others who change the same
   key wait instead of fail (`kv/store/holding.go`). The model has no locks: for proofs it is `kv.Get`.
+  A transaction that has listed a table (`kv.List`) and writes takes a lock of the whole table at its commit,
+  which the transactions that write to the table share. One that only reads takes no lock.
 
 The two must not use one table at the same time. Each connection to PostgreSQL holds a lock that names its kind,
 and a server does not start while another one uses the table in the other way (`kv/store/kinds.go`, which says

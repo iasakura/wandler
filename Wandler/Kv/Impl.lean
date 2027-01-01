@@ -2,11 +2,12 @@
 The database as the server sees it: a GooseLang extension [Trusted definitions!].
 
 The database holds tables of keys and values (`KvStore`). A program changes it by transactions.
-A transaction (`KvTxn`) is built in the program: `Get` reads a key and notes what it saw, `Put`
-and `Delete` note what to write. `Commit` sends it. The database commits a transaction in one
-step: it checks that every key that the transaction read still has the value that it saw
-(`KvTxn.Current`), and writes (`KvTxn.apply`). So a transaction that is committed is one step:
-the database is as the transaction saw it, and changes as the transaction asked.
+A transaction (`KvTxn`) is built in the program: `Get` reads a key and notes what it saw, `list`
+does so with the keys of a table in a range, and `Put` and `Delete` note what to write. `Commit`
+sends it. The database commits a transaction in one step: it checks that every key that the
+transaction read still has the value that it saw, and that every range still has the same keys and
+values (`KvTxn.Current`), and writes (`KvTxn.apply`). So a transaction that is committed is one
+step: the database is as the transaction saw it, and changes as the transaction asked.
 
 This is a specification of what `kv/` and the database behind it may do, for servers on several
 nodes that all use the one database, each of which may crash and start again. The database is the
@@ -17,6 +18,10 @@ state that the nodes share. The transactions that a node is building are its own
   returns what it does for a key without a value, and its transaction is never committed. The
   Go function `GetForUpdate` is the same operation: the lock that it takes makes others wait, which
   they may do at any time here.
+* `list` does for a range of a table what `Get` does for a key: at that step it sees the first keys
+  after a given one, with their values, `limit` at most (`KvStore.IsPage`). It returns how many
+  they are. `row` returns one of them, from what the transaction has noted. So a key that somebody
+  adds to the range before the commit makes the transaction fail, as a value that changes does.
 * `Commit` has the database commit the transaction at that step, if the check holds, or fails
   and the transaction is never committed, or waits. Failure needs no reason.
 * `Commit` may also answer that it does not know (`kvUnknown`). Then the transaction is in doubt
@@ -26,11 +31,11 @@ state that the nodes share. The transactions that a node is building are its own
   holds and the transactions in doubt. A `Commit` that had not answered when the node crashed
   is one that answered that it does not know.
 
-A transaction in doubt is committed, if at all, just before a later `Get` or `Commit` of a node
-takes effect (`KvDb.Settles`). Nothing else looks at the database, so this is every moment that
-matters.
+A transaction in doubt is committed, if at all, just before a later `Get`, `list` or `Commit` of a
+node takes effect (`KvDb.Settles`). Nothing else looks at the database, so this is every moment
+that matters.
 
-What the model assumes of the real database: each `Get` and each `Commit` takes effect at one
+What the model assumes of the real database: each `Get`, `list` and `Commit` takes effect at one
 moment after its call, and before its return if it returns with another answer than "unknown"
 (the database is strict serializable for these operations); a `Commit` that failed has written
 nothing and never will; the database keeps what it has committed; and nothing but the nodes
@@ -58,11 +63,37 @@ abbrev KvKey : Type := GoString × GoString
 /-- What the database holds: the value of each key that has one. -/
 abbrev KvStore : Type := GMap KvKey GoString
 
+/-- What a `list` asks for: the keys of `table` after the key `after`, the first `limit` of them. -/
+structure KvRange where
+  table : GoString
+  after : GoString
+  limit : Nat
+
+/-- A key and its value. -/
+abbrev KvRow : Type := GoString × GoString
+
+/-- `rows` is what `range` asks for, in a database that holds `store`. The order of the keys is that
+of their bytes, as in a dictionary: `<` on lists of bytes. -/
+structure KvStore.IsPage (store : KvStore) (range : KvRange) (rows : List KvRow) : Prop where
+  /-- Each row is a key of the table after `range.after`, with its value. -/
+  isHere : ∀ key value, (key, value) ∈ rows →
+    store !! (range.table, key) = some value ∧ range.after < key
+  /-- The rows are in the order of their keys, each key once. -/
+  inOrder : rows.Pairwise fun row later => row.1 < later.1
+  atMost : rows.length ≤ range.limit
+  /-- A key of the table after `range.after` is only left out if there are `range.limit` rows
+  without it, all with keys before it. -/
+  complete : ∀ key value, store !! (range.table, key) = some value → range.after < key →
+    (key, value) ∈ rows ∨ rows.length = range.limit ∧ ∀ row ∈ rows, row.1 < key
+
 /-- A transaction that the program is building. -/
 structure KvTxn where
   /-- What each `Get` saw, the first one first: the key, and `some` of what the key had, which is
   its value or `none` if it had no value. For a `Get` that failed it is `none`. -/
   reads : List (KvKey × Option (Option GoString)) := []
+  /-- What each `list` saw, the first one first: what it asked for, and the rows, or `none` for a
+  `list` that failed. -/
+  lists : List (KvRange × Option (List KvRow)) := []
   /-- What each `Put` and `Delete` asked for, the first one first: the key, and the value to give
   it, `none` to remove it. -/
   writes : List (KvKey × Option GoString) := []
@@ -73,14 +104,22 @@ namespace KvTxn
 def read (txn : KvTxn) (key : KvKey) (seen : Option (Option GoString)) : KvTxn :=
   { txn with reads := txn.reads ++ [(key, seen)] }
 
+/-- After a `list` of `range` that saw `seen`. -/
+def list (txn : KvTxn) (range : KvRange) (seen : Option (List KvRow)) : KvTxn :=
+  { txn with lists := txn.lists ++ [(range, seen)] }
+
+/-- The rows that the last `list` of the transaction saw, or none if it failed or there was none. -/
+def lastRows (txn : KvTxn) : List KvRow := (txn.lists.getLast?.bind (·.2)).getD []
+
 /-- After a `Put` (`some value`) or a `Delete` (`none`) of `key`. -/
 def write (txn : KvTxn) (key : KvKey) (value : Option GoString) : KvTxn :=
   { txn with writes := txn.writes ++ [(key, value)] }
 
-/-- No `Get` of the transaction failed, and every key that it read has, in `store`, what the
-transaction saw. -/
+/-- No `Get` and no `list` of the transaction failed, and every key and every range that it read
+has, in `store`, what the transaction saw. -/
 def Current (txn : KvTxn) (store : KvStore) : Prop :=
-  ∀ key seen, (key, seen) ∈ txn.reads → seen = some (store !! key)
+  (∀ key seen, (key, seen) ∈ txn.reads → seen = some (store !! key)) ∧
+  ∀ range seen, (range, seen) ∈ txn.lists → ∃ rows, seen = some rows ∧ store.IsPage range rows
 
 /-- `store` after one write. -/
 def applyWrite (store : KvStore) (write : KvKey × Option GoString) : KvStore :=
@@ -151,6 +190,18 @@ def KvStep (op : String) (v : val) (opened : KvOpen) (db : KvDb) (e' : Expr)
           (db.Settles db' ∧ seen = some (db'.store !! (table, key)))) ∧
          opened' = opened.change t (·.read (table, key) seen) ∧
          e' = Val (PairV #(seen.join.getD (go!"")) #seen.join.isSome))
+  | "list" => ∃ (t : w64) (table after : GoString) (limit : w64),
+      v = PairV (PairV (PairV #t #table) #after) #limit ∧
+      ((opened' = opened ∧ db' = db ∧ e' = ExternalOp kvExt.name "list" (Val v)) ∨
+       ∃ seen : Option (List KvRow),
+         ((seen = none ∧ db' = db) ∨
+          (db.Settles db' ∧
+            ∃ rows, seen = some rows ∧ db'.store.IsPage ⟨table, after, limit.toNat⟩ rows)) ∧
+         opened' = opened.change t (·.list ⟨table, after, limit.toNat⟩ seen) ∧
+         e' = Val #(W64 (seen.getD []).length))
+  | "row" => ∃ t i : w64, v = PairV #t #i ∧ opened' = opened ∧ db' = db ∧
+      ∃ row : KvRow, row = (((opened !! t).getD {}).lastRows[i.toNat]?).getD (go!"", go!"") ∧
+        e' = Val (PairV #row.1 #row.2)
   | "Put" => ∃ (t : w64) (table key value : GoString),
       v = PairV (PairV (PairV #t #table) #key) #value ∧ db' = db ∧
       opened' = opened.change t (·.write (table, key) (some value)) ∧ e' = Val #()

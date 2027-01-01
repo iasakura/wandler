@@ -66,7 +66,7 @@ func TestPostgresForUpdateEnds(t *testing.T) {
 		"abort":      {func(x uint64) uint64 { c.Abort(x); return Failed }, Failed, ""},
 		"another key has changed": {func(x uint64) uint64 {
 			c.Get(x, "a", "y")
-			s.Commit(nil, []Write{{Table: "a", Key: "y", Value: time.Now().String()}})
+			s.Commit(nil, nil, []Write{{Table: "a", Key: "y", Value: time.Now().String()}})
 			return c.Commit(x)
 		}, Failed, ""},
 		"the connection is cut": {func(x uint64) uint64 {
@@ -93,7 +93,7 @@ func TestPostgresForUpdateEnds(t *testing.T) {
 	}
 	for name, e := range ends {
 		t.Run(name, func(t *testing.T) {
-			if got := s.Commit(nil, []Write{{Table: "a", Key: "x", Delete: true}}); got != Committed {
+			if got := s.Commit(nil, nil, []Write{{Table: "a", Key: "x", Delete: true}}); got != Committed {
 				t.Fatalf("Commit = %d", got)
 			}
 			first := c.Begin()

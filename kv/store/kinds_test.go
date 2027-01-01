@@ -45,7 +45,7 @@ func TestPostgresKinds(t *testing.T) {
 		if _, _, err := open(!postgres); err == nil || !strings.Contains(err.Error(), "stop all servers") {
 			t.Fatalf("a server with the other Store: %v", err)
 		}
-		if got := old.Commit(nil, []Write{{Table: "a", Key: "x", Value: "1"}}); got != Committed {
+		if got := old.Commit(nil, nil, []Write{{Table: "a", Key: "x", Value: "1"}}); got != Committed {
 			t.Fatalf("Commit = %d", got)
 		}
 		secondDB.Close()
@@ -62,10 +62,10 @@ func TestPostgresKinds(t *testing.T) {
 		if err != nil {
 			t.Fatalf("no server uses the table: %v", err)
 		}
-		if got := old.Commit(nil, []Write{{Table: "a", Key: "x", Value: "2"}}); got == Committed {
+		if got := old.Commit(nil, nil, []Write{{Table: "a", Key: "x", Value: "2"}}); got == Committed {
 			t.Error("the old server went on")
 		}
-		if got := old.Commit(nil, []Write{{Table: "a", Key: "x", Value: "3"}}); got != Failed {
+		if got := old.Commit(nil, nil, []Write{{Table: "a", Key: "x", Value: "3"}}); got != Failed {
 			t.Errorf("Commit without a connection = %d", got)
 		}
 		if _, _, err := old.Get("a", "x"); err == nil {

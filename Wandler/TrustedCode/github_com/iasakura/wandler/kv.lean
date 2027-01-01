@@ -30,6 +30,14 @@ def Get.impl : val := λ: "t" "table" "key", ExternalOp kvExt.name "Get" ("t", "
 The lock that it takes is not in the model: it is the same operation as `Get`. -/
 def GetForUpdate.impl : val := λ: "t" "table" "key", ExternalOp kvExt.name "Get" ("t", "table", "key")
 
+/-- Type: func(uint64, string, string, uint64) uint64 -/
+def list.impl : val :=
+  λ: "t" "table" "after" "limit",
+    ExternalOp kvExt.name "list" ("t", "table", "after", "limit")
+
+/-- Type: func(uint64, uint64) (string, string) -/
+def row.impl : val := λ: "t" "i", ExternalOp kvExt.name "row" ("t", "i")
+
 /-- Type: func(uint64, string, string, string) -/
 def Put.impl : val :=
   λ: "t" "table" "key" "value", ExternalOp kvExt.name "Put" ("t", "table", "key", "value")

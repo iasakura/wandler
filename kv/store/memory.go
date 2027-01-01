@@ -1,6 +1,10 @@
 package store
 
-import "sync"
+import (
+	"slices"
+	"strings"
+	"sync"
+)
 
 // Memory is a Store in the memory of this process, for tests and demonstrations. It never
 // returns Unknown.
@@ -29,13 +33,36 @@ func (m *Memory) Get(table string, key string) (string, bool, error) {
 	return value, found, nil
 }
 
+// List implements Store.
+func (m *Memory) List(table string, after string, limit uint64) ([]Row, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.page(table, after, limit), nil
+}
+
+func (m *Memory) page(table string, after string, limit uint64) []Row {
+	var rows []Row
+	for key, value := range m.rows {
+		if key[0] == table && key[1] > after {
+			rows = append(rows, Row{Key: key[1], Value: value})
+		}
+	}
+	slices.SortFunc(rows, func(a, b Row) int { return strings.Compare(a.Key, b.Key) })
+	return rows[:min(uint64(len(rows)), limit)]
+}
+
 // Commit implements Store.
-func (m *Memory) Commit(reads []Read, writes []Write) uint64 {
+func (m *Memory) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, r := range reads {
 		value, found := m.rows[[2]string{r.Table, r.Key}]
 		if found != r.Found || (found && value != r.Value) {
+			return Failed
+		}
+	}
+	for _, p := range pages {
+		if !slices.Equal(m.page(p.Table, p.After, p.Limit), p.Rows) {
 			return Failed
 		}
 	}

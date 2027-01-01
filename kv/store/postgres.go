@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +16,7 @@ import (
 
 // Postgres is a Store in one table of a PostgreSQL database, the table that SQL describes. It locks the
 // keys of a transaction, where SQL leaves it to the isolation level SERIALIZABLE to find conflicts. So
-// transactions on different keys do not make each other fail. Get and Commit take one round trip each.
+// transactions on different keys do not make each other fail. Get, List and Commit take one round trip each.
 //
 // Every program that changes the table must do so with Postgres, and none with SQL: a transaction that
 // takes no locks is not seen by those that do. A Postgres from OpenPostgres sees to that (kinds.go).
@@ -26,38 +27,47 @@ import (
 // READ COMMITTED. Its statements are sent together, and the database carries them out one by one:
 //
 //	BEGIN ISOLATION LEVEL READ COMMITTED
-//	SELECT pg_advisory_xact_lock(n)          for each key that it writes, and
-//	SELECT pg_advisory_xact_lock_shared(n)   for each key that it only reads, in the order of n
-//	one statement that looks whether every key has the value that the transaction read, and if so writes
+//	SELECT pg_advisory_xact_lock(n)          for each key that it writes, and each table that it has listed
+//	SELECT pg_advisory_xact_lock_shared(n)   for each other key that it has read, and each other table that
+//	                                         it writes to, all in the order of n
+//	one statement that looks whether every key and page is as the transaction read it, and if so writes
 //	COMMIT
 //
-// where n is the number of the key, a hash of its table and itself (lockNumber). The moment at which such
+// where n is the number of the key, a hash of its table and itself (lockNumber), or the number of the table
+// (tableNumber). The moment at which such
 // a Commit takes effect is the one at which the database makes the transaction visible to others, which it
-// does at once for all that the transaction wrote. For a Get, and for a Commit that writes nothing, it is
+// does at once for all that the transaction wrote. For a Get or List, and for a Commit that writes nothing, it is
 // the one at which the only statement takes its snapshot, which has all of the transactions that are
 // visible then, and nothing of the others. All these moments are on one server, so they are in one
 // order, and each is between the call and the return. What is left is that at its moment a Commit that
-// writes finds every key as it was read:
+// writes finds every key and every page as it was read:
 //
 //  1. When the statement that looks and writes starts, the transaction has all its locks: each statement
 //     starts after the one before it has ended, and a lock is taken when its statement ends.
 //  2. Until the transaction ends nobody else changes a key that it has locked. Whoever changes a key does
 //     it in a transaction that holds the exclusive lock of its number until its end, and nobody gets that
-//     while another holds the number, shared or exclusive.
+//     while another holds the number, shared or exclusive. Nobody changes, adds or removes any key of a
+//     table that the transaction has listed: whoever does so holds the shared lock of the table until its
+//     end, and nobody gets that while another holds the exclusive one.
 //  3. That statement sees what all earlier owners of the locks have written. At READ COMMITTED each
 //     statement takes a new snapshot when it starts, and a transaction that commits lets go of its locks
 //     only after it has become visible. (At REPEATABLE READ and above, the snapshot would be that of the
 //     first statement, from before it waited for the locks: the transaction would miss what it waited
 //     for. Hence the level is part of BEGIN, whatever the default of the database is. Hence, too, the
 //     locks are not taken in the same statement that reads.)
-//  4. So it sees the present value of each key, and that stays the present value until the transaction
-//     has become visible.
+//  4. So it sees the present value of each key and the present rows of each page, and they stay so until the
+//     transaction has become visible.
 //
-// Two keys may have the same number. Then a transaction may wait for one that it has nothing to do with,
-// and that is all: 2 holds for numbers, so it holds for keys.
+// So transactions that write to a table without listing it do not wait for each other because of the table. One that
+// has listed a table and writes, to whatever table, waits for all that write to it, and they wait for that one, from
+// its Commit to its end. A transaction that writes nothing takes no lock: no List, and no Commit of a transaction that
+// only read, waits for anybody or makes anybody wait.
+//
+// Two keys, or a key and a table, may have the same number. Then a transaction may wait for one that it has
+// nothing to do with, and that is all: 2 holds for numbers, so it holds for keys.
 //
 // There is no deadlock. Every transaction takes its locks in the order of the numbers, and each once, in
-// the stronger of the two kinds if it both reads and writes the key. So one that waits for a number holds
+// the stronger of the two kinds if it needs both. So one that waits for a number holds
 // only smaller ones, and no circle of waiting transactions can close. After the locks it waits for
 // nothing: another transaction that had the same row would have its lock. Other programs may use
 // advisory locks in the same database. They make transactions wait if they use the same numbers, and
@@ -121,31 +131,47 @@ func lockNumber(table string, key string) int64 {
 	return int64(binary.BigEndian.Uint64(hash.Sum(nil)))
 }
 
+// tableNumber returns the number that stands for table as a whole. What it hashes begins with 255, and what lockNumber
+// hashes does not: no table has a name that long.
+func tableNumber(table string) int64 {
+	hash := sha256.Sum256([]byte("\xfftable " + table))
+	return int64(binary.BigEndian.Uint64(hash[:]))
+}
+
 // lockAll returns the statements that take the locks of a transaction, in the order of the numbers.
-func lockAll(reads []Read, writes []Write) string {
-	isWritten := map[int64]bool{}
+func lockAll(reads []Read, pages []Page, writes []Write) string {
+	isExclusive := map[int64]bool{}
 	for _, r := range reads {
-		isWritten[lockNumber(r.Table, r.Key)] = false
+		isExclusive[lockNumber(r.Table, r.Key)] = false
 	}
 	for _, w := range writes {
-		isWritten[lockNumber(w.Table, w.Key)] = true
+		isExclusive[tableNumber(w.Table)] = false
 	}
-	numbers := make([]int64, 0, len(isWritten))
-	for n := range isWritten {
+	for _, w := range writes {
+		isExclusive[lockNumber(w.Table, w.Key)] = true
+	}
+	for _, p := range pages {
+		isExclusive[tableNumber(p.Table)] = true
+	}
+	numbers := make([]int64, 0, len(isExclusive))
+	for n := range isExclusive {
 		numbers = append(numbers, n)
 	}
 	slices.Sort(numbers)
 	var text strings.Builder
 	for _, n := range numbers {
-		if isWritten[n] {
-			text.WriteString("SELECT pg_advisory_xact_lock(")
-		} else {
-			text.WriteString("SELECT pg_advisory_xact_lock_shared(")
-		}
-		text.WriteString(strconv.FormatInt(n, 10))
-		text.WriteString(");\n")
+		text.WriteString(lockOne(n, isExclusive[n]))
 	}
 	return text.String()
+}
+
+// lockOne returns the statement that takes the lock n.
+func lockOne(n int64, isExclusive bool) string {
+	name := "pg_advisory_xact_lock_shared"
+	if isExclusive {
+		name = "pg_advisory_xact_lock"
+	}
+	return "SELECT " + name + "(" + strconv.FormatInt(n, 10) + ");\n"
 }
 
 // literal returns an expression whose value is s. It has no other characters of s than hexadecimal digits, so
@@ -154,8 +180,24 @@ func literal(s string) string {
 	return "decode('" + hex.EncodeToString([]byte(s)) + "', 'hex')"
 }
 
-// current returns a condition: every key in reads has the value given there, or none if Found is false.
-func (s *Postgres) current(reads []Read) string {
+// literals returns an array of the values of column.
+func literals(rows []Row, column func(Row) string) string {
+	var values []string
+	for _, row := range rows {
+		values = append(values, literal(column(row)))
+	}
+	return "ARRAY[" + strings.Join(values, ", ") + "]"
+}
+
+// page returns a query for the rows of a page.
+func (s *Postgres) page(table string, after string, limit uint64) string {
+	return "SELECT k, v FROM " + s.Table + " WHERE tab = " + literal(table) + " AND k > " + literal(after) +
+		" ORDER BY k LIMIT " + strconv.FormatUint(min(limit, math.MaxInt64), 10)
+}
+
+// current returns a condition: every key in reads has the value given there, or none if Found is false, and the
+// query of each page returns the rows given there.
+func (s *Postgres) current(reads []Read, pages []Page) string {
 	conditions := []string{"true"}
 	for _, r := range reads {
 		row := "EXISTS (SELECT FROM " + s.Table + " WHERE tab = " + literal(r.Table) + " AND k = " + literal(r.Key)
@@ -165,14 +207,24 @@ func (s *Postgres) current(reads []Read) string {
 			conditions = append(conditions, "NOT "+row+")")
 		}
 	}
+	for _, p := range pages {
+		page := "(" + s.page(p.Table, p.After, p.Limit) + ") AS page"
+		if len(p.Rows) == 0 {
+			conditions = append(conditions, "NOT EXISTS (SELECT FROM "+page+")")
+		} else {
+			conditions = append(conditions, "(SELECT array_agg(k ORDER BY k) = "+
+				literals(p.Rows, func(row Row) string { return row.Key })+" AND array_agg(v ORDER BY k) = "+
+				literals(p.Rows, func(row Row) string { return row.Value })+" FROM "+page+")")
+		}
+	}
 	return strings.Join(conditions, "\n AND ")
 }
 
-// write returns a statement that makes the writes if every key in reads is as given there, and then sets the
+// write returns a statement that makes the writes if everything in reads and pages is as given there, and then sets the
 // variable wandler.committed of the session to yes. All its parts have the same snapshot, so the condition
 // is about the table before the writes. Of several writes to one key only the last counts: two parts of a
 // statement must not change the same row.
-func (s *Postgres) write(reads []Read, writes []Write) string {
+func (s *Postgres) write(reads []Read, pages []Page, writes []Write) string {
 	type place struct{ table, key string }
 	last := map[place]int{}
 	for i, w := range writes {
@@ -188,7 +240,7 @@ func (s *Postgres) write(reads []Read, writes []Write) string {
 			written = append(written, "("+literal(w.Table)+", "+literal(w.Key)+", "+literal(w.Value)+")")
 		}
 	}
-	text := "WITH holds AS MATERIALIZED (SELECT 1 WHERE " + s.current(reads) + ")"
+	text := "WITH holds AS MATERIALIZED (SELECT 1 WHERE " + s.current(reads, pages) + ")"
 	if len(removed) > 0 {
 		text += ",\nremoved AS (DELETE FROM " + s.Table + " WHERE EXISTS (SELECT FROM holds) AND (" +
 			strings.Join(removed, " OR ") + "))"
@@ -202,18 +254,18 @@ func (s *Postgres) write(reads []Read, writes []Write) string {
 }
 
 // transaction returns the statements of a transaction that writes. The last one returns one row if the
-// transaction was committed with its writes, and none if a key had another value, so that it wrote nothing.
-func (s *Postgres) transaction(reads []Read, writes []Write) string {
-	return begin + s.checkAndWrite(reads, writes)
+// transaction was committed with its writes, and none if a key or page was not as read, so that it wrote nothing.
+func (s *Postgres) transaction(reads []Read, pages []Page, writes []Write) string {
+	return begin + s.checkAndWrite(reads, pages, writes)
 }
 
 const begin = "BEGIN ISOLATION LEVEL READ COMMITTED;\n"
 
 // checkAndWrite returns the statements of transaction after the first.
-func (s *Postgres) checkAndWrite(reads []Read, writes []Write) string {
+func (s *Postgres) checkAndWrite(reads []Read, pages []Page, writes []Write) string {
 	return "SELECT set_config('wandler.committed', 'no', false);\n" +
-		lockAll(reads, writes) +
-		s.write(reads, writes) +
+		lockAll(reads, pages, writes) +
+		s.write(reads, pages, writes) +
 		"COMMIT;\n" +
 		"SELECT 1 WHERE current_setting('wandler.committed') = 'yes'"
 }
@@ -221,6 +273,11 @@ func (s *Postgres) checkAndWrite(reads []Read, writes []Write) string {
 // Get implements Store.
 func (s *Postgres) Get(table string, key string) (string, bool, error) {
 	return s.read(s.DB, table, key)
+}
+
+// List implements Store.
+func (s *Postgres) List(table string, after string, limit uint64) ([]Row, error) {
+	return scan(s.DB.Query(s.page(table, after, limit)))
 }
 
 // read returns the value of key in table, on a connection of its own or on the one of a transaction.
@@ -240,15 +297,15 @@ func (s *Postgres) read(on interface {
 }
 
 // Commit implements Store.
-func (s *Postgres) Commit(reads []Read, writes []Write) uint64 {
+func (s *Postgres) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 	if len(writes) == 0 {
-		result, err := s.DB.Exec("SELECT 1 WHERE " + s.current(reads))
+		result, err := s.DB.Exec("SELECT 1 WHERE " + s.current(reads, pages))
 		if err != nil {
 			return Failed
 		}
 		return outcomeOf(result)
 	}
-	return s.commit(s.transaction(reads, writes))
+	return s.commit(s.transaction(reads, pages, writes))
 }
 
 // commit sends the statements of a transaction that writes, and returns its outcome.
@@ -276,7 +333,7 @@ func carryOut(conn *sql.Conn, statements string) uint64 {
 }
 
 // outcomeOf returns the outcome of a transaction that ended without an error. Its last statement returned a row if
-// all keys were as the transaction had read them.
+// all keys and pages were as the transaction had read them.
 func outcomeOf(result sql.Result) uint64 {
 	rows, err := result.RowsAffected()
 	if err != nil {

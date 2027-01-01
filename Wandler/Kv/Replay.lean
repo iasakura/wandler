@@ -21,10 +21,18 @@ namespace Wandler.Replay
 /-- A table, and a key in it. -/
 abbrev Key : Type := Bytes × Bytes
 
+/-- What a `List` asks for: the keys of `table` after the key `after`, the first `limit` of them. -/
+structure Range where
+  table : Bytes
+  after : Bytes
+  limit : Nat
+
 /-- A transaction as a client noted it. -/
 structure Txn where
   /-- What each `Get` saw: the key, and its value or `none` if it had none. -/
   reads : List (Key × Option Bytes)
+  /-- What each `List` saw: what it asked for, and the rows, each a key and its value. -/
+  lists : List (Range × List (Bytes × Bytes))
   /-- What each `Put` and `Delete` asked for, the first one first: the key, and the value to give it or
   `none` to remove it. -/
   writes : List (Key × Option Bytes)
@@ -33,6 +41,8 @@ structure Txn where
 inductive Call where
   | get (key : Key) (seen : Option Bytes)
   | getFailed (key : Key)
+  | list (range : Range) (seen : List (Bytes × Bytes))
+  | listFailed (range : Range)
   | committed (txn : Txn)
   | failed (txn : Txn)
   /-- `Commit` answered that it does not know, or the client died before it got an answer. -/
@@ -66,9 +76,21 @@ structure State where
   store : List (Key × Bytes) := []
   inDoubt : List Txn := []
 
-/-- Every key that the transaction read has what it saw. -/
+/-- `rows` is what `range` asks for: `KvStore.IsPage`, for a database that holds `store`. -/
+def isPage (store : List (Key × Bytes)) (range : Range) (rows : List (Bytes × Bytes)) : Bool :=
+  let isFull := rows.length == range.limit
+  rows.all (fun (key, value) =>
+    store.lookup (range.table, key) == some value && decide (range.after < key)) &&
+  decide (rows.Pairwise fun row later => row.1 < later.1) &&
+  decide (rows.length ≤ range.limit) &&
+  store.all fun ((table, key), value) =>
+    table != range.table || !decide (range.after < key) || rows.contains (key, value) ||
+      isFull && rows.all fun row => decide (row.1 < key)
+
+/-- Every key and every range that the transaction read has what it saw. -/
 def Txn.current (txn : Txn) (store : List (Key × Bytes)) : Bool :=
-  txn.reads.all fun (key, seen) => store.lookup key == seen
+  txn.reads.all (fun (key, seen) => store.lookup key == seen) &&
+    txn.lists.all fun (range, seen) => isPage store range seen
 
 def writeOne (store : List (Key × Bytes)) (write : Key × Option Bytes) : List (Key × Bytes) :=
   let others := store.filter fun binding => binding.1 != write.1
@@ -83,6 +105,9 @@ def Txn.apply (txn : Txn) (store : List (Key × Bytes)) : List (Key × Bytes) :=
 def State.take (state : State) : Call → Option State
   | .get key seen => if state.store.lookup key == seen then some state else none
   | .getFailed _ => some state
+  | .list range seen =>
+    if range.limit < 2 ^ 64 ∧ isPage state.store range seen then some state else none
+  | .listFailed range => if range.limit < 2 ^ 64 then some state else none
   | .committed txn =>
     if txn.current state.store then some { state with store := txn.apply state.store } else none
   | .failed _ => some state

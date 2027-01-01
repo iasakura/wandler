@@ -24,14 +24,14 @@ func (f *flaky) Get(table string, key string) (string, bool, error) {
 	return f.Memory.Get(table, key)
 }
 
-func (f *flaky) Commit(reads []Read, writes []Write) uint64 {
+func (f *flaky) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 	next, write := f.next, f.writes
 	f.next, f.writes = Committed, false
 	if next == Committed {
-		return f.Memory.Commit(reads, writes)
+		return f.Memory.Commit(reads, pages, writes)
 	}
 	if write {
-		f.Memory.Commit(reads, writes)
+		f.Memory.Commit(reads, pages, writes)
 	}
 	return next
 }
@@ -126,11 +126,11 @@ func TestConflict(t *testing.T) {
 		change func()
 	}{
 		{"x", func() { m.Set("a", "x", "2") }},
-		{"x", func() { m.Commit(nil, []Write{{Table: "a", Key: "x", Delete: true}}) }},
+		{"x", func() { m.Commit(nil, nil, []Write{{Table: "a", Key: "x", Delete: true}}) }},
 		{"y", func() { m.Set("a", "y", "") }},
 	} {
 		m.Set("a", "x", "1")
-		m.Commit(nil, []Write{{Table: "a", Key: "y", Delete: true}})
+		m.Commit(nil, nil, []Write{{Table: "a", Key: "y", Delete: true}})
 		tx := c.Begin()
 		c.Get(tx, "a", test.key)
 		c.Put(tx, "a", "w", "written")
@@ -290,9 +290,16 @@ func (h lockedKeys) Get(table string, key string) (string, bool, error) {
 	return h.s.Memory.Get(table, key)
 }
 
-func (h lockedKeys) Commit(reads []Read, writes []Write) uint64 {
+func (h lockedKeys) List(table string, after string, limit uint64) ([]Row, error) {
+	if h.s.err != nil {
+		return nil, h.s.err
+	}
+	return h.s.Memory.List(table, after, limit)
+}
+
+func (h lockedKeys) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 	h.s.open--
-	return h.s.Memory.Commit(reads, writes)
+	return h.s.Memory.Commit(reads, pages, writes)
 }
 
 func (h lockedKeys) Abort() { h.s.open-- }
@@ -339,6 +346,6 @@ func TestGetForUpdate(t *testing.T) {
 		if s.open != 0 {
 			t.Errorf("%d transactions still have locks", s.open)
 		}
-		s.Commit(nil, []Write{{Table: "a", Key: "y", Delete: true}})
+		s.Commit(nil, nil, []Write{{Table: "a", Key: "y", Delete: true}})
 	}
 }

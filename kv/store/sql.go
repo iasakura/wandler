@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -13,9 +15,10 @@ import (
 //
 //	CREATE TABLE kv (tab BYTEA NOT NULL, k BYTEA NOT NULL, v BYTEA NOT NULL, PRIMARY KEY (tab, k))
 //
-// where BYTEA is the database's type for strings of bytes (BLOB in SQLite).
+// where BYTEA is the database's type for strings of bytes (BLOB in SQLite), which it must compare byte by
+// byte, as these databases do.
 //
-// Every Get and every Commit is one transaction of the database, which SQL asks to run at the
+// Every Get, List and Commit is one transaction of the database, which SQL asks to run at the
 // isolation level SERIALIZABLE. Whether the database then is what Store asks for, strict
 // serializable and keeping what it has committed, depends on the database. What we found:
 //
@@ -108,12 +111,54 @@ func (s *SQL) Get(table string, key string) (string, bool, error) {
 	return value, found, nil
 }
 
-// Commit implements Store.
+// page returns a page of table as tx sees it.
+func (s *SQL) page(tx *sql.Tx, table string, after string, limit uint64) ([]Row, error) {
+	return scan(tx.Query(s.statement("SELECT k, v FROM TABLE WHERE tab = ? AND k > ? ORDER BY k LIMIT ?"),
+		[]byte(table), []byte(after), int64(min(limit, math.MaxInt64))))
+}
+
+// scan returns the rows of a query for keys and values, and closes it.
+func scan(result *sql.Rows, err error) ([]Row, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer result.Close()
+	var rows []Row
+	for result.Next() {
+		var key, value []byte
+		if err := result.Scan(&key, &value); err != nil {
+			return nil, err
+		}
+		rows = append(rows, Row{Key: string(key), Value: string(value)})
+	}
+	return rows, result.Err()
+}
+
+// List implements Store. As Get, it returns what it read only after its transaction has committed.
+func (s *SQL) List(table string, after string, limit uint64) ([]Row, error) {
+	tx, err := s.begin()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.page(tx, table, after, limit)
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// Commit implements Store. That nobody adds a key to a page between the check and the end of the
+// transaction is what SERIALIZABLE is for, too: it is about all rows that the condition of a query is true
+// of, those that are not there yet as well.
 //
 // It returns Failed only where the database cannot have committed: before COMMIT was sent, in
 // which case the transaction is rolled back or dies with its connection, and when the database
 // answers COMMIT by saying that it rolled back. Any other error of COMMIT is Unknown.
-func (s *SQL) Commit(reads []Read, writes []Write) uint64 {
+func (s *SQL) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 	tx, err := s.begin()
 	if err != nil {
 		return Failed
@@ -121,6 +166,13 @@ func (s *SQL) Commit(reads []Read, writes []Write) uint64 {
 	for _, r := range reads {
 		value, found, err := s.read(tx, r.Table, r.Key)
 		if err != nil || found != r.Found || (found && value != r.Value) {
+			tx.Rollback()
+			return Failed
+		}
+	}
+	for _, p := range pages {
+		rows, err := s.page(tx, p.Table, p.After, p.Limit)
+		if err != nil || !slices.Equal(rows, p.Rows) {
 			tx.Rollback()
 			return Failed
 		}
