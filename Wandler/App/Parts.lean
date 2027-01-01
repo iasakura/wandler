@@ -269,4 +269,118 @@ theorem NextPart.of_begins {stream : List StreamEvent} {i : ReqId} {response who
     · exact List.prefix_rfl
     · exact begins
 
+/-! ## The moments of a run -/
+
+/-- What the last item of a run did to what the requests have left to do. -/
+theorem App.Run.last {item : TraceItem A} {state : A.State} {pending : A.Pending}
+    (run : A.Run (trace ++ [item]) state pending) :
+    ∃ (stateBefore : A.State) (pendingBefore : A.Pending), A.Run trace stateBefore pendingBefore ∧
+      match (generalizing := false) item with
+      | .action requestId action result stateThen =>
+        stateThen = stateBefore ∧ A.step stateBefore action result state ∧
+          ∃ next, pendingBefore requestId = some (.perform action next) ∧
+            pending = pendingBefore.set requestId (some (next result))
+      | .http (.req requestId request) =>
+        pending = pendingBefore.set requestId (some (A.procedure request))
+      | .http (.resp requestId response) =>
+        (pendingBefore requestId = some (.respond response) ∧
+          pending = pendingBefore.set requestId none) ∨
+        (∃ why, .bad requestId why ∈ httpEvents trace) ∧ pending = pendingBefore
+      | .http _ | .environment .. => pending = pendingBefore := by
+  generalize whole : trace ++ [item] = all at run
+  cases run with
+  | start => simp at whole
+  | requestArrives _ _ run | refusedArrives _ _ run =>
+    obtain ⟨rfl, same⟩ := List.append_inj' whole rfl
+    cases same
+    exact ⟨_, _, run, rfl⟩
+  | actionHappens run left step =>
+    obtain ⟨rfl, same⟩ := List.append_inj' whole rfl
+    cases same
+    exact ⟨_, _, run, rfl, step, _, left, rfl⟩
+  | responseLeaves run left =>
+    obtain ⟨rfl, same⟩ := List.append_inj' whole rfl
+    cases same
+    exact ⟨_, _, run, .inl ⟨left, rfl⟩⟩
+  | refusalLeaves run bad =>
+    obtain ⟨rfl, same⟩ := List.append_inj' whole rfl
+    cases same
+    exact ⟨_, _, run, .inr ⟨⟨_, bad⟩, rfl⟩⟩
+  | environmentActs run _ =>
+    obtain ⟨rfl, same⟩ := List.append_inj' whole rfl
+    cases same
+    exact ⟨_, _, run, rfl⟩
+
+/-- For each moment of what clients have seen, there is a moment of the run: `moment before` is what
+`A` had done when clients had seen `before`. -/
+theorem App.Shows.moments (shows : A.Shows trace stream) :
+    ∃ moment : List StreamEvent → List (TraceItem A),
+      (∀ before, before <+: stream → A.Shows (moment before) before) ∧
+      (∀ before between, before ++ between <+: stream →
+        moment before <+: moment (before ++ between)) ∧
+      moment stream <+: trace := by
+  -- the moments of a longer stream
+  have longer {trace : List (TraceItem A)} (now : List (TraceItem A)) {stream : List StreamEvent}
+      (event : StreamEvent) (goesOn : trace <+: now) (shows : A.Shows now (stream ++ [event])) :
+      (∃ moment : List StreamEvent → List (TraceItem A),
+        (∀ before, before <+: stream → A.Shows (moment before) before) ∧
+        (∀ before between, before ++ between <+: stream →
+          moment before <+: moment (before ++ between)) ∧
+        moment stream <+: trace) →
+      ∃ moment : List StreamEvent → List (TraceItem A),
+        (∀ before, before <+: stream ++ [event] → A.Shows (moment before) before) ∧
+        (∀ before between, before ++ between <+: stream ++ [event] →
+          moment before <+: moment (before ++ between)) ∧
+        moment (stream ++ [event]) <+: now := by
+    classical
+    rintro ⟨moment, atMoment, grows, last⟩
+    refine ⟨fun before => if before = stream ++ [event] then now else moment before, ?_, ?_, ?_⟩
+    · intro before isBefore
+      rcases List.prefix_concat_iff.1 isBefore with rfl | isBefore
+      · simpa using shows
+      · have different : before ≠ stream ++ [event] := by
+          rintro rfl
+          have := isBefore.length_le
+          simp only [List.length_append, List.length_singleton] at this
+          omega
+        simpa [different] using atMoment before isBefore
+    · intro before between isBefore
+      rcases List.prefix_concat_iff.1 isBefore with whole | isBefore
+      · simp only [whole, ↓reduceIte]
+        split
+        · exact List.prefix_rfl
+        · rename_i different
+          have isBefore : before <+: stream := by
+            rcases List.prefix_concat_iff.1 (⟨between, whole⟩ : before <+: stream ++ [event])
+              with h | h
+            · exact absurd h different
+            · exact h
+          obtain ⟨rest, rfl⟩ := isBefore
+          exact ((grows before rest List.prefix_rfl).trans last).trans goesOn
+      · have different : before ++ between ≠ stream ++ [event] := by
+          intro h
+          have := isBefore.length_le
+          simp only [h, List.length_append, List.length_singleton] at this
+          omega
+        have different' : before ≠ stream ++ [event] := by
+          rintro rfl
+          have := isBefore.length_le
+          simp only [List.length_append, List.length_singleton] at this
+          omega
+        simpa [different, different'] using grows before between isBefore
+    · simp
+  induction shows with
+  | start =>
+    refine ⟨fun _ => [], ?_, fun _ _ _ => List.prefix_rfl, List.prefix_rfl⟩
+    intro before isBefore
+    rw [List.prefix_nil.1 isBefore]
+    exact .start
+  | eventHappens event shows ih =>
+    exact longer _ _ (List.prefix_append _ _) (.eventHappens event shows) ih
+  | unseenHappens item _ _ ih =>
+    obtain ⟨moment, atMoment, grows, last⟩ := ih
+    exact ⟨moment, atMoment, grows, last.trans (List.prefix_append _ _)⟩
+  | partLeaves shows could next ih =>
+    exact longer _ _ List.prefix_rfl (.partLeaves shows could next) ih
+
 end Wandler
