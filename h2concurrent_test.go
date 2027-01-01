@@ -38,6 +38,10 @@ func (g *gate) handle(w *wandler.ResponseWriter, r *wandler.Request) {
 		g.entered <- r.Target
 		<-g.leave
 	}
+	if len(r.Body) > 100 {
+		w.Write(fmt.Sprint(r.Method, " ", r.Target, " ", len(r.Body))) // fits in any window
+		return
+	}
 	w.Write(r.Method + " " + r.Target + " " + r.Body)
 }
 
@@ -234,20 +238,41 @@ func TestHTTP2GoneWhileHandling(t *testing.T) {
 	<-returned
 }
 
-// While a handler has the oldest request, the client cannot send more of the others than their first
-// windows. When the handler returns, the next one gets what the client has used of its window.
+// A handler that takes long does not keep the client from sending a large body of another request. But
+// of large bodies the server takes one at a time: while a handler has one, the client cannot send more
+// of the next than its first window, and gets what it has used of that when the handler returns.
 func TestHTTP2WindowsWhileHandling(t *testing.T) {
 	g := newGate()
 	addr := serveAllWith(t, g.handle, wandler.Config{})
 	part := string(make([]byte, 16384))
+	half := func(stream uint64) string { return data(stream, false, part) + data(stream, false, part) }
 	ping := h2.Encode(h2.Frame{Type: h2.PingFrame, Data: "12345678"})
 	p := dialH2(t, addr, settings, headers(1, true, "GET", "/wait/a"))
 	p.expect(hello, "settings ack")
 	<-g.entered
-	p.send(headers(3, false, "POST", "/b"), data(3, false, part), data(3, false, part))
-	p.expect("window 0 32768")
-	p.send(data(3, false, part), ping)
-	p.expect("ping true 12345678") // the server has read it all, and stream 3 has no more window
+
+	// The handler of stream 1 has a request without a body: stream 3 gets more window.
+	p.send(headers(3, false, "POST", "/wait/b"), half(3))
+	p.expect("window 0 32768", "window 3 32768")
+	p.send(half(3))
+	p.expect("window 0 32768", "window 3 32768")
+	p.send(data(3, true, "x"))
+	<-g.entered
+
+	// The handler of stream 3 has a large body: stream 5 has its first window only.
+	p.send(headers(5, false, "POST", "/c"), half(5))
+	p.expect("window 0 32769") // with the last octet of stream 3
+	p.send(data(5, false, part), ping)
+	p.expect("ping true 12345678") // the server has read it all
 	g.leave <- struct{}{}
-	p.expect("head 1 200", `data 1 "GET /wait/a " end`, "window 3 49152")
+	g.leave <- struct{}{}
+	// The responses, in any order, and the window of stream 5 after that on stream 3.
+	wanted := map[string]bool{"head 1 200": true, `data 1 "GET /wait/a " end`: true, "head 3 200": true,
+		`data 3 "POST /wait/b 65537" end`: true, "window 5 49152": true}
+	for range 5 {
+		delete(wanted, p.next())
+	}
+	for frame := range wanted {
+		t.Errorf("the server has not sent %s", frame)
+	}
 }

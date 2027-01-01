@@ -304,12 +304,13 @@ handler that takes long does not keep the other requests of its connection waiti
 called for several requests at the same time, also for those of one client, as with `net/http`. A
 client may have 100 requests open at a time, and a request that it has reset counts until its handler
 has returned. Of the body of each request, it can send 65535 bytes, and more only of one of them: the
-oldest whose body the server still keeps, because it is arriving or a handler has it. So a connection
+oldest that is arriving, which is then the large one until its handler has returned. So a connection
 keeps at most 65535 bytes of each body, and one body of the size of the limit. In return, a client
 that sends several large bodies at a time sends them one after the other, and each waits for the
-handler of the one before. A client that holds the oldest one back, and waits for the response to a
-later one first, can wait in vain, until the limit of time below ends the connection. That the server
-keeps to this is tested, not proved.
+handler of the one before. A request whose body has at most 65535 bytes keeps nobody waiting once it
+has arrived, however long its handler takes. A client that holds the oldest one back, and waits for
+the response to a later one first, can wait in vain, until the limit of time below ends the
+connection. That the server keeps to this is tested, not proved.
 
 The goroutines of a connection of HTTP/2 share it under a lock. The one that reads waits for data
 without the lock (`tcp.Wait`), and takes the data with it (`tcp.Read`), so that all that happens on the
@@ -330,8 +331,8 @@ The server disconnects a client that sends nothing for a minute, or takes no dat
 a minute, or has not sent a whole request five minutes after it connected or after the response
 before. On a connection of HTTP/2, the five minutes are for the request that the client may send more
 of, from when it is that one. There is no such limit while no request arrives, so a client that sends
-a ping each minute keeps its connection. While a client has to wait for a handler before it can go on
-with any request, it may also send nothing, for as long as the handler takes. It serves 1000
+a ping each minute keeps its connection. While a client waits for a handler, and no request arrives or
+the handler has the large one, it may also send nothing, for as long as the handler takes. It serves 1000
 connections at once, and other clients wait until one of them ends, so 1000 clients that send
 nothing can keep others waiting for a minute. The five minutes and the 1000 connections are
 defaults, and a `Config` may have others. The limits of a minute are constants

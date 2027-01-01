@@ -1299,7 +1299,7 @@ noncomputable def twoDigits.impl [GooseExts] [GoGlobalContext] : val :=
     If the server stops, it goes on with the requests that have begun, and ends the connection when there
     are none. They have config.RequestSeconds together to arrive. Handlers have no limit.
 
-    go: h2conn.go:139:18 -/
+    go: h2conn.go:142:18 -/
 noncomputable def server.serveHTTP2.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -1405,7 +1405,7 @@ noncomputable def server.serveHTTP2.impl [GooseExts] [GoGlobalContext] : val :=
     the connection: the client sends no more, or takes too long, or the server stops, or the connection
     is dead. Its caller holds l.mu.
 
-    go: h2conn.go:182:18 -/
+    go: h2conn.go:185:18 -/
 noncomputable def h2Link.frames.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "reader"
@@ -1485,7 +1485,7 @@ noncomputable def h2Link.frames.impl [GooseExts] [GoGlobalContext] : val :=
 /-- read waits for octets of the client and gives them to reader. It returns false if the server reads
     no more. Its caller holds l.mu, and read gives it up while it waits.
 
-    go: h2conn.go:209:18 -/
+    go: h2conn.go:212:18 -/
 noncomputable def h2Link.read.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "reader"
@@ -1560,7 +1560,7 @@ noncomputable def h2Link.read.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- take gives reader the octets that have arrived. tcp.Wait has returned, so tcp.Read does not wait.
 
-    go: h2conn.go:232:18 -/
+    go: h2conn.go:235:18 -/
 noncomputable def h2Link.take.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "reader"
@@ -1608,7 +1608,7 @@ noncomputable def h2Link.take.impl [GooseExts] [GoGlobalContext] : val :=
 /-- noteStop has the connection end when the requests that have begun are answered: the server stops.
     They have requestSeconds together to arrive.
 
-    go: h2conn.go:243:18 -/
+    go: h2conn.go:246:18 -/
 noncomputable def h2Conn.noteStop.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam BAnon
@@ -1628,7 +1628,7 @@ noncomputable def h2Conn.noteStop.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isIdle says that no request is arriving or being answered, and that no handler is running.
 
-    go: h2conn.go:251:18 -/
+    go: h2conn.go:254:18 -/
 noncomputable def h2Link.isIdle.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam BAnon
@@ -1647,7 +1647,7 @@ noncomputable def h2Link.isIdle.impl [GooseExts] [GoGlobalContext] : val :=
 /-- handle calls the handler for the request r of job, and sends the response if the stream still waits
     for it. It is the goroutine of a handler.
 
-    go: h2conn.go:257:18 -/
+    go: h2conn.go:260:18 -/
 noncomputable def h2Link.handle.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "job"
@@ -1700,7 +1700,7 @@ noncomputable def h2Link.handle.impl [GooseExts] [GoGlobalContext] : val :=
 /-- conclude sends the response of a handler that has returned, unless nothing is sent on the connection
     any more. Its caller holds l.mu.
 
-    go: h2conn.go:271:18 -/
+    go: h2conn.go:274:18 -/
 noncomputable def h2Link.conclude.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "job"
@@ -1749,7 +1749,7 @@ noncomputable def h2Link.conclude.impl [GooseExts] [GoGlobalContext] : val :=
     panicked. It sends nothing if the stream does not wait for the handler any more: the client or the
     server has reset it.
 
-    go: h2conn.go:288:18 -/
+    go: h2conn.go:291:18 -/
 noncomputable def h2Conn.deliver.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "job"
@@ -1825,7 +1825,7 @@ noncomputable def h2Conn.deliver.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Stream.ty)))) (Pair (Var "st") (Var "$r0"))))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))))
 
-/-- go: h2conn.go:305:18 -/
+/-- go: h2conn.go:308:18 -/
 noncomputable def h2Conn.write.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "octets"
@@ -1845,7 +1845,7 @@ noncomputable def h2Conn.write.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- goaway ends the connection with an error code (section 5.4.1). It returns false.
 
-    go: h2conn.go:310:18 -/
+    go: h2conn.go:313:18 -/
 noncomputable def h2Conn.goaway.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "code"
@@ -1872,7 +1872,7 @@ noncomputable def h2Conn.goaway.impl [GooseExts] [GoGlobalContext] : val :=
 /-- reset ends a stream with an error code (section 5.4.2). What the client still sends on it is
     discarded.
 
-    go: h2conn.go:317:18 -/
+    go: h2conn.go:320:18 -/
 noncomputable def h2Conn.reset.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -1902,7 +1902,7 @@ noncomputable def h2Conn.reset.impl [GooseExts] [GoGlobalContext] : val :=
 /-- drop ends what the server does with a stream. It forgets the stream if the client cannot send
     anything more on it.
 
-    go: h2conn.go:324:18 -/
+    go: h2conn.go:327:18 -/
 noncomputable def h2Conn.drop.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -1936,7 +1936,7 @@ noncomputable def h2Conn.drop.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- find returns the stream with this number, or nil if the server does not keep it.
 
-    go: h2conn.go:337:18 -/
+    go: h2conn.go:340:18 -/
 noncomputable def h2Conn.find.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "id"
@@ -1976,7 +1976,7 @@ noncomputable def h2Conn.find.impl [GooseExts] [GoGlobalContext] : val :=
 /-- active is how many requests are arriving, or have a response of which a part has not left. Those
     that handlers have are not among them.
 
-    go: h2conn.go:348:18 -/
+    go: h2conn.go:351:18 -/
 noncomputable def h2Conn.active.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam BAnon
@@ -2014,15 +2014,17 @@ noncomputable def h2Conn.active.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0"))))))
 
 /-- advance does what is due after a frame of the client, and after a response. It forgets the streams
-    that are over, and lets the client send more of one request: the oldest of those whose content the
-    server still keeps (first). If a handler has that one, the client has to wait with the others until
-    the handler returns.
+    that are over, and lets the client send more of one request than its first window: the large one.
+    A request is large from when the server first lets the client send more of it, until it is answered.
+    While there is none, the oldest request that is arriving may become it. While a handler has it, the
+    client has to wait with what is left of the others, and all that fit in their first windows arrive
+    and are answered meanwhile.
 
     A client could hold back that request for ever, and have small ones answered all the time. So it has
     requestSeconds from when it is the one that advance lets the client go on with, and if it has not
     arrived by then, the server ends the connection.
 
-    go: h2conn.go:366:18 -/
+    go: h2conn.go:371:18 -/
 noncomputable def h2Conn.advance.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam BAnon
@@ -2030,10 +2032,78 @@ noncomputable def h2Conn.advance.impl [GooseExts] [GoGlobalContext] : val :=
   (Seq (App (Val exceptionDo)
   (Let "p" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Conn.ty)))) (Var "p"))
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"first"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Val #()))
+  (Let "$r0" (Let "$a0" (Val receiving)
+  (Let "$a1" (Val #true)
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"oldestOf"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1"))))
   (Let "st" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Stream.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType h2Stream.ty)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (Val receiving)
+  (Let "$a1" (Val #false)
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"oldestOf"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals (go.GoType.PointerType h2Stream.ty)))) (Pair (Let "$a0" (Val handling)
+  (Let "$a1" (Val #false)
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"oldestOf"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1")))) (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Stream.ty)))) (Val UntypedNil)))))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"rest"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals (go.GoType.PointerType h2Stream.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")) (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Stream.ty)))) (Val UntypedNil))))))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"goOn"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Stream.ty)))) (Pair (Var "st") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals (go.GoType.PointerType h2Stream.ty)))) (Pair (Let "$a0" (Val handling)
+  (Let "$a1" (Val #true)
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"oldestOf"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1")))) (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Stream.ty)))) (Val UntypedNil))))))
+  (Let "$r0" (Let "$a0" (Val #true)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"rest"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals (go.GoType.PointerType h2Stream.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")) (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Stream.ty)))) (Val UntypedNil))))))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"goOn"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Stream.ty)))) (Pair (Var "st") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"forget"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Val #()))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
+
+/-- goOn is advance when the client has to go on with the request of st, which is arriving. If the
+    server has read enough of it, it lets the client send as much again, and the request is large.
+
+    go: h2conn.go:389:18 -/
+noncomputable def h2Conn.goOn.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "p"
+  (Lam "st"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "p" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Conn.ty)))) (Var "p"))
+  (Let "st" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -2041,6 +2111,8 @@ noncomputable def h2Conn.advance.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "octets" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val #(W64 0))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #true)
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"id"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))))
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "octets"))
@@ -2050,6 +2122,8 @@ noncomputable def h2Conn.advance.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"large"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))) (Var "$r0"))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"consumed"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))) (Var "$r0"))))))))
   (App (Val doExecute)
@@ -2075,8 +2149,20 @@ noncomputable def h2Conn.advance.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (App (Val doExecute)
   (Let "$a0" (Val #false)
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"allowSilence"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (If (App (Val (GoInstruction (GoOp GoEquals (go.GoType.PointerType h2Stream.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")) (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Stream.ty)))) (Val UntypedNil)))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"progress"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")))) (Val handling)))))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"allowSilence"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0"))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
+
+/-- rest is advance when there is no request that the client has to go on with. Then no request has a
+    limit of time. patient says that the client waits for a handler.
+
+    go: h2conn.go:406:18 -/
+noncomputable def h2Conn.rest.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "p"
+  (Lam "patient"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "p" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Conn.ty)))) (Var "p"))
+  (Let "patient" (App (Val (GoInstruction (GoAlloc go.bool))) (Var "patient"))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val #true)
@@ -2086,7 +2172,7 @@ noncomputable def h2Conn.advance.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals (go.GoType.PointerType h2Stream.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")) (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Stream.ty)))) (Val UntypedNil)))))
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.bool))) (Var "patient"))
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"allowSilence"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Conn.ty go!"oldest"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p")))) (Val #(W64 0))))))
   (Let "$r0" (Val #(W64 0))
@@ -2097,21 +2183,14 @@ noncomputable def h2Conn.advance.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (App (Val (GoInstruction (StructFieldRef h2Conn.ty go!"oldest"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$r0"))))))
   (App (Val doExecute)
-  (Val #()))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Stream.ty)))) (Pair (Var "st") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"forget"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Val #()))))))
+  (Val #())))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
 /-- allowSilence says whether the client may send nothing for as long as it likes. It may while it
-    cannot go on with any request before a handler returns: it has nothing to send, and the response is
-    the server's to send. Otherwise package tcp ends a connection whose client sends nothing for
-    idleSeconds.
+    waits for a handler and has no request that it has to go on with: the response is the server's to
+    send. Otherwise package tcp ends a connection whose client sends nothing for idleSeconds.
 
-    go: h2conn.go:394:18 -/
+    go: h2conn.go:418:18 -/
 noncomputable def h2Conn.allowSilence.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "long"
@@ -2142,7 +2221,7 @@ noncomputable def h2Conn.allowSilence.impl [GooseExts] [GoGlobalContext] : val :
 /-- limit has the server read for seconds more, and then end the connection. If the server stops, the
     limit that it set then stays.
 
-    go: h2conn.go:408:18 -/
+    go: h2conn.go:432:18 -/
 noncomputable def h2Conn.limit.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "seconds"
@@ -2158,16 +2237,19 @@ noncomputable def h2Conn.limit.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (Val #()))))
 
-/-- first returns the stream of the oldest request whose content the server still keeps: the request is
-    arriving, or a handler has it. It returns nil if there is none.
+/-- oldestOf returns the oldest stream with this progress, or nil if there is none. If large is true, it
+    looks at the streams of large requests only.
 
-    go: h2conn.go:416:18 -/
-noncomputable def h2Conn.first.impl [GooseExts] [GoGlobalContext] : val :=
+    go: h2conn.go:440:18 -/
+noncomputable def h2Conn.oldestOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
-  (Lam BAnon
+  (Lam "progress"
+  (Lam "large"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Stream.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType h2Stream.ty)))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "p" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Conn.ty)))) (Var "p"))
+  (Let "large" (App (Val (GoInstruction (GoAlloc go.bool))) (Var "large"))
+  (Let "progress" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "progress"))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Stream.ty)))) (Val UntypedNil))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -2182,7 +2264,7 @@ noncomputable def h2Conn.first.impl [GooseExts] [GoGlobalContext] : val :=
   (Lam "$value"
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (If (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"progress"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")))) (Val receiving))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"progress"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")))) (Val handling)))))
+  (If (If (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"progress"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "progress")))) (If (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"large"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "large")))) (Val #false))
   (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -2194,14 +2276,14 @@ noncomputable def h2Conn.first.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Var "$key")))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Stream.ty)))) (Pair (Var "st") (Var "$value")))))))))))))
-  (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "$res0"))))))
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Stream.ty)))) (Pair (Var "st") (Var "$value")))))))))))))))
+  (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "$res0")))))))
 
 /-- forget removes the streams that are closed. It also removes the oldest of those on which the client
     may still send, if there are too many: the client need not send anything more on them, so they would
     stay as long as the connection. If it does after that, receiveHeaders closes the connection.
 
-    go: h2conn.go:428:18 -/
+    go: h2conn.go:452:18 -/
 noncomputable def h2Conn.forget.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam BAnon
@@ -2277,7 +2359,7 @@ noncomputable def h2Conn.forget.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isIdle says whether a stream is idle (section 5.1): one that the client has not opened yet, or one
     of the server, which opens none.
 
-    go: h2conn.go:453:18 -/
+    go: h2conn.go:477:18 -/
 noncomputable def h2Conn.isIdle.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "id"
@@ -2295,7 +2377,7 @@ noncomputable def h2Conn.isIdle.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- fail does what an error of the client demands that the reader of the frames has found.
 
-    go: h2conn.go:458:18 -/
+    go: h2conn.go:482:18 -/
 noncomputable def h2Conn.fail.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "why"
@@ -2343,7 +2425,7 @@ noncomputable def h2Conn.fail.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- receive does what a frame of the client demands.
 
-    go: h2conn.go:470:18 -/
+    go: h2conn.go:494:18 -/
 noncomputable def h2Conn.receive.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "f"
@@ -2462,7 +2544,7 @@ noncomputable def h2Conn.receive.impl [GooseExts] [GoGlobalContext] : val :=
 /-- receiveSettings applies the settings of the client and acknowledges them (section 6.5.3). The
     windows of the streams may have become larger, so more of the responses may leave.
 
-    go: h2conn.go:504:18 -/
+    go: h2conn.go:528:18 -/
 noncomputable def h2Conn.receiveSettings.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "settings"
@@ -2542,7 +2624,7 @@ noncomputable def h2Conn.receiveSettings.impl [GooseExts] [GoGlobalContext] : va
     6.5.2). The server does not need the other settings: it does not push, its HPACK encoder does not use
     the table, and the limits on streams and header lists do not bind a server that opens no streams.
 
-    go: h2conn.go:522:6 -/
+    go: h2conn.go:546:6 -/
 noncomputable def applySettings.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "settings"
   (Lam "initial"
@@ -2651,7 +2733,7 @@ noncomputable def applySettings.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- receiveHeaders reads a header section: one that opens a stream, or the trailers of a request.
 
-    go: h2conn.go:544:18 -/
+    go: h2conn.go:568:18 -/
 noncomputable def h2Conn.receiveHeaders.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "f"
@@ -2805,7 +2887,7 @@ noncomputable def h2Conn.receiveHeaders.impl [GooseExts] [GoGlobalContext] : val
 /-- ignore reads a header section or content on a stream whose request the server does not wait for. All
     that matters of it is whether the client ends the stream.
 
-    go: h2conn.go:580:18 -/
+    go: h2conn.go:604:18 -/
 noncomputable def h2Conn.ignore.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -2848,7 +2930,7 @@ noncomputable def h2Conn.ignore.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- open opens the stream of f, whose header section has the fields that Decode has returned.
 
-    go: h2conn.go:592:18 -/
+    go: h2conn.go:616:18 -/
 noncomputable def h2Conn.«open».impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "f"
@@ -2961,7 +3043,7 @@ noncomputable def h2Conn.«open».impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- receiveData reads content.
 
-    go: h2conn.go:617:18 -/
+    go: h2conn.go:641:18 -/
 noncomputable def h2Conn.receiveData.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "f"
@@ -3110,7 +3192,7 @@ noncomputable def h2Conn.receiveData.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- grant lets the client send more octets of content, on a stream or, if id is 0, on the connection.
 
-    go: h2conn.go:654:18 -/
+    go: h2conn.go:678:18 -/
 noncomputable def h2Conn.grant.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "id"
@@ -3135,7 +3217,7 @@ noncomputable def h2Conn.grant.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- receiveWindowUpdate lets the server send more content (section 6.9).
 
-    go: h2conn.go:659:18 -/
+    go: h2conn.go:683:18 -/
 noncomputable def h2Conn.receiveWindowUpdate.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "f"
@@ -3223,7 +3305,7 @@ noncomputable def h2Conn.receiveWindowUpdate.impl [GooseExts] [GoGlobalContext] 
 
 /-- receiveReset ends a stream (section 6.4).
 
-    go: h2conn.go:682:18 -/
+    go: h2conn.go:706:18 -/
 noncomputable def h2Conn.receiveReset.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "f"
@@ -3271,7 +3353,7 @@ noncomputable def h2Conn.receiveReset.impl [GooseExts] [GoGlobalContext] : val :
 /-- answer has the request of st answered, which is complete: it starts a goroutine for the handler. If
     the message is no request that the server serves, it refuses it.
 
-    go: h2conn.go:696:18 -/
+    go: h2conn.go:720:18 -/
 noncomputable def h2Conn.answer.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -3361,7 +3443,7 @@ noncomputable def h2Conn.answer.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- refuse answers a message that is no request that the server serves. verdict is the status.
 
-    go: h2conn.go:715:18 -/
+    go: h2conn.go:739:18 -/
 noncomputable def h2Conn.refuse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -3387,7 +3469,7 @@ noncomputable def h2Conn.refuse.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- respond sends the response on st, as much of it as the windows allow.
 
-    go: h2conn.go:720:18 -/
+    go: h2conn.go:744:18 -/
 noncomputable def h2Conn.respond.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -3486,7 +3568,7 @@ noncomputable def h2Conn.respond.impl [GooseExts] [GoGlobalContext] : val :=
 /-- finish ends st after the last frame of its response. If the client has not ended its message, the
     server asks it to stop (section 8.1).
 
-    go: h2conn.go:742:18 -/
+    go: h2conn.go:766:18 -/
 noncomputable def h2Conn.finish.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -3520,7 +3602,7 @@ noncomputable def h2Conn.finish.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- sendAll sends as much of all responses as the windows allow.
 
-    go: h2conn.go:751:18 -/
+    go: h2conn.go:775:18 -/
 noncomputable def h2Conn.sendAll.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam BAnon
@@ -3559,7 +3641,7 @@ noncomputable def h2Conn.sendAll.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- send sends as much of the response of st as the windows allow. It does nothing if there is none.
 
-    go: h2conn.go:761:18 -/
+    go: h2conn.go:785:18 -/
 noncomputable def h2Conn.send.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -3644,7 +3726,7 @@ noncomputable def h2Conn.send.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- sendable is how many octets of the response of st may leave in one frame (section 6.9.1).
 
-    go: h2conn.go:783:18 -/
+    go: h2conn.go:807:18 -/
 noncomputable def h2Conn.sendable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"

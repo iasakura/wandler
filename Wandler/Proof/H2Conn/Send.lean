@@ -634,7 +634,7 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
   have isStream := agrees.isStream (kept := kept) (by rw [isAll]; simp)
   wp_auto
   ihave Hst : (st ↦ (⟨v.id', W64 1, v.ended', v.credit', v.sent', v.consumed', slice.nil,
-    slice.nil, answer.body, null⟩ : h2Stream) : IProp GF) $$ [Hst]
+    slice.nil, answer.body, null, v.large'⟩ : h2Stream) : IProp GF) $$ [Hst]
   · iexact Hst
   have sizes := agrees.sizes
   rw [keeps.id, same.maxFrame]
@@ -657,7 +657,7 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
   | true =>
   simp only [↓reduceIte]
   have right : KeepsStream (⟨W64 (kept.stream : Int), W64 1, v.ended', v.credit', v.sent',
-      v.consumed', slice.nil, slice.nil, answer.body, null⟩ : h2Stream)
+      v.consumed', slice.nil, slice.nil, answer.body, null, v.large'⟩ : h2Stream)
       { kept with progress := H2.leftover request answer answer.body } := { keeps with id := rfl }
   ihave Hserial : (ownSerial config C γ c p streams receiving octets heard
       (front ++ { kept with progress := H2.leftover request answer answer.body } :: back) :
@@ -825,7 +825,7 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) [Fractional R] (total : Qp) (h : 
     simp only [↓reduceIte]
     iframe Hrunning
     have right : KeepsStream (⟨v.id', W64 4, v.ended', v.credit', v.sent', v.consumed', slice.nil,
-        slice.nil, v.rest', job⟩ : h2Stream) { kept with progress := .handling r } :=
+        slice.nil, v.rest', job, v.large'⟩ : h2Stream) { kept with progress := .handling r } :=
       { keeps with }
     iexists { kept with progress := .handling r }
     isplitl [Hc Hp Hdecoder Hdates]

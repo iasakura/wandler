@@ -21,9 +21,9 @@ import (
 // What the server keeps of a connection is Serial in Wandler/Http/H2/Serial.lean.
 //
 // Requests may arrive at the same time, each on its stream. The client can send the first firstWindow
-// octets of the content of each. It can send more of one of them only: the oldest of those whose
-// content the server still keeps, because it is arriving or a handler has it (advance). So a connection
-// keeps at most maxBody octets for that request, and firstWindow for each of the others.
+// octets of the content of each. It can send more of one of them only, the large one (advance), and
+// the next one is large only when the handler of the one before has returned. So a connection keeps at
+// most maxBody octets for that request, and firstWindow for each of the others.
 
 // maxStreams is how many streams a client may have open at a time. The server announces it as
 // SETTINGS_MAX_CONCURRENT_STREAMS, and resets a stream that is one too many.
@@ -78,6 +78,9 @@ type h2Stream struct {
 	rest string
 	// The request that a handler is answering, while progress is handling.
 	job *h2Job
+	// large says that the server has let the client send more of the content of the request than
+	// firstWindow octets.
+	large bool
 }
 
 // An h2Job is a request that a handler is answering. It does not change.
@@ -356,24 +359,34 @@ func (p *h2Conn) active() uint64 {
 }
 
 // advance does what is due after a frame of the client, and after a response. It forgets the streams
-// that are over, and lets the client send more of one request: the oldest of those whose content the
-// server still keeps (first). If a handler has that one, the client has to wait with the others until
-// the handler returns.
+// that are over, and lets the client send more of one request than its first window: the large one.
+// A request is large from when the server first lets the client send more of it, until it is answered.
+// While there is none, the oldest request that is arriving may become it. While a handler has it, the
+// client has to wait with what is left of the others, and all that fit in their first windows arrive
+// and are answered meanwhile.
 //
 // A client could hold back that request for ever, and have small ones answered all the time. So it has
 // requestSeconds from when it is the one that advance lets the client go on with, and if it has not
 // arrived by then, the server ends the connection.
 func (p *h2Conn) advance() bool {
 	p.forget()
-	st := p.first()
-	if st == nil || st.progress == handling {
-		if p.oldest != 0 {
-			p.oldest = 0
-			p.limit(noDeadline)
-		}
-		p.allowSilence(st != nil)
-		return true
+	st := p.oldestOf(receiving, true)
+	if st != nil {
+		return p.goOn(st)
 	}
+	if p.oldestOf(handling, true) != nil {
+		return p.rest(true)
+	}
+	st = p.oldestOf(receiving, false)
+	if st != nil {
+		return p.goOn(st)
+	}
+	return p.rest(p.oldestOf(handling, false) != nil)
+}
+
+// goOn is advance when the client has to go on with the request of st, which is arriving. If the
+// server has read enough of it, it lets the client send as much again, and the request is large.
+func (p *h2Conn) goOn(st *h2Stream) bool {
 	p.allowSilence(false)
 	if st.id != p.oldest {
 		p.oldest = st.id
@@ -384,13 +397,24 @@ func (p *h2Conn) advance() bool {
 	}
 	octets := st.consumed
 	st.consumed = 0
+	st.large = true
 	return p.grant(st.id, octets)
 }
 
+// rest is advance when there is no request that the client has to go on with. Then no request has a
+// limit of time. patient says that the client waits for a handler.
+func (p *h2Conn) rest(patient bool) bool {
+	if p.oldest != 0 {
+		p.oldest = 0
+		p.limit(noDeadline)
+	}
+	p.allowSilence(patient)
+	return true
+}
+
 // allowSilence says whether the client may send nothing for as long as it likes. It may while it
-// cannot go on with any request before a handler returns: it has nothing to send, and the response is
-// the server's to send. Otherwise package tcp ends a connection whose client sends nothing for
-// idleSeconds.
+// waits for a handler and has no request that it has to go on with: the response is the server's to
+// send. Otherwise package tcp ends a connection whose client sends nothing for idleSeconds.
 func (p *h2Conn) allowSilence(long bool) {
 	if long == p.patient {
 		return
@@ -411,11 +435,11 @@ func (p *h2Conn) limit(seconds uint64) {
 	}
 }
 
-// first returns the stream of the oldest request whose content the server still keeps: the request is
-// arriving, or a handler has it. It returns nil if there is none.
-func (p *h2Conn) first() *h2Stream {
+// oldestOf returns the oldest stream with this progress, or nil if there is none. If large is true, it
+// looks at the streams of large requests only.
+func (p *h2Conn) oldestOf(progress uint64, large bool) *h2Stream {
 	for _, st := range p.streams {
-		if st.progress == receiving || st.progress == handling {
+		if st.progress == progress && (st.large || !large) {
 			return st
 		}
 	}
@@ -635,7 +659,7 @@ func (p *h2Conn) receiveData(f h2.Frame, l *h2Link, h Handler) bool {
 		return p.ignore(st, f.EndStream)
 	}
 	st.ended = f.EndStream
-	// advance has not let the client send more on this stream, unless it is the oldest.
+	// advance has not let the client send more on this stream, unless it is the large one.
 	st.consumed = st.consumed + length
 	if st.consumed > firstWindow {
 		return p.reset(st, h2.FlowControlError)

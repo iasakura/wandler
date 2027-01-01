@@ -637,11 +637,12 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInte
           [H2.Kept.new stream (H2.opening config.words endStream fields)] } :=
     { same with last := rfl, streams := rfl }
   have keeps (progress : H2.Progress) : KeepsStream
-      (⟨W64 (stream : Int), W64 0, endStream, W64 0, W64 0, W64 0, section', slice.nil, [], null⟩ :
+      (⟨W64 (stream : Int), W64 0, endStream, W64 0, W64 0, W64 0, section', slice.nil, [], null,
+        false⟩ :
         h2Stream) (H2.Kept.new stream progress) :=
     ⟨rfl, small, rfl, rfl, Nat.le_refl _, Nat.zero_le _, by show 0 < 2 ^ 63; decide⟩
   ihave Hst : («$r0_ptr» ↦ (⟨W64 (stream : Int), W64 0, endStream, W64 0, W64 0, W64 0, section',
-    slice.nil, [], null⟩ : h2Stream) : IProp GF) $$ [«$r0»]
+    slice.nil, [], null, false⟩ : h2Stream) : IProp GF) $$ [«$r0»]
   · rw [show (0 : w64) = W64 0 by decide]
     iexact «$r0»
   ihave Hp : (p ↦ { pv with last' := W64 (stream : Int), streams' := streams } : IProp GF) $$ [Hp]

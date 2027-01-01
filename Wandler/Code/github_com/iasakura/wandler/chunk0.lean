@@ -712,9 +712,10 @@ structure h2Stream [GooseExts] where
   content' : GoSlice
   rest' : GoString
   job' : Loc
+  large' : Bool
 
 noncomputable instance h2Stream.zero_val [GooseExts] : ZeroVal h2Stream :=
-  ⟨h2Stream.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨h2Stream.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def h2Stream.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"id" go.uint64),
@@ -726,7 +727,8 @@ noncomputable instance h2Stream.zero_val [GooseExts] : ZeroVal h2Stream :=
 (go.field_decl.FieldDecl go!"fields" (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty)),
 (go.field_decl.FieldDecl go!"content" (go.GoType.SliceType go.byte)),
 (go.field_decl.FieldDecl go!"rest" go.string),
-(go.field_decl.FieldDecl go!"job" (go.GoType.PointerType h2Job.ty))]
+(go.field_decl.FieldDecl go!"job" (go.GoType.PointerType h2Job.ty)),
+(go.field_decl.FieldDecl go!"large" go.bool)]
 
 @[irreducible] noncomputable def h2Stream.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
   h2Stream.fieldsUnsealed
