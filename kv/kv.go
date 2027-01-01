@@ -20,9 +20,11 @@
 //
 // A transaction that failed can be done again, as a new one: package retry does that.
 //
-// It is trusted, with package store, which does the work. Proofs use the model in
+// List reads many keys at once (list.go).
+//
+// It is trusted, with package store, which does the work, but for List. Proofs use the model in
 // Wandler/Kv/Impl.lean instead of this code, so this code, with the database behind it, must do
-// nothing the model does not allow. The model is generous: Get and Commit may fail or wait
+// nothing the model does not allow. The model is generous: Get, List and Commit may fail or wait
 // forever, and after Unknown, or when the process dies in a Commit, the database may commit the
 // transaction at any later moment, or never. What it asks of the database is in the comment of
 // store.Store.
@@ -37,7 +39,7 @@ import "github.com/iasakura/wandler/kv/store"
 const (
 	// Failed: nothing was written.
 	Failed uint64 = store.Failed
-	// Committed: every key that the transaction read still had the value that it saw, and the
+	// Committed: every key and every page that the transaction read was still as it saw it, and the
 	// writes were made, at one moment.
 	Committed uint64 = store.Committed
 	// Unknown: the transaction is in doubt. It was committed as for Committed, or will be at
@@ -49,7 +51,7 @@ var client = store.NewClient()
 
 // Use makes s the database of this process. Call it once, before any transaction. It is not
 // part of the model: the model has one database, which holds anything when the program starts.
-// Without it, every Get and Commit fails.
+// Without it, every Get, List and Commit fails.
 func Use(s store.Store) {
 	client.Use(s)
 }

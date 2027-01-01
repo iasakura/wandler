@@ -56,6 +56,7 @@ type noted struct {
 	Kind          string // "" at the start of a Commit
 	Start, Finish int64
 	Reads, Writes []Write // a Read is a Write with Delete for a key without a value
+	Pages         []Page
 }
 
 // A diary is a Store that writes the calls of one goroutine to a file.
@@ -88,8 +89,12 @@ func (d diary) Get(table string, key string) (string, bool, error) {
 	return d.get(d.Store.Get, table, key)
 }
 
-func (d diary) Commit(reads []Read, writes []Write) uint64 {
-	return d.commit(d.Store.Commit, reads, writes)
+func (d diary) Commit(reads []Read, pages []Page, writes []Write) uint64 {
+	return d.commit(d.Store.Commit, reads, pages, writes)
+}
+
+func (d diary) List(table string, after string, limit uint64) ([]Row, error) {
+	return d.list(d.Store.List, table, after, limit)
 }
 
 // Hold implements Locker. It is only called if the Store of the diary is a Locker.
@@ -113,8 +118,12 @@ func (d heldDiary) Get(table string, key string) (string, bool, error) {
 	return d.diary.get(d.Holder.Get, table, key)
 }
 
-func (d heldDiary) Commit(reads []Read, writes []Write) uint64 {
-	return d.diary.commit(d.Holder.Commit, reads, writes)
+func (d heldDiary) Commit(reads []Read, pages []Page, writes []Write) uint64 {
+	return d.diary.commit(d.Holder.Commit, reads, pages, writes)
+}
+
+func (d heldDiary) List(table string, after string, limit uint64) ([]Row, error) {
+	return d.diary.list(d.Holder.List, table, after, limit)
 }
 
 func (d diary) get(call func(string, string) (string, bool, error), table string, key string) (string, bool, error) {
@@ -130,11 +139,26 @@ func (d diary) get(call func(string, string) (string, bool, error), table string
 	return value, found, err
 }
 
-func (d diary) commit(call func([]Read, []Write) uint64, reads []Read, writes []Write) uint64 {
+func (d diary) list(
+	call func(string, string, uint64) ([]Row, error), table, after string, limit uint64,
+) ([]Row, error) {
 	*d.calls++
-	n := noted{ID: *d.calls, Start: clock(), Reads: asWrites(reads), Writes: writes}
+	n := noted{ID: *d.calls, Kind: didList, Start: clock()}
+	rows, err := call(table, after, limit)
+	n.Finish = clock()
+	if err != nil {
+		n.Kind = didListFail
+	}
+	n.Pages = []Page{{Table: table, After: after, Limit: limit, Rows: rows}}
 	d.note(n)
-	outcome := call(reads, writes)
+	return rows, err
+}
+
+func (d diary) commit(call func([]Read, []Page, []Write) uint64, reads []Read, pages []Page, writes []Write) uint64 {
+	*d.calls++
+	n := noted{ID: *d.calls, Start: clock(), Reads: asWrites(reads), Pages: pages, Writes: writes}
+	d.note(n)
+	outcome := call(reads, pages, writes)
 	n.Finish = clock()
 	n.Kind = kindOf(outcome, writes)
 	d.note(n)
@@ -145,14 +169,14 @@ func (d diary) commit(call func([]Read, []Write) uint64, reads []Read, writes []
 type wrong struct {
 	Store
 	postgres *Postgres
-	change   func(statements string) string
+	change   func(statements string, pages []Page) string
 }
 
-func (s wrong) Commit(reads []Read, writes []Write) uint64 {
+func (s wrong) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 	if len(writes) == 0 {
-		return s.Store.Commit(reads, writes)
+		return s.Store.Commit(reads, pages, writes)
 	}
-	return s.postgres.commit(s.change(s.postgres.transaction(reads, writes)))
+	return s.postgres.commit(s.change(s.postgres.transaction(reads, pages, writes), pages))
 }
 
 var (
@@ -169,10 +193,19 @@ func storeNamed(name string, db *sql.DB, table string) Store {
 	case "Postgres":
 		return locking
 	case "no locks":
-		return wrong{struct{ Store }{locking}, locking, func(text string) string { return aLock.ReplaceAllString(text, "") }}
+		return wrong{struct{ Store }{locking}, locking, func(text string, _ []Page) string {
+			return aLock.ReplaceAllString(text, "")
+		}}
+	case "no lock of a table":
+		return wrong{struct{ Store }{locking}, locking, func(text string, pages []Page) string {
+			for _, p := range pages {
+				text = strings.Replace(text, lockOne(tableNumber(p.Table), true), "", 1)
+			}
+			return text
+		}}
 	case "old snapshot":
 		// What was committed while the transaction waited for its locks is not in its snapshot.
-		return wrong{struct{ Store }{locking}, locking, func(text string) string {
+		return wrong{struct{ Store }{locking}, locking, func(text string, _ []Page) string {
 			return strings.Replace(text, level, "ISOLATION LEVEL REPEATABLE READ", 1)
 		}}
 	default:
@@ -272,7 +305,7 @@ func historiesIn(t *testing.T, dir string) map[string][]call {
 		}
 		file.Close()
 		for _, n := range last {
-			c := call{start: n.Start, finish: n.Finish, kind: n.Kind}
+			c := call{start: n.Start, finish: n.Finish, kind: n.Kind, pages: n.Pages}
 			if n.Kind == "" {
 				if len(n.Writes) == 0 {
 					continue // no answer and no effect
@@ -285,10 +318,14 @@ func historiesIn(t *testing.T, dir string) map[string][]call {
 			for _, w := range n.Writes {
 				c.writes = append(c.writes, bind(w.Table, w.Key, w.Value, !w.Delete))
 			}
-			if len(c.reads)+len(c.writes) == 0 {
+			tables := append(c.reads, c.writes...)
+			for _, p := range c.pages {
+				tables = append(tables, binding{table: p.Table})
+			}
+			if len(tables) == 0 {
 				continue
 			}
-			key := append(c.reads, c.writes...)[0].table
+			key := tables[0].table
 			histories[key[:strings.Index(key, "-")]] = append(histories[key[:strings.Index(key, "-")]], c)
 		}
 	}
@@ -371,10 +408,10 @@ func TestPostgresHistories(t *testing.T) {
 	}
 }
 
-// The check finds the errors that the comment of Postgres says its two rules are for, and those of SQL and Postgres on
+// The check finds the errors that the comment of Postgres says its rules are for, and those of SQL and Postgres on
 // one table, for which the guard is.
 func TestPostgresHistoriesFindErrors(t *testing.T) {
-	for _, name := range []string{"no locks", "old snapshot", "both"} {
+	for _, name := range []string{"no locks", "no lock of a table", "old snapshot", "both"} {
 		t.Run(name, func(t *testing.T) {
 			errs := unexplained(t, runProcesses(t, name, 2*time.Second, false))
 			if len(errs) == 0 {

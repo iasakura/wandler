@@ -19,7 +19,8 @@ func TestLockAll(t *testing.T) {
 			writes = append(writes, Write{Table: "t", Key: fmt.Sprint(i)}, Write{Table: "u", Key: fmt.Sprint(i)})
 		}
 	}
-	text := lockAll(reads, writes)
+	pages := []Page{{Table: "u"}, {Table: "v"}, {Table: "v", After: "1"}}
+	text := lockAll(reads, pages, writes)
 	last := int64(-1 << 63)
 	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
 		var n int64
@@ -31,20 +32,26 @@ func TestLockAll(t *testing.T) {
 			t.Errorf("%d comes after %d", n, last)
 		}
 		last = n
-		isWritten := false
+		isExclusive := n == tableNumber("u") || n == tableNumber("v")
 		for _, w := range writes {
-			isWritten = isWritten || lockNumber(w.Table, w.Key) == n
+			isExclusive = isExclusive || lockNumber(w.Table, w.Key) == n
 		}
-		if want := "pg_advisory_xact_lock_shared"; (name == want) == isWritten {
-			t.Errorf("%q, and the key is written: %t", line, isWritten)
+		if want := "pg_advisory_xact_lock_shared"; (name == want) == isExclusive {
+			t.Errorf("%q, and the lock has to be exclusive: %t", line, isExclusive)
 		}
 	}
-	if got := strings.Count(text, "\n"); got != 27 {
-		t.Errorf("%d locks for 27 keys", got)
+	if got := strings.Count(text, "\n"); got != 30 {
+		t.Errorf("%d locks for 27 keys and 3 tables", got)
 	}
-	// The number of a key must not change: servers of different versions may use one database.
+	if want := lockOne(tableNumber("t"), false); !strings.Contains(text, want) {
+		t.Errorf("not in the statements: %s", want)
+	}
+	// The number of a key or table must not change: servers of different versions may use one database.
 	if got := lockNumber("table", "key"); got != 5925234491498276332 {
 		t.Errorf("the number of a key is %d", got)
+	}
+	if got := tableNumber("table"); got != 4998743332866633626 {
+		t.Errorf("the number of a table is %d", got)
 	}
 	if lockNumber("ab", "c") == lockNumber("a", "bc") {
 		t.Error("two keys have one number")
@@ -56,6 +63,7 @@ func TestTransactionQuotes(t *testing.T) {
 	const evil = `'); DROP TABLE kv; --`
 	s := &Postgres{Table: "kv"}
 	text := s.transaction([]Read{{Table: evil, Key: evil, Value: evil, Found: true}},
+		[]Page{{Table: evil, After: evil, Limit: 2, Rows: []Row{{evil + evil, evil}}}, {Table: evil, After: evil}},
 		[]Write{{Table: evil, Key: evil, Value: evil}, {Table: evil, Key: "k", Delete: true}})
 	if strings.Contains(text, "DROP") {
 		t.Errorf("%s", text)

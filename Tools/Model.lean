@@ -231,6 +231,20 @@ def readBinding (s : String) : Option (Replay.Key × Option Bytes) :=
 def readBindings (s : String) : Option (List (Replay.Key × Option Bytes)) :=
   if s.isEmpty then some [] else (s.splitOn ",").mapM readBinding
 
+def readPage (s : String) : Option (Replay.Range × List (Bytes × Bytes)) :=
+  let rec rows : List String → Option (List (Bytes × Bytes))
+    | [] => some []
+    | key :: value :: rest => do some ((ofHex key.toList, ofHex value.toList) :: (← rows rest))
+    | _ => none
+  match s.splitOn "/" with
+  | table :: after :: limit :: rest => do
+    let range : Replay.Range := ⟨ofHex table.toList, ofHex after.toList, ← limit.toNat?⟩
+    some (range, ← rows rest)
+  | _ => none
+
+def readPages (s : String) : Option (List (Replay.Range × List (Bytes × Bytes))) :=
+  if s.isEmpty then some [] else (s.splitOn ",").mapM readPage
+
 def readKvStep (s : String) : Option Replay.Step := do
   let timed (start finish : String) (call : Replay.Call) : Option Replay.Step := do
     let start ← start.toNat?
@@ -244,8 +258,15 @@ def readKvStep (s : String) : Option Replay.Step := do
   | ["get-failed", start, finish, binding] =>
     let (key, _) ← readBinding binding
     timed start finish (.getFailed key)
-  | [kind, start, finish, reads, writes] =>
-    let txn : Replay.Txn := { reads := ← readBindings reads, writes := ← readBindings writes }
+  | ["list", start, finish, page] =>
+    let (range, seen) ← readPage page
+    timed start finish (.list range seen)
+  | ["list-failed", start, finish, page] =>
+    let (range, _) ← readPage page
+    timed start finish (.listFailed range)
+  | [kind, start, finish, reads, lists, writes] =>
+    let txn : Replay.Txn :=
+      { reads := ← readBindings reads, lists := ← readPages lists, writes := ← readBindings writes }
     match kind with
     | "committed" => timed start finish (.committed txn)
     | "failed" => timed start finish (.failed txn)

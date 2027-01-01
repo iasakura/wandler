@@ -294,6 +294,56 @@ theorem App.wp_getTxnAs (Stores : KvStore → State → Prop) (t : w64) (table k
   iintro Ht
   iapply HΦ $$ Ht
 
+/-- `list` in a transaction of the application, as `Get`. The Go function `List` has the rule that
+programs use (`wp_ListAs`). -/
+theorem App.wp_listTxnAs (Stores : KvStore → State → Prop) (t : w64) (table after : GoString)
+    (limit : w64) (txn : KvTxn) (Φ : val → IProp GF) :
+    ⊢ jobsInDatabase initial step procedure work names Stores -∗
+      callsInv (WithJobs State Job (CallResult Result)) names.calls -∗
+      (App.withJobs initial step procedure work).isApp names.calls.app -∗ kvTxn t txn -∗
+      (∀ seen : Option (List KvRow), ⌜(seen.getD []).length ≤ limit.toNat⌝ -∗
+        kvTxn t (txn.list ⟨table, after, limit.toNat⟩ seen) -∗
+        Φ #(W64 (seen.getD []).length)) -∗
+      WP (ExternalOp kvExt.name "list"
+        (Val (PairV (PairV (PairV #t #table) #after) #limit))) {{ Φ }} := by
+  iintro #Hdb #Hcalls #Happ Ht HΦ
+  iapply wp_kvList t table after limit txn $$ Ht
+  rw [Std.LawfulSet.diff_empty]
+  inext
+  unfold jobsInDatabase jobsInv
+  imod inv_acc (E := ⊤) (N := jobsN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hbody, Hclose⟩
+  unfold jobsBody keptInDatabase
+  icases Hbody with ⟨%value, %jobs, %known, Hown, HM, %same, %db, Hs, %stores, Hdoubt⟩
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hmask
+  iexists db
+  iframe Hs
+  iintro %db' %seen ⟨-, Hs, %effect⟩
+  have settles : db.Settles db' := by
+    rcases effect with ⟨-, rfl⟩ | ⟨settles, -⟩
+    · exact .none db'
+    · exact settles
+  have fits : (seen.getD []).length ≤ limit.toNat := by
+    rcases effect with ⟨rfl, -⟩ | ⟨-, rows, rfl, isPage⟩
+    · exact Nat.zero_le _
+    · exact isPage.atMost
+  imod Hmask
+  imod App.settleAs names Stores callN_sub_jobs appN_sub_jobs_call settles value stores jobs
+    known same $$ Hcalls Happ Hown HM Hdoubt
+    with ⟨%valueAfter, %jobsAfter, %knownAfter, %after, Hown, HM, Hdoubt⟩
+  imod Hclose $$ [Hs Hown HM Hdoubt] with -
+  · inext
+    iexists valueAfter, jobsAfter, knownAfter
+    iframe Hown HM
+    isplitr
+    · ipureintro; exact after.2
+    iexists db'
+    iframe Hs Hdoubt
+    ipureintro; exact after.1
+  imodintro
+  iintro Ht
+  iapply HΦ $$ %seen %fits Ht
+
 /-- A transaction as one action of the application itself, of a request or of a job. -/
 theorem App.wp_commitTxnAs (Stores : KvStore → State → Prop) (actor : Actor)
     (action : Action)

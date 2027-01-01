@@ -278,6 +278,50 @@ theorem App.wp_getOwnTxn (Stores : KvStore → State → Prop) (t : w64) (table 
   iintro Ht
   iapply HΦ $$ Ht
 
+/-- `list` in a transaction of the application, as `Get`. The Go function `List` has the rule that
+programs use (`wp_ListOwn`). -/
+theorem App.wp_listOwnTxn (Stores : KvStore → State → Prop) (t : w64) (table after : GoString)
+    (limit : w64) (txn : KvTxn) (Φ : val → IProp GF) :
+    ⊢ ownInDatabase initial step procedure names Stores environment -∗ callsInv State names -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗ kvTxn t txn -∗
+      (∀ seen : Option (List KvRow), ⌜(seen.getD []).length ≤ limit.toNat⌝ -∗
+        kvTxn t (txn.list ⟨table, after, limit.toNat⟩ seen) -∗
+        Φ #(W64 (seen.getD []).length)) -∗
+      WP (ExternalOp kvExt.name "list"
+        (Val (PairV (PairV (PairV #t #table) #after) #limit))) {{ Φ }} := by
+  iintro #Hdb #Hcalls #Happ Ht HΦ
+  iapply wp_kvList t table after limit txn $$ Ht
+  rw [Std.LawfulSet.diff_empty]
+  inext
+  unfold ownInDatabase
+  imod inv_acc (E := ⊤) (N := kvN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
+  unfold ownStored
+  icases Hstored with ⟨%db, %value, Hs, Hown, %stores, Hdoubt⟩
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hmask
+  iexists db
+  iframe Hs
+  iintro %db' %seen ⟨-, Hs, %effect⟩
+  have settles : db.Settles db' := by
+    rcases effect with ⟨-, rfl⟩ | ⟨settles, -⟩
+    · exact .none db'
+    · exact settles
+  have fits : (seen.getD []).length ≤ limit.toNat := by
+    rcases effect with ⟨rfl, -⟩ | ⟨-, rows, rfl, isPage⟩
+    · exact Nat.zero_le _
+    · exact isPage.atMost
+  imod Hmask
+  imod App.settleOwn names Stores callN_sub_kv appN_sub_kv_call settles value stores
+    $$ Hcalls Happ Hown Hdoubt with ⟨%value', Hown, %stores', Hdoubt⟩
+  imod Hclose $$ [Hs Hown Hdoubt] with -
+  · inext
+    iexists db', value'
+    iframe Hs Hown Hdoubt
+    ipureintro; exact stores'
+  imodintro
+  iintro Ht
+  iapply HΦ $$ %seen %fits Ht
+
 /-- A transaction as one action of the application itself. -/
 theorem App.wp_commitOwnTxn (Stores : KvStore → State → Prop) (requestId : ReqId)
     (action : Action)

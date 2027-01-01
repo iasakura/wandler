@@ -14,16 +14,20 @@ namespace Wandler.Replay
 
 open Perennial
 
-/-- The transaction in the model. None of its reads failed. -/
+def Range.toKv (range : Range) : KvRange := ⟨range.table, range.after, range.limit⟩
+
+/-- The transaction in the model. None of its reads and lists failed. -/
 def Txn.toKv (txn : Txn) : KvTxn :=
-  { reads := txn.reads.map fun (key, seen) => (key, some seen), writes := txn.writes }
+  { reads := txn.reads.map fun (key, seen) => (key, some seen)
+    lists := txn.lists.map fun (range, seen) => (range.toKv, some seen)
+    writes := txn.writes }
 
 section steps
 variable [GooseExts] [GoGlobalContext]
 
-/-- The model has a step in which `call` takes effect and gives its answer, and which changes the database
-from `db` to `db'`. The client has one transaction open, with a number `t`, and for a `Get` the
-transaction is new. -/
+/-- The model has a step in which `call` takes effect and gives its answer, and which changes the
+database from `db` to `db'`. The client has one transaction open, with a number `t`, and for a `Get`
+or `list` the transaction is new. -/
 def Call.Takes (call : Call) (db db' : KvDb) : Prop :=
   ∃ t : w64,
     let opened (txn : KvTxn) : KvOpen := <[t := txn]> ∅
@@ -34,6 +38,12 @@ def Call.Takes (call : Call) (db db' : KvDb) : Prop :=
     | .getFailed key =>
       KvStep "Get" (PairV (PairV #t #key.1) #key.2) (opened {}) db
         (Val (PairV #(go!"") #false)) (opened (({} : KvTxn).read key none)) db'
+    | .list range seen => ∃ limit : w64, limit.toNat = range.limit ∧
+      KvStep "list" (PairV (PairV (PairV #t #range.table) #range.after) #limit) (opened {}) db
+        (Val #(W64 seen.length)) (opened (({} : KvTxn).list range.toKv (some seen))) db'
+    | .listFailed range => ∃ limit : w64, limit.toNat = range.limit ∧
+      KvStep "list" (PairV (PairV (PairV #t #range.table) #range.after) #limit) (opened {}) db
+        (Val #(W64 0)) (opened (({} : KvTxn).list range.toKv none)) db'
     | .committed txn => KvStep "Commit" #t (opened txn.toKv) db (Val #kvCommitted) ∅ db'
     | .failed txn => KvStep "Commit" #t (opened txn.toKv) db (Val #kvFailed) ∅ db'
     | .unknown txn => KvStep "Commit" #t (opened txn.toKv) db (Val #kvUnknown) ∅ db'
@@ -114,14 +124,46 @@ theorem Holds.apply {list : List (Key × Bytes)} {store : KvStore} (holds : Hold
   | nil => exact holds
   | cons write writes ih => exact ih (holds.writeOne write)
 
+theorem mem_of_lookup {list : List (Key × Bytes)} {key : Key} {value : Bytes}
+    (h : list.lookup key = some value) : (key, value) ∈ list := by
+  induction list with
+  | nil => cases h
+  | cons binding list ih =>
+    rw [List.lookup_cons] at h
+    split at h
+    · next same =>
+      cases h; rw [beq_iff_eq.1 same]; exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih h)
+
+theorem Holds.isPage {list : List (Key × Bytes)} {store : KvStore} (holds : Holds list store)
+    {range : Range} {rows : List (Bytes × Bytes)} (h : Replay.isPage list range rows = true) :
+    store.IsPage range.toKv rows := by
+  simp only [Replay.isPage, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨isHere, inOrder⟩, atMost⟩, complete⟩ := h
+  refine ⟨fun key value mem => ?_, inOrder, atMost, fun key value found isAfter => ?_⟩
+  · have row := List.all_eq_true.1 isHere _ mem
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at row
+    exact ⟨(holds _).trans row.1, row.2⟩
+  · have binding := List.all_eq_true.1 complete _ (mem_of_lookup ((holds _).symm.trans found))
+    have isAfter : range.after < key := isAfter
+    simp only [Range.toKv, Bool.or_eq_true, Bool.and_eq_true, bne_self_eq_false, isAfter,
+      decide_true, Bool.not_true, Bool.false_eq_true, false_or, List.contains_iff_mem,
+      beq_iff_eq, List.all_eq_true, decide_eq_true_eq] at binding
+    exact binding
+
 theorem Holds.current {list : List (Key × Bytes)} {store : KvStore} (holds : Holds list store)
     {txn : Txn} (h : txn.current list = true) : txn.toKv.Current store := by
-  intro read seen hk
-  simp only [Txn.toKv, List.mem_map] at hk
-  obtain ⟨⟨key', seen'⟩, mem, e⟩ := hk
-  cases e
-  have found : list.lookup key' = seen' := beq_iff_eq.1 (List.all_eq_true.1 h _ mem)
-  exact congrArg some (found.symm.trans (holds key').symm)
+  obtain ⟨reads, lists⟩ := Bool.and_eq_true _ _ ▸ h
+  refine ⟨fun read seen hk => ?_, fun range seen hk => ?_⟩
+  · simp only [Txn.toKv, List.mem_map] at hk
+    obtain ⟨⟨key', seen'⟩, mem, e⟩ := hk
+    cases e
+    have found : list.lookup key' = seen' := beq_iff_eq.1 (List.all_eq_true.1 reads _ mem)
+    exact congrArg some (found.symm.trans (holds key').symm)
+  · simp only [Txn.toKv, List.mem_map] at hk
+    obtain ⟨⟨range', seen'⟩, mem, e⟩ := hk
+    cases e
+    exact ⟨seen', rfl, holds.isPage (List.all_eq_true.1 lists _ mem)⟩
 
 /-- The database is `db`, and the explanation has got to `state`: the database commits some transactions
 in doubt, and then it is as `state` says. -/
@@ -169,6 +211,31 @@ theorem take_takes {state state' : State} {call : Call} (h : state.take call = s
     cases h
     exact ⟨rfl, db, ⟨W64 0, W64 0, key.1, key.2, rfl, .inr ⟨none, .inl ⟨rfl, rfl⟩,
       (change_self _ _ fun txn => txn.read key none).symm, rfl⟩⟩, store, holds, settles⟩
+  | list range seen =>
+    simp only [State.take] at h
+    split at h
+    · next found =>
+      cases h
+      have limit : (BitVec.ofNat 64 range.limit).toNat = range.limit := by
+        rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt found.1]
+      refine ⟨rfl, _, ⟨W64 0, _, limit, W64 0, range.table, range.after, _, rfl,
+        .inr ⟨some seen, .inr ⟨settles, seen, rfl, ?_⟩, ?_, rfl⟩⟩, store, holds, .none _⟩
+      · rw [limit]; exact holds.isPage found.2
+      · rw [limit]
+        exact (change_self _ _ fun txn => txn.list range.toKv (some seen)).symm
+    · cases h
+  | listFailed range =>
+    simp only [State.take] at h
+    split at h
+    · next fits =>
+      cases h
+      have limit : (BitVec.ofNat 64 range.limit).toNat = range.limit := by
+        rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt fits]
+      refine ⟨rfl, db, ⟨W64 0, _, limit, W64 0, range.table, range.after, _, rfl,
+        .inr ⟨none, .inl ⟨rfl, rfl⟩, ?_, rfl⟩⟩, store, holds, settles⟩
+      rw [limit]
+      exact (change_self _ _ fun txn => txn.list range.toKv none).symm
+    · cases h
   | committed txn =>
     simp only [State.take] at h
     split at h

@@ -1,6 +1,7 @@
 package kv_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/iasakura/wandler/kv"
@@ -40,6 +41,31 @@ func TestKv(t *testing.T) {
 	kv.Abort(tx)
 	if got, _, _ := m.Get("a", "x"); got != "5" {
 		t.Errorf("x = %q", got)
+	}
+
+	// Page by page, and then somebody adds a key to the last page.
+	m.Set("b", "x", "1")
+	m.Set("b", "y", "2")
+	m.Set("b", "z", "3")
+	for _, isAdded := range []bool{false, true} {
+		tx = kv.Begin()
+		var all []kv.Row
+		for after := ""; ; after = all[len(all)-1].Key {
+			page := kv.List(tx, "b", after, 2)
+			all = append(all, page...)
+			if len(page) < 2 {
+				break
+			}
+		}
+		if want := []kv.Row{{"x", "1"}, {"y", "2"}, {"z", "3"}}; !slices.Equal(all, want) {
+			t.Errorf("the pages are %q", all)
+		}
+		if isAdded {
+			m.Set("b", "zz", "4")
+		}
+		if got, want := kv.Commit(tx), map[bool]uint64{false: kv.Committed, true: kv.Failed}[isAdded]; got != want {
+			t.Errorf("Commit = %d, a key was added: %t", got, isAdded)
+		}
 	}
 	if kv.Failed != 0 || kv.Committed != 1 || kv.Unknown != 2 {
 		t.Error("the outcomes are not those of the model")

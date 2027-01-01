@@ -21,6 +21,11 @@ end pkg_id
 
 namespace github_com.iasakura.wandler.kv
 
+noncomputable def Row.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler/kv.Row" [])
+
+attribute [irreducible] Row.ty
+
 opaque Failed [GooseExts] [GoGlobalContext] : val
 
 opaque Committed [GooseExts] [GoGlobalContext] : val
@@ -51,6 +56,95 @@ noncomputable def Commit [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Abort [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv.Abort"
 
+noncomputable def List' [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv.List"
+
+noncomputable def list' [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv.list"
+
+noncomputable def row [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv.row"
+
+/-- List reads a part of table: the keys after the key after, in the order of their bytes, the first limit of them, and
+    their values. To read a table page by page, begin with after "" and go on with the last key of the page before; a
+    page with fewer than limit rows is the last one. The key "" comes after no other, so it is in no page.
+
+    The transaction t will commit only if this part of the table has not changed by then: the same keys, with the same
+    values. So it also fails if somebody has added a key that would be in the page. As for Get, what the transaction
+    itself has Put is not there.
+
+    If the read fails, List returns no rows, and t will not commit: its Commit returns Failed. So whether a table is
+    empty is known only when t has committed.
+
+    A page is in memory as a whole, and is compared at the commit. So limit should be some hundreds at most. A
+    transaction that lists a table and writes, to whatever table, conflicts with everybody who changes the page.
+
+    List is verified, unlike the rest of this package: what is trusted is list and row.
+
+    go: list.go:24:6 -/
+noncomputable def List.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "t"
+  (Lam "table"
+  (Lam "after"
+  (Lam "limit"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Row.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Row.ty)))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "limit" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "limit"))
+  (Let "after" (App (Val (GoInstruction (GoAlloc go.string))) (Var "after"))
+  (Let "table" (App (Val (GoInstruction (GoAlloc go.string))) (Var "table"))
+  (Let "t" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "t"))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "table"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "after"))
+  (Let "$a3" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "limit"))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve list' []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (Let "n" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "rows" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Row.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Row.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Row.ty)))) (Var "rows"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Row.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (Let "$r0" (Val #(W64 0))
+  (Let "i" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (App (Val doFor) (Lam BAnon
+  (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")))))) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i"))
+  (App (App (App (Val (GoInstruction (FuncResolve row []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "value" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "key" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Row.ty)))) (Var "rows"))
+  (Let "$a1" (Let "$sl0" (Let "$v0" (App (Val (GoInstruction (GoLoad go.string))) (Var "key"))
+  (Let "$v1" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
+  (App (Val (GoInstruction (CompositeLiteral Row.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"Key")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"Value")) (ElementExpression go.string (Var "$v1")))]))))
+  (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType Row.ty)))) (LiteralValue [(KeyedElement none (ElementExpression Row.ty (Var "$sl0")))])))
+  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType Row.ty)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Row.ty)))) (Pair (Var "rows") (Var "$r0")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "value") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "key") (Var "$r0"))))))))))))))
+  (Lam BAnon
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (Val #(W64 1)))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0")))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0"))))))))))))
+  (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Row.ty)))) (Var "$res0"))))))))
+
 /-- The package variables goose does not translate (the `skip` entries of the package's
 goose config): no Lean name, allocation or initialization step, so no translated code names
 them. Trusted: not running each one's Go initializer is unobservable (it terminates, cannot
@@ -76,7 +170,49 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Val #()))))))
 
+structure Row [GooseExts] where
+  mk ::
+  Key' : GoString
+  Value' : GoString
+
+noncomputable instance Row.zero_val [GooseExts] : ZeroVal Row :=
+  ⟨Row.mk zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def Row.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"Key" go.string),
+(go.field_decl.FieldDecl go!"Value" go.string)]
+
+@[irreducible] noncomputable def Row.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  Row.fieldsUnsealed
+
+noncomputable instance equals_unfold_Row [GooseExts] [GoGlobalContext] :
+    EqualsUnfold Row.fields Row.fieldsUnsealed :=
+  ⟨by unfold Row.fields; rfl⟩
+
+@[reducible] noncomputable def Row.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType Row.fields)
+
+class Row.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying Row.underlying Row
+  underlying : go.UnderlyingDirectedEq Row.ty Row.underlying
+  get_Key : ∀ (x : Row), go.IsGoStepPureDetTagged under (StructFieldGet Row.underlying go!"Key") #x (Val #(x.Key'))
+  set_Key : ∀ (x : Row) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet Row.underlying go!"Key") (PairV #x #y) (Val #(({ x with Key' := y } : Row)))
+  get_Value : ∀ (x : Row), go.IsGoStepPureDetTagged under (StructFieldGet Row.underlying go!"Value") #x (Val #(x.Value'))
+  set_Value : ∀ (x : Row) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet Row.underlying go!"Value") (PairV #x #y) (Val #(({ x with Value' := y } : Row)))
+  method_set : go.MethodSetIs Row.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Row.ty) []
+
+attribute [instance] Row.TypeAssumptions.type_repr
+  Row.TypeAssumptions.underlying
+  Row.TypeAssumptions.get_Key
+  Row.TypeAssumptions.set_Key
+  Row.TypeAssumptions.get_Value
+  Row.TypeAssumptions.set_Value
+  Row.TypeAssumptions.method_set
+  Row.TypeAssumptions.ptr_method_set
+
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  Row_instance : Row.TypeAssumptions
   Begin_unfold : FuncUnfold Begin [] Begin.impl
   Get_unfold : FuncUnfold Get [] Get.impl
   GetForUpdate_unfold : FuncUnfold GetForUpdate [] GetForUpdate.impl
@@ -84,14 +220,21 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Delete_unfold : FuncUnfold Delete [] Delete.impl
   Commit_unfold : FuncUnfold Commit [] Commit.impl
   Abort_unfold : FuncUnfold Abort [] Abort.impl
+  List_unfold : FuncUnfold List' [] List.impl
+  list_unfold : FuncUnfold list' [] list.impl
+  row_unfold : FuncUnfold row [] row.impl
 
-attribute [instance] Assumptions.Begin_unfold
+attribute [instance] Assumptions.Row_instance
+  Assumptions.Begin_unfold
   Assumptions.Get_unfold
   Assumptions.GetForUpdate_unfold
   Assumptions.Put_unfold
   Assumptions.Delete_unfold
   Assumptions.Commit_unfold
   Assumptions.Abort_unfold
+  Assumptions.List_unfold
+  Assumptions.list_unfold
+  Assumptions.row_unfold
 
 end github_com.iasakura.wandler.kv
 
