@@ -147,11 +147,19 @@ theorem wp_h2Conn_finish (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
     iframe
   | false =>
     wp_auto
-    wp_apply wp_h2Conn_reset config C γ c p st v { kept with progress := .discarding }
-      { keeps with } (W64 0) (by decide) (fun refused => absurd refused (by decide)) streams receiving octets heard front back
-      $$ [$Hinv $Hserial $Hst]
-      as %ok Hafter
-    iapply HΦ $$ Hafter
+    cases isMalformed : v.malformed' with
+    | true =>
+      wp_auto
+      wp_apply wp_h2Conn_reset config C γ c p st v { kept with progress := .discarding }
+        { keeps with } (W64 1) (by decide) (fun refused => absurd refused (by decide)) streams
+        receiving octets heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
+      iapply HΦ $$ Hafter
+    | false =>
+      wp_auto
+      wp_apply wp_h2Conn_reset config C γ c p st v { kept with progress := .discarding }
+        { keeps with } (W64 0) (by decide) (fun refused => absurd refused (by decide)) streams
+        receiving octets heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
+      iapply HΦ $$ Hafter
 
 /-! ## Content -/
 
@@ -786,7 +794,7 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
   have isStream := agrees.isStream (kept := kept) (by rw [isAll]; simp)
   wp_auto
   ihave Hst : (st ↦ (⟨v.id', W64 1, v.ended', v.credit', v.sent', v.consumed', slice.nil,
-    slice.nil, answer.body, null, v.large'⟩ : h2Stream) : IProp GF) $$ [Hst]
+    slice.nil, answer.body, null, v.large', v.malformed'⟩ : h2Stream) : IProp GF) $$ [Hst]
   · iexact Hst
   have sizes := agrees.sizes
   rw [keeps.id, same.maxFrame]
@@ -816,7 +824,7 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
   simp only [↓reduceIte]
   icases Hc with ⟨Hc, Hdone⟩
   have right : KeepsStream (⟨W64 (kept.stream : Int), W64 1, v.ended', v.credit', v.sent',
-      v.consumed', slice.nil, slice.nil, answer.body, null, v.large'⟩ : h2Stream)
+      v.consumed', slice.nil, slice.nil, answer.body, null, v.large', v.malformed'⟩ : h2Stream)
       { kept with progress := H2.leftover request answer answer.body } := { keeps with id := rfl }
   ihave Hserial : (ownSerial config C γ c p streams receiving octets heard
       (front ++ { kept with progress := H2.leftover request answer answer.body } :: back) :
@@ -904,8 +912,9 @@ theorem wp_h2Conn_refuse (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
   · rw [show bare.fields.map Wandler.Field.toGo = [] from rfl]; iapply ownSlice_nil
   wp_apply wp_string_to_bytes as %body ⟨Hbody, -⟩
   unfold refusedWith
-  wp_apply wp_h2Conn_respond config C γ c p st v kept keeps streams receiving octets heard front
-    back (.error why) arrived unsent bare (by cases why <;> decide) slice.nil body _ _ false rfl
+  generalize decide (W64 ((Response.refusal why).status : Int) = W64 400) = isMalformed
+  wp_apply wp_h2Conn_respond config C γ c p st { v with malformed' := isMalformed } kept { keeps with }
+    streams receiving octets heard front back (.error why) arrived unsent bare (by cases why <;> decide) slice.nil body _ _ false rfl
     $$ [$Hinv $Hserial $Hst $Hnil $Hbody] as %ok Hafter
   · unfold owesAnswer
     iexists .error why
@@ -1008,7 +1017,7 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) [Fractional R] (total : Qp) (h : 
     simp only [↓reduceIte]
     iframe Hrunning
     have right : KeepsStream (⟨v.id', W64 4, v.ended', v.credit', v.sent', v.consumed', slice.nil,
-        slice.nil, [], job, v.large'⟩ : h2Stream) { kept with progress := .handling r } :=
+        slice.nil, [], job, v.large', v.malformed'⟩ : h2Stream) { kept with progress := .handling r } :=
       { keeps with }
     iexists { kept with progress := .handling r }
     isplitl [Hc Hp Hdecoder Hdates]

@@ -83,6 +83,8 @@ type h2Stream struct {
 	// large says that the server has let the client send more of the content of the request than
 	// firstWindow octets.
 	large bool
+	// malformed says that the request is malformed, and the response a 400.
+	malformed bool
 }
 
 // An h2Job is a request that a handler is answering. It does not change.
@@ -785,6 +787,7 @@ func (p *h2Conn) answer(st *h2Stream, l *h2Link, h Handler) bool {
 // refuse answers a message that is no request that the server serves. verdict is the status.
 func (p *h2Conn) refuse(st *h2Stream, verdict uint64) bool {
 	p.log.begin(st.id, refusedEntry(p.log.log, "HTTP/2.0"), verdict)
+	st.malformed = verdict == malformed
 	return p.respond(st, verdict, nil, []byte(refusal(verdict)), false)
 }
 
@@ -812,12 +815,16 @@ func (p *h2Conn) respond(st *h2Stream, status uint64, fields []Field, body []byt
 }
 
 // finish ends st after the last frame of its response. If the client has not ended its message, the
-// server asks it to stop (section 8.1).
+// server asks it to stop (section 8.1). That a message is malformed is an error of the stream, also if it got a
+// response (section 8.1.1).
 func (p *h2Conn) finish(st *h2Stream) bool {
 	p.log.end(st.id, false)
 	if st.ended {
 		p.drop(st)
 		return true
+	}
+	if st.malformed {
+		return p.reset(st, h2.ProtocolError)
 	}
 	return p.reset(st, h2.NoError)
 }

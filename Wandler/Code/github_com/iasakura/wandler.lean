@@ -105,6 +105,8 @@ class h2Stream.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [G
   set_job : ∀ (x : h2Stream) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet h2Stream.underlying go!"job") (PairV #x #y) (Val #(({ x with job' := y } : h2Stream)))
   get_large : ∀ (x : h2Stream), go.IsGoStepPureDetTagged under (StructFieldGet h2Stream.underlying go!"large") #x (Val #(x.large'))
   set_large : ∀ (x : h2Stream) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet h2Stream.underlying go!"large") (PairV #x #y) (Val #(({ x with large' := y } : h2Stream)))
+  get_malformed : ∀ (x : h2Stream), go.IsGoStepPureDetTagged under (StructFieldGet h2Stream.underlying go!"malformed") #x (Val #(x.malformed'))
+  set_malformed : ∀ (x : h2Stream) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet h2Stream.underlying go!"malformed") (PairV #x #y) (Val #(({ x with malformed' := y } : h2Stream)))
   method_set : go.MethodSetIs h2Stream.ty []
   ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Stream.ty) []
 
@@ -132,6 +134,8 @@ attribute [instance] h2Stream.TypeAssumptions.type_repr
   h2Stream.TypeAssumptions.set_job
   h2Stream.TypeAssumptions.get_large
   h2Stream.TypeAssumptions.set_large
+  h2Stream.TypeAssumptions.get_malformed
+  h2Stream.TypeAssumptions.set_malformed
   h2Stream.TypeAssumptions.method_set
   h2Stream.TypeAssumptions.ptr_method_set
 

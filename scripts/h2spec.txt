@@ -1,0 +1,41 @@
+# The cases of h2spec 2.6.0 that Wandler does not pass, each with the reason why that is no violation of
+# RFC 9113. h2spec is about RFC 7540, which RFC 9113 replaces, and its sections have the numbers of RFC 7540.
+# scripts/h2spec.sh compares this list with what h2spec says.
+
+# The connection does not begin with the preface of HTTP/2, so it is one of HTTP/1.1. The server answers what
+# it got with a 400 of HTTP/1.1, and closes the connection. Section 3.4: an invalid preface is a connection
+# error, and a GOAWAY "MAY be omitted in this case, since an invalid preface indicates that the peer is not using
+# HTTP/2". h2spec takes the 400 for the beginning of a frame.
+http2/3.5: Sends invalid connection preface
+
+# RFC 7540 said that a stream cannot depend on itself (5.3.1). RFC 9113 has no such rule: it "deprecates the
+# priority signaling defined in RFC 7540" (5.3.2), and the server ignores it.
+http2/5.3.1: Sends HEADERS frame that depends on itself
+http2/5.3.1: Sends PRIORITY frame that depend on itself
+
+# The requests below are malformed. Section 8.1.1: that is a stream error, and "a server MAY send an HTTP response
+# prior to closing or resetting the stream". The server sends a 400. Its last frame has END_STREAM, as the last one
+# of the request has, so the stream is then closed, and nothing may be sent on it any more (5.1). h2spec passes a
+# server only if it sends RST_STREAM or GOAWAY, or closes the connection. If the client has not ended a malformed
+# request, the server sends RST_STREAM with PROTOCOL_ERROR after the 400, and passes.
+
+# 8.2.1: a name with characters in the range 0x41-0x5a.
+http2/8.1.2: Sends a HEADERS frame that contains the header field name in uppercase letters
+# 8.3: other pseudo-header fields than those of requests, and one after a regular field.
+http2/8.1.2.1: Sends a HEADERS frame that contains a unknown pseudo-header field
+http2/8.1.2.1: Sends a HEADERS frame that contains the pseudo-header field defined for response
+http2/8.1.2.1: Sends a HEADERS frame that contains a pseudo-header field that appears in a header block after a regular header field
+# 8.2.2: the field Connection, and a TE that is not "trailers".
+http2/8.1.2.2: Sends a HEADERS frame that contains the connection-specific header field
+http2/8.1.2.2: Sends a HEADERS frame that contains the TE header field with any value other than "trailers"
+# 8.3.1: a request has one :method, one :scheme and one :path, which is not empty.
+http2/8.1.2.3: Sends a HEADERS frame with empty ":path" pseudo-header field
+http2/8.1.2.3: Sends a HEADERS frame that omits ":method" pseudo-header field
+http2/8.1.2.3: Sends a HEADERS frame that omits ":scheme" pseudo-header field
+http2/8.1.2.3: Sends a HEADERS frame that omits ":path" pseudo-header field
+http2/8.1.2.3: Sends a HEADERS frame with duplicated ":method" pseudo-header field
+http2/8.1.2.3: Sends a HEADERS frame with duplicated ":scheme" pseudo-header field
+http2/8.1.2.3: Sends a HEADERS frame with duplicated ":path" pseudo-header field
+# 8.1.1: a Content-Length that is not the length of the content.
+http2/8.1.2.6: Sends a HEADERS frame with the "content-length" header field which does not equal the DATA frame payload length
+http2/8.1.2.6: Sends a HEADERS frame with the "content-length" header field which does not equal the sum of the multiple DATA frames payload length
