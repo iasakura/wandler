@@ -395,7 +395,7 @@ theorem wp_list (s w : Loc) (token after : GoString) (limit now : w64) :
       iexists false, _, _, [], []
       simp only [Bool.false_eq_true, ↓reduceIte]
       iframe
-      ipureintro; rfl
+      ipureintro; exact ⟨trivial, trivial⟩
     | some tenant =>
       simp only [Option.isSome_some, Option.getD_some]
       wp_auto
