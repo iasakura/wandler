@@ -545,4 +545,343 @@ theorem wholeOf_streamOf (history : List NetEvent) : wholeOf (streamOf history) 
   | nil => rfl
   | snoc history e ih => rw [streamOf_snoc, httpOf_snoc, wholeOf_append, ih, wholeOf_streamAt]
 
+/-! ## What the history shows of a response -/
+
+theorem seenOn_other {c : Conn} {history : List NetEvent} {e : NetEvent}
+    (hr : received c (history ++ [e]) = received c history)
+    (hs : sent c (history ++ [e]) = sent c history) :
+    seenOn c (history ++ [e]) = seenOn c history := by
+  simp [seenOn, requestsOn, hr, hs]
+
+theorem seenOn_recv {c : Conn} {history : List NetEvent} (c' : Conn) (d : Bytes)
+    (all : none ∉ responsesOn c history) :
+    seenOn c (history ++ [.recv c' d]) = seenOn c history := by
+  by_cases hc : c' = c
+  · subst hc
+    obtain ⟨l, hl, -⟩ := requestsOn_append c' history [.recv c' d]
+    unfold seenOn
+    rw [hl, show sent c' (history ++ [.recv c' d]) = sent c' history by simp [sent_append, sent],
+      List.map_append]
+    exact seenAll_more _ all
+  · exact seenOn_other (by simp [received_append, received, hc]) (by simp [sent_append, sent])
+
+theorem seenOn_nil (c : Conn) : seenOn c [] = [] := by
+  unfold seenOn
+  exact seenAll_nil _
+
+/-- What the history with parts shows of the `k`-th response of a connection is what is read of that
+response off the bytes: its head if the head is whole, and the content that has arrived. This holds
+until the server sends what it may not send. -/
+theorem seen_streamOf (c : Conn) (history : List NetEvent) (hj : ¬ SentJunk c history) (k : Nat) :
+    headOf (streamOf history) ⟨c, k⟩ = (seenOn c history)[k]?.map Seen.head ∧
+      shownOf (streamOf history) ⟨c, k⟩ = ((seenOn c history)[k]?.map Seen.content).getD [] := by
+  induction history using snocInduction with
+  | nil => simp [seenOn_nil, streamOf, streamFrom, headOf, shownOf]
+  | snoc history e ih =>
+    have hjh : ¬ SentJunk c history := fun hh => hj ((sentJunk_snoc c history e).2 (.inl hh))
+    obtain ⟨ihHead, ihShown⟩ := ih hjh
+    rw [streamOf_snoc, headOf_append, shownOf_append, ihHead, ihShown]
+    -- an event that reads nothing more of the responses on `c`
+    have other : seenOn c (history ++ [e]) = seenOn c history →
+        headOf (streamAt history e) ⟨c, k⟩ = none → shownOf (streamAt history e) ⟨c, k⟩ = [] →
+        ((seenOn c history)[k]?.map Seen.head).or (headOf (streamAt history e) ⟨c, k⟩) =
+            (seenOn c (history ++ [e]))[k]?.map Seen.head ∧
+          ((seenOn c history)[k]?.map Seen.content).getD [] ++
+              shownOf (streamAt history e) ⟨c, k⟩ =
+            ((seenOn c (history ++ [e]))[k]?.map Seen.content).getD [] := by
+      intro same noHead noContent
+      rw [same, noHead, noContent]
+      simp
+    cases e with
+    | accept c' =>
+      exact other (seenOn_other (by simp [received_append, received])
+        (by simp [sent_append, sent])) (headOf_whole _ _) (shownOf_whole _ _)
+    | close c' =>
+      exact other (seenOn_other (by simp [received_append, received])
+        (by simp [sent_append, sent])) (headOf_whole _ _) (shownOf_whole _ _)
+    | recv c' d =>
+      exact other (seenOn_recv c' d (SentJunk.all hjh)) (headOf_whole _ _) (shownOf_whole _ _)
+    | send c' d =>
+      by_cases hc : c' = c
+      · subst hc
+        have noJunk : none ∉ responses ((requestsOn c' history).map methodOf)
+            (sent c' history ++ d) := by
+          rw [← responsesOn_send_eq]
+          exact SentJunk.all hj
+        simp only [streamAt]
+        rw [ite_eq_right hjh, headOf_append, shownOf_append, headOf_whole, shownOf_whole,
+          newParts_eq]
+        have head := headOf_newPartsFrom c' 0 k (seenOn c' history)
+          (seenOn c' (history ++ [.send c' d]))
+        have content := shownOf_newPartsFrom c' 0 k (seenOn c' history)
+          (seenOn c' (history ++ [.send c' d]))
+        rw [Nat.zero_add] at head content
+        rw [head, content]
+        cases hold : (seenOn c' history)[k]? with
+        | none => simp
+        | some seen =>
+          have grows := seenAll_grows _ _ d k hold
+          rw [← seenOn_send] at grows
+          rcases grows with ⟨grown, hg, same, starts⟩ | junk
+          · rw [hg]
+            simp only [Option.map_some, Option.isNone_some, Bool.false_eq_true, ↓reduceIte,
+              Option.or_none, Option.getD_some, List.append_nil, same, true_and]
+            exact (List.prefix_iff_eq_append.1 starts)
+          · exact absurd junk noJunk
+      · refine other (seenOn_other (by simp [received_append, received])
+          (by simp [sent_append, sent, hc])) ?_ ?_
+        · simp only [streamAt]
+          split
+          · rfl
+          · rw [headOf_append, headOf_whole, newParts_eq,
+              headOf_newPartsFrom_conn (i := ⟨c, k⟩) (fun h => hc h.symm)]
+            rfl
+        · simp only [streamAt]
+          split
+          · rfl
+          · rw [shownOf_append, shownOf_whole, newParts_eq,
+              shownOf_newPartsFrom_conn (i := ⟨c, k⟩) (fun h => hc h.symm)]
+            rfl
+
+/-! ## A complete response is its parts -/
+
+/-- With more bytes, what is read of the `k`-th response has the same head, and content that starts
+with the content read before. -/
+theorem seenAll_agree (methods : List Bytes) (bytes more : Bytes) (k : Nat) {seen grown : Seen}
+    (h : (seenAll methods bytes)[k]? = some seen)
+    (h' : (seenAll methods (bytes ++ more))[k]? = some grown) :
+    grown.head = seen.head ∧ seen.content <+: grown.content := by
+  induction methods generalizing bytes k with
+  | nil => simp [seenAll] at h
+  | cons method methods ih =>
+    simp only [seenAll] at h h'
+    cases hp : parseResponse method bytes with
+    | done response rest =>
+      rw [hp] at h
+      rw [(parseResponse_stable method).done more hp] at h'
+      cases k with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at h h'
+        subst h h'
+        exact ⟨rfl, List.prefix_refl _⟩
+      | succ k => exact ih rest k (by simpa using h) (by simpa using h')
+    | bad => rw [hp] at h; simp at h
+    | more =>
+      rw [hp] at h
+      have first : k = 0 ∧ seenOf method bytes = some seen := by
+        cases hseen : seenOf method bytes with
+        | none => rw [hseen] at h; simp at h
+        | some s =>
+          rw [hseen] at h
+          cases k with
+          | zero => simpa using h
+          | succ k => simp at h
+      obtain ⟨rfl, hseen⟩ := first
+      cases hp' : parseResponse method (bytes ++ more) with
+      | more =>
+        rw [hp'] at h'
+        obtain ⟨grown', hg, same, starts⟩ := seenOf_append more hseen
+        rw [hg] at h'
+        simp only [Option.toList, List.getElem?_cons_zero, Option.some.injEq] at h'
+        subst h'
+        exact ⟨same, starts⟩
+      | bad => rw [hp'] at h'; simp at h'
+      | done response rest =>
+        rw [hp'] at h'
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at h'
+        subst h'
+        exact seenOf_done hseen hp'
+
+/-- The events of one response before it is complete: its head and its content. -/
+def partsBefore (i : ReqId) (old : Option Seen) (new : Seen) : List StreamEvent :=
+  (if old.isNone then [.head i new.head] else []) ++
+    (if ((old.map Seen.content).getD []).length < new.content.length then
+      [.data i (new.content.drop ((old.map Seen.content).getD []).length)] else [])
+
+theorem partsOf_eq (i : ReqId) (old : Option Seen) (new : Seen) :
+    partsOf i old new = partsBefore i old new ++
+      (if new.ended && !(old.map Seen.ended).getD false then [.whole (.resp i new.response)]
+        else []) := rfl
+
+theorem partsBefore_not_whole (i : ReqId) (old : Option Seen) (new : Seen) :
+    ∀ part ∈ partsBefore i old new, ∀ event, part ≠ .whole event := by
+  intro part mem event
+  unfold partsBefore at mem
+  rcases List.mem_append.1 mem with mem | mem
+  · split at mem
+    · rw [List.mem_singleton.1 mem]; simp
+    · cases mem
+  · split at mem
+    · rw [List.mem_singleton.1 mem]; simp
+    · cases mem
+
+theorem headOf_partsBefore (i : ReqId) (old : Option Seen) (new : Seen) :
+    headOf (partsBefore i old new) i = if old.isNone then some new.head else none := by
+  have := headOf_partsOf i old new
+  rw [partsOf_eq, headOf_append] at this
+  rw [← this]
+  split <;> simp [headOf]
+
+theorem shownOf_partsBefore (i : ReqId) (old : Option Seen) (new : Seen) :
+    shownOf (partsBefore i old new) i =
+      new.content.drop ((old.map Seen.content).getD []).length := by
+  have := shownOf_partsOf i old new
+  rw [partsOf_eq, shownOf_append] at this
+  rw [← this]
+  split <;> simp [shownOf]
+
+/-- In a list of parts and then one whole event, a whole event is that one. -/
+theorem whole_after_parts {parts before after : List StreamEvent} {last event : Event}
+    (noWhole : ∀ part ∈ parts, ∀ event, part ≠ .whole event)
+    (h : parts ++ [.whole last] = before ++ .whole event :: after) :
+    before = parts ∧ last = event := by
+  induction parts generalizing before with
+  | nil =>
+    cases before with
+    | nil => simp at h; exact ⟨rfl, h.1⟩
+    | cons first before =>
+      simp only [List.nil_append, List.cons_append, List.cons.injEq] at h
+      cases before <;> simp at h
+  | cons part parts ih =>
+    cases before with
+    | nil =>
+      simp only [List.cons_append, List.nil_append, List.cons.injEq] at h
+      exact absurd h.1 (noWhole part (by simp) event)
+    | cons first before =>
+      simp only [List.cons_append, List.cons.injEq] at h
+      obtain ⟨same, rest⟩ := ih (fun p mem => noWhole p (by simp [mem])) h.2
+      exact ⟨by rw [h.1, same], rest⟩
+
+/-- Where a complete response is among the events of one response: last. -/
+theorem resp_in_partsOf {j i : ReqId} {old : Option Seen} {new : Seen}
+    {before after : List StreamEvent} {response : Response}
+    (h : partsOf j old new = before ++ .whole (.resp i response) :: after) :
+    i = j ∧ new.response = response ∧ before = partsBefore j old new := by
+  rw [partsOf_eq] at h
+  split at h
+  · obtain ⟨same, last⟩ := whole_after_parts (partsBefore_not_whole j old new) h
+    simp only [Event.resp.injEq] at last
+    exact ⟨last.1.symm, last.2, same⟩
+  · rw [List.append_nil] at h
+    exact absurd rfl (partsBefore_not_whole j old new _ (by rw [h]; simp) (.resp i response))
+
+/-- Where a complete response is among the events of a connection: after the head and the content
+of the same response that these events add. -/
+theorem resp_in_newPartsFrom {c : Conn} {position : Nat} {old new : List Seen}
+    {before after : List StreamEvent} {i : ReqId} {response : Response}
+    (h : newPartsFrom c position old new = before ++ .whole (.resp i response) :: after) :
+    ∃ (k : Nat) (seen : Seen), i = ⟨c, position + k⟩ ∧ new[k]? = some seen ∧
+      seen.response = response ∧
+      headOf before i = (if old[k]?.isNone then some seen.head else none) ∧
+      shownOf before i = seen.content.drop ((old[k]?.map Seen.content).getD []).length := by
+  induction new generalizing old position before with
+  | nil => cases before <;> cases h
+  | cons seen new ih =>
+    rw [newPartsFrom] at h
+    -- the event is among those of the first response, or after them
+    have cases : (∃ rest, partsOf ⟨c, position⟩ old.head? seen =
+          before ++ .whole (.resp i response) :: rest) ∨
+        ∃ later, before = partsOf ⟨c, position⟩ old.head? seen ++ later ∧
+          newPartsFrom c (position + 1) old.tail new =
+            later ++ .whole (.resp i response) :: after := by
+      rcases List.append_eq_append_iff.1 h with ⟨later, hb, hr⟩ | ⟨tail, hb, hr⟩
+      · exact .inr ⟨later, hb, hr⟩
+      · cases tail with
+        | nil => exact .inr ⟨[], by simpa using hb.symm, by simpa using hr.symm⟩
+        | cons first tail =>
+          simp only [List.cons_append, List.cons.injEq] at hr
+          exact .inl ⟨tail, by rw [hb, hr.1]⟩
+    rcases cases with ⟨rest, first⟩ | ⟨later, rfl, rest⟩
+    · obtain ⟨rfl, same, rfl⟩ := resp_in_partsOf first
+      refine ⟨0, seen, rfl, rfl, same, ?_, ?_⟩
+      · rw [headOf_partsBefore]; cases old <;> rfl
+      · rw [shownOf_partsBefore]; cases old <;> rfl
+    · obtain ⟨k, seen', rfl, found, same, head, content⟩ := ih rest
+      refine ⟨k + 1, seen', by simp; omega, by simpa using found, same, ?_, ?_⟩
+      · rw [headOf_append, headOf_partsOf_ne (by simp; omega), head]
+        cases old <;> simp
+      · rw [shownOf_append, shownOf_partsOf_ne (by simp; omega), content]
+        cases old <;> simp
+
+theorem resp_mem_whole {events : List Event} {before after : List StreamEvent} {i : ReqId}
+    {response : Response} (h : events.map StreamEvent.whole = before ++ .whole (.resp i response) :: after) :
+    .resp i response ∈ events := by
+  have : StreamEvent.whole (.resp i response) ∈ events.map StreamEvent.whole := by rw [h]; simp
+  obtain ⟨event, mem, same⟩ := List.mem_map.1 this
+  cases same
+  exact mem
+
+/-- The complete responses of one network event come after their parts. -/
+theorem parts_agree_step (history : List NetEvent) (e : NetEvent) {before after : List StreamEvent}
+    {i : ReqId} {response : Response}
+    (h : streamAt history e = before ++ .whole (.resp i response) :: after) :
+    headOf (streamOf history ++ before) i = some response.head ∧
+      shownOf (streamOf history ++ before) i = response.body := by
+  cases e with
+  | accept c => cases before <;> cases h
+  | close c => cases before <;> cases h
+  | recv c d =>
+    have mem := resp_mem_whole h
+    simp only [eventsAt, newEvents, List.mem_mapIdx] at mem
+    obtain ⟨k, _, same⟩ := mem
+    revert same
+    cases ((requestsOn c (history ++ [.recv c d])).drop (requestsOn c history).length)[k] <;>
+      simp [inEvent]
+  | send c d =>
+    simp only [streamAt] at h
+    by_cases hj : SentJunk c history
+    · rw [ite_eq_left hj] at h
+      cases before <;> cases h
+    rw [ite_eq_right hj, newParts_eq] at h
+    -- the response is not among the `junk`
+    have inParts : ∃ rest, newPartsFrom c 0 (seenOn c history)
+        (seenOn c (history ++ [.send c d])) = before ++ .whole (.resp i response) :: rest := by
+      have notJunk : StreamEvent.whole (.resp i response) ∉
+          ((eventsAt history (.send c d)).filter Event.isJunk).map StreamEvent.whole := by
+        intro mem
+        obtain ⟨event, mem, same⟩ := List.mem_map.1 mem
+        cases same
+        simp [Event.isJunk] at mem
+      rcases List.append_eq_append_iff.1 h with ⟨later, hb, hr⟩ | ⟨tail, hb, hr⟩
+      · exact absurd (by rw [hr]; simp) notJunk
+      · cases tail with
+        | nil =>
+          rw [List.nil_append] at hr
+          exact absurd (by rw [← hr]; simp) notJunk
+        | cons first tail =>
+          simp only [List.cons_append, List.cons.injEq] at hr
+          exact ⟨tail, by rw [hb, hr.1]⟩
+    obtain ⟨rest, inParts⟩ := inParts
+    obtain ⟨k, seen, rfl, found, rfl, head, content⟩ := resp_in_newPartsFrom inParts
+    rw [Nat.zero_add] at head content ⊢
+    obtain ⟨shownHead, shownContent⟩ := seen_streamOf c history hj k
+    rw [headOf_append, shownOf_append, shownHead, shownContent, head, content]
+    cases hold : (seenOn c history)[k]? with
+    | none => simp [Seen.response, Response.head]
+    | some earlier =>
+      rw [seenOn_send] at found
+      obtain ⟨same, starts⟩ := seenAll_agree _ _ d k hold found
+      simp only [Option.map_some, Option.isNone_some, Bool.false_eq_true, ↓reduceIte,
+        Option.or_none, Option.getD_some, ← same]
+      exact ⟨rfl, List.prefix_iff_eq_append.1 starts⟩
+
+/-- A complete response is its head and the content that left before it. -/
+theorem parts_agree (history : List NetEvent) {before after : List StreamEvent} {i : ReqId}
+    {response : Response}
+    (h : streamOf history = before ++ .whole (.resp i response) :: after) :
+    headOf before i = some response.head ∧ shownOf before i = response.body := by
+  induction history using snocInduction generalizing before after with
+  | nil => cases before <;> cases h
+  | snoc history e ih =>
+    rw [streamOf_snoc] at h
+    rcases List.append_eq_append_iff.1 h with ⟨later, rfl, hr⟩ | ⟨tail, hb, hr⟩
+    · exact parts_agree_step history e hr
+    · cases tail with
+      | nil =>
+        have := parts_agree_step history e (before := []) (by simpa using hr.symm)
+        rwa [List.append_nil, hb, List.append_nil] at this
+      | cons first tail =>
+        simp only [List.cons_append, List.cons.injEq] at hr
+        exact ih (by rw [hb, hr.1])
+
 end Wandler
