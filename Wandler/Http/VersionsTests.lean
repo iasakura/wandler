@@ -35,7 +35,7 @@ def http2 : List NetEvent :=
 
 -- A connection alone is read as `httpOf` reads it, or as `h2Of` does (`historyOf_single`).
 #guard historyRun .default Tests.simple = httpOf .default Tests.simple
-#guard historyRun .default http2 = h2Run http2
+#guard historyRun .default http2 = h2Run .default http2
 #guard historyRun .default http2 = [.req ⟨2, 1⟩ H2.Tests.get, .resp ⟨2, 1⟩ found]
 
 /-- A connection of each version at the same time. The preface of the connection 2 comes in two

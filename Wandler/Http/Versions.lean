@@ -64,9 +64,9 @@ noncomputable def versionEventsAt (limits : Limits) (hpack : H2.Compression)
     (own : List NetEvent) (e : NetEvent) : List Event :=
   match versionOf (received e.conn own), versionOf (received e.conn (own ++ [e])) with
   | .http1, _ => eventsAt limits own e
-  | .http2, _ => H2.h2From hpack (H2.readingsAfter hpack own) [e]
+  | .http2, _ => H2.h2From limits hpack (H2.readingsAfter limits hpack own) [e]
   | .undecided, .http1 => httpOf limits (own ++ [e])
-  | .undecided, .http2 => H2.h2Of hpack (own ++ [e])
+  | .undecided, .http2 => H2.h2Of limits hpack (own ++ [e])
   | .undecided, .undecided =>
     match e with
     | .send c _ => [.junk ⟨c, 0⟩]

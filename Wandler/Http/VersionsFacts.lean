@@ -106,7 +106,7 @@ theorem httpOf_conn {c : Conn} (h : List NetEvent) (single : ∀ e ∈ h, e.conn
     · exact (eventsAt_conn h e ev now).trans (single e (by simp))
 
 theorem h2From_conn (readings : Conn → H2.Reading hpack.Table) (e : NetEvent) :
-    ∀ ev ∈ h2From hpack readings [e], ev.conn = e.conn := by
+    ∀ ev ∈ h2From limits hpack readings [e], ev.conn = e.conn := by
   intro ev mem
   cases e with
   | accept c => simp [h2From] at mem
@@ -120,7 +120,7 @@ theorem h2From_conn (readings : Conn → H2.Reading hpack.Table) (e : NetEvent) 
     rcases H2.send_events _ _ ev mem with ⟨stream, v, rfl⟩ | rfl <;> rfl
 
 theorem h2Of_conn {c : Conn} (h : List NetEvent) (single : ∀ e ∈ h, e.conn = c) :
-    ∀ ev ∈ h2Of hpack h, ev.conn = c := by
+    ∀ ev ∈ h2Of limits hpack h, ev.conn = c := by
   induction h using snocInduction with
   | nil => exact fun _ mem => by cases mem
   | snoc h e ih =>
@@ -210,7 +210,7 @@ theorem historyOf_single {c : Conn} (own : List NetEvent)
       match versionOf (received c own) with
       | .undecided => []
       | .http1 => httpOf limits own
-      | .http2 => h2Of hpack own := by
+      | .http2 => h2Of limits hpack own := by
   induction own using snocInduction with
   | nil =>
     rw [show versionOf (received c []) = .undecided from show versionOf [] = .undecided by decide]
@@ -345,7 +345,7 @@ theorem wf_historyOf_single {c : Conn} (own : List NetEvent)
         match versionOf (received c own) with
         | .undecided => True
         | .http1 => Wf (httpOf limits own)
-        | .http2 => Wf (h2Of hpack own) := by
+        | .http2 => Wf (h2Of limits hpack own) := by
   constructor
   · intro wf
     have notEarly : ¬ SentEarly c own := not_sentEarly_of_wf wf
@@ -496,7 +496,7 @@ theorem wf_httpOf_of_no_send {c : Conn} (own : List NetEvent)
 /-- What `h2Of` reads of a connection on which the server has sent nothing is well-formed. -/
 theorem wf_h2Of_of_no_send {c : Conn} (own : List NetEvent)
     (single : ∀ e ∈ own, e.carries c = true) (silent : ∀ data, .send c data ∉ own) :
-    Wf (h2Of hpack own) := by
+    Wf (h2Of limits hpack own) := by
   induction own using snocInduction with
   | nil => exact trivial
   | snoc own e ih =>

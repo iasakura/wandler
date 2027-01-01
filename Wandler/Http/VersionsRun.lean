@@ -1,7 +1,8 @@
 /-
 The HTTP history of a server whose connections speak HTTP/1.1 or HTTP/2, as a program.
 
-`historyOf limits hpack` (`Wandler/Http/Versions.lean`) is no program where `h2Of hpack` is none.
+`historyOf limits hpack` (`Wandler/Http/Versions.lean`) is no program where `h2Of limits hpack` is
+none.
 `historyRun limits` is the same function with `h2Run` in its place, for HPACK. `historyRun_eq` says
 that it is `historyOf limits H2.hpack`. So the history can be run on octets.
 -/
@@ -22,9 +23,9 @@ without it. -/
 def versionEventsRun (limits : Limits) (own : List NetEvent) (e : NetEvent) : List Event :=
   match versionOf (received e.conn own), versionOf (received e.conn (own ++ [e])) with
   | .http1, _ => eventsAt limits own e
-  | .http2, _ => (h2Run (own ++ [e])).drop (h2Run own).length
+  | .http2, _ => (h2Run limits (own ++ [e])).drop (h2Run limits own).length
   | .undecided, .http1 => httpOf limits (own ++ [e])
-  | .undecided, .http2 => h2Run (own ++ [e])
+  | .undecided, .http2 => h2Run limits (own ++ [e])
   | .undecided, .undecided =>
     match e with
     | .send c _ => [.junk ⟨c, 0⟩]
@@ -45,7 +46,7 @@ theorem versionEventsRun_eq (limits : Limits) (own : List NetEvent) (e : NetEven
   cases versionOf (received e.conn own) <;> cases versionOf (received e.conn (own ++ [e])) <;>
     dsimp only
   case undecided.undecided => cases e <;> rfl
-  case undecided.http2 => exact H2.h2Run_eq _
+  case undecided.http2 => exact H2.h2Run_eq _ _
   all_goals first | rfl | simp only [H2.h2Run_eq, H2.h2Of_snoc, List.drop_left]
 
 theorem historyRunFrom_eq (limits : Limits) (h : List NetEvent) :
