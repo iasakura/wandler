@@ -240,6 +240,21 @@ theorem loggedIn_now (run : (app settings provider).Run trace state pending)
   have := loggedIn run wf (past := wire (httpEvents trace)) (fun _ _ => mem_wire_req.2) did acts
   rwa [same] at this
 
+/-- A token acts for one tenant. -/
+theorem same_tenant (run : (app settings provider).Run trace state pending)
+    {requestId requestId' : ReqId} {action action' : Action} {result result' : Result}
+    {stateBefore stateBefore' : State} (did : Did trace requestId action result stateBefore)
+    (did' : Did trace requestId' action' result' stateBefore') {token : Token}
+    {now now' : Seconds} {tenant tenant' : TenantName}
+    (acts : stateBefore.tenantOf settings token now = some tenant)
+    (acts' : stateBefore'.tenantOf settings token now' = some tenant') : tenant = tenant' := by
+  obtain ⟨user, ends, session, -, ofTenant⟩ := State.tenantOf_eq.1 acts
+  obtain ⟨user', ends', session', -, ofTenant'⟩ := State.tenantOf_eq.1 acts'
+  obtain ⟨earlier, rest, _, _, _, rfl, runAt, rfl, -⟩ := did.before run
+  obtain ⟨loginId, _, _, _, -, login⟩ := session_from_login (fun _ => rfl) runAt session
+  cases (same_session run (login.append _) did' session').1
+  exact Option.some.inj (ofTenant.symm.trans ofTenant')
+
 /-- A user of `tenant` acts for `tenant`. -/
 theorem Answered.acts {tenant : TenantName} {requestId : ReqId} {request : Request}
     {response : Response}
@@ -708,32 +723,37 @@ theorem shown_order_was_placed (serves : Serves settings provider history exchan
     · rw [httpEvents_append]; exact List.mem_append_left _ placeArrived
     · exact loggedIn run wf inPast (placed.append _) acts'
 
-/-- The same for a list: for each order that has a line in it. -/
-theorem listed_order_was_placed (serves : Serves settings provider history exchanges)
-    {past rest : List Event}
-    {listId : ReqId} {list : Request} {response : Response} {key : OrderKey} {order : Order}
+/-- The same for a list. Each line of it is an order that the own tenant has placed. -/
+theorem listed_orders_were_placed (serves : Serves settings provider history exchanges)
+    {past rest : List Event} {listId : ReqId} {list : Request} {response : Response}
     (answered : history = past ++ .resp listId response :: rest)
-    (arrived : .req listId list ∈ past) (isList : IsList list)
-    (shows : order.listed key ∈ linesOf response) :
-    ∃ (tenant : TenantName) (placeId : ReqId) (place : Request),
-      LoggedIn settings history past (tokenOf list) tenant ∧
-      .req placeId place ∈ past ∧ IsPlace place key ∧ place.body = order.amount ∧
-      LoggedIn settings history past (tokenOf place) tenant := by
+    (arrived : .req listId list ∈ past) (isList : IsList list) (ok : response.status = 200) :
+    ∃ tenant : TenantName, LoggedIn settings history past (tokenOf list) tenant ∧
+      ∀ line ∈ linesOf response, ∃ (key : OrderKey) (order : Order) (placeId : ReqId)
+        (place : Request), line = order.listed key ∧
+        .req placeId place ∈ past ∧ IsPlace place key ∧ place.body = order.amount ∧
+        LoggedIn settings history past (tokenOf place) tenant := by
   obtain ⟨wf, trace, state, pending, run, rfl, -⟩ := serves
   have wf := (wf_wire _).1 wf
   obtain ⟨earlier, later, answer, _, _, rfl, runBefore, wfBefore, arrived', sent, status, body,
     inPast⟩ := run_until run wf answered arrived isList.notHead
-  unfold linesOf at shows
-  rw [body] at shows
-  obtain ⟨tenant, _, _, _, _, did, acts, here⟩ :=
-    read_of_listed runBefore wfBefore arrived' isList.1 isList.2 sent shows
-  obtain ⟨past', rest', _, _, _, rfl, runAt, rfl, -⟩ := did.before runBefore
-  obtain ⟨placeId, token, _, _, placed, acts'⟩ := order_from_place (fun _ => rfl) runAt here
-  obtain ⟨place, placeArrived, method, path, nonempty, rfl, amount, -, -⟩ := placed.asked runAt
-  refine ⟨tenant, placeId, place, loggedIn run wf inPast did acts,
-    inPast _ _ ?_, ⟨method, path, nonempty⟩, amount, ?_⟩
-  · rw [httpEvents_append]; exact List.mem_append_left _ placeArrived
-  · exact loggedIn run wf inPast (placed.append _) acts'
+  rw [status] at ok
+  unfold linesOf
+  rw [body]
+  change ∃ tenant, _ ∧ ∀ line ∈ linesOf answer, _
+  cases list_answered runBefore wfBefore arrived' isList.1 isList.2 sent with
+  | refused refused => exact absurd ok (refused.status_ne (by decide))
+  | @shown _ tenant _ _ rows _ did acts shown each =>
+    refine ⟨tenant, loggedIn run wf inPast did acts, fun line mem => ?_⟩
+    rw [linesOf_page each] at mem
+    obtain ⟨⟨key, order⟩, mem', rfl⟩ := List.mem_map.1 mem
+    obtain ⟨past', rest', _, _, _, rfl, runAt, rfl, -⟩ := did.before runBefore
+    obtain ⟨placeId, token, _, _, placed, acts'⟩ :=
+      order_from_place (fun _ => rfl) runAt (shown.isHere _ _ mem').1
+    obtain ⟨place, placeArrived, method, path, nonempty, rfl, amount, -, -⟩ := placed.asked runAt
+    refine ⟨key, order, placeId, place, rfl, inPast _ _ ?_, ⟨method, path, nonempty⟩, amount, ?_⟩
+    · rw [httpEvents_append]; exact List.mem_append_left _ placeArrived
+    · exact loggedIn run wf inPast (placed.append _) acts'
 
 /-! ## One key is one order
 
@@ -1140,7 +1160,8 @@ theorem charge_lines_differ {tenant tenant' : TenantName} {key key' : OrderKey}
   exact ⟨List.append_cancel_left sameTenant, sameKey, sameAmount⟩
 
 /-- If an answer says that an order is `paid`, or `declined`, the provider has said so about the order
-with this key and this amount, for the tenant of the token. `history` and `exchanges` may end at any
+with this key and this amount, for the tenant of the token. If the answer is a list, that holds for
+each order that the list says it of. `history` and `exchanges` may end at any
 moment, so this holds when the answer leaves: the provider has said so before. -/
 theorem settled_by_provider (serves : Serves settings provider history exchanges)
     {requestId : ReqId}
@@ -1148,6 +1169,7 @@ theorem settled_by_provider (serves : Serves settings provider history exchanges
     (arrived : .req requestId request ∈ history) (answered : .resp requestId response ∈ history)
     (says : SaysSettled key amount outcome request response) :
     ∃ tenant : TenantName, LoggedIn settings history history (tokenOf request) tenant ∧
+      ∀ (key : OrderKey) (amount : Amount), SaysSettled key amount outcome request response →
       { address := provider, sent := (chargeCall provider tenant key amount).message,
         received := outcome.line } ∈ exchanges := by
   obtain ⟨wf, trace, state, pending, run, rfl, carried⟩ := serves
@@ -1155,10 +1177,14 @@ theorem settled_by_provider (serves : Serves settings provider history exchanges
   have arrived := mem_wire_req.1 arrived
   obtain ⟨answer, sent, rfl⟩ := answer_of_sent wf arrived says.notHead answered
   have says : SaysSettled key amount outcome request answer := says
-  obtain ⟨tenant, ⟨_, _, _, _, did, acts⟩, hasAmount, isSettled⟩ := says.learned run wf arrived sent
+  obtain ⟨tenant, ⟨_, _, _, _, did, acts⟩, -, -⟩ := says.learned run wf arrived sent
+  refine ⟨tenant, loggedIn_now run wf did acts, fun key amount says => ?_⟩
+  have says : SaysSettled key amount outcome request answer := says
+  obtain ⟨_, ⟨_, _, _, _, did', acts'⟩, hasAmount, isSettled⟩ := says.learned run wf arrived sent
+  cases same_tenant run did did' acts acts'
   have here := order_known (hasAmount.now (hasAmount_lasts _ _) run)
     (isSettled.now (isSettled_lasts _ _) run)
-  exact ⟨tenant, loggedIn_now run wf did acts, exchange_of_called carried (settled_exchange run here)⟩
+  exact exchange_of_called carried (settled_exchange run here)
 
 end theorems
 
