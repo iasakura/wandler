@@ -37,7 +37,8 @@ theorem App.adequacy_database_all (A : App) [Pos.Countable A.State] [Pos.Countab
     (Wf (historyOf limits H2.hpack history) ∧
         A.ProducesOnWire (historyOf limits H2.hpack history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
-  (HttpServer.all A limits).adequacy_database program store proof execution
+  have all := (HttpServer.all A limits).adequacy_database program store proof execution
+  ⟨all.1.1, all.2⟩
 
 /-- If the state of the application `A` is in the database, and `program` is proved with what
 holds across crashes, the invariants of `ServeAll`, of `A` and of the database, then in each
@@ -58,7 +59,9 @@ theorem App.adequacy_database_crash_all (A : App) [Pos.Countable A.State]
     (Wf (historyOf limits H2.hpack history) ∧
         A.ProducesOnWire (historyOf limits H2.hpack history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
-  (HttpServer.all A limits).adequacy_database_crash program store Stores stores proof execution
+  have all := (HttpServer.all A limits).adequacy_database_crash program store Stores stores
+    proof execution
+  ⟨all.1.1, all.2⟩
 
 /-- `App.adequacy_database_crash_all`, for several nodes that share the database: the HTTP history
 of all the nodes and all their runs together is what clients see of a history that `A` produces,
@@ -80,6 +83,8 @@ theorem App.adequacy_database_nodes_all (A : App) [Pos.Countable A.State]
         system.nodes[node]? = some (threads, σ) →
         ∀ thread ∈ threads,
           RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread :=
-  (HttpServer.all A limits).adequacy_database_nodes program store Stores stores proof execution
+  have all := (HttpServer.all A limits).adequacy_database_nodes program store Stores stores
+    proof execution
+  ⟨all.1.1, all.2⟩
 
 end Wandler

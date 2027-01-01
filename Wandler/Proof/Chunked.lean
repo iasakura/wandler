@@ -154,7 +154,7 @@ theorem wp_parseSize (digits : GoString) (limit : w64) (Hdigits : digits.all Byt
   | cons b post =>
     have Hb : Byte.isHex b = true := List.all_eq_true.1 Hdigits b (by simp)
     have Hdigit : Wandler.hexDigit b < 16 :=
-      (by decide : ∀ b : Wandler.Byte, Byte.isHex b = true → Wandler.hexDigit b < 16) b Hb
+      (by decide +kernel : ∀ b : Wandler.Byte, Byte.isHex b = true → Wandler.hexDigit b < 16) b Hb
     have Hnext := hexadecimal_snoc pre b
     have Hmore : hexadecimal (pre ++ [b]) ≤ hexadecimal (pre ++ b :: post) := by
       rw [show pre ++ b :: post = pre ++ [b] ++ post by simp]

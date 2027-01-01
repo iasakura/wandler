@@ -4,8 +4,9 @@ What the theorems about executions use of the framework.
 `Serve` keeps `httpInv`, which is about the history `httpOf`, and `ServeAll` keeps `httpInvAll`,
 which is about `historyOf`. The theorems about the executions of a program are the same for both,
 and so are their proofs. `HttpServer` has what these proofs use of either: how the HTTP history is
-read off the octets, and four facts about the invariant. `HttpServer.http1` is the one of `Serve`, and
-`HttpServer.all` in `Wandler/App/ServerAll.lean` that of `ServeAll`.
+read off the octets, without and with the parts of responses, and four facts about the invariant.
+`HttpServer.http1` is the one of `Serve`, and `HttpServer.all` in `Wandler/App/ServerAll.lean` that
+of `ServeAll`.
 -/
 module
 
@@ -28,6 +29,8 @@ structure HttpServer (GF : BundledGFunctors) (A : App) [Pos.Countable A.State]
     [Pos.Countable A.Result] where
   /-- The HTTP history of a history of the network. -/
   history : List NetEvent → List Event
+  /-- The same history, with what is known of the parts of responses. -/
+  stream : List NetEvent → List StreamEvent
   /-- The framework's invariant, for `A` with these ghost names. -/
   invariant : ∀ [HeapGS .hasLC GF], AppNames → IProp GF
   persistent : ∀ [HeapGS .hasLC GF] (names : AppNames), Persistent (invariant names)
@@ -35,11 +38,13 @@ structure HttpServer (GF : BundledGFunctors) (A : App) [Pos.Countable A.State]
   start : ∀ [HeapGS .hasLC GF] (names : AppNames),
     ⊢ tcpHist (GF := GF) [] -∗ (Contract.ofApp A names).inv [] ={⊤}=∗ invariant names
   /-- What it is for: at any moment, the HTTP history computed from the network's record is
-  well-formed, and it is what clients see of a history that `A` produces. -/
+  well-formed, and it is what clients see of a history that `A` produces. And each part of a
+  response belongs to one that `A` could have given at that moment. -/
   good : ∀ [HeapGS .hasLC GF] (names : AppNames) (networkHistory : List NetEvent),
     ⊢ invariant names -∗ A.isApp names -∗
       tcpHalf (extGlobalGS tcpExt) networkHistory ={⊤, ∅}=∗
-      ⌜Wf (history networkHistory) ∧ A.ProducesOnWire (history networkHistory)⌝
+      ⌜(Wf (history networkHistory) ∧ A.ProducesOnWire (history networkHistory)) ∧
+        PartsFit A.ProducesOnWire (stream networkHistory)⌝
   /-- It does not depend on the local ghost state. So it still holds in the next run after a crash,
   and it holds for all nodes that share the network's record. -/
   next : ∀ [G : GooseGlobalGS .hasLC GF] (L L' : GooseLocalGS GF) (names : AppNames),
@@ -51,6 +56,7 @@ attribute [instance] HttpServer.persistent
 def HttpServer.http1 (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] (limits : Limits) :
     HttpServer GF A where
   history := httpOf limits
+  stream := streamOf limits
   invariant names := httpInv limits (Contract.ofApp A names).toOrdered.onWire
   persistent _ := inferInstance
   start names := by
@@ -58,7 +64,7 @@ def HttpServer.http1 (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] 
     rw [← Contract.toOrdered_inv]
     ihave Hinv := onWire_start (Contract.ofApp A names).toOrdered $$ Hinv
     iapply httpInv_alloc limits $$ Hh Hinv
-  good names := ofApp_wire_good A names limits
+  good names := ofApp_wire_good_parts A names limits
   next _ _ _ := .rfl
 
 end Wandler

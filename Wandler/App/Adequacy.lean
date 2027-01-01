@@ -75,8 +75,9 @@ theorem HttpServer.adequacy_on [GooseGpreS GF] {A : App} [Pos.Countable A.State]
         ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
     {steps : Nat} {observations : List Observation} {threads : List Expr} {machine : CfgState}
     (run : RealNsteps steps ([program], ((σ, g) : CfgState)) observations (threads, machine)) :
-    (Wf (server.history (extGlobal tcpExt machine.2.globalWorld)) ∧
+    ((Wf (server.history (extGlobal tcpExt machine.2.globalWorld)) ∧
         A.ProducesOnWire (server.history (extGlobal tcpExt machine.2.globalWorld))) ∧
+        PartsFit A.ProducesOnWire (server.stream (extGlobal tcpExt machine.2.globalWorld))) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   -- the resources of `A`, from the empty record of the network
   have resources [hG : HeapGS .hasLC GF] :
@@ -99,8 +100,9 @@ theorem HttpServer.adequacy_on [GooseGpreS GF] {A : App} [Pos.Countable A.State]
     omega
   refine ⟨?_, ?_⟩
   · refine goose_invariance (GF := GF) (steps + 1) (steps + 2) program σ g
-      (fun w => Wf (server.history (extGlobal tcpExt w)) ∧
-        A.ProducesOnWire (server.history (extGlobal tcpExt w)))
+      (fun w => (Wf (server.history (extGlobal tcpExt w)) ∧
+        A.ProducesOnWire (server.history (extGlobal tcpExt w))) ∧
+        PartsFit A.ProducesOnWire (server.stream (extGlobal tcpExt w)))
       initGlobal initLocal ?_ run (by omega) oneThread below
     intro hG _ _ Hlctx
     iintro Hg Hl Hgs _
@@ -146,8 +148,9 @@ theorem App.adequacy_on [GooseGpreS GF] (A : App) [Pos.Countable A.State]
     (Wf (httpOf limits (extGlobal tcpExt machine.2.globalWorld)) ∧
         A.ProducesOnWire (httpOf limits (extGlobal tcpExt machine.2.globalWorld))) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
-  (HttpServer.http1 A limits).adequacy_on program σ g initGlobal initLocal goLctx oneThread
-    noPackage Start start proof run
+  have all := (HttpServer.http1 A limits).adequacy_on program σ g initGlobal initLocal goLctx
+    oneThread noPackage Start start proof run
+  ⟨all.1.1, all.2⟩
 
 end machine
 
@@ -226,7 +229,8 @@ theorem HttpServer.adequacy {A : App} [Pos.Countable A.State] [Pos.Countable A.R
         ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
     {history : List NetEvent} {threads : List Expr} {machine : CfgState}
     (execution : Execution program history threads machine) :
-    (Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
+    ((Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
+        PartsFit A.ProducesOnWire (server.stream history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, start, steps, rfl⟩ := execution
   refine server.adequacy_on program σ g ⟨trivial, trivial⟩ ⟨trivial, trivial⟩
@@ -255,7 +259,24 @@ theorem App.adequacy (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
     (execution : Execution program history threads machine) :
     (Wf (httpOf limits history) ∧ A.ProducesOnWire (httpOf limits history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
-  (HttpServer.http1 A limits).adequacy program proof execution
+  have all := (HttpServer.http1 A limits).adequacy program proof execution
+  ⟨all.1.1, all.2⟩
+
+/-- `App.adequacy`, for the parts of responses. Whatever a client has of a response,
+also of one that never becomes complete, is the beginning of a response that `A` could have given
+when the last of it left. -/
+theorem App.adequacy_parts (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
+    (limits : Limits) (program : Expr)
+    (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
+      hG.goose_localGS.goose_go_local_context = lctx →
+      ⊢@{IProp serverGF} httpInv limits (Contract.ofApp A names).toOrdered.onWire -∗
+        A.isApp names -∗
+        A.modelState names A.initial -∗
+        ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
+    {history : List NetEvent} {threads : List Expr} {machine : CfgState}
+    (execution : Execution program history threads machine) :
+    PartsFit A.ProducesOnWire (streamOf limits history) :=
+  ((HttpServer.http1 A limits).adequacy program proof execution).1.2
 
 end adequacy
 

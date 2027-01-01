@@ -137,7 +137,8 @@ theorem HttpServer.adequacy_database {A : App} [Pos.Countable A.State] [Pos.Coun
         ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
     {history : List NetEvent} {threads : List Expr} {machine : CfgState}
     (execution : DbExecution program store history threads machine) :
-    (Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
+    ((Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
+        PartsFit A.ProducesOnWire (server.stream history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, start, steps, rfl⟩ := execution
   refine server.adequacy_on program σ g ⟨trivial, trivial, trivial⟩
@@ -166,7 +167,24 @@ theorem App.adequacy_database (A : App) [Pos.Countable A.State] [Pos.Countable A
     (execution : DbExecution program store history threads machine) :
     (Wf (httpOf limits history) ∧ A.ProducesOnWire (httpOf limits history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
-  (HttpServer.http1 A limits).adequacy_database program store proof execution
+  have all := (HttpServer.http1 A limits).adequacy_database program store proof execution
+  ⟨all.1.1, all.2⟩
+
+/-- `App.adequacy_database`, for the parts of responses. Whatever a client has of a response,
+also of one that never becomes complete, is the beginning of a response that `A` could have given
+when the last of it left. -/
+theorem App.adequacy_database_parts (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
+    (limits : Limits) (program : Expr) (store : KvStore)
+    (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
+      hG.goose_localGS.goose_go_local_context = lctx →
+      ⊢@{IProp serverGF} httpInv limits (Contract.ofApp A names).toOrdered.onWire -∗
+        A.isApp names -∗
+        A.modelState names A.initial -∗ kvDb { store := store } -∗
+        ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
+    {history : List NetEvent} {threads : List Expr} {machine : CfgState}
+    (execution : DbExecution program store history threads machine) :
+    PartsFit A.ProducesOnWire (streamOf limits history) :=
+  ((HttpServer.http1 A limits).adequacy_database program store proof execution).1.2
 
 /-- The invariants of the framework, of `A` and of the database, in the run with the local
 ghost state `L`. -/
@@ -250,7 +268,8 @@ theorem HttpServer.adequacy_database_crash {A : App} [Pos.Countable A.State]
         ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
     {history : List NetEvent} {threads : List Expr} {machine : CfgState}
     (execution : DbCrashExecution program store history threads machine) :
-    (Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
+    ((Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
+        PartsFit A.ProducesOnWire (server.stream history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, didCrash, start, steps, rfl⟩ := execution
   have below : RealCrashThreadsBelow program (n + 2) n ([program], ((σ, g) : CfgState)) :=
@@ -261,8 +280,9 @@ theorem HttpServer.adequacy_database_crash {A : App} [Pos.Countable A.State]
         ownGoState σ.goState.packageState ={⊤}=∗
         server.restart Stores hG.goose_localGS ∗
         (∀ w, extsGlobalCtx (GF := serverGF) w ={⊤,∅}=∗
-          ⌜Wf (server.history (extGlobal tcpExt w)) ∧
-            A.ProducesOnWire (server.history (extGlobal tcpExt w))⌝) := by
+          ⌜(Wf (server.history (extGlobal tcpExt w)) ∧
+            A.ProducesOnWire (server.history (extGlobal tcpExt w))) ∧
+            PartsFit A.ProducesOnWire (server.stream (extGlobal tcpExt w))⌝) := by
     iintro Hg Hgs
     icases dbStart g.globalWorld $$ Hg with ⟨Hh, Hs⟩
     rw [show extGlobal tcpExt g.globalWorld = [] from start.history,
@@ -287,8 +307,9 @@ theorem HttpServer.adequacy_database_crash {A : App} [Pos.Countable A.State]
     server.restart_run program Stores proof (sameContext.trans start.goLctx)
   refine ⟨?_, ?_⟩
   · refine goose_crash_invariance (GF := serverGF) (n + 1) (n + 2) program σ g
-      (fun w => Wf (server.history (extGlobal tcpExt w)) ∧
-        A.ProducesOnWire (server.history (extGlobal tcpExt w)))
+      (fun w => (Wf (server.history (extGlobal tcpExt w)) ∧
+        A.ProducesOnWire (server.history (extGlobal tcpExt w))) ∧
+        PartsFit A.ProducesOnWire (server.stream (extGlobal tcpExt w)))
       ⟨trivial, trivial, trivial⟩ ⟨trivial, trivial, trivial⟩ (server.restart Stores) ?_ ?_ steps
       (by omega) start.threads below
     · intro hG _ _ _
@@ -332,7 +353,27 @@ theorem App.adequacy_database_crash (A : App) [Pos.Countable A.State] [Pos.Count
     (execution : DbCrashExecution program store history threads machine) :
     (Wf (httpOf limits history) ∧ A.ProducesOnWire (httpOf limits history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
-  (HttpServer.http1 A limits).adequacy_database_crash program store Stores stores proof execution
+  have all := (HttpServer.http1 A limits).adequacy_database_crash program store Stores stores
+    proof execution
+  ⟨all.1.1, all.2⟩
+
+/-- `App.adequacy_database_crash`, for the parts of responses. Whatever a client has of a response,
+also of one that a crash cut off, is the beginning of a response that `A` could have given when the
+last of it left. -/
+theorem App.adequacy_database_crash_parts (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
+    (limits : Limits) (program : Expr) (store : KvStore)
+    (Stores : KvStore → A.State → Prop) (stores : Stores store A.initial)
+    (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
+      hG.goose_localGS.goose_go_local_context = lctx →
+      ⊢@{IProp serverGF} httpInv limits (Contract.ofApp A names).toOrdered.onWire -∗
+        A.isApp names -∗
+        A.inDatabase names Stores -∗
+        ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
+    {history : List NetEvent} {threads : List Expr} {machine : CfgState}
+    (execution : DbCrashExecution program store history threads machine) :
+    PartsFit A.ProducesOnWire (streamOf limits history) :=
+  ((HttpServer.http1 A limits).adequacy_database_crash program store Stores stores
+    proof execution).1.2
 
 end adequacy
 

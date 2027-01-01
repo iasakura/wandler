@@ -343,6 +343,17 @@ theorem program_safe (execution : Execution program history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
   (program_adequate execution).2
 
+/-- `program_adequate`, for the parts of responses. Whatever a client has of a response, also of one
+that never becomes complete, is the beginning of a response that the model could have given when
+the last of it left. -/
+theorem program_parts (execution : Execution program history threads machine) :
+    PartsFit docsApp.ProducesOnWire (streamOf Limits.default history) := by
+  refine docsApp.adequacy_parts Limits.default program (fun {hG} names sameContext => ?_) execution
+  obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
+  cases sameContext
+  letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
+  exact wp_program names
+
 /-- Before a response shows the document, a request with Alice's password arrived. -/
 theorem plan_needs_alice (execution : Execution program history threads machine)
     {before after : List Event} {requestId : ReqId} {response : Response}
@@ -362,6 +373,44 @@ theorem plan_needs_alice (execution : Execution program history threads machine)
       (fun h => absurd (shown.symm.trans h) (by decide))
   obtain ⟨post, path, body⟩ := Docs.loginOf_some asks
   -- the only document with this content is "plan", and only Alice may read it
+  obtain rfl : user = ascii "alice" := by
+    rw [Docs.DocState.readersOf, settings, GMap.lookup_insert_eq_iff] at reader
+    split at reader
+    · exact List.mem_singleton.1 reader
+    · simp at reader
+  cases right
+  exact ⟨i, login, arrived, post, path, body⟩
+
+/-- Before a single byte of the document leaves, a request with Alice's password arrived. The bytes
+`now` are the last that left of the body that answers `requestId`, and all that left of it is a
+beginning of the document, which is not empty. The response need not become complete. -/
+theorem plan_needs_alice_shown (execution : Execution program history threads machine)
+    {before after : List StreamEvent} {requestId : ReqId} {now : Bytes}
+    (sent : streamOf Limits.default history = before ++ .data requestId now :: after)
+    (notEmpty : shownOf before requestId ++ now ≠ [])
+    (shown : shownOf before requestId ++ now <+: ascii "The plan is secret.\n") :
+    ∃ (loginId : ReqId) (login : Wandler.Request), .req loginId login ∈ wholeOf before ∧
+      login.method = ascii "POST" ∧
+      login.pathSegments = some [ascii "login", ascii "alice"] ∧
+      login.body = ascii "a-secret" := by
+  -- no other body begins with a "T"
+  obtain ⟨more, starts⟩ : ∃ more, shownOf before requestId ++ now = ascii "T" ++ more := by
+    obtain ⟨rest, whole⟩ := shown
+    cases h : shownOf before requestId ++ now with
+    | nil => exact absurd h notEmpty
+    | cons first more =>
+      rw [h] at whole
+      exact ⟨more, by rw [(List.cons.inj whole).1]; rfl⟩
+  have other (body : Bytes) (first : ¬ ascii "T" <+: body) :
+      ¬ shownOf before requestId ++ now <+: body := by
+    rw [starts]
+    exact fun begins => first ((List.prefix_append _ _).trans begins)
+  obtain ⟨doc, -, i, login, user, password, reader, right, arrived, asks⟩ :=
+    Docs.document_needs_login_shown rfl rfl (fun token user h => by
+        simp [settings, Docs.DocState.tokenStatus] at h) (program_parts execution) sent
+      (fun body fixed => other body (by revert body; decide))
+      (fun why => other _ (by cases why <;> decide))
+  obtain ⟨post, path, body⟩ := Docs.loginOf_some asks
   obtain rfl : user = ascii "alice" := by
     rw [Docs.DocState.readersOf, settings, GMap.lookup_insert_eq_iff] at reader
     split at reader

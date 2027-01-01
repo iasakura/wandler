@@ -321,6 +321,19 @@ theorem program_adequate (execution : DbCrashExecution program store history thr
   letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
   exact wp_program store names
 
+/-- `program_adequate`, for the parts of responses. Whatever a client has of a response, also of one
+that a crash or a lost connection cut off, is the beginning of a response that the model could have
+given when the last of it left. -/
+theorem program_parts (execution : DbCrashExecution program store history threads machine) :
+    PartsFit (docsApp store).ProducesOnWire (streamOf Limits.default history) := by
+  refine (docsApp store).adequacy_database_crash_parts Limits.default program store
+    (Docs.Stores (Docs.settingsOf store)) (Docs.stores_stateOf store)
+    (fun {hG} names sameContext => ?_) execution
+  obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
+  cases sameContext
+  letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
+  exact wp_program store names
+
 /-- What clients see of all the runs of the server together is what the framework promises to every
 application (`Wf`), the order of HTTP/1.1 (`InOrder`) and what the model allows
 (`App.ProducesOnWire`), for the passwords, documents, readers and sessions that the database holds
@@ -407,6 +420,61 @@ theorem content_needs_login_of_no_head
         login.body = password :=
   content_needs_login execution noSessions sent notFixed notRefused fun _ request arrived =>
     noHead _ request (by rw [sent]; exact List.mem_append_left _ arrived)
+
+omit [GoGlobalContext] lctx sem [Assumptions] in
+/-- `content_needs_login_shown`, of any history with parts that the model explains for the database
+`store`. -/
+theorem content_needs_login_of_parts
+    (noSessions : ∀ token : Docs.Token, store !! (ascii "sessions", token) = none)
+    {stream before after : List StreamEvent} {requestId : ReqId} {now : Bytes}
+    (fits : PartsFit (docsApp store).ProducesOnWire stream)
+    (sent : stream = before ++ .data requestId now :: after)
+    (notFixed : ∀ fixed ∈ Docs.fixedBodies, ¬ shownOf before requestId ++ now <+: fixed)
+    (notRefused : ∀ why, ¬ shownOf before requestId ++ now <+: (Response.refusal why).body) :
+    ∃ doc : Docs.DocName,
+      shownOf before requestId ++ now <+: (store !! (ascii "contents", doc)).getD [] ∧
+      ∃ (loginId : ReqId) (login : Wandler.Request) (user : Docs.UserName)
+        (password : Docs.Password),
+        (store !! (ascii "readers/" ++ doc, user)).isSome ∧
+        store !! (ascii "passwords", user) = some password ∧
+        .req loginId login ∈ wholeOf before ∧
+        login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user] ∧
+        login.body = password := by
+  obtain ⟨doc, content, loginId, login, user, password, reader, right, arrived, asks⟩ :=
+    Docs.document_needs_login_shown (settings := Docs.settingsOf store) rfl rfl
+      (fun token user h => by
+        have status := (Docs.stores_stateOf store).token token
+        rw [noSessions token] at status
+        exact absurd (h.symm.trans status) (by simp [Docs.sessionStatus])) fits sent notFixed
+      notRefused
+  obtain ⟨post, path, body⟩ := Docs.loginOf_some asks
+  exact ⟨doc, (Docs.stores_stateOf store).content doc ▸ content, loginId, login, user,
+    password, ((Docs.stores_stateOf store).reader doc user).1 reader, right, arrived, post, path,
+    body⟩
+
+/-- `content_needs_login`, for what a client has of a response, whether or not the response ever
+becomes complete: the connection may be lost after any byte, and the server may crash. When the
+bytes `now` of a body leave, the client has `shownOf before requestId ++ now` of it. If this is not
+the beginning of one of the other bodies that the server sends, it is the beginning of the content
+of a document. And before these bytes left, a request arrived that logs in, with the password that
+the database had for them, a user whom the database named as a reader of the document. -/
+theorem content_needs_login_shown
+    (execution : DbCrashExecution program store history threads machine)
+    (noSessions : ∀ token : Docs.Token, store !! (ascii "sessions", token) = none)
+    {before after : List StreamEvent} {requestId : ReqId} {now : Bytes}
+    (sent : streamOf Limits.default history = before ++ .data requestId now :: after)
+    (notFixed : ∀ fixed ∈ Docs.fixedBodies, ¬ shownOf before requestId ++ now <+: fixed)
+    (notRefused : ∀ why, ¬ shownOf before requestId ++ now <+: (Response.refusal why).body) :
+    ∃ doc : Docs.DocName,
+      shownOf before requestId ++ now <+: (store !! (ascii "contents", doc)).getD [] ∧
+      ∃ (loginId : ReqId) (login : Wandler.Request) (user : Docs.UserName)
+        (password : Docs.Password),
+        (store !! (ascii "readers/" ++ doc, user)).isSome ∧
+        store !! (ascii "passwords", user) = some password ∧
+        .req loginId login ∈ wholeOf before ∧
+        login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user] ∧
+        login.body = password :=
+  content_needs_login_of_parts noSessions (program_parts execution) sent notFixed notRefused
 
 /-- Once the response to a logout has left, a GET request that arrives later with the same token
 does not succeed, in the same run of the server or in a later one. -/
