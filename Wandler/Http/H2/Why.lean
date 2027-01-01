@@ -18,18 +18,33 @@ namespace Wandler.H2
 
 variable {Table : Type} {limits larger : Limits} {hpack : Compression}
 
+/-- A server with the limits `larger` does not have the reason `why` of one with the limits `limits`
+to refuse a message of HTTP/2: the reason is a limit, and `larger` has a larger one. HTTP/2 has no
+chunked bodies, so `Limits.overhead` is not among them, as it is in `Refusal.LiftedBy`. -/
+def LiftedBy (limits larger : Limits) : Refusal → Prop
+  | .malformed => False
+  | .headTooLong => limits.head < larger.head
+  | .bodyTooLong => limits.body < larger.body
+
+theorem LiftedBy.refusal {why : Refusal} (h : LiftedBy limits larger why) :
+    why.LiftedBy limits larger := by
+  cases why with
+  | malformed => exact h
+  | headTooLong => exact h
+  | bodyTooLong => exact .inl h
+
 /-- The reason for a refusal is right. `fields` and `content` are a message that has ended. If the
 reason is `.malformed`, the message is no request that a server with any limits serves. If it is a
 limit, then only servers with a larger one serve it. -/
 theorem Arrives.why {fields : List Field} {content : Bytes} {request : Request} {why : Refusal}
     (refused : Arrives limits fields content (.error why))
     (isRequest : IsRequest fields content request) (supported : Supported larger fields request) :
-    why.LiftedBy limits larger := by
+    LiftedBy limits larger why := by
   have body := supported.body
   rw [isRequest.body_eq] at body
   match why, refused with
   | .headTooLong, long => exact Nat.lt_of_lt_of_le long supported.head
-  | .bodyTooLong, ⟨_, long⟩ => exact .inl (Nat.lt_of_lt_of_le long body)
+  | .bodyTooLong, ⟨_, long⟩ => exact Nat.lt_of_lt_of_le long body
   | .malformed, ⟨fits, fitsBody, noRequest⟩ =>
     exact noRequest request ⟨isRequest, fits, supported.host, by rwa [isRequest.body_eq]⟩
 
@@ -38,7 +53,7 @@ theorem Arrives.why {fields : List Field} {content : Bytes} {request : Request} 
 /-- What two servers make of a message, where `none` is that it goes on: the same, or the first one
 refuses it because of a limit that is larger for the second, or the second one refuses it. -/
 def Verdicts (limits larger : Limits) (verdict verdict' : Option (Except Refusal Request)) : Prop :=
-  verdict = verdict' ∨ (∃ why, verdict = some (.error why) ∧ why.LiftedBy limits larger) ∨
+  verdict = verdict' ∨ (∃ why, verdict = some (.error why) ∧ LiftedBy limits larger why) ∨
     ∃ why, verdict' = some (.error why)
 
 theorem verdicts_arrival (fields : List Field) (content : Bytes) :
@@ -66,7 +81,7 @@ theorem verdicts_arrival (fields : List Field) (content : Bytes) :
 /-- What two servers make of a part of a message with the size `size`, where the limits are `limit`
 and `limit'`. -/
 theorem verdicts_limit {size limit limit' : Nat} {why : Refusal}
-    (lifted : limit < limit' → why.LiftedBy limits larger) :
+    (lifted : limit < limit' → LiftedBy limits larger why) :
     Verdicts limits larger (if limit < size then some (.error why) else none)
       (if limit' < size then some (.error why) else none) := by
   by_cases long' : limit' < size
@@ -92,7 +107,7 @@ inductive StreamWhy (limits larger : Limits) :
       StreamWhy limits larger (some state) (some state) refused served
   /-- The first one has refused the message, because of a limit that is larger for the second. -/
   | first {state : RequestState} {refused : Refusal → Prop} {served : Prop} :
-      (∀ why, refused why → why.LiftedBy limits larger) →
+      (∀ why, refused why → LiftedBy limits larger why) →
       StreamWhy limits larger (some .refused) (some state) refused served
   /-- The second one has refused the message. -/
   | second {state : RequestState} {refused : Refusal → Prop} {served : Prop} :
@@ -100,7 +115,7 @@ inductive StreamWhy (limits larger : Limits) :
 
 theorem StreamWhy.why {state state' : Option RequestState} {refused : Refusal → Prop}
     {served : Prop} (h : StreamWhy limits larger state state' refused served) {why : Refusal}
-    (isRefused : refused why) (isServed : served) : why.LiftedBy limits larger := by
+    (isRefused : refused why) (isServed : served) : LiftedBy limits larger why := by
   cases h with
   | «open» notRefused => exact absurd isRefused (notRefused why)
   | same _ not => exact absurd isServed (not ⟨why, isRefused⟩)
@@ -280,7 +295,7 @@ theorem StreamWhy.started {state state' : Option RequestState} {refused : Refusa
     (started : state = some (.started fields content) ∨ state' = some (.started fields content)) :
     (state = state' ∧ (∀ why, ¬ refused why) ∧ ¬ served) ∨
       (state = some .refused ∧ state' = some (.started fields content) ∧
-        ∀ why, refused why → why.LiftedBy limits larger) ∨
+        ∀ why, refused why → LiftedBy limits larger why) ∨
       (state = some (.started fields content) ∧ state' = some .refused ∧ ¬ served) := by
   cases h with
   | «open» notRefused notServed => exact .inl ⟨rfl, notRefused, notServed⟩
@@ -397,7 +412,7 @@ theorem Agree.receiveData (old : Agree limits larger client requests' arrived ar
       exact old.goesOn (goesOn := .started fields (content ++ data)) (next := client)
         (not_idle_iff.1 idle).2 rfl rfl
         (verdicts_limit (size := (content ++ data).length) (limit := limits.body)
-          (limit' := larger.body) (why := .bodyTooLong) .inl)
+          (limit' := larger.body) (why := .bodyTooLong) id)
         (fun is => by simp only [is, Bool.false_eq_true, ↓reduceIte]; exact outcome_limit)
         (fun is => by simp only [is])
         (fun is => by simp only [is, Bool.false_eq_true, ↓reduceIte]; exact outcome_limit)
@@ -851,7 +866,7 @@ whatever its limits are. -/
 theorem h2Of_why {history later : List NetEvent} {id : ReqId} {why : Refusal} {request : Request}
     (refused : .bad id why ∈ h2Of limits hpack history)
     (served : .req id request ∈ h2Of larger hpack (history ++ later)) :
-    why.LiftedBy limits larger := by
+    LiftedBy limits larger why := by
   have refused : .bad id why ∈ h2Of limits hpack (history ++ later) := by
     unfold h2Of
     rw [h2From_append]
