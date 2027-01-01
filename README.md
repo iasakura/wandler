@@ -246,8 +246,8 @@ closes, or that it returns; tests do.
 A handler can connect to other servers with `tcp.Dial` (`tcp/dial.go`), and then has other functions to
 send and receive than the server has for its clients. Each call waits for at most a minute. The
 history of these connections has the address that the program asked for and the bytes that it gave to
-the network, not who answered and what arrived there. There is no TLS. No model of an application says
-yet what it sends to others.
+the network. It does not say who was there, or whether the bytes arrived. There is no TLS. The models of
+applications say nothing yet of what is sent to others.
 
 The theorems are about handlers that are proved to follow a contract, which includes that they do not
 panic. When another handler panics, the server logs it, answers 500 and closes the connection, and
