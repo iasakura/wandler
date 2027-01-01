@@ -55,9 +55,6 @@ theorem streamOf_snoc (history : List NetEvent) (e : NetEvent) :
 
 /-! ## The events of one response -/
 
-theorem Seen.response_complete (response : Response) :
-    (Seen.complete response).response = response := rfl
-
 theorem wholeOf_partsOf (i : ReqId) (old : Option Seen) (new : Seen) :
     wholeOf (partsOf i old new) =
       if new.ended && !(old.map Seen.ended).getD false then [.resp i new.response] else [] := by
@@ -883,5 +880,203 @@ theorem parts_agree (history : List NetEvent) {before after : List StreamEvent} 
       | cons first tail =>
         simp only [List.cons_append, List.cons.injEq] at hr
         exact ih (by rw [hb, hr.1])
+
+/-! ## The parts are in order -/
+
+theorem partsInOrderFrom_append (past stream more : List StreamEvent) :
+    PartsInOrderFrom past (stream ++ more) ↔
+      PartsInOrderFrom past stream ∧ PartsInOrderFrom (past ++ stream) more := by
+  induction stream generalizing past with
+  | nil => simp [PartsInOrderFrom]
+  | cons event stream ih => simp [PartsInOrderFrom, ih, and_assoc]
+
+theorem partsInOrderFrom_whole (past : List StreamEvent) (events : List Event) :
+    PartsInOrderFrom past (events.map .whole) := by
+  induction events generalizing past with
+  | nil => trivial
+  | cons event events ih => exact ⟨trivial, ih _⟩
+
+/-- The events of one response are in order, if its turn has come, its request has arrived, and the
+history has its head exactly if a head was read before. -/
+theorem partsInOrderFrom_partsOf {stream : List StreamEvent} {i : ReqId} {old : Option Seen}
+    (new : Seen) (turn : InTurn (wholeOf stream) i) (arrived : Arrived (wholeOf stream) i)
+    (head : headOf stream i = old.map Seen.head) :
+    PartsInOrderFrom stream (partsOf i old new) := by
+  rw [partsOf_eq, partsInOrderFrom_append]
+  refine ⟨?_, by split <;> first | exact ⟨trivial, trivial⟩ | trivial⟩
+  unfold partsBefore
+  cases old with
+  | none =>
+    simp only [Option.isNone_none, ↓reduceIte, Option.map_none, Option.getD_none,
+      List.length_nil]
+    rw [partsInOrderFrom_append]
+    refine ⟨⟨⟨turn, arrived, by simpa using head⟩, trivial⟩, ?_⟩
+    split
+    · refine ⟨⟨?_, ?_⟩, trivial⟩
+      · show InTurn (wholeOf (stream ++ [StreamEvent.head i new.head])) i
+        rw [wholeOf_append, show wholeOf [StreamEvent.head i new.head] = [] from rfl,
+          List.append_nil]
+        exact turn
+      · rw [headOf_append]
+        simp [headOf]
+    · trivial
+  | some seen =>
+    simp only [Option.isNone_some, Bool.false_eq_true, ↓reduceIte, List.nil_append,
+      Option.map_some, Option.getD_some]
+    split
+    · exact ⟨⟨turn, by rw [head]; rfl⟩, trivial⟩
+    · trivial
+
+/-- After a response that is complete, the next one of the connection has its turn, and the history
+has no head of it or of a later one. -/
+theorem after_complete {c : Conn} {stream : List StreamEvent} {position : Nat} {old : Option Seen}
+    (response : Response) (turn : answered c (wholeOf stream) = position)
+    (notEnded : (old.map Seen.ended).getD false = false)
+    (heads : ∀ k, headOf stream ⟨c, position + 1 + k⟩ = none) :
+    answered c (wholeOf (stream ++ partsOf ⟨c, position⟩ old (.complete response))) =
+        position + 1 ∧
+      ∀ k, headOf (stream ++ partsOf ⟨c, position⟩ old (.complete response))
+        ⟨c, position + 1 + k⟩ = none := by
+  constructor
+  · rw [wholeOf_append, wholeOf_partsOf, notEnded, answered_append, turn]
+    simp [Seen.complete, answered]
+  · intro k
+    rw [headOf_append, heads, headOf_partsOf_ne (by simp; omega)]
+    rfl
+
+theorem arrived_append_left {stream more : List StreamEvent} {i : ReqId}
+    (arrived : Arrived (wholeOf stream) i) : Arrived (wholeOf (stream ++ more)) i := by
+  rw [wholeOf_append]
+  exact arrived_append.2 (.inl arrived)
+
+/-- The events of responses that are read for the first time are in order. -/
+theorem partsInOrderFrom_fresh (c : Conn) (stream : List StreamEvent) (position : Nat)
+    (methods : List Bytes) (bytes : Bytes)
+    (turn : answered c (wholeOf stream) = position)
+    (heads : ∀ k, headOf stream ⟨c, position + k⟩ = none)
+    (arrived : ∀ k < methods.length, Arrived (wholeOf stream) ⟨c, position + k⟩) :
+    PartsInOrderFrom stream (newPartsFrom c position [] (seenAll methods bytes)) := by
+  induction methods generalizing stream position bytes with
+  | nil => trivial
+  | cons method methods ih =>
+    have here : ∀ seen : Seen, PartsInOrderFrom stream (partsOf ⟨c, position⟩ none seen) :=
+      fun seen => partsInOrderFrom_partsOf seen turn.symm (arrived 0 (by simp))
+        (by simpa using heads 0)
+    simp only [seenAll]
+    cases hp : parseResponse method bytes with
+    | done response rest =>
+      rw [newPartsFrom_nil_cons, partsInOrderFrom_append]
+      refine ⟨here _, ?_⟩
+      obtain ⟨turn', heads'⟩ := after_complete (old := none) response turn rfl
+        (fun k => by simpa [Nat.add_assoc, Nat.add_comm 1] using heads (k + 1))
+      refine ih _ (position + 1) rest turn' heads' fun k lt => ?_
+      have := arrived (k + 1) (by simpa using lt)
+      rw [show position + (k + 1) = position + 1 + k by omega] at this
+      exact arrived_append_left this
+    | bad => trivial
+    | more =>
+      cases seenOf method bytes with
+      | none => trivial
+      | some seen =>
+        rw [Option.toList, newPartsFrom_nil_cons, partsInOrderFrom_append]
+        exact ⟨here seen, trivial⟩
+
+/-- The events of what is read of a connection are in order. -/
+theorem partsInOrderFrom_seenAll (c : Conn) (stream : List StreamEvent) (position : Nat)
+    (methods : List Bytes) (bytes more : Bytes) (noJunk : none ∉ responses methods bytes)
+    (turn : answered c (wholeOf stream) = position + (responses methods bytes).length)
+    (heads : ∀ k, headOf stream ⟨c, position + k⟩ = (seenAll methods bytes)[k]?.map Seen.head)
+    (arrived : ∀ k < methods.length, Arrived (wholeOf stream) ⟨c, position + k⟩) :
+    PartsInOrderFrom stream
+      (newPartsFrom c position (seenAll methods bytes) (seenAll methods (bytes ++ more))) := by
+  induction methods generalizing position bytes with
+  | nil => trivial
+  | cons method methods ih =>
+    simp only [seenAll, responses] at noJunk turn heads ⊢
+    cases hp : parseResponse method bytes with
+    | done response rest =>
+      rw [hp] at noJunk turn heads
+      simp only [List.mem_cons, reduceCtorEq, false_or] at noJunk
+      rw [(parseResponse_stable method).done more hp, newPartsFrom_cons_same]
+      refine ih (position + 1) rest noJunk (by simp at turn; omega) (fun k => ?_) fun k lt => ?_
+      · have := heads (k + 1)
+        rw [show position + (k + 1) = position + 1 + k by omega] at this
+        simpa using this
+      · have := arrived (k + 1) (by simpa using lt)
+        rwa [show position + (k + 1) = position + 1 + k by omega] at this
+    | bad => rw [hp] at noJunk; simp at noJunk
+    | more =>
+      rw [hp] at turn heads
+      simp only [List.length_nil, Nat.add_zero] at turn
+      have head0 : headOf stream ⟨c, position⟩ =
+          (seenOf method bytes).toList.head?.map Seen.head := by
+        have := heads 0
+        rw [Nat.add_zero] at this
+        rw [this]
+        cases seenOf method bytes <;> rfl
+      have here : ∀ seen : Seen, PartsInOrderFrom stream
+          (partsOf ⟨c, position⟩ (seenOf method bytes).toList.head? seen) :=
+        fun seen => partsInOrderFrom_partsOf seen turn.symm (arrived 0 (by simp)) head0
+      have tail : (seenOf method bytes).toList.tail = [] := by
+        cases seenOf method bytes <;> rfl
+      cases hp' : parseResponse method (bytes ++ more) with
+      | more =>
+        cases seenOf method (bytes ++ more) with
+        | none => cases (seenOf method bytes).toList <;> trivial
+        | some seen =>
+          rw [Option.toList, newPartsFrom, partsInOrderFrom_append]
+          exact ⟨here seen, trivial⟩
+      | bad => cases (seenOf method bytes).toList <;> trivial
+      | done response rest =>
+        rw [newPartsFrom, tail, partsInOrderFrom_append]
+        refine ⟨here _, ?_⟩
+        have notEnded : ((seenOf method bytes).toList.head?.map Seen.ended).getD false = false := by
+          cases hseen : seenOf method bytes with
+          | none => rfl
+          | some seen => simp [seenOf_ended hseen]
+        obtain ⟨turn', heads'⟩ := after_complete response turn notEnded fun k => by
+          have := heads (k + 1)
+          rw [show position + (k + 1) = position + 1 + k by omega] at this
+          rw [this]
+          cases seenOf method bytes <;> rfl
+        refine partsInOrderFrom_fresh c _ (position + 1) methods rest turn' heads' fun k lt => ?_
+        have := arrived (k + 1) (by simpa using lt)
+        rw [show position + (k + 1) = position + 1 + k by omega] at this
+        exact arrived_append_left this
+
+theorem partsInOrder_append (stream more : List StreamEvent) :
+    PartsInOrder (stream ++ more) ↔ PartsInOrder stream ∧ PartsInOrderFrom stream more := by
+  simp [PartsInOrder, partsInOrderFrom_append]
+
+/-- The parts that `streamOf` reads are in order, whatever the bytes: a part belongs to the next
+response of its connection to be complete, to a request that has arrived, and the head of a
+response comes once, before its content. -/
+theorem partsInOrder_streamOf (history : List NetEvent) : PartsInOrder (streamOf history) := by
+  induction history using snocInduction with
+  | nil => trivial
+  | snoc history e ih =>
+    rw [streamOf_snoc, partsInOrder_append]
+    refine ⟨ih, ?_⟩
+    cases e with
+    | accept c => exact partsInOrderFrom_whole _ _
+    | close c => exact partsInOrderFrom_whole _ _
+    | recv c d => exact partsInOrderFrom_whole _ _
+    | send c d =>
+      simp only [streamAt]
+      by_cases hj : SentJunk c history
+      · rw [ite_eq_left hj]; trivial
+      rw [ite_eq_right hj, partsInOrderFrom_append, newParts_eq, seenOn_send]
+      refine ⟨partsInOrderFrom_seenAll c _ 0 _ _ d (SentJunk.all hj) ?_ (fun k => ?_)
+        fun k lt => ?_, partsInOrderFrom_whole _ _⟩
+      · rw [wholeOf_streamOf, answered_of_not_sentJunk c history hj, Nat.zero_add]
+        rfl
+      · rw [Nat.zero_add]
+        exact (seen_streamOf c history hj k).1
+      · rw [Nat.zero_add, wholeOf_streamOf]
+        rw [List.length_map] at lt
+        have mem := inEvent_mem c history k _ (List.getElem?_eq_getElem lt)
+        cases hm : (requestsOn c history)[k] with
+        | none => rw [hm] at mem; exact .inr mem
+        | some request => rw [hm] at mem; exact .inl ⟨request, mem⟩
 
 end Wandler
