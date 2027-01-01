@@ -29,8 +29,15 @@ type Write struct {
 //
 // The model takes a transaction to happen at two moments: Begin takes the snapshot at a moment
 // between its call and its return, and Commit writes at a moment between its call and its
-// return. The database must fit that: see Txn. It must also keep what it has committed. SQL
-// says which settings of which databases do so.
+// return. The database must fit that: see Txn. It must also keep what it has committed.
+//
+// The only Store here is Memory. One on a real database would keep a transaction of the
+// database open from Begin to Commit, at the level that the database calls snapshot isolation
+// (REPEATABLE READ in PostgreSQL), and would have to see to three things. The database takes
+// the snapshot when Begin says, which for many is at the first read and not at BEGIN. A
+// removed key stays a row that says so, because a database finds a conflict by a row that
+// both transactions wrote. And an error of COMMIT that does not say that the database rolled
+// back is Unknown.
 type Store interface {
 	// Begin starts a transaction and takes its snapshot: what every transaction that
 	// committed before some moment has written, and nothing else. That moment is between the

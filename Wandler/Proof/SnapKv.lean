@@ -11,8 +11,8 @@ decides from its snapshot.
 * `wp_Get` returns what the key has in the snapshot, unless the transaction has lost its snapshot
   (`SnapTxn.Read`). The code cannot tell which before `Commit`.
 * `wp_Commit` takes the action `commit`, for a transaction that, if it still has its snapshot,
-  writes what the model's transaction decides to write. If it returns `snapCommitted`, the
-  transaction had its snapshot, so what its `Get`s returned was right.
+  writes what the model's transaction decides to write (`SnapTxn.Tries`). If it returns
+  `snapCommitted`, the transaction had its snapshot, so what its `Get`s returned was right.
 -/
 module
 
@@ -141,39 +141,33 @@ theorem wp_Begin (requestId : ReqId)
   iapply HΦ $$ %t %snapshot
   iframe Ht Hleft
 
-/-- `Commit` ends a try of the transaction `body` that began with `snapshot`. The transaction
-`txn` of the program has lost its snapshot, or it has `snapshot` and writes what `body` decides
-to write. If it is committed, it had its snapshot, and the request goes on with what `body`
-returns. If the database refused, the request goes on with `otherwise`, and if the database does
-not say, with `unknown`. -/
+/-- `Commit` ends a try of the transaction `body` of the model (`SnapTxn.Tries`). If it is
+committed, the request goes on with what `body` returns. If the database refused, the request goes
+on with `otherwise`, and if the database does not say, with `unknown`. -/
 theorem wp_Commit (body : Transaction SnapKey (Option GoString) Outcome)
     (next : Option Outcome → Procedure (Snapshot.Action SnapKey (Option GoString))
       (Snapshot.Result SnapKey (Option GoString) Choice))
     (unknown otherwise : Procedure (Snapshot.Action SnapKey (Option GoString))
       (Snapshot.Result SnapKey (Option GoString) Choice))
     (requestId : ReqId) (t : w64) (snapshot : Option (Nat × SnapStore)) (txn : SnapTxn)
-    (kept : txn.snapshot = none ∨ txn.snapshot = snapshot)
-    (decided : ∀ (start : Nat) (view : SnapStore), txn.snapshot = some (start, view) →
-      txn.writes = (body view).writes) :
+    (outcome : Outcome) (tries : txn.Tries snapshot body outcome) :
     {{ Snapshot.inDatabase (GF := GF) initial procedure names ∗
         (Snapshot.app initial procedure).isApp names ∗ snapTxn t txn ∗
         (Snapshot.app initial procedure).remaining names requestId
           (Snapshot.attemptAfter body next unknown otherwise (Snapshot.beginResult snapshot)) }}
       (App (Val (@! Commit)) (Val #t))
-    {{ (outcome : w64), RET #outcome;
-        (⌜outcome = snapCommitted⌝ ∗ ∃ (start : Nat) (view : SnapStore),
-          ⌜txn.snapshot = some (start, view)⌝ ∗
-          (Snapshot.app initial procedure).remaining names requestId
-            (next (some (body view).outcome))) ∨
-        (⌜outcome = snapFailed⌝ ∗
+    {{ (code : w64), RET #code;
+        (⌜code = snapCommitted⌝ ∗
+          (Snapshot.app initial procedure).remaining names requestId (next (some outcome))) ∨
+        (⌜code = snapFailed⌝ ∗
           (Snapshot.app initial procedure).remaining names requestId otherwise) ∨
-        (⌜outcome = snapUnknown⌝ ∗
+        (⌜code = snapUnknown⌝ ∗
           (Snapshot.app initial procedure).remaining names requestId unknown) }} := by
   wp_start as ⟨#Hdb, #Happ, Ht, Hleft⟩
   cases snapshot with
   | none =>
     -- `Begin` failed: the request is already at `otherwise`
-    have lost : txn.snapshot = none := kept.elim id id
+    have lost : txn.snapshot = none := tries.kept.elim id id
     simp only [Snapshot.beginResult, Snapshot.attemptAfter]
     iapply Snapshot.wp_commit_lost initial procedure names t txn lost Φ $$ Hdb Ht
     iapply HΦ $$ %snapFailed
@@ -182,31 +176,30 @@ theorem wp_Commit (body : Transaction SnapKey (Option GoString) Outcome)
     ipureintro; rfl
   | some taken =>
     obtain ⟨start, view⟩ := taken
-    have same (writes : SnapStore) (isDecided : (body view).writes = writes) (start' : Nat)
-        (view' : SnapStore) (has : txn.snapshot = some (start', view')) :
-        start' = start ∧ txn.writes = writes := by
-      have here : txn.snapshot = some (start, view) := kept.elim (fun lost => by
-        rw [lost] at has; cases has) id
-      cases has.symm.trans here
-      exact ⟨rfl, (decided start view here).trans isDecided⟩
     have had (isSome : txn.snapshot.isSome) : txn.snapshot = some (start, view) :=
-      kept.elim (fun lost => by rw [lost] at isSome; cases isSome) id
+      tries.kept.elim (fun lost => by rw [lost] at isSome; cases isSome) id
+    have same (start' : Nat) (view' : SnapStore) (has : txn.snapshot = some (start', view')) :
+        start' = start ∧ txn.writes = (body view).writes := by
+      have here := had (by rw [has]; rfl)
+      cases has.symm.trans here
+      exact ⟨rfl, (tries.decided start view here).1⟩
     cases decidedAs : body view with
-    | done outcome =>
+    | done result =>
       simp only [Snapshot.beginResult, Snapshot.attemptAfter, decidedAs]
       iapply Snapshot.wp_commit initial procedure names requestId start ∅ _ t txn
-        (same ∅ (by rw [decidedAs]; rfl)) Φ $$ Hdb Happ Ht Hleft
+        (fun start' view' has => by
+          have := same start' view' has
+          rwa [decidedAs] at this) Φ $$ Hdb Happ Ht Hleft
       isplit
       · iintro %isSome Hleft
         dsimp only
+        obtain rfl : result = outcome := by
+          have := (tries.decided start view (had isSome)).2
+          rwa [decidedAs] at this
         iapply HΦ $$ %snapCommitted
         ileft
-        isplit
-        · ipureintro; rfl
-        iexists start, view
-        simp only [decidedAs, Decision.outcome]
         iframe Hleft
-        ipureintro; exact had isSome
+        ipureintro; rfl
       isplit
       · iintro Hleft
         dsimp only
@@ -216,21 +209,22 @@ theorem wp_Commit (body : Transaction SnapKey (Option GoString) Outcome)
         ipureintro; rfl
       · iintro %impossible
         exact absurd rfl impossible.2
-    | write writes outcome =>
+    | write writes result =>
       simp only [Snapshot.beginResult, Snapshot.attemptAfter, decidedAs]
       iapply Snapshot.wp_commit initial procedure names requestId start writes _ t txn
-        (same writes (by rw [decidedAs]; rfl)) Φ $$ Hdb Happ Ht Hleft
+        (fun start' view' has => by
+          have := same start' view' has
+          rwa [decidedAs] at this) Φ $$ Hdb Happ Ht Hleft
       isplit
       · iintro %isSome Hleft
         dsimp only
+        obtain rfl : result = outcome := by
+          have := (tries.decided start view (had isSome)).2
+          rwa [decidedAs] at this
         iapply HΦ $$ %snapCommitted
         ileft
-        isplit
-        · ipureintro; rfl
-        iexists start, view
-        simp only [decidedAs, Decision.outcome]
         iframe Hleft
-        ipureintro; exact had isSome
+        ipureintro; rfl
       isplit
       · iintro Hleft
         dsimp only

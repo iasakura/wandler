@@ -26,9 +26,9 @@ What the model assumes of the real database: `Begin` takes the snapshot at one m
 call and its return, the snapshot has what every transaction that committed before that moment
 wrote and nothing else, a commit takes effect at one moment between the call of `Commit` and its
 return, it does so only without a conflict, a `Commit` that failed has written nothing, and
-nothing else changes the database. `snapkv/store/sql.go` says which settings of which databases
-give that. The model has no crash of the server or of the database, and no other program that
-writes.
+nothing else changes the database. `snapkv/store/client.go` says the same of a `Store`; the only
+one so far is in memory. The model has no crash of the server or of the database, and no other
+program that writes.
 
 When the program starts, the database may hold anything, and no commit is recorded: the record is
 there for the transactions of the program, which all begin later.
