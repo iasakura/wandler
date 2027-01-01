@@ -84,15 +84,6 @@ theorem ownTable_eq (d : Loc) (table : Hpack.Table) :
       "Hs" ∷ entries ↦* table.entries.reverse.map Wandler.Field.toHpack ∗
       "Hcap" ∷ ownSliceCap Field entries (DFrac.own 1)) := rfl
 
-theorem wp_clone (s : GoString) :
-    {{ (True : IProp GF) }} (App (Val (@! clone)) (Val #s)) {{ RET #s; True }} := by
-  wp_start
-  wp_auto
-  wp_apply wp_string_to_bytes as %sl ⟨Hs, -⟩
-  wp_apply wp_bytes_to_string $$ Hs as -
-  iapply HΦ
-  itrivial
-
 theorem wp_entrySize (field : Wandler.Field) :
     {{ (True : IProp GF) }} (App (Val (@! entrySize)) (Val #field.toHpack))
     {{ RET #(W64 (Hpack.entrySize field : Int));
@@ -106,6 +97,38 @@ theorem wp_entrySize (field : Wandler.Field) :
   iapply HΦ
   ipureintro
   exact ⟨Hname, Hvalue⟩
+
+theorem wp_fits (field : Wandler.Field) (limit : w64) :
+    {{ (True : IProp GF) }} (App (App (Val (@! fits)) (Val #field.toHpack)) (Val #limit))
+    {{ RET #(decide (Hpack.entrySize field ≤ uint.nat limit)); True }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_string_len as %Hname
+  wp_apply wp_string_len as %Hvalue
+  -- The result is out of the way, so that `decide` stands for a comparison of the program only.
+  obtain ⟨fit, Hfit⟩ : ∃ fit, fit = decide (Hpack.entrySize field ≤ uint.nat limit) := ⟨_, rfl⟩
+  rw [← Hfit]
+  unfold Hpack.entrySize at Hfit
+  by_cases h₁ : field.name.length ≤ uint.nat limit
+  case neg =>
+    rw [decide_false_of (by omega)] at Hfit
+    rw [decide_false_of (by word), Hfit]
+    wp_auto
+    iapply HΦ; itrivial
+  rw [decide_true_of (by word)]
+  wp_auto
+  by_cases h₂ : field.value.length ≤ uint.nat limit - field.name.length
+  case neg =>
+    rw [decide_false_of (by omega)] at Hfit
+    rw [decide_false_of (by word), Hfit]
+    wp_auto
+    iapply HΦ; itrivial
+  rw [decide_true_of (by word)]
+  wp_auto
+  rw [show decide (uint.Z (W64 32) ≤ uint.Z (limit - W64 (field.name.length : Int) -
+      W64 (field.value.length : Int))) = fit by
+    rw [Hfit]; exact decide_eq_decide.2 (by constructor <;> intro <;> word)]
+  iapply HΦ; itrivial
 
 theorem wp_Decoder_evict (d : Loc) (table : Hpack.Table) (size : w64)
     (hsize : Hpack.listSize table.entries ≤ Hpack.maxTable) :
@@ -248,20 +271,19 @@ theorem wp_Decoder_lookup (d : Loc) (table : Hpack.Table) (index : w64) :
   ipureintro; trivial
 
 theorem wp_Decoder_insert (d : Loc) (table : Hpack.Table) (field : Wandler.Field)
-    (hsize : Hpack.listSize table.entries ≤ table.maxSize) (hmax : table.maxSize ≤ Hpack.maxTable)
-    (hfield : Hpack.entrySize field < 2 ^ 64) :
+    (hsize : Hpack.listSize table.entries ≤ table.maxSize) (hmax : table.maxSize ≤ Hpack.maxTable) :
     {{ (ownTable d table : IProp GF) }}
       (App (Val (d @!! go.GoType.PointerType Decoder.ty @!! go!"insert")) (Val #field.toHpack))
     {{ RET #(); ownTable d (table.insert field) }} := by
   wp_start as Hd
-  wp_auto
-  wp_apply wp_entrySize as -
   unfold ownTable
   icases Hd with ⟨%entries, Hd, Hs, Hcap⟩
   wp_auto
+  wp_apply wp_fits field (W64 (table.maxSize : Int))
   rw [Hpack.maxTable] at hmax
+  rw [show uint.nat (W64 (table.maxSize : Int)) = table.maxSize by word]
   by_cases Hlarge : table.maxSize < Hpack.entrySize field
-  · rw [decide_true_of (by word)]
+  · rw [decide_false_of (by omega)]
     wp_auto
     ihave Hd : (ownTable d table : IProp GF) $$ [Hd Hs Hcap]
     · unfold ownTable; iexists entries; iframe
@@ -271,8 +293,9 @@ theorem wp_Decoder_insert (d : Loc) (table : Hpack.Table) (field : Wandler.Field
     iapply HΦ
     rw [Hpack.Table.insert, ite_eq_right (by omega)]
     iexact Hd
-  rw [decide_false_of (by word)]
+  rw [decide_true_of (by omega)]
   wp_auto
+  wp_apply wp_entrySize as -
   ihave Hd : (ownTable d table : IProp GF) $$ [Hd Hs Hcap]
   · unfold ownTable; iexists entries; iframe
   wp_apply wp_Decoder_evict d table _ (by rw [Hpack.maxTable]; omega) $$ Hd as Hd
@@ -289,8 +312,6 @@ theorem wp_Decoder_insert (d : Loc) (table : Hpack.Table) (field : Wandler.Field
   unfold ownTable
   icases Hd with ⟨%entries, Hd, Hs, Hcap⟩
   wp_auto
-  wp_apply wp_clone
-  wp_apply wp_clone
   wp_apply wp_slice_literal
   isplitr
   · ipureintro; rfl

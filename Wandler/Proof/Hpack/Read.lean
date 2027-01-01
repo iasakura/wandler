@@ -416,6 +416,15 @@ theorem wp_readHuffman (encoded : GoString) :
 
 /-! ## Strings -/
 
+theorem wp_clone (s : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! clone)) (Val #s)) {{ RET #s; True }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_string_to_bytes as %sl ⟨Hs, -⟩
+  wp_apply wp_bytes_to_string $$ Hs as -
+  iapply HΦ
+  itrivial
+
 theorem wp_readString (s : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! readString)) (Val #s))
     {{ (string rest : GoString) (ok : Bool), RET (PairV (PairV #string #rest) #ok);
@@ -468,6 +477,7 @@ theorem wp_readString (s : GoString) :
     wp_auto
     rw [slice_to Hl]
     wp_auto
+    wp_apply wp_clone
     wp_apply wp_string_len as -
     rw [slice_from Hl]
     wp_auto

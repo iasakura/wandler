@@ -3,4 +3,4 @@
 # sync, which Perennial translates.
 translate = ["*", "!logPanic", "!unixTime"]
 trusted = ["logPanic", "unixTime"]
-imports = ["!*", "github.com/iasakura/wandler/tcp", "sync"]
+imports = ["!*", "github.com/iasakura/wandler/hpack", "github.com/iasakura/wandler/tcp", "sync"]

@@ -33,10 +33,10 @@ jobs:
           test -z "$(git status --porcelain)"
       - name: Go tests
         run: |
-          test -z "$(gofmt -l ./*.go tcp clock hpack kv snapkv cmd examples)"
+          test -z "$(gofmt -l ./*.go tcp clock hpack h2 kv snapkv cmd examples)"
           go vet ./*.go
-          go vet ./tcp/... ./clock ./hpack ./kv/... ./snapkv/... ./cmd/... ./examples/...
-          go test -race . ./tcp/... ./clock ./hpack ./kv/... ./snapkv/... ./cmd/... ./examples/...
+          go vet ./tcp/... ./clock ./hpack ./h2 ./kv/... ./snapkv/... ./cmd/... ./examples/...
+          go test -race . ./tcp/... ./clock ./hpack ./h2 ./kv/... ./snapkv/... ./cmd/... ./examples/...
         env:
           WANDLER_MODEL: ${{ github.workspace }}/.lake/build/bin/model
       # Once each: this checks that they run, not how fast.
