@@ -5,6 +5,8 @@ The functions of `tcp/dial.go`, for the proofs of applications that call other s
 `Dial` is the start of a call that the model makes with `Procedure.ask`. What is left to do then is
 `Procedure.await`, which `App.answerCall` and `App.failCall` take. A proof that needs the
 connections in another way uses the specifications of `Wandler/Dial/Specs.lean`.
+
+`DialKept`, `LostDialed` and `KeepDialed` are in `Wandler/Proof/Keep.lean`.
 -/
 module
 

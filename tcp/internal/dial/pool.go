@@ -25,7 +25,8 @@ var past = time.Unix(1, 0)
 // What a server sends without a request could be taken for the response to the next one. So a line on
 // which something has arrived since the last response, data or its end, is closed and not used again.
 // Inside TLS there can be such data in two places: what package crypto/tls has read already is found when
-// the line is added, and what it has not read when the line is taken.
+// the line is added, and what it has not read when the line is taken. Only if it has read a part of a TLS
+// record, and the rest is still under way, nobody notices.
 type Pool struct {
 	mu    sync.Mutex
 	lines []*resting // the one that was added last is last
@@ -39,8 +40,8 @@ type resting struct {
 
 // Take takes a line to addr from pool, the one that was used last. It returns nil if there is none.
 //
-// Nothing has arrived on that line when Take looks. What arrives from then on counts as sent after the
-// loan began, also if it was under way already.
+// Nothing that could be read has arrived on that line when Take looks. What arrives from then on counts as
+// sent after the loan began, also if it was under way already.
 func (pool *Pool) Take(addr string, tls bool) *Conn {
 	for {
 		r := pool.last(addr, tls)

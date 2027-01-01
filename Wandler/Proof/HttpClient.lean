@@ -575,7 +575,8 @@ theorem wp_isIdempotent (question : Wandler.Request) :
   erw [decide_false_of H5]
   wp_auto
   rw [show decide question.Idempotent = decide (question.method = go!"DELETE") from decide_eq_decide.2
-    ⟨fun h => ((((names.1 h).resolve_left H1).resolve_left H2).resolve_left H3).resolve_left H4 |>.resolve_left H5,
+    ⟨fun h => ((((names.1 h).resolve_left H1).resolve_left H2).resolve_left H3).resolve_left H4
+        |>.resolve_left H5,
       fun h => names.2 (.inr (.inr (.inr (.inr (.inr h)))))⟩]
   iapply HΦ; itrivial
 

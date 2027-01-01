@@ -383,6 +383,11 @@ end of the connection ends the body, they do not say that the other server ended
 `tcp.EndedDialed` finds that out, inside TLS too, and the history does not have it. A model cannot tell
 either whether the other server has got a request that has no response.
 
+Requests for different clients can follow each other on one TCP connection, as in most HTTP clients. So
+`Ask` is not for a server that takes a whole connection for logged in after one request on it, as some do
+with NTLM or Kerberos (RFC 4559). HTTP forbids that, unless the connection is secured and for one client
+only (RFC 9110, 3.3).
+
 The theorems are about handlers that are proved to follow a contract, which includes that they do not
 panic. When another handler panics, the server logs it, answers 500 and closes the connection, and
 other connections go on. A panic in a goroutine that a handler starts ends the program, as with
