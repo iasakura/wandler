@@ -82,8 +82,11 @@ func (w *ResponseWriter) WriteHeader(status uint64) {
 // Connection, which the server writes itself. The value must have no control characters and no
 // blanks at its ends. AddHeader panics on any other field, so a handler that takes a name or a
 // value from the client must ask ValidHeader first.
+//
+// The name is kept and sent in lower case. The case of a name has no meaning (RFC 9110, 5.1), and
+// HTTP/2 allows lower case only (RFC 9113, 8.2), so a response is the same in every version.
 func (w *ResponseWriter) AddHeader(name string, value string) {
-	f := Field{Name: name, Value: value}
+	f := Field{Name: lower(name), Value: value}
 	if !isAddable(f) {
 		panic("wandler: invalid header field")
 	}

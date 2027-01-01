@@ -582,7 +582,7 @@ theorem methods_ends {methods : List Bytes} (some_method : methods ≠ [])
 
 theorem allow_addable {methods : List Bytes} (some_method : methods ≠ [])
     (tokens : ∀ method ∈ methods, method ≠ [] ∧ method.all Byte.isToken) :
-    (⟨ascii "Allow", (ascii ", ").intercalate methods⟩ : Field).Addable := by
+    (⟨ascii "allow", (ascii ", ").intercalate methods⟩ : Field).Addable := by
   obtain ⟨hall, ⟨b, rest, hfirst, hb⟩, ⟨b', rest', hlast, hb'⟩⟩ := methods_ends some_method tokens
   refine ⟨⟨List.cons_ne_nil _ _, rfl, hall, ?_⟩, rfl⟩
   dsimp only
@@ -603,7 +603,7 @@ theorem routing_refused_valid {routes : List (Route Handler)} (tokens : MethodsA
       cases h
       refine ⟨by simp [Response.noBody], fun field hfield => ?_⟩
       obtain rfl := List.mem_singleton.1 hfield
-      refine allow_addable (fun h => hne h) fun method hm => ?_
+      refine ⟨allow_addable (fun h => hne h) fun method hm => ?_, rfl⟩
       obtain ⟨route, mem, -, rfl⟩ := mem_allowedMethods.1 hm
       exact tokens route mem
 

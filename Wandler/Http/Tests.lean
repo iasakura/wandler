@@ -66,12 +66,12 @@ example : ∃ tree, Rfc9112.IsRequest get tree ∧ Supported get tree ∧ tree.t
 
 def cookie : Response where
   status := 200
-  fields := [⟨ascii "Set-Cookie", ascii "a=1"⟩, ⟨ascii "Set-Cookie", ascii "b=2; Path=/"⟩]
+  fields := [⟨ascii "set-cookie", ascii "a=1"⟩, ⟨ascii "set-cookie", ascii "b=2; Path=/"⟩]
   body := ascii "hi"
 
 #guard cookie.Valid
-#guard cookie.render true = ascii ("HTTP/1.1 200 \r\nContent-Length: 2\r\nSet-Cookie: a=1\r\n" ++
-  "Set-Cookie: b=2; Path=/\r\nConnection: close\r\n\r\nhi")
+#guard cookie.render true = ascii ("HTTP/1.1 200 \r\nContent-Length: 2\r\nset-cookie: a=1\r\n" ++
+  "set-cookie: b=2; Path=/\r\nConnection: close\r\n\r\nhi")
 #guard parseResponse (cookie.render true ++ ascii "rest") = .done cookie (ascii "rest")
 
 /-! Responses, as RFC 9112 delimits them. -/
@@ -90,10 +90,10 @@ def response (s : String) : Parse Response := parseResponse (ascii s)
 
 /-! Responses without a body: the statuses 204 and 304. -/
 
-def notModified : Response := { status := 304, fields := [⟨ascii "ETag", ascii "\"1\""⟩], body := [] }
+def notModified : Response := { status := 304, fields := [⟨ascii "etag", ascii "\"1\""⟩], body := [] }
 
 #guard notModified.Valid
-#guard notModified.render false = ascii "HTTP/1.1 304 \r\nETag: \"1\"\r\n\r\n"
+#guard notModified.render false = ascii "HTTP/1.1 304 \r\netag: \"1\"\r\n\r\n"
 #guard parseResponse (notModified.render true ++ ascii "rest") = .done notModified (ascii "rest")
 -- a handler may not give them a body
 #guard ¬ ({ status := 204, body := ascii "x" } : Response).Valid
