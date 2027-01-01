@@ -5,6 +5,10 @@ From proofs in Iris to runs of a program.
 the network's record is `history` and the threads are in the state `threads`. It is defined by the
 operational semantics alone. `App.adequacy` turns a proof in Iris about a program that serves the
 application `A` into statements about its executions.
+
+`Execution` and `App.adequacy` are for a machine whose only extension is the network.
+`App.adequacy_on` is the same theorem for any machine that has the network, from which
+`App.adequacy` follows; `Wandler/Kv/Adequacy.lean` uses it for a machine with a database.
 -/
 module
 
@@ -19,6 +23,108 @@ noncomputable section
 namespace Wandler
 
 open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
+
+/-- One slot for each camera that the proofs use, on any machine. -/
+def serverGF [GooseExts] : BundledGFunctors := fun
+  | 0 => ⟨AllURF⟩
+  | 1 => ⟨InvMapF⟩
+  | 2 => ⟨constOF CoPsetDisjL⟩
+  | 3 => ⟨constOF (DisjointLeibnizSet PosSet)⟩
+  | 4 => ⟨Auth.AuthURF (constOF Credit)⟩
+  | 5 => ⟨constOF (NaHeapUR Loc val)⟩
+  | 6 => ⟨constOF (HeapView proph_id (Agree (DiscreteO (List val))) (GMap proph_id))⟩
+  | 7 => ⟨GhostVarF (GMap GoString Bool)⟩
+  | _ => ⟨constOF Unit⟩
+
+/-! ## Any machine that has the network
+
+A machine is a list of extensions. The theorem of this section is for any list that has `tcp`:
+the proof about the program gets, besides the resources of the application, whatever the other
+extensions give a program when it starts (`Start`). -/
+
+section machine
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
+variable [GoGlobalContext] [lctx : GoLocalContext]
+variable {GF : BundledGFunctors}
+
+omit [GoGlobalContext] lctx in
+theorem tcpHalf_of_ctx [G : GooseGlobalGS .hasLC GF] (w : ExtsGlobalState exts) :
+    extsGlobalCtx (GF := GF) w ⊢ tcpHalf (extGlobalGS tcpExt) (extGlobal tcpExt w) := by
+  iintro Hw
+  icases HasExt.globalCtx_acc (X := tcpExt) w $$ Hw with ⟨Hh, -⟩
+  iexact Hh
+
+/-- `App.adequacy`, for a machine with more extensions: `program` starts in the state `σ` of its
+machine and `g` of the world, where the extensions are in initial states, and runs to `threads`
+and `machine`. `start` says what the start gives: the empty record of the network, and `Start`. -/
+theorem App.adequacy_on [GooseGpreS GF] (A : App) [Pos.Countable A.State]
+    [Pos.Countable A.Result] (program : Expr) (σ : state) (g : GlobalState)
+    (initGlobal : extsInitgP g.globalWorld) (initLocal : extsInitP σ.world g.globalWorld)
+    (goLctx : σ.goState.goLctx = lctx) (oneThread : σ.threads = 1)
+    (noPackage : σ.goState.packageState = ∅)
+    (Start : ∀ [HeapGS .hasLC GF], IProp GF)
+    (start : ∀ [HeapGS .hasLC GF],
+      extsGlobalStart (GF := GF) g.globalWorld ∗ extsLocalStart (GF := GF) σ.world ⊢
+        tcpHalf (extGlobalGS tcpExt) [] ∗ Start)
+    (proof : ∀ [hG : HeapGS .hasLC GF] (names : AppNames),
+      hG.goose_localGS.goose_go_local_context = lctx →
+      ⊢@{IProp GF} httpInv (Contract.ofApp A names).toOrdered -∗ A.isApp names -∗
+        A.modelState names A.initial -∗ Start -∗
+        ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
+    {steps : Nat} {observations : List Observation} {threads : List Expr} {machine : CfgState}
+    (run : RealNsteps steps ([program], ((σ, g) : CfgState)) observations (threads, machine)) :
+    (Wf (httpOf (extGlobal tcpExt machine.2.globalWorld)) ∧
+        A.Produces (httpOf (extGlobal tcpExt machine.2.globalWorld))) ∧
+      ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
+  -- the resources of `A`, from the empty record of the network
+  have resources [hG : HeapGS .hasLC GF] :
+      ⊢@{IProp GF} extsGlobalStart (GF := GF) g.globalWorld -∗
+        extsLocalStart (GF := GF) σ.world ={⊤}=∗
+        ∃ names : AppNames, httpInv (Contract.ofApp A names).toOrdered ∗ A.isApp names ∗
+          A.modelState names A.initial ∗ Start := by
+    iintro Hg Hl
+    icases start $$ [Hg Hl] with ⟨Hh, Hstart⟩
+    · iframe Hg Hl
+    imod A.start with ⟨%names, Hstate, #Happ, Hinv⟩
+    rw [← Contract.toOrdered_inv]
+    imod httpInv_alloc $$ Hh Hinv with Hhttp
+    imodintro
+    iexists names
+    iframe # ∗
+  have below : RealThreadsBelow (steps + 2) steps ([program], ((σ, g) : CfgState)) := by
+    intro k κs ρ hk h
+    have := real_nsteps_threads h
+    simp only at *
+    omega
+  refine ⟨?_, ?_⟩
+  · refine goose_invariance (GF := GF) (steps + 1) (steps + 2) program σ g
+      (fun w => Wf (httpOf (extGlobal tcpExt w)) ∧ A.Produces (httpOf (extGlobal tcpExt w)))
+      initGlobal initLocal ?_ run (by omega) oneThread below
+    intro hG _ _ Hlctx
+    iintro Hg Hl Hgs _
+    rw [noPackage]
+    imod resources $$ Hg Hl with ⟨%names, #Hhttp, #Happ, Hstate, Hstart⟩
+    imodintro
+    isplitl [Hgs Hstate Hstart]
+    · iapply wp_wand $$ [Hgs Hstate Hstart]
+      · iapply proof names (Hlctx.trans goLctx) $$ Hhttp Happ Hstate Hstart Hgs
+      · iintro %v _; itrivial
+    · iintro %w Hw
+      ihave Hw := tcpHalf_of_ctx w $$ Hw
+      iapply ofApp_good A names $$ Hhttp Happ Hw
+  · have := goose_adequacy (GF := GF) (steps + 1) (steps + 2) program σ g (fun v => v = #())
+      (fun p h => intoVal_ne_PanicV () p h.symm)
+      initGlobal initLocal ?_ steps observations threads machine run (by omega)
+      oneThread below
+    · exact fun thread h => ⟨this.2.1 thread h, this.2.2 thread h⟩
+    intro hG _ _ Hlctx
+    iintro Hg Hl Hgs _
+    rw [noPackage]
+    imod resources $$ Hg Hl with ⟨%names, #Hhttp, #Happ, Hstate, Hstart⟩
+    imodintro
+    iapply proof names (Hlctx.trans goLctx) $$ Hhttp Happ Hstate Hstart Hgs
+
+end machine
 
 /-! ## The machine: a computer whose only extension is the network -/
 
@@ -61,18 +167,6 @@ def Execution [GoGlobalContext] [GoLocalContext] (program : Expr) (history : Lis
 
 /-! ## Adequacy -/
 
-/-- One slot for each camera that the proofs use. -/
-def serverGF : BundledGFunctors := fun
-  | 0 => ⟨AllURF⟩
-  | 1 => ⟨InvMapF⟩
-  | 2 => ⟨constOF CoPsetDisjL⟩
-  | 3 => ⟨constOF (DisjointLeibnizSet PosSet)⟩
-  | 4 => ⟨Auth.AuthURF (constOF Credit)⟩
-  | 5 => ⟨constOF (NaHeapUR Loc val)⟩
-  | 6 => ⟨constOF (HeapView proph_id (Agree (DiscreteO (List val))) (GMap proph_id))⟩
-  | 7 => ⟨GhostVarF (GMap GoString Bool)⟩
-  | _ => ⟨constOF Unit⟩
-
 instance serverGpreS : GooseGpreS serverGF where
   goose_preG_iris := ⟨⟨⟨1, rfl⟩, ⟨2, rfl⟩, ⟨3, rfl⟩⟩, ⟨⟨4, rfl⟩⟩⟩
   goose_preG_heap := ⟨⟨5, rfl⟩⟩
@@ -109,53 +203,16 @@ theorem App.adequacy (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] 
     (Wf (httpOf history) ∧ A.Produces (httpOf history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, start, steps, rfl⟩ := execution
-  -- the resources of `A`, from the empty record of the network
-  have resources [hG : HeapGS .hasLC serverGF] :
-      ⊢@{IProp serverGF} extsGlobalStart (GF := serverGF) g.globalWorld ={⊤}=∗
-        ∃ names : AppNames, httpInv (Contract.ofApp A names).toOrdered ∗ A.isApp names ∗
-          A.modelState names A.initial := by
-    iintro Hg
+  refine A.adequacy_on (GF := serverGF) program σ g ⟨trivial, trivial⟩ ⟨trivial, trivial⟩
+    start.goLctx start.threads start.packageState (fun {_} => iprop(True)) ?_
+    (fun {hG} names sameContext => ?_) steps
+  · intro hG
+    iintro ⟨Hg, -⟩
     ihave Hh := netHistory_start g.globalWorld $$ Hg
     rw [show extGlobal tcpExt g.globalWorld = [] from start.history]
-    imod A.start with ⟨%names, Hstate, #Happ, Hinv⟩
-    rw [← Contract.toOrdered_inv]
-    imod httpInv_alloc $$ Hh Hinv with Hhttp
-    imodintro
-    iexists names
-    iframe # ∗
-  have below : RealThreadsBelow (n + 2) n ([program], ((σ, g) : CfgState)) := by
-    intro k κs ρ hk h
-    have := real_nsteps_threads h
-    have := start.threads
-    simp only at *
-    omega
-  refine ⟨?_, ?_⟩
-  · refine goose_invariance (GF := serverGF) (n + 1) (n + 2) program σ g
-      (fun w => Wf (httpOf (extGlobal tcpExt w)) ∧ A.Produces (httpOf (extGlobal tcpExt w)))
-      ⟨trivial, trivial⟩ ⟨trivial, trivial⟩ ?_ steps (by omega) start.threads below
-    intro hG _ _ Hlctx
-    iintro Hg _ Hgs _
-    rw [start.packageState]
-    imod resources $$ Hg with ⟨%names, #Hhttp, #Happ, Hstate⟩
-    imodintro
-    isplitl [Hgs Hstate]
-    · iapply wp_wand $$ [Hgs Hstate]
-      · iapply proof names (Hlctx.trans start.goLctx) $$ Hhttp Happ Hstate Hgs
-      · iintro %v _; itrivial
-    · iintro %w Hw
-      ihave Hw := netHistory_ctx w $$ Hw
-      iapply ofApp_good A names $$ Hhttp Happ Hw
-  · have := goose_adequacy (GF := serverGF) (n + 1) (n + 2) program σ g (fun v => v = #())
-      (fun p h => intoVal_ne_PanicV () p h.symm)
-      ⟨trivial, trivial⟩ ⟨trivial, trivial⟩ ?_ n κs threads machine steps (by omega)
-      start.threads below
-    · exact fun thread h => ⟨this.2.1 thread h, this.2.2 thread h⟩
-    intro hG _ _ Hlctx
-    iintro Hg _ Hgs _
-    rw [start.packageState]
-    imod resources $$ Hg with ⟨%names, #Hhttp, #Happ, Hstate⟩
-    imodintro
-    iapply proof names (Hlctx.trans start.goLctx) $$ Hhttp Happ Hstate Hgs
+    iframe Hh
+  · iintro Hhttp Happ Hstate - Hgs
+    iapply proof names sameContext $$ Hhttp Happ Hstate Hgs
 
 end adequacy
 

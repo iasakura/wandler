@@ -5,7 +5,9 @@ state of the model of `Wandler/Examples/Docs.lean`.
 The model is that of examples/docs, unchanged, so its theorems hold for this application too.
 What is new is `Stores settings store state`: the tables of the database `store` say what the
 state `state` of the model says. It holds when the server starts, of the database as it is then
-and the state that the model starts in, and every transaction of the server keeps it.
+and the state that the model starts in, and every transaction of the server keeps it. Every
+database holds a state (`stateOf`, `stores_stateOf`), so the server needs nothing of the database
+that it starts with.
 
     passwords      NAME     the password of the user NAME
     contents       DOC      the content of the document DOC
@@ -128,5 +130,70 @@ theorem Stores.unshare (stores : Stores settings store state) (doc : DocName) (u
       exact ⟨fun h => h.1, fun h => ⟨h, by simpa using fun e => same e.symm⟩⟩
 
 end stores
+
+/-! ## The model of a database
+
+Whatever a database holds, it holds some state of the model: `stateOf store`. So a server that
+starts with the database `store` follows the model with the settings `settingsOf store`. -/
+
+/-- The users whom the table of `doc` names. -/
+def readersIn (store : KvStore) (doc : DocName) : List UserName :=
+  store.domList.filterMap fun key => if key.1 = ascii "readers/" ++ doc then some key.2 else none
+
+theorem mem_readersIn (store : KvStore) (doc : DocName) (user : UserName) :
+    user ∈ readersIn store doc ↔ (store !! (ascii "readers/" ++ doc, user)).isSome := by
+  unfold readersIn
+  rw [List.mem_filterMap]
+  constructor
+  · rintro ⟨⟨table, key⟩, isKey, h⟩
+    split at h
+    · next eq =>
+      cases h
+      rw [← GMap.mem_dom_list]
+      exact (show table = ascii "readers/" ++ doc from eq) ▸ isKey
+    · cases h
+  · intro h
+    exact ⟨_, (GMap.mem_dom_list _ _).2 h, by simp⟩
+
+/-- The state of the model that the database `store` holds. -/
+def stateOf (store : KvStore) : DocState where
+  tokens :=
+    ⟨fun token => (store !! (ascii "sessions", token)).map fun value => sessionStatus (some value),
+      store.domList.map Prod.snd, fun token h => List.mem_map.2 ⟨(ascii "sessions", token),
+        (GMap.mem_dom_list _ _).2 (by simpa using h), rfl⟩⟩
+  readers :=
+    ⟨fun doc => if readersIn store doc = [] then none else some (readersIn store doc),
+      store.domList.map (fun key => key.1.drop 8), fun doc h => by
+        have some : readersIn store doc ≠ [] := fun empty => by simp [empty] at h
+        obtain ⟨user, isReader⟩ := List.exists_mem_of_ne_nil _ some
+        exact List.mem_map.2 ⟨(ascii "readers/" ++ doc, user),
+          (GMap.mem_dom_list _ _).2 ((mem_readersIn store doc user).1 isReader), rfl⟩⟩
+  contents :=
+    ⟨fun doc => store !! (ascii "contents", doc),
+      store.domList.map Prod.snd, fun doc h => List.mem_map.2 ⟨(ascii "contents", doc),
+        (GMap.mem_dom_list _ _).2 h, rfl⟩⟩
+
+/-- The settings of the model for a server that starts with the database `store`: the passwords
+are those of the table `passwords`, and the model starts in the state that `store` holds. -/
+def settingsOf (store : KvStore) : DocSettings where
+  passwordOf user := store !! (ascii "passwords", user)
+  loginOf := loginOf
+  tokenOf := tokenOf
+  initial := stateOf store
+
+theorem stores_stateOf (store : KvStore) : Stores (settingsOf store) store (stateOf store) where
+  password _ := rfl
+  content _ := rfl
+  reader doc user := by
+    have same : (stateOf store).readersOf doc = readersIn store doc := by
+      show (if readersIn store doc = [] then none else some (readersIn store doc)).getD [] = _
+      split
+      · next empty => rw [empty]; rfl
+      · rfl
+    rw [same]; exact mem_readersIn store doc user
+  token token := by
+    show ((store !! (ascii "sessions", token)).map fun value => sessionStatus (some value)).getD
+      .unused = _
+    cases store !! (ascii "sessions", token) <;> rfl
 
 end Wandler.Docs
