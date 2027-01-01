@@ -39,7 +39,7 @@ func ask(m *Mux, method, target string) string {
 	w := &ResponseWriter{status: 200}
 	m.ServeHTTP(w, &Request{Method: method, Target: target})
 	if w.status == 200 {
-		return string(w.body)
+		return w.content()
 	}
 	var values []string
 	for _, f := range w.fields {

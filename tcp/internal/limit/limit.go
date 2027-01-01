@@ -213,16 +213,41 @@ func (c *Conn) Write(p []byte) (int, error) {
 		c.limitWrite()
 		n, err := c.Conn.Write(p[written:])
 		written += n
-		if timeout, ok := err.(net.Error); n > 0 && ok && timeout.Timeout() {
-			continue // the client is slow, but it took some data
+		if isSlow(int64(n), err) {
+			continue
 		}
-		c.mu.Lock()
-		if err != nil {
-			c.answered = false
-		} else if c.writeDeadline.IsZero() {
-			c.answered = true
-		}
-		c.mu.Unlock()
+		c.noteWrite(err)
 		return written, err
+	}
+}
+
+// WriteBuffers writes the buffers one after the other, with the limits of one Write. If Conn is a TCP
+// connection, the operating system gets them in one call.
+func (c *Conn) WriteBuffers(buffers net.Buffers) error {
+	for {
+		c.limitWrite()
+		n, err := buffers.WriteTo(c.Conn) // takes what was written from buffers
+		if isSlow(n, err) {
+			continue
+		}
+		c.noteWrite(err)
+		return err
+	}
+}
+
+// isSlow says whether a write that wrote n bytes ended because the client is slow, but took some data.
+func isSlow(n int64, err error) bool {
+	timeout, ok := err.(net.Error)
+	return n > 0 && ok && timeout.Timeout()
+}
+
+// noteWrite sets answered after a write.
+func (c *Conn) noteWrite(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err != nil {
+		c.answered = false
+	} else if c.writeDeadline.IsZero() {
+		c.answered = true
 	}
 }

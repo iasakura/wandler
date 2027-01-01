@@ -113,7 +113,7 @@ theorem ownReturned_fields (job w : Loc) (i : ReqId) (request : Wandler.Request)
     iframe Hbegun Hlost Hturn Howed
     isplitr
     · ipureintro; exact right
-    iexists fields, body
+    iexists fields
     iframe
   · iexists status, begun
     iframe Hstatus Hbegun
@@ -227,9 +227,9 @@ theorem wp_h2Conn_deliver (p job w : Loc) (stream : w64) (request : Wandler.Requ
     iframe
   unfold ownWriterAfter
   icases Hw with
-    ⟨%responseFields, %body, Hstatus, HfieldsAt, HbodyAt, -, HresponseFields, -, Hbody, -⟩
+    ⟨%responseFields, Hstatus, HfieldsAt, Hbody, -, HresponseFields, -⟩
   wp_auto
-  wp_apply wp_bytes_to_string $$ Hbody as -
+  wp_apply wp_ResponseWriter_content $$ Hbody as -
   wp_apply wp_h2Conn_respond config C γ c p st v
     { kept with progress := .arrived (.ok request) } { keeps with } pv.streams' receiving octets
     heard front back (.ok request) rfl isProgress.2 response valid responseFields _
@@ -549,8 +549,8 @@ theorem wp_h2Link_leave (γs : ServerNames) (mu : internal.sync.LockNames)
 /-- The writer that a handler gets. To a `HEAD` request nothing is sent in parts, so that writer does
 not say where it sends to. -/
 def newWriter (l job : Loc) (request : Wandler.Request) : ResponseWriter :=
-  { status' := W64 200, fields' := slice.nil, body' := slice.nil, flushed' := false,
-    stream' := null, link' := if request.method ≠ ascii "HEAD" then l else null,
+  { status' := W64 200, fields' := slice.nil, first' := go!"", body' := slice.nil,
+    flushed' := false, stream' := null, link' := if request.method ≠ ascii "HEAD" then l else null,
     job' := if request.method ≠ ascii "HEAD" then job else null, begun' := false, lost' := false }
 
 /-- `handle` is the goroutine of a handler. It is given what `isHandle` says, calls the handler,
@@ -610,19 +610,18 @@ theorem wp_h2Link_handle (γs : ServerNames) (h : GoInterfaceOk) (mu : internal.
   · iPkgInit
   wp_apply wp_callHandler_stream R C.pre C.toStream.mayGive h w _ ⟨tcpConn GF c, uint.nat stream⟩
     request share (partsTaken job w request) (partsLost w)
-    $$ [$Hhandler $Hr status fields body flushed begun lost Hturn $Hflush $Hpre $HR] as ⟨Hw, HR⟩
+    $$ [$Hhandler $Hr status fields first body flushed begun lost Hturn $Hflush $Hpre $HR]
+    as ⟨Hw, HR⟩
   · unfold ownStreamWriter ownWriterAfter Response.initial
     iexists [], []
     isplitr
     · ipureintro; rfl
-    isplitl [status fields body flushed]
-    · iexists slice.nil, slice.nil
+    isplitl [status fields first body flushed]
+    · iexists slice.nil
       iframe
       rw [List.map_nil]
-      isplitl []
-      · iapply ownSlice_nil
-      isplitl []
-      · iapply ownSliceCap_nil
+      isplitl [first body]
+      · iapply ownBody_nil $$ first body
       isplitl []
       · iapply ownSlice_nil
       · iapply ownSliceCap_nil

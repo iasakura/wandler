@@ -156,14 +156,24 @@ func TestSlowReader(t *testing.T) {
 	t.Run("TCP", func(t *testing.T) {
 		t.Parallel()
 		client, server := connect(t, time.Hour, write)
-		testSlowReader(t, client, server, write)
+		testSlowReader(t, client, server, write, func(data []byte) error { _, err := server.Write(data); return err })
+	})
+	t.Run("buffers", func(t *testing.T) {
+		t.Parallel()
+		client, server := connect(t, time.Hour, write)
+		testSlowReader(t, client, server, write, func(data []byte) error {
+			return server.WriteBuffers(net.Buffers{data[:100], data[100:]})
+		})
 	})
 	// The limit is under TLS: a connection of crypto/tls is of no use after a Write that took too long.
 	t.Run("TLS", func(t *testing.T) {
 		t.Parallel()
 		client, server := connect(t, time.Hour, write)
 		insideClient, insideServer := overTLS(t, client, server)
-		testSlowReader(t, insideClient, insideServer, write)
+		testSlowReader(t, insideClient, insideServer, write, func(data []byte) error {
+			_, err := insideServer.Write(data)
+			return err
+		})
 	})
 }
 
@@ -181,7 +191,7 @@ func overTLS(t *testing.T, client, server net.Conn) (insideClient, insideServer 
 		tls.Server(server, &tls.Config{Certificates: []tls.Certificate{pair}})
 }
 
-func testSlowReader(t *testing.T, client, server net.Conn, write time.Duration) {
+func testSlowReader(t *testing.T, client, server net.Conn, write time.Duration, send func([]byte) error) {
 	const size = 16 << 20
 	received := make(chan int64)
 	go func() {
@@ -197,8 +207,8 @@ func testSlowReader(t *testing.T, client, server net.Conn, write time.Duration) 
 		}
 	}()
 	start := time.Now()
-	if n, err := server.Write(make([]byte, size)); n != size || err != nil {
-		t.Errorf("Write = %d, %v", n, err)
+	if err := send(make([]byte, size)); err != nil {
+		t.Error(err)
 	}
 	if d := time.Since(start); d < 2*write {
 		t.Errorf("Write took only %v, so this test shows nothing", d)

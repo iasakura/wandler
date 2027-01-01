@@ -536,19 +536,20 @@ func noBody(status uint64) bool {
 // guesses, and may take text from a user for a page, and run a script in it.
 const defaultType = "text/plain; charset=utf-8"
 
-// renderResponse is the bytes of a response. A response that has no body has no Content-Length
+// renderResponse returns the bytes of a response in two parts, to be sent one after the other: its head with
+// the empty line, and its body as it is. A response that has no body has no Content-Length
 // either. With headOnly, the bytes answer a HEAD request: the body is not sent, and Content-Length is
 // its length. If the handler has not written one, there is no Content-Length, because the answer to GET
 // may have a body. The other arguments are those of renderHead.
-func renderResponse(status uint64, fields []Field, body []byte, closing bool, headOnly bool, date string) string {
+func renderResponse(status uint64, fields []Field, body string, closing bool, headOnly bool, date string) (string, string) {
 	if noBody(status) || headOnly && len(body) == 0 {
-		return renderHead(status, fields, "", closing, date) + "\r\n\r\n"
+		return renderHead(status, fields, "", closing, date) + "\r\n\r\n", ""
 	}
 	head := renderHead(status, fields, "\r\nContent-Length: "+decimal(uint64(len(body))), closing, date)
 	if headOnly {
-		return head + "\r\n\r\n"
+		return head + "\r\n\r\n", ""
 	}
-	return head + "\r\n\r\n" + string(body)
+	return head + "\r\n\r\n", body
 }
 
 // renderHead is the head of a response, without the empty line after it. delimiter is the line that

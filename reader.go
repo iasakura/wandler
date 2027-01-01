@@ -9,8 +9,11 @@ type requestReader struct {
 	maxHead     uint64
 	maxBody     uint64
 	maxOverhead uint64
-	// buf holds the bytes that have arrived and are not read yet.
+	// buf and then rest hold the bytes that have arrived and are not read yet.
 	buf []byte
+	// rest is "", or what was missing of the body of request: that and nothing more, as it arrived. So the
+	// body is copied once, when buf and rest are joined.
+	rest string
 	// If request is nil, buf starts with the head of the next request, and no empty line starts in
 	// its first searched bytes. If a line of a chunked body is next, no CRLF starts in them.
 	searched uint64
@@ -36,7 +39,24 @@ func newReader(config Config) *requestReader {
 
 // add adds data that has arrived.
 func (in *requestReader) add(data string) {
+	n := in.missing()
+	if n != 0 && uint64(len(data)) == n {
+		in.rest = data
+		return
+	}
+	in.buf = append(in.buf, in.rest...)
+	in.rest = ""
 	in.buf = append(in.buf, data...)
+}
+
+// missing returns how many bytes of the body of the next request have not arrived. It returns 0 if none is
+// missing, or if the reader does not know: before it has read the head, and in a chunked body.
+func (in *requestReader) missing() uint64 {
+	n := uint64(len(in.buf))
+	if in.request == nil || in.chunked || in.rest != "" || n >= in.length {
+		return 0
+	}
+	return in.length - n
 }
 
 // isEmpty says whether no byte of the next request has arrived.
@@ -103,6 +123,11 @@ func (in *requestReader) readHead() uint64 {
 
 // readBody returns request with its body if the verdict is complete.
 func (in *requestReader) readBody() (uint64, *Request) {
+	if in.rest != "" {
+		body := string(in.buf) + in.rest
+		in.rest = ""
+		return complete, in.finish(body, nil)
+	}
 	if uint64(len(in.buf)) < in.length {
 		return needMore, nil
 	}

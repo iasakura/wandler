@@ -655,7 +655,8 @@ func TestRenderAgreesWithModel(t *testing.T) {
 		}
 		answer := "invalid"
 		if valid {
-			answer = hx(renderResponse(status, fields, []byte(body), closing, headOnly, dateLine(now)))
+			head, content := renderResponse(status, fields, body, closing, headOnly, dateLine(now))
+			answer = hx(head + content)
 		}
 		got = append(got, answer)
 		queries = append(queries, fmt.Sprintf("render %d %d %s %s %t %t", now, status, strings.Join(hexed, ","), hx(body), closing, headOnly))
