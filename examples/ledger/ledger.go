@@ -139,7 +139,10 @@ type transfer struct {
 
 // readTransfer returns the transfer that the body of r describes. Other members of the body are ignored.
 func readTransfer(id string, r *wandler.Request) (transfer, bool) {
-	body, _ := json.Body(r) // null if it is no JSON
+	body, isJSON := json.Body(r)
+	if !isJSON {
+		return transfer{}, false
+	}
 	source, hasSource := body.Get("from").AsString()
 	target, hasTarget := body.Get("to").AsString()
 	amount, hasAmount := body.Get("amount").AsInt()

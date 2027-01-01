@@ -177,6 +177,8 @@ structure Transfer.Valid (transfer : Transfer) : Prop where
 
 structure Sound (accounts : Accounts) (done : Done) : Prop where
   valid : ∀ transfer ∈ done, transfer.Valid
+  /-- No transfer is of more than all the money. -/
+  small : ∀ transfer ∈ done, (transfer.amount : Int) ≤ allMoney accounts
   /-- One ID is one transfer. -/
   once : done.Pairwise fun transfer later => transfer.id ≠ later.id
   nonneg : ∀ (name : AccountName) (has : Int), balance accounts done name = some has → 0 ≤ has
@@ -184,34 +186,13 @@ structure Sound (accounts : Accounts) (done : Done) : Prop where
 
 theorem Sound.start {accounts : Accounts} (apart : accounts.Apart) : Sound accounts [] where
   valid := nofun
+  small := nofun
   once := .nil
   nonneg name has found := by
     rw [balance_start] at found
     obtain ⟨first, -, rfl⟩ := Option.map_eq_some_iff.1 found
     omega
   total := total_start apart
-
-theorem Sound.transfer {accounts : Accounts} {done : Done} (sound : Sound accounts done)
-    (apart : accounts.Apart) {transfer : Transfer} (valid : transfer.Valid) {has : Int}
-    (new : ∀ other ∈ done, other.id ≠ transfer.id)
-    (source : balance accounts done transfer.source = some has)
-    (target : (balance accounts done transfer.target).isSome) (enough : transfer.amount ≤ has) :
-    Sound accounts (done ++ [transfer]) where
-  valid other mem := by
-    rcases List.mem_append.1 mem with mem | mem
-    · exact sound.valid other mem
-    · cases List.mem_singleton.1 mem; exact valid
-  once := List.pairwise_append.2 ⟨sound.once, List.pairwise_singleton _ _, fun other mem last isLast =>
-    List.mem_singleton.1 isLast ▸ new other mem⟩
-  nonneg name now found := by
-    rw [balance_append] at found
-    obtain ⟨before, found', rfl⟩ := Option.map_eq_some_iff.1 found
-    have := sound.nonneg name before found'
-    unfold Transfer.change
-    split
-    · next same => subst same; cases source.symm.trans found'; omega
-    · split <;> omega
-  total := (total_append apart valid.two (by rw [source]; rfl) target).trans sound.total
 
 /-- No balance is more than all the money. -/
 theorem Sound.le_total {accounts : Accounts} {done : Done} (sound : Sound accounts done)
@@ -224,6 +205,33 @@ theorem Sound.le_total {accounts : Accounts} {done : Done} (sound : Sound accoun
   cases other' : balance accounts done other.1 with
   | none => exact Int.le_refl 0
   | some has => exact sound.nonneg _ _ other'
+
+theorem Sound.transfer {accounts : Accounts} {done : Done} (sound : Sound accounts done)
+    (apart : accounts.Apart) {transfer : Transfer} (valid : transfer.Valid) {has : Int}
+    (new : ∀ other ∈ done, other.id ≠ transfer.id)
+    (source : balance accounts done transfer.source = some has)
+    (target : (balance accounts done transfer.target).isSome) (enough : transfer.amount ≤ has) :
+    Sound accounts (done ++ [transfer]) where
+  valid other mem := by
+    rcases List.mem_append.1 mem with mem | mem
+    · exact sound.valid other mem
+    · cases List.mem_singleton.1 mem; exact valid
+  small other mem := by
+    rcases List.mem_append.1 mem with mem | mem
+    · exact sound.small other mem
+    · cases List.mem_singleton.1 mem
+      exact Int.le_trans enough (sound.le_total source)
+  once := List.pairwise_append.2 ⟨sound.once, List.pairwise_singleton _ _, fun other mem last isLast =>
+    List.mem_singleton.1 isLast ▸ new other mem⟩
+  nonneg name now found := by
+    rw [balance_append] at found
+    obtain ⟨before, found', rfl⟩ := Option.map_eq_some_iff.1 found
+    have := sound.nonneg name before found'
+    unfold Transfer.change
+    split
+    · next same => subst same; cases source.symm.trans found'; omega
+    · split <;> omega
+  total := (total_append apart valid.two (by rw [source]; rfl) target).trans sound.total
 
 /-! ## Entries -/
 

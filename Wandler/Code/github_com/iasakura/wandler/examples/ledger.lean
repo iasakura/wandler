@@ -460,7 +460,9 @@ noncomputable def readTransfer.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$ret1" (Snd (Var "__p"))
   (Let "$r0" (Var "$ret0")
   (Let "$r1" (Var "$ret1")
+  (Let "isJSON" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (Let "body" (App (Val (GoInstruction (GoAlloc _root_.Perennial.github_com.iasakura.wandler.json.Value.ty))) (App (Val (GoInstruction (GoZeroVal _root_.Perennial.github_com.iasakura.wandler.json.Value.ty))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "__p" (App (App (Val (GoInstruction (MethodResolve _root_.Perennial.github_com.iasakura.wandler.json.Value.ty go!"AsString"))) (Let "$a0" (Val #(go!"from"))
@@ -550,15 +552,28 @@ noncomputable def readTransfer.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "hasSource") (Var "$r1")))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "source") (Var "$r0"))))))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "isJSON")))
+  (Let "$r0" (App (Val (GoInstruction (CompositeLiteral transfer.ty))) (LiteralValue []))
+  (Let "$r1" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
   (App (Val doExecute)
-  (Var "$r1")))))
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore _root_.Perennial.github_com.iasakura.wandler.json.Value.ty))) (Pair (Var "body") (Var "$r0"))))))))))))))
+  (App (Val (GoInstruction (GoStore transfer.ty))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "isJSON") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore _root_.Perennial.github_com.iasakura.wandler.json.Value.ty))) (Pair (Var "body") (Var "$r0")))))))))))))))
   (Pair (App (Val (GoInstruction (GoLoad transfer.ty))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))))))))
 
 /-- isName says whether name may be the ID of a transfer or the name of an account.
 
-    go: ledger.go:156:6 -/
+    go: ledger.go:159:6 -/
 noncomputable def isName.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -595,7 +610,7 @@ noncomputable def isName.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: ledger.go:165:6 -/
+/-- go: ledger.go:168:6 -/
 noncomputable def isNameByte.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -611,7 +626,7 @@ noncomputable def isNameByte.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- row is the transfer as it is in the database.
 
-    go: ledger.go:170:19 -/
+    go: ledger.go:173:19 -/
 noncomputable def transfer.row.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "x"
   (Lam BAnon
@@ -629,7 +644,7 @@ noncomputable def transfer.row.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- transferIn reads a row that row has written.
 
-    go: ledger.go:175:6 -/
+    go: ledger.go:178:6 -/
 noncomputable def transferIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "row"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc transfer.ty))) (App (Val (GoInstruction (GoZeroVal transfer.ty))) (Val #())))
@@ -723,7 +738,7 @@ noncomputable def transferIn.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- value is the transfer as it is in responses.
 
-    go: ledger.go:184:19 -/
+    go: ledger.go:187:19 -/
 noncomputable def transfer.value.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "x"
   (Lam BAnon
@@ -753,7 +768,7 @@ noncomputable def transfer.value.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- transfer does x unless it is done, in one transaction.
 
-    go: ledger.go:207:18 -/
+    go: ledger.go:210:18 -/
 noncomputable def Server.transfer.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -851,7 +866,7 @@ noncomputable def Server.transfer.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- move does x in the transaction t. What it returns is so if t commits.
 
-    go: ledger.go:236:6 -/
+    go: ledger.go:239:6 -/
 noncomputable def move.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "x"
@@ -993,7 +1008,7 @@ noncomputable def move.impl [GooseExts] [GoGlobalContext] : val :=
 /-- lockBoth reads two accounts, and locks them in the order of their names, so that no two transfers wait for each
     other.
 
-    go: ledger.go:272:6 -/
+    go: ledger.go:275:6 -/
 noncomputable def lockBoth.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "source"
@@ -1058,7 +1073,7 @@ noncomputable def lockBoth.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))))
   (Pair (App (Val (GoInstruction (GoLoad account.ty))) (Var "$res0")) (App (Val (GoInstruction (GoLoad account.ty))) (Var "$res1")))))))))
 
-/-- go: ledger.go:283:6 -/
+/-- go: ledger.go:286:6 -/
 noncomputable def lock.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "name"
@@ -1107,7 +1122,7 @@ noncomputable def lock.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "row") (Var "$r0")))))))))))))))
   (App (Val (GoInstruction (GoLoad account.ty))) (Var "$res0"))))))
 
-/-- go: ledger.go:289:6 -/
+/-- go: ledger.go:292:6 -/
 noncomputable def accountRow.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "balance"
   (Lam "entries"
@@ -1127,7 +1142,7 @@ noncomputable def accountRow.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- accountIn reads a row that accountRow has written.
 
-    go: ledger.go:294:6 -/
+    go: ledger.go:297:6 -/
 noncomputable def accountIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "row"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -1197,7 +1212,7 @@ noncomputable def accountIn.impl [GooseExts] [GoGlobalContext] : val :=
 /-- entryKey is the key of the entry number. All keys have 17 digits, so the order of their bytes is that of the
     numbers.
 
-    go: ledger.go:309:6 -/
+    go: ledger.go:312:6 -/
 noncomputable def entryKey.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "number"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1212,7 +1227,7 @@ noncomputable def entryKey.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- go: ledger.go:313:6 -/
+/-- go: ledger.go:316:6 -/
 noncomputable def balance.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "name"
@@ -1288,7 +1303,7 @@ noncomputable def balance.impl [GooseExts] [GoGlobalContext] : val :=
 /-- pageOf returns the "after" and the "limit" in the query of r. It returns false if one of the two is not a number as
     the package says, if it was sent twice, or if the query cannot be decoded. Other names are ignored.
 
-    go: ledger.go:330:6 -/
+    go: ledger.go:333:6 -/
 noncomputable def pageOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -1380,7 +1395,7 @@ noncomputable def pageOf.impl [GooseExts] [GoGlobalContext] : val :=
 /-- numberOf returns the value of the parameter name, or otherwise if the client has not sent it. It returns false if
     the value is not a number, if it is more than max, or if the parameter was sent twice.
 
-    go: ledger.go:342:6 -/
+    go: ledger.go:345:6 -/
 noncomputable def numberOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "params"
   (Lam "name"
@@ -1455,7 +1470,7 @@ noncomputable def numberOf.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- entries answers with a page of the entries of an account, and its balance, as they were at one moment.
 
-    go: ledger.go:354:6 -/
+    go: ledger.go:357:6 -/
 noncomputable def entries.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "name"
@@ -1548,7 +1563,7 @@ noncomputable def entries.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- entryValues makes the JSON of a page that comes after the entry after.
 
-    go: ledger.go:374:6 -/
+    go: ledger.go:377:6 -/
 noncomputable def entryValues.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "rows"
   (Lam "after"
@@ -1592,7 +1607,7 @@ noncomputable def entryValues.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- total answers with the sum of all balances at one moment.
 
-    go: ledger.go:389:6 -/
+    go: ledger.go:392:6 -/
 noncomputable def total.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
