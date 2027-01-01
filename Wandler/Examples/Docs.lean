@@ -15,7 +15,7 @@ Lean: with `ofApp_good`, they hold for a server whose handlers follow the model.
 module
 
 public import Perennial.Std.GMap
-public import Wandler.App.Facts
+public import Wandler.App.Routes
 public import Wandler.Http.Request
 
 @[expose] public section
@@ -317,8 +317,13 @@ theorem login_may_return_content {settings : DocSettings} (state : DocState) (us
 `docProcedure` is what `ServeHTTP` in examples/docs/docs.go does with a request. Every request that
 gets to act performs one action. -/
 
+/-- A login is a `POST` to `/login/{user}` with the password as the body. -/
 def loginOf (request : Request) : Option (UserName × Password) :=
-  (request.match? (ascii "POST") (ascii "/login/")).map fun user => (user, request.body)
+  match request.pathSegments with
+  | some [first, user] =>
+    if request.method = ascii "POST" ∧ first = ascii "login" ∧ user ≠ [] then some (user, request.body)
+    else none
+  | _ => none
 
 def tokenOf (request : Request) : Token := request.cookie (ascii "token")
 
@@ -357,23 +362,72 @@ def unshareProcedure (token : Token) (doc : DocName) (user : UserName) :
     | .done => .respond { status := 200, body := ascii "Unshared\n" }
     | _ => .respond forbidden
 
-/-- What a request with the token `token` does. -/
-def tokenProcedure (request : Request) (token : Token) : Procedure DocAction DocResult :=
-  if request.method = ascii "POST" ∧ request.target = ascii "/logout" then logoutProcedure token
-  else match request.match? (ascii "GET") (ascii "/docs/") with
-  | some doc => readProcedure token doc
-  | none => match request.match? (ascii "POST") (ascii "/share/") with
-  | some doc => shareProcedure token doc request.body
-  | none => match request.match? (ascii "POST") (ascii "/unshare/") with
-  | some doc => unshareProcedure token doc request.body
-  | none => .respond { status := 404, body := ascii "Not Found\n" }
+/-- A request without a token does nothing. -/
+def withToken (request : Request) (procedure : Token → Procedure DocAction DocResult) :
+    Procedure DocAction DocResult :=
+  if tokenOf request = [] then .respond forbidden else procedure (tokenOf request)
 
-def docProcedure (request : Request) : Procedure DocAction DocResult :=
-  match loginOf request with
-  | some (user, password) => loginProcedure user password
-  | none =>
-    if tokenOf request = [] then .respond forbidden
-    else tokenProcedure request (tokenOf request)
+/-- The routes that `New` in examples/docs/docs.go adds, and what each does. -/
+def docRoutes : List (Route (RouteProcedure DocAction DocResult)) :=
+  [ { method := ascii "POST"
+      pattern := [.constant (ascii "login"), .named (ascii "user")]
+      handler := fun request values =>
+        loginProcedure (segmentOf values (ascii "user")) request.body },
+    { method := ascii "POST"
+      pattern := [.constant (ascii "logout")]
+      handler := fun request _ => withToken request logoutProcedure },
+    { method := ascii "GET"
+      pattern := [.constant (ascii "docs"), .named (ascii "doc")]
+      handler := fun request values => withToken request fun token =>
+        readProcedure token (segmentOf values (ascii "doc")) },
+    { method := ascii "POST"
+      pattern := [.constant (ascii "share"), .named (ascii "doc")]
+      handler := fun request values => withToken request fun token =>
+        shareProcedure token (segmentOf values (ascii "doc")) request.body },
+    { method := ascii "POST"
+      pattern := [.constant (ascii "unshare"), .named (ascii "doc")]
+      handler := fun request values => withToken request fun token =>
+        unshareProcedure token (segmentOf values (ascii "doc")) request.body } ]
+
+def docProcedure : Request → Procedure DocAction DocResult := routedProcedure docRoutes
+
+/-- The cases of what a request does, with the segments of its path. -/
+inductive DocRequest (request : Request) : Procedure DocAction DocResult → Prop
+  | login {user : UserName} : request.method = ascii "POST" →
+      request.pathSegments = some [ascii "login", user] → user ≠ [] →
+      DocRequest request (loginProcedure user request.body)
+  | logout : request.method = ascii "POST" → request.pathSegments = some [ascii "logout"] →
+      DocRequest request (withToken request logoutProcedure)
+  | read {doc : DocName} : request.method = ascii "GET" →
+      request.pathSegments = some [ascii "docs", doc] →
+      DocRequest request (withToken request (readProcedure · doc))
+  | share {doc : DocName} : request.method = ascii "POST" →
+      request.pathSegments = some [ascii "share", doc] →
+      DocRequest request (withToken request (shareProcedure · doc request.body))
+  | unshare {doc : DocName} : request.method = ascii "POST" →
+      request.pathSegments = some [ascii "unshare", doc] →
+      DocRequest request (withToken request (unshareProcedure · doc request.body))
+  | none {response : Response} : IsMuxResponse response → DocRequest request (.respond response)
+
+theorem docProcedure_cases (request : Request) : DocRequest request (docProcedure request) := by
+  unfold docProcedure
+  rcases routedProcedure_cases docRoutes request with
+    ⟨route, mem, values, ⟨method, segments, path, hmatch, rfl⟩, does⟩ | ⟨response, own, does⟩
+  · rw [does]
+    simp only [docRoutes, List.mem_cons, List.not_mem_nil, or_false] at mem
+    rcases mem with rfl | rfl | rfl | rfl | rfl
+    · obtain ⟨user, rfl, nonempty, value⟩ := Pattern.matches_constant_named hmatch
+      dsimp only; rw [value]
+      exact .login method path nonempty
+    · obtain rfl := Pattern.matches_constant hmatch
+      exact .logout method path
+    all_goals
+      obtain ⟨doc, rfl, -, value⟩ := Pattern.matches_constant_named hmatch
+      dsimp only; rw [value]
+    · exact .read method path
+    · exact .share method path
+    · exact .unshare method path
+  · rw [does]; exact .none own
 
 theorem readProcedure_uses (settings : DocSettings) (request : Request) (doc : DocName) :
     (readProcedure (settings.tokenOf request) doc).AllActions
@@ -395,14 +449,19 @@ theorem docProcedure_uses (settings : DocSettings) (request : Request)
       (Procedure.perform action next).AllActions (UsesRequestCredentials settings request) :=
     ⟨uses, fun result => by obtain ⟨_, h⟩ := last result; rw [h]; trivial⟩
   have token : tokenOf request = settings.tokenOf request := by rw [token]
-  unfold docProcedure tokenProcedure
-  split
-  · next h =>
-    exact one ((congrFun login request).trans h) fun result => by cases result <;> exact ⟨_, rfl⟩
-  repeat' split
-  all_goals first
-    | trivial
-    | exact one token fun result => by cases result <;> exact ⟨_, rfl⟩
+  have cases := docProcedure_cases request
+  generalize docProcedure request = procedure at cases ⊢
+  cases cases with
+  | login post path nonempty =>
+    refine one ((congrFun login request).trans ?_) fun result => by cases result <;> exact ⟨_, rfl⟩
+    rw [loginOf, path]
+    exact ite_eq_left ⟨post, rfl, nonempty⟩
+  | none _ => trivial
+  | _ =>
+    unfold withToken
+    split
+    · trivial
+    · exact one token fun result => by cases result <;> exact ⟨_, rfl⟩
 
 /-! ## A run
 

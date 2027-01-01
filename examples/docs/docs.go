@@ -30,6 +30,7 @@ type session struct {
 
 // A Server is the application. It is a wandler.Handler.
 type Server struct {
+	mux      *wandler.Mux
 	newToken func() string
 
 	mu        *sync.Mutex // protects the maps
@@ -44,7 +45,9 @@ type Server struct {
 // rand.Text of crypto/rand.
 func New(newToken func() string, passwords map[string]string, contents map[string]string,
 	readers map[Access]bool) *Server {
-	return &Server{
+	m := wandler.NewMux()
+	s := &Server{
+		mux:       m,
 		newToken:  newToken,
 		mu:        new(sync.Mutex),
 		passwords: passwords,
@@ -52,41 +55,63 @@ func New(newToken func() string, passwords map[string]string, contents map[strin
 		readers:   readers,
 		sessions:  make(map[string]session),
 	}
+	m.Handle("POST", "/login/{user}", s.serveLogin)
+	m.Handle("POST", "/logout", s.serveLogout)
+	m.Handle("GET", "/docs/{doc}", s.serveRead)
+	m.Handle("POST", "/share/{doc}", s.serveShare)
+	m.Handle("POST", "/unshare/{doc}", s.serveUnshare)
+	return s
 }
 
 // ServeHTTP answers r.
 func (s *Server) ServeHTTP(w *wandler.ResponseWriter, r *wandler.Request) {
-	user, isLogin := r.Match("POST", "/login/")
-	if isLogin {
-		s.login(w, user, r.Body)
-		return
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) serveLogin(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	user, _ := wandler.Lookup(values, "user")
+	s.login(w, user, r.Body)
+}
+
+func (s *Server) serveLogout(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	token, ok := requireToken(w, r)
+	if ok {
+		s.logout(w, token)
 	}
+}
+
+func (s *Server) serveRead(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	token, ok := requireToken(w, r)
+	if ok {
+		doc, _ := wandler.Lookup(values, "doc")
+		s.read(w, token, doc)
+	}
+}
+
+func (s *Server) serveShare(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	token, ok := requireToken(w, r)
+	if ok {
+		doc, _ := wandler.Lookup(values, "doc")
+		s.share(w, token, doc, r.Body)
+	}
+}
+
+func (s *Server) serveUnshare(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	token, ok := requireToken(w, r)
+	if ok {
+		doc, _ := wandler.Lookup(values, "doc")
+		s.unshare(w, token, doc, r.Body)
+	}
+}
+
+// requireToken returns the token of r. A request without one gets a 403.
+func requireToken(w *wandler.ResponseWriter, r *wandler.Request) (string, bool) {
 	token := r.Cookie("token")
 	if token == "" {
 		forbid(w)
-		return
+		return "", false
 	}
-	if r.Method == "POST" && r.Target == "/logout" {
-		s.logout(w, token)
-		return
-	}
-	toRead, isRead := r.Match("GET", "/docs/")
-	if isRead {
-		s.read(w, token, toRead)
-		return
-	}
-	toShare, isShare := r.Match("POST", "/share/")
-	if isShare {
-		s.share(w, token, toShare, r.Body)
-		return
-	}
-	toUnshare, isUnshare := r.Match("POST", "/unshare/")
-	if isUnshare {
-		s.unshare(w, token, toUnshare, r.Body)
-		return
-	}
-	w.WriteHeader(404)
-	w.Write("Not Found\n")
+	return token, true
 }
 
 func forbid(w *wandler.ResponseWriter) {

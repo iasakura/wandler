@@ -143,6 +143,7 @@ variable [package_sem' : github_com.iasakura.wandler.examples.docs.Assumptions]
 noncomputable instance Server_typed_pointsto :
     TypedPointsto (GF := GF) github_com.iasakura.wandler.examples.docs.Server where
   typedPointstoDef l v dq := iprop(
+    "mux" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docs.Server go!"mux" l) v.mux' dq ∗
     "newToken" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docs.Server go!"newToken" l) v.newToken' dq ∗
     "mu" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docs.Server go!"mu" l) v.mu' dq ∗
     "passwords" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docs.Server go!"passwords" l) v.passwords' dq ∗
@@ -157,6 +158,22 @@ noncomputable instance Server_typed_pointsto :
 noncomputable instance Server_into_val_typed :
     IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.examples.docs.Server github_com.iasakura.wandler.examples.docs.Server.underlying := by
   solve_into_val_typed_struct
+
+noncomputable instance Server_access_load_mux (l : Loc) (v : github_com.iasakura.wandler.examples.docs.Server) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docs.Server go!"mux" l) v.mux' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docs.Server go!"mux" l) v.mux' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Server_access_store_mux (l : Loc) (v : github_com.iasakura.wandler.examples.docs.Server) (mux' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docs.Server go!"mux" l) v.mux' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docs.Server go!"mux" l) mux' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with mux' := mux' } : github_com.iasakura.wandler.examples.docs.Server) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
 
 noncomputable instance Server_access_load_newToken (l : Loc) (v : github_com.iasakura.wandler.examples.docs.Server) (dq : DFrac) :
     AccessStrict (PROP := IProp GF)

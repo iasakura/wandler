@@ -184,6 +184,177 @@ noncomputable instance Request_access_store_RemoteAddr (l : Loc) (v : github_com
 end def_
 end Request
 
+namespace Mux
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.Assumptions]
+
+noncomputable instance Mux_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.Mux where
+  typedPointstoDef l v dq := iprop(
+    "routes" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Mux go!"routes" l) v.routes' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance Mux_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.Mux github_com.iasakura.wandler.Mux.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance Mux_access_load_routes (l : Loc) (v : github_com.iasakura.wandler.Mux) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Mux go!"routes" l) v.routes' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Mux go!"routes" l) v.routes' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Mux_access_store_routes (l : Loc) (v : github_com.iasakura.wandler.Mux) (routes' : GoSlice) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Mux go!"routes" l) v.routes' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Mux go!"routes" l) routes' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with routes' := routes' } : github_com.iasakura.wandler.Mux) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end Mux
+
+namespace route
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.Assumptions]
+
+noncomputable instance route_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.route where
+  typedPointstoDef l v dq := iprop(
+    "method" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"method" l) v.method' dq ∗
+    "pattern" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"pattern" l) v.pattern' dq ∗
+    "handler" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"handler" l) v.handler' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance route_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.route github_com.iasakura.wandler.route.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance route_access_load_method (l : Loc) (v : github_com.iasakura.wandler.route) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"method" l) v.method' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"method" l) v.method' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance route_access_store_method (l : Loc) (v : github_com.iasakura.wandler.route) (method' : GoString) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"method" l) v.method' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"method" l) method' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with method' := method' } : github_com.iasakura.wandler.route) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance route_access_load_pattern (l : Loc) (v : github_com.iasakura.wandler.route) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"pattern" l) v.pattern' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"pattern" l) v.pattern' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance route_access_store_pattern (l : Loc) (v : github_com.iasakura.wandler.route) (pattern' : GoSlice) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"pattern" l) v.pattern' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"pattern" l) pattern' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with pattern' := pattern' } : github_com.iasakura.wandler.route) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance route_access_load_handler (l : Loc) (v : github_com.iasakura.wandler.route) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"handler" l) v.handler' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"handler" l) v.handler' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance route_access_store_handler (l : Loc) (v : github_com.iasakura.wandler.route) (handler' : GoFunc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"handler" l) v.handler' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.route go!"handler" l) handler' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with handler' := handler' } : github_com.iasakura.wandler.route) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end route
+
+namespace patternSegment
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.Assumptions]
+
+noncomputable instance patternSegment_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.patternSegment where
+  typedPointstoDef l v dq := iprop(
+    "isName" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.patternSegment go!"isName" l) v.isName' dq ∗
+    "text" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.patternSegment go!"text" l) v.text' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance patternSegment_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.patternSegment github_com.iasakura.wandler.patternSegment.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance patternSegment_access_load_isName (l : Loc) (v : github_com.iasakura.wandler.patternSegment) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.patternSegment go!"isName" l) v.isName' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.patternSegment go!"isName" l) v.isName' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance patternSegment_access_store_isName (l : Loc) (v : github_com.iasakura.wandler.patternSegment) (isName' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.patternSegment go!"isName" l) v.isName' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.patternSegment go!"isName" l) isName' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with isName' := isName' } : github_com.iasakura.wandler.patternSegment) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance patternSegment_access_load_text (l : Loc) (v : github_com.iasakura.wandler.patternSegment) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.patternSegment go!"text" l) v.text' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.patternSegment go!"text" l) v.text' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance patternSegment_access_store_text (l : Loc) (v : github_com.iasakura.wandler.patternSegment) (text' : GoString) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.patternSegment go!"text" l) v.text' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.patternSegment go!"text" l) text' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with text' := text' } : github_com.iasakura.wandler.patternSegment) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end patternSegment
+
 namespace server
 section def_
 

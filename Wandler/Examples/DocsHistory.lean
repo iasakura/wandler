@@ -22,7 +22,12 @@ variable {possible : DocAction → DocResult → Prop} {request : Request} {resp
 /-- The bodies that do not come from a document. -/
 def fixedBodies : List Bytes :=
   [ascii "Forbidden\n", ascii "Logged in\n", ascii "Logged out\n", ascii "Shared\n",
-    ascii "Unshared\n", ascii "Not Found\n"]
+    ascii "Unshared\n", ascii "Bad Request\n", ascii "Not Found\n", ascii "Method Not Allowed\n"]
+
+theorem muxResponse_fixed (own : IsMuxResponse response) :
+    response.status ≠ 200 ∧ response.body ∈ fixedBodies := by
+  simp only [IsMuxResponse, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at own
+  rcases own with ⟨h, h'⟩ | ⟨h, h'⟩ | ⟨h, h'⟩ <;> rw [h, h'] <;> decide
 
 /-- A procedure with one action gives its response to the result of the action. -/
 theorem reaches_one {action : DocAction} {next : DocResult → Procedure DocAction DocResult}
@@ -55,70 +60,74 @@ theorem body_explained (reaches : (docProcedure request).Reaches possible respon
     obtain ⟨result, -, h⟩ := reaches_one reaches fun result => (last result).imp fun _ => And.left
     obtain ⟨r, hr, hb⟩ := last result
     rw [hr] at h; cases h; exact hb
-  unfold docProcedure tokenProcedure at reaches
-  split at reaches
-  · refine .inl (fixed reaches fun result => ?_)
+  have refused (h : response = forbidden) : response.body ∈ fixedBodies := by
+    rw [h]; simp [fixedBodies, forbidden]
+  have cases := docProcedure_cases request
+  generalize docProcedure request = procedure at cases reaches
+  cases cases with
+  | none own => cases Procedure.Follows.of_respond reaches; exact .inl (muxResponse_fixed own).2
+  | login _ _ _ =>
+    refine .inl (fixed reaches fun result => ?_)
     cases result <;> exact ⟨_, rfl, by simp [fixedBodies, forbidden, loggedIn]⟩
-  repeat' split at reaches
-  all_goals first
-    | (rcases readProcedure_reaches reaches with rfl | ⟨bytes, hp, rfl⟩
-       · exact .inl (by simp [fixedBodies, forbidden])
-       · exact .inr ⟨_, _, hp, rfl⟩)
-    | (cases Procedure.Follows.of_respond reaches; exact .inl (by simp [fixedBodies, forbidden]))
-    | (refine .inl (fixed reaches fun result => ?_)
-       cases result <;> exact ⟨_, rfl, by simp [fixedBodies, forbidden]⟩)
-
-theorem match?_other {method other pre : Bytes} (h : request.method = method)
-    (ne : method ≠ other) : request.match? other pre = none := by
-  unfold Request.match?
-  rw [ite_eq_right fun h' => ne (h.symm.trans h'.1)]
+  | read _ _ =>
+    unfold withToken at reaches
+    split at reaches
+    · cases Procedure.Follows.of_respond reaches; exact .inl (refused rfl)
+    rcases readProcedure_reaches reaches with h | ⟨bytes, hp, rfl⟩
+    · exact .inl (refused h)
+    · exact .inr ⟨_, _, hp, rfl⟩
+  | _ =>
+    unfold withToken at reaches
+    split at reaches
+    · cases Procedure.Follows.of_respond reaches; exact .inl (refused rfl)
+    refine .inl (fixed reaches fun result => ?_)
+    cases result <;> exact ⟨_, rfl, by simp [fixedBodies, forbidden]⟩
 
 theorem loginOf_some {user : UserName} {password : Password}
     (h : loginOf request = some (user, password)) : request.method = ascii "POST" ∧
-      request.target = ascii "/login/" ++ user ∧ request.body = password := by
-  rw [loginOf, Request.match?] at h
+      request.pathSegments = some [ascii "login", user] ∧ request.body = password := by
+  unfold loginOf at h
   split at h
-  · next matches' =>
-    obtain ⟨post, rest, target⟩ := matches'
-    cases h
-    refine ⟨post, ?_, rfl⟩
-    rw [← target, List.drop_left]
+  · next path =>
+    split at h
+    · next asks => cases h; obtain ⟨post, rfl, -⟩ := asks; exact ⟨post, path, rfl⟩
+    · cases h
   · cases h
 
 /-- A GET request that succeeded read a document. -/
 theorem get_explained (get : request.method = ascii "GET")
     (reaches : (docProcedure request).Reaches possible response) (ok : response.status = 200) :
     ∃ doc bytes, possible (.read (tokenOf request) doc) (.content bytes) := by
-  have other (pre : Bytes) : request.match? (ascii "POST") pre = none :=
-    match?_other get (by decide)
-  have notLogout : ¬ (request.method = ascii "POST" ∧ request.target = ascii "/logout") :=
-    fun h => absurd (get.symm.trans h.1) (by decide)
-  rw [docProcedure, loginOf, other, Option.map_none] at reaches
-  dsimp only at reaches
-  split at reaches
-  · cases Procedure.Follows.of_respond reaches; cases ok
-  rw [tokenProcedure, ite_eq_right notLogout] at reaches
-  split at reaches
-  · rcases readProcedure_reaches reaches with rfl | ⟨bytes, hp, rfl⟩
+  have cases := docProcedure_cases request
+  generalize docProcedure request = procedure at cases reaches
+  cases cases with
+  | none own => cases Procedure.Follows.of_respond reaches; exact absurd ok (muxResponse_fixed own).1
+  | read _ _ =>
+    unfold withToken at reaches
+    split at reaches
+    · cases Procedure.Follows.of_respond reaches; cases ok
+    rcases readProcedure_reaches reaches with rfl | ⟨bytes, hp, rfl⟩
     · cases ok
     · exact ⟨_, _, hp⟩
-  · simp only [other] at reaches
-    cases Procedure.Follows.of_respond reaches; cases ok
+  | login post _ _ | logout post _ | share post _ | unshare post _ =>
+    exact absurd (get.symm.trans post) (by decide)
 
 /-- A logout request that succeeded revoked its token. -/
-theorem logout_explained (post : request.method = ascii "POST")
-    (target : request.target = ascii "/logout")
+theorem logout_explained (path : request.pathSegments = some [ascii "logout"])
     (reaches : (docProcedure request).Reaches possible response) (ok : response.status = 200) :
     possible (.logout (tokenOf request)) .done := by
-  have notLogin : request.match? (ascii "POST") (ascii "/login/") = none := by
-    rw [Request.match?, target]; exact ite_eq_right fun h => absurd h.2 (by decide)
-  rw [docProcedure, loginOf, notLogin, Option.map_none] at reaches
-  dsimp only at reaches
-  split at reaches
-  · cases Procedure.Follows.of_respond reaches; cases ok
-  rw [tokenProcedure, ite_eq_left ⟨post, target⟩] at reaches
-  obtain ⟨result, hp, h⟩ := reaches_one reaches fun result => by cases result <;> exact ⟨_, rfl⟩
-  cases result <;> cases h <;> first | exact hp | cases ok
+  have cases := docProcedure_cases request
+  generalize docProcedure request = procedure at cases reaches
+  cases cases with
+  | none own => cases Procedure.Follows.of_respond reaches; exact absurd ok (muxResponse_fixed own).1
+  | logout _ _ =>
+    unfold withToken at reaches
+    split at reaches
+    · cases Procedure.Follows.of_respond reaches; cases ok
+    obtain ⟨result, hp, h⟩ := reaches_one reaches fun result => by cases result <;> exact ⟨_, rfl⟩
+    cases result <;> cases h <;> first | exact hp | cases ok
+  | login _ path' _ | read _ path' | share _ path' | unshare _ path' =>
+    rw [path] at path'; simp at path'
 
 end responses
 
@@ -269,7 +278,7 @@ theorem no_get_after_logout
     (wf : Wf (beforeResponse ++ .resp logoutId loggedOut :: (between ++ .req getId get ::
       (afterArrival ++ .resp getId response :: later))))
     (asked : .req logoutId logout ∈ beforeResponse)
-    (isLogout : logout.method = ascii "POST" ∧ logout.target = ascii "/logout")
+    (isLogout : logout.method = ascii "POST" ∧ logout.pathSegments = some [ascii "logout"])
     (succeeded : loggedOut.status = 200)
     (isGet : get.method = ascii "GET") (sameToken : tokenOf get = tokenOf logout) :
     response.status ≠ 200 := by
@@ -293,7 +302,7 @@ theorem no_get_after_logout
       ⟨bad, -⟩ | ⟨request, arrived, reaches⟩
     · exact absurd bad (not_bad_of_req wf (inTrace (.inl asked)))
     · obtain rfl := req_unique wf (inTrace (.inl asked)) arrived
-      exact logout_explained isLogout.1 isLogout.2 reaches succeeded
+      exact logout_explained isLogout.2 reaches succeeded
   -- the read acted, after its request arrived
   obtain ⟨doc, bytes, stateAtRead, read⟩ : ∃ doc bytes s,
       .action getId (.read (tokenOf get) doc) (.content bytes) s ∈

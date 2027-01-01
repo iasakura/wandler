@@ -89,7 +89,9 @@ func TestDocs(t *testing.T) {
 
 	check("GET", "/docs/other", alice, "", 403, no)
 	check("GET", "/", alice, "", 404, "Not Found\n")
-	check("DELETE", "/docs/plan", alice, "", 404, "Not Found\n")
+	check("GET", "/docs/", alice, "", 404, "Not Found\n")
+	check("DELETE", "/docs/plan", alice, "", 405, "Method Not Allowed\n")
+	check("GET", "/docs/pl%61n?x=1", alice, "", 200, "the plan")
 
 	check("POST", "/logout", alice, "", 200, "Logged out\n")
 	check("POST", "/logout", alice, "", 403, no)

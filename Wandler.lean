@@ -1,4 +1,6 @@
 import Wandler.Http.Tests
+import Wandler.Http.RoutesFacts
+import Wandler.Http.RoutesTests
 import Wandler.Http.UrlFacts
 import Wandler.Http.UrlTests
 import Wandler.Framework.Order
@@ -6,7 +8,9 @@ import Wandler.Framework.Prod
 import Wandler.Framework.Pure
 import Wandler.Framework.Steps
 import Wandler.App.Contract
+import Wandler.App.Mux
 import Wandler.Examples.DocsServer
 import Wandler.Spec.Serve
+import Wandler.Proof.Mux
 import Wandler.Proof.Serve
 import Wandler.Proof.Url

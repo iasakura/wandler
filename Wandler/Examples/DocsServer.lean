@@ -333,7 +333,8 @@ theorem plan_needs_alice (execution : Execution program history threads machine)
     (sent : httpOf history = before ++ .resp requestId response :: after)
     (shown : response.body = ascii "The plan is secret.\n") :
     ∃ (loginId : ReqId) (login : Wandler.Request), .req loginId login ∈ before ∧
-      login.method = ascii "POST" ∧ login.target = ascii "/login/alice" ∧
+      login.method = ascii "POST" ∧
+      login.pathSegments = some [ascii "login", ascii "alice"] ∧
       login.body = ascii "a-secret" := by
   obtain ⟨⟨_, produces⟩, -⟩ := program_adequate execution
   rw [sent] at produces
@@ -341,7 +342,7 @@ theorem plan_needs_alice (execution : Execution program history threads machine)
     Docs.document_needs_login rfl rfl (fun token user h => by
         simp [settings, Docs.DocState.tokenStatus] at h) produces
       (by rw [shown]; decide) (fun h => absurd (shown.symm.trans (congrArg _ h)) (by decide))
-  obtain ⟨post, target, body⟩ := Docs.loginOf_some asks
+  obtain ⟨post, path, body⟩ := Docs.loginOf_some asks
   -- the only document with this content is "plan", and only Alice may read it
   obtain rfl : user = ascii "alice" := by
     rw [Docs.DocState.readersOf, settings, GMap.lookup_insert_eq_iff] at reader
@@ -349,7 +350,7 @@ theorem plan_needs_alice (execution : Execution program history threads machine)
     · exact List.mem_singleton.1 reader
     · simp at reader
   cases right
-  exact ⟨i, login, arrived, post, target, body⟩
+  exact ⟨i, login, arrived, post, path, body⟩
 
 /-- Once the response to a logout has left, a GET request that arrives later with the same token
 does not succeed. -/
@@ -359,7 +360,7 @@ theorem logout_works (execution : Execution program history threads machine)
     (order : httpOf history = beforeResponse ++ .resp logoutId loggedOut :: (between ++
       .req getId get :: (afterArrival ++ .resp getId response :: later)))
     (asked : .req logoutId logout ∈ beforeResponse)
-    (isLogout : logout.method = ascii "POST" ∧ logout.target = ascii "/logout")
+    (isLogout : logout.method = ascii "POST" ∧ logout.pathSegments = some [ascii "logout"])
     (succeeded : loggedOut.status = 200)
     (isGet : get.method = ascii "GET")
     (sameToken : get.cookie (ascii "token") = logout.cookie (ascii "token")) :

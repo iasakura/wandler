@@ -10,9 +10,11 @@ It reads one query per line, with byte strings in hex, and answers each on one l
   response, or its bytes
 * `segments <target>`: `none`, or `some <segment>,...`
 * `query <target>` and `form <Content-Type> <body>`: `none`, or `some <name>:<value>,...`
+* `route <method>:<pattern>,... <method> <target>`: `invalid` if a `Mux` may not have these routes, or
+  `found <method>:<pattern> <name>:<value>,...`, or `refused <status> <allowed methods>`
 -/
 import Wandler.Http.Message
-import Wandler.Http.Url
+import Wandler.Http.RoutesFacts
 
 open Wandler
 
@@ -51,10 +53,30 @@ def answerUrl (kind : String) (arguments : List Bytes) : String :=
     showParams (Request.form ⟨[], [], [⟨ascii "Content-Type", contentType⟩], body⟩)
   | _, _ => "?"
 
+/-- The routes, each with its own text as the handler. -/
+def readRoutes (s : String) : Option (List (Route String)) :=
+  (s.splitOn ",").mapM fun text =>
+    match text.splitOn ":" with
+    | [method, pattern] =>
+      (Pattern.parse (ofHex pattern.toList)).map fun pattern => ⟨ofHex method.toList, pattern, text⟩
+    | _ => none
+
+def answerRoute (routes method target : String) : String :=
+  match readRoutes routes with
+  | none => "invalid"
+  | some routes =>
+    if ¬ (Unambiguous routes ∧ MethodsAreTokens routes) then "invalid" else
+      match routing routes ⟨ofHex method.toList, ofHex target.toList, [], []⟩ with
+      | .found text values =>
+        s!"found {text} " ++ ",".intercalate (values.map fun p => s!"{toHex p.name}:{toHex p.value}")
+      | .refused response =>
+        s!"refused {response.status} " ++ ",".intercalate (response.fields.map fun f => toHex f.value)
+
 def answer (line : String) : String :=
   let words := line.splitOn " "
   if ["segments", "query", "form"].contains (words.headD "") then
     answerUrl (words.headD "") (words.tail.map fun word => ofHex word.toList)
+  else if let ["route", routes, method, target] := words then answerRoute routes method target
   else match words.map String.toList with
   | [_, bs] =>
     match parseRequest (ofHex bs) with
