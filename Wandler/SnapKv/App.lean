@@ -211,8 +211,9 @@ theorem Snapshot.wp_begin (requestId : ReqId)
         Φ #t) -∗
       WP (ExternalOp snapExt.name "Begin" (Val #())) {{ Φ }} := by
   iintro #Hdb #Happ Hleft HΦ
-  iapply wp_snapBegin Φ
-  iintro -
+  iapply wp_snapBegin
+  rw [Std.LawfulSet.diff_empty]
+  inext
   unfold Snapshot.inDatabase
   imod inv_acc (E := ⊤) (N := snapN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
   unfold Snapshot.stored
@@ -221,7 +222,7 @@ theorem Snapshot.wp_begin (requestId : ReqId)
   iintro Hmask
   iexists state
   iframe Hs
-  iintro %snapshot %taken Hs
+  iintro %snapshot ⟨-, Hs, %taken⟩
   imod Hmask
   have step : Snapshot.Step (Choice := Choice) state .begin (Snapshot.beginResult snapshot)
       state := by
@@ -263,8 +264,9 @@ theorem Snapshot.wp_commit (requestId : ReqId) (start : Nat) (writes : SnapStore
           Φ #snapUnknown)) -∗
       WP (ExternalOp snapExt.name "Commit" (Val #t)) {{ Φ }} := by
   iintro #Hdb #Happ Ht Hleft HΦ
-  iapply wp_snapCommit t txn Φ $$ Ht
-  iintro -
+  iapply wp_snapCommit t txn $$ Ht
+  rw [Std.LawfulSet.diff_empty]
+  inext
   unfold Snapshot.inDatabase
   imod inv_acc (E := ⊤) (N := snapN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
   unfold Snapshot.stored
@@ -273,11 +275,22 @@ theorem Snapshot.wp_commit (requestId : ReqId) (start : Nat) (writes : SnapStore
   iintro Hmask
   iexists state
   iframe Hs
-  isplit
-  · iintro %start' %view %effect Hs
-    obtain ⟨taken, noConflict⟩ := effect
-    obtain ⟨rfl, rfl⟩ := same start' view taken
-    imod Hmask
+  iintro %state' %answer ⟨-, Hs, %effect⟩
+  rcases effect with ⟨rfl, rfl⟩ | ⟨start', view, taken, effect⟩
+  · imod Hmask
+    imod (Snapshot.app initial procedure).commit names appN_sub_snap requestId
+      (.commit start writes) next state' state' .failed .commitFails
+      $$ Happ Hstate Hleft with ⟨Hstate, Hleft⟩
+    imod Hclose $$ [Hs Hstate] with -
+    · inext
+      iexists state'
+      iframe Hs Hstate
+    iintro !> -
+    icases HΦ with ⟨-, HΦ, -⟩
+    iapply HΦ $$ Hleft
+  obtain ⟨rfl, rfl⟩ := same start' view taken
+  rcases effect with ⟨rfl, noConflict, rfl⟩ | ⟨rfl, hasWrites, effect⟩
+  · imod Hmask
     imod (Snapshot.app initial procedure).commit names appN_sub_snap requestId
       (.commit start' txn.writes) next state (state.commit txn.writes) .committed
       (.commit noConflict) $$ Happ Hstate Hleft with ⟨Hstate, Hleft⟩
@@ -285,26 +298,10 @@ theorem Snapshot.wp_commit (requestId : ReqId) (start : Nat) (writes : SnapStore
     · inext
       iexists state.commit txn.writes
       iframe Hs Hstate
-    imodintro
+    iintro !> -
     icases HΦ with ⟨HΦ, -⟩
     iapply HΦ $$ %(by rw [taken]; rfl) Hleft
-  isplit
-  · iintro Hs
-    imod Hmask
-    imod (Snapshot.app initial procedure).commit names appN_sub_snap requestId
-      (.commit start writes) next state state .failed .commitFails
-      $$ Happ Hstate Hleft with ⟨Hstate, Hleft⟩
-    imod Hclose $$ [Hs Hstate] with -
-    · inext
-      iexists state
-      iframe Hs Hstate
-    imodintro
-    icases HΦ with ⟨-, HΦ, -⟩
-    iapply HΦ $$ Hleft
-  · iintro %start' %view %state' %effect Hs
-    obtain ⟨taken, hasWrites, effect⟩ := effect
-    obtain ⟨rfl, rfl⟩ := same start' view taken
-    imod Hmask
+  · imod Hmask
     have step : Snapshot.Step (Choice := Choice) state (.commit start' txn.writes) .unknown
         state' := by
       rcases effect with rfl | ⟨noConflict, rfl⟩
@@ -317,7 +314,7 @@ theorem Snapshot.wp_commit (requestId : ReqId) (start : Nat) (writes : SnapStore
     · inext
       iexists state'
       iframe Hs Hstate
-    imodintro
+    iintro !> -
     icases HΦ with ⟨-, -, HΦ⟩
     iapply HΦ $$ %(⟨by rw [taken]; rfl, hasWrites⟩ : _ ∧ _) Hleft
 
@@ -327,8 +324,9 @@ theorem Snapshot.wp_commit_lost (t : w64) (txn : SnapTxn) (lost : txn.snapshot =
     ⊢ Snapshot.inDatabase initial procedure names -∗ snapTxn t txn -∗ Φ #snapFailed -∗
       WP (ExternalOp snapExt.name "Commit" (Val #t)) {{ Φ }} := by
   iintro #Hdb Ht HΦ
-  iapply wp_snapCommit t txn Φ $$ Ht
-  iintro -
+  iapply wp_snapCommit t txn $$ Ht
+  rw [Std.LawfulSet.diff_empty]
+  inext
   unfold Snapshot.inDatabase
   imod inv_acc (E := ⊤) (N := snapN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
   unfold Snapshot.stored
@@ -337,22 +335,17 @@ theorem Snapshot.wp_commit_lost (t : w64) (txn : SnapTxn) (lost : txn.snapshot =
   iintro Hmask
   iexists state
   iframe Hs
-  isplit
-  · iintro %start %view %effect
-    rw [lost] at effect
-    exact nomatch effect.1
-  isplit
-  · iintro Hs
-    imod Hmask
+  iintro %state' %answer ⟨-, Hs, %effect⟩
+  rcases effect with ⟨rfl, rfl⟩ | ⟨start, view, taken, -⟩
+  · imod Hmask
     imod Hclose $$ [Hs Hstate] with -
     · inext
-      iexists state
+      iexists state'
       iframe Hs Hstate
-    imodintro
+    iintro !> -
     iexact HΦ
-  · iintro %start %view %state' %effect
-    rw [lost] at effect
-    exact nomatch effect.1
+  · rw [lost] at taken
+    exact nomatch taken
 
 end app
 
