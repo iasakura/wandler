@@ -366,7 +366,7 @@ theorem Field.addable_lower (f : Field) :
   have tokens : (Bytes.toLower f.name).all Byte.isToken = f.name.all Byte.isToken := by
     simp [Bytes.toLower, List.all_map, Function.comp_def, token]
   have empty : Bytes.toLower f.name = [] ↔ f.name = [] := by simp [Bytes.toLower]
-  simp only [Field.Addable, Field.WellFormed, Field.isReserved, tokens, Bytes.toLower_toLower,
+  simp only [Field.Addable, Field.WellFormed, Field.isReserved, Field.isOfConnection, tokens, Bytes.toLower_toLower,
     ne_eq, empty]
 
 /-- The handler's fields are none of the framework's own. -/
@@ -375,7 +375,7 @@ theorem values_addable {fields : List Field} (hf : ∀ f ∈ fields, f.Addable) 
   unfold Fields.values
   rw [List.map_eq_nil_iff, List.filter_eq_nil_iff]
   intro f h heq
-  have := (hf f h).2
+  have := (hf f h).2.1
   rw [Field.isReserved, of_decide_eq_true heq, List.contains_iff_mem.2 hn] at this
   cases this
 
@@ -432,7 +432,7 @@ theorem filter_rendered (now : Nat) (close : Bool) {v : Response} (hv : v.Valid)
     show reservedNames.contains (Bytes.toLower (ascii "Content-Length")) = true; decide
   have h2 : closeField.isReserved = true := by decide
   have h3 : v.sentFields.filter (!·.isReserved) = v.sentFields :=
-    List.filter_eq_self.2 fun f hf => by simp [(sentFields_addable hv f hf).2]
+    List.filter_eq_self.2 fun f hf => by simp [(sentFields_addable hv f hf).2.1]
   have h4 : (dateField now).isReserved = true := by
     show reservedNames.contains (Bytes.toLower (ascii "Date")) = true; decide
   unfold renderedFields

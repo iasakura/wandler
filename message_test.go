@@ -513,7 +513,8 @@ func TestParseAgreesWithModel(t *testing.T) {
 // randomField is a field that a handler may try to add. About half of them are refused.
 func randomField(rng *rand.Rand) Field {
 	names := []string{"Set-Cookie", "X-Y", "Content-Type", "x", "content-length", "Content-Length",
-		"WWW-Authenticate", "Date", "TRANSFER-ENCODING", "Connection", "Connections", "", "X Y", "X:", "\r\nX"}
+		"WWW-Authenticate", "Date", "Keep-Alive", "proxy-connection", "TE", "Upgrade",
+		"TRANSFER-ENCODING", "Connection", "Connections", "", "X Y", "X:", "\r\nX"}
 	values := []string{"a=1; Path=/", "", "Basic realm=\"x\"", "a:b", "\xff", "a\tb", " a", "a ", "\t", "a\r\nX: b",
 		"a\nb", "\x7f"}
 	pick := func(s []string) string {

@@ -359,6 +359,7 @@ func TestAddHeaderRefuses(t *testing.T) {
 		{"X", "a\r\nSet-Cookie: b"}, {"X\r\nY", "a"}, {"X Y", "a"}, {"", "a"}, {"X", " a"},
 		{"Content-Length", "3"}, {"transfer-encoding", "chunked"}, {"CONNECTION", "close"},
 		{"Date", "Sun, 06 Nov 1994 08:49:37 GMT"},
+		{"Keep-Alive", "timeout=5"}, {"proxy-connection", "close"}, {"TE", "trailers"}, {"Upgrade", "h2c"},
 	} {
 		if wandler.ValidHeader(f[0], f[1]) {
 			t.Errorf("ValidHeader(%q, %q)", f[0], f[1])

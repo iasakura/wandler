@@ -142,30 +142,81 @@ theorem wp_isReserved (name : GoString) :
   iapply HΦ
   ipureintro; trivial
 
+theorem wp_isOfConnection (name : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! isOfConnection)) (Val #name))
+    {{ RET #(connectionNames.contains (Bytes.toLower name)); (True : IProp GF) }} := by
+  wp_start
+  generalize Hr : connectionNames.contains (Bytes.toLower name) = r
+  rw [connectionNames, show ascii "te" = go!"te" by decide,
+    show ascii "upgrade" = go!"upgrade" by decide,
+    show ascii "keep-alive" = go!"keep-alive" by decide,
+    show ascii "proxy-connection" = go!"proxy-connection" by decide] at Hr
+  wp_auto
+  wp_apply wp_equalLower
+  by_cases h1 : Bytes.toLower name = go!"keep-alive"
+  · erw [decide_true_of h1]
+    wp_auto
+    obtain rfl : true = r := by rw [← Hr, h1]; decide
+    iapply HΦ
+    ipureintro; trivial
+  erw [decide_false_of h1]
+  wp_auto
+  wp_apply wp_equalLower
+  by_cases h2 : Bytes.toLower name = go!"proxy-connection"
+  · erw [decide_true_of h2]
+    wp_auto
+    obtain rfl : true = r := by rw [← Hr, h2]; decide
+    iapply HΦ
+    ipureintro; trivial
+  erw [decide_false_of h2]
+  wp_auto
+  wp_apply wp_equalLower
+  by_cases h3 : Bytes.toLower name = go!"te"
+  · erw [decide_true_of h3]
+    wp_auto
+    obtain rfl : true = r := by rw [← Hr, h3]; decide
+    iapply HΦ
+    ipureintro; trivial
+  erw [decide_false_of h3]
+  wp_auto
+  wp_apply wp_equalLower
+  rw [show r = decide (Bytes.toLower name = go!"upgrade") by rw [← Hr]; simp [h1, h2, h3]]
+  iapply HΦ
+  ipureintro; trivial
+
 theorem wp_isAddable (field : Wandler.Field) :
     {{ (True : IProp GF) }} (App (Val (@! isAddable)) (Val #field.toGo))
     {{ RET #(decide field.Addable); (True : IProp GF) }} := by
   wp_start
   wp_auto
   wp_apply wp_isToken
-  wp_join (v := #(!decide (field.name = []) && field.name.all Byte.isToken && !field.isReserved)) at
-    (if: _ then GoUnOp GoNot go.bool _ else #false) with [f]
+  wp_join (v := #(!decide (field.name = []) && field.name.all Byte.isToken && !field.isReserved &&
+      !field.isOfConnection)) at (if: _ then GoUnOp GoNot go.bool _ else #false) with [f]
   · cases (!decide (field.name = []) && field.name.all Byte.isToken) with
     | false => wp_auto; iframe; ipureintro; rfl
     | true =>
       wp_auto
       wp_apply wp_isReserved
-      iframe
-      ipureintro; rfl
+      cases Hres : reservedNames.contains (Bytes.toLower field.name) with
+      | true =>
+        wp_auto; iframe; ipureintro
+        rw [Wandler.Field.isReserved, Hres]; rfl
+      | false =>
+        wp_auto
+        wp_apply wp_isOfConnection
+        iframe
+        ipureintro
+        rw [Wandler.Field.isReserved, Hres]; rfl
   have Hadd : decide field.Addable = ((!decide (field.name = []) && field.name.all Byte.isToken &&
-      !field.isReserved) && field.value.all Byte.isFieldValue &&
+      !field.isReserved && !field.isOfConnection) && field.value.all Byte.isFieldValue &&
       decide (Bytes.trim field.value = field.value)) := by
     rw [Bool.eq_iff_iff]
     simp only [Wandler.Field.Addable, Wandler.Field.WellFormed, decide_eq_true_eq, Bool.and_eq_true,
       Bool.not_eq_true', decide_eq_false_iff_not, ne_eq]
     grind
   rw [Hadd]
-  cases (!decide (field.name = []) && field.name.all Byte.isToken && !field.isReserved) with
+  cases (!decide (field.name = []) && field.name.all Byte.isToken && !field.isReserved &&
+    !field.isOfConnection) with
   | false =>
     simp only [Bool.false_and]
     wp_auto; iapply HΦ; ipureintro; trivial

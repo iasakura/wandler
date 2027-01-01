@@ -196,9 +196,11 @@ request has a `Content-Length` or is chunked, and any other `Transfer-Encoding` 
 400. Chunk extensions and trailer fields are checked and dropped: a handler does not see them. A
 chunked body has at most 1 MiB of data and 1 MiB of everything else. `Supported` in
 `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers cannot stream a
-response, and `Content-Length`, `Connection` and `Date` are the server's to write. The names of the
-fields that a handler adds are kept and sent in lower case. A `Mux` answers 405 to a `HEAD` request
-where there is only a route for `GET`.
+response, and `Content-Length`, `Connection` and `Date` are the server's to write. A handler cannot
+add `Keep-Alive`, `Proxy-Connection`, `TE` or `Upgrade` either, which HTTP/2 does not allow in a
+response: so there is no change to another protocol, and no complete 426. The names of the fields
+that a handler adds are kept and sent in lower case. A `Mux` answers 405 to a `HEAD` request where
+there is only a route for `GET`.
 
 A response has the type `text/plain; charset=utf-8` if the handler adds no `Content-Type`, and is not
 a 204 or a 304: the server does not guess the type from the body. A handler that writes HTML has to

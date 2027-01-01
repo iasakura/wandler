@@ -728,8 +728,18 @@ def Field.WellFormed (f : Field) : Prop :=
   f.name ≠ [] ∧ f.name.all Byte.isToken ∧ f.value.all Byte.isFieldValue ∧
     Bytes.trim f.value = f.value
 
-/-- The fields a handler may add: well-formed, and not the framework's own. -/
-def Field.Addable (f : Field) : Prop := f.WellFormed ∧ f.isReserved = false
+/-- Names of other fields about one connection (RFC 9110, 7.6.1), in lower case. The framework does
+not write them. HTTP/2 forbids them in a response (RFC 9113, 8.2.2), as it does `connection` and
+`transfer-encoding`. -/
+def connectionNames : List Bytes :=
+  [ascii "keep-alive", ascii "proxy-connection", ascii "te", ascii "upgrade"]
+
+def Field.isOfConnection (f : Field) : Bool := connectionNames.contains (Bytes.toLower f.name)
+
+/-- The fields a handler may add: well-formed, not the framework's own, and not about the connection,
+so that a response is the same in every version of HTTP. -/
+def Field.Addable (f : Field) : Prop :=
+  f.WellFormed ∧ f.isReserved = false ∧ f.isOfConnection = false
 
 /-- A response with this status has no body, whatever its fields say (RFC 9112, 6.3, rule 1). The
 other statuses of that rule, 1xx, are not final. -/

@@ -79,9 +79,10 @@ func (w *ResponseWriter) WriteHeader(status uint64) {
 
 // AddHeader adds a header field after those added before. A name may be added more than once, as
 // Set-Cookie often is. The name must be a token, and not Content-Length, Transfer-Encoding,
-// Connection or Date, which the server writes itself. The value must have no control characters and
-// no blanks at its ends. AddHeader panics on any other field, so a handler that takes a name or a
-// value from the client must ask ValidHeader first.
+// Connection or Date, which the server writes itself, nor Keep-Alive, Proxy-Connection, TE or
+// Upgrade, which are about the connection too and not allowed in HTTP/2 (RFC 9113, 8.2.2). The value
+// must have no control characters and no blanks at its ends. AddHeader panics on any other field, so
+// a handler that takes a name or a value from the client must ask ValidHeader first.
 //
 // If the handler adds no Content-Type, the server sends "text/plain; charset=utf-8", unless the
 // status is 204 or 304. So a handler that writes HTML has to say so.

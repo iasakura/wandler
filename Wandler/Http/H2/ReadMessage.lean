@@ -395,13 +395,23 @@ theorem isPseudo_wellFormed {field : Field} (h : field.WellFormed) : isPseudo fi
     simp only [List.head?_cons, Option.some.injEq, decide_eq_false_iff_not]
     exact notColon
 
+/-- A field that a handler may add is one that HTTP/2 allows in a response: it is not about the
+connection (8.2.2), and it is not `te`. -/
+theorem not_connectionSpecific_of_addable {field : Field} (addable : field.Addable) :
+    field.name ∉ connectionSpecific ∧ field.name ≠ ascii "te" := by
+  have names : ∀ name ∈ ascii "te" :: connectionSpecific,
+      Field.isReserved ⟨name, []⟩ = true ∨ Field.isOfConnection ⟨name, []⟩ = true := by decide
+  have notIn : field.name ∉ ascii "te" :: connectionSpecific := fun mem => by
+    obtain ⟨-, notReserved, notConnection⟩ := addable
+    rcases names field.name mem with reserved | connection
+    · exact absurd (notReserved.symm.trans reserved) (by decide)
+    · exact absurd (notConnection.symm.trans connection) (by decide)
+  exact ⟨fun mem => notIn (List.mem_cons_of_mem _ mem), fun isTe => notIn (isTe ▸ List.mem_cons_self)⟩
+
 /-- What Wandler writes for the response `v` of a handler (`responseSection`) is read as what a
 client gets of `v` (`Response.onWire`, as in HTTP/1.1): with its type, and without its content if the
-request was HEAD. The handler's fields must be ones that HTTP/2 allows: none of a connection (8.2.2),
-and no `te`. -/
-theorem isResponse_responseSection {method : Bytes} {v : Response} (valid : v.Valid)
-    (noConnection : NoConnectionFields v.fields)
-    (noTe : ∀ field ∈ v.fields, field.name ≠ ascii "te") :
+request was HEAD. -/
+theorem isResponse_responseSection {method : Bytes} {v : Response} (valid : v.Valid) :
     IsResponse method (responseSection v) (v.onWire method).body (v.onWire method) := by
   have addable : ∀ field ∈ v.sentFields, field.Addable := sentFields_addable valid
   have sent : ∀ field ∈ v.sentFields, field ∈ v.fields ∨ field = defaultType := fun field mem => by
@@ -409,10 +419,10 @@ theorem isResponse_responseSection {method : Bytes} {v : Response} (valid : v.Va
     split at mem
     · exact .inl mem
     · simpa using mem
-  have noConnection : NoConnectionFields v.sentFields := fun field mem =>
-    (sent field mem).elim (noConnection field) (by rintro rfl; decide)
   have noTe : ∀ field ∈ v.sentFields, field.name ≠ ascii "te" := fun field mem =>
-    (sent field mem).elim (noTe field) (by rintro rfl; decide)
+    (not_connectionSpecific_of_addable (addable field mem)).2
+  have noConnection : NoConnectionFields v.sentFields := fun field mem =>
+    ⟨(not_connectionSpecific_of_addable (addable field mem)).1, fun isTe => absurd isTe (noTe field mem)⟩
   have status : (Bytes.ofNat v.status).length = 3 := status_length valid
   obtain ⟨⟨final, bounded, empty⟩, fields⟩ := valid
   have lowerCase : ∀ field ∈ v.sentFields, Bytes.toLower field.name = field.name := fun field mem =>
@@ -424,7 +434,7 @@ theorem isResponse_responseSection {method : Bytes} {v : Response} (valid : v.Va
   have noLength : Fields.values v.sentFields (ascii "content-length") = [] :=
     values_addable addable (by decide)
   have kept : v.sentFields.filter (!·.isReserved) = v.sentFields :=
-    List.filter_eq_self.2 fun field mem => by simp [(addable field mem).2]
+    List.filter_eq_self.2 fun field mem => by simp [(addable field mem).2.1]
   have plain : ∀ field ∈ v.sentFields, isPseudo field = false := fun field mem =>
     isPseudo_wellFormed (addable field mem).1
   have validFields : ∀ field ∈ v.sentFields, ValidField field := fun field mem =>

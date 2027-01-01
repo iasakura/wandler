@@ -452,10 +452,18 @@ func isReserved(name string) bool {
 		equalLower(name, "connection") || equalLower(name, "date")
 }
 
+// isOfConnection says whether name is another field about one connection, which the server does not
+// write. HTTP/2 forbids these fields in a response (RFC 9113, section 8.2.2).
+func isOfConnection(name string) bool {
+	return equalLower(name, "keep-alive") || equalLower(name, "proxy-connection") ||
+		equalLower(name, "te") || equalLower(name, "upgrade")
+}
+
 // isAddable says whether a handler may add f to its response: the client reads back the same
-// field, and it does not change where the response ends.
+// field, it does not change where the response ends, and every version of HTTP allows it.
 func isAddable(f Field) bool {
-	return isToken(f.Name) && !isReserved(f.Name) && isFieldValue(f.Value) && trim(f.Value) == f.Value
+	return isToken(f.Name) && !isReserved(f.Name) && !isOfConnection(f.Name) &&
+		isFieldValue(f.Value) && trim(f.Value) == f.Value
 }
 
 // noBody says whether a response with this status has no body, whatever the handler wrote

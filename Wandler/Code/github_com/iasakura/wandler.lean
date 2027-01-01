@@ -301,6 +301,9 @@ noncomputable def isFieldValue [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def isReserved [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.isReserved"
 
+noncomputable def isOfConnection [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.isOfConnection"
+
 noncomputable def isAddable [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.isAddable"
 
@@ -3704,18 +3707,44 @@ noncomputable def isReserved.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- isAddable says whether a handler may add f to its response: the client reads back the same
-    field, and it does not change where the response ends.
+/-- isOfConnection says whether name is another field about one connection, which the server does not
+    write. HTTP/2 forbids these fields in a response (RFC 9113, section 8.2.2).
 
     go: message.go:457:6 -/
+noncomputable def isOfConnection.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "name"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "name" (App (Val (GoInstruction (GoAlloc go.string))) (Var "name"))
+  (Let "$r0" (If (If (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
+  (Let "$a1" (Val #(go!"keep-alive"))
+  (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1")))) (Val #true) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
+  (Let "$a1" (Val #(go!"proxy-connection"))
+  (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1"))))) (Val #true) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
+  (Let "$a1" (Val #(go!"te"))
+  (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1"))))) (Val #true) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
+  (Let "$a1" (Val #(go!"upgrade"))
+  (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1")))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
+
+/-- isAddable says whether a handler may add f to its response: the client reads back the same
+    field, it does not change where the response ends, and every version of HTTP allows it.
+
+    go: message.go:464:6 -/
 noncomputable def isAddable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "f"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "f" (App (Val (GoInstruction (GoAlloc Field.ty))) (Var "f"))
-  (Let "$r0" (If (If (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Name"))) (Var "f")))
+  (Let "$r0" (If (If (If (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Name"))) (Var "f")))
   (App (App (Val (GoInstruction (FuncResolve isToken []))) (Val #())) (Var "$a0"))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Name"))) (Var "f")))
-  (App (App (Val (GoInstruction (FuncResolve isReserved []))) (Val #())) (Var "$a0")))) (Val #false)) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Value"))) (Var "f")))
+  (App (App (Val (GoInstruction (FuncResolve isReserved []))) (Val #())) (Var "$a0")))) (Val #false)) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Name"))) (Var "f")))
+  (App (App (Val (GoInstruction (FuncResolve isOfConnection []))) (Val #())) (Var "$a0")))) (Val #false)) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Value"))) (Var "f")))
   (App (App (Val (GoInstruction (FuncResolve isFieldValue []))) (Val #())) (Var "$a0"))) (Val #false)) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Value"))) (Var "f")))
   (App (App (Val (GoInstruction (FuncResolve trim []))) (Val #())) (Var "$a0"))) (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Value"))) (Var "f"))))) (Val #false))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -3728,7 +3757,7 @@ noncomputable def isAddable.impl [GooseExts] [GoGlobalContext] : val :=
 /-- noBody says whether a response with this status has no body, whatever the handler wrote
     (RFC 9112, section 6.3).
 
-    go: message.go:463:6 -/
+    go: message.go:471:6 -/
 noncomputable def noBody.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "status"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3749,7 +3778,7 @@ noncomputable def noBody.impl [GooseExts] [GoGlobalContext] : val :=
 
     If the handler has not added a Content-Type, a response that has a body gets defaultType.
 
-    go: message.go:477:6 -/
+    go: message.go:485:6 -/
 noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "status"
   (Lam "fields"
@@ -3860,7 +3889,7 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- decimal writes n in decimal.
 
-    go: message.go:500:6 -/
+    go: message.go:508:6 -/
 noncomputable def decimal.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -7250,9 +7279,10 @@ noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] 
 
 /-- AddHeader adds a header field after those added before. A name may be added more than once, as
     Set-Cookie often is. The name must be a token, and not Content-Length, Transfer-Encoding,
-    Connection or Date, which the server writes itself. The value must have no control characters and
-    no blanks at its ends. AddHeader panics on any other field, so a handler that takes a name or a
-    value from the client must ask ValidHeader first.
+    Connection or Date, which the server writes itself, nor Keep-Alive, Proxy-Connection, TE or
+    Upgrade, which are about the connection too and not allowed in HTTP/2 (RFC 9113, 8.2.2). The value
+    must have no control characters and no blanks at its ends. AddHeader panics on any other field, so
+    a handler that takes a name or a value from the client must ask ValidHeader first.
 
     If the handler adds no Content-Type, the server sends "text/plain; charset=utf-8", unless the
     status is 204 or 304. So a handler that writes HTML has to say so.
@@ -7260,7 +7290,7 @@ noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] 
     The name is kept and sent in lower case. The case of a name has no meaning (RFC 9110, 5.1), and
     HTTP/2 allows lower case only (RFC 9113, 8.2), so a response is the same in every version.
 
-    go: wandler.go:91:26 -/
+    go: wandler.go:92:26 -/
 noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "name"
@@ -7295,7 +7325,7 @@ noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : 
 
 /-- ValidHeader says whether AddHeader accepts this name and this value.
 
-    go: wandler.go:100:6 -/
+    go: wandler.go:101:6 -/
 noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "value"
@@ -7316,7 +7346,7 @@ noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Write appends p to the body. The body is not sent if the status is 204 or 304.
 
-    go: wandler.go:105:26 -/
+    go: wandler.go:106:26 -/
 noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "p"
@@ -7338,7 +7368,7 @@ noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val 
     Serve waits as long as a handler runs. A program that does not want that can end before Serve
     returns.
 
-    go: wandler.go:131:6 -/
+    go: wandler.go:132:6 -/
 noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "h"
@@ -7394,7 +7424,7 @@ noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
 /-- serveConn answers the requests that arrive on c one after the other, until the client or
     the server ends the connection.
 
-    go: wandler.go:146:18 -/
+    go: wandler.go:147:18 -/
 noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -7565,7 +7595,7 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
 /-- callHandler calls h, and says whether it returned. If it panics, callHandler logs the panic and
     returns false.
 
-    go: wandler.go:189:6 -/
+    go: wandler.go:190:6 -/
 noncomputable def callHandler.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "h"
   (Lam "w"
@@ -8320,6 +8350,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   isSubDelim_unfold : FuncUnfold isSubDelim [] isSubDelim.impl
   isFieldValue_unfold : FuncUnfold isFieldValue [] isFieldValue.impl
   isReserved_unfold : FuncUnfold isReserved [] isReserved.impl
+  isOfConnection_unfold : FuncUnfold isOfConnection [] isOfConnection.impl
   isAddable_unfold : FuncUnfold isAddable [] isAddable.impl
   noBody_unfold : FuncUnfold noBody [] noBody.impl
   renderResponse_unfold : FuncUnfold renderResponse [] renderResponse.impl
@@ -8431,6 +8462,7 @@ attribute [instance] Assumptions.dateCache_instance
   Assumptions.isSubDelim_unfold
   Assumptions.isFieldValue_unfold
   Assumptions.isReserved_unfold
+  Assumptions.isOfConnection_unfold
   Assumptions.isAddable_unfold
   Assumptions.noBody_unfold
   Assumptions.renderResponse_unfold

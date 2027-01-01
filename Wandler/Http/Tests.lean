@@ -220,6 +220,11 @@ def addable (name value : String) : Bool := (⟨ascii name, ascii value⟩ : Fie
 #guard !addable "Transfer-Encoding" "chunked"
 #guard !addable "connection" "close"
 #guard !addable "Date" "Sun, 06 Nov 1994 08:49:37 GMT"
+-- fields about the connection, which HTTP/2 does not allow
+#guard !addable "Keep-Alive" "timeout=5"
+#guard !addable "proxy-connection" "close"
+#guard !addable "TE" "trailers"
+#guard !addable "Upgrade" "h2c"
 
 /-! Histories. -/
 
