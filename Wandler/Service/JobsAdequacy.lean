@@ -19,7 +19,7 @@ keeping that state (`Keeper`).
 module
 
 public import Wandler.Service.Adequacy
-public import Wandler.Service.Jobs
+public import Wandler.Service.JobsDatabase
 
 @[expose] public section
 
@@ -49,9 +49,9 @@ def Keeper.jobs (Job Result : Type) [Pos.Countable Result] [Pos.Countable Job] (
   next _ _ _ := .rfl
   start names := by
     iintro - Hown
-    imod jobsInv_alloc (Job := Job) (Result := Result) names (fun _ : State => iprop(True)) initial
-      $$ Hown [] with ⟨%jobNames, %same, #Hjobs⟩
-    · itrivial
+    imod jobsInv_alloc (Job := Job) (Result := Result) names
+      (fun _ (_ : State) => iprop(True)) initial $$ Hown [] with ⟨%jobNames, %same, #Hjobs⟩
+    · iintro %_ _; itrivial
     obtain ⟨calls, jobs⟩ := jobNames
     cases same
     imodintro
@@ -106,6 +106,91 @@ theorem App.adequacy_service_jobs (initial : State)
         (App.withJobs initial step procedure work).isApp names.app -∗
         callsInv (WithJobs State Job (CallResult Result)) names -∗
         iprop(∃ jobs : GName, jobsInv Job Result ⟨names, jobs⟩ fun _ : State => iprop(True)) -∗
+        ownGoState ∅ -∗ WP other @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }}
+      iintro #Hhttp #Happ #Hcalls ⟨%jobs, #Hjobs⟩ Hgs
+      iapply each jobs $$ Hhttp Happ Hcalls Hjobs Hgs)
+    execution
+
+omit lctx in
+/-- The application keeps its own state in the database, and the jobs that it has started
+(`jobsInDatabase`). -/
+def Keeper.jobsDatabase {initial : State} (step : State → Action → Result → State → Prop)
+    (procedure : Request → Procedure (CallAction Action) (CallResult Result))
+    (work : Job → Procedure (CallAction Action) (CallResult Result)) {store : KvStore}
+    (Stores : KvStore → State → Prop) (stores : Stores store initial) :
+    Keeper (WithJobs State Job (CallResult Result)) ⟨initial, []⟩ store where
+  holds names :=
+    iprop(∃ jobs : GName, jobsInDatabase initial step procedure work ⟨names, jobs⟩ Stores)
+  persistent _ := inferInstance
+  next _ _ _ := .rfl
+  start names := by
+    iintro Hs Hown
+    imod jobsInv_alloc (Job := Job) (Result := Result) names
+      (fun jobNames => keptInDatabase initial step procedure work jobNames Stores) initial
+      $$ Hown [Hs] with ⟨%jobNames, %same, #Hjobs⟩
+    · iintro %jobNames _
+      unfold keptInDatabase
+      iexists { store := store }
+      iframe Hs
+      isplitl []
+      · ipureintro; exact stores
+      · iapply BigSepL.bigSepL_nil.2
+        itrivial
+    obtain ⟨calls, jobs⟩ := jobNames
+    cases same
+    imodintro
+    iexists jobs
+    unfold jobsInDatabase
+    iexact Hjobs
+
+/-- `App.adequacy_service_jobs`, for an application that keeps its own state in the database: the
+proof of the program gets `jobsInDatabase`, with which requests and jobs take transactions as
+their actions (`Wandler/Service/JobsDatabase.lean`). -/
+theorem App.adequacy_service_jobs_database (initial : State)
+    (step : State → Action → Result → State → Prop)
+    (procedure : Request → Procedure (CallAction Action) (CallResult Result))
+    (work : Job → Procedure (CallAction Action) (CallResult Result))
+    (limits : Limits) (program : Expr) (configured : Settings → Prop) (store : KvStore)
+    (Stores : KvStore → State → Prop) (stores : Stores store initial)
+    (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : JobNames),
+      hG.goose_localGS.goose_go_local_context = lctx →
+      configured (nodeSettings serverGF) →
+      ⊢@{IProp serverGF} httpInv limits
+          (Contract.ofApp (App.withJobs initial step procedure work)
+            names.calls.app).toOrdered.onWire -∗
+        (App.withJobs initial step procedure work).isApp names.calls.app -∗
+        callsInv (WithJobs State Job (CallResult Result)) names.calls -∗
+        jobsInDatabase initial step procedure work names Stores -∗
+        ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
+    {history : List NetEvent} {dialed : List DialEvent} {system : DistCfg}
+    (execution : ServiceExecution program configured store history dialed system) :
+    (Wf (httpOf limits history) ∧
+      (App.withJobs initial step procedure work).ProducesWithCalls WithCalls.calls
+        (httpOf limits history) (exchanges dialed)) ∧
+      ∀ (node : Nat) (threads : List Expr) (σ : state),
+        system.nodes[node]? = some (threads, σ) →
+        ∀ thread ∈ threads,
+          RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread :=
+  (CallsServer.http1 (⟨initial, []⟩ : WithJobs State Job (CallResult Result))
+      (withJobsStep step) procedure limits (JobActs step work)).adequacy_service_of _ store
+    (Keeper.jobsDatabase step procedure work Stores stores)
+    (fun other {_} names sameContext ok => by
+      obtain ⟨rfl, ok⟩ := ok
+      have each (jobs : GName) :
+          ⊢@{IProp serverGF} httpInv limits
+              (Contract.ofApp (App.withJobs initial step procedure work)
+                names.app).toOrdered.onWire -∗
+            (App.withJobs initial step procedure work).isApp names.app -∗
+            callsInv (WithJobs State Job (CallResult Result)) names -∗
+            jobsInDatabase initial step procedure work ⟨names, jobs⟩ Stores -∗
+            ownGoState ∅ -∗ WP other @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} :=
+        proof ⟨names, jobs⟩ sameContext ok
+      show ⊢ httpInv limits
+          (Contract.ofApp (App.withJobs initial step procedure work) names.app).toOrdered.onWire -∗
+        (App.withJobs initial step procedure work).isApp names.app -∗
+        callsInv (WithJobs State Job (CallResult Result)) names -∗
+        iprop(∃ jobs : GName,
+          jobsInDatabase initial step procedure work ⟨names, jobs⟩ Stores) -∗
         ownGoState ∅ -∗ WP other @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }}
       iintro #Hhttp #Happ #Hcalls ⟨%jobs, #Hjobs⟩ Hgs
       iapply each jobs $$ Hhttp Happ Hcalls Hjobs Hgs)

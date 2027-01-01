@@ -139,15 +139,17 @@ instance jobsInv_persistent (Keeps : State → IProp GF) :
 
 omit [HasExt tcpExt] [HasExt dialExt] in
 /-- When the server first starts, no job was started, and the application itself is in its initial
-state. -/
-theorem jobsInv_alloc (calls : CallNames) (Keeps : State → IProp GF) (initial : State) :
+state. What it keeps with that state may name the jobs, so it is given for any names. -/
+theorem jobsInv_alloc (calls : CallNames) (Keeps : JobNames → State → IProp GF)
+    (initial : State) :
     ⊢ ownState (GF := GF) calls (⟨initial, []⟩ : WithJobs State Job (CallResult Result)) -∗
-      Keeps initial ={⊤}=∗
-      ∃ names : JobNames, ⌜names.calls = calls⌝ ∗ jobsInv Job Result names Keeps := by
+      (∀ names : JobNames, ⌜names.calls = calls⌝ -∗ Keeps names initial) ={⊤}=∗
+      ∃ names : JobNames, ⌜names.calls = calls⌝ ∗ jobsInv Job Result names (Keeps names) := by
   iintro Hown Hkeeps
   imod ghost_map_alloc_empty (GF := GF) (K := Nat) (V := Job × List (CallResult Result))
     with ⟨%jobs, HM⟩
-  imod inv_alloc jobsN ⊤ (jobsBody (GF := GF) Job Result ⟨calls, jobs⟩ Keeps)
+  ispecialize Hkeeps $$ %(⟨calls, jobs⟩ : JobNames) %rfl
+  imod inv_alloc jobsN ⊤ (jobsBody (GF := GF) Job Result ⟨calls, jobs⟩ (Keeps ⟨calls, jobs⟩))
     $$ [Hown HM Hkeeps] with #Hinv
   · inext
     unfold jobsBody
