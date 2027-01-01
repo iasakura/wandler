@@ -57,7 +57,12 @@ def receiveBlock (limits : Limits) (state : State hpack.Table) (stream : Nat) (e
           (state.server.hears stream (.error .headTooLong))
       else
         .next
-          ({ state.client with decoder, lastStream := stream }.setRequest stream
+          ({ state.client with
+              decoder
+              lastStream := stream
+              expecting :=
+                if ExpectsContinue fields then stream :: state.client.expecting
+                else state.client.expecting }.setRequest stream
             (.started fields []))
           none
     else
@@ -67,12 +72,9 @@ def receiveBlock (limits : Limits) (state : State hpack.Table) (stream : Nat) (e
         if endStream = true then
           .next
             ({ state.client with decoder }.setRequest stream
-              (.arrived
-                (if IsTrailerSection fields then readRequest limits requestFields content
-                  else .error .malformed)))
+              (.arrived (withTrailer limits fields (readRequest limits requestFields content))))
             (state.server.hears stream
-              (if IsTrailerSection fields then readRequest limits requestFields content
-                else .error .malformed))
+              (withTrailer limits fields (readRequest limits requestFields content)))
         else
           .next ({ state.client with decoder }.setRequest stream .refused)
             (state.server.hears stream (.error .malformed))
