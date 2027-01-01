@@ -43,7 +43,7 @@ func ask(m *Mux, method, target string) string {
 	}
 	var values []string
 	for _, f := range w.fields {
-		if f.Name != "Allow" {
+		if f.Name != "allow" {
 			return "an unexpected field: " + f.Name
 		}
 		values = append(values, hx(f.Value))

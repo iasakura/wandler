@@ -173,11 +173,11 @@ last section of `Wandler/Examples/DocsDbServer.lean`. For compressed header fiel
 The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`, `HEAD`,
 `CONNECT` and hosts in brackets (IPv6 addresses, in `Host` or in the target) get a 400. `Supported`
 in `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers cannot stream a
-response, and `Content-Length` and `Connection` are the server's to write. The server disconnects a
-client that sends nothing for a minute, takes more than five minutes to send a request, or takes no
-data of a response for a minute. These limits are fixed (`tcp/internal/limit/`). There is no limit
-on the number of connections. All theorems are about safety: a server that never answers satisfies
-them.
+response, and `Content-Length` and `Connection` are the server's to write. The names of the fields
+that a handler adds are kept and sent in lower case. The server disconnects a client that sends
+nothing for a minute, takes more than five minutes to send a request, or takes no data of a response
+for a minute. These limits are fixed (`tcp/internal/limit/`). There is no limit on the number of
+connections. All theorems are about safety: a server that never answers satisfies them.
 
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
 request, answers the requests that have begun to arrive, and returns. The limits above hold for the

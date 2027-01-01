@@ -560,9 +560,12 @@ theorem wp_login (s w : Loc) (user password : GoString) :
       | true =>
         wp_auto
         have Hvalid := examples.docs.loggedIn_valid token Htoken
+        have Hname : Bytes.toLower go!"Set-Cookie" = ascii "set-cookie" := by decide
         wp_apply wp_ResponseWriter_AddHeader w .initial ⟨go!"Set-Cookie",
           go!"token=" ++ token ++ go!"; Path=/; HttpOnly; SameSite=Strict"⟩
-          (Hvalid.2 _ (List.mem_singleton.2 rfl)) $$ [$Hw] as Hw
+          ((Wandler.Field.addable_lower _).1 (by
+            rw [Hname]; exact (Hvalid.2 _ (List.mem_singleton.2 rfl)).1)) $$ [$Hw] as Hw
+        rw [Hname]
         wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
         iapply HΦ $$ %(Docs.loggedIn token)
         iframe
