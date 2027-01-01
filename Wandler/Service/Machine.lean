@@ -3,8 +3,9 @@ The machine of a service, and its executions.
 
 A service runs as several processes, all with one database, and asks other servers. Here each
 process is a node. A node has the network for its clients, the database, the connections that it
-opens to other servers, the computer's clocks, and the settings that it was started with. It has
-its own memory, its own threads and its own connections. The nodes share the database, and each of
+opens to other servers, the computer's clocks, the settings that it was started with, and the
+function that says whether a password is right. It has its own memory, its own threads and its own
+connections. The nodes share the database, and each of
 the two records is one list for all of them, in the order in which things happened: the record of
 the clients' connections, and the record of the connections that the nodes opened. Any node may
 crash and start again at any time, while the others go on.
@@ -26,7 +27,7 @@ nodes, the database and the two records, a node that starts again and a new node
 these executions include the update of a service one process at a time, where processes of the old
 and the new program serve together, and a restart with changed settings.
 
-The machine is made of extensions that exist: `tcpExt`, `kvExt`, `dialExt`, `settingsExt`, and
+The machine is made of extensions that exist: `tcpExt`, `kvExt`, `dialExt`, `settingsExt`, `secretExt`, and
 Perennial's `clockExt` and `reflectExt`. Nothing is added to what is trusted of each.
 -/
 module
@@ -37,6 +38,7 @@ public import Perennial.GooseLang.Ext.Reflect.CrashInterp
 public import Wandler.App.Adequacy
 public import Wandler.Dial.Specs
 public import Wandler.Kv.Specs
+public import Wandler.Secret.Specs
 public import Wandler.Settings.Specs
 
 @[expose] public section
@@ -50,17 +52,17 @@ open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
 /-! ## The machine -/
 
 @[reducible] def serviceExts : GooseExts :=
-  ⟨[tcpExt, kvExt, dialExt, clockExt, reflectExt, settingsExt]⟩
+  ⟨[tcpExt, kvExt, dialExt, clockExt, reflectExt, settingsExt, secretExt]⟩
 
 attribute [local instance] serviceExts
 
 @[reducible] def serviceExtsSemantics : GooseSemantics :=
   ⟨(tcp_semantics, (kv_semantics, (dial_semantics, (clock_semantics, (reflect_semantics,
-    (settings_semantics, ⟨⟩))))))⟩
+    (settings_semantics, (secret_semantics, ⟨⟩)))))))⟩
 
 @[reducible] def serviceExtsInterp : GooseInterp :=
   ⟨(tcp_interp, (kv_interp, (dial_interp, (clock_interp, (reflect_interp,
-    (settings_interp, ⟨⟩))))))⟩
+    (settings_interp, (secret_interp, ⟨⟩)))))))⟩
 
 attribute [local instance] serviceExtsSemantics serviceExtsInterp
 
@@ -94,15 +96,20 @@ theorem serviceExts_hasSettings : HasExt settingsExt where
   sem_eq := rfl
   interp_eq := rfl
 
+theorem serviceExts_hasSecret : HasExt secretExt where
+  registered := rfl
+  sem_eq := rfl
+  interp_eq := rfl
+
 attribute [local instance] serviceExts_hasTcp serviceExts_hasKv serviceExts_hasDial
-  serviceExts_hasClock serviceExts_hasReflect serviceExts_hasSettings
+  serviceExts_hasClock serviceExts_hasReflect serviceExts_hasSettings serviceExts_hasSecret
 
 /-- What a crash of a node does to each part of the machine: the node is in its next run, no
 transaction is open, and its clock starts again. The two records, the database and the settings of
 the node stay. -/
 @[reducible] def serviceExtsCrashInterp : GooseCrashInterp :=
   ⟨(tcp_crash_interp, (kv_crash_interp, (dial_crash_interp, (clock_crash_interp,
-    (reflect_crash_interp, (settings_crash_interp, ⟨⟩))))))⟩
+    (reflect_crash_interp, (settings_crash_interp, (secret_crash_interp, ⟨⟩)))))))⟩
 
 attribute [local instance] serviceExtsCrashInterp
 
@@ -111,7 +118,7 @@ instance serviceGpreS : GooseGpreS serverGF where
   goose_preG_heap := ⟨⟨5, rfl⟩⟩
   goose_preG_proph := ⟨⟨⟨6, rfl⟩⟩⟩
   goosePreGExts := (allGOfSlot 0 rfl, (allGOfSlot 0 rfl, (allGOfSlot 0 rfl, (allGOfSlot 0 rfl,
-    ((), ((), PUnit.unit))))))
+    ((), ((), ((), PUnit.unit)))))))
   goose_preG_go_state := ⟨@GhostVarG.mk _ _ ⟨7, rfl⟩⟩
   goosePreGAllG := allGOfSlot 0 rfl
 
@@ -171,10 +178,10 @@ example [GoGlobalContext] [lctx : GoLocalContext] (program : Expr) (settings : S
       system.nodes.length = count := by
   let first (node : Nat) : state :=
     { heap := ∅, goState := ⟨lctx, ∅⟩,
-      world := (⟨node, 0⟩, (∅, (⟨node, 0⟩, (default, (default, (settings, ⟨⟩)))))),
+      world := (⟨node, 0⟩, (⟨∅, ∅⟩, (⟨node, 0⟩, (default, (default, (settings, (default, ⟨⟩))))))),
       threads := 1 }
   let g : GlobalState :=
-    { globalWorld := ([], ({ store := store }, ([], (default, (default, ((), ⟨⟩)))))),
+    { globalWorld := ([], ({ store := store }, ([], (default, (default, ((), (default, ⟨⟩))))))),
       usedProphId := ∅ }
   refine ⟨distInit ((List.range count).map fun node => (program, first node)) g,
     ⟨(List.range count).map fun node => (program, first node), g, 0, [], ?_, ⟨rfl, rfl, rfl⟩,

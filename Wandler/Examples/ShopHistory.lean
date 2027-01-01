@@ -76,7 +76,7 @@ def LoggedIn (settings : Settings) (history past : List Event) (token : Token)
     (tenant : TenantName) : Prop :=
   ∃ (loginId : ReqId) (login : Request) (user : UserName),
     .req loginId login ∈ past ∧ IsLogin login user ∧
-    settings.passwordOf user = some login.body ∧ settings.tenantOf user = some tenant ∧
+    settings.accepts user login.body ∧ settings.tenantOf user = some tenant ∧
     ∀ other : UserName, GotToken history other token → other = user
 
 /-- The request `requestId` is `request`, with a token that a user of `tenant` got, and `response` is
@@ -220,7 +220,7 @@ theorem loggedIn {later : List (TraceItem (app settings provider))}
   obtain ⟨_, _, runBefore⟩ := run.prefix
   obtain ⟨user, ends, session, -, ofTenant⟩ := State.tenantOf_eq.1 acts
   obtain ⟨earlier, rest, _, _, _, rfl, runAt, rfl, -⟩ := did.before runBefore
-  obtain ⟨loginId, _, _, _, right, login⟩ := session_from_login (fun _ => rfl) runAt session
+  obtain ⟨loginId, _, _, _, _, right, _, login⟩ := session_from_login (fun _ => rfl) runAt session
   obtain ⟨request, arrived, method, path, rfl⟩ := login.asked runAt
   refine ⟨loginId, request, user, inPast _ _ ?_, ⟨method, path⟩, right, ofTenant,
     fun other got => ?_⟩
@@ -251,7 +251,8 @@ theorem same_tenant (run : (app settings provider).Run trace state pending)
   obtain ⟨user, ends, session, -, ofTenant⟩ := State.tenantOf_eq.1 acts
   obtain ⟨user', ends', session', -, ofTenant'⟩ := State.tenantOf_eq.1 acts'
   obtain ⟨earlier, rest, _, _, _, rfl, runAt, rfl, -⟩ := did.before run
-  obtain ⟨loginId, _, _, _, -, login⟩ := session_from_login (fun _ => rfl) runAt session
+  obtain ⟨loginId, _, _, _, _, -, same, login⟩ := session_from_login (fun _ => rfl) runAt session
+  rw [← same] at session'
   cases (same_session run (login.append _) did' session').1
   exact Option.some.inj (ofTenant.symm.trans ofTenant')
 

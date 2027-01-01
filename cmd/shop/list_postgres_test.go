@@ -13,10 +13,13 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/iasakura/wandler/secret"
 )
 
 // A tenant with 100,000 orders in PostgreSQL. The test reads them all in pages, and then places orders while others
-// list them: nobody who lists makes a writer wait. It says how long the requests take. It is run as TestPostgres is.
+// list them: nobody who lists makes a writer wait, and no list fails because of the writers. It says how long the
+// requests take. It is run as TestPostgres is.
 func TestPostgresList(t *testing.T) {
 	dsn := os.Getenv("WANDLER_PG_DSN")
 	if dsn == "" {
@@ -41,7 +44,8 @@ func TestPostgresList(t *testing.T) {
 	}
 	do("CREATE TABLE " + table + " (tab BYTEA NOT NULL, k BYTEA NOT NULL, v BYTEA NOT NULL, PRIMARY KEY (tab, k))")
 	defer db.Exec("DROP TABLE " + table)
-	do("INSERT INTO " + table + " VALUES ('passwords', 'alice', 'alice-secret'), ('tenants', 'alice', 'north')")
+	do("INSERT INTO "+table+" VALUES ('passwords', 'alice', $1), ('tenants', 'alice', 'north')",
+		[]byte(secret.Hash("alice-secret")))
 	for in, value := range map[string]string{"amounts": "n::text::bytea", "states": "'paid'::bytea"} {
 		do(fmt.Sprintf("INSERT INTO %s SELECT ('%s/' || tenant)::bytea, ('k' || lpad(n::text, 6, '0'))::bytea, %s "+
 			"FROM generate_series(1, %d) n, unnest(ARRAY['north', 'south']) tenant", table, in, value, orders))
@@ -107,7 +111,7 @@ func TestPostgresList(t *testing.T) {
 		stop := make(chan bool)
 		var readers sync.WaitGroup
 		var mu sync.Mutex
-		lists, busy := 0, 0
+		lists := 0
 		for range 4 {
 			readers.Go(func() {
 				for {
@@ -118,10 +122,8 @@ func TestPostgresList(t *testing.T) {
 					}
 					status, answer, _ := send(n, "GET", "/orders?limit=1000", alice, "")
 					mu.Lock()
-					if status == 503 {
-						busy++ // the page has changed four times
-					} else if lists++; status != 200 || strings.Count(answer, "\n") != 1000 {
-						t.Errorf("a list while others write: %d %q", status, answer)
+					if lists++; status != 200 || strings.Count(answer, "\n") != 1000 {
+						t.Errorf("a list while others write: %d, %d lines", status, strings.Count(answer, "\n"))
 					}
 					mu.Unlock()
 				}
@@ -130,8 +132,8 @@ func TestPostgresList(t *testing.T) {
 		beside := place(first, "beside")
 		close(stop)
 		readers.Wait()
-		t.Logf("a PUT to %s while 4 clients list one: %v, at most %v; %d lists, and %d were answered with 503",
-			where, total(beside)/100, slices.Max(beside), lists, busy)
+		t.Logf("a PUT to %s while 4 clients list one: %v, at most %v; %d lists",
+			where, total(beside)/100, slices.Max(beside), lists)
 		if lists == 0 {
 			t.Error("nobody could read a list while orders were placed")
 		}

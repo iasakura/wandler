@@ -128,6 +128,7 @@ of these relations that Wandler supports.
 | The contract of a model, and what holds for every model, do not use the order of HTTP/1.1: they need `Wf` only, which also holds where responses leave in any order, as in HTTP/2 (`Contract.ofApp`, `Wandler/App/Facts.lean`) | proved |
 | Specifications of the database operations against the model (`Wandler/Kv/Specs.lean`), and the rule by which a transaction is one action of a model whose state is in the database (`App.wp_commitTxn` in `Wandler/Kv/App.lean`) | proved |
 | A transaction can read a table page by page (`kv.List`, `kv.wp_List` in `Wandler/Proof/Kv.lean`). It commits only if the pages it has read are still the same, so also if nobody has added a key to them (`KvTxn.Current` in `Wandler/Kv/Impl.lean`). Every range of a table has exactly one page (`Wandler/Kv/Pages.lean`) | proved |
+| A transaction that only reads (`kv.BeginView`) sees the database as it was at one moment, never fails because of others, and is one action of a model whose state is in the database (`kv.wp_BeginView` in `Wandler/Proof/KvView.lean`, `kv.wp_BeginViewAs` in `Wandler/Service/JobsView.lean`) | proved, from the model of the database |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | What clients of a shop with several tenants can rely on, in the model of the example `shop`, which uses a database and asks a payment provider (`Wandler/Examples/Shop.lean`): orders only after a login and not after a logout, one amount and one outcome for each order, `paid` only if the provider said so, and no call of the provider that is not for an order (`Wandler/Examples/ShopHistory.lean`); and that a tenant cannot tell from the answers that there are others (`Wandler/Examples/ShopTenants.lean`) | proved, for the model |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
@@ -163,8 +164,11 @@ of these relations that Wandler supports.
 | A TCP connection that is used again was not closed by the other server and has nothing on it that was not read, is lent to one request at a time, and never to one for another address, or inside TLS instead of outside. `Ask` sends a request a second time only if nothing came back on a connection that was used before (`tcp/internal/dial/dial_test.go`, `tcp/kept_test.go`, `httpclient_keep_test.go`) | tested |
 | `Ask` over TLS gets the response of an HTTPS server that the computer trusts, sends nothing to another, and takes no response for whole that somebody has cut off on the way (`httpclient_tls_test.go`, `cmd/guard/main_test.go`) | tested |
 | **Every execution of the program `cmd/guard`**, which asks another HTTP or HTTPS server about the `Authorization` of each request, on several nodes, each with any number of crashes and restarts: the same as for `cmd/gate`. The address of that server and its scheme are settings. The document is sent only after a connection to that address on which a node sent a request of RFC 9112 about these credentials, and on which a response of RFC 9112 with the status 200 came back (`Wandler/Examples/GuardServer.lean`) | proved |
-| A service: several servers that use one database and call other servers, each of which may crash and start again. Its machine has the network, the database of `kv/`, `tcp.Dial`, the clocks and the settings of each node (`ServiceExecution` in `Wandler/Service/Machine.lean`). The state of the application itself is in the database, and a transaction is one of its actions (`ownInDatabase`, `App.wp_commitOwnTxn` in `Wandler/Service/Database.lean`); the rules for calls are the same as without a database. For a program that is proved with these invariants, the HTTP history of all the servers and all their runs together, and the connections that all of them opened, come from one run of the model (`App.adequacy_service` in `Wandler/Service/Adequacy.lean`, and `App.adequacy_service_all` for programs that call `ServeAll`) | proved |
+| A service: several servers that use one database and call other servers, each of which may crash and start again. Its machine has the network, the database of `kv/`, `tcp.Dial`, the clocks, the settings of each node and the check of passwords (`ServiceExecution` in `Wandler/Service/Machine.lean`). The state of the application itself is in the database, and a transaction is one of its actions (`ownInDatabase`, `App.wp_commitOwnTxn` in `Wandler/Service/Database.lean`); the rules for calls are the same as without a database. For a program that is proved with these invariants, the HTTP history of all the servers and all their runs together, and the connections that all of them opened, come from one run of the model (`App.adequacy_service` in `Wandler/Service/Adequacy.lean`, and `App.adequacy_service_all` for programs that call `ServeAll`) | proved |
 | Settings, and servers that do not all run the same program. A program reads the settings that its process was started with, by name (`settings/`, `wp_Get` in `Wandler/Proof/Settings.lean`), and a theorem about it says for which settings it holds: the model may depend on them, such as on the address of a server that the program asks. The nodes of a service may run different programs, with different settings, if each of them is proved with the same invariants, which is what an update of one process at a time needs (`ServiceExecutionOf`, `App.adequacy_service_of`) | proved |
+| Passwords that the database does not have. It keeps a text that was made from the password (`secret/`), and `secret.Fits` says whether a password fits a text. In the model that is a function of the two strings of which nothing else is known (`Secret.fits` in `Wandler/Secret/Impl.lean`, `wp_Fits` in `Wandler/Proof/Secret.lean`). So in a theorem about the shop, the right password of a user is one that fits the text in the database (`FitsStored` in `Wandler/Examples/ShopStores.lean`) | proved |
+| The password from which a text was made fits it, and others do not. How long that takes does not depend on the password. The text is PBKDF2 as others compute it (`secret/secret_test.go`) | tested |
+| The shop's database does not have the tokens of its sessions either, but their digests (`secret.Digest`, SHA-256). In the model the digest is a function of the token of which nothing else is known (`Secret.digest`), and two tokens may have the same one. The theorems about the shop hold all the same, without an assumption: one digest belongs to one login, so whoever got a token is the user as whom it acts (`same_session` and `issued_once` in `Wandler/Examples/ShopFacts.lean`) | proved |
 | Jobs: what a server does without a request, such as sending what it has stored. In a model a job is a procedure, as the work of a request is, and the state has the jobs that were started (`App.withJobs` in `Wandler/App/Jobs.lean`). A step of a job is a change of the state without a request, so the runs and the histories of a model are what they were. If no request and no job starts a call that is not allowed, no such call is made (`App.Run.calls_allowed`). In proofs, a thread has what is left of its job, and the rules for the calls of requests have their like for jobs (`App.startJob`, `App.wp_startJobCall`, `App.commitOwnJob` in `Wandler/Service/Jobs.lean`). For a program that is proved with the invariant of the jobs, the theorem about services holds, for the threads and the connections of jobs too (`App.adequacy_service_jobs` in `Wandler/Service/JobsAdequacy.lean`). Where the application keeps its own state in the database, a transaction is an action of a request or of a job (`App.wp_commitTxnAs` in `Wandler/Service/JobsDatabase.lean`, `App.adequacy_service_jobs_database`). The rules for the Go functions are for both, too: `kv.wp_GetAs` and `kv.wp_CommitAs` in `Wandler/Service/JobsKv.lean`, and `wandler.wp_AskLine` in `Wandler/Proof/AskLine.lean`. Who goes on with an answer, a request or a job, has started the call itself, and every call was started by one of them (`App.Run.asked_by`, `App.Run.caller_by` in `Wandler/App/JobFacts.lean`) | proved |
 | **Every execution of the program `cmd/herald`**, which starts a thread that tells another server that it is up, on several nodes, each with any number of crashes and restarts: the history of all of them together is what clients see of a history of the model, no thread panics, also not that of the job, and on every connection that a node opened it has sent the line "up", or the start of it, to `localhost:8081` (`Wandler/Examples/HeraldServer.lean`) | proved |
 | **Every execution of several processes of `cmd/shop`**, which use one database and ask a payment provider, each with any number of crashes and restarts. The HTTP history of all of them together and the connections that they opened come from one run of the model of the shop, and no thread panics (`nodes_correct`, `nodes_safe` in `Wandler/Examples/ShopNodes.lean`, from `App.adequacy_service_jobs_database_of`). The processes also go on by themselves with orders that the provider has not answered, and all this holds whichever of these orders they ask about, and whenever. For a shop without sessions and orders at first: nobody is told of an order without a login with the right password, or with a token after its logout; users are shown only the orders of their own tenant, and cannot tell that there are others; who reads the list of the orders page by page misses none that was there before, and sees none twice; an order has one amount, is not both `paid` and `declined`, and once a user is told of it, it is not lost in a crash; the shop says `paid` only if the provider has said so; and the provider is asked only to charge orders that users have sent, with the same bytes for the same order (`Wandler/Examples/ShopGuarantees.lean`). All this also holds while the service is updated one process at a time, when some processes run `cmd/shop` and others its first version `cmd/shopv1`, and whatever address each process listens on, if all ask the same payment provider and let a session last as long (`ShopExecution`) | proved |
@@ -218,7 +222,8 @@ token tells nothing about the document (`login_may_return_content`).
 | `h2/` | the frames of HTTP/2 |
 | `json/` | reading and writing JSON, and helpers for handlers that speak it |
 | `settings/` | the settings that a process was started with, from its arguments and its environment, trusted |
-| `kv/` | a database of keys and values with transactions, trusted. `kv/store` has the interface to a database, and implementations in memory, on PostgreSQL and on `database/sql` |
+| `secret/`, `cmd/password/` | whether a password is right, without the password itself, and the digests of tokens, trusted, and a program that makes the text which is kept instead of a password |
+| `kv/` | a database of keys and values with transactions, and with views, which only read, trusted. `kv/store` has the interface to a database, and implementations in memory, on PostgreSQL and on `database/sql` |
 | `kv/retry/` | transactions that are done again if they fail |
 | `snapkv/` | the same for a database with snapshot isolation, trusted. `snapkv/store` has the interface to a database, and an implementation in memory |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
@@ -298,12 +303,14 @@ RFC 9112, the statements of `readAnswer_iff`, `isRequest_asSent` and `parseReque
 `Wandler/Examples/GuardServer.lean`. For TCP connections that are used more than once, read `DialEvent`
 in `Wandler/Dial/History.lean`, `LeavesOpen` in `Wandler/Http/KeepAlive.lean`, and the statement of
 `wp_KeepDialed` in `Wandler/Proof/Keep.lean`. For
-services, read `Wandler/Settings/Impl.lean`, `ServiceExecutionOf` and `ServiceExecution` in
+services, read `Wandler/Settings/Impl.lean`, `Wandler/Secret/Impl.lean`, `ServiceExecutionOf` and
+`ServiceExecution` in
 `Wandler/Service/Machine.lean`, `CommitsOwn` and the statement of `App.wp_commitOwnTxn` in
 `Wandler/Service/Database.lean`, the statement of `App.adequacy_service` in
 `Wandler/Service/Adequacy.lean`, and the last section of `Wandler/Examples/GateNodes.lean`.
 For a service as a whole, read `Wandler/Examples/Shop.lean`, the first section of
-`Wandler/Examples/ShopHistory.lean`, `ShopExecution` in `Wandler/Examples/ShopNodes.lean`, the first
+`Wandler/Examples/ShopHistory.lean`, `FitsStored` and `settingsOf` in `Wandler/Examples/ShopStores.lean`,
+`ShopExecution` in `Wandler/Examples/ShopNodes.lean`, the first
 section of `Wandler/Examples/ShopExpiry.lean`, and `Wandler/Examples/ShopGuarantees.lean`. For
 jobs, read `Wandler/App/Jobs.lean` up to `App.withJobs`, `Wandler/Examples/Herald.lean`, the
 statements of `App.Run.at_action_by` and `App.Run.asked_by` in `Wandler/App/JobFacts.lean`, and the
@@ -580,6 +587,13 @@ For a program that reads its settings, also: that `settings/` does nothing that
 every time. What the settings of a process are is not in the model: a theorem holds for the processes
 whose settings are as it says.
 
+For a program that checks passwords and finds sessions with `secret/`, as `cmd/shop` and `cmd/shopv1` do, also:
+that `secret/` does nothing that `Wandler/Secret/Impl.lean` does not allow, which is that `Fits` returns the same
+answer for the same two strings every time, and `Digest` the same digest for the same token. That `Fits` returns
+true for the right password only is in no theorem, nor that two tokens have two digests. The two
+functions are not computed in Lean, and they are no axioms: they are declared with `opaque`, so a theorem holds
+whatever they are. `examples/docs/` and the two examples like it keep passwords and tokens as they are.
+
 For a program that uses TLS, with `tcp.ListenTLS` or `tcp.DialTLS`, also: that Go's `crypto/tls` gives
 the program the data that the other side sent, and what the model does not say, that nobody else can
 read it, and that the other side is the one that its certificate names.
@@ -611,7 +625,14 @@ There are two ways to get that from a real database, and what is trusted differs
   A transaction that has listed a table (`kv.List`) and writes takes a lock of the whole table at its commit,
   which the transactions that write to the table share. One that only reads takes no lock.
 
-The two must not use one table at the same time. Each connection to PostgreSQL holds a lock that names its kind,
+The model has views, which are transactions that only read (`kv.BeginView`, `KvViewStep` in
+`Wandler/Kv/Impl.lean`). `store.Postgres` trusts that a transaction of PostgreSQL at `REPEATABLE READ`
+reads from one snapshot, taken at its first statement, and that it has what has become visible by then.
+`store.SQL` on PostgreSQL trusts that a `SERIALIZABLE, READ ONLY, DEFERRABLE` transaction has a snapshot that
+is a state of the order of the others. `kv/store/view_sql.go` says what it trusts of SQLite. On MySQL and
+MariaDB a view always fails. A view has a connection to the database until it ends.
+
+`store.SQL` and `store.Postgres` must not use one table at the same time. Each connection to PostgreSQL holds a lock that names its kind,
 and a server does not start while another one uses the table in the other way (`kv/store/kinds.go`, which says
 what that asks for). To change from one to the other, stop all servers of the table first.
 
@@ -638,8 +659,8 @@ on both. `cmd/docsdb` listens on one fixed address, so two of them need two mach
 network namespaces.
 
 A service uses the database and calls other servers, on several nodes (`Wandler/Service/`). Its
-machine is made of the models above, of the network, of `kv/`, of `tcp/dial.go`, of `settings/` and of
-the clocks, and nothing else is trusted for it. A node runs one program with one table of settings,
+machine is made of the models above, of the network, of `kv/`, of `tcp/dial.go`, of `settings/`, of
+`secret/` and of the clocks, and nothing else is trusted for it. A node runs one program with one table of settings,
 also after a crash. A process that is started again with another program or with other settings is
 another node in the model, and the node that it was takes no more steps: a crash keeps nothing of a
 node but its settings and the names of its runs, so the other nodes, the database and the records
@@ -654,7 +675,7 @@ The theorems about `cmd/shop` do not say that a request is answered, that the pa
 an order once, or that tokens are hard to guess. They say that the provider gets the same bytes for the
 same order, so that it can tell that it has had it before. Nor do they say that an order that waits for
 the provider is settled at some time. Each such order is in the table `unsettled`, which every process
-reads again and again. A list of orders gets 503 if orders of its page keep changing while it is read.
+reads again and again. A list of orders gets 503 if the database fails while it is read, or if it is MySQL or MariaDB.
 The theorems are about a database that has no
 sessions and no orders when the first node starts; `nodes_correct` is about any database that holds a
 state of the model. The theorems about a mix of versions are for versions that use the same code of the
@@ -670,7 +691,8 @@ of the same keys. `snapkv/store` has only a database in memory: one on `database
 
 When the database fails, or refuses a transaction because another one has changed what it has read,
 `cmd/docsdb` does the transaction up to three times, and `cmd/docssnap` and `cmd/shop` up to four times.
-If each try fails, the first two answer 403, and `cmd/shop` 503. No theorem says how often that
+If each try fails, the first two answer 403, and `cmd/shop` 503. A list of orders, which others cannot make fail, is
+read once. No theorem says how often that
 is. All three stop when the database cannot say whether it committed a transaction: the models have no
 response for a request whose action may or may not have happened.
 

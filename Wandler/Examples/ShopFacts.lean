@@ -432,11 +432,11 @@ theorem isSettled_lasts (place : TenantName × OrderKey) (outcome : Outcome) :
     exact here
   | _ => exact here
 
-/-- Once the token is a session of `user`, it is that or no session, and the time when it will be over
-stays the same. -/
-theorem session_lasts (token : Token) (user : UserName) (ends : Seconds) :
+/-- Once a digest is that of a session of `user`, it is that or of no session, and the time when the
+session will be over stays the same. -/
+theorem session_lasts (digest : Digest) (user : UserName) (ends : Seconds) :
     Lasts settings fun state =>
-      state.sessions !! token = some (.of user ends) ∨ state.sessions !! token = some .ended := by
+      state.sessions !! digest = some (.of user ends) ∨ state.sessions !! digest = some .ended := by
   intro before after action result step here
   cases step with
   | login _ unused =>
@@ -450,8 +450,8 @@ theorem session_lasts (token : Token) (user : UserName) (ends : Seconds) :
     · exact here
   | _ => exact here
 
-theorem ended_lasts (token : Token) :
-    Lasts settings fun state => state.sessions !! token = some .ended := by
+theorem ended_lasts (digest : Digest) :
+    Lasts settings fun state => state.sessions !! digest = some .ended := by
   intro before after action result step here
   cases step with
   | login _ unused =>
@@ -466,7 +466,8 @@ theorem ended_lasts (token : Token) :
 
 theorem State.tenantOf_eq {state : State} {token : Token} {now : Seconds} {tenant : TenantName} :
     state.tenantOf settings token now = some tenant ↔
-      ∃ (user : UserName) (ends : Seconds), state.sessions !! token = some (.of user ends) ∧
+      ∃ (user : UserName) (ends : Seconds),
+        state.sessions !! settings.digest token = some (.of user ends) ∧
         now < ends ∧ settings.tenantOf user = some tenant := by
   unfold State.tenantOf
   split
@@ -701,32 +702,33 @@ theorem DidBy.login_learns {requestId : ReqId} {user : UserName} {password : Pas
     {token : Token} {start : Seconds} {stateBefore : State}
     (did : Did trace requestId (.login user password start) (.issued token) stateBefore) :
     Learned trace requestId fun state =>
-      state.sessions !! token = some (.of user (start + settings.lifetime)) ∨
-        state.sessions !! token = some .ended :=
+      state.sessions !! settings.digest token = some (.of user (start + settings.lifetime)) ∨
+        state.sessions !! settings.digest token = some .ended :=
   ⟨_, _, _, did, fun stateAfter step => by cases step; exact .inl (GMap.lookup_insert _ _ _)⟩
 
 theorem DidBy.logout_learns {requestId : ReqId} {token : Token} {now : Seconds}
     {stateBefore : State}
     (did : Did trace requestId (.logout token now) .loggedOut stateBefore) :
-    Learned trace requestId fun state => state.sessions !! token = some .ended :=
+    Learned trace requestId fun state => state.sessions !! settings.digest token = some .ended :=
   ⟨_, _, _, did, fun stateAfter step => by cases step; exact GMap.lookup_insert _ _ _⟩
 
-/-- A token is issued to one user, until one time. Whoever acts with it, at any time, acts as this
-user, and finds the time that is computed from that of the login. -/
+/-- A token is issued to one user, until one time. Whoever acts with it, or with another token that has
+the same digest, at any time, acts as this user, and finds the time that is computed from that of the
+login. -/
 theorem same_session (run : (app settings provider initial).Run trace state pending)
     {loginId requestId : ReqId} {user other : UserName} {password : Password} {token : Token}
     {start ends : Seconds}
     {action : Action} {result : Result} {stateAtLogin stateBefore : State}
     (issued : Did trace loginId (.login user password start) (.issued token) stateAtLogin)
     (did : Did trace requestId action result stateBefore)
-    (session : stateBefore.sessions !! token = some (.of other ends)) :
+    (session : stateBefore.sessions !! settings.digest token = some (.of other ends)) :
     other = user ∧ ends = start + settings.lifetime := by
   obtain ⟨before, rfl, _, here, rfl⟩ := did
   obtain ⟨past, rest, rfl⟩ := List.append_of_mem here
   obtain ⟨atLogin, rfl, _, here', rfl⟩ := issued
   rcases List.mem_append.1 here' with early | late
   · -- the login came first
-    have := (did_of_mem early).login_learns.later (session_lasts token user _) run
+    have := (did_of_mem early).login_learns.later (session_lasts _ user _) run
       (did_of_mem List.mem_cons_self)
     rw [session] at this
     rcases this with h | h <;> cases h
@@ -734,7 +736,7 @@ theorem same_session (run : (app settings provider initial).Run trace state pend
   exfalso
   have unused {stateAfter : State} (step : Step settings atLogin.value.value
       (.login user password start) (.issued token) stateAfter) :
-      atLogin.value.value.sessions !! token = none := by
+      atLogin.value.value.sessions !! settings.digest token = none := by
     cases step; assumption
   rcases List.mem_cons.1 late with same | late
   · cases same
@@ -746,45 +748,48 @@ theorem same_session (run : (app settings provider initial).Run trace state pend
     rw [List.append_cons] at run
     have := LearnedBy.later (trace := past ++ [_]) (actor := .request requestId)
       (fact := fun state =>
-        state.sessions !! token = some (.of other ends) ∨ state.sessions !! token = some .ended)
+        state.sessions !! settings.digest token = some (.of other ends) ∨
+          state.sessions !! settings.digest token = some .ended)
       ⟨action, result, _, did_of_mem (List.mem_append_right _ (List.mem_singleton.2 rfl)),
-        fun _ step => session_lasts token other ends _ _ _ _ step (.inl session)⟩
-      (session_lasts token other ends) run (did_of_mem late)
+        fun _ step => session_lasts _ other ends _ _ _ _ step (.inl session)⟩
+      (session_lasts _ other ends) run (did_of_mem late)
     rw [unused step] at this
     rcases this with h | h <;> cases h
 
-/-- A token that was issued is not issued again. -/
+/-- A token that was issued is not issued again, nor is another one with the same digest. -/
 theorem not_issued_again {past rest : List (TraceItem (app settings provider initial))}
     (run : (app settings provider initial).Run (past ++ rest) state pending)
     {loginId loginId' : ReqId}
-    {user user' : UserName} {password password' : Password} {token : Token}
+    {user user' : UserName} {password password' : Password} {token token' : Token}
     {start start' : Seconds} {stateBefore stateBefore' : State}
+    (same : settings.digest token = settings.digest token')
     (issued : Did past loginId (.login user password start) (.issued token) stateBefore)
-    (issued' : Did rest loginId' (.login user' password' start') (.issued token) stateBefore') :
+    (issued' : Did rest loginId' (.login user' password' start') (.issued token') stateBefore') :
     False := by
-  have used := issued.login_learns.later (session_lasts token user _) run issued'
-  obtain ⟨_, step⟩ := DidBy.step run (let ⟨before, same, item, here, acts⟩ := issued'
-    ⟨before, same, item, List.mem_append_right _ here, acts⟩)
+  have used := issued.login_learns.later (session_lasts _ user _) run issued'
+  obtain ⟨_, step⟩ := DidBy.step run (let ⟨before, isBefore, item, here, acts⟩ := issued'
+    ⟨before, isBefore, item, List.mem_append_right _ here, acts⟩)
   cases step with
-  | login _ fresh => rw [fresh] at used; rcases used with h | h <;> cases h
+  | login _ fresh => rw [same, fresh] at used; rcases used with h | h <;> cases h
 
-/-- So a token is issued by one login. -/
+/-- So a token is issued by one login, and so are all tokens with its digest. -/
 theorem issued_once (run : (app settings provider initial).Run trace state pending)
     {loginId loginId' : ReqId}
-    {user user' : UserName} {password password' : Password} {token : Token}
+    {user user' : UserName} {password password' : Password} {token token' : Token}
     {start start' : Seconds} {stateBefore stateBefore' : State}
+    (same : settings.digest token = settings.digest token')
     (issued : Did trace loginId (.login user password start) (.issued token) stateBefore)
-    (issued' : Did trace loginId' (.login user' password' start') (.issued token) stateBefore') :
+    (issued' : Did trace loginId' (.login user' password' start') (.issued token') stateBefore') :
     loginId = loginId' ∧ user = user' ∧ start = start' := by
   obtain ⟨before, rfl, _, here, rfl⟩ := issued
   obtain ⟨before', rfl, _, here', rfl⟩ := issued'
   obtain ⟨past, rest, rfl⟩ := List.append_of_mem here
   rcases List.mem_append.1 here' with early | late
-  · exact (not_issued_again run (did_of_mem early) (did_of_mem List.mem_cons_self)).elim
-  rcases List.mem_cons.1 late with same | late
-  · cases same; exact ⟨rfl, rfl, rfl⟩
+  · exact (not_issued_again run same.symm (did_of_mem early) (did_of_mem List.mem_cons_self)).elim
+  rcases List.mem_cons.1 late with isSame | late
+  · cases isSame; exact ⟨rfl, rfl, rfl⟩
   · rw [List.append_cons] at run
-    exact (not_issued_again run
+    exact (not_issued_again run same
       (did_of_mem (List.mem_append_right _ (List.mem_singleton.2 rfl))) (did_of_mem late)).elim
 
 /-- The run before an action. -/
@@ -833,21 +838,21 @@ theorem last_action {item : TraceItem (app settings provider initial)}
       ⟨before, rfl, item, List.mem_append_right _ (List.mem_singleton.2 rfl), acts⟩, step⟩
   | _ => exact .inl rfl
 
-/-- Every session comes from a login with the right password. -/
-theorem session_from_login (noSessions : ∀ token : Token, initial.sessions !! token = none)
-    (run : (app settings provider initial).Run trace state pending) {token : Token}
+/-- Every session comes from a login with the right password, whose token has its digest. -/
+theorem session_from_login (noSessions : ∀ digest : Digest, initial.sessions !! digest = none)
+    (run : (app settings provider initial).Run trace state pending) {digest : Digest}
     {user : UserName} {ends : Seconds}
-    (session : state.value.value.sessions !! token = some (.of user ends)) :
-    ∃ (loginId : ReqId) (password : Password) (start : Seconds) (stateBefore : State),
-      settings.passwordOf user = some password ∧
+    (session : state.value.value.sessions !! digest = some (.of user ends)) :
+    ∃ (loginId : ReqId) (password : Password) (start : Seconds) (stateBefore : State)
+      (token : Token), settings.accepts user password ∧ settings.digest token = digest ∧
       Did trace loginId (.login user password start) (.issued token) stateBefore := by
   induction trace using snocInduction generalizing state pending with
   | nil => rw [run_nil run, noSessions] at session; cases session
   | snoc trace item ih =>
     obtain ⟨before, _, runBefore, moves⟩ := last_action run
-    have old (session : before.value.value.sessions !! token = some (.of user ends)) :=
+    have old (session : before.value.value.sessions !! digest = some (.of user ends)) :=
       (ih runBefore session).imp fun _ => Exists.imp fun _ => Exists.imp fun _ =>
-        Exists.imp fun _ => And.imp_right (·.append [item])
+        Exists.imp fun _ => Exists.imp fun _ => And.imp_right (And.imp_right (·.append [item]))
     rcases moves with same | ⟨actor, action, result, did, step⟩
     · rw [same] at session; exact old session
     generalize state.value.value = after at step session
@@ -857,9 +862,9 @@ theorem session_from_login (noSessions : ∀ token : Token, initial.sessions !! 
       rw [GMap.lookup_insert_eq_iff] at session
       split at session
       · next same =>
-        cases same; cases session
+        cases session
         cases actor with
-        | request requestId => exact ⟨requestId, password, now, _, right, did⟩
+        | request requestId => exact ⟨requestId, password, now, _, token', right, same, did⟩
         | job _ => obtain ⟨_, _, h | ⟨_, _, _, h, -⟩⟩ := did.by_job run <;> cases h
       · exact old session
     | logout _ _ | expired _ _ _ =>
@@ -1162,7 +1167,8 @@ theorem logout_answered (run : (app settings provider initial).Run trace state p
     (wf : Wf (httpEvents trace)) (arrived : .req requestId request ∈ httpEvents trace)
     (method : request.method = ascii "POST") (path : request.pathSegments = some [ascii "logout"])
     (sent : .resp requestId response ∈ httpEvents trace) (ok : response.status = 200) :
-    Learned trace requestId fun state => state.sessions !! (tokenOf request) = some .ended := by
+    Learned trace requestId fun state =>
+      state.sessions !! settings.digest (tokenOf request) = some .ended := by
   have reaches := answer_explained run wf arrived sent
   rw [procedure_logout method path] at reaches
   unfold withToken at reaches

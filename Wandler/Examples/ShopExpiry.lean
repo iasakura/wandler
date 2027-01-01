@@ -137,7 +137,7 @@ theorem accepted_acts (run : (app settings provider).Run trace state pending)
     (accepted : answer.status ∉ [400, 403, 503]) :
     ∃ (action : Action) (result : Result) (stateBefore : State) (now ends : Seconds)
       (user : UserName), Did trace requestId action result stateBefore ∧
-      stateBefore.sessions !! (tokenOf request) = some (.of user ends) ∧ now < ends ∧
+      stateBefore.sessions !! settings.digest (tokenOf request) = some (.of user ends) ∧ now < ends ∧
       timeField now ∈ answer.fields := by
   rcases needs with ⟨method, path⟩ | asks
   · have reaches := answer_explained run wf arrived sent
@@ -249,14 +249,14 @@ theorem refused_without_token (run : (app settings provider).Run trace state pen
 
 /-- The session of the token has ended, or its user has no tenant and so no orders. -/
 def NoUse (settings : Settings) (token : Token) (state : State) : Prop :=
-  state.sessions !! token = some .ended ∨
+  state.sessions !! settings.digest token = some .ended ∨
     ∃ (user : UserName) (ends : Seconds),
-      state.sessions !! token = some (.of user ends) ∧ settings.tenantOf user = none
+      state.sessions !! settings.digest token = some (.of user ends) ∧ settings.tenantOf user = none
 
 theorem noUse_lasts (token : Token) : Lasts settings (NoUse settings token) := by
   rintro before after action result step (ended | ⟨user, ends, session, noTenant⟩)
-  · exact .inl (ended_lasts token _ _ _ _ step ended)
-  · rcases session_lasts token user ends _ _ _ _ step (.inl session) with session | ended
+  · exact .inl (ended_lasts _ _ _ _ _ step ended)
+  · rcases session_lasts _ user ends _ _ _ _ step (.inl session) with session | ended
     · exact .inr ⟨user, ends, session, noTenant⟩
     · exact .inl ended
 
@@ -273,12 +273,12 @@ theorem NoUse.noTenant {token : Token} {state : State} (noUse : NoUse settings t
 theorem refused_learns {action : Action} {token : Token} {user : UserName} {ends now : Seconds}
     {stateBefore : State} (did : Did trace requestId action .refused stateBefore)
     (uses : action.session = some (token, now))
-    (session : stateBefore.sessions !! token = some (.of user ends) ∨
-      stateBefore.sessions !! token = some .ended) :
+    (session : stateBefore.sessions !! settings.digest token = some (.of user ends) ∨
+      stateBefore.sessions !! settings.digest token = some .ended) :
     Learned trace requestId (NoUse settings token) := by
   refine ⟨_, _, _, did, fun stateAfter step => ?_⟩
   rcases session with session | ended
-  case inr => exact .inl (ended_lasts token _ _ _ _ step ended)
+  case inr => exact .inl (ended_lasts _ _ _ _ _ step ended)
   cases step with
   | expired uses' _ _ =>
     cases uses.symm.trans uses'

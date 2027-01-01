@@ -234,20 +234,20 @@ end histories
 
 section without
 variable {settings : Settings} {tenant : TenantName}
-  -- the user that a token is issued to, at some time in the whole run
-  {issued : Token → UserName → Prop}
+  -- the user that a token with this digest is issued to, at some time in the whole run
+  {issued : Digest → UserName → Prop}
 
-/-- Whatever `issued` says about the token, it is for users of `tenant`. -/
-def IsOurs (settings : Settings) (tenant : TenantName) (issued : Token → UserName → Prop)
-    (token : Token) : Prop :=
-  ∀ user : UserName, issued token user → settings.tenantOf user = some tenant
+/-- Whatever `issued` says about the digest, it is for users of `tenant`. -/
+def IsOurs (settings : Settings) (tenant : TenantName) (issued : Digest → UserName → Prop)
+    (digest : Digest) : Prop :=
+  ∀ user : UserName, issued digest user → settings.tenantOf user = some tenant
 
 /-- Actions for users and orders of `tenant`, and those for nobody. -/
-def Ours (settings : Settings) (tenant : TenantName) (issued : Token → UserName → Prop) :
+def Ours (settings : Settings) (tenant : TenantName) (issued : Digest → UserName → Prop) :
     Action → Prop
   | .login user _ _ => settings.tenantOf user = some tenant
   | .logout token _ | .place token _ _ _ | .read token _ _ | .list token _ _ =>
-    IsOurs settings tenant issued token
+    IsOurs settings tenant issued (settings.digest token)
   | .settle tenant' _ _ | .find tenant' _ => tenant' = tenant
   | .clock | .health => True
 
@@ -263,45 +263,47 @@ theorem ForNobody.ours {action : Action} (forNobody : ForNobody action) :
 
 theorem ours_session {action : Action} {token : Token} {now : Seconds}
     (uses : action.session = some (token, now)) :
-    Ours settings tenant issued action ↔ IsOurs settings tenant issued token := by
+    Ours settings tenant issued action ↔ IsOurs settings tenant issued (settings.digest token) := by
   cases action <;> cases uses <;> rfl
 
 /-- `state'` has the sessions and the orders of `tenant` in `state`, and no others. -/
-structure Hides (settings : Settings) (tenant : TenantName) (issued : Token → UserName → Prop)
+structure Hides (settings : Settings) (tenant : TenantName) (issued : Digest → UserName → Prop)
     (state state' : State) : Prop where
   orders (key : OrderKey) : state'.orders !! (tenant, key) = state.orders !! (tenant, key)
-  ours (token : Token) : IsOurs settings tenant issued token →
-    state'.sessions !! token = state.sessions !! token
-  others (token : Token) : ¬ IsOurs settings tenant issued token → state'.sessions !! token = none
+  ours (digest : Digest) : IsOurs settings tenant issued digest →
+    state'.sessions !! digest = state.sessions !! digest
+  others (digest : Digest) : ¬ IsOurs settings tenant issued digest →
+    state'.sessions !! digest = none
   /-- The sessions in `state` are issued. -/
-  sound (token : Token) (user : UserName) (ends : Seconds) :
-    state.sessions !! token = some (.of user ends) → issued token user
+  sound (digest : Digest) (user : UserName) (ends : Seconds) :
+    state.sessions !! digest = some (.of user ends) → issued digest user
 
 variable {state state' stateAfter : State} {action : Action} {result : Result}
 
 theorem Hides.tenantOf (hides : Hides settings tenant issued state state') {token : Token}
-    (ours : IsOurs settings tenant issued token) (now : Seconds) :
+    (ours : IsOurs settings tenant issued (settings.digest token)) (now : Seconds) :
     state'.tenantOf settings token now = state.tenantOf settings token now := by
   unfold State.tenantOf
-  rw [hides.ours token ours]
+  rw [hides.ours _ ours]
 
 theorem Hides.isTenant (hides : Hides settings tenant issued state state') {token : Token}
-    {now : Seconds} {tenant' : TenantName} (ours : IsOurs settings tenant issued token)
+    {now : Seconds} {tenant' : TenantName}
+    (ours : IsOurs settings tenant issued (settings.digest token))
     (acts : state.tenantOf settings token now = some tenant') : tenant' = tenant := by
   obtain ⟨user, ends, session, -, ofTenant⟩ := State.tenantOf_eq.1 acts
-  have := ours user (hides.sound token user ends session)
+  have := ours user (hides.sound _ user ends session)
   rw [ofTenant] at this
   exact Option.some.inj this
 
 theorem Hides.notTenant (hides : Hides settings tenant issued state state')
-    (one : ∀ {token : Token} {user user' : UserName}, issued token user → issued token user' →
+    (one : ∀ {digest : Digest} {user user' : UserName}, issued digest user → issued digest user' →
       user = user') {token : Token} {now : Seconds} {tenant' : TenantName}
-    (others : ¬ IsOurs settings tenant issued token)
+    (others : ¬ IsOurs settings tenant issued (settings.digest token))
     (acts : state.tenantOf settings token now = some tenant') : tenant' ≠ tenant := by
   rintro rfl
   obtain ⟨user, ends, session, -, ofTenant⟩ := State.tenantOf_eq.1 acts
   refine others fun user' got => ?_
-  rw [one got (hides.sound token user ends session)]
+  rw [one got (hides.sound _ user ends session)]
   exact ofTenant
 
 theorem Hides.setOrder (hides : Hides settings tenant issued state state') (key : OrderKey)
@@ -315,26 +317,26 @@ theorem Hides.setOrder (hides : Hides settings tenant issued state state') (key 
   others := hides.others
   sound := hides.sound
 
-theorem Hides.setSession (hides : Hides settings tenant issued state state') {token : Token}
-    {session : Session} (ours : IsOurs settings tenant issued token)
-    (sound : ∀ (user : UserName) (ends : Seconds), session = .of user ends → issued token user) :
-    Hides settings tenant issued { state with sessions := <[token := session]> state.sessions }
-      { state' with sessions := <[token := session]> state'.sessions } where
+theorem Hides.setSession (hides : Hides settings tenant issued state state') {digest : Digest}
+    {session : Session} (ours : IsOurs settings tenant issued digest)
+    (sound : ∀ (user : UserName) (ends : Seconds), session = .of user ends → issued digest user) :
+    Hides settings tenant issued { state with sessions := <[digest := session]> state.sessions }
+      { state' with sessions := <[digest := session]> state'.sessions } where
   orders := hides.orders
-  ours token' ours' := by
+  ours digest' ours' := by
     dsimp only
-    rw [GMap.lookup_insert_eq_iff, GMap.lookup_insert_eq_iff, hides.ours token' ours']
-  others token' others := by
-    have apart : token ≠ token' := fun same => others (same ▸ ours)
+    rw [GMap.lookup_insert_eq_iff, GMap.lookup_insert_eq_iff, hides.ours digest' ours']
+  others digest' others := by
+    have apart : digest ≠ digest' := fun same => others (same ▸ ours)
     dsimp only
     rw [GMap.lookup_insert_ne _ _ apart]
-    exact hides.others token' others
-  sound token' user ends here := by
+    exact hides.others digest' others
+  sound digest' user ends here := by
     dsimp only at here
     rw [GMap.lookup_insert_eq_iff] at here
     split at here
     · next same => subst same; exact sound user ends (Option.some.inj here)
-    · exact hides.sound token' user ends here
+    · exact hides.sound digest' user ends here
 
 theorem Hides.isPage (hides : Hides settings tenant issued state state') {page : Page}
     {rows : List (OrderKey × Order)} (isPage : state.IsPage tenant page rows) :
@@ -346,11 +348,12 @@ theorem Hides.isPage (hides : Hides settings tenant issued state state') {page :
 
 /-- An action for `tenant` does without the others what it does with them. -/
 theorem Hides.same (hides : Hides settings tenant issued state state')
-    (one : ∀ {token : Token} {user user' : UserName}, issued token user → issued token user' →
+    (one : ∀ {digest : Digest} {user user' : UserName}, issued digest user → issued digest user' →
       user = user')
     (ours : Ours settings tenant issued action)
     (issues : ∀ (user : UserName) (password : Password) (start : Seconds) (token : Token),
-      action = .login user password start → result = .issued token → issued token user)
+      action = .login user password start → result = .issued token →
+        issued (settings.digest token) user)
     (step : Step settings state action result stateAfter) :
     ∃ stateAfter' : State, Step settings state' action result stateAfter' ∧
       Hides settings tenant issued stateAfter stateAfter' := by
@@ -358,15 +361,16 @@ theorem Hides.same (hides : Hides settings tenant issued state state')
   | clock => exact ⟨_, .clock, hides⟩
   | @login user password token start right fresh =>
     have got := issues user password start token rfl rfl
-    have mine : IsOurs settings tenant issued token := fun user' got' => one got got' ▸ ours
-    exact ⟨_, .login right (by rw [hides.ours token mine]; exact fresh),
+    have mine : IsOurs settings tenant issued (settings.digest token) :=
+      fun user' got' => one got got' ▸ ours
+    exact ⟨_, .login right (by rw [hides.ours _ mine]; exact fresh),
       hides.setSession mine fun user' _ same => by cases same; exact got⟩
   | @logout token user _ _ session notOver =>
-    exact ⟨_, .logout (by rw [hides.ours token ours]; exact session) notOver,
+    exact ⟨_, .logout (by rw [hides.ours _ ours]; exact session) notOver,
       hides.setSession ours fun _ _ same => by cases same⟩
   | @expired _ token user _ _ uses session over =>
     have ours := (ours_session uses).1 ours
-    exact ⟨_, .expired uses (by rw [hides.ours token ours]; exact session) over,
+    exact ⟨_, .expired uses (by rw [hides.ours _ ours]; exact session) over,
       hides.setSession ours fun _ _ same => by cases same⟩
   | place acts none =>
     cases hides.isTenant ours acts
@@ -411,20 +415,21 @@ theorem Hides.same (hides : Hides settings tenant issued state state')
     refine ⟨_, .refused ?_, hides⟩
     cases action with
     | login _ _ _ => exact refuses
-    | logout token _ => intro user ends; rw [hides.ours token ours]; exact refuses user ends
+    | logout token _ => intro user ends; rw [hides.ours _ ours]; exact refuses user ends
     | place token _ _ _ | read token _ _ | list token _ _ =>
-      intro user ends; rw [hides.ours token ours]; exact refuses user ends
+      intro user ends; rw [hides.ours _ ours]; exact refuses user ends
     | clock | settle _ _ _ | find _ _ | health => exact refuses
   | health => exact ⟨_, .health, hides⟩
   | unavailable => exact ⟨_, .unavailable, hides⟩
 
 /-- An action for another tenant changes nothing of `tenant`. -/
 theorem Hides.other (hides : Hides settings tenant issued state state')
-    (one : ∀ {token : Token} {user user' : UserName}, issued token user → issued token user' →
+    (one : ∀ {digest : Digest} {user user' : UserName}, issued digest user → issued digest user' →
       user = user')
     (others : ¬ Ours settings tenant issued action)
     (issues : ∀ (user : UserName) (password : Password) (start : Seconds) (token : Token),
-      action = .login user password start → result = .issued token → issued token user)
+      action = .login user password start → result = .issued token →
+        issued (settings.digest token) user)
     (step : Step settings state action result stateAfter) :
     Hides settings tenant issued stateAfter state' := by
   have setOrder {tenant' : TenantName} (other : tenant' ≠ tenant) (key : OrderKey) (order : Order) :
@@ -435,24 +440,24 @@ theorem Hides.other (hides : Hides settings tenant issued state state')
         dsimp only
         rw [GMap.lookup_insert_ne _ _ (fun same => other (congrArg Prod.fst same))]
         exact hides.orders key' }
-  have setSession {token : Token} {session : Session}
-      (notOurs : ¬ IsOurs settings tenant issued token)
+  have setSession {digest : Digest} {session : Session}
+      (notOurs : ¬ IsOurs settings tenant issued digest)
       (sound : ∀ (user : UserName) (ends : Seconds), session = .of user ends →
-        issued token user) :
+        issued digest user) :
       Hides settings tenant issued
-        { state with sessions := <[token := session]> state.sessions } state' :=
+        { state with sessions := <[digest := session]> state.sessions } state' :=
     { hides with
-      ours := fun token' ours => by
-        have apart : token ≠ token' := fun same => notOurs (same ▸ ours)
+      ours := fun digest' ours => by
+        have apart : digest ≠ digest' := fun same => notOurs (same ▸ ours)
         dsimp only
         rw [GMap.lookup_insert_ne _ _ apart]
-        exact hides.ours token' ours
-      sound := fun token' user ends here => by
+        exact hides.ours digest' ours
+      sound := fun digest' user ends here => by
         dsimp only at here
         rw [GMap.lookup_insert_eq_iff] at here
         split at here
         · next same => subst same; exact sound user ends (Option.some.inj here)
-        · exact hides.sound token' user ends here }
+        · exact hides.sound digest' user ends here }
   cases step with
   | @login user password token start _ _ =>
     have got := issues user password start token rfl rfl
@@ -480,7 +485,7 @@ end without
 
 section run
 variable {settings : Settings} {provider : Bytes} {tenant : TenantName}
-  {issued : Token → UserName → Prop}
+  {issued : Digest → UserName → Prop}
   {flags : List Bool} {mine : Bool}
 
 /-- A `PUT` that has read the clock. -/
@@ -502,7 +507,7 @@ theorem ends_respondAt (now : Seconds) : Ends (respondAt now) := fun _ => ⟨_, 
 /-- What is left to do for a request or a job, in the run with all of them and in the run with those
 that are kept. It is the same, but the calls of the second run have other numbers. `mine` says
 whether it is for `tenant`, and `flags` which calls are. -/
-inductive Left (settings : Settings) (tenant : TenantName) (issued : Token → UserName → Prop)
+inductive Left (settings : Settings) (tenant : TenantName) (issued : Digest → UserName → Prop)
     (flags : List Bool) (mine : Bool) : ShopProcedure → ShopProcedure → Prop
   | respond (response : Response) :
       Left settings tenant issued flags mine (.respond response) (.respond response)
@@ -516,7 +521,7 @@ inductive Left (settings : Settings) (tenant : TenantName) (issued : Token → U
   | nobody {now : Seconds} {action : Action} : ForNobody action →
       Left settings tenant issued flags mine (answer now action) (answer now action)
   | place {provider : Bytes} {token : Token} {key : OrderKey} {amount : Amount} {now : Seconds} :
-      (IsOurs settings tenant issued token ↔ mine = true) →
+      (IsOurs settings tenant issued (settings.digest token) ↔ mine = true) →
       Left settings tenant issued flags mine (placesAt provider token key amount now)
         (placesAt provider token key amount now)
   | job {provider : Bytes} {tenant' : TenantName} {key : OrderKey} :
@@ -573,7 +578,7 @@ theorem Left.settle {tenant' : TenantName} (whose : tenant' = tenant ↔ mine = 
   · exact ends.left _
 
 /-- The states of the two runs: `flags` says which calls are of the second run, too. -/
-structure Beside (settings : Settings) (tenant : TenantName) (issued : Token → UserName → Prop)
+structure Beside (settings : Settings) (tenant : TenantName) (issued : Digest → UserName → Prop)
     (flags : List Bool) (state state' : WithCalls State) : Prop where
   hides : Hides settings tenant issued state.value state'.value
   length : flags.length = state.calls.length
@@ -587,11 +592,12 @@ variable {state state' stateAfter : WithCalls State} {action : CallAction Action
 /-- A request or a job that is kept acts in both runs, and gets the same result, but for the number
 of a call. -/
 theorem Beside.both (beside : Beside settings tenant issued flags state state')
-    (one : ∀ {token : Token} {user user' : UserName}, issued token user → issued token user' →
+    (one : ∀ {digest : Digest} {user user' : UserName}, issued digest user → issued digest user' →
       user = user')
     (left : Left settings tenant issued flags true (.perform action next) procedure')
     (issues : ∀ (user : UserName) (password : Password) (start : Seconds) (token : Token),
-      action = .own (.login user password start) → result = .own (.issued token) → issued token user)
+      action = .own (.login user password start) → result = .own (.issued token) →
+        issued (settings.digest token) user)
     (step : CallStep (Step settings) state action result stateAfter) :
     ∃ (flags' : List Bool) (action' : CallAction Action) (result' : CallResult Result)
       (next' : CallResult Result → ShopProcedure) (stateAfter' : WithCalls State),
@@ -699,11 +705,12 @@ theorem Beside.both (beside : Beside settings tenant issued flags state state')
 
 /-- What a request or a job of another tenant does is nothing in the second run. -/
 theorem Beside.first (beside : Beside settings tenant issued flags state state')
-    (one : ∀ {token : Token} {user user' : UserName}, issued token user → issued token user' →
+    (one : ∀ {digest : Digest} {user user' : UserName}, issued digest user → issued digest user' →
       user = user')
     (left : Left settings tenant issued flags false (.perform action next) procedure')
     (issues : ∀ (user : UserName) (password : Password) (start : Seconds) (token : Token),
-      action = .own (.login user password start) → result = .own (.issued token) → issued token user)
+      action = .own (.login user password start) → result = .own (.issued token) →
+        issued (settings.digest token) user)
     (step : CallStep (Step settings) state action result stateAfter) :
     ∃ (flags' : List Bool) (rest : ShopProcedure),
       Beside settings tenant issued flags' stateAfter state' ∧
@@ -759,7 +766,8 @@ theorem Beside.first (beside : Beside settings tenant issued flags state state')
     cases isNext
     cases step with
     | own step =>
-      have others : ¬ IsOurs settings tenant issued token := fun ours => by cases whose.1 ours
+      have others : ¬ IsOurs settings tenant issued (settings.digest token) :=
+        fun ours => by cases whose.1 ours
       have hides' := hides.other one (action := .place token key amount now) others
         (fun user password start token h h' =>
           issues user password start token (h ▸ rfl) (h' ▸ rfl)) step
@@ -795,7 +803,7 @@ theorem Beside.first (beside : Beside settings tenant issued flags state state')
 end act
 
 /-- What is left to do for a request in the two runs, if anything. -/
-inductive LeftFor (settings : Settings) (tenant : TenantName) (issued : Token → UserName → Prop)
+inductive LeftFor (settings : Settings) (tenant : TenantName) (issued : Digest → UserName → Prop)
     (flags : List Bool) : (mine : Bool) → Option ShopProcedure → Option ShopProcedure → Prop
   | none {mine : Bool} : LeftFor settings tenant issued flags mine none none
   | both {procedure procedure' : ShopProcedure} :
@@ -821,7 +829,7 @@ theorem LeftFor.more {left left' : Option ShopProcedure} {flags' : List Bool} {f
 /-- The jobs that were started in the two runs, each with the results of its actions. Those for
 `tenant` are in both, in the same order, and have the same left to do. -/
 inductive JobsBeside (settings : Settings) (provider : Bytes) (tenant : TenantName)
-    (issued : Token → UserName → Prop) (flags : List Bool) :
+    (issued : Digest → UserName → Prop) (flags : List Bool) :
     (jobs jobs' : List (OrderJob × List (CallResult Result))) → Prop
   | nil : JobsBeside settings provider tenant issued flags [] []
   | both {job : OrderJob} {results results' : List (CallResult Result)}
@@ -939,11 +947,11 @@ end jobs
 
 /-- The requests that are kept: the logins of users of `tenant`, and what has no token of another
 tenant. -/
-def Keeps (settings : Settings) (tenant : TenantName) (issued : Token → UserName → Prop)
+def Keeps (settings : Settings) (tenant : TenantName) (issued : Digest → UserName → Prop)
     (request : Request) : Prop :=
   (∀ user : UserName, IsLogin request user → settings.tenantOf user = some tenant) ∧
     ((∀ user : UserName, ¬ IsLogin request user) →
-      IsOurs settings tenant issued (tokenOf request))
+      IsOurs settings tenant issued (settings.digest (tokenOf request)))
 
 theorem IsLogin.same {request : Request} {user user' : UserName} (isLogin : IsLogin request user)
     (isLogin' : IsLogin request user') : user = user' := by
@@ -957,7 +965,8 @@ theorem keeps_login {request : Request} {user : UserName} (isLogin : IsLogin req
       fun none => absurd isLogin (none user)⟩⟩
 
 theorem keeps_token {request : Request} (notLogin : ∀ user : UserName, ¬ IsLogin request user) :
-    Keeps settings tenant issued request ↔ IsOurs settings tenant issued (tokenOf request) :=
+    Keeps settings tenant issued request ↔
+      IsOurs settings tenant issued (settings.digest (tokenOf request)) :=
   ⟨fun keeps => keeps.2 notLogin,
     fun ours => ⟨fun user isLogin => absurd isLogin (notLogin user), fun _ => ours⟩⟩
 
@@ -1005,7 +1014,7 @@ theorem left_procedure {request : Request}
 
 /-- The run without the requests that are not kept, and without the jobs for orders of others. -/
 theorem runs_without {kept : ReqId → Bool}
-    (one : ∀ {token : Token} {user user' : UserName}, issued token user → issued token user' →
+    (one : ∀ {digest : Digest} {user user' : UserName}, issued digest user → issued digest user' →
       user = user')
     {trace : List (TraceItem (app settings provider))} {state : AppState}
     {pending : (app settings provider).Pending}
@@ -1015,7 +1024,7 @@ theorem runs_without {kept : ReqId → Bool}
     (issues : ∀ (requestId : ReqId) (user : UserName) (password : Password) (start : Seconds)
       (token : Token) (stateBefore : State),
       Did trace requestId (.login user password start) (.issued token) stateBefore →
-      issued token user) :
+      issued (settings.digest token) user) :
     ∃ (trace' : List (TraceItem (app settings provider))) (state' : AppState)
       (pending' : (app settings provider).Pending) (flags : List Bool),
       (app settings provider).Run trace' state' pending' ∧
@@ -1067,7 +1076,7 @@ theorem runs_without {kept : ReqId → Bool}
         fun _ _ _ _ _ _ did => issues _ _ _ _ _ _ (did.append _)
     have issuesNow (user : UserName) (password : Password) (start : Seconds) (token : Token)
         (isLogin : action = .own (.login user password start)) (isToken : result = .own (.issued token)) :
-        issued token user := by
+        issued (settings.digest token) user := by
       subst isLogin isToken
       exact issues requestId user password start token _
         (did_of_mem (List.mem_append_right _ (List.mem_singleton.2 rfl)))
@@ -1173,7 +1182,8 @@ theorem runs_without {kept : ReqId → Bool}
     have step := JobActs.performs acts performs
     have notLogin (user : UserName) (password : Password) (start : Seconds) (token : Token)
         (isLogin : action = .own (.login user password start))
-        (isToken : result = .own (.issued token)) : issued token user := by
+        (isToken : result = .own (.issued token)) :
+        issued (settings.digest token) user := by
       subst isLogin isToken
       obtain ⟨_, _, h | ⟨_, _, _, h, -⟩⟩ :=
         DidBy.by_job (run.environmentActs acts) (number := number) ⟨stateBefore, rfl, _,
@@ -1216,14 +1226,15 @@ theorem other_tenants_change_nothing {settings : Settings} {provider : Bytes} {h
   classical
   obtain ⟨wf, trace, state, pending, run, rfl, carried⟩ := serves
   have wf' := (wf_wire _).1 wf
-  let issued (token : Token) (user : UserName) : Prop :=
-    ∃ (loginId : ReqId) (password : Password) (start : Seconds) (stateBefore : State),
-      Did trace loginId (.login user password start) (.issued token) stateBefore
-  have one {token : Token} {user user' : UserName} (got : issued token user)
-      (got' : issued token user') : user = user' := by
-    obtain ⟨_, _, _, _, login⟩ := got
-    obtain ⟨_, _, _, _, login'⟩ := got'
-    exact (issued_once run login login').2.1
+  let issued (digest : Digest) (user : UserName) : Prop :=
+    ∃ (loginId : ReqId) (password : Password) (start : Seconds) (stateBefore : State)
+      (token : Token), settings.digest token = digest ∧
+        Did trace loginId (.login user password start) (.issued token) stateBefore
+  have one {digest : Digest} {user user' : UserName} (got : issued digest user)
+      (got' : issued digest user') : user = user' := by
+    obtain ⟨_, _, _, _, _, same, login⟩ := got
+    obtain ⟨_, _, _, _, _, same', login'⟩ := got'
+    exact (issued_once run (same.trans same'.symm) login login').2.1
   let kept (requestId : ReqId) : Bool :=
     decide (∀ request : Request, .req requestId request ∈ httpEvents trace →
       Keeps settings tenant issued request)
@@ -1238,12 +1249,14 @@ theorem other_tenants_change_nothing {settings : Settings} {provider : Bytes} {h
     rcases isFrom with isLogin | ⟨notLogin, got⟩
     · exact keeps_login isLogin
     · rw [keeps_token notLogin]
-      have got := got.issued run wf'
+      obtain ⟨loginId, password, start, stateBefore, did⟩ := got.issued run wf'
+      have got : issued (settings.digest (tokenOf request)) user :=
+        ⟨loginId, password, start, stateBefore, _, rfl, did⟩
       exact ⟨fun ours => ours user got, fun ofTenant user' got' => one got got' ▸ ofTenant⟩
   · obtain ⟨trace', state', pending', flags, run', same, beside, -, -⟩ :=
       runs_without (kept := kept) (issued := issued) one run keeps
         fun requestId user password start token stateBefore did =>
-          ⟨requestId, password, start, stateBefore, did⟩
+          ⟨requestId, password, start, stateBefore, token, rfl, did⟩
     refine ⟨pick flags exchanges, pick_sublist _ _, wf_onlyKept wf, trace', state', pending', run',
       ?_, ?_⟩
     · rw [same, wire_onlyKept]

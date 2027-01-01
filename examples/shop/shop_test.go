@@ -2,7 +2,9 @@ package shop_test
 
 import (
 	"bufio"
+	"crypto/pbkdf2"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +20,7 @@ import (
 	"github.com/iasakura/wandler/examples/shop"
 	"github.com/iasakura/wandler/kv"
 	"github.com/iasakura/wandler/kv/store"
+	"github.com/iasakura/wandler/secret"
 	"github.com/iasakura/wandler/tcp"
 )
 
@@ -29,6 +32,7 @@ type flaky struct {
 	mu       sync.Mutex
 	failGet  string // the next Gets in this table fail,
 	getsLeft int    // so many
+	failView string // the next of these calls fails: View, or List or End of a view
 	// What the Commits after the next skip ones return, so many: store.Committed for what the database says.
 	next        uint64
 	skip        int
@@ -49,6 +53,51 @@ func (f *flaky) Get(table string, key string) (string, bool, error) {
 		return "", false, errors.New("cannot read")
 	}
 	return f.Memory.Get(table, key)
+}
+
+// fails says whether call is the one that fails, and then that is over.
+func (f *flaky) fails(call string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failView != call {
+		return false
+	}
+	f.failView = ""
+	return true
+}
+
+func (f *flaky) View() (store.View, error) {
+	if f.fails("View") {
+		return nil, errors.New("cannot begin")
+	}
+	view, err := f.Memory.View()
+	return flakyView{view, f}, err
+}
+
+type flakyView struct {
+	store.View
+	flaky *flaky
+}
+
+func (v flakyView) Get(table string, key string) (string, bool, error) {
+	if _, _, err := v.flaky.Get(table, key); err != nil {
+		return "", false, err
+	}
+	return v.View.Get(table, key)
+}
+
+func (v flakyView) List(table string, after string, limit uint64) ([]store.Row, error) {
+	if v.flaky.fails("List") {
+		return nil, errors.New("cannot list")
+	}
+	return v.View.List(table, after, limit)
+}
+
+func (v flakyView) End() error {
+	if v.flaky.fails("End") {
+		return errors.New("cannot end")
+	}
+	return v.View.End()
 }
 
 func (f *flaky) Commit(reads []store.Read, pages []store.Page, writes []store.Write) uint64 {
@@ -153,13 +202,24 @@ func (p *provider) calls() []string {
 
 type request func(method, path, token, body string) (status int, answer string, cookie string)
 
+// text returns what the database keeps for password, as secret.Hash does, but with one round, so that the tests do not
+// take long.
+func text(password string) string {
+	salt := make([]byte, 16)
+	sum, err := pbkdf2.Key(sha256.New, password, salt, 1, 32)
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("pbkdf2-sha256$1$%x$%x", salt, sum)
+}
+
 // start starts a server on a database where alice and bob belong to the tenant north, carol to
 // south, and dave to none. It returns the database, the provider, and a function that sends a request.
 func start(t *testing.T, newToken func() string, stop func()) (*flaky, *provider, request) {
 	t.Helper()
 	db := &flaky{Memory: store.NewMemory(), next: store.Committed}
 	for user, tenant := range map[string]string{"alice": "north", "bob": "north", "carol": "south", "dave": ""} {
-		db.Set("passwords", user, user+"-secret")
+		db.Set("passwords", user, text(user+"-secret"))
 		if tenant != "" {
 			db.Set("tenants", user, tenant)
 		}
@@ -252,6 +312,10 @@ func TestSessions(t *testing.T) {
 
 	check("POST", "/login/alice", "", "bob-secret", 403, forbidden)
 	check("POST", "/login/mallory", "", "", 403, forbidden)
+	// What the database keeps is not a way in, and a password that it has as it is fits nothing.
+	check("POST", "/login/alice", "", text("alice-secret"), 403, forbidden)
+	db.Set("passwords", "mallory", "mallory-secret")
+	check("POST", "/login/mallory", "", "mallory-secret", 403, forbidden)
 	check("POST", "/logout", "", "", 403, forbidden)
 	check("POST", "/logout", "guess", "", 403, forbidden)
 	check("GET", "/orders/a", "", "", 403, forbidden)
@@ -264,10 +328,10 @@ func TestSessions(t *testing.T) {
 	if alice == "" || again == "" || alice == again {
 		t.Fatalf("tokens %q, %q", alice, again)
 	}
-	ends, user, _ := strings.Cut(db.get("sessions", alice), " ")
+	ends, user, _ := strings.Cut(db.get("sessions", secret.Digest(alice)), " ")
 	now := time.Now().Unix()
 	if at, err := strconv.ParseInt(ends, 10, 64); err != nil || user != "alice" || at < now+lifetime-60 || now+lifetime+60 < at {
-		t.Errorf("at %d, the session of alice is %q", now, db.get("sessions", alice))
+		t.Errorf("at %d, the session of alice is %q", now, db.get("sessions", secret.Digest(alice)))
 	}
 	check("PUT", "/orders/a", alice, "5", 200, "paid\n")
 	check("POST", "/logout", alice, "", 200, "Logged out\n")
@@ -275,7 +339,7 @@ func TestSessions(t *testing.T) {
 	check("GET", "/orders/a", alice, "", 403, forbidden)
 	check("PUT", "/orders/a", alice, "5", 403, forbidden)
 	check("GET", "/orders/a", again, "", 200, "paid 5\n")
-	if got := db.get("sessions", alice); got != "" {
+	if got := db.get("sessions", secret.Digest(alice)); got != "" {
 		t.Errorf("after the logout, the session of alice is %q", got)
 	}
 
@@ -294,6 +358,7 @@ func TestExpiry(t *testing.T) {
 	db, _, send := start(t, rand.Text, unexpected(t))
 	check := checker(t, send)
 	now := time.Now().Unix()
+	digest := secret.Digest("t")
 	in := func(seconds int64) string { return fmt.Sprint(now+seconds, " alice") }
 	for _, c := range []struct {
 		method, path, body string
@@ -303,31 +368,36 @@ func TestExpiry(t *testing.T) {
 		{"PUT", "/orders/a", "5", 200, "paid\n"}, {"GET", "/orders/a", "", 200, "paid 5\n"},
 		{"POST", "/logout", "", 200, "Logged out\n"},
 	} {
-		db.Set("sessions", "t", in(60))
+		db.Set("sessions", digest, in(60))
 		check(c.method, c.path, "t", c.body, c.status, c.answer)
 		for _, over := range []string{in(-60), in(-1000), "0 alice"} {
-			db.Set("sessions", "t", over)
+			db.Set("sessions", digest, over)
 			check(c.method, c.path, "t", c.body, 403, forbidden)
-			if got := db.get("sessions", "t"); got != "" {
+			if got := db.get("sessions", digest); got != "" {
 				t.Errorf("%s %s: the session that is over is %q", c.method, c.path, got)
 			}
 			check(c.method, c.path, "t", c.body, 403, forbidden)
 		}
 		// If the transaction fails, the client is not told that the session is over.
-		db.Set("sessions", "t", in(-60))
+		db.Set("sessions", digest, in(-60))
 		db.failCommits(store.Failed, 0, tries)
 		check(c.method, c.path, "t", c.body, 503, unavailable)
-		if got := db.get("sessions", "t"); got != in(-60) {
+		if got := db.get("sessions", digest); got != in(-60) {
 			t.Errorf("%s %s: after the failure, the session is %q", c.method, c.path, got)
 		}
 	}
+	// What the database keeps is not a token, and a token that it has as it is opens nothing.
+	db.Set("sessions", digest, in(60))
+	check("GET", "/orders/a", digest, "", 403, forbidden)
+	db.Set("sessions", "u", in(60))
+	check("GET", "/orders/a", "u", "", 403, forbidden)
 	// Rows that the shop does not write are no sessions.
 	for _, row := range []string{"+alice", "alice", fmt.Sprint(now + 60), "x alice", " alice", "-1 alice"} {
-		db.Set("sessions", "t", row)
+		db.Set("sessions", digest, row)
 		check("GET", "/orders/a", "t", "", 403, forbidden)
 	}
 	// Names may have spaces.
-	db.Set("passwords", "al ice", "secret")
+	db.Set("passwords", "al ice", text("secret"))
 	db.Set("tenants", "al ice", "north")
 	token := check("POST", "/login/al%20ice", "", "secret", 200, "Logged in\n")
 	check("GET", "/orders/a", token, "", 200, "paid 5\n")
@@ -649,7 +719,7 @@ func TestUnknownOutcome(t *testing.T) {
 // GET /healthz says 200 until the program is about to end, and then 503. All else goes on.
 func TestHealth(t *testing.T) {
 	db := store.NewMemory()
-	db.Set("passwords", "alice", "alice-secret")
+	db.Set("passwords", "alice", text("alice-secret"))
 	kv.Use(db)
 	health := wandler.NewHealth()
 	l, err := net.Listen("tcp", "127.0.0.1:0")

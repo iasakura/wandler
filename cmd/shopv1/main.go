@@ -27,6 +27,7 @@ import (
 	"github.com/iasakura/wandler/kv"
 	"github.com/iasakura/wandler/kv/store"
 	"github.com/iasakura/wandler/observe"
+	"github.com/iasakura/wandler/secret"
 	"github.com/iasakura/wandler/tcp"
 )
 
@@ -121,7 +122,7 @@ func connect() (string, string) {
 	if *driver == "" {
 		m := store.NewMemory()
 		for user, tenant := range map[string]string{"alice": "north", "bob": "north", "carol": "south"} {
-			m.Set("passwords", user, user+"-secret")
+			m.Set("passwords", user, secret.Hash(user+"-secret"))
 			m.Set("tenants", user, tenant)
 		}
 		kv.Use(m)

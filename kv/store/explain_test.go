@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -61,6 +62,7 @@ const (
 	didCommit    = "committed"
 	didFail      = "failed"
 	didNotTellIt = "unknown"
+	didView      = "view" // a view that ended well, with the times of its beginning
 )
 
 // A call is a call of a Store and what it answered. For Get, reads has one element, and for List, pages.
@@ -166,12 +168,72 @@ func (r *recorder) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 	return outcome
 }
 
-// randomTransaction does one transaction on c, on some of five keys in two tables that begin with
+// View notes a view when it ends, with all that was read in it.
+func (r *recorder) View() (View, error) {
+	start := r.now()
+	view, err := r.Store.View()
+	if err != nil {
+		return nil, err // no effect and no answer
+	}
+	return &notedView{View: view, note: r.note, call: call{kind: didView, start: start, finish: r.now()}}, nil
+}
+
+// A notedView is a View that notes what was read in it, if it ends well.
+type notedView struct {
+	View
+	call
+	note     func(c call)
+	isBroken bool
+}
+
+func (v *notedView) Get(table string, key string) (string, bool, error) {
+	value, found, err := v.View.Get(table, key)
+	v.isBroken = v.isBroken || err != nil
+	v.reads = append(v.reads, bind(table, key, value, found))
+	return value, found, err
+}
+
+func (v *notedView) List(table string, after string, limit uint64) ([]Row, error) {
+	rows, err := v.View.List(table, after, limit)
+	v.isBroken = v.isBroken || err != nil
+	v.pages = append(v.pages, Page{Table: table, After: after, Limit: limit, Rows: rows})
+	return rows, err
+}
+
+func (v *notedView) End() error {
+	err := v.View.End()
+	if err == nil && !v.isBroken {
+		v.note(v.call)
+	}
+	return err
+}
+
+// randomView reads some of the keys of randomTransaction in one view.
+func randomView(c *Client, rng *rand.Rand, prefix string) {
+	v := c.BeginView()
+	for range 1 + rng.Intn(4) {
+		n := rng.Intn(5)
+		table := prefix + "ab"[n%2:n%2+1]
+		if rng.Intn(3) > 0 {
+			c.GetIn(v, table, fmt.Sprint(n))
+		} else {
+			c.ListIn(v, table, "", uint64(1+rng.Intn(5)))
+		}
+		runtime.Gosched() // so that others write meanwhile, also if the Store does not let go of the processor
+	}
+	c.EndView(v)
+}
+
+// randomTransaction does one transaction on c, or one view, on some of five keys in two tables that begin with
 // prefix. Of what it writes, every value is new: name and counter are in it.
 func randomTransaction(c *Client, rng *rand.Rand, prefix string, name string, counter *int) {
 	key := func() (string, string) {
 		n := rng.Intn(5)
 		return prefix + "ab"[n%2:n%2+1], fmt.Sprint(n)
+	}
+	if rng.Intn(4) == 0 {
+		randomView(c, rng, prefix)
+		return
 	}
 	t := c.Begin()
 	for range rng.Intn(4) {
@@ -533,6 +595,16 @@ func TestExplain(t *testing.T) {
 			{3, 4, didList, nil, nil, page(Row{"y", "2"})}}, false},
 		{"a page in doubt and late", []call{{1, 2, didNotTellIt, nil, x("1"), nil},
 			{3, 4, didList, nil, nil, page()}, {5, 6, didList, nil, nil, page(Row{"x", "1"})}}, true},
+		{"a view from before a write", []call{{1, 3, didView, both("", ""), nil, nil},
+			{2, 5, didCommit, nil, both("1", "1"), nil}}, true},
+		{"a view of half a transaction", []call{{1, 9, didView, both("", "1"), nil, nil},
+			{2, 5, didCommit, nil, both("1", "1"), nil}}, false},
+		{"a view of two moments", []call{{1, 9, didView, both("", "2"), nil, nil},
+			{2, 3, didCommit, nil, x("1"), nil}, {4, 5, didCommit, nil, y("2"), nil}}, false},
+		{"a view that began too early", []call{{1, 2, didView, x("1"), nil, nil},
+			{3, 4, didCommit, nil, x("1"), nil}}, false},
+		{"a view that began too late", []call{{1, 2, didCommit, nil, x("1"), nil},
+			{3, 4, didView, x(""), nil, page()}}, false},
 		{"a client that died", []call{{1, noFinish, didNotTellIt, nil, x("1"), nil}, {5, 6, didGet, x("1"), nil, nil}}, true},
 	}
 	for _, test := range tests {
@@ -557,9 +629,13 @@ func TestModelRefuses(t *testing.T) {
 		"kv committed:1:2:::74/78/31,74/79/32 list:3:4:74//5/78/31\n" +
 		"kv committed:1:2:::74/78/31,74/79/32 list:3:4:74//1/78/31/79/32\n" +
 		"kv committed:1:2:::74/78/31,74/79/32 list:3:4:74//5/79/32/78/31\n" +
-		"kv committed:1:2:::74/78/31,74/79/32 list:3:4:74//5/78/31/79/32 list:5:6:74//1/78/31 list:7:8:74/78/1/79/32\n")
+		"kv committed:1:2:::74/78/31,74/79/32 list:3:4:74//5/78/31/79/32 list:5:6:74//1/78/31 list:7:8:74/78/1/79/32\n" +
+		// Views: one that writes, and one that sees two keys and a page.
+		"kv view:1:2:::74/78/31\n" +
+		"kv committed:1:2:::74/78/31,74/79/32 view:3:4:74/78/31,74/79/32:74//5/78/31/79/32:\n")
 	out, err := cmd.Output()
-	want := "refused 1\nexplained 2\nrefused 1\nrefused 1\nrefused 1\nrefused 1\nexplained 4\n"
+	want := "refused 1\nexplained 2\nrefused 1\nrefused 1\nrefused 1\nrefused 1\nexplained 4\n" +
+		"refused 0\nexplained 2\n"
 	if err != nil || string(out) != want {
 		t.Errorf("the model answered %q, %v, want %q", out, err, want)
 	}

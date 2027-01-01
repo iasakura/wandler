@@ -51,6 +51,8 @@ open Perennial
 abbrev UserName : Type := Bytes
 abbrev Password : Type := Bytes
 abbrev Token : Type := Bytes
+/-- What the shop keeps instead of a token. -/
+abbrev Digest : Type := Bytes
 abbrev TenantName : Type := Bytes
 abbrev OrderKey : Type := Bytes
 abbrev Amount : Type := Bytes
@@ -63,8 +65,8 @@ abbrev Seconds : Type := Nat
 inductive Session where
   /-- `user` has logged in. The session is over for a node whose clock shows `ends` or later. -/
   | of (user : UserName) (ends : Seconds)
-  /-- The user logged out, or some node found that the session was over. The shop keeps the token, so
-  that it does not issue it again. -/
+  /-- The user logged out, or some node found that the session was over. The shop keeps the digest
+  of the token, so that it does not issue the token again. -/
   | ended
 
 inductive Outcome where
@@ -80,16 +82,21 @@ structure Order where
   amount : Amount
   state : OrderState
 
-/-- What requests and jobs change. A token that `sessions` does not have was never issued. -/
+/-- What requests and jobs change. A session is found by the digest of its token. A token whose
+digest `sessions` does not have was never issued. -/
 structure State where
-  sessions : GMap Token Session := ∅
+  sessions : GMap Digest Session := ∅
   orders : GMap (TenantName × OrderKey) Order := ∅
 
 /-- What nobody changes. -/
 structure Settings where
-  /-- Those who have no password cannot log in. -/
-  passwordOf : UserName → Option Password
+  /-- Whether `password` is right for `user`: only then a login gives a token. The model does not say
+  what the shop keeps to know it. -/
+  accepts : (user : UserName) → (password : Password) → Prop
   tenantOf : UserName → Option TenantName
+  /-- The model does not say that two tokens have two digests. If two have the same, the shop takes
+  one for the other. -/
+  digest : Token → Digest
   /-- How long a session lasts, in seconds. -/
   lifetime : Nat
 
@@ -97,7 +104,7 @@ structure Settings where
 `now`. -/
 def State.tenantOf (settings : Settings) (state : State) (token : Token) (now : Seconds) :
     Option TenantName :=
-  match state.sessions !! token with
+  match state.sessions !! settings.digest token with
   | some (.of user ends) => if now < ends then settings.tenantOf user else none
   | _ => none
 
@@ -160,11 +167,12 @@ inductive Result where
 /-- Who may not do what: the reasons for the result `refused`. Another one is that the session is over
 (`Step.expired`). Then the action does something. -/
 def Refuses (settings : Settings) (state : State) : Action → Prop
-  | .login user password _ => settings.passwordOf user ≠ some password
-  | .logout token _ =>
-    ∀ (user : UserName) (ends : Seconds), state.sessions !! token ≠ some (.of user ends)
+  | .login user password _ => ¬ settings.accepts user password
+  | .logout token _ => ∀ (user : UserName) (ends : Seconds),
+    state.sessions !! settings.digest token ≠ some (.of user ends)
   | .place token _ _ now | .read token _ now | .list token _ now =>
-    ∀ (user : UserName) (ends : Seconds), state.sessions !! token = some (.of user ends) →
+    ∀ (user : UserName) (ends : Seconds),
+      state.sessions !! settings.digest token = some (.of user ends) →
       now < ends ∧ settings.tenantOf user = none
   | .clock | .settle _ _ _ | .find _ _ | .health => False
 
@@ -175,25 +183,26 @@ def Action.session : Action → Option (Token × Seconds)
   | .clock | .login _ _ _ | .settle _ _ _ | .find _ _ | .health => none
 
 /-- What the actions do in the state `state`. Three results are for the server to choose: what the
-clock shows, which token `login` issues, of those that were never issued, and when an action is
+clock shows, which token `login` issues, of those whose digest was never in use, and when an action is
 `unavailable`. So `health` may have either of its results at any time. -/
 inductive Step (settings : Settings) (state : State) :
     (action : Action) → (result : Result) → (stateAfter : State) → Prop
   | clock {now : Seconds} : Step settings state .clock (.time now) state
   | login {user : UserName} {password : Password} {token : Token} {now : Seconds} :
-      settings.passwordOf user = some password → state.sessions !! token = none →
+      settings.accepts user password → state.sessions !! settings.digest token = none →
       Step settings state (.login user password now) (.issued token)
-        { state with sessions := <[token := .of user (now + settings.lifetime)]> state.sessions }
+        { state with sessions :=
+            <[settings.digest token := .of user (now + settings.lifetime)]> state.sessions }
   | logout {token : Token} {user : UserName} {ends now : Seconds} :
-      state.sessions !! token = some (.of user ends) → now < ends →
+      state.sessions !! settings.digest token = some (.of user ends) → now < ends →
       Step settings state (.logout token now) .loggedOut
-        { state with sessions := <[token := .ended]> state.sessions }
+        { state with sessions := <[settings.digest token := .ended]> state.sessions }
   /-- The session is over by the clock of this node. From now on it is over for every node. -/
   | expired {action : Action} {token : Token} {user : UserName} {ends now : Seconds} :
       action.session = some (token, now) →
-      state.sessions !! token = some (.of user ends) → ends ≤ now →
+      state.sessions !! settings.digest token = some (.of user ends) → ends ≤ now →
       Step settings state action .refused
-        { state with sessions := <[token := .ended]> state.sessions }
+        { state with sessions := <[settings.digest token := .ended]> state.sessions }
   /-- The first `PUT` with this key. -/
   | place {token : Token} {key : OrderKey} {amount : Amount} {tenant : TenantName}
       {now : Seconds} :

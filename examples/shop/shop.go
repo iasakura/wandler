@@ -44,10 +44,12 @@
 //
 // The database is that of package kv. Its tables:
 //
-//	passwords         NAME     the password of the user NAME
+//	passwords         NAME     a text that the password of the user NAME fits (package secret), and not the
+//	                           password itself
 //	tenants           NAME     the tenant that the user NAME belongs to
-//	sessions          TOKEN    "ENDS NAME": the time when the session of NAME will be over, in seconds
-//	                           since the start of 1970; "" if it has ended
+//	sessions          DIGEST   "ENDS NAME": the time when the session of NAME will be over, in seconds
+//	                           since the start of 1970; "" if it has ended. DIGEST is that of the token of the
+//	                           session (secret.Digest), and the token itself is not kept
 //	amounts/TENANT    KEY      the amount of the order KEY of TENANT
 //	states/TENANT     KEY      its state: "placed", "paid" or "declined"
 //	unsettled         "KEY TENANT"   nothing: the row is there as long as the order is "placed"
@@ -78,6 +80,7 @@ import (
 	"github.com/iasakura/wandler/kv"
 	"github.com/iasakura/wandler/kv/retry"
 	"github.com/iasakura/wandler/observe"
+	"github.com/iasakura/wandler/secret"
 )
 
 // A Server is the application. It is a wandler.Handler. It keeps nothing in memory.
@@ -317,7 +320,7 @@ func unavailable(w *wandler.ResponseWriter) {
 // has read. What a transaction here reads changes three times at most while it is tried: an order is placed
 // once and settled once, and a session ends once. So the fourth try does not fail for that reason, although
 // many requests may be about the same order. This is also why no key is locked with kv.GetForUpdate. Only list
-// reads more than one order, and can fail each time if orders of its page keep changing. The database may refuse a
+// reads more than one order, which could change each time: it does so in a View. The database may refuse a
 // transaction for other reasons.
 const tries uint64 = 4
 
@@ -350,18 +353,20 @@ func (s *Server) transact(f func(t uint64) bool) bool {
 
 func (s *Server) login(w *wandler.ResponseWriter, user string, password string, now uint64) {
 	token := s.newToken()
+	digest := secret.Digest(token)
 	isRight := false
 	committed := s.transact(func(t uint64) bool {
-		expected, isUser := kv.Get(t, "passwords", user)
-		isRight = isUser && password == expected
+		stored, isUser := kv.Get(t, "passwords", user)
+		// Checked also for a name that nobody has, so that the time does not tell who is a user.
+		isRight = secret.Fits(stored, password) && isUser
 		if !isRight {
 			return true
 		}
-		_, isUsed := kv.Get(t, "sessions", token)
+		_, isUsed := kv.Get(t, "sessions", digest)
 		if isUsed {
 			return false
 		}
-		kv.Put(t, "sessions", token, wandler.FormatUint(now+s.lifetime)+" "+user)
+		kv.Put(t, "sessions", digest, wandler.FormatUint(now+s.lifetime)+" "+user)
 		return true
 	})
 	if !committed {
@@ -381,7 +386,7 @@ func (s *Server) logout(w *wandler.ResponseWriter, token string, now uint64) {
 	committed := s.transact(func(t uint64) bool {
 		_, found = userOf(t, token, now)
 		if found {
-			kv.Put(t, "sessions", token, "")
+			kv.Put(t, "sessions", secret.Digest(token), "")
 		}
 		return true
 	})
@@ -399,14 +404,15 @@ func (s *Server) logout(w *wandler.ResponseWriter, token string, now uint64) {
 // userOf reads, in the transaction t, who has the session token at the time now. If the session is over,
 // userOf ends it: from the commit of t on it is over for every server, whatever their clocks show.
 func userOf(t uint64, token string, now uint64) (string, bool) {
-	session, _ := kv.Get(t, "sessions", token)
+	digest := secret.Digest(token)
+	session, _ := kv.Get(t, "sessions", digest)
 	digits, user, isOpen := wandler.Cut(session, ' ')
 	if !isOpen {
 		return "", false
 	}
 	ends, _ := wandler.ParseUint(digits, 1<<64-1)
 	if ends <= now {
-		kv.Put(t, "sessions", token, "")
+		kv.Put(t, "sessions", digest, "")
 		return "", false
 	}
 	return user, true
@@ -577,29 +583,35 @@ func (s *Server) read(w *wandler.ResponseWriter, token string, key string, now u
 	w.Write(state + " " + amount + "\n")
 }
 
-// list answers with a page of the orders of the user's tenant. Its transaction writes nothing, unless it ends a
-// session that is over, so nobody waits for it. It is tried again if an order of the page is placed or settled in
-// the meantime.
+// tenantIn is tenantOf in a View. So it cannot end a session that is over.
+func tenantIn(v kv.View, token string, now uint64) (string, bool) {
+	session, _ := v.Get("sessions", secret.Digest(token))
+	digits, user, isOpen := wandler.Cut(session, ' ')
+	if !isOpen {
+		return "", false
+	}
+	ends, _ := wandler.ParseUint(digits, 1<<64-1)
+	if ends <= now {
+		return "", false
+	}
+	tenant, hasTenant := v.Get("tenants", user)
+	return tenant, hasTenant
+}
+
+// list answers with a page of the orders of the user's tenant. It reads in a View, so it does not fail if orders of
+// the page are placed or settled in the meantime, and nobody waits for it.
 func (s *Server) list(w *wandler.ResponseWriter, token string, after string, limit uint64, now uint64) {
-	found := false
-	var amounts []kv.Row
-	var states []kv.Row
-	committed := s.transact(func(t uint64) bool {
-		tenant, isUser := tenantOf(t, token, now)
-		found = isUser
-		if !found {
-			return true
-		}
-		amounts = kv.List(t, "amounts/"+tenant, after, limit)
-		states = kv.List(t, "states/"+tenant, after, limit)
-		return true
-	})
-	if !committed {
-		unavailable(w)
+	v := kv.BeginView()
+	tenant, found := tenantIn(v, token, now)
+	if !found {
+		v.End()
+		s.refuse(w, token, now)
 		return
 	}
-	if !found {
-		forbid(w)
+	amounts := v.List("amounts/"+tenant, after, limit)
+	states := v.List("states/"+tenant, after, limit)
+	if !v.End() {
+		unavailable(w)
 		return
 	}
 	lines, fit := orderLines(amounts, states)
@@ -608,6 +620,20 @@ func (s *Server) list(w *wandler.ResponseWriter, token string, after string, lim
 		return
 	}
 	w.Write(string(lines))
+}
+
+// refuse answers a request for which a View has found no tenant, and it may be wrong, for the View may have failed. So
+// a transaction looks again. It also ends a session that is over, as for the other requests.
+func (s *Server) refuse(w *wandler.ResponseWriter, token string, now uint64) {
+	committed := s.transact(func(t uint64) bool {
+		_, found := tenantOf(t, token, now)
+		return !found
+	})
+	if !committed {
+		unavailable(w)
+		return
+	}
+	forbid(w)
 }
 
 // orderLines makes the lines of a list from a page of the amounts and the same page of the states. It returns false

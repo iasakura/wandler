@@ -51,12 +51,13 @@ Build the program from a commit whose checks have passed (`lake build`, and no d
 in the driver for PostgreSQL.
 
 ```sh
-go build -tags pgx -o bin/ ./cmd/shop ./cmd/provider
+go build -tags pgx -o bin/ ./cmd/shop ./cmd/provider ./cmd/password
 ```
 
 Make a role, a database and the table. The three settings of the role are explained
 [below](#settings-of-postgresql). The users are rows of the table too. There must be no other rows:
-the theorems are about a shop that starts without sessions and orders.
+the theorems are about a shop that starts without sessions and orders. `bin/password` reads a password
+and writes what the table keeps for it: a text from which nobody can compute the password.
 
 ```sh
 psql -d postgres <<'SQL'
@@ -67,15 +68,17 @@ ALTER ROLE shop SET statement_timeout = 0;
 ALTER ROLE shop SET log_min_error_statement = panic;
 SQL
 export DSN='postgres://shop:change-me@localhost:5432/shop'
-psql "$DSN" <<'SQL'
+psql "$DSN" <<SQL
 CREATE TABLE kv (tab BYTEA NOT NULL, k BYTEA NOT NULL, v BYTEA NOT NULL, PRIMARY KEY (tab, k));
 INSERT INTO kv VALUES
-  ('passwords', 'alice', 'alice-secret'), ('tenants', 'alice', 'north'),
-  ('passwords', 'carol', 'carol-secret'), ('tenants', 'carol', 'south');
+  ('passwords', 'alice', '$(printf %s alice-secret | bin/password)'), ('tenants', 'alice', 'north'),
+  ('passwords', 'carol', '$(printf %s carol-secret | bin/password)'), ('tenants', 'carol', 'south');
 SQL
 ```
 
-The shop is an example: it keeps the passwords as they are. A real service should keep a hash.
+Of a session the table has the digest of its token, and not the token. So who reads the table, or a backup of
+it, finds no password and no token in it. But a password that is short or common can be found by
+trying, and the orders are there as they are. So let only the nodes read the table.
 
 Start the nodes. `cmd/provider` stands in for the provider, and charges nobody.
 
@@ -200,7 +203,7 @@ the words of databases: strict serializable and durable. It has no other program
 | `max_connections` | more than `connections` × nodes, with room for other programs | see below |
 | `lock_timeout` | for the role of the service, some seconds | a transaction that waits longer fails. If each of its four tries does, the client gets a 503. Without it, a request can wait as long as somebody holds a lock |
 | `statement_timeout` | `0` for the role of the service | a node **ends** if its commit takes longer: it cannot know whether the commit happened |
-| `log_min_error_statement` | `panic` for the role of the service | otherwise the log of PostgreSQL has the statements that failed, and these have tokens and passwords, in hexadecimal |
+| `log_min_error_statement` | `panic` for the role of the service | otherwise the log of PostgreSQL has the statements that failed, and these have orders and the names of users, in hexadecimal |
 | `log_lock_waits` | `on` | the log says when a transaction waits for longer than a second |
 | `tcp_keepalives_idle` | some minutes | PostgreSQL then notices a computer that is gone, and frees its connections |
 
@@ -291,6 +294,15 @@ sends its `PUT` again gets `paid`, and the order is not charged a second time.
 
 The model has no step in which somebody else changes the database. So stop all nodes before you add
 a user, change a password or a tenant, or delete rows. Then the next start is a new execution.
+To give a user a new password:
+
+```sh
+psql "$DSN" -c "UPDATE kv SET v = '$(printf %s alice-secret | bin/password)'
+  WHERE tab = 'passwords' AND k = 'alice'"
+```
+
+The sessions of the user go on. Empty their rows (`v = ''`) if they should end too.
+
 `nodes_correct` (`Wandler/Examples/ShopNodes.lean`) is a theorem for every database that holds a
 state of the model at the start. The theorems of `ShopGuarantees.lean` are for a database without
 sessions and orders at the start.
@@ -373,6 +385,37 @@ HAProxy with the configuration above sends a request again only if it got no con
 Then the node has not seen it. Before you let a proxy do more (`retry-on` in HAProxy), check that
 every request of your service may be sent twice.
 
+### Logins take CPU time
+
+To check a password, a node computes for some tens of milliseconds to a few hundred, on purpose: who has the table
+and tries passwords needs as long for each. It does the same for a name that nobody has. At most half of
+the CPUs that the process may use (`GOMAXPROCS`), and at least one, do this at a time. The other
+logins wait, so that the node has time for all other requests.
+
+Measured with 32 clients that logged in all the time, 4 that read an order, `GOMAXPROCS=4`, and the
+database in the memory of the node:
+
+| | logins per second | 99 of 100 `GET`s took less than |
+| --- | --- | --- |
+| no logins | | 0.9 ms |
+| as it is | 24 | 0.6 ms |
+| without the limit on CPUs | 46 | 290 ms |
+
+With PostgreSQL on the same computer, the time of 99 of 100 `GET`s went from 5 to 12 ms.
+
+* Nothing limits how many logins wait. With these 32 clients one waited for up to 1.6 seconds. So
+  somebody who sends many logins makes those of the others slow. Let the proxy refuse them. These lines in
+  the `frontend` of the configuration above answer 429 while one address sends more than 10 logins in 10 seconds:
+
+  ```text
+    stick-table type ipv6 size 100k expire 1m store http_req_rate(10s)
+    http-request track-sc0 src if { path_beg /login/ }
+    http-request deny deny_status 429 if { path_beg /login/ } { sc0_http_req_rate gt 10 }
+  ```
+
+* A login that has begun goes on after its client has given up.
+* A login that waits holds a connection to the node, and none to PostgreSQL.
+
 ### Orders that stay `placed`
 
 An order is `placed` from the moment when the shop has taken it until the answer of the provider is
@@ -436,11 +479,10 @@ Its theorems ask that the database then holds a state of its model.
 
 ### From a version without the table `unsettled`
 
-`cmd/shop` once did not go on with orders by itself, and did not write the rows in `unsettled`. Nodes
-of that version may run while they are replaced by newer ones, as the data that both use are the same.
-But no theorem is about this mixture, and the newer nodes do not find the orders that an older one has
-placed. These orders wait for a `PUT`, as before. So add the rows once, after the last of the older
-nodes has ended:
+`cmd/shop` once did not go on with orders by itself, and did not write the rows in `unsettled`. That
+version also keeps passwords and tokens as they are, so none of its nodes may run together with those of this
+version: see [the next section](#from-a-version-that-keeps-passwords-and-tokens-as-they-are). While all nodes
+are stopped, replace both as it says, and also add the rows for the orders that wait:
 
 ```sh
 psql "$DSN" <<'SQL'
@@ -451,9 +493,40 @@ INSERT INTO kv (tab, k, v)
 SQL
 ```
 
-The newer nodes may run meanwhile: a row for an order that is settled does no harm, and they delete
-it. `nodes_correct` is for a database in which every order that waits has its row, so it holds for the
-nodes that start after this.
+Without the rows the new nodes do not find these orders, and each waits for a `PUT`. `nodes_correct` is for
+a database in which every order that waits has its row.
+
+### From a version that keeps passwords and tokens as they are
+
+`cmd/shop` once had the password itself in the table `passwords`, and the token itself in `sessions`. To a node of
+this version, such a row fits no password, and no session has such a token: the user gets a 403. And a
+node of the older version takes the new text itself for the password, and the digest for the token. So the
+two must not run together, and no older node may start again afterwards.
+
+Stop all nodes. Then replace the passwords and the tokens. A token has 32 bytes, and its digest 64:
+
+```sh
+psql "$DSN" -qAtF , -c "SELECT encode(k, 'hex'), encode(v, 'hex') FROM kv
+    WHERE tab = 'passwords' AND v NOT LIKE 'pbkdf2-sha256\$%'" |
+  while IFS=, read -r user password; do
+    stored=$(printf %s "$password" | xxd -r -p | bin/password) || exit 1
+    echo "UPDATE kv SET v = '$stored' WHERE tab = 'passwords' AND k = decode('$user', 'hex');"
+  done > passwords.sql &&
+psql "$DSN" -q1 -v ON_ERROR_STOP=1 -f passwords.sql &&
+psql "$DSN" -c "UPDATE kv SET k = convert_to(encode(sha256(k), 'hex'), 'UTF8')
+  WHERE tab = 'sessions' AND length(k) = 32" &&
+psql "$DSN" -c 'VACUUM FULL kv'
+```
+
+Then start the new nodes. The users keep their passwords, and sessions and orders go on
+(`nodes_correct`).
+
+* A user whose password was empty cannot be converted: the first part stops there, and changes nothing. Give the
+  user another password first.
+* `VACUUM FULL` writes the table again without the old rows. The old passwords and tokens are still in backups, in
+  the archive of the write-ahead log, and maybe in the log of PostgreSQL. If others can read these, let the users
+  choose new passwords, and [remove all sessions](#changes-by-hand).
+* There is no way back to the older version but to give all users new passwords.
 
 ### When all nodes have to stop
 
@@ -471,6 +544,8 @@ These cannot be changed one node at a time:
 
 * **`lifetime`.** A session keeps the end that it got at its login. With two lifetimes the theorems
   about the end of sessions say nothing.
+* **A version that keeps passwords and tokens as they are**, [see
+  above](#from-a-version-that-keeps-passwords-and-tokens-as-they-are).
 * **The Store**, `-postgres=true` or `-numbered=true`. A node with the other one does not start.
 * **The table or the database.** Nodes with different tables are different shops.
 
@@ -547,10 +622,12 @@ and no theorem is about them.
 The proxy also answers 503 itself, if it reaches no node. A 503 of a node says one of two things. At
 `/healthz`, the node is about to end. At any other path, the database has refused the transaction
 four times, and the request has changed nothing in it: this is `transaction_refused`, which also
-counts the transactions of orders that a node goes on with by itself. In one run with 55938 requests
-through the proxy, in which both nodes were replaced, there was no 503. If there are many, the
-reason is one of these: PostgreSQL is away, or has too few connections; transactions wait longer
-than `lock_timeout`; or many clients change the same key. The metrics do not say which one it is.
+counts the transactions of orders that a node goes on with by itself. Only `GET /orders` reads in a
+transaction of another kind, which others cannot make fail and which is tried once: if the database
+fails then, the 503 is not in `transaction_refused`. In one run with 55938 requests through the proxy, in
+which both nodes were replaced, there was no 503. If there are many, the reason is one of these:
+PostgreSQL is away, or has too few connections; transactions wait longer than `lock_timeout`; or many
+clients change the same key. The metrics do not say which one it is.
 The log of PostgreSQL does, except for a connection that did not reach it.
 
 **Whether the database works for a node.** A login with a user that does not exist changes nothing,
@@ -603,7 +680,8 @@ describe. For each of these assumptions:
 | The clocks are at most `skew` seconds wrong (`ClocksWithin`) | Who runs the computers: NTP, and a look at `shop-time` | Only `no_order_after_lifetime` is lost |
 | The bytes at the nodes are those of the clients | Who runs the proxy and the network: TLS for clients, and no other way to the nodes | The theorems hold for what the nodes see. Somebody in between can read tokens and change orders |
 | The provider charges an order once at most, and answers the same when it is asked again | The provider. No theorem says it: they say that it is asked with the same bytes | An order is charged twice |
-| Nobody can guess a token | Go's `crypto/rand`. No theorem says it | Who guesses a token is that user |
+| Nobody can guess a token, or find another one with the same digest | Go's `crypto/rand` and `crypto/sha256`. No theorem says it | Who does is that user |
+| A password fits the text that was made from it, and another one does not | Go's `crypto/pbkdf2`, and who makes the rows, with `bin/password`. No theorem says it: they say that somebody logged in with a password that fits | Who sends another password that fits is that user |
 | Go, the operating system, the driver pgx and PostgreSQL do what the models say | Who chooses their versions. The list is in the section [Limits](../README.md#limits) of the README | Nothing is sure |
 
 These need nobody's care. The theorems allow all of them:
@@ -657,8 +735,9 @@ All blocks of commands above were taken from this file and run in their order, w
 17.12, HAProxy 2.8.30 and Go 1.27.4 on Linux. The queries for the metrics were sent to Prometheus
 3.17.0, which collected from two nodes, with and without a provider. The unit was checked with
 `systemd-analyze verify`, and not run: where this document says what happens when nodes are started
-again, a loop in a shell did that. The advice about PgBouncer, and about a standby on another
-computer, was not tried.
+again, a loop in a shell did that. The limit on logins was tried with HAProxy, and the change of
+passwords and tokens on a table that a node of the older version had used. The advice about PgBouncer, and
+about a standby on another computer, was not tried.
 
 `scripts/demo-shop.sh` and `scripts/update-shop.sh` start PostgreSQL, a provider and two nodes, and
 check what clients see when a node is killed and while the nodes are replaced. Run them to see most

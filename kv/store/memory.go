@@ -1,6 +1,7 @@
 package store
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,8 @@ import (
 type Memory struct {
 	mu   sync.Mutex
 	rows map[[2]string]string // the value of each table and key that has one
+	// isShared says that a view may have rows, so that nobody may change it any more.
+	isShared bool
 }
 
 // NewMemory returns a Store that holds nothing.
@@ -22,7 +25,15 @@ func NewMemory() *Memory {
 func (m *Memory) Set(table string, key string, value string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.own()
 	m.rows[[2]string{table, key}] = value
+}
+
+// own makes rows a map that no view has.
+func (m *Memory) own() {
+	if m.isShared {
+		m.rows, m.isShared = maps.Clone(m.rows), false
+	}
 }
 
 // Get implements Store.
@@ -41,8 +52,13 @@ func (m *Memory) List(table string, after string, limit uint64) ([]Row, error) {
 }
 
 func (m *Memory) page(table string, after string, limit uint64) []Row {
+	return pageOf(m.rows, table, after, limit)
+}
+
+// pageOf returns a page of a table, if values has the value of each table and key.
+func pageOf(values map[[2]string]string, table string, after string, limit uint64) []Row {
 	var rows []Row
-	for key, value := range m.rows {
+	for key, value := range values {
 		if key[0] == table && key[1] > after {
 			rows = append(rows, Row{Key: key[1], Value: value})
 		}
@@ -65,6 +81,9 @@ func (m *Memory) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 		if !slices.Equal(m.page(p.Table, p.After, p.Limit), p.Rows) {
 			return Failed
 		}
+	}
+	if len(writes) > 0 {
+		m.own()
 	}
 	for _, w := range writes {
 		if w.Delete {

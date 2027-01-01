@@ -2,8 +2,8 @@
 How a database holds the state of the shop (`Wandler/Examples/Shop.lean`).
 
 `Stores settings store state` says which rows the tables of the database `store` have when the shop
-is in the state `state`: one for each token that was issued, and two for each order. So a row of
-these tables always means something: there is no amount without a state, and no state but `placed`,
+is in the state `state`: one for the digest of each token that was issued, and two for each order. So
+a row of these tables always means something: there is no amount without a state, and no state but `placed`,
 `paid` and `declined`. An order that waits for its outcome has a third row, in the table
 `unsettled`, where the jobs of the servers look for it: no order is forgotten (`Stores.listed`).
 
@@ -19,6 +19,7 @@ public import Wandler.Dial.App
 public import Wandler.Examples.Shop
 public import Wandler.Http.Cut
 public import Wandler.Kv.Impl
+public import Wandler.Secret.Impl
 
 @[expose] public section
 
@@ -28,7 +29,13 @@ namespace Wandler.Shop
 
 open Perennial
 
-/-- What the table `sessions` has for a token. -/
+/-- `password` fits the text that the database `store` has for `user`. The text is not the password.
+`Secret.fits` says whether a password fits a text, and nothing is known of it but that it is a function
+(`Wandler/Secret/Impl.lean`). -/
+def FitsStored (store : KvStore) (user : UserName) (password : Password) : Prop :=
+  ∃ text : Bytes, store !! (ascii "passwords", user) = some text ∧ Secret.fits text password = true
+
+/-- What the table `sessions` has for the digest of a token. -/
 def Session.stored : Session → Bytes
   | .of user ends => Bytes.ofNat ends ++ Byte.space :: user
   | .ended => []
@@ -40,22 +47,25 @@ abbrev unsettledRow (tenant : TenantName) (key : OrderKey) : KvKey :=
 
 /-- The database `store` holds the state `state`. The tables are:
 
-    passwords        USER     the password of the user
+    passwords        USER     a text that the password of the user fits
     tenants          USER     the tenant of the user
-    sessions         TOKEN    the time when the session will be over, a space, and the name of the
+    sessions         DIGEST   the time when the session will be over, a space, and the name of the
                               user; or nothing, if the session has ended
     amounts/TENANT   KEY      the amount of the order
     states/TENANT    KEY      `placed`, `paid` or `declined`
     unsettled        KEY TENANT   nothing; it is there if the order is placed and not settled. There
                               may be other rows, which do no harm. -/
 structure Stores (settings : Settings) (store : KvStore) (state : State) : Prop where
-  password (user : UserName) : store !! (ascii "passwords", user) = settings.passwordOf user
+  password (user : UserName) (password : Password) :
+    settings.accepts user password ↔ FitsStored store user password
   tenant (user : UserName) : store !! (ascii "tenants", user) = settings.tenantOf user
-  session (token : Token) :
-    store !! (ascii "sessions", token) = (state.sessions !! token).map Session.stored
+  /-- The digests are those that package `secret` computes. -/
+  digests (token : Token) : settings.digest token = Secret.digest token
+  session (digest : Digest) :
+    store !! (ascii "sessions", digest) = (state.sessions !! digest).map Session.stored
   /-- The times are numbers that the program can read. -/
-  readable (token : Token) (user : UserName) (ends : Seconds) :
-    state.sessions !! token = some (.of user ends) → ends < 2 ^ 64
+  readable (digest : Digest) (user : UserName) (ends : Seconds) :
+    state.sessions !! digest = some (.of user ends) → ends < 2 ^ 64
   /-- Each order that waits for the provider can be found in the table `unsettled`. The keys that
   the shop accepts have no spaces. -/
   listed (tenant : TenantName) (key : OrderKey) (amount : Amount) :
@@ -69,24 +79,28 @@ structure Stores (settings : Settings) (store : KvStore) (state : State) : Prop 
 
 /-! ## At first -/
 
-/-- The passwords and the tenants in the database, and how long a session lasts. No transaction of the
-shop changes them. -/
+/-- What nobody changes: a password is right for a user if it fits what the database has for the user,
+the tenants are those in the database, the digest of a token is the one that package `secret` computes,
+and a session lasts for `lifetime` seconds. No transaction of the
+shop changes the two tables. -/
 def settingsOf (store : KvStore) (lifetime : Nat) : Settings where
-  passwordOf user := store !! (ascii "passwords", user)
+  accepts user password := FitsStored store user password
   tenantOf user := store !! (ascii "tenants", user)
+  digest := Secret.digest
   lifetime := lifetime
 
 /-- A database without sessions and orders holds the first state of the shop. -/
 theorem stores_start (store : KvStore) (lifetime : Nat)
-    (noSessions : ∀ token : Token, store !! (ascii "sessions", token) = none)
+    (noSessions : ∀ digest : Digest, store !! (ascii "sessions", digest) = none)
     (noAmounts : ∀ (tenant : TenantName) (key : OrderKey),
       store !! (ascii "amounts/" ++ tenant, key) = none)
     (noStates : ∀ (tenant : TenantName) (key : OrderKey),
       store !! (ascii "states/" ++ tenant, key) = none) :
     Stores (settingsOf store lifetime) store {} where
-  password _ := rfl
+  password _ _ := .rfl
   tenant _ := rfl
-  session token := noSessions token
+  digests _ := rfl
+  session digest := noSessions digest
   readable _ _ _ here := by cases here
   amount tenant key := noAmounts tenant key
   state tenant key := noStates tenant key
@@ -125,12 +139,14 @@ theorem same_place {table tenant tenant' key key' : Bytes}
   obtain ⟨sameTable, rfl⟩ := Prod.mk.inj same
   rw [List.append_cancel_left sameTable]
 
-theorem Stores.setSession (stores : Stores settings store state) (token : Token)
+theorem Stores.setSession (stores : Stores settings store state) (digest : Digest)
     {session : Session}
     (readable : ∀ (user : UserName) (ends : Seconds), session = .of user ends → ends < 2 ^ 64) :
-    Stores settings (<[(ascii "sessions", token) := session.stored]> store)
-      { state with sessions := <[token := session]> state.sessions } where
-  password user := by rw [lookup_other (by decide)]; exact stores.password user
+    Stores settings (<[(ascii "sessions", digest) := session.stored]> store)
+      { state with sessions := <[digest := session]> state.sessions } where
+  digests := stores.digests
+  password user password := by
+    unfold FitsStored; rw [lookup_other (by decide)]; exact stores.password user password
   tenant user := by rw [lookup_other (by decide)]; exact stores.tenant user
   amount tenant key := by
     rw [lookup_other (by simp [ascii])]; exact stores.amount tenant key
@@ -138,7 +154,7 @@ theorem Stores.setSession (stores : Stores settings store state) (token : Token)
     rw [lookup_other (by simp [ascii])]; exact stores.state tenant key
   session other := by
     rw [GMap.lookup_insert_eq_iff, GMap.lookup_insert_eq_iff]
-    by_cases same : token = other
+    by_cases same : digest = other
     · subst same; simp
     · rw [ite_eq_right same, ite_eq_right (fun h => same (congrArg Prod.snd h))]
       exact stores.session other
@@ -159,8 +175,11 @@ theorem Stores.setOrder (stores : Stores settings store state) (tenant : TenantN
       (<[(ascii "states/" ++ tenant, key) := order.state.text]>
         (<[(ascii "amounts/" ++ tenant, key) := order.amount]> store))
       { state with orders := <[(tenant, key) := order]> state.orders } where
-  password user := by
-    rw [lookup_other (by simp [ascii]), lookup_other (by simp [ascii])]; exact stores.password user
+  digests := stores.digests
+  password user password := by
+    unfold FitsStored
+    rw [lookup_other (by simp [ascii]), lookup_other (by simp [ascii])]
+    exact stores.password user password
   tenant user := by
     rw [lookup_other (by simp [ascii]), lookup_other (by simp [ascii])]; exact stores.tenant user
   session token := by
@@ -201,7 +220,9 @@ theorem Stores.settleOrder (stores : Stores settings store state) {tenant : Tena
 /-- Adding a row to `unsettled`. -/
 theorem Stores.addRow (stores : Stores settings store state) (row value : Bytes) :
     Stores settings (<[(ascii "unsettled", row) := value]> store) state where
-  password user := by rw [lookup_other (by decide)]; exact stores.password user
+  digests := stores.digests
+  password user password := by
+    unfold FitsStored; rw [lookup_other (by decide)]; exact stores.password user password
   tenant user := by rw [lookup_other (by decide)]; exact stores.tenant user
   session token := by rw [lookup_other (by decide)]; exact stores.session token
   readable := stores.readable
@@ -218,7 +239,9 @@ theorem Stores.deleteRow (stores : Stores settings store state) {tenant : Tenant
     {key : OrderKey} (noSpace : Byte.space ∉ key)
     (notPlaced : ∀ amount : Amount, state.orders !! (tenant, key) ≠ some ⟨amount, .placed⟩) :
     Stores settings (store.delete (unsettledRow tenant key)) state where
-  password user := by rw [lookup_otherDeleted (by decide)]; exact stores.password user
+  digests := stores.digests
+  password user password := by
+    unfold FitsStored; rw [lookup_otherDeleted (by decide)]; exact stores.password user password
   tenant user := by rw [lookup_otherDeleted (by decide)]; exact stores.tenant user
   session token := by rw [lookup_otherDeleted (by decide)]; exact stores.session token
   readable := stores.readable
@@ -256,26 +279,26 @@ theorem stored_injective {session session' : Session} (same : session.stored = s
   · rfl
 
 /-- A row of `sessions` with a space is a session, whose time and user are the two parts. -/
-theorem Stores.open_session (stores : Stores settings store state) {token : Token}
-    {row digits user : Bytes} (stored : store !! (ascii "sessions", token) = some row)
+theorem Stores.open_session (stores : Stores settings store state) {digest : Digest}
+    {row digits user : Bytes} (stored : store !! (ascii "sessions", digest) = some row)
     (cut : cutByte Byte.space row = some (digits, user)) :
-    ∃ ends : Seconds, state.sessions !! token = some (.of user ends) ∧ digits = Bytes.ofNat ends ∧
+    ∃ ends : Seconds, state.sessions !! digest = some (.of user ends) ∧ digits = Bytes.ofNat ends ∧
       ends < 2 ^ 64 := by
-  rw [stores.session token] at stored
+  rw [stores.session digest] at stored
   obtain ⟨session, here, rfl⟩ := Option.map_eq_some_iff.1 stored
   cases session with
   | ended => cases cut
   | of user' ends =>
     rw [cut_stored] at cut
     cases cut
-    exact ⟨ends, here, rfl, stores.readable token _ ends here⟩
+    exact ⟨ends, here, rfl, stores.readable digest _ ends here⟩
 
 /-- A row without a space, or no row, is none. -/
-theorem Stores.no_session (stores : Stores settings store state) {token : Token}
-    (noSpace : cutByte Byte.space ((store !! (ascii "sessions", token)).getD []) = none)
-    (user : UserName) (ends : Seconds) : state.sessions !! token ≠ some (.of user ends) := by
+theorem Stores.no_session (stores : Stores settings store state) {digest : Digest}
+    (noSpace : cutByte Byte.space ((store !! (ascii "sessions", digest)).getD []) = none)
+    (user : UserName) (ends : Seconds) : state.sessions !! digest ≠ some (.of user ends) := by
   intro here
-  rw [stores.session token, here, Option.map_some, Option.getD_some, cut_stored] at noSpace
+  rw [stores.session digest, here, Option.map_some, Option.getD_some, cut_stored] at noSpace
   cases noSpace
 
 theorem Stores.noOrder (stores : Stores settings store state) {tenant : TenantName} {key : OrderKey}

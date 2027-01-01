@@ -51,6 +51,11 @@ What the theorems do not say:
 * They say what the provider has sent, not that it has charged anybody.
 * A token is a number that the model lets be any, and nothing says that it is hard to guess.
   Somebody who guesses the token of a user is that user for the shop.
+* The shop keeps the digests of tokens and not the tokens. So a token that nobody got is as good as one
+  that a user got, if both have the same digest (`Secret.digest` in `Wandler/Secret/Impl.lean`). No
+  theorem here assumes that there are no such tokens, and none says it.
+* The database has no passwords but texts made from them, and a password is right if it fits the text of
+  the user (`FitsStored` in `Wandler/Examples/ShopStores.lean`). That no other password fits is not said.
 * They do not say that a session lasts for its time. A node whose clock is ahead ends it early.
 * That a request places no order after a logout is `nothing_placed_after_logout` in
   `Wandler/Examples/ShopHistory.lean`. It is about the run of the model, since a client that gets
@@ -136,7 +141,7 @@ namespace github_com.iasakura.wandler.cmd.shop
 section executions
 attribute [local instance] serviceExts serviceExtsSemantics serviceExtsInterp serviceExts_hasTcp
   serviceExts_hasKv serviceExts_hasDial serviceExts_hasClock serviceExts_hasReflect
-  serviceExts_hasSettings serviceExtsCrashInterp
+  serviceExts_hasSettings serviceExts_hasSecret serviceExtsCrashInterp
 
 variable [GoGlobalContext] [GoLocalContext] [go.Semantics] [shop.Assumptions]
   [shopv1.Assumptions] {provider : Bytes}
