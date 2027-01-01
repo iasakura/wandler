@@ -2,8 +2,9 @@
 An exchange on one connection, from the octets to the HTTP history, with HPACK as the header
 compression. The request and the response are examples of RFC 7541, appendix C.
 -/
-import Wandler.Http.H2.Hpack
+import Wandler.Http.H2.Run
 import Wandler.Http.H2.Tests
+import Wandler.Http.Hpack.Encode
 
 namespace Wandler.H2.Tests
 
@@ -196,5 +197,97 @@ example (connection : Conn) :
         .recv connection requestOctets, .send connection settingsOctets,
         .send connection Frame.settingsAck.encode, .send connection responseOctets]) :=
   (wf_h2Of_iff _).2 (by rw [exchange]; simp)
+
+/-! ## The history, run
+
+`h2Run` is `h2Of hpack` as a program (`h2Run_eq`). So these lines say what `h2Of hpack` is for
+some octets. -/
+
+-- The exchange above. How the octets are cut into network events does not matter: here all
+-- octets of the client arrive at once, and those of the server are cut in the middle of a frame.
+#guard h2Run
+    [.recv 7 (clientPreface ++ settingsOctets ++ requestOctets),
+      .send 7 (settingsOctets ++ Frame.settingsAck.encode ++ responseOctets.take 20),
+      .send 7 (responseOctets.drop 20)] =
+  [.req ⟨7, 1⟩ get, .resp ⟨7, 1⟩ found]
+
+-- 3.4: octets that are not the client's preface are a connection error. Nothing arrives.
+#guard h2Run [.recv 7 (ascii "GET / HTTP/1.1\r\nHost: example.org\r\n\r\n")] = []
+#guard h2Run [.recv 7 (settingsOctets ++ requestOctets)] = []
+-- 3.4: the first frame of the client is a SETTINGS frame.
+#guard h2Run [.recv 7 (clientPreface ++ requestOctets)] = []
+
+/-- A frame with the fields of a header section, as the encoder of
+`Wandler/Http/Hpack/Encode.lean` writes them. -/
+def headers (stream : Nat) (endStream : Bool) (fields : List Field) : Bytes :=
+  (Frame.headers stream endStream true none (Hpack.encode fields) none).encode
+
+def post : List Field :=
+  asks "POST" "/notes" (some "example.org") [field "content-length" "2"]
+
+-- 8.1: a request with content: a HEADERS frame, and a DATA frame that ends the stream. The
+-- request arrives with the last octet of the DATA frame.
+#guard h2Run
+    [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 false post),
+      .recv 7 ((Frame.data 1 true (ascii "hi") none).encode.take 10)] = []
+#guard h2Run
+    [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 false post ++
+      (Frame.data 1 true (ascii "hi") none).encode)] =
+  [.req ⟨7, 1⟩ ⟨ascii "POST", ascii "/notes",
+    [field "host" "example.org", field "content-length" "2"], ascii "hi"⟩]
+-- 8.1.1: content that is not as long as `content-length` says. The message is no request.
+#guard h2Run
+    [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 false post ++
+      (Frame.data 1 true (ascii "hello") none).encode)] =
+  [.bad ⟨7, 1⟩]
+-- What Wandler refuses (`Supported`): HEAD.
+#guard h2Run
+    [.recv 7 (clientPreface ++ settingsOctets ++
+      headers 1 true (asks "HEAD" "/" (some "example.org") []))] =
+  [.bad ⟨7, 1⟩]
+
+def ok (body : String) : List Field :=
+  responseSection ⟨200, [], ascii body⟩
+
+/-- The client's preface, its SETTINGS frame, and two requests, on the streams 1 and 3. -/
+def twoRequests : Bytes :=
+  clientPreface ++ settingsOctets ++ headers 1 true (asks "GET" "/a" (some "example.org") []) ++
+    headers 3 true (asks "GET" "/b" (some "example.org") [])
+
+-- 5: the streams of a connection are independent. The server answers the second request first,
+-- which HTTP/1.1 does not allow (`InOrder`). The history is well-formed.
+#guard h2Run
+    [.recv 7 twoRequests,
+      .send 7 (settingsOctets ++ headers 3 false (ok "b") ++
+        (Frame.data 3 true (ascii "b") none).encode ++ headers 1 true (ok ""))] =
+  [.req ⟨7, 1⟩ ⟨ascii "GET", ascii "/a", [field "host" "example.org"], []⟩,
+    .req ⟨7, 3⟩ ⟨ascii "GET", ascii "/b", [field "host" "example.org"], []⟩,
+    .resp ⟨7, 3⟩ ⟨200, [], ascii "b"⟩, .resp ⟨7, 1⟩ ⟨200, [], []⟩]
+
+-- What the server may not send is junk: a response before its SETTINGS frame, a response on a
+-- stream without a request, a second response on a stream, and octets that are no frame that a
+-- sender writes.
+#guard h2Run [.recv 7 twoRequests, .send 7 (headers 1 true (ok ""))] =
+  [.req ⟨7, 1⟩ ⟨ascii "GET", ascii "/a", [field "host" "example.org"], []⟩,
+    .req ⟨7, 3⟩ ⟨ascii "GET", ascii "/b", [field "host" "example.org"], []⟩, .junk ⟨7, 0⟩]
+#guard h2Run [.recv 7 (clientPreface ++ settingsOctets),
+    .send 7 (settingsOctets ++ headers 1 true (ok ""))] = [.junk ⟨7, 0⟩]
+#guard (h2Run [.recv 7 twoRequests,
+    .send 7 (settingsOctets ++ headers 1 true (ok "") ++ headers 1 true (ok ""))]).getLast? =
+  some (.junk ⟨7, 0⟩)
+#guard (h2Run [.recv 7 twoRequests, .send 7 (settingsOctets ++ hex "000000 04 00 80000000")]
+    ).getLast? = some (.junk ⟨7, 0⟩)
+
+-- 6.4: a stream that the client resets gets no response.
+#guard (h2Run [.recv 7 (twoRequests ++ (Frame.rstStream 1 8).encode),
+    .send 7 (settingsOctets ++ headers 1 true (ok ""))]).getLast? = some (.junk ⟨7, 0⟩)
+
+-- Two connections do not see each other.
+#guard h2Run
+    [.recv 7 (clientPreface ++ settingsOctets), .recv 8 (clientPreface ++ settingsOctets),
+      .recv 8 (headers 1 true (asks "GET" "/b" (some "example.org") [])),
+      .recv 7 (headers 1 true (asks "GET" "/a" (some "example.org") []))] =
+  [.req ⟨8, 1⟩ ⟨ascii "GET", ascii "/b", [field "host" "example.org"], []⟩,
+    .req ⟨7, 1⟩ ⟨ascii "GET", ascii "/a", [field "host" "example.org"], []⟩]
 
 end Wandler.H2.Tests
