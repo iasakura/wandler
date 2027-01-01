@@ -5,11 +5,15 @@ may not send.
 * `wf_recv`: whatever a client sends, a well-formed history stays well-formed.
 * `wf_send`: what the server sends keeps it well-formed, if none of it is junk.
 * `wf_h2Of_iff`: so a history is well-formed exactly if it has no junk. Only the server can make
-  it ill-formed, and only by sending something that `Sends` does not allow.
+  it ill-formed, and only by sending octets that are not frames or a frame that `Sends` does not
+  allow.
+* `wf_send_frame`: what a proof about a server uses. A frame that `Sends` allows adds the response
+  that it completes to the history, and nothing else.
 
 The proofs rest on `Tracks`, which says what the state of a connection knows of the history: which
 requests have arrived and which responses have left. `tracks_h2Of` says that it holds after every
-history of octets.
+history of octets, and `Tracks.receives` and `Tracks.sends` that every rule of `Receives` and of
+`Sends` keeps it.
 -/
 module
 
@@ -947,5 +951,104 @@ theorem wf_h2Of_iff (history : List NetEvent) :
     | close connection => rwa [h2Of_close]
     | recv connection octets => exact wf_recv connection octets before
     | send connection octets => exact wf_send connection octets before allowed
+
+/-! ## A frame that the server may send
+
+What a proof about a server uses: the server writes the octets of one frame, and `Sends` says what
+the frame does. -/
+
+theorem rawFramesWith_nil (fuel : Nat) : rawFramesWith fuel [] = ([], []) := by
+  cases fuel <;> rfl
+
+/-- The octets of one raw frame are read as that frame, and none are left. -/
+theorem rawFrames_of_isRawFrame {octets : Bytes} {raw : RawFrame} (h : IsRawFrame octets raw) :
+    rawFrames octets = ([(raw, octets)], []) := by
+  have read := readRaw_of_isRawFrame h []
+  rw [List.append_nil] at read
+  have positive : octets.length ≠ 0 := by
+    cases h
+    simp
+  obtain ⟨fuel, isFuel⟩ := Nat.exists_eq_succ_of_ne_zero positive
+  unfold rawFrames
+  rw [isFuel]
+  simp [rawFramesWith, read, rawFramesWith_nil]
+
+/-- What the octets of one frame do, if the frame ends a piece that the server may send: what
+`Sends` says of the piece. -/
+theorem Reading.send_frame (unique : hpack.Unique) {connection : Conn}
+    {reading : Reading hpack.Table} {frame : Frame} {sending : Option Unfinished} {piece : Piece}
+    {state : State hpack.Table} {response : Option (Nat × Response)}
+    (whole : reading.sent = []) (clean : reading.junk = false)
+    (maySend : MaySend reading.state frame) (small : frame.payloadLength < 2 ^ 24)
+    (assembled : assemble reading.sending frame = .ok (sending, some piece))
+    (sends : Sends hpack reading.state piece state response) :
+    reading.send hpack connection frame.encode =
+      ({ reading with sending, state }, sentEvent connection false response) := by
+  obtain ⟨raw, isRaw, isFrame⟩ := isFrame_encode maySend.1 small
+  obtain ⟨before, prefaced, received, receiving, failed, sent, unfinished, junk⟩ := reading
+  cases whole
+  cases clean
+  have one := sendRaw_of_sends unique
+    (reading := ⟨before, prefaced, received, receiving, failed, [], unfinished, false⟩)
+    isFrame maySend assembled sends
+  simp [Reading.send, rawFrames_of_isRawFrame isRaw, H2.sendFrames, one]
+
+/-- What the octets of one frame do, if the frame is a part of a field block that goes on (4.3):
+nothing yet. -/
+theorem Reading.send_part {connection : Conn} {reading : Reading hpack.Table} {frame : Frame}
+    {sending : Option Unfinished}
+    (whole : reading.sent = []) (clean : reading.junk = false)
+    (maySend : MaySend reading.state frame) (small : frame.payloadLength < 2 ^ 24)
+    (assembled : assemble reading.sending frame = .ok (sending, none)) :
+    reading.send hpack connection frame.encode = ({ reading with sending }, []) := by
+  obtain ⟨raw, isRaw, isFrame⟩ := isFrame_encode maySend.1 small
+  obtain ⟨before, prefaced, received, receiving, failed, sent, unfinished, junk⟩ := reading
+  cases whole
+  cases clean
+  have one : H2.sendRaw hpack ⟨before, prefaced, received, receiving, failed, [], unfinished, false⟩
+      raw frame.encode =
+        (⟨before, prefaced, received, receiving, failed, [], sending, false⟩, none) := by
+    unfold H2.sendRaw
+    simp only [readFrame_of_isFrame isFrame, assembled]
+    rw [ite_eq_left ⟨rfl, maySend⟩]
+  simp [Reading.send, rawFrames_of_isRawFrame isRaw, H2.sendFrames, one, sentEvent]
+
+/-- A server that sends a frame that it may send keeps the history well-formed. The history grows
+by the response that the frame completes, if it completes one. Before the frame, the server has
+sent whole frames (`whole`), and nothing that it may not send (`clean`). -/
+theorem wf_send_frame (unique : hpack.Unique) {history : List NetEvent} {connection : Conn}
+    {reading : Reading hpack.Table} {frame : Frame} {sending : Option Unfinished} {piece : Piece}
+    {state : State hpack.Table} {response : Option (Nat × Response)}
+    (wf : Wf (h2Of hpack history))
+    (after : readingsAfter hpack history connection = reading)
+    (whole : reading.sent = []) (clean : reading.junk = false)
+    (maySend : MaySend reading.state frame) (small : frame.payloadLength < 2 ^ 24)
+    (assembled : assemble reading.sending frame = .ok (sending, some piece))
+    (sends : Sends hpack reading.state piece state response) :
+    h2Of hpack (history ++ [.send connection frame.encode]) =
+        h2Of hpack history ++ sentEvent connection false response ∧
+      Wf (h2Of hpack (history ++ [.send connection frame.encode])) := by
+  subst after
+  rw [h2Of_snoc, h2From_send, Reading.send_frame unique whole clean maySend small assembled sends]
+  exact ⟨rfl, (wf_append _ _).2 ⟨wf, ((tracks_h2Of history connection).sends sends).2⟩⟩
+
+/-- The reading of the connection after such a frame. That of every other connection is as it
+was. -/
+theorem readingsAfter_send_frame (unique : hpack.Unique) {history : List NetEvent}
+    {connection : Conn} {reading : Reading hpack.Table} {frame : Frame}
+    {sending : Option Unfinished} {piece : Piece} {state : State hpack.Table}
+    {response : Option (Nat × Response)}
+    (after : readingsAfter hpack history connection = reading)
+    (whole : reading.sent = []) (clean : reading.junk = false)
+    (maySend : MaySend reading.state frame) (small : frame.payloadLength < 2 ^ 24)
+    (assembled : assemble reading.sending frame = .ok (sending, some piece))
+    (sends : Sends hpack reading.state piece state response) (other : Conn) :
+    readingsAfter hpack (history ++ [.send connection frame.encode]) other =
+      if other = connection then { reading with sending, state }
+      else readingsAfter hpack history other := by
+  subst after
+  rw [readingsAfter_snoc]
+  simp only [readingsFrom]
+  rw [Reading.send_frame unique whole clean maySend small assembled sends]
 
 end Wandler.H2

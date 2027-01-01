@@ -703,7 +703,8 @@ def MaySend (state : State Table) (frame : Frame) : Prop :=
   frames, and streams above SETTINGS_MAX_CONCURRENT_STREAMS (5.1.2).
 * The windows for what the client sends: a receiver may check them, and need not (6.9).
 * What the RFC allows a server and Wandler does not do: server push (8.4), interim responses and
-  trailers of a response (8.1), PRIORITY frames (6.3), settings of its own (6.5).
+  trailers of a response (8.1), a response that is complete before its request is (8.1), PRIORITY
+  frames (6.3), settings of its own (6.5).
 * Promises that are about time: the acknowledgement of SETTINGS and the answer to PING leave
   "immediately", and a connection error is followed by GOAWAY and the end of the connection
   (5.4.1).
