@@ -120,31 +120,11 @@ theorem Param.values_length (params : List Param) (name : Bytes) :
 
 /-! ## Targets -/
 
-theorem withoutAuthority_url {target rest : Bytes} (h : target.head? ≠ some Byte.slash)
-    (scheme : (dropPrefixLower (ascii "http://") target).or (dropPrefixLower (ascii "https://") target) =
-      some rest) (authority resource : Bytes) (split : rest = authority ++ resource)
-    (hauthority : ∀ b ∈ authority, b ≠ Byte.slash ∧ b ≠ Byte.questionMark)
-    (hresource : ∀ b, resource.head? = some b → b = Byte.slash ∨ b = Byte.questionMark) :
-    withoutAuthority target = if authority = [] then none else some resource := by
-  subst split
-  have hall : ∀ b ∈ authority, (b ≠ Byte.slash && b ≠ Byte.questionMark : Bool) = true := by
-    intro b hb
-    rw [Bool.and_eq_true, decide_eq_true_eq, decide_eq_true_eq]
-    exact hauthority b hb
-  have htake : resource.takeWhile (fun b => b ≠ Byte.slash && b ≠ Byte.questionMark : Byte → Bool) = [] ∧
-      resource.dropWhile (fun b => b ≠ Byte.slash && b ≠ Byte.questionMark : Byte → Bool) = resource := by
-    cases resource with
-    | nil => exact ⟨rfl, rfl⟩
-    | cons b resource =>
-      have hb : (b ≠ Byte.slash && b ≠ Byte.questionMark : Bool) = false := by
-        rcases hresource b rfl with rfl | rfl <;> rfl
-      constructor
-      · rw [List.takeWhile_cons, hb]; rfl
-      · rw [List.dropWhile_cons, hb]; rfl
-  rw [withoutAuthority, ite_eq_right h, scheme]
-  simp only
-  rw [List.takeWhile_append_of_pos hall, List.dropWhile_append_of_pos hall, htake.1, htake.2,
-    List.append_nil]
+theorem withoutAuthority_cutUrl {target : Bytes} (h : target.head? ≠ some Byte.slash) :
+    withoutAuthority target = (cutUrl target).bind fun (authority, resource) =>
+      if authority = [] then none else some resource := by
+  rw [withoutAuthority, ite_eq_right h, cutUrl]
+  cases (dropPrefixLower (ascii "http://") target).or (dropPrefixLower (ascii "https://") target) <;> rfl
 
 /-- A form as the Go code reads it. -/
 theorem form_eq (r : Request) :
@@ -739,46 +719,6 @@ theorem wp_Lookup (s : GoSlice) (params : List Wandler.Param) (name : GoString) 
 
 /-! ## Targets -/
 
-theorem wp_cutPrefixLower (s pre : GoString) :
-    {{ (True : IProp GF) }} (App (App (Val (@! cutPrefixLower)) (Val #s)) (Val #pre))
-    {{ (rest : GoString) (ok : Bool), RET (PairV #rest #ok);
-        ⌜dropPrefixLower pre s = if ok then some rest else none⌝ }} := by
-  wp_start
-  wp_auto
-  wp_apply wp_string_len as %Hpre
-  wp_apply wp_string_len as %Hs
-  rw [dropPrefixLower]
-  by_cases Hshort : s.length < pre.length
-  · rw [decide_true_of (by word)]
-    wp_auto
-    iapply HΦ $$ %_ %false
-    ipureintro
-    rw [ite_eq_right]
-    · rfl
-    · intro h; have := congrArg List.length h
-      simp only [Bytes.toLower, List.length_map, List.length_take] at this; omega
-  rw [decide_false_of (by word)]
-  wp_auto
-  obtain ⟨start, rest, rfl, Hstart⟩ : ∃ start rest : GoString,
-      s = start ++ rest ∧ pre.length = start.length :=
-    ⟨s.take pre.length, s.drop pre.length, by simp, by rw [List.length_take]; omega⟩
-  rw [slice_to Hs Hstart]
-  wp_auto
-  wp_apply wp_equalLower
-  rw [Hstart, List.take_left, List.drop_left]
-  by_cases Hlower : Bytes.toLower start = pre
-  · rw [decide_true_of Hlower, ite_eq_left Hlower]
-    wp_auto
-    wp_apply wp_string_len as -
-    rw [slice_from Hs rfl]
-    wp_auto
-    iapply HΦ $$ %_ %true
-    ipureintro; rfl
-  · rw [decide_false_of Hlower, ite_eq_right Hlower]
-    wp_auto
-    iapply HΦ $$ %_ %false
-    ipureintro; rfl
-
 theorem wp_cutAuthority (target : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! cutAuthority)) (Val #target))
     {{ (resource : GoString) (ok : Bool), RET (PairV #resource #ok);
@@ -799,110 +739,20 @@ theorem wp_cutAuthority (target : GoString) :
     ipureintro; rw [withoutAuthority, ite_eq_left Hpath]; rfl
   rw [decide_false_of Hpath]
   wp_auto
-  wp_apply wp_cutPrefixLower as %rest %ok %Hhttp
-  wp_join iprop(∃ (rest : GoString) (ok : Bool), "rest" ∷ rest_ptr ↦ rest ∗ "ok" ∷ ok_ptr ↦ ok ∗
-      "%Hscheme" ∷ ⌜(dropPrefixLower (ascii "http://") target).or
-        (dropPrefixLower (ascii "https://") target) = if ok = true then some rest else none⌝)
-    at (if: _ then _ else _) with [rest ok target] as ⟨%rest, %ok, rest, ok, %Hscheme⟩
-  · rw [show ascii "http://" = go!"http://" from rfl, Hhttp]
-    cases ok with
-    | true =>
-      wp_auto
-      wp_join_done
-      iexists rest, true
-      iframe
-      ipureintro; rfl
-    | false =>
-      wp_auto
-      wp_apply wp_cutPrefixLower as %rest %ok %Hhttps
-      wp_join_done
-      iexists rest, ok
-      iframe
-      ipureintro; exact Hhttps
+  wp_apply wp_cutURL as %authority %resource %ok %Hcut
+  rw [withoutAuthority_cutUrl Hpath, Hcut]
   cases ok with
-  | false =>
-    wp_auto
-    iapply HΦ $$ %_ %false
-    ipureintro
-    rw [withoutAuthority, ite_eq_right Hpath, Hscheme]; rfl
+  | false => wp_auto; iapply HΦ $$ %_ %false; ipureintro; rfl
   | true =>
   wp_auto
-  wp_apply wp_string_len as %Hl
-  ihave HI : (∃ (pre post : GoString), "i" ∷ i_ptr ↦ W64 (pre.length : Int) ∗
-      "%Hsplit" ∷ ⌜rest = pre ++ post⌝ ∗
-      "%Hpre" ∷ ⌜∀ b ∈ pre, b ≠ Byte.slash ∧ b ≠ Byte.questionMark⌝ : IProp GF) $$ [i]
-  · iexists [], rest
-    iframe
-    ipureintro; simp
-  wp_for HI
-  subst Hsplit
-  -- Whether the loop goes on.
-  let goesOn : Bool := post.head?.any fun b => b ≠ Byte.slash && b ≠ Byte.questionMark
-  wp_join (v := #goesOn) at (if: _ then _ else #false) with [i n rest]
-  · cases post with
-    | nil =>
-      rw [decide_false_of (not_index_lt pre)]
-      wp_auto
-      iframe; ipureintro; rfl
-    | cons b post =>
-      rw [decide_true_of (index_lt Hl)]
-      wp_auto
-      rw [byte_at Hl]
-      wp_auto
-      by_cases hslash : b = Byte.slash
-      · rw [decide_true_of (show b = W8 47 from hslash)]
-        wp_auto
-        iframe; ipureintro; subst hslash; rfl
-      rw [decide_false_of (show ¬ b = W8 47 from hslash)]
-      wp_auto
-      rw [byte_at Hl]
-      wp_auto
-      iframe; ipureintro
-      have : goesOn = !decide (b = Byte.questionMark) := by
-        simp only [goesOn, List.head?_cons, Option.any_some, ne_eq, _root_.decide_not,
-          decide_false_of hslash, Bool.not_false, Bool.true_and]
-      rw [this]; rfl
-  cases Hgo : goesOn with
-  | true =>
-    obtain ⟨b, post, rfl⟩ : ∃ b rest, post = b :: rest := by
-      cases post with
-      | nil => simp [goesOn] at Hgo
-      | cons b post => exact ⟨b, post, rfl⟩
-    have Hb : b ≠ Byte.slash ∧ b ≠ Byte.questionMark := by
-      simp only [goesOn, List.head?_cons, Option.any_some, Bool.and_eq_true, decide_eq_true_eq] at Hgo
-      exact Hgo
-    rw [loop_true]
+  simp only [↓reduceIte, Option.bind_some]
+  by_cases Hempty : authority = []
+  · rw [decide_true_of Hempty, ite_eq_left Hempty]
     wp_auto
-    wp_for_post
-    iframe
-    iexists pre ++ [b], post
-    rw [next_index]
-    iframe
-    ipureintro
-    refine ⟨by simp, fun a ha => ?_⟩
-    rcases List.mem_append.1 ha with ha | ha
-    · exact Hpre a ha
-    · rw [List.mem_singleton.1 ha]; exact Hb
-  | false =>
-    rw [loop_false]
+    iapply HΦ $$ %_ %false; ipureintro; rfl
+  · rw [decide_false_of Hempty, ite_eq_right Hempty]
     wp_auto
-    wp_apply wp_string_len as -
-    rw [slice_from Hl rfl]
-    wp_auto
-    have Hresult := withoutAuthority_url Hpath Hscheme pre post rfl Hpre (by
-      intro b hb
-      simp only [goesOn, hb, Option.any_some, Bool.and_eq_false_iff, decide_eq_false_iff_not, ne_eq,
-        Decidable.not_not] at Hgo
-      exact Hgo)
-    iapply HΦ
-    ipureintro
-    rw [Hresult]
-    by_cases Hempty : pre = []
-    · rw [ite_eq_left Hempty, decide_true_of (by rw [Hempty]; rfl)]; rfl
-    · have : 0 < pre.length := List.length_pos_iff.2 Hempty
-      rw [ite_eq_right Hempty, decide_false_of (by
-        simp only [List.length_append] at Hl; clear Hresult Hscheme; word)]
-      rfl
+    iapply HΦ $$ %_ %true; ipureintro; rfl
 
 theorem wp_splitTarget (target : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! splitTarget)) (Val #target))

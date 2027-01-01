@@ -7,6 +7,7 @@ module
 public import Wandler.Http.Cut
 public import Wandler.Framework.Contract
 public import Wandler.Proof.Chunked
+public import Wandler.Proof.Target
 
 @[expose] public section
 
@@ -640,40 +641,48 @@ theorem wp_parseHead (head : GoString) :
     | true =>
     wp_auto
     have Hle : decide (hosts.length ≤ 1) = true := _root_.decide_eq_true (by omega)
-    by_cases Hzero : hosts.length = 0
-    · rw [decide_true_of (by rw [Hzero]; rfl)]
-      wp_auto
-      by_cases Hold : proto = go!"HTTP/1.0"
-      · rw [decide_true_of Hold]
-        wp_auto
-        iapply HΦ $$ %_ %digits %chunked %true
-        rw [Hok, Hhost, Hle, show decide (hosts.length = 0 → proto = go!"HTTP/1.0") = true from
-          _root_.decide_eq_true (fun _ => Hold)]
-        simp only [↓reduceIte, Bool.and_self]
-        iexists _
-        isplitr
-        · ipureintro; exact ⟨Hdigits, Hnone, rfl⟩
-        · unfold ownRequest
-          iexists s, go!""
-          iframe
-      · rw [decide_false_of Hold]
-        wp_auto; iapply HΦ $$ %_ %_ %false %false
-        rw [Hok, show decide (hosts.length = 0 → proto = go!"HTTP/1.0") = false from
-          _root_.decide_eq_false (fun h => Hold (h Hzero))]
-        simp only [Bool.and_false, Bool.false_eq_true, ↓reduceIte]
-        ipureintro; trivial
-    · rw [decide_false_of (by word)]
-      wp_auto
-      iapply HΦ $$ %_ %digits %chunked %true
-      rw [Hok, Hhost, Hle, show decide (hosts.length = 0 → proto = go!"HTTP/1.0") = true from
-        _root_.decide_eq_true (fun h => absurd h Hzero)]
-      simp only [↓reduceIte, Bool.and_self]
-      iexists _
-      isplitr
-      · ipureintro; exact ⟨Hdigits, Hnone, rfl⟩
-      · unfold ownRequest
-        iexists s, go!""
-        iframe
+    wp_join (v := #(decide (hosts.length = 0) && !decide (proto = go!"HTTP/1.0"))) at
+      (if: _ then _ else #false) with [proto]
+    · by_cases Hzero : hosts.length = 0
+      · rw [decide_true_of (by rw [Hzero]; rfl), decide_true_of Hzero]
+        wp_auto; iframe; ipureintro; rfl
+      · rw [decide_false_of (by word), decide_false_of Hzero]
+        wp_auto; iframe; ipureintro; rfl
+    have Hok' : hostOk proto hosts =
+        !(decide (hosts.length = 0) && !decide (proto = go!"HTTP/1.0")) := by
+      rw [Hok, Hhost, Hle]
+      by_cases Hzero : hosts.length = 0 <;> by_cases Hold : proto = go!"HTTP/1.0" <;>
+        simp [Hzero, Hold]
+    rw [Hok']
+    cases decide (hosts.length = 0) && !decide (proto = go!"HTTP/1.0") with
+    | true =>
+      wp_auto; iapply HΦ $$ %_ %_ %false %false
+      simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+      ipureintro; trivial
+    | false =>
+    wp_auto
+    simp only [Bool.not_false, ↓reduceIte]
+    wp_apply wp_resolveTarget $$ Hs as %path %out %ok Hresolve
+    cases ok with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      icases Hresolve with %Hresolve
+      wp_auto; iapply HΦ $$ %_ %_ %false %false
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      ipureintro; rw [Hresolve]; rfl
+    | true =>
+    simp only [↓reduceIte]
+    icases Hresolve with ⟨%fields', %Hresolve, Hout⟩
+    wp_auto
+    iapply HΦ $$ %_ %digits %chunked %true
+    simp only [↓reduceIte]
+    iexists _
+    isplitr
+    · ipureintro
+      exact ⟨Hdigits, Hnone, by rw [Hresolve]; rfl⟩
+    · unfold ownRequest
+      iexists out, go!""
+      iframe
   | true =>
     rw [loop_true]
     simp only [↓reduceIte, readFields_some]
