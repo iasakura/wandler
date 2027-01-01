@@ -15,21 +15,25 @@ import (
 	"github.com/iasakura/wandler/internal/testcert"
 )
 
-// trustForAsk makes an authority that the computer trusts, as far as this process knows. The process reads
-// the roots of the system once, so only one test may call it.
-func trustForAsk(t *testing.T) *testcert.Authority {
+// trustForAsk returns an authority that the computer trusts, as far as this process knows. The process reads
+// the roots of the system once, so it is the same authority for all tests.
+func trustForAsk(t testing.TB) *testcert.Authority {
 	t.Helper()
-	authority := testcert.NewAuthority(t)
+	if trustedForAsk == nil {
+		trustedForAsk = testcert.NewAuthority(t)
+	}
 	roots := filepath.Join(t.TempDir(), "roots.pem")
-	if err := os.WriteFile(roots, authority.PEM(), 0o600); err != nil {
+	if err := os.WriteFile(roots, trustedForAsk.PEM(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("SSL_CERT_FILE", roots)
-	return authority
+	return trustedForAsk
 }
 
+var trustedForAsk *testcert.Authority
+
 // tlsFor has a certificate for host from a.
-func tlsFor(t *testing.T, a *testcert.Authority, host string) *tls.Config {
+func tlsFor(t testing.TB, a *testcert.Authority, host string) *tls.Config {
 	t.Helper()
 	dir := t.TempDir()
 	certificateFile, keyFile := filepath.Join(dir, "certificate.pem"), filepath.Join(dir, "key.pem")
