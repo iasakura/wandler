@@ -20,52 +20,16 @@ type Request struct {
 	Fields []Field
 	Body   string
 	// RemoteAddr is the address of the client ("host:port"), or of the last proxy before the server.
-	// It is not in the message, so parseRequest leaves it empty, and serveConn sets it.
+	// It is not in the message, so requestReader leaves it empty, and serveConn sets it.
 	RemoteAddr string
 }
 
-// Verdicts of parseRequest.
+// Verdicts of requestReader.
 const (
 	needMore uint64 = 0 // undecided: a prefix of a request
 	refused  uint64 = 1 // not a request, whatever follows
 	complete uint64 = 2
 )
-
-// parseRequest reads the request at the start of buf. When the verdict is complete it returns
-// the request and the bytes after it. It computes parseRequest of Wandler/Http/Message.lean.
-func parseRequest(buf string) (uint64, *Request, string) {
-	end, found := headEnd(buf)
-	if !found {
-		if uint64(len(buf)) >= maxHead {
-			return refused, nil, ""
-		}
-		return needMore, nil, ""
-	}
-	if end+4 > maxHead {
-		return refused, nil, ""
-	}
-	r, length, ok := parseHead(buf[:end])
-	if !ok {
-		return refused, nil, ""
-	}
-	rest := buf[end+4:]
-	if uint64(len(rest)) < length {
-		return needMore, nil, ""
-	}
-	r.Body = rest[:length]
-	return complete, r, rest[length:]
-}
-
-// headEnd finds the first empty line (CRLF CRLF) of buf.
-func headEnd(buf string) (uint64, bool) {
-	n := uint64(len(buf))
-	for i := uint64(0); i+4 <= n; i++ {
-		if buf[i] == '\r' && buf[i+1] == '\n' && buf[i+2] == '\r' && buf[i+3] == '\n' {
-			return i, true
-		}
-	}
-	return 0, false
-}
 
 // parseHead reads the start line and the fields. It returns a request without a body and the
 // length of the body.

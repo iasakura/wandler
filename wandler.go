@@ -131,15 +131,15 @@ func Serve(l uint64, h Handler) {
 func (s *server) serveConn(c *conn, h Handler) {
 	defer s.finish(c)
 	addr := tcp.RemoteAddr(c.number)
-	buf := ""
+	reader := &requestReader{}
 	for {
-		verdict, r, rest := parseRequest(buf)
+		verdict, r := reader.next()
 		if verdict == needMore {
-			data, ok := s.read(c, buf == "")
+			data, ok := s.read(c, reader.isEmpty())
 			if !ok {
 				break
 			}
-			buf = buf + data
+			reader.add(data)
 			continue
 		}
 		if verdict == refused {
@@ -158,7 +158,6 @@ func (s *server) serveConn(c *conn, h Handler) {
 		if !tcp.Write(c.number, renderResponse(w.status, w.fields, w.body, closing)) || closing {
 			break
 		}
-		buf = rest
 	}
 }
 
