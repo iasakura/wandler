@@ -5,6 +5,9 @@ import Wandler.Http.RoutesTests
 import Wandler.Http.Unique
 import Wandler.Http.UrlFacts
 import Wandler.Http.UrlTests
+import Wandler.Http.H2.Tests
+import Wandler.Http.H2.FrameFacts
+import Wandler.Http.H2.ConnectionFacts
 import Wandler.Framework.Order
 import Wandler.Framework.Prod
 import Wandler.Framework.Pure
