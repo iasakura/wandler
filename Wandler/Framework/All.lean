@@ -1,10 +1,11 @@
 /-
 The framework's invariant for a server whose connections speak HTTP/1.1 or HTTP/2.
 
-It is `httpInv` (`Wandler/Framework/Contract.lean`) with two differences. The history is
-`historyOf`, which reads each connection in the version that its client speaks. And the application
-picks a `Contract`, which does not rely on the order of HTTP/1.1: on a connection of HTTP/2 the
-responses leave in any order.
+It is `streamInv` (`Wandler/Framework/Contract.lean`) with two differences. The history is
+`streamAllOf`, which reads each connection in the version that its client speaks. And the
+application picks a `PartsContract`, or a `Contract` if its handlers give the whole response when
+they return. Neither relies on the order of HTTP/1.1: on a connection of HTTP/2 the responses leave
+in any order, and the parts of several may be mixed.
 
 What the invariant keeps of a connection is the list of the network events in which octets were
 received or sent on it (`octetsOn`). The octets received and sent, the version, and the state of
@@ -12,6 +13,7 @@ a connection of HTTP/2 are functions of this list.
 -/
 module
 
+public import Wandler.Framework.PartsContract
 public import Wandler.Framework.Wire
 public import Wandler.Http.H2.Hpack
 public import Wandler.Http.VersionsSteps
@@ -111,38 +113,45 @@ def TracksAll (M : GMap Conn (List NetEvent)) (h : List NetEvent) : Prop :=
 can add one. The goroutine that serves `c` owns it. -/
 def ownOctets (γ : GName) (c : Conn) (own : List NetEvent) : IProp GF := c ↪[γ] own
 
-/-- What the invariant holds: the history is well-formed, the application accepts it, and every
-connection has an owner. The history is that of a server with the limits `limits` whose connections
-speak HTTP/1.1 or HTTP/2 with the header compression `hpack`. -/
-def httpStateAll (limits : Limits) (hpack : H2.Compression) (γ : GName) (C : Contract GF) :
+/-- What the invariant holds: the history is well-formed, the application accepts it with the parts
+of responses, and every connection has an owner. The history is that of a server with the limits
+`limits` whose connections speak HTTP/1.1 or HTTP/2 with the header compression `hpack`. -/
+def httpStateAll (limits : Limits) (hpack : H2.Compression) (γ : GName) (C : PartsContract GF) :
     IProp GF :=
   iprop(∃ (h : List NetEvent) (M : GMap Conn (List NetEvent)),
     tcpHist h ∗ ghostMapAuth γ 1 M ∗ ⌜TracksAll M h⌝ ∗ ⌜Wf (historyOf limits hpack h)⌝ ∗
-      C.inv (historyOf limits hpack h))
+      C.inv (streamAllOf limits hpack h))
 
-def httpInvAllAt (limits : Limits) (hpack : H2.Compression) (γ : GName) (C : Contract GF) :
+def httpInvAllAt (limits : Limits) (hpack : H2.Compression) (γ : GName) (C : PartsContract GF) :
     IProp GF :=
   inv httpN (httpStateAll limits hpack γ C)
 
 /-- The framework's invariant, for a server with the limits `limits` whose connections speak
-HTTP/1.1 or HTTP/2 with HPACK. -/
-def httpInvAll (limits : Limits) (C : Contract GF) : IProp GF :=
+HTTP/1.1 or HTTP/2 with HPACK, and whose handlers may send responses in parts. -/
+def streamInvAll (limits : Limits) (C : PartsContract GF) : IProp GF :=
   iprop(∃ γ, httpInvAllAt limits H2.hpack γ C)
 
+/-- The framework's invariant, for handlers that give the whole response when they return. -/
+def httpInvAll (limits : Limits) (C : Contract GF) : IProp GF := streamInvAll limits C.toParts
+
 instance httpInvAllAt_persistent (limits : Limits) (hpack : H2.Compression) (γ : GName)
-    (C : Contract GF) : Persistent (httpInvAllAt limits hpack γ C) := by
+    (C : PartsContract GF) : Persistent (httpInvAllAt limits hpack γ C) := by
   unfold httpInvAllAt; infer_instance
+
+instance streamInvAll_persistent (limits : Limits) (C : PartsContract GF) :
+    Persistent (streamInvAll limits C) := by
+  unfold streamInvAll; infer_instance
 
 instance httpInvAll_persistent (limits : Limits) (C : Contract GF) :
     Persistent (httpInvAll limits C) := by
   unfold httpInvAll; infer_instance
 
 /-- A server starts from the empty history. -/
-theorem httpInvAll_alloc (limits : Limits) (C : Contract GF) :
-    ⊢ tcpHist (GF := GF) [] -∗ C.inv [] ={⊤}=∗ httpInvAll limits C := by
+theorem streamInvAll_alloc (limits : Limits) (C : PartsContract GF) :
+    ⊢ tcpHist (GF := GF) [] -∗ C.inv [] ={⊤}=∗ streamInvAll limits C := by
   iintro Hh HC
   imod ghost_map_alloc_empty (GF := GF) (K := Conn) (V := List NetEvent) with ⟨%γ, HM⟩
-  unfold httpInvAll
+  unfold streamInvAll
   iexists γ
   unfold httpInvAllAt httpStateAll
   iapply inv_alloc
@@ -154,20 +163,30 @@ theorem httpInvAll_alloc (limits : Limits) (C : Contract GF) :
     exact fun c => .inl ⟨by simp [Fresh], rfl⟩
   isplitr
   · ipureintro; exact trivial
-  · rw [show historyOf limits H2.hpack [] = [] from rfl]
+  · rw [show streamAllOf limits H2.hpack [] = [] from rfl]
     iexact HC
 
-/-- What the invariant is for: `httpInv_good`, for a server of both versions. At any moment of any
-run, the history `h` of the network is well-formed as `historyOf` reads it, and has every property
-`Good` that can be had from the application's `inv`. -/
-theorem httpInvAll_good (limits : Limits) (C : Contract GF) (Good : List Event → Prop)
-    (E : CoPset) (h : List NetEvent) :
-    ⊢ httpInvAll limits C -∗
-      (▷ C.inv (historyOf limits H2.hpack h) ={⊤ ∖ ↑httpN, E}=∗
-        ⌜Good (historyOf limits H2.hpack h)⌝) -∗
+/-- `streamInvAll_alloc`, for handlers that give the whole response when they return. -/
+theorem httpInvAll_alloc (limits : Limits) (C : Contract GF) :
+    ⊢ tcpHist (GF := GF) [] -∗ C.inv [] ={⊤}=∗ httpInvAll limits C := by
+  unfold httpInvAll
+  iintro Hh HC
+  iapply streamInvAll_alloc limits C.toParts $$ Hh
+  rw [Contract.toParts_inv, show wholeOf [] = [] from rfl]
+  iframe HC
+  ipureintro; exact partsFit_nil
+
+/-- What the invariant is for: `streamInv_good`, for a server of both versions. At any moment of any
+run, the history `h` of the network is well-formed as `historyOf` reads it, and the history with
+parts has every property `Good` that can be had from the application's `inv`. -/
+theorem streamInvAll_good (limits : Limits) (C : PartsContract GF)
+    (Good : List StreamEvent → Prop) (E : CoPset) (h : List NetEvent) :
+    ⊢ streamInvAll limits C -∗
+      (▷ C.inv (streamAllOf limits H2.hpack h) ={⊤ ∖ ↑httpN, E}=∗
+        ⌜Good (streamAllOf limits H2.hpack h)⌝) -∗
       tcpHalf (extGlobalGS tcpExt) h ={⊤, E}=∗
-        ⌜Wf (historyOf limits H2.hpack h) ∧ Good (historyOf limits H2.hpack h)⌝ := by
-  unfold httpInvAll httpInvAllAt httpStateAll
+        ⌜Wf (historyOf limits H2.hpack h) ∧ Good (streamAllOf limits H2.hpack h)⌝ := by
+  unfold streamInvAll httpInvAllAt httpStateAll
   iintro ⟨%γ, #Hinv⟩ Hgood Hnet
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
     with ⟨⟨%h', %M, >Hh, -, -, >%Hwf, HC⟩, -⟩
@@ -177,6 +196,46 @@ theorem httpInvAll_good (limits : Limits) (C : Contract GF) (Good : List Event �
   imodintro
   ipureintro
   exact ⟨Hwf, Hgood⟩
+
+/-- `httpInv_good_parts`, for a server of both versions. The history `h` of the network is
+well-formed as `historyOf` reads it, and has every property `Good` that can be had from the
+application's `inv`. And the parts of responses are right (`PartsFit`): each belongs to a response
+with which the history had every property that can be had from `C.inv`. -/
+theorem httpInvAll_good_parts (limits : Limits) (C : Contract GF) (Good : List Event → Prop)
+    (E : CoPset) (h : List NetEvent) :
+    ⊢ httpInvAll limits C -∗
+      (▷ C.inv (historyOf limits H2.hpack h) ={⊤ ∖ ↑httpN, E}=∗
+        ⌜Good (historyOf limits H2.hpack h)⌝) -∗
+      tcpHalf (extGlobalGS tcpExt) h ={⊤, E}=∗
+        ⌜(Wf (historyOf limits H2.hpack h) ∧ Good (historyOf limits H2.hpack h)) ∧
+          PartsFit C.Possible (streamAllOf limits H2.hpack h)⌝ := by
+  unfold httpInvAll
+  iintro #Hinv Hgood Hnet
+  imod streamInvAll_good limits C.toParts
+    (fun stream => Good (wholeOf stream) ∧ PartsFit C.Possible stream) E h
+    $$ Hinv [Hgood] Hnet with %both
+  · rw [Contract.toParts_inv, wholeOf_streamAllOf]
+    iintro ⟨HC, >%fits⟩
+    imod Hgood $$ HC with %Hgood
+    imodintro
+    ipureintro; exact ⟨Hgood, fits⟩
+  imodintro
+  ipureintro
+  rw [wholeOf_streamAllOf] at both
+  exact ⟨⟨both.1, both.2.1⟩, both.2.2⟩
+
+/-- `httpInvAll_good_parts`, for the history of whole messages. -/
+theorem httpInvAll_good (limits : Limits) (C : Contract GF) (Good : List Event → Prop)
+    (E : CoPset) (h : List NetEvent) :
+    ⊢ httpInvAll limits C -∗
+      (▷ C.inv (historyOf limits H2.hpack h) ={⊤ ∖ ↑httpN, E}=∗
+        ⌜Good (historyOf limits H2.hpack h)⌝) -∗
+      tcpHalf (extGlobalGS tcpExt) h ={⊤, E}=∗
+        ⌜Wf (historyOf limits H2.hpack h) ∧ Good (historyOf limits H2.hpack h)⌝ := by
+  iintro #Hinv Hgood Hnet
+  imod httpInvAll_good_parts limits C Good E h $$ Hinv Hgood Hnet with %both
+  imodintro
+  ipureintro; exact both.1
 
 end contract
 

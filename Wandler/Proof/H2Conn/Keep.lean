@@ -42,7 +42,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
 variable [names : LinkNames]
-variable (config : Config) (C : Contract GF) (γ : GName) (c : w64)
+variable (config : Config) (C : PartsContract GF) (γ : GName) (c : w64)
 
 namespace github_com.iasakura.wandler
 
@@ -88,6 +88,13 @@ structure KeepsStream (v : h2Stream) (kept : H2.Kept) : Prop where
   creditSmall : kept.credit ≤ 2 ^ 31 + kept.sent
   sentSmall : kept.sent < 2 ^ 63
 
+/-- The server can give the response `response` on the stream `stream`: it has heard of a message on
+it, and has what it owes the application for the whole response. -/
+def owesAnswer (heard : List (Nat × Except Refusal Wandler.Request)) (stream : Nat)
+    (response : Response) : IProp GF :=
+  iprop(∃ message, ⌜(stream, message) ∈ heard⌝ ∗
+    C.toStream.owed ⟨tcpConn GF c, stream⟩ response true message)
+
 /-- What the program has for the progress of a stream. While a handler has the request, it knows
 which request that is, by the `h2Job` of the handler. Once the header section of a response has left,
 it has what the handler has returned. -/
@@ -105,7 +112,7 @@ def ownProgress (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2St
       ∃ share : Qp, v.job' ↪[names.jobs]□ (share, request))
   | .sending _ response rest =>
     iprop(⌜v.progress' = W64 1 ∧ v.rest' = rest ∧ kept.sent + rest.length < 2 ^ 63⌝ ∗
-      C.completes (tcpConn GF c) heard (kept.stream, .ended response))
+      owesAnswer C c heard kept.stream response)
   | .discarding => iprop(⌜v.progress' = if v.ended' then W64 3 else W64 2⌝)
 
 /-- The `h2Stream` at `st`, between two frames of the client. -/
@@ -166,27 +173,57 @@ omit go_gctx [HasExt tcpExt] [GooseSemantics] [GooseInterp] names in
 theorem word_nat (x : w64) : W64 ((uint.nat x : Nat) : Int) = x := by word
 
 omit names in
-/-- `write` sends octets that the server may send by what it has read. -/
-theorem wp_h2Conn_write (p : Loc) (v : h2Conn) (number : v.number' = c)
+/-- `write` sends octets that the server may send by what it has read. They show the next parts of
+`answer`. The server keeps what it needs for the answer until the response is complete. -/
+theorem wp_h2Conn_write_parts (p : Loc) (v : h2Conn) (number : v.number' = c)
     (seen : H2.Reading H2.hpack.Table) (octets : Bytes)
     (heard : List (Nat × Except Refusal Wandler.Request)) (out : Bytes)
     (server : H2.ServerSide H2.hpack.Table) (parts : List (Nat × H2.Part))
-    (maySend : H2.MaySendAll H2.hpack seen.state out server parts) :
+    (maySend : H2.MaySendAll H2.hpack seen.state out server parts) (answer : Option H2.Answer)
+    (answers : H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer) :
     {{ httpInvAllAt config.words H2.hpack γ C ∗
         ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
-        [∗list] _k ↦ part ∈ parts, C.completes (tcpConn GF c) heard part }}
+        C.owes (tcpConn GF c) answer }}
+      (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"write")) (Val #(out : GoString)))
+    {{ (ok : Bool), RET #ok; p ↦ v ∗
+        if ok then
+          ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (seen.withServer server) octets heard ∗
+            C.owesAfter (tcpConn GF c) parts answer
+        else True }} := by
+  wp_start as ⟨#Hinv, Hc, Hp, Howed⟩
+  wp_auto
+  rw [number]
+  wp_apply wp_Write_http2 config.words H2.hpack C γ H2.hpack_unique c seen octets heard out server
+    parts maySend answer answers $$ [$Hinv $Hc $Howed] as %ok Hc
+  iapply HΦ
+  iframe
+
+omit names in
+/-- `write` sends octets that show nothing of a response. -/
+theorem wp_h2Conn_write (p : Loc) (v : h2Conn) (number : v.number' = c)
+    (seen : H2.Reading H2.hpack.Table) (octets : Bytes)
+    (heard : List (Nat × Except Refusal Wandler.Request)) (out : Bytes)
+    (server : H2.ServerSide H2.hpack.Table)
+    (maySend : H2.MaySendAll H2.hpack seen.state out server []) :
+    {{ httpInvAllAt config.words H2.hpack γ C ∗
+        ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"write")) (Val #(out : GoString)))
     {{ (ok : Bool), RET #ok; p ↦ v ∗
         if ok then
           ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (seen.withServer server) octets heard
         else True }} := by
-  wp_start as ⟨#Hinv, Hc, Hp, Hparts⟩
-  wp_auto
-  rw [number]
-  wp_apply wp_Write_http2 config.words H2.hpack C γ H2.hpack_unique c seen octets heard out server
-    parts maySend $$ [$Hinv $Hc $Hparts] as %ok Hc
+  iintro %Φ ⟨#Hinv, Hc, Hp⟩ HΦ
+  wp_apply wp_h2Conn_write_parts config C γ c p v number seen octets heard out server [] maySend none
+    rfl $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
+  · unfold PartsContract.owes; itrivial
   iapply HΦ
-  iframe
+  iframe Hp
+  cases ok with
+  | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
+  | true =>
+    simp only [↓reduceIte]
+    icases Hc with ⟨Hc, -⟩
+    iexact Hc
 
 omit names in
 /-- `goaway` ends the connection. `serial` is what the program has kept of the state `seen`; after
@@ -210,9 +247,8 @@ theorem wp_h2Conn_goaway (p : Loc) (v : h2Conn) (number : v.number' = c)
       dsimp only
       rw [word_nat, last]
       rfl)
-  wp_apply wp_h2Conn_write config C γ c p v number seen octets heard _ server [] maySend
+  wp_apply wp_h2Conn_write config C γ c p v number seen octets heard _ server maySend
     $$ [$Hinv $Hc $Hp] as %ok -
-  · iapply BigSepL.bigSepL_nil.2; itrivial
   iapply HΦ
   itrivial
 
@@ -260,7 +296,7 @@ theorem ownKept_mono {heard more : List (Nat × Except Refusal Wandler.Request)}
     · ipureintro; exact ⟨right.1, right.2.1, sub _ right.2.2⟩
     · iexact Hjob
   | sending request response rest =>
-    unfold ownProgress Contract.completes
+    unfold ownProgress owesAnswer
     icases Hmessage with ⟨%right, %m, %mem, Howed⟩
     isplitr
     · ipureintro; exact right
