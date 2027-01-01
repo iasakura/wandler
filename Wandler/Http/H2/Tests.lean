@@ -5,6 +5,7 @@ import Wandler.Http.FieldAgree
 import Wandler.Http.H2.Read
 import Wandler.Http.H2.Connection
 import Wandler.Http.H2.History
+import Wandler.Http.H2.ReadMessage
 
 namespace Wandler.H2.Tests
 
@@ -171,6 +172,61 @@ theorem responseFields_isResponse : IsResponse responseFields [] ⟨200, [], []�
     ⟨ascii "200", rfl, rfl, by decide, by decide⟩ (by decide) (by decide) (by decide) (by decide)
     (by decide)
   exact h
+
+/-! The functions `readRequest` and `readResponse` compute the relations (`readRequest_iff`,
+`readResponse_iff`), so these lines are about `IsRequest`, `Supported` and `IsResponse`. -/
+
+#guard readRequest requestFields [] = some request
+#guard readResponse responseFields [] = some ⟨200, [], []⟩
+
+/-- The fields of a request for `path`, with an authority and other fields. -/
+def asks (method path : String) (authority : Option String) (regular : List Field) :
+    List Field :=
+  [field ":method" method, field ":scheme" "https"] ++
+    (authority.toList.map (field ":authority")) ++ [field ":path" path] ++ regular
+
+#guard readRequest (asks "GET" "/a?b=c" (some "example.org:8080") []) [] =
+  some ⟨ascii "GET", ascii "/a?b=c", [field "host" "example.org:8080"], [], ascii "HTTP/2.0"⟩
+-- 8.3.1: without ":authority", the `Host` of the client is the host.
+#guard readRequest (asks "GET" "/" none [field "host" "example.org"]) [] =
+  some ⟨ascii "GET", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩
+#guard readRequest (asks "OPTIONS" "*" (some "example.org") []) [] =
+  some ⟨ascii "OPTIONS", ascii "*", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩
+-- 8.1.1: content, with the length that `content-length` says.
+#guard readRequest (asks "POST" "/" (some "example.org") [field "content-length" "2"])
+    (ascii "hi") =
+  some ⟨ascii "POST", ascii "/",
+    [field "host" "example.org", field "content-length" "2"], ascii "hi", ascii "HTTP/2.0"⟩
+
+-- 8.3.1: a path that is no absolute path, `*` for another method than OPTIONS, and an authority
+-- with a character that no host has.
+#guard readRequest (asks "GET" "foo" (some "example.org") []) [] = none
+#guard readRequest (asks "GET" "*" (some "example.org") []) [] = none
+#guard readRequest (asks "GET" "/" (some "example.org\r") []) [] = none
+-- 8.3.1: a `Host` that is not the authority.
+#guard readRequest (asks "GET" "/" (some "example.org") [field "host" "example.com"]) [] = none
+-- 8.3: a pseudo-header field twice, after a regular field, and one that is not defined.
+#guard readRequest (field ":method" "GET" :: asks "GET" "/" (some "example.org") []) [] = none
+#guard readRequest (asks "GET" "/" (some "example.org") [field ":path" "/"]) [] = none
+#guard readRequest (asks "GET" "/" (some "example.org") [] ++ [field ":status" "200"]) [] = none
+-- 8.2.1, 8.2.2: a name in upper case, and a field of a connection.
+#guard readRequest (asks "GET" "/" (some "example.org") [field "Accept" "x"]) [] = none
+#guard readRequest (asks "GET" "/" (some "example.org") [field "connection" "close"]) [] = none
+-- 8.1.1: a wrong `content-length`.
+#guard readRequest (asks "POST" "/" (some "example.org") [field "content-length" "3"])
+  (ascii "hi") = none
+-- What HTTP/2 allows and Wandler refuses (`Supported`): no host, a host in brackets, and HEAD.
+#guard readRequest (asks "GET" "/" none []) [] = none
+#guard readRequest (asks "GET" "/" (some "[::1]") []) [] = none
+#guard readRequest (asks "HEAD" "/" (some "example.org") []) [] = none
+
+-- 8.3.2: a response without ":status", with a status that is not final, and with ":status" after
+-- a regular field.
+#guard readResponse [field "content-length" "0"] [] = none
+#guard readResponse [field ":status" "100"] [] = none
+#guard readResponse [field ":status" "200", field ":status" "200"] [] = none
+#guard readResponse [field ":status" "200", field "content-length" "2"] (ascii "hi") =
+  some ⟨200, [], ascii "hi"⟩
 
 #guard responseSection ⟨200, [field "Set-Cookie" "a=1"], ascii "hi"⟩ =
   [field ":status" "200", field "content-length" "2", field "set-cookie" "a=1"]
