@@ -119,11 +119,38 @@ theorem cut_authority {name resource : Bytes} (hname : ∀ b ∈ name, Byte.inAu
 
 /-! ## The host of a URL -/
 
-/-- The check of the authority in `resolveTarget` is the one of `IsHttpUri`. -/
-theorem authority_served (name : Bytes) :
-    ¬ (name = [] ∨ name.head? = some 58 ∨ isHostPort name = false) ↔
-      ∃ host port : Bytes, name = host ++ port ∧ uriHost host ∧ host ≠ [] ∧
-        opt (":" ++ Rfc3986.port) port := by
+theorem isHttpScheme_iff (scheme : Bytes) : isHttpScheme scheme = true ↔ IsHttpScheme scheme := by
+  simp [isHttpScheme, IsHttpScheme]
+
+/-- `http` and `https` are schemes (RFC 3986, 3.1). -/
+theorem IsHttpScheme.scheme {scheme : Bytes} (h : IsHttpScheme scheme) :
+    isScheme scheme = true := by
+  have letters : ∀ b ∈ scheme, Byte.toLower b ∈ ascii "https" := by
+    intro b hb
+    have := toLower_mem hb
+    rcases h with h | h
+    · rw [h] at this
+      exact (by decide : ∀ b ∈ ascii "http", b ∈ ascii "https") _ this
+    · rwa [h] at this
+  have alpha : ∀ b : Byte, Byte.toLower b ∈ ascii "https" →
+      b.isAlpha = true ∧ Byte.isScheme b = true := by decide
+  cases scheme with
+  | nil => rcases h with h | h <;> cases h
+  | cons b rest =>
+    rw [Wandler.isScheme, Bool.and_eq_true, List.all_eq_true]
+    exact ⟨(alpha b (letters b (.head _))).1, fun c hc => (alpha c (letters c (.tail _ hc))).2⟩
+
+/-- It is a valid value of `Host` too (RFC 9110, 7.2). -/
+theorem IsHttpAuthority.host {authority : Bytes} (h : IsHttpAuthority authority) :
+    Rfc9110.host authority := by
+  obtain ⟨host, port, rfl, isHost, -, isPort⟩ := h
+  exact ⟨host, port, rfl, isHost, isPort⟩
+
+theorem hasHost_iff (name : Bytes) : hasHost name = true ↔ IsHttpAuthority name := by
+  have parts : hasHost name = true ↔
+      ¬ (name = [] ∨ name.head? = some 58 ∨ isHostPort name = false) := by
+    simp [hasHost, and_assoc]
+  rw [parts]
   constructor
   · intro h
     obtain ⟨hne, hcolon, hvalid⟩ := not_or.1 h |>.imp id not_or.1
@@ -255,7 +282,7 @@ theorem resolveTarget_iff {method target path : Bytes} {fields out : List Field}
       by_cases hhttp : Bytes.toLower scheme = ascii "http" ∨ Bytes.toLower scheme = ascii "https"
       case neg =>
         rw [ite_eq_right fun h => hhttp h.1]
-        simp [IsHttpUri, hhttp]
+        simp [IsHttpUri, show ¬ IsHttpScheme scheme from hhttp]
       rw [ite_eq_left ⟨hhttp, ⟨_, rfl⟩⟩]
       have hin : ∀ b ∈ name, Byte.inAuthority b = true := by
         have inside : ∀ b : Byte, uriClass (ascii ":@[]") b = true → Byte.inAuthority b = true := by
@@ -273,17 +300,17 @@ theorem resolveTarget_iff {method target path : Bytes} {fields out : List Field}
           cases query <;> (cases hb; decide)
       have cut := cut_authority hin hresource
       simp only [List.drop_succ_cons, List.drop_zero, cut.1, cut.2]
-      have served := authority_served name
-      have http : IsHttpUri scheme (some name) ↔
-          ¬ (name = [] ∨ name.head? = some 58 ∨ isHostPort name = false) := by
-        rw [served]; simp [IsHttpUri, hhttp]
+      have http : IsHttpUri scheme (some name) ↔ hasHost name = true := by
+        rw [hasHost_iff]; simp [IsHttpUri, show IsHttpScheme scheme from hhttp]
       rw [http]
-      by_cases hbad : name = [] ∨ name.head? = some 58 ∨ isHostPort name = false
-      · rw [ite_eq_left hbad]
+      cases hserved : hasHost name with
+      | false =>
+        rw [ite_eq_left rfl]
         constructor
         · intro h; cases h
-        · intro h; exact absurd hbad h.1
-      rw [ite_eq_right hbad]
+        · intro h; cases h.1
+      | true =>
+      rw [ite_eq_right (by decide)]
       have hpath : (if withQuery p query = [] ∧ method = ascii "OPTIONS" then ascii "*"
           else if (withQuery p query).head? = some 47 then withQuery p query
           else 47 :: withQuery p query) =
@@ -300,7 +327,7 @@ theorem resolveTarget_iff {method target path : Bytes} {fields out : List Field}
           cases query <;> simp [Target.forHandler, withQuery]
       rw [hpath]
       constructor
-      · intro h; cases h; exact ⟨hbad, rfl, rfl⟩
+      · intro h; cases h; exact ⟨rfl, rfl, rfl⟩
       · rintro ⟨-, rfl, rfl⟩; rfl
 
 /-! ## As in HTTP/2 -/
@@ -322,7 +349,7 @@ theorem forHandler_path {method target : Bytes} {tree : Target}
     have slash : absolutePath (ascii "/") := (absolutePath_iff _).2 (by decide)
     -- the path, `/` if it is empty
     have path_ok : absolutePath (if p = [] then ascii "/" else p) := by
-      obtain ⟨-, host, port, rfl, -⟩ := served _ _ _ _ rfl
+      obtain ⟨-, name, rfl, -⟩ := served _ _ _ _ rfl
       have hp : pathAbempty p := by
         cases hu with
         | noQuery _ hh => cases hh; assumption

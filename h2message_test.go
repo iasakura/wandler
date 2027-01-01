@@ -120,12 +120,17 @@ func TestMalformedH2Requests(t *testing.T) {
 		{"a method that is no token", section("G T", "http", "/", "h"), ""},
 		{"an empty method", section("", "http", "/", "h"), ""},
 		{"a wrong scheme", section("GET", "1", "/", "h"), ""},
+		{"another scheme", section("GET", "ftp", "/", "h"), ""},
 		{"an empty path", section("GET", "http", "", "h"), ""},
 		{"a URI as the path", section("GET", "http", "http://h/", "h"), ""},
 		{"GET *", section("GET", "http", "*", "h"), ""},
 		{"CONNECT", h2Fields(":method", "CONNECT", ":authority", "h:80"), ""},
 		{"CONNECT with a path", section("CONNECT", "http", "/", "h"), ""},
 		{"an authority that is no host", section("GET", "http", "/", "u@h"), ""},
+		{"an empty authority", section("GET", "http", "/", ""), ""},
+		{"an authority without a host", section("GET", "https", "/", ":80"), ""},
+		{"an empty authority and a host", append(section("GET", "http", "/", ""), h2Fields("host", "h")...), ""},
+		{"an empty host", h2Fields(":method", "GET", ":scheme", "http", ":path", "/", "host", ""), ""},
 		{"a host that is not the authority", getWith("host", "h"), ""},
 		{"a name in upper case", getWith("X", "y"), ""},
 		{"an empty name", getWith("", "y"), ""},
@@ -259,10 +264,10 @@ func randomSection(rng *rand.Rand) ([]hpack.Field, string) {
 		return s[rng.Intn(len(s))]
 	}
 	content := strings.Repeat("c", rng.Intn(12))
-	hosts := []string{"h", "H", "h:80", "[::1]", "", "u@h"}
+	hosts := []string{"h", "H", "h:80", "[::1]", "", "u@h", ":80"}
 	authority := pick(3, hosts...)
 	fields := h2Fields(":method", pick(6, "GET", "OPTIONS", "CONNECT", "", "G\tT", "post"),
-		":scheme", pick(12, "http", "HTTPS", "", "1a"), ":path", pick(6, "/", "*", "/a?b=%41", "", "/%4", "x"))
+		":scheme", pick(12, "http", "HTTPS", "", "1a", "ftp", "https"), ":path", pick(6, "/", "*", "/a?b=%41", "", "/%4", "x"))
 	if rng.Intn(6) > 0 {
 		fields = append(fields, hpack.Field{Name: ":authority", Value: authority})
 	}

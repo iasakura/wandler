@@ -146,7 +146,9 @@ theorem requestFields_isRequest : IsRequest requestFields [] request := by
 
 theorem request_supported : Supported .default requestFields request where
   head := by decide
-  host := ⟨ascii "example.org", by decide, (isHostPort_iff _).1 (by decide)⟩
+  scheme := fun scheme sent => (isHttpScheme_iff scheme).1 <|
+    (by decide : ∀ f ∈ requestFields, f.name = ascii ":scheme" → isHttpScheme f.value = true) _ sent rfl
+  host := ⟨ascii "example.org", by decide, (hasHost_iff _).1 (by decide)⟩
   length := by decide
   body := by decide
 
@@ -203,6 +205,12 @@ def asks (method path : String) (authority : Option String) (regular : List Fiel
 -- with a character that no host has.
 #guard readRequest .default (asks "GET" "foo" (some "example.org") []) [] = .error .malformed
 #guard readRequest .default (asks "GET" "*" (some "example.org") []) [] = .error .malformed
+-- An empty host is refused, in ":authority" and in `host`. So is another scheme than `http` and `https`.
+#guard readRequest .default (asks "GET" "/" (some "") []) [] = .error .malformed
+#guard readRequest .default (asks "GET" "/" (some ":80") []) [] = .error .malformed
+#guard readRequest .default (asks "GET" "/" none [field "host" ""]) [] = .error .malformed
+#guard ["http", "https", "HTTP", "Https"].all fun scheme => isHttpScheme (ascii scheme)
+#guard ["", "ftp", "httpx", "http:", "h"].all fun scheme => !isHttpScheme (ascii scheme)
 #guard readRequest .default (asks "GET" "/" (some "example.org\r") []) [] = .error .malformed
 -- 8.3.1: a `Host` that is not the authority.
 #guard readRequest .default (asks "GET" "/" (some "example.org") [field "host" "example.com"]) [] =

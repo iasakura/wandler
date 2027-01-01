@@ -121,10 +121,16 @@ var malformedCases = []malformedCase{
 	{"empty method", whole(pseudo(":method", "", ":scheme", "http", ":path", "/", ":authority", "h")), notServed, ""},
 	// A method is a token (RFC 9110, 9.1). net/http does not check.
 	{"no token as a method", whole(pseudo(":method", "G T", ":scheme", "http", ":path", "/", ":authority", "h")), notServed, served},
-	// ":scheme" is not restricted to URIs with the scheme "http" and "https". It is in net/http.
-	{"other scheme", whole(pseudo(":method", "GET", ":scheme", "ftp", ":path", "/", ":authority", "h")), served, notServed},
+	// HTTP/2 allows other schemes than "http" and "https". Wandler does not support them.
+	{"other scheme", whole(pseudo(":method", "GET", ":scheme", "ftp", ":path", "/", ":authority", "h")), notServed, ""},
+	// The case of a scheme does not matter (RFC 3986, 3.1). It does in net/http.
+	{"upper case scheme", whole(pseudo(":method", "GET", ":scheme", "HTTPS", ":path", "/", ":authority", "h")), served, notServed},
 	{"no scheme at all", whole(pseudo(":method", "GET", ":scheme", "1:", ":path", "/", ":authority", "h")), notServed, ""},
 	{"user", whole(pseudo(":method", "GET", ":scheme", "http", ":path", "/", ":authority", "u@h")), notServed, ""},
+	// A server must reject an http URI without a host (RFC 9110, 4.2.1). net/http does not.
+	{"empty authority", whole(pseudo(":method", "GET", ":scheme", "http", ":path", "/", ":authority", "")), notServed, served},
+	{"port without a host", whole(pseudo(":method", "GET", ":scheme", "http", ":path", "/", ":authority", ":80")), notServed, served},
+	{"empty host in place of an authority", whole(pseudo(":method", "GET", ":scheme", "http", ":path", "/", "host", "")), notServed, served},
 	// An authority has no slash (RFC 3986, 3.2). net/http does not check.
 	{"slash in an authority", whole(pseudo(":method", "GET", ":scheme", "http", ":path", "/", ":authority", "h/a")), notServed, served},
 	{"host in place of an authority", whole(pseudo(":method", "GET", ":scheme", "http", ":path", "/", "host", "h")), served, ""},

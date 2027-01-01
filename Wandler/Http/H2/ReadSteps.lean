@@ -256,7 +256,7 @@ the Go code. `regular` are the fields after them, and `length` is the length of 
 def Checks (pseudo regular : List Field) (method scheme path : Bytes) (authority : Option Bytes)
     (length : Nat) : Prop :=
   pseudo.length = (if authority.isSome then 4 else 3) ∧
-    (method ≠ [] ∧ method.all Byte.isToken = true) ∧ isScheme scheme = true ∧
+    (method ≠ [] ∧ method.all Byte.isToken = true) ∧ isHttpScheme scheme = true ∧
     isPath method path = true ∧
     ((Fields.values regular (ascii "content-length")).length ≤ 1 ∧
       ContentLengthIs regular length) ∧

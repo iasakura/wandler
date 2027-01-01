@@ -233,7 +233,8 @@ request has a `Content-Length` or is chunked, and any other `Transfer-Encoding` 
 400. Chunk extensions and trailer fields are checked and dropped: a handler does not see them. For a
 request with a URI as its target, such as `GET http://host/path HTTP/1.1`, a handler gets the path as
 the target and the host of the URI as the field `host`, whatever the client sent in `Host`. A URI with
-another scheme than `http` and `https`, with user information or without a host gets a 400.
+another scheme than `http` and `https`, with user information or without a host gets a 400. So does such a
+request in HTTP/2, where the scheme and the host are `:scheme` and `:authority`.
 `Supported` in `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers
 cannot stream a response, and `Content-Length`, `Connection` and `Date` are the server's to write. A
 handler cannot add `Keep-Alive`, `Proxy-Connection`, `TE` or `Upgrade` either, which HTTP/2 does not
