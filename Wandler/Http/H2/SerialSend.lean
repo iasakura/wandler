@@ -335,7 +335,7 @@ theorem answers_of_arrived {state : State Table} {stream : Nat}
   ⟨opened, ⟨_, arrived, by cases request <;> trivial, rfl⟩, heard⟩
 
 /-- 8.1: the server sends the header section of a response, which `block` encodes. If the response
-has no content, this is all of it. -/
+has no content, this is all of it, and else the content is next. -/
 theorem Serial.Agrees.sendHead {state : State hpack.Table} {serial : Serial hpack.Table}
     {front back : List Kept} {kept : Kept} (agrees : serial.Agrees state)
     (isAt : serial.streams = front ++ kept :: back) {request : Except Refusal Request}
@@ -350,7 +350,8 @@ theorem Serial.Agrees.sendHead {state : State hpack.Table} {serial : Serial hpac
         ((kept.stream, .head response.status response.fields) ::
           lastPart kept.stream response content) ∧
       (serial.keep (front ++ { kept with
-        progress := leftover request response content } :: back)).Agrees { state with server } := by
+        progress := leftover request response content } :: back)).Agrees { state with server } ∧
+      (content ≠ [] → server.responses kept.stream = .started fields []) := by
   have mem : kept ∈ serial.streams := by rw [isAt]; simp
   have right := agrees.streams kept mem
   have progress := right.progress
@@ -387,13 +388,13 @@ theorem Serial.Agrees.sendHead {state : State hpack.Table} {serial : Serial hpac
     simp only [↓reduceIte, decide_true]
     exact ⟨_, .one (encodes _) (.responseWithoutContent agrees.greeted answers unanswered isBlock
       signals isResponse), keeps .ended .discarding fun state' client _ _ =>
-        ⟨_, by rw [client]; exact isRequest⟩⟩
+        ⟨_, by rw [client]; exact isRequest⟩, fun some => absurd rfl some⟩
   · simp only [ite_eq_right empty, decide_eq_false empty]
     exact ⟨_, .one (encodes _) (.responseHead agrees.greeted answers unanswered isBlock
       signals isResponse), keeps (.started fields []) (.sending request response content)
         fun state' client isAnswer ignores =>
           ⟨by rw [client]; exact isRequest, fun ignored => heard (ignores ignored), empty,
-            fields, [], isAnswer, isResponse⟩⟩
+            fields, [], isAnswer, isResponse⟩, fun _ => by simp [ServerSide.setResponse]⟩
 
 /-- 6.1, 6.9.1: the server sends `size` octets of the content of a response, which both windows
 allow. If these are the last ones, the response is complete. -/
