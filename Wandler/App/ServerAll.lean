@@ -43,13 +43,20 @@ chooses. -/
 def HttpServer.all (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] (limits : Limits) :
     HttpServer GF A where
   history := historyOf limits H2.hpack
+  -- nothing is said of the parts of responses
+  stream history := (historyOf limits H2.hpack history).map .whole
   invariant names := httpInvAll limits (Contract.ofApp A names).onWire
   persistent _ := inferInstance
   start names := by
     iintro Hh Hinv
     ihave Hinv := Contract.onWire_start (Contract.ofApp A names) $$ Hinv
     iapply httpInvAll_alloc limits $$ Hh Hinv
-  good names := ofApp_wire_good_all A names limits
+  good names networkHistory := by
+    iintro #Hinv #Happ Hnet
+    imod ofApp_wire_good_all A names limits networkHistory $$ Hinv Happ Hnet with %good
+    imodintro
+    ipureintro
+    exact ⟨good, partsFit_nil.whole _⟩
   next _ _ _ := .rfl
 
 end server
@@ -75,6 +82,7 @@ theorem App.adequacy_all [GoGlobalContext] [lctx : GoLocalContext] (A : App)
     (Wf (historyOf limits H2.hpack history) ∧
         A.ProducesOnWire (historyOf limits H2.hpack history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
-  (HttpServer.all A limits).adequacy program proof execution
+  have all := (HttpServer.all A limits).adequacy program proof execution
+  ⟨all.1.1, all.2⟩
 
 end Wandler

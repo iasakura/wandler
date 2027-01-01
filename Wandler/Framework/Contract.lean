@@ -25,6 +25,7 @@ module
 public import Perennial.Proof.ProofPrelude
 public import Perennial.Ghost.GhostMap
 public import Wandler.Http.InOrder
+public import Wandler.Http.Parts
 public import Wandler.Net.Specs
 public import Wandler.Code.github_com.iasakura.wandler
 public import Wandler.GeneratedProof.github_com.iasakura.wandler
@@ -138,12 +139,19 @@ def Tracks (M : GMap Conn (Bytes × Bytes)) (h : List NetEvent) : Prop :=
 change either. The goroutine that serves `c` owns it. -/
 def ownConn (γ : GName) (c : Conn) (rs ss : Bytes) : IProp GF := c ↪[γ] (rs, ss)
 
+/-- `C.inv H` can hold: no `fact` that can be had from it is false. So `H` has every property
+that `C.inv` gives to a history, although the history of the server may never be `H`. -/
+def OrderedContract.Possible (C : OrderedContract GF) (H : List Event) : Prop :=
+  ∀ fact : Prop, (⊢ C.inv H ={⊤ ∖ ↑httpN, ∅}=∗ ⌜fact⌝) → fact
+
 /-- What the invariant holds: the history is well-formed, the application accepts it, and
-every connection has an owner. The history is that of a server with the limits `limits`. -/
+every connection has an owner. The history is that of a server with the limits `limits`. Whatever
+has left of a response is the beginning of one that the application would have accepted at that
+moment. -/
 def httpState (limits : Limits) (γ : GName) (C : OrderedContract GF) : IProp GF :=
   iprop(∃ (h : List NetEvent) (M : GMap Conn (Bytes × Bytes)),
     tcpHist h ∗ ghostMapAuth γ 1 M ∗ ⌜Tracks M h⌝ ∗ ⌜Wf (httpOf limits h)⌝ ∗
-      C.inv (httpOf limits h))
+      ⌜PartsFit C.Possible (streamOf limits h)⌝ ∗ C.inv (httpOf limits h))
 
 def httpInvAt (limits : Limits) (γ : GName) (C : OrderedContract GF) : IProp GF :=
   inv httpN (httpState limits γ C)
@@ -177,28 +185,45 @@ theorem httpInv_alloc (limits : Limits) (C : OrderedContract GF) :
     exact fun c => .inl ⟨by simp [Fresh], rfl⟩
   isplitr
   · ipureintro; exact wf_nil
+  isplitr
+  · ipureintro; exact partsFit_nil
   · rw [show httpOf limits [] = [] from rfl]
     iexact HC
 
 /-- What the invariant is for. `tcpHalf (extGlobalGS tcpExt) h` on the left is the network's own
 record: at any moment of any run, the history `h` is well-formed and has every property `Good`
 that can be had from the application's `inv`, with the invariants of the application open if need
-be. This is the form that an adequacy theorem uses. -/
-theorem httpInv_good (limits : Limits) (C : OrderedContract GF) (Good : List Event → Prop)
+be. And the parts of responses in it are right (`PartsFit`): each belongs to a response with which
+the history had every property that can be had from `inv`. This is the form that an adequacy
+theorem uses. -/
+theorem httpInv_good_parts (limits : Limits) (C : OrderedContract GF) (Good : List Event → Prop)
     (E : CoPset) (h : List NetEvent) :
     ⊢ httpInv limits C -∗
       (▷ C.inv (httpOf limits h) ={⊤ ∖ ↑httpN, E}=∗ ⌜Good (httpOf limits h)⌝) -∗
-      tcpHalf (extGlobalGS tcpExt) h ={⊤, E}=∗ ⌜Wf (httpOf limits h) ∧ Good (httpOf limits h)⌝ := by
+      tcpHalf (extGlobalGS tcpExt) h ={⊤, E}=∗
+        ⌜(Wf (httpOf limits h) ∧ Good (httpOf limits h)) ∧
+          PartsFit C.Possible (streamOf limits h)⌝ := by
   unfold httpInv httpInvAt httpState
   iintro ⟨%γ, #Hinv⟩ Hgood Hnet
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h', %M, >Hh, -, -, >%Hwf, HC⟩, -⟩
+    with ⟨⟨%h', %M, >Hh, -, -, >%Hwf, >%Hparts, HC⟩, -⟩
   icases tcpHalf_agree _ _ _ $$ Hnet Hh with %Heq
   subst Heq
   imod Hgood $$ HC with %Hgood
   imodintro
   ipureintro
-  exact ⟨Hwf, Hgood⟩
+  exact ⟨⟨Hwf, Hgood⟩, Hparts⟩
+
+/-- `httpInv_good_parts`, for the history of whole messages. -/
+theorem httpInv_good (limits : Limits) (C : OrderedContract GF) (Good : List Event → Prop)
+    (E : CoPset) (h : List NetEvent) :
+    ⊢ httpInv limits C -∗
+      (▷ C.inv (httpOf limits h) ={⊤ ∖ ↑httpN, E}=∗ ⌜Good (httpOf limits h)⌝) -∗
+      tcpHalf (extGlobalGS tcpExt) h ={⊤, E}=∗ ⌜Wf (httpOf limits h) ∧ Good (httpOf limits h)⌝ := by
+  iintro #Hinv Hgood Hnet
+  imod httpInv_good_parts limits C Good E h $$ Hinv Hgood Hnet with %both
+  imodintro
+  ipureintro; exact both.1
 
 /-- When `inv` alone implies the property. -/
 theorem httpInv_good_of_inv (limits : Limits) (C : OrderedContract GF) (Good : List Event → Prop)

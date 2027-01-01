@@ -149,6 +149,32 @@ theorem dialStart {GF : BundledGFunctors} [G : GooseGlobalGS .hasLC GF]
   iintro ⟨Hh, Hs, -⟩
   iframe Hh Hs
 
+/-- `App.adequacy_dial`, for any kind of server. -/
+theorem HttpServer.adequacy_dial {A : App} [Pos.Countable A.State] [Pos.Countable A.Result]
+    (server : HttpServer serverGF A) (program : Expr)
+    (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
+      hG.goose_localGS.goose_go_local_context = lctx →
+      ⊢@{IProp serverGF} server.invariant names -∗
+        A.isApp names -∗
+        A.modelState names A.initial -∗ dialHist [] -∗
+        ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
+    {history : List NetEvent} {dialed : List DialEvent} {threads : List Expr} {machine : CfgState}
+    (execution : DialExecution program history dialed threads machine) :
+    ((Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
+        PartsFit A.ProducesOnWire (server.stream history)) ∧
+      ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
+  obtain ⟨σ, g, n, κs, start, steps, rfl, -⟩ := execution
+  refine server.adequacy_on program σ g ⟨trivial, trivial, trivial⟩
+    ⟨trivial, trivial, trivial⟩ start.goLctx start.threads start.packageState
+    (fun {_} => dialHist []) ?_ (fun {hG} names sameContext => ?_) steps
+  · intro hG
+    iintro ⟨Hg, -⟩
+    icases dialStart g.globalWorld $$ Hg with ⟨Hh, Hs⟩
+    rw [show extGlobal tcpExt g.globalWorld = [] from start.history,
+      show extGlobal dialExt g.globalWorld = [] from start.dialed]
+    iframe Hh Hs
+  · exact proof names sameContext
+
 /-- If `program` is proved with the resources of the application `A` and the empty record of the
 connections that it opens, then in each of its executions the HTTP history is what clients see of a
 history that `A` produces (`App.ProducesOnWire`), no thread has panicked, and none is stuck. -/
@@ -163,18 +189,25 @@ theorem App.adequacy_dial (A : App) [Pos.Countable A.State] [Pos.Countable A.Res
     {history : List NetEvent} {dialed : List DialEvent} {threads : List Expr} {machine : CfgState}
     (execution : DialExecution program history dialed threads machine) :
     (Wf (httpOf limits history) ∧ A.ProducesOnWire (httpOf limits history)) ∧
-      ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
-  obtain ⟨σ, g, n, κs, start, steps, rfl, -⟩ := execution
-  refine A.adequacy_on (GF := serverGF) limits program σ g ⟨trivial, trivial, trivial⟩
-    ⟨trivial, trivial, trivial⟩ start.goLctx start.threads start.packageState
-    (fun {_} => dialHist []) ?_ (fun {hG} names sameContext => ?_) steps
-  · intro hG
-    iintro ⟨Hg, -⟩
-    icases dialStart g.globalWorld $$ Hg with ⟨Hh, Hs⟩
-    rw [show extGlobal tcpExt g.globalWorld = [] from start.history,
-      show extGlobal dialExt g.globalWorld = [] from start.dialed]
-    iframe Hh Hs
-  · exact proof names sameContext
+      ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
+  have all := (HttpServer.http1 A limits).adequacy_dial program proof execution
+  ⟨all.1.1, all.2⟩
+
+/-- `App.adequacy_dial`, for the parts of responses. Whatever a client has of a response,
+also of one that never becomes complete, is the beginning of a response that `A` could have given
+when the last of it left. -/
+theorem App.adequacy_dial_parts (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
+    (limits : Limits) (program : Expr)
+    (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
+      hG.goose_localGS.goose_go_local_context = lctx →
+      ⊢@{IProp serverGF} httpInv limits (Contract.ofApp A names).toOrdered.onWire -∗
+        A.isApp names -∗
+        A.modelState names A.initial -∗ dialHist [] -∗
+        ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
+    {history : List NetEvent} {dialed : List DialEvent} {threads : List Expr} {machine : CfgState}
+    (execution : DialExecution program history dialed threads machine) :
+    PartsFit A.ProducesOnWire (streamOf limits history) :=
+  ((HttpServer.http1 A limits).adequacy_dial program proof execution).1.2
 
 end adequacy
 

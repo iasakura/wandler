@@ -100,8 +100,9 @@ theorem HttpServer.invariants_alloc {A : App} [Pos.Countable A.State] [Pos.Count
       (∃ (names : AppNames) (L : GooseLocalGS serverGF),
         □ server.invariants Stores names L) ∗
       (∀ w, extsGlobalCtx (GF := serverGF) w ={⊤,∅}=∗
-        ⌜Wf (server.history (extGlobal tcpExt w)) ∧
-          A.ProducesOnWire (server.history (extGlobal tcpExt w))⌝) := by
+        ⌜(Wf (server.history (extGlobal tcpExt w)) ∧
+          A.ProducesOnWire (server.history (extGlobal tcpExt w))) ∧
+          PartsFit A.ProducesOnWire (server.stream (extGlobal tcpExt w))⌝) := by
   iintro Hg
   -- a local ghost state, only to state the invariants with
   imod goose_local_init (G := G) 2 (by omega) default g ⟨trivial, trivial, trivial⟩
@@ -134,7 +135,8 @@ theorem HttpServer.adequacy_database_nodes {A : App} [Pos.Countable A.State]
         ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
     {history : List NetEvent} {system : DistCfg}
     (execution : DbNodesExecution program store history system) :
-    (Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
+    ((Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
+        PartsFit A.ProducesOnWire (server.stream history)) ∧
       ∀ (node : Nat) (threads : List Expr) (σ : state),
         system.nodes[node]? = some (threads, σ) →
         ∀ thread ∈ threads,
@@ -177,8 +179,9 @@ theorem HttpServer.adequacy_database_nodes {A : App} [Pos.Countable A.State]
     iapply server.invariants_next Stores names L L' $$ Hinvs
   refine ⟨?_, ?_⟩
   · refine goose_dist_crash_invariance (GF := serverGF) (n + 1) (n + 2) nodes g
-      (fun w => Wf (server.history (extGlobal tcpExt w)) ∧
-        A.ProducesOnWire (server.history (extGlobal tcpExt w)))
+      (fun w => (Wf (server.history (extGlobal tcpExt w)) ∧
+        A.ProducesOnWire (server.history (extGlobal tcpExt w))) ∧
+        PartsFit A.ProducesOnWire (server.stream (extGlobal tcpExt w)))
       ⟨trivial, trivial, trivial⟩ initLocal (fun {_} _ => server.restart Stores) ?_ ?_ n κs
       system steps (by omega) oneThread below
     · intro G _
@@ -236,7 +239,27 @@ theorem App.adequacy_database_nodes (A : App) [Pos.Countable A.State] [Pos.Count
         system.nodes[node]? = some (threads, σ) →
         ∀ thread ∈ threads,
           RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread :=
-  (HttpServer.http1 A limits).adequacy_database_nodes program store Stores stores proof execution
+  have all := (HttpServer.http1 A limits).adequacy_database_nodes program store Stores stores
+    proof execution
+  ⟨all.1.1, all.2⟩
+
+/-- `App.adequacy_database_nodes`, for the parts of responses. Whatever a client has of a response,
+also of one that the crash of a node cut off, is the beginning of a response that `A` could have
+given when the last of it left. -/
+theorem App.adequacy_database_nodes_parts (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
+    (limits : Limits) (program : Expr) (store : KvStore)
+    (Stores : KvStore → A.State → Prop) (stores : Stores store A.initial)
+    (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
+      hG.goose_localGS.goose_go_local_context = lctx →
+      ⊢@{IProp serverGF} httpInv limits (Contract.ofApp A names).toOrdered.onWire -∗
+        A.isApp names -∗
+        A.inDatabase names Stores -∗
+        ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
+    {history : List NetEvent} {system : DistCfg}
+    (execution : DbNodesExecution program store history system) :
+    PartsFit A.ProducesOnWire (streamOf limits history) :=
+  ((HttpServer.http1 A limits).adequacy_database_nodes program store Stores stores
+    proof execution).1.2
 
 end adequacy
 

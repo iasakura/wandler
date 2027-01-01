@@ -143,7 +143,7 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : OrderedContract GF) (config 
   · iexists first, first, [], 0, false, false
     iframe
     ipureintro
-    exact ⟨⟨[], rfl, fun _ => rfl⟩, ⟨⟨[], rfl, fun _ _ => rfl⟩, by simp⟩, by simp⟩
+    exact ⟨⟨[], rfl, fun _ => rfl⟩, ⟨⟨[], rfl, fun _ _ => rfl, fun _ _ => rfl⟩, by simp⟩, by simp⟩
   wp_for HI
   have Hnext := Hleft.next?
   wp_apply wp_requestReader_next config $$ Hreader as %verdict %request Hparsed
