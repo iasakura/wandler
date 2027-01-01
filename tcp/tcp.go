@@ -7,8 +7,9 @@
 // failed Write may have sent any part of its data.
 //
 // Connections are numbers and data are strings so that both are plain values in the proofs,
-// with no ownership to track. The numbers start again when the process starts again. The model
-// names a connection by the run of the server and the number, so these are new connections.
+// with no ownership to track. The numbers start again when the process starts again, and
+// another process gives out the same numbers. The model names a connection by the process, by
+// how often it had started before, and by the number, so these are different connections.
 package tcp
 
 import (
