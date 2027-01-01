@@ -9,8 +9,10 @@ Histories: what a server has done, first as bytes, then as HTTP.
 * `httpOf : List NetEvent → List Event` reads the second off the first. It is a function: an
   HTTP history is computed from bytes, never declared by ghost code. A request happens when
   its last byte is received, a response when its last byte is sent.
-* `Wf` is what every HTTP history of a correct server satisfies, whatever the application.
-  `wf_recv` says the clients cannot break it: only what the server sends can.
+* `Wf` is what every HTTP history of a correct server satisfies, whatever the application and
+  whatever the version of HTTP. `InOrder` is what HTTP/1.1 adds: the name of a message is its
+  position. `wf_recv` in `Wandler/Http/InOrder.lean` says the clients cannot break `Wf`: only what
+  the server sends can.
 -/
 module
 
@@ -194,8 +196,12 @@ def responsesOn (c : Conn) (h : List NetEvent) : List (Option Response) :=
 
 /-! ## HTTP -/
 
-/-- The `seq`-th request on `conn`, counting from 0, and its response. HTTP/1.1 has no other
-name for either: a response belongs to a request by its position. -/
+/-- The name of a request, and of its response: its connection, and a number that no other
+request of the connection has. What the number is depends on the version of HTTP. HTTP/1.1 has no
+name for a message but its position, so there `seq` counts the requests of the connection from 0,
+and a response belongs to a request by its position (`InOrder`). In HTTP/2 it can be the stream
+identifier, which the client chooses. `Wf`, a `Contract` and the model of an application only ask
+whether two names are the same, so they hold for both. -/
 structure ReqId where
   conn : Conn
   seq : Nat
@@ -250,32 +256,44 @@ theorem httpOf_snoc (h : List NetEvent) (e : NetEvent) :
     httpOf (h ++ [e]) = httpOf h ++ eventsAt h e := by
   simp [httpOf, httpFrom_append, httpFrom]
 
-/-! ## Well-formed histories -/
+/-! ## Well-formed histories
 
-/-- How many requests (or bytes in place of one) arrived on `c`. -/
-def asked (c : Conn) (H : List Event) : Nat :=
-  H.countP fun
-    | .req i _ | .bad i => i.conn = c
-    | _ => false
+What every HTTP history of a correct server satisfies has two parts. `Wf`, here, holds for every
+version of HTTP: it asks whether two requests have the same name, and never looks into a name.
+`InOrder`, in the next section, is what HTTP/1.1 adds. -/
 
-/-- How many responses left on `c`. -/
-def answered (c : Conn) (H : List Event) : Nat :=
-  H.countP fun
-    | .resp i _ | .junk i => i.conn = c
-    | _ => false
+/-- The request `i` arrived, or bytes in its place. -/
+def Arrived (H : List Event) (i : ReqId) : Prop := (∃ r, .req i r ∈ H) ∨ .bad i ∈ H
 
-/-- Something other than a request arrived on `c`. -/
-def broken (c : Conn) (H : List Event) : Bool :=
-  H.any fun
-    | .bad i => i.conn = c
-    | _ => false
+/-- A response to `i` left. -/
+def Responded (H : List Event) (i : ReqId) : Prop := ∃ v, .resp i v ∈ H
 
-/-- What may happen next. Requests on a connection are numbered in order, with none after bytes
-that are not a request. A response goes to the oldest unanswered request of its connection, so
-every request gets at most one, in order, and never early. The server sends nothing else. -/
+instance (H : List Event) (i : ReqId) : Decidable (Arrived H i) :=
+  decidable_of_iff (H.any fun | .req j _ | .bad j => j = i | _ => false) <| by
+    simp only [Arrived, List.any_eq_true]
+    constructor
+    · rintro ⟨e, he, h⟩
+      cases e <;> simp at h
+      · exact .inl ⟨_, h ▸ he⟩
+      · exact .inr (h ▸ he)
+    · rintro (⟨r, h⟩ | h) <;> exact ⟨_, h, by simp⟩
+
+instance (H : List Event) (i : ReqId) : Decidable (Responded H i) :=
+  decidable_of_iff (H.any fun | .resp j _ => j = i | _ => false) <| by
+    simp only [Responded, List.any_eq_true]
+    constructor
+    · rintro ⟨e, he, h⟩
+      cases e <;> simp at h
+      exact ⟨_, h ▸ he⟩
+    · rintro ⟨v, h⟩
+      exact ⟨_, h, by simp⟩
+
+/-- What may happen next, in any version of HTTP. A request, or bytes in place of one, has a name
+that no earlier one has. A response goes to a request that has arrived and has no response yet, so
+every request gets at most one, and never early. The server sends nothing else. -/
 def Allowed (H : List Event) : Event → Prop
-  | .req i _ | .bad i => i.seq = asked i.conn H ∧ broken i.conn H = false
-  | .resp i _ => i.seq = answered i.conn H ∧ i.seq < asked i.conn H
+  | .req i _ | .bad i => ¬ Arrived H i
+  | .resp i _ => Arrived H i ∧ ¬ Responded H i
   | .junk _ => False
 
 instance (H : List Event) (e : Event) : Decidable (Allowed H e) := by
@@ -306,15 +324,81 @@ theorem wf_append (H H' : List Event) : Wf (H ++ H') ↔ Wf H ∧ WfFrom H H' :=
 theorem wf_snoc (H : List Event) (e : Event) : Wf (H ++ [e]) ↔ Wf H ∧ Allowed H e := by
   simp [wf_append, WfFrom]
 
+/-! ## The order of HTTP/1.1
+
+A message of HTTP/1.1 has no name but its position, so `httpOf` gives the number `k` to the `k`-th
+request received on a connection and to the `k`-th response sent on it. `InOrder` says this of a
+history. It is about how a stream is read, not about what the server does: it holds of `httpOf h`
+for any bytes `h` (`inOrder_httpOf` in `Wandler/Http/InOrder.lean`). With `Wf` it says that a
+response goes to the oldest unanswered request of its connection (`wf_inOrder_iff`). -/
+
+/-- How many requests (or bytes in place of one) arrived on `c`. -/
+def asked (c : Conn) (H : List Event) : Nat :=
+  H.countP fun
+    | .req i _ | .bad i => i.conn = c
+    | _ => false
+
+/-- How many responses left on `c`. -/
+def answered (c : Conn) (H : List Event) : Nat :=
+  H.countP fun
+    | .resp i _ | .junk i => i.conn = c
+    | _ => false
+
+/-- Something other than a request arrived on `c`. -/
+def broken (c : Conn) (H : List Event) : Bool :=
+  H.any fun
+    | .bad i => i.conn = c
+    | _ => false
+
+/-- The number of a message is its place. Requests on a connection are numbered in the order they
+arrive, with none after bytes that are not a request. What the server sends on a connection is
+numbered in the order it leaves. -/
+def InPlace (H : List Event) : Event → Prop
+  | .req i _ | .bad i => i.seq = asked i.conn H ∧ broken i.conn H = false
+  | .resp i _ | .junk i => i.seq = answered i.conn H
+
+instance (H : List Event) (e : Event) : Decidable (InPlace H e) := by
+  cases e <;> unfold InPlace <;> infer_instance
+
+def InOrderFrom (past : List Event) : List Event → Prop
+  | [] => True
+  | e :: H => InPlace past e ∧ InOrderFrom (past ++ [e]) H
+
+instance decInOrderFrom : (past H : List Event) → Decidable (InOrderFrom past H)
+  | _, [] => .isTrue trivial
+  | past, e :: H => @instDecidableAnd _ _ _ (decInOrderFrom (past ++ [e]) H)
+
+/-- Every event was in its place when it happened. -/
+def InOrder (H : List Event) : Prop := InOrderFrom [] H
+
+instance (H : List Event) : Decidable (InOrder H) := decInOrderFrom [] H
+
+theorem inOrderFrom_append (past H H' : List Event) :
+    InOrderFrom past (H ++ H') ↔ InOrderFrom past H ∧ InOrderFrom (past ++ H) H' := by
+  induction H generalizing past with
+  | nil => simp [InOrderFrom]
+  | cons e H ih => simp [InOrderFrom, ih, and_assoc]
+
+theorem inOrder_append (H H' : List Event) :
+    InOrder (H ++ H') ↔ InOrder H ∧ InOrderFrom H H' := by
+  simp [InOrder, inOrderFrom_append]
+
+theorem inOrder_snoc (H : List Event) (e : Event) :
+    InOrder (H ++ [e]) ↔ InOrder H ∧ InPlace H e := by
+  simp [inOrder_append, InOrderFrom]
+
 /-! ## Turns -/
 
-/-- It is the turn of the request `i`: it is the oldest of its connection that has no response.
-The handler for `i` is called only then, so the handlers of one connection run one after the
-other, in the order of the requests. -/
+/-- It is the turn of the request `i`, in HTTP/1.1: it is the oldest of its connection that has no
+response (`inTurn_iff`). A server that speaks only HTTP/1.1 calls the handler for `i` only then, so
+the handlers of one connection run one after the other, in the order of the requests. -/
 def InTurn (H : List Event) (i : ReqId) : Prop := i.seq = answered i.conn H
 
 instance (H : List Event) (i : ReqId) : Decidable (InTurn H i) := by
   unfold InTurn; infer_instance
+
+theorem asked_append (c : Conn) (H H' : List Event) :
+    asked c (H ++ H') = asked c H + asked c H' := List.countP_append
 
 theorem answered_append (c : Conn) (H H' : List Event) :
     answered c (H ++ H') = answered c H + answered c H' := List.countP_append
@@ -327,59 +411,59 @@ theorem snocInduction {α : Type} {P : List α → Prop} (nil : P [])
     | cons a l ih => rw [List.reverse_cons]; exact snoc _ _ ih
   simpa using this l.reverse
 
-/-- The responses of a connection are numbered without gaps. -/
-theorem answered_iff {H : List Event} (wf : Wf H) (i : ReqId) :
-    i.seq < answered i.conn H ↔ ∃ v, .resp i v ∈ H := by
-  induction H using snocInduction with
-  | nil => simp [answered]
-  | snoc H e ih =>
-    obtain ⟨wf, ha⟩ := (wf_snoc _ _).1 wf
-    have ih := ih wf
-    rw [answered_append]
-    have other : (∀ v, e ≠ .resp i v) → answered i.conn [e] = 0 →
-        (i.seq < answered i.conn H + answered i.conn [e] ↔ ∃ v, .resp i v ∈ H ++ [e]) := by
-      intro h1 h2
-      rw [h2, Nat.add_zero, ih]
-      simp only [List.mem_append, List.mem_singleton]
-      exact ⟨fun ⟨v, h⟩ => ⟨v, .inl h⟩, fun ⟨v, h⟩ => ⟨v, h.resolve_right fun h => h1 v h.symm⟩⟩
-    cases e with
-    | req j r => exact other (by simp) (by simp [answered])
-    | bad j => exact other (by simp) (by simp [answered])
-    | junk j => exact absurd ha (by simp [Allowed])
-    | resp j w =>
-      by_cases hc : j.conn = i.conn
-      · have h1 : answered i.conn [.resp j w] = 1 := by simp [answered, hc]
-        have hj : j.seq = answered i.conn H := by rw [← hc]; exact ha.1
-        rw [h1]
-        by_cases hs : i.seq = j.seq
-        · have : i = j := by cases i; cases j; simp_all
-          subst this
-          exact ⟨fun _ => ⟨w, by simp⟩, fun _ => by omega⟩
-        · have hne : ∀ v, .resp i v ∈ H ++ [.resp j w] ↔ .resp i v ∈ H := by
-            intro v
-            simp only [List.mem_append, List.mem_singleton, Event.resp.injEq]
-            exact ⟨fun h => h.resolve_right fun h => hs (by rw [h.1]), .inl⟩
-          simp only [hne, ← ih]
-          omega
-      · exact other (fun v h => hc (by cases h; rfl)) (by simp [answered, hc])
+/-! ## What `Wf` gives -/
 
-/-- What a turn means: every earlier request of the connection has its response, and this one
-does not. -/
-theorem inTurn_iff {H : List Event} (wf : Wf H) (i : ReqId) :
-    InTurn H i ↔ (∀ k < i.seq, ∃ v, .resp ⟨i.conn, k⟩ v ∈ H) ∧ ∀ v, .resp i v ∉ H := by
-  have here := answered_iff wf i
+theorem arrived_append {H H' : List Event} {i : ReqId} :
+    Arrived (H ++ H') i ↔ Arrived H i ∨ Arrived H' i := by
+  simp only [Arrived, List.mem_append]
   constructor
-  · intro h
-    unfold InTurn at h
-    refine ⟨fun k hk => (answered_iff wf ⟨i.conn, k⟩).1 (by simp only; omega), fun v hv => ?_⟩
-    have := here.2 ⟨v, hv⟩
-    omega
-  · rintro ⟨h1, h2⟩
-    unfold InTurn
-    have h3 : ¬ i.seq < answered i.conn H := fun h => (here.1 h).elim h2
-    have h4 : ¬ answered i.conn H < i.seq := fun h =>
-      absurd ((answered_iff wf ⟨i.conn, answered i.conn H⟩).2 (h1 _ h)) (by simp)
-    omega
+  · rintro (⟨r, h | h⟩ | h | h)
+    · exact .inl (.inl ⟨r, h⟩)
+    · exact .inr (.inl ⟨r, h⟩)
+    · exact .inl (.inr h)
+    · exact .inr (.inr h)
+  · rintro ((⟨r, h⟩ | h) | (⟨r, h⟩ | h))
+    · exact .inl ⟨r, .inl h⟩
+    · exact .inr (.inl h)
+    · exact .inl ⟨r, .inr h⟩
+    · exact .inr (.inr h)
+
+/-- A request arrives at most once. -/
+theorem req_fresh {H : List Event} {i : ReqId} {r : Request} (wf : Wf (H ++ [.req i r])) :
+    (∀ r', .req i r' ∉ H) ∧ .bad i ∉ H :=
+  have new : ¬ Arrived H i := ((wf_snoc _ _).1 wf).2
+  ⟨fun r' h => new (.inl ⟨r', h⟩), fun h => new (.inr h)⟩
+
+/-- A response answers a request that arrived before it, or bytes in place of one. -/
+theorem arrived_of_resp {H : List Event} (wf : Wf H) {i : ReqId} {v : Response}
+    (sent : .resp i v ∈ H) : Arrived H i := by
+  induction H using snocInduction with
+  | nil => cases sent
+  | snoc H e ih =>
+    obtain ⟨wf, allowed⟩ := (wf_snoc _ _).1 wf
+    rcases List.mem_append.1 sent with sent | sent
+    · exact arrived_append.2 (.inl (ih wf sent))
+    · cases List.mem_singleton.1 sent
+      exact arrived_append.2 (.inl allowed.1)
+
+/-- A request gets at most one response. -/
+theorem resp_once {before after : List Event} {i : ReqId} {v : Response}
+    (wf : Wf (before ++ .resp i v :: after)) :
+    ¬ Responded before i ∧ ¬ Responded after i := by
+  have first : ¬ Responded before i := by
+    rw [List.append_cons] at wf
+    exact ((wf_snoc _ _).1 ((wf_append _ _).1 wf).1).2.2
+  refine ⟨first, ?_⟩
+  induction after using snocInduction with
+  | nil => rintro ⟨_, h⟩; cases h
+  | snoc after e ih =>
+    rw [← List.cons_append, ← List.append_assoc] at wf
+    obtain ⟨wf, allowed⟩ := (wf_snoc _ _).1 wf
+    rintro ⟨w, h⟩
+    rcases List.mem_append.1 h with h | h
+    · exact ih wf ⟨w, h⟩
+    · cases List.mem_singleton.1 h
+      exact allowed.2 ⟨v, by simp⟩
 
 /-! ## Clients cannot break well-formedness -/
 
@@ -485,54 +569,6 @@ theorem asked_httpOf (c : Conn) (h : List NetEvent) :
         simp
       · refine other (by simp [received_append, received, hc]) (asks_none _ _ ?_)
         intro k m; cases m <;> simp [inEvent, isAsk, hc]
-
-theorem wfFrom_asks (c : Conn) (l : List (Option Request)) (H : List Event)
-    (hb : l ≠ [] → broken c H = false) (hl : ∀ a b, l = a ++ none :: b → b = []) :
-    WfFrom H (l.mapIdx fun k m => inEvent c (asked c H + k) m) := by
-  induction l generalizing H with
-  | nil => trivial
-  | cons m l ih =>
-    rw [List.mapIdx_cons]
-    refine ⟨?_, ?_⟩
-    · cases m <;> exact ⟨rfl, hb (by simp)⟩
-    · have hasked : asked c (H ++ [inEvent c (asked c H + 0) m]) = asked c H + 1 := by
-        rw [asked_eq, List.countP_append, ← asked_eq]
-        cases m <;> simp [inEvent, isAsk]
-      have := ih (H ++ [inEvent c (asked c H + 0) m]) ?_ ?_
-      · rw [hasked] at this
-        simpa only [Nat.add_assoc, Nat.add_comm 1] using this
-      · intro hne
-        rw [broken_eq, List.any_append, ← broken_eq, hb (by simp)]
-        cases m with
-        | none => exact absurd (hl [] l rfl) hne
-        | some r => simp [inEvent, isBad]
-      · intro a b hab
-        exact hl (m :: a) b (by rw [hab]; rfl)
-
-/-- Whatever arrives, a well-formed history stays well-formed. -/
-theorem wf_recv {h : List NetEvent} (c : Conn) (d : Bytes) (wf : Wf (httpOf h)) :
-    Wf (httpOf (h ++ [.recv c d])) := by
-  rw [httpOf_snoc, wf_append]
-  refine ⟨wf, ?_⟩
-  obtain ⟨l, hl, hnone⟩ := requestsOn_append c h [.recv c d]
-  obtain ⟨ha, hb⟩ := asked_httpOf c h
-  simp only [eventsAt, newEvents, hl, List.drop_left]
-  rw [← ha]
-  refine wfFrom_asks c l _ ?_ ?_
-  · intro hne
-    rw [hb]
-    cases hany : (requestsOn c h).any Option.isNone with
-    | false => rfl
-    | true =>
-      obtain ⟨m, hm, hm'⟩ := List.any_eq_true.1 hany
-      cases m with
-      | none => exact absurd (hnone hm) hne
-      | some _ => cases hm'
-  · intro a b hab
-    refine messages_none_last parseRequest_stable (received c (h ++ [.recv c d]))
-      (requestsOn c h ++ a) b ?_
-    change requestsOn c (h ++ [.recv c d]) = _
-    rw [hl, hab, List.append_assoc]
 
 theorem wf_accept {h : List NetEvent} (c : Conn) (wf : Wf (httpOf h)) :
     Wf (httpOf (h ++ [.accept c])) := by

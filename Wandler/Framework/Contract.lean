@@ -7,10 +7,13 @@ handler is given with a request (`pre`), and what it owes with a response (`post
 framework never looks inside. It promises to
 
 * call the handler at most once for each request, with `pre`;
-* call it for the requests of a connection one after the other, in their order: each call waits
-  until the response to the request before it has left (`InTurn`);
 * send the response only after the handler has returned, with `post`;
 * keep the history well-formed (`Wf`).
+
+This much does not depend on the version of HTTP. A server that speaks only HTTP/1.1 also promises
+to call the handler for the requests of a connection one after the other, in their order: each call
+waits until the response to the request before it has left (`InTurn`). An application that relies
+on this picks an `OrderedContract`. Every `Contract` is one (`Contract.toOrdered`).
 
 So nothing about the application's state, or about linearizability, is said here. Those are
 choices of `inv`: if `inv H` implies that `H` is linearizable, every history of the server is.
@@ -21,7 +24,7 @@ module
 
 public import Perennial.Proof.ProofPrelude
 public import Perennial.Ghost.GhostMap
-public import Wandler.Http.Progress
+public import Wandler.Http.InOrder
 public import Wandler.Net.Specs
 public import Wandler.Code.github_com.iasakura.wandler
 public import Wandler.GeneratedProof.github_com.iasakura.wandler
@@ -42,14 +45,40 @@ variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
 variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 
-/-- The contract of an application with the framework, all that either sees of the other.
+/-- The contract of an application with the framework, all that either sees of the other. It holds
+for every version of HTTP: the updates learn that the history is well-formed, and nothing about the
+order of the requests of a connection.
 
-A request goes through three updates: `on_req` when its last byte is received; `on_turn` when it
-is the oldest request of its connection without a response, just before the handler is called;
-and `on_resp` when the last byte of the response is sent, after the handler has returned. A
-client may send requests without waiting for the responses, so much can happen between the first
-two. The history does not change at `on_turn`, because the client cannot see it. -/
+A request goes through two updates: `on_req` when its last byte is received, and `on_resp` when the
+last byte of the response is sent, after the handler has returned. -/
 structure Contract (GF : BundledGFunctors) [hG : HeapGS .hasLC GF] where
+  /-- What the application keeps true of the history: its own invariant, which the framework
+  holds inside its own. -/
+  inv : List Event → IProp GF
+  /-- What the handler is given with the request `i`. The only way to it is `on_req`. It is not
+  persistent in general: a handler that was called twice for one request would need it twice. -/
+  pre : ReqId → Request → IProp GF
+  /-- What the handler must return with the response to `i`. -/
+  post : ReqId → Request → Response → IProp GF
+  /-- A request arrives. -/
+  on_req : ∀ H i r, Wf (H ++ [.req i r]) →
+    ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.req i r]) ∗ pre i r
+  /-- The handler's response leaves. -/
+  on_resp : ∀ H i r v, Wf (H ++ [.resp i v]) → .req i r ∈ H →
+    ⊢ inv H -∗ post i r v ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.resp i v])
+  /-- Bytes that are not a request arrive. The handler does not see them. -/
+  on_bad : ∀ H i, Wf (H ++ [.bad i]) → ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.bad i])
+  /-- The framework's own answer to them leaves. -/
+  on_refuse : ∀ H i, Wf (H ++ [.resp i .badRequest]) → .bad i ∈ H →
+    ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.resp i .badRequest])
+
+/-- A contract that may rely on the order of HTTP/1.1. Every update also learns that the history is
+in order (`InOrder`), and there is a third update for a request between the other two: `on_turn`
+when it is the oldest request of its connection without a response, just before the handler is
+called. A client may send requests without waiting for the responses, so much can happen between
+`on_req` and `on_turn`. The history does not change at `on_turn`, because the client cannot see
+it. -/
+structure OrderedContract (GF : BundledGFunctors) [hG : HeapGS .hasLC GF] where
   /-- What the application keeps true of the history: its own invariant, which the framework
   holds inside `httpInv`. -/
   inv : List Event → IProp GF
@@ -61,20 +90,43 @@ structure Contract (GF : BundledGFunctors) [hG : HeapGS .hasLC GF] where
   /-- What the handler must return with the response to `i`. -/
   post : ReqId → Request → Response → IProp GF
   /-- A request arrives. -/
-  on_req : ∀ H i r, Wf (H ++ [.req i r]) →
+  on_req : ∀ H i r, Wf (H ++ [.req i r]) → InOrder (H ++ [.req i r]) →
     ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.req i r]) ∗ queued i r
   /-- Its turn comes: by `inTurn_iff`, `H` has a response to every earlier request of the
   connection, and none to this one. The handler is called next. -/
-  on_turn : ∀ H i r, Wf H → .req i r ∈ H → InTurn H i →
+  on_turn : ∀ H i r, Wf H → InOrder H → .req i r ∈ H → InTurn H i →
     ⊢ inv H -∗ queued i r ={⊤ ∖ ↑httpN}=∗ inv H ∗ pre i r
   /-- The handler's response leaves. -/
-  on_resp : ∀ H i r v, Wf (H ++ [.resp i v]) → .req i r ∈ H →
+  on_resp : ∀ H i r v, Wf (H ++ [.resp i v]) → InOrder (H ++ [.resp i v]) → .req i r ∈ H →
     ⊢ inv H -∗ post i r v ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.resp i v])
   /-- Bytes that are not a request arrive. The handler does not see them. -/
-  on_bad : ∀ H i, Wf (H ++ [.bad i]) → ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.bad i])
+  on_bad : ∀ H i, Wf (H ++ [.bad i]) → InOrder (H ++ [.bad i]) →
+    ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.bad i])
   /-- The framework's own answer to them leaves. -/
-  on_refuse : ∀ H i, Wf (H ++ [.resp i .badRequest]) → .bad i ∈ H →
-    ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.resp i .badRequest])
+  on_refuse : ∀ H i, Wf (H ++ [.resp i .badRequest]) → InOrder (H ++ [.resp i .badRequest]) →
+    .bad i ∈ H → ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.resp i .badRequest])
+
+/-- A contract for every version of HTTP is one for HTTP/1.1, which does not use the order. What
+the handler is given is kept from the arrival of the request until its turn. -/
+def Contract.toOrdered (C : Contract GF) : OrderedContract GF where
+  inv := C.inv
+  queued := C.pre
+  pre := C.pre
+  post := C.post
+  on_req H i r wf _ := C.on_req H i r wf
+  on_turn H i r _ _ _ _ := by
+    iintro HC Hq
+    imodintro
+    iframe HC Hq
+  on_resp H i r v wf _ hr := C.on_resp H i r v wf hr
+  on_bad H i wf _ := C.on_bad H i wf
+  on_refuse H i wf _ hb := C.on_refuse H i wf hb
+
+theorem Contract.toOrdered_inv (C : Contract GF) : C.toOrdered.inv = C.inv := rfl
+
+theorem Contract.toOrdered_pre (C : Contract GF) : C.toOrdered.pre = C.pre := rfl
+
+theorem Contract.toOrdered_post (C : Contract GF) : C.toOrdered.post = C.post := rfl
 
 /-- `M` has the bytes received and sent on every connection of `h`. -/
 def Tracks (M : GMap Conn (Bytes × Bytes)) (h : List NetEvent) : Prop :=
@@ -87,23 +139,23 @@ def ownConn (γ : GName) (c : Conn) (rs ss : Bytes) : IProp GF := c ↪[γ] (rs,
 
 /-- What the invariant holds: the history is well-formed, the application accepts it, and
 every connection has an owner. -/
-def httpState (γ : GName) (C : Contract GF) : IProp GF :=
+def httpState (γ : GName) (C : OrderedContract GF) : IProp GF :=
   iprop(∃ (h : List NetEvent) (M : GMap Conn (Bytes × Bytes)),
     tcpHist h ∗ ghostMapAuth γ 1 M ∗ ⌜Tracks M h⌝ ∗ ⌜Wf (httpOf h)⌝ ∗ C.inv (httpOf h))
 
-def httpInvAt (γ : GName) (C : Contract GF) : IProp GF := inv httpN (httpState γ C)
+def httpInvAt (γ : GName) (C : OrderedContract GF) : IProp GF := inv httpN (httpState γ C)
 
 /-- The framework's invariant. -/
-def httpInv (C : Contract GF) : IProp GF := iprop(∃ γ, httpInvAt γ C)
+def httpInv (C : OrderedContract GF) : IProp GF := iprop(∃ γ, httpInvAt γ C)
 
-instance httpInvAt_persistent (γ : GName) (C : Contract GF) : Persistent (httpInvAt γ C) := by
+instance httpInvAt_persistent (γ : GName) (C : OrderedContract GF) : Persistent (httpInvAt γ C) := by
   unfold httpInvAt; infer_instance
 
-instance httpInv_persistent (C : Contract GF) : Persistent (httpInv C) := by
+instance httpInv_persistent (C : OrderedContract GF) : Persistent (httpInv C) := by
   unfold httpInv; infer_instance
 
 /-- A server starts from the empty history. -/
-theorem httpInv_alloc (C : Contract GF) :
+theorem httpInv_alloc (C : OrderedContract GF) :
     ⊢ tcpHist (GF := GF) [] -∗ C.inv [] ={⊤}=∗ httpInv C := by
   iintro Hh HC
   imod ghost_map_alloc_empty (GF := GF) (K := Conn) (V := Bytes × Bytes) with ⟨%γ, HM⟩
@@ -126,7 +178,7 @@ theorem httpInv_alloc (C : Contract GF) :
 record: at any moment of any run, the history `h` is well-formed and has every property `Good`
 that can be had from the application's `inv`, with the invariants of the application open if need
 be. This is the form that an adequacy theorem uses. -/
-theorem httpInv_good (C : Contract GF) (Good : List Event → Prop) (E : CoPset)
+theorem httpInv_good (C : OrderedContract GF) (Good : List Event → Prop) (E : CoPset)
     (h : List NetEvent) :
     ⊢ httpInv C -∗ (▷ C.inv (httpOf h) ={⊤ ∖ ↑httpN, E}=∗ ⌜Good (httpOf h)⌝) -∗
       tcpHalf (extGlobalGS tcpExt) h ={⊤, E}=∗ ⌜Wf (httpOf h) ∧ Good (httpOf h)⌝ := by
@@ -142,7 +194,7 @@ theorem httpInv_good (C : Contract GF) (Good : List Event → Prop) (E : CoPset)
   exact ⟨Hwf, Hgood⟩
 
 /-- When `inv` alone implies the property. -/
-theorem httpInv_good_of_inv (C : Contract GF) (Good : List Event → Prop)
+theorem httpInv_good_of_inv (C : OrderedContract GF) (Good : List Event → Prop)
     (hgood : ∀ H, C.inv H ⊢ ⌜Good H⌝) (h : List NetEvent) :
     ⊢ httpInv C -∗ tcpHalf (extGlobalGS tcpExt) h ={⊤, ⊤ ∖ ↑httpN}=∗
       ⌜Wf (httpOf h) ∧ Good (httpOf h)⌝ := by
@@ -190,17 +242,20 @@ def ownWriter (p : Loc) (v : Response) : IProp GF :=
 /-- What a writer holds when the handler is called. -/
 def Response.initial : Response := { status := 200, body := [] }
 
-/-- `h.ServeHTTP` answers any request according to `C`. The handler gets the request for good.
-Handlers of other connections run at the same time, so what they share must come from invariants
+/-- `h.ServeHTTP` answers any request: given `pre` with the request, it returns `post` with the
+response. For the handlers of a contract `C` these are `C.pre` and `C.post`. The handler gets the
+request for good. Other handlers run at the same time, so what they share must come from invariants
 or locks. -/
-def isHandler (C : Contract GF) (h : GoInterfaceOk) : IProp GF :=
+def isHandler (pre : ReqId → Request → IProp GF) (post : ReqId → Request → Response → IProp GF)
+    (h : GoInterfaceOk) : IProp GF :=
   iprop(□ ∀ (w : Loc) (p : Loc) (i : ReqId) (r : Request),
-    {{ ownRequest p r ∗ ownWriter w .initial ∗ C.pre i r }}
+    {{ ownRequest p r ∗ ownWriter w .initial ∗ pre i r }}
       (App (App (Val #(methods h.ty go!"ServeHTTP" h.v)) (Val #w)) (Val #p))
-    {{ (v : Response), RET #(); ownWriter w v ∗ ⌜v.Valid⌝ ∗ C.post i r v }})
+    {{ (v : Response), RET #(); ownWriter w v ∗ ⌜v.Valid⌝ ∗ post i r v }})
 
-instance isHandler_persistent (C : Contract GF) (h : GoInterfaceOk) :
-    Persistent (isHandler C h) := by
+instance isHandler_persistent (pre : ReqId → Request → IProp GF)
+    (post : ReqId → Request → Response → IProp GF) (h : GoInterfaceOk) :
+    Persistent (isHandler pre post h) := by
   unfold isHandler; infer_instance
 
 end handler

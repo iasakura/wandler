@@ -1143,30 +1143,36 @@ theorem wp_Mux_Handle (m : Loc) (routes : List (Route GoFunc)) (text : GoString)
 
 /-! ## Requests -/
 
-/-- What the function `f` of a route has to do for the contract `C`. It is called only with a request
-that the routes send to it, and with the values for the names in its pattern. -/
-def handlesRoute (C : Contract GF) (routes : List (Route GoFunc)) (f : GoFunc) : IProp GF :=
+/-- What the function `f` of a route has to do: given `pre`, it returns `post`, as for `isHandler`. It
+is called only with a request that the routes send to it, and with the values for the names in its
+pattern. -/
+def handlesRoute (pre : ReqId → Wandler.Request → IProp GF)
+    (post : ReqId → Wandler.Request → Response → IProp GF) (routes : List (Route GoFunc))
+    (f : GoFunc) : IProp GF :=
   iprop(□ ∀ (w p : Loc) (requestId : ReqId) (request : Wandler.Request) (s : GoSlice)
       (values : List Wandler.Param),
     {{ ⌜routing routes request = .found f values⌝ ∗ ownRequest p request ∗ ownWriter w .initial ∗
-        s ↦* values.map Wandler.Param.toGo ∗ C.pre requestId request }}
+        s ↦* values.map Wandler.Param.toGo ∗ pre requestId request }}
       (App (App (App (Val #f) (Val #w)) (Val #p)) (Val #s))
     {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
-        C.post requestId request response }})
+        post requestId request response }})
 
-instance handlesRoute_persistent (C : Contract GF) (routes : List (Route GoFunc)) (f : GoFunc) :
-    Persistent (handlesRoute C routes f) := by
+instance handlesRoute_persistent (pre : ReqId → Wandler.Request → IProp GF)
+    (post : ReqId → Wandler.Request → Response → IProp GF) (routes : List (Route GoFunc))
+    (f : GoFunc) : Persistent (handlesRoute pre post routes f) := by
   unfold handlesRoute; infer_instance
 
-/-- A `Mux` is a handler for the contract `C` if the function of each route handles the requests that
-go to it, and if `C` lets the `Mux` answer the others itself. -/
-theorem isMux_isHandler (C : Contract GF) (m : Loc) (routes : List (Route GoFunc))
+/-- A `Mux` is a handler for `pre` and `post` (`C.pre` and `C.post` for a contract `C`) if the function
+of each route handles the requests that go to it, and if they let the `Mux` answer the others
+itself. -/
+theorem isMux_isHandler (pre : ReqId → Wandler.Request → IProp GF)
+    (post : ReqId → Wandler.Request → Response → IProp GF) (m : Loc) (routes : List (Route GoFunc))
     (others : ∀ (requestId : ReqId) (request : Wandler.Request) (response : Response),
       routing routes request = .refused response →
-      C.pre requestId request ⊢ |={⊤}=> C.post requestId request response) :
+      pre requestId request ⊢ |={⊤}=> post requestId request response) :
     ⊢ isMux m routes -∗
-      □ (∀ route : Route GoFunc, ⌜route ∈ routes⌝ -∗ handlesRoute C routes route.handler) -∗
-      isHandler C (interface.mk (go.PointerType Mux.ty) #m) := by
+      □ (∀ route : Route GoFunc, ⌜route ∈ routes⌝ -∗ handlesRoute pre post routes route.handler) -∗
+      isHandler pre post (interface.mk (go.PointerType Mux.ty) #m) := by
   iintro #Hmux #Hroutes
   unfold isHandler
   iintro !> %w %p %requestId %request
