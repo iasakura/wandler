@@ -1,14 +1,15 @@
 /-
 `Serve` meets its specification (`Wandler/Spec/Serve.lean`).
 
-`serveConn` owns its connection. At the start of each round of its loop, the buffer holds what
-follows the requests that it has answered (`Left`), the bytes sent end where a response ends
-(`Settled`), and for each request in the buffer it has what the contract gives (`pending`). It also has
+`serveConn` owns its connection. At the start of each round of its loop, the reader has what follows
+the requests that it has answered (`Left`), the bytes sent end where a response ends
+(`Settled`), and for each request in the reader it has what the contract gives (`pending`). It also has
 a share of what the handlers use, from `server.start` to `server.finish` (`Wandler/Proof/Server.lean`).
 -/
 module
 
 public import Wandler.Http.Loop
+public import Wandler.Proof.Reader
 public import Wandler.Proof.Render
 public import Wandler.Proof.Server
 public import Wandler.Spec.Serve
@@ -87,12 +88,14 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
   unfold isConn
   wp_apply wp_with_defer as %defer defer
   wp_apply wp_RemoteAddr as %addr -
+  generalize «$r0_ptr» = p at *
+  ihave Hreader := ownReader_new p $$ «$r0»
   ihave HI : (∃ (buf rs ss : GoString) (n : Nat),
-      "buf" ∷ buf_ptr ↦ buf ∗
+      "Hreader" ∷ ownReader p buf ∗
       "Hc" ∷ ownConn γ c rs ss ∗ "Hpending" ∷ pending C c buf n ∗
       "%Hleft" ∷ ⌜Left rs buf n⌝ ∗ "%Hss" ∷ ⌜Settled ss⌝ ∗
       "%Hn" ∷ ⌜(messages Wandler.parseResponse parseResponse_stable.lt ss).length = n⌝ : IProp GF)
-      $$ [buf Hc]
+      $$ [Hreader Hc]
   · iexists [], [], [], 0
     iframe
     isplitl []
@@ -102,12 +105,13 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
       rw [messages_more parseResponse_stable (bs := []) (by decide)]; rfl⟩
   wp_for HI
   have Hnext := Hleft.next?
-  wp_apply wp_parseRequest as %verdict %p %rest Hparsed
+  wp_apply wp_requestReader_next $$ Hreader as %verdict %request Hparsed
   cases Hparse : Wandler.parseRequest buf with
   | more =>
-    icases Hparsed with %Hverdict
+    icases Hparsed with ⟨%Hverdict, Hreader⟩
     subst Hverdict
     wp_auto
+    wp_apply wp_requestReader_isEmpty $$ Hreader as Hreader
     wp_apply wp_server_read γs R C γ s conn c q _ rs ss $$ [$Hinv $Hserver $Hstarted $Hc]
       as %d %ok ⟨Hstarted, Hread⟩
     cases ok with
@@ -120,6 +124,7 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
       simp only [↓reduceIte]
       icases Hread with ⟨Hc, Hgiven⟩
       wp_auto
+      wp_apply wp_requestReader_add $$ Hreader as Hreader
       wp_for_post
       iframe
       obtain ⟨Hlen, Hnew⟩ := Hleft.newRequests Hparse d
@@ -146,9 +151,9 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     wp_for_post
     wp_apply wp_server_finish γs R C γ s conn c q $$ [$Hinv $Hserver $Hstarted $HR]
     iapply HΦ; itrivial
-  | done r rest' =>
-    icases Hparsed with ⟨%Hverdict, Hr⟩
-    obtain ⟨rfl, rfl⟩ := Hverdict
+  | done r rest =>
+    icases Hparsed with ⟨%Hverdict, Hr, Hreader⟩
+    subst Hverdict
     have Hmsg : (requests rs)[n]? = some (some r) := by
       rw [Hnext, show requests buf = some r :: requests rest from
         messages_done parseRequest_stable Hparse]; rfl

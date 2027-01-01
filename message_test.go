@@ -11,6 +11,20 @@ import (
 	"testing"
 )
 
+// parseRequest reads the first request of a stream that arrives in these pieces. It returns the
+// verdict, the request if there is one, and the bytes after it.
+func parseRequest(pieces ...string) (uint64, *Request, string) {
+	in := &requestReader{}
+	for i, piece := range pieces {
+		in.add(piece)
+		verdict, r := in.next()
+		if verdict != needMore {
+			return verdict, r, string(in.buf) + strings.Join(pieces[i+1:], "")
+		}
+	}
+	return needMore, nil, ""
+}
+
 // The same cases as Wandler/Http/Tests.lean.
 func TestParseRequest(t *testing.T) {
 	const get = "GET /a HTTP/1.1\r\nHost: x\r\n\r\n"
@@ -47,6 +61,9 @@ func TestParseRequest(t *testing.T) {
 		{"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", complete, ""},
 	} {
 		verdict, _, rest := parseRequest(c.in)
+		if verdict == refused {
+			rest = ""
+		}
 		if verdict != c.verdict || rest != c.rest {
 			t.Errorf("parseRequest(%q) = %d, rest %q; want %d, rest %q", c.in, verdict, rest, c.verdict, c.rest)
 		}
@@ -103,8 +120,8 @@ func askModel(t *testing.T, queries []string) []string {
 
 func hx(s string) string { return hex.EncodeToString([]byte(s)) }
 
-func describe(in string) string {
-	verdict, r, rest := parseRequest(in)
+func describe(pieces ...string) string {
+	verdict, r, rest := parseRequest(pieces...)
 	switch verdict {
 	case needMore:
 		return "more"
@@ -169,6 +186,17 @@ func randomRequest(rng *rand.Rand) string {
 	return string(s)
 }
 
+// randomPieces cuts s at up to three places.
+func randomPieces(rng *rand.Rand, s string) []string {
+	var pieces []string
+	for range rng.Intn(4) {
+		i := rng.Intn(len(s) + 1)
+		pieces = append(pieces, s[:i])
+		s = s[i:]
+	}
+	return append(pieces, s)
+}
+
 func TestParseAgreesWithModel(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	inputs := make([]string, 200000)
@@ -179,9 +207,10 @@ func TestParseAgreesWithModel(t *testing.T) {
 	}
 	verdicts := map[string]int{}
 	for i, want := range askModel(t, queries) {
-		got := describe(inputs[i])
+		pieces := randomPieces(rng, inputs[i])
+		got := describe(pieces...)
 		if got != want {
-			t.Fatalf("parseRequest(%q)\n   Go: %s\n Lean: %s", inputs[i], got, want)
+			t.Fatalf("parseRequest(%q)\n   Go: %s\n Lean: %s", pieces, got, want)
 		}
 		verdicts[strings.Fields(want)[0]]++
 	}
