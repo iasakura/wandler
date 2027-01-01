@@ -6,7 +6,7 @@
 //	v, ok := json.Parse(`{"name": "milk", "amount": 2}`)
 //	name, ok := v.Get("name").AsString()
 //	amount, ok := v.Get("amount").AsInt()
-//	text := json.Object([]json.Member{{"id", json.Int(7)}, {"name", json.String(name)}}).Encode()
+//	text := json.Object([]json.Member{{Name: "name", Value: json.String(name)}}).Encode()
 package json
 
 // A Value is a JSON value: null, a boolean, a number, a string, an array or an object. The zero Value

@@ -40,6 +40,21 @@ namespace github_com.iasakura.wandler.json
 
 /-! ## Making values -/
 
+/-- The members of an object that a caller of `Object` writes one by one. -/
+theorem areMembers_nil : ⊢ areMembers (GF := GF) [] [] := by
+  rw [areMembers]
+  ipureintro; rfl
+
+theorem areMembers_cons {name : Bytes} {v : Value} {value : Json} {vs : List Member}
+    {members : List (Bytes × Json)} :
+    isValue (GF := GF) v value ∗ areMembers vs members ⊢
+      areMembers (Member.mk name v :: vs) ((name, value) :: members) := by
+  rw [areMembers]
+  iintro ⟨Hv, Hvs⟩
+  iexists v, vs
+  iframe
+  ipureintro; rfl
+
 theorem wp_Null :
     {{ (True : IProp GF) }} (App (Val (@! Null)) (Val #()))
     {{ (v : Value), RET #v; isValue v .null }} := by

@@ -205,4 +205,21 @@ theorem characterNumber_utf8 {character : Nat} (h : character < 0x200000) :
       ((octet _ _ _).toNat - 0x80)) * 64 + ((octet _ _ _).toNat - 0x80) = _
     rw [h3, h6, h6, h6]; omega
 
+/-- ASCII text is UTF-8. For the names of members, as in `isUtf8_of_ascii (text := ascii "name") (by decide)`. -/
+theorem isUtf8_of_ascii {text : Bytes} (h : text.all fun b => b.toNat < 0x80) : IsUtf8 text := by
+  refine ⟨text.map BitVec.toNat, fun character hc => ?_, ?_⟩
+  · obtain ⟨b, hb, rfl⟩ := List.mem_map.1 hc
+    have : b.toNat < 0x80 := by simpa using List.all_eq_true.1 h b hb
+    unfold IsCharacter
+    omega
+  · induction text with
+    | nil => rfl
+    | cons b text ih =>
+      rw [List.all_cons, Bool.and_eq_true] at h
+      have hb : b.toNat < 0x80 := by simpa using h.1
+      have octet_eq : octet 0b0_0000000 7 b.toNat = b := BitVec.eq_of_toNat_eq (by
+        rw [octet_toNat 0b0_0000000 7 _ (by decide)]; omega)
+      rw [List.map_cons, List.flatMap_cons, ← ih h.2, utf8, ite_eq_left (by omega), octet_eq]
+      rfl
+
 end Wandler.Rfc3629
