@@ -89,7 +89,7 @@ theorem trim_ends {first last : Byte} {middle : Bytes} (hfirst : Byte.isBlank fi
 
 theorem issuedResponse_valid (ticket : GoString) (h : ticket.all Byte.isToken) :
     (Tickets.issuedResponse ticket).Valid := by
-  refine ⟨by simp [Tickets.issuedResponse], fun field hfield => ?_⟩
+  refine ⟨by simp [Tickets.issuedResponse, Response.noBody], fun field hfield => ?_⟩
   obtain rfl := List.mem_singleton.1 hfield
   refine ⟨⟨List.cons_ne_nil _ _, rfl, ?_, ?_⟩, rfl⟩
   · simp only [List.all_append, Bool.and_eq_true]

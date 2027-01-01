@@ -119,6 +119,42 @@ func TestRemoteAddr(t *testing.T) {
 	}
 }
 
+// A response with the status 204 or 304 has no body and no Content-Length, and the connection
+// goes on after it: the client reads the next response where this one ends.
+func TestNoBody(t *testing.T) {
+	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		switch r.Target {
+		case "/deleted":
+			w.WriteHeader(204)
+		case "/cached":
+			w.AddHeader("ETag", "\"1\"")
+			w.WriteHeader(304)
+			w.Write("not sent")
+		default:
+			w.Write("next")
+		}
+	})
+	client := &http.Client{Transport: &http.Transport{MaxConnsPerHost: 1}, Timeout: 10 * time.Second}
+	for _, c := range []struct {
+		target string
+		status int
+		body   string
+	}{{"/deleted", 204, ""}, {"/", 200, "next"}, {"/cached", 304, ""}, {"/", 200, "next"}} {
+		resp, err := client.Get("http://" + addr + c.target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != c.status || string(got) != c.body {
+			t.Errorf("%s: %d %q %v", c.target, resp.StatusCode, got, err)
+		}
+		if _, has := resp.Header["Content-Length"]; has != (c.status == 200) {
+			t.Errorf("%s: Content-Length: %v", c.target, resp.Header["Content-Length"])
+		}
+	}
+}
+
 // A client reads the fields that the handler added, in order, next to those of the server.
 func TestAddHeader(t *testing.T) {
 	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) {

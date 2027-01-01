@@ -213,11 +213,17 @@ func TestRenderAgreesWithModel(t *testing.T) {
 	var got, queries []string
 	for range 20000 {
 		status := uint64(200 + rng.Intn(400))
+		if rng.Intn(4) == 0 {
+			status = []uint64{204, 304}[rng.Intn(2)]
+		}
 		body := strings.Repeat("x", rng.Intn(1200))
+		if rng.Intn(4) == 0 {
+			body = ""
+		}
 		closing := rng.Intn(2) == 0
 		var fields []Field
 		var hexed []string
-		valid := status != 204 && status != 304
+		valid := !noBody(status) || body == ""
 		for range rng.Intn(4) {
 			f := randomField(rng)
 			fields = append(fields, f)
