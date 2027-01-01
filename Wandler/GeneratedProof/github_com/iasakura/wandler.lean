@@ -380,6 +380,8 @@ noncomputable instance h2Conn_typed_pointsto :
     "requestSeconds" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"requestSeconds" l) v.requestSeconds' dq ∗
     "decoder" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"decoder" l) v.decoder' dq ∗
     "dates" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"dates" l) v.dates' dq ∗
+    "stopping" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"stopping" l) v.stopping' dq ∗
+    "oldest" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"oldest" l) v.oldest' dq ∗
     "started" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"started" l) v.started' dq ∗
     "last" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"last" l) v.last' dq ∗
     "window" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"window" l) v.window' dq ∗
@@ -505,6 +507,38 @@ noncomputable instance h2Conn_access_store_dates (l : Loc) (v : github_com.iasak
       (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"dates" l) v.dates' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"dates" l) dates' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with dates' := dates' } : github_com.iasakura.wandler.h2Conn) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance h2Conn_access_load_stopping (l : Loc) (v : github_com.iasakura.wandler.h2Conn) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"stopping" l) v.stopping' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"stopping" l) v.stopping' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance h2Conn_access_store_stopping (l : Loc) (v : github_com.iasakura.wandler.h2Conn) (stopping' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"stopping" l) v.stopping' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"stopping" l) stopping' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with stopping' := stopping' } : github_com.iasakura.wandler.h2Conn) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance h2Conn_access_load_oldest (l : Loc) (v : github_com.iasakura.wandler.h2Conn) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"oldest" l) v.oldest' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"oldest" l) v.oldest' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance h2Conn_access_store_oldest (l : Loc) (v : github_com.iasakura.wandler.h2Conn) (oldest' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"oldest" l) v.oldest' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"oldest" l) oldest' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with oldest' := oldest' } : github_com.iasakura.wandler.h2Conn) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

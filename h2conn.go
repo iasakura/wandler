@@ -11,6 +11,11 @@ import (
 // at most one handler runs for each connection. While it runs, the server reads nothing.
 //
 // What the server keeps of a connection is Serial in Wandler/Http/H2/Serial.lean.
+//
+// Requests may arrive at the same time, each on its stream. The client can send the first firstWindow
+// octets of the content of each. It can send more of the oldest one only (advance). So a connection
+// keeps at most maxBody octets for that request, and firstWindow for each of the others, and the client
+// never has to wait before it can send the rest of the oldest request.
 
 // maxStreams is how many streams a client may have open at a time. The server announces it as
 // SETTINGS_MAX_CONCURRENT_STREAMS, and resets a stream that is one too many.
@@ -22,10 +27,15 @@ const maxDiscarding uint64 = 100
 // maxWindow is the largest size of a flow-control window (section 6.9.1).
 const maxWindow uint64 = 1<<31 - 1
 
+// firstWindow is the size of the windows of a new connection and of a new stream (section 6.9.2).
+const firstWindow uint64 = 65535
+
 // grantAfter is how many octets of content the server reads before it lets the client send as many
-// more. The windows of the client start with 65535 octets, and the server never waits for the client
-// before it has read them.
+// more, on the connection and on the stream of the oldest request.
 const grantAfter uint64 = 32768
+
+// noDeadline stands for no limit: package tcp makes over a century of it.
+const noDeadline uint64 = 1 << 32
 
 // How far the server is with a stream: Progress in Wandler/Http/H2/Serial.lean.
 const (
@@ -46,7 +56,7 @@ type h2Stream struct {
 	ended    bool   // the client has sent END_STREAM
 	credit   uint64 // how many octets of DATA the client has allowed with WINDOW_UPDATE
 	sent     uint64 // how many octets of DATA the server has sent
-	consumed uint64 // how many octets of DATA the server has read, and not let the client send again
+	consumed uint64 // how many octets of DATA the server has read since it last let the client send more
 	// The request, while progress is receiving.
 	fields  []hpack.Field
 	content []byte
@@ -64,6 +74,8 @@ type h2Conn struct {
 	requestSeconds uint64
 	decoder        *hpack.Decoder
 	dates          *dateCache
+	stopping       bool   // the server stops, and answers only the requests that have begun
+	oldest         uint64 // the stream of the oldest request that is arriving, or 0
 	started        bool   // the client's first SETTINGS frame has arrived
 	last           uint64 // the greatest stream that the client has opened
 	window         uint64 // how many octets of DATA the client allows on the connection
@@ -74,11 +86,14 @@ type h2Conn struct {
 }
 
 // serveHTTP2 answers the requests that arrive on c, until the client or the server ends the
-// connection. received is what has arrived after clientPreface, and nothing was sent. The time of the
-// first request is running (tcp.SetReadDeadline). The caller closes c.
+// connection. received is what has arrived after clientPreface, and nothing was sent. The caller closes
+// c.
 //
-// If the server stops, it goes on with the streams that are open, and ends the connection when there
-// are none.
+// The oldest request that is arriving has to arrive within config.RequestSeconds (advance). If there is
+// none, only the limit of package tcp on a client that sends nothing holds.
+//
+// If the server stops, it goes on with the requests that have begun, and ends the connection when there
+// are none. They have config.RequestSeconds together.
 func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) {
 	p := &h2Conn{
 		number:         c.number,
@@ -88,10 +103,11 @@ func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) 
 		requestSeconds: config.RequestSeconds,
 		decoder:        hpack.NewDecoder(),
 		dates:          &dateCache{},
-		window:         65535,
-		initial:        65535,
+		window:         firstWindow,
+		initial:        firstWindow,
 		maxFrame:       16384,
 	}
+	tcp.SetReadDeadline(c.number, noDeadline) // until a request begins
 	if !p.write(h2.Encode(h2.Frame{
 		Type:     h2.SettingsFrame,
 		Settings: []h2.Setting{{ID: 0x03, Value: maxStreams}},
@@ -105,24 +121,30 @@ func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) 
 		if verdict == h2.NeedMore {
 			data, ok := s.read(c, p.active() == 0)
 			if !ok {
+				// The server stops, or the client takes too long, or is gone. The client can send the
+				// requests again whose streams are after p.last (section 6.8).
+				p.goaway(h2.NoError)
 				break
 			}
 			reader.Add(data)
+			if !p.stopping && s.isStopping() {
+				p.limit(p.requestSeconds)
+				p.stopping = true
+			}
 			continue
 		}
 		if verdict == h2.Part {
 			continue
 		}
 		if verdict == h2.Failed {
-			if !p.fail(why) {
+			if !p.fail(why) || !p.advance() {
 				break
 			}
 			continue
 		}
-		if !p.receive(frame, h) {
+		if !p.receive(frame, h) || !p.advance() {
 			break
 		}
-		p.forget()
 	}
 }
 
@@ -175,6 +197,52 @@ func (p *h2Conn) active() uint64 {
 		}
 	}
 	return n
+}
+
+// advance does what is due between two frames. It forgets the streams that are over, and lets the
+// client send more of the oldest request that is arriving.
+//
+// The other requests wait for their turn. A client could hold back the oldest one for ever, and have
+// small ones answered all the time. So the oldest request has requestSeconds from when it became the
+// oldest, and if it has not arrived by then, the server ends the connection.
+func (p *h2Conn) advance() bool {
+	p.forget()
+	st := p.first()
+	if st == nil {
+		if p.oldest != 0 {
+			p.oldest = 0
+			p.limit(noDeadline)
+		}
+		return true
+	}
+	if st.id != p.oldest {
+		p.oldest = st.id
+		p.limit(p.requestSeconds)
+	}
+	if st.consumed < grantAfter {
+		return true
+	}
+	octets := st.consumed
+	st.consumed = 0
+	return p.grant(st.id, octets)
+}
+
+// limit has the server read for seconds more, and then end the connection. If the server stops, the
+// limit that it set then stays.
+func (p *h2Conn) limit(seconds uint64) {
+	if !p.stopping {
+		tcp.SetReadDeadline(p.number, seconds)
+	}
+}
+
+// first returns the stream of the oldest request that is arriving, or nil if there is none.
+func (p *h2Conn) first() *h2Stream {
+	for _, st := range p.streams {
+		if st.progress == receiving {
+			return st
+		}
+	}
+	return nil
 }
 
 // forget removes the streams that are closed. It also removes the oldest of those on which the client
@@ -349,7 +417,7 @@ func (p *h2Conn) open(f h2.Frame, fields []hpack.Field, long bool, h Handler) bo
 	st := &h2Stream{id: f.Stream, progress: receiving, ended: f.EndStream, fields: fields}
 	p.last = f.Stream
 	p.streams = append(p.streams, st)
-	if count >= maxStreams {
+	if p.stopping || count >= maxStreams {
 		return p.reset(st, h2.RefusedStream)
 	}
 	if long {
@@ -388,6 +456,11 @@ func (p *h2Conn) receiveData(f h2.Frame, h Handler) bool {
 		return p.ignore(st, f.EndStream)
 	}
 	st.ended = f.EndStream
+	// advance has not let the client send more on this stream, unless it is the oldest.
+	st.consumed = st.consumed + length
+	if st.consumed > firstWindow {
+		return p.reset(st, h2.FlowControlError)
+	}
 	if uint64(len(f.Data)) > p.maxBody-uint64(len(st.content)) {
 		return p.refuse(st, bodyTooLong)
 	}
@@ -395,14 +468,6 @@ func (p *h2Conn) receiveData(f h2.Frame, h Handler) bool {
 	if f.EndStream {
 		return p.answer(st, h)
 	}
-	st.consumed = st.consumed + length
-	if st.consumed < grantAfter {
-		return true
-	}
-	if !p.grant(st.id, st.consumed) {
-		return false
-	}
-	st.consumed = 0
 	return true
 }
 
@@ -492,8 +557,6 @@ func (p *h2Conn) respond(st *h2Stream, status uint64, fields []Field, body []byt
 // finish ends st after the last frame of its response. If the client has not ended its message, the
 // server asks it to stop (section 8.1).
 func (p *h2Conn) finish(st *h2Stream) bool {
-	// The next request gets its own time.
-	tcp.SetReadDeadline(p.number, p.requestSeconds)
 	if st.ended {
 		p.drop(st)
 		return true

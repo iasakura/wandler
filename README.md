@@ -254,9 +254,12 @@ ignored, and a handler cannot answer before the body has arrived.
 `ServeAll` serves clients that speak HTTP/2 too, if they start with its preface: there is no TLS, and
 no change from HTTP/1.1 to HTTP/2 on a connection. The server calls the handler for one request of a
 connection after the other, and reads nothing from the connection while the handler runs. A client
-may have 100 requests open at a time. The server keeps the bodies of all of them, so a connection can
-take 100 times the limit on a body. When the server disconnects a client, for one of the limits of time
-below or because the program stops, it does not say so with a GOAWAY frame.
+may have 100 requests open at a time. Of the body of each, it can send 65535 bytes, and more only of
+the oldest request that has not arrived yet. So a connection keeps at most 65535 bytes of each body,
+and one body of the size of the limit. In return, a client that sends several large bodies at a time
+sends them one after the other. A client that holds the oldest one back, and waits for the response to
+a later one first, can wait in vain, until the limit of time below ends the connection. That the
+server keeps to this is tested, not proved.
 
 A response has the type `text/plain; charset=utf-8` if the handler adds no `Content-Type`, and is not
 a 204 or a 304: the server does not guess the type from the body. A handler that writes HTML has to
@@ -267,9 +270,12 @@ of the theorems do not have the date. A clock that shows a time before 1970 or a
 
 The server disconnects a client that sends nothing for a minute, or takes no data of a response for
 a minute, or has not sent a whole request five minutes after it connected or after the response
-before. It serves 1000 connections at once, and other clients wait until one of them ends, so 1000
-clients that send nothing can keep others waiting for a minute. The five minutes and the 1000
-connections are defaults, and a `Config` may have others. The limits of a minute are constants
+before. On a connection of HTTP/2, the five minutes are for the oldest request that is arriving,
+from when its header fields have arrived and it is the oldest. There is no such limit while no
+request arrives, so a client that sends a ping each minute keeps its connection. It serves 1000
+connections at once, and other clients wait until one of them ends, so 1000 clients that send
+nothing can keep others waiting for a minute. The five minutes and the 1000 connections are
+defaults, and a `Config` may have others. The limits of a minute are constants
 (`tcp/internal/limit/`).
 
 When the server closes a connection after a response, it first ends only what it sends, and drops what
@@ -282,8 +288,10 @@ limits are, and none says that the server keeps them, or that the client gets th
 
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
 request, answers the requests that have begun to arrive, and returns. The limits above hold for the
-clients that it waits for. There is none for handlers. The theorems do not say which connections it
-closes, or that it returns; tests do.
+clients that it waits for. On a connection of HTTP/2, `ServeAll` refuses requests that begin after
+that, and the others have five minutes together. It ends such a connection with a GOAWAY frame, also
+when a client has taken too long, so that the client knows which requests it can send again. Handlers
+have no limit. The theorems do not say which connections it closes, or that it returns; tests do.
 
 A handler can connect to other servers with `tcp.Dial` (`tcp/dial.go`), and then has other functions to
 send and receive than the server has for its clients. Each call waits for at most a minute. The
