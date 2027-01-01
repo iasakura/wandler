@@ -1,0 +1,7 @@
+# The source of randomness, and the end of the program, are trusted
+# (Wandler/TrustedCode/github_com/iasakura/wandler/cmd/tickets.lean). They are all that uses the
+# standard library, except package time.
+translate = ["!*", "main", "newTicket", "hex"]
+trusted = ["random", "fail"]
+imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/examples/tickets",
+  "github.com/iasakura/wandler/tcp", "time"]

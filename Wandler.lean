@@ -13,6 +13,7 @@ import Wandler.Framework.Prod
 import Wandler.Framework.Pure
 import Wandler.Framework.Steps
 import Wandler.App.Clock
+import Wandler.App.ClockAdequacy
 import Wandler.App.Contract
 import Wandler.App.Mux
 import Wandler.Examples.DocsDbProof
@@ -25,6 +26,7 @@ import Wandler.Examples.WriteSkew
 import Wandler.Examples.ExpiryServer
 import Wandler.Examples.TicketsHistory
 import Wandler.Examples.TicketsProof
+import Wandler.Examples.TicketsServer
 import Wandler.Spec.Serve
 import Wandler.Proof.Clock
 import Wandler.Proof.Mux
