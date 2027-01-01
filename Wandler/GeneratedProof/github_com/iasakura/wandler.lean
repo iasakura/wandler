@@ -657,6 +657,63 @@ noncomputable instance h2Conn_access_store_streams (l : Loc) (v : github_com.ias
 end def_
 end h2Conn
 
+namespace Health
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.Assumptions]
+
+noncomputable instance Health_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.Health where
+  typedPointstoDef l v dq := iprop(
+    "mu" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Health go!"mu" l) v.mu' dq ∗
+    "stopping" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Health go!"stopping" l) v.stopping' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance Health_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.Health github_com.iasakura.wandler.Health.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance Health_access_load_mu (l : Loc) (v : github_com.iasakura.wandler.Health) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Health go!"mu" l) v.mu' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Health go!"mu" l) v.mu' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Health_access_store_mu (l : Loc) (v : github_com.iasakura.wandler.Health) (mu' : _root_.Perennial.sync.Mutex) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Health go!"mu" l) v.mu' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Health go!"mu" l) mu' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with mu' := mu' } : github_com.iasakura.wandler.Health) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Health_access_load_stopping (l : Loc) (v : github_com.iasakura.wandler.Health) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Health go!"stopping" l) v.stopping' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Health go!"stopping" l) v.stopping' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Health_access_store_stopping (l : Loc) (v : github_com.iasakura.wandler.Health) (stopping' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Health go!"stopping" l) v.stopping' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Health go!"stopping" l) stopping' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with stopping' := stopping' } : github_com.iasakura.wandler.Health) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end Health
+
 namespace Field
 section def_
 

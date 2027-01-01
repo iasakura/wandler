@@ -19,6 +19,11 @@
 //	./shop -driver pgx -dsn postgres://localhost/shop -numbered -listen localhost:8082
 //
 // scripts/demo-shop.sh does this, and kills and restarts a server while it waits for the provider.
+//
+// A load balancer asks GET /healthz whether to send requests to a server. On SIGTERM the server answers
+// 503 there, goes on for the time of -drain, closes its listener, answers the requests that have begun
+// to arrive, and ends. Set -drain to more than the time in which the load balancer notices the 503.
+// scripts/update-shop.sh restarts two servers one after the other in this way, under load.
 package main
 
 import (
@@ -27,6 +32,10 @@ import (
 	"encoding/binary"
 	"flag"
 	"log"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/iasakura/wandler"
 	"github.com/iasakura/wandler/examples/shop"
@@ -42,7 +51,14 @@ func main() {
 		fail("cannot listen on " + address)
 		return
 	}
-	wandler.Serve(l, shop.New("localhost:8081", newToken, halt), wandler.Config{})
+	health := wandler.NewHealth()
+	go func() {
+		waitForSignal()
+		health.Stop()
+		waitForBalancers()
+		tcp.CloseListener(l)
+	}()
+	wandler.Serve(l, shop.New("localhost:8081", newToken, halt, health), wandler.Config{})
 }
 
 // newToken returns 128 random bits in hexadecimal.
@@ -69,6 +85,22 @@ func random() uint64 {
 	return binary.LittleEndian.Uint64(b[:])
 }
 
+// waitForSignal returns when the program is asked to end. Asked again, the program ends at once.
+func waitForSignal() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
+	<-c
+	signal.Stop(c)
+}
+
+// drain is the flag -drain. Only connect writes it, before main starts the goroutine that reads it.
+var drain time.Duration
+
+// waitForBalancers returns when the load balancers have noticed that the server is about to end.
+func waitForBalancers() {
+	time.Sleep(drain)
+}
+
 // fail ends the program with a message.
 func fail(message string) {
 	log.Fatal(message)
@@ -91,6 +123,7 @@ func connect() string {
 	table := flag.String("table", "kv", "the table")
 	numbered := flag.Bool("numbered", false, "parameters are written $1, $2 (PostgreSQL), not ?")
 	connections := flag.Int("connections", 20, "how many connections to the database may be open")
+	flag.DurationVar(&drain, "drain", 0, "on SIGTERM, how long to answer 503 to GET /healthz before the listener closes")
 	flag.Parse()
 	if *driver == "" {
 		m := store.NewMemory()

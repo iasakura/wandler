@@ -4327,6 +4327,66 @@ noncomputable def h2ResponseFields.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty)))) (Pair (Var "out") (Var "$r0"))))))))))))
   (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty)))) (Var "$res0"))))))))
 
+/-- go: health.go:17:6 -/
+noncomputable def NewHealth.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV BAnon
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Health.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Health.ty)))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "$r0" (App (Val (GoInstruction (GoAlloc Health.ty))) (App (Val (GoInstruction (CompositeLiteral Health.ty))) (LiteralValue [])))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Health.ty)))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Health.ty)))) (Var "$res0")))))
+
+/-- Stop makes Serving return false from now on.
+
+    go: health.go:22:18 -/
+noncomputable def Health.Stop.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "h"
+  (Lam BAnon
+  (Seq (App (Val exceptionDo)
+  (Let "h" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Health.ty)))) (Var "h"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Unlock"))) (App (Val (GoInstruction (StructFieldRef Health.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Health.ty)))) (Var "h")))) (Val #())))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (App (Val (GoInstruction (StructFieldRef Health.ty go!"stopping"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Health.ty)))) (Var "h"))) (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Lock"))) (App (Val (GoInstruction (StructFieldRef Health.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Health.ty)))) (Var "h")))) (Val #()))))))
+  (Val #()))))
+
+/-- Serving says whether load balancers should send requests here.
+
+    go: health.go:29:18 -/
+noncomputable def Health.Serving.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "h"
+  (Lam BAnon
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "h" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Health.ty)))) (Var "h"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef Health.ty go!"stopping"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Health.ty)))) (Var "h"))))
+  (Let "stopping" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "stopping")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Unlock"))) (App (Val (GoInstruction (StructFieldRef Health.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Health.ty)))) (Var "h")))) (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "stopping") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Lock"))) (App (Val (GoInstruction (StructFieldRef Health.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Health.ty)))) (Var "h")))) (Val #()))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
+
 /-- refusal is the body of the response with this verdict as its status.
 
     go: message.go:35:6 -/

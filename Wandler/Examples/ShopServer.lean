@@ -139,6 +139,18 @@ theorem wp_fail (message : GoString) :
   iapply HΦ; itrivial
 
 omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] in
+theorem wp_waitForSignal :
+    {{ (True : IProp GF) }} (App (Val (@! waitForSignal)) (Val #())) {{ RET #(); True }} := by
+  wp_start
+  iapply HΦ; itrivial
+
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] in
+theorem wp_waitForBalancers :
+    {{ (True : IProp GF) }} (App (Val (@! waitForBalancers)) (Val #())) {{ RET #(); True }} := by
+  wp_start
+  iapply HΦ; itrivial
+
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] in
 /-- `halt` does not return. -/
 theorem halt_isStop : ⊢ examples.shop.isStop (GF := GF) (functions halt []) := by
   unfold examples.shop.isStop
@@ -174,8 +186,17 @@ theorem wp_main :
     wp_apply wp_fail
     iapply HΦ; itrivial
   wp_auto
+  ipersist l
+  wp_apply wandler.wp_NewHealth as %health #Hhealth
+  ipersist health
+  wp_apply wp_fork
+  · wp_apply wp_waitForSignal
+    wp_apply wandler.wp_Health_Stop $$ [$Hhealth]
+    wp_apply wp_waitForBalancers
+    wp_apply wandler.wp_CloseListener
+    ipureintro; simp
   have newServer := examples.shop.wp_New (GF := GF) (sem := sem) settings initial names
-    (functions newToken []) (functions halt [])
+    (functions newToken []) (functions halt []) health
   rw [show ascii "localhost:8081" = go!"localhost:8081" from rfl] at newServer
   wp_apply newServer $$ [] as %s #Hserver
   · iframe #

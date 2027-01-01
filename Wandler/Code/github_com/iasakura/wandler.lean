@@ -253,6 +253,29 @@ attribute [instance] h2Conn.TypeAssumptions.type_repr
   h2Conn.TypeAssumptions.ptr_sendable_unfold
   h2Conn.TypeAssumptions.ptr_write_unfold
 
+class Health.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying Health.underlying Health
+  underlying : go.UnderlyingDirectedEq Health.ty Health.underlying
+  get_mu : ∀ (x : Health), go.IsGoStepPureDetTagged under (StructFieldGet Health.underlying go!"mu") #x (Val #(x.mu'))
+  set_mu : ∀ (x : Health) (y : _root_.Perennial.sync.Mutex), go.IsGoStepPureDetTagged under (StructFieldSet Health.underlying go!"mu") (PairV #x #y) (Val #(({ x with mu' := y } : Health)))
+  get_stopping : ∀ (x : Health), go.IsGoStepPureDetTagged under (StructFieldGet Health.underlying go!"stopping") #x (Val #(x.stopping'))
+  set_stopping : ∀ (x : Health) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet Health.underlying go!"stopping") (PairV #x #y) (Val #(({ x with stopping' := y } : Health)))
+  method_set : go.MethodSetIs Health.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Health.ty) [(go!"Serving", (some (go.signature.Signature [] false [go.bool]))), (go!"Stop", (some (go.signature.Signature [] false [])))]
+  ptr_Serving_unfold : MethodUnfold (go.GoType.PointerType Health.ty) go!"Serving" Health.Serving.impl
+  ptr_Stop_unfold : MethodUnfold (go.GoType.PointerType Health.ty) go!"Stop" Health.Stop.impl
+
+attribute [instance] Health.TypeAssumptions.type_repr
+  Health.TypeAssumptions.underlying
+  Health.TypeAssumptions.get_mu
+  Health.TypeAssumptions.set_mu
+  Health.TypeAssumptions.get_stopping
+  Health.TypeAssumptions.set_stopping
+  Health.TypeAssumptions.method_set
+  Health.TypeAssumptions.ptr_method_set
+  Health.TypeAssumptions.ptr_Serving_unfold
+  Health.TypeAssumptions.ptr_Stop_unfold
+
 class Field.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   type_repr : go.TypeReprUnderlying Field.underlying Field
   underlying : go.UnderlyingDirectedEq Field.ty Field.underlying
@@ -601,6 +624,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   dateCache_instance : dateCache.TypeAssumptions
   h2Stream_instance : h2Stream.TypeAssumptions
   h2Conn_instance : h2Conn.TypeAssumptions
+  Health_instance : Health.TypeAssumptions
   Field_instance : Field.TypeAssumptions
   Request_instance : Request.TypeAssumptions
   Mux_instance : Mux.TypeAssumptions
@@ -654,6 +678,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   h2ExpectsContinue_unfold : FuncUnfold h2ExpectsContinue [] h2ExpectsContinue.impl
   isH2Trailer_unfold : FuncUnfold isH2Trailer [] isH2Trailer.impl
   h2ResponseFields_unfold : FuncUnfold h2ResponseFields [] h2ResponseFields.impl
+  NewHealth_unfold : FuncUnfold NewHealth [] NewHealth.impl
   refusal_unfold : FuncUnfold refusal [] refusal.impl
   parseHead_unfold : FuncUnfold parseHead [] parseHead.impl
   resolveTarget_unfold : FuncUnfold resolveTarget [] resolveTarget.impl
@@ -746,6 +771,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.dateCache_instance
   Assumptions.h2Stream_instance
   Assumptions.h2Conn_instance
+  Assumptions.Health_instance
   Assumptions.Field_instance
   Assumptions.Request_instance
   Assumptions.Mux_instance
@@ -799,6 +825,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.h2ExpectsContinue_unfold
   Assumptions.isH2Trailer_unfold
   Assumptions.h2ResponseFields_unfold
+  Assumptions.NewHealth_unfold
   Assumptions.refusal_unfold
   Assumptions.parseHead_unfold
   Assumptions.resolveTarget_unfold
