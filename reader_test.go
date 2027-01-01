@@ -11,7 +11,7 @@ import (
 const post = "POST /a HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nabc"
 const get = "GET /b HTTP/1.1\r\nHost: x\r\n\r\n"
 const chunkedHead = "POST /c HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
-const chunks = chunkedHead + "3\r\nabc\r\n0A\r\n0123456789\r\n00\r\n\r\n"
+const chunks = chunkedHead + "3\r\nabc\r\n0A;a=\"b;\"\r\n0123456789\r\n00 ;c\r\nX: y\r\nZ:\r\n\r\n"
 
 // A reader gives the same requests wherever the stream is cut.
 func TestReaderPieces(t *testing.T) {
@@ -89,8 +89,9 @@ func chunkedRequest(size, chunk int) string {
 // The same for a chunked body: a chunk that has been read leaves buf, and no chunk is copied again
 // when others arrive.
 func TestChunkedReaderIsLinear(t *testing.T) {
-	const size, piece = 1 << 20, 100
-	for _, chunk := range []int{1, 1 << 10, size} {
+	const piece = 100
+	for _, c := range [][2]int{{1 << 17, 1}, {1 << 20, 1 << 10}, {1 << 20, 1 << 20}} {
+		size, chunk := c[0], c[1]
 		stream := chunkedRequest(size, chunk)
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
@@ -118,11 +119,12 @@ func TestChunkedReaderIsLinear(t *testing.T) {
 	}
 }
 
-// The time to read a chunked body is proportional to its length, whether it has many chunks or
-// arrives in many pieces. For 128 times the length, time that grows with the square of the length is
-// 128 times what is proportional. The limit is 10 times that, as caches make short bodies faster.
+// The time to read a chunked body is proportional to its length, whether the length is that of its
+// data, of a chunk extension or of trailer fields, and whether it arrives at once or in many pieces.
+// For 128 times the length, time that grows with the square of the length is 128 times what is
+// proportional. The limit is 10 times that, as caches make short bodies faster.
 func TestChunkedReaderTime(t *testing.T) {
-	const size, factor = 1 << 13, 128
+	const factor = 128
 	// The least time of five, or the first that is over the limit.
 	read := func(stream string, piece int, limit time.Duration) time.Duration {
 		best := time.Hour
@@ -144,19 +146,34 @@ func TestChunkedReaderTime(t *testing.T) {
 		}
 		return best
 	}
+	long := func(n int) string { return strings.Repeat("x", n) }
 	for _, c := range []struct {
-		name               string
-		short, long, piece int // the bytes of a chunk, in the short and in the long body, and of a piece
+		name   string
+		size   int // what the function gets for the short body
+		piece  int
+		stream func(n int) string
 	}{
-		{"chunks of a byte, at once", 1, 1, 1 << 30},
-		{"chunks of a byte, in pieces", 1, 1, 100},
-		{"one chunk, in pieces", size, factor * size, 100},
+		{"chunks of a byte, at once", 1 << 10, 1 << 30, func(n int) string { return chunkedRequest(n, 1) }},
+		{"chunks of a byte, in pieces", 1 << 10, 100, func(n int) string { return chunkedRequest(n, 1) }},
+		{"one chunk, in pieces", 1 << 13, 100, func(n int) string { return chunkedRequest(n, n) }},
+		{"a chunk extension, in pieces", 1 << 12, 100, func(n int) string {
+			return chunkedHead + "1;" + long(n) + "\r\nx\r\n0\r\n\r\n"
+		}},
+		{"a chunk with a long extension, in pieces", 1 << 12, 100, func(n int) string {
+			return chunkedHead + fmt.Sprintf("%x;", n) + long(n) + "\r\n" + long(n) + "\r\n0\r\n\r\n"
+		}},
+		{"a trailer field, in pieces", 1 << 12, 100, func(n int) string {
+			return chunkedHead + "0\r\nx: " + long(n) + "\r\n\r\n"
+		}},
+		{"trailer fields, in pieces", 1 << 10, 100, func(n int) string {
+			return chunkedHead + "0\r\n" + strings.Repeat("x:\r\n", n) + "\r\n"
+		}},
 	} {
-		short := read(chunkedRequest(size, c.short), c.piece, time.Hour)
+		short := read(c.stream(c.size), c.piece, time.Hour)
 		limit := 10 * factor * short
-		long := read(chunkedRequest(factor*size, c.long), c.piece, limit)
-		t.Logf("%s: %v for %d bytes, %v for %d times as many", c.name, short, size, long, factor)
-		if long > limit {
+		took := read(c.stream(factor*c.size), c.piece, limit)
+		t.Logf("%s: %v, and %v for %d times the length", c.name, short, took, factor)
+		if took > limit {
 			t.Errorf("%s: more than %v", c.name, limit)
 		}
 	}

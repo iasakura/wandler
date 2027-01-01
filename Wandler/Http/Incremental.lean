@@ -3,8 +3,9 @@ How a request can be read while its bytes arrive, without reading them again.
 
 `parseRequest` reads all bytes of a request at once. Here it is taken apart: what is known when a
 part of the head has been searched for its end (`Searched`), when the head has been read
-(`HeadRead`), and when chunks of a chunked body have been read (`ChunksRead`). All three stay true
-when more bytes arrive.
+(`HeadRead`), when a part of a line of a chunked body has been searched for its end
+(`LineSearched`), and when a part of a chunked body has been read (`ChunksRead`). All of them stay
+true when more bytes arrive.
 -/
 module
 
@@ -141,79 +142,252 @@ theorem ne_nil (h : HeadRead bs r kind rest) : bs ≠ [] := by
 
 end HeadRead
 
-/-! ## The chunks of a body -/
+/-! ## The end of a line of a chunked body -/
 
-theorem readChunksFuel_eq {fuel fuel' : Nat} {body bs : Bytes} (h : bs.length ≤ fuel)
-    (h' : bs.length ≤ fuel') : readChunksFuel fuel body bs = readChunksFuel fuel' body bs := by
-  induction fuel generalizing fuel' body bs with
-  | zero =>
-    obtain rfl : bs = [] := List.length_eq_zero_iff.1 (by omega)
-    rw [readChunksFuel_step h, readChunksFuel_step h']; rfl
+/-- No CRLF starts in the first `n` bytes of `bs`, whatever arrives after `bs`. -/
+def LineSearched (bs : Bytes) (n : Nat) : Prop :=
+  ∀ x line rest : Bytes, cutCrlf (bs ++ x) = some (line, rest) → n ≤ line.length
+
+theorem lineSearched_zero (bs : Bytes) : LineSearched bs 0 := fun _ _ _ _ => Nat.zero_le _
+
+theorem LineSearched.append {bs : Bytes} {n : Nat} (h : LineSearched bs n) (d : Bytes) :
+    LineSearched (bs ++ d) n :=
+  fun x line rest cut => h (d ++ x) line rest (by rwa [← List.append_assoc])
+
+/-- After a search without success, only the last byte is searched again. -/
+theorem lineSearched_all {bs : Bytes} (h : cutCrlf bs = none) : LineSearched bs (bs.length - 1) :=
+  fun _ _ _ cut => by have := cutCrlf_late h cut; omega
+
+/-- The first CRLF is not after another one. -/
+theorem cutCrlf_le (before after : Bytes) :
+    ∃ line rest, cutCrlf (before ++ (crlf ++ after)) = some (line, rest) ∧
+      line.length ≤ before.length := by
+  induction before with
+  | nil => exact ⟨[], after, by simp [cutCrlf, crlf], Nat.le_refl _⟩
+  | cons b before ih =>
+    obtain ⟨line, rest, cut, short⟩ := ih
+    rw [List.cons_append, cutCrlf]
+    split
+    · exact ⟨[], _, rfl, Nat.zero_le _⟩
+    · exact ⟨b :: line, rest, by rw [cut]; rfl, Nat.succ_le_succ short⟩
+
+theorem LineSearched.le {bs : Bytes} {n : Nat} (h : LineSearched bs n) : n ≤ bs.length := by
+  obtain ⟨line, rest, cut, short⟩ := cutCrlf_le bs []
+  exact Nat.le_trans (h _ _ _ cut) short
+
+/-- The search has found a CRLF: it is the first one. -/
+theorem LineSearched.found {before after : Bytes}
+    (h : LineSearched (before ++ (crlf ++ after)) before.length) :
+    cutCrlf (before ++ (crlf ++ after)) = some (before, after) := by
+  obtain ⟨line, rest, cut, short⟩ := cutCrlf_le before after
+  have long := h [] line rest (by rwa [List.append_nil])
+  have same := cutCrlf_some cut
+  rw [List.append_assoc] at same
+  obtain ⟨rfl, same⟩ := List.append_inj same (Nat.le_antisymm long short)
+  rw [cut, List.append_cancel_left (List.append_cancel_left same)]
+
+/-- The search goes on by one byte. -/
+theorem LineSearched.step {before after : Bytes} {b c : Byte}
+    (h : LineSearched (before ++ b :: c :: after) before.length) (hbc : ¬ [b, c] = crlf) :
+    LineSearched (before ++ b :: c :: after) (before.length + 1) := by
+  intro x line rest cut
+  refine Nat.lt_of_le_of_ne (h x line rest cut) fun same => hbc ?_
+  have whole := cutCrlf_some cut
+  rw [List.append_assoc, List.append_assoc] at whole
+  have := (List.append_inj whole same).2
+  simp only [crlf, List.cons_append, List.nil_append, List.cons.injEq] at this
+  rw [this.1, this.2.1]; rfl
+
+/-- The search has come to the end. -/
+theorem LineSearched.none {bs : Bytes} {n : Nat} (h : LineSearched bs n) (hn : bs.length < n + 2) :
+    cutCrlf bs = none := by
+  cases cut : cutCrlf bs with
+  | none => rfl
+  | some found =>
+    obtain ⟨line, rest⟩ := found
+    have long := h [] line rest (by rwa [List.append_nil])
+    have whole := congrArg List.length (cutCrlf_some cut)
+    simp only [List.length_append, show crlf.length = 2 from rfl] at whole
+    omega
+
+/-! ## A chunked body, part by part -/
+
+theorem readTrailersFuel_eq {fuel fuel' left : Nat} {body bs : Bytes} (h : bs.length < fuel)
+    (h' : bs.length < fuel') :
+    readTrailersFuel fuel left body bs = readTrailersFuel fuel' left body bs := by
+  induction fuel generalizing fuel' left bs with
+  | zero => omega
   | succ fuel ih =>
-    rw [readChunksFuel_step h, readChunksFuel_step h']
-    cases hs : readChunkSize bs with
+    rw [readTrailersFuel_step h, readTrailersFuel_step h']
+    cases hl : readLine left bs with
     | more => rfl
     | bad => rfl
-    | done n rest =>
-      have := readChunkSize_lt hs
+    | done line rest =>
+      have := (readLine_length hl).1
       dsimp only
-      rw [Nat.add_sub_cancel, ih (by rw [List.length_drop]; omega)
-        (fuel' := fuel' - 1) (by rw [List.length_drop]; omega)]
+      rw [Nat.add_sub_cancel, ih (by omega) (fuel' := fuel' - 1) (by omega)]
 
-/-- `readChunks` reads one chunk, and then the others. -/
-theorem readChunks_eq (body bs : Bytes) :
-    readChunks body bs = match readChunkSize bs with
+/-- `readTrailers` reads one line, and then the others. -/
+theorem readTrailers_eq (left : Nat) (body bs : Bytes) :
+    readTrailers left body bs = match readLine left bs with
       | .more => .more
       | .bad => .bad
-      | .done n rest =>
-        if n = 0 then readEnd body rest
-        else if maxBody < body.length + n then .bad
-        else if rest.length < n + 2 then .more
-        else if (rest.drop n).take 2 = crlf then
-          readChunks (body ++ rest.take n) (rest.drop (n + 2))
+      | .done line rest =>
+        if line = [] then .done body rest
+        else if (readField line).isSome then readTrailers (left - (line.length + 2)) body rest
         else .bad := by
-  rw [readChunks, readChunksFuel_step (Nat.le_refl _)]
-  cases hs : readChunkSize bs with
+  rw [readTrailers, readTrailersFuel_step (Nat.lt_succ_self _)]
+  cases hl : readLine left bs with
   | more => rfl
   | bad => rfl
-  | done n rest =>
-    have := readChunkSize_lt hs
+  | done line rest =>
+    have := (readLine_length hl).1
     dsimp only
-    rw [readChunks, readChunksFuel_eq (fuel' := (rest.drop (n + 2)).length)
-      (by rw [List.length_drop]; omega) (Nat.le_refl _)]
+    rw [readTrailers, readTrailersFuel_eq (fuel' := rest.length + 1) (by omega) (by omega)]
 
-/-- `bs` starts with the head of the request `r`, and then with chunks that have the data `data`.
-`rest` follows them, and is read as the rest of the body, whatever arrives after `bs`. -/
-def ChunksRead (bs : Bytes) (r : Request) (data rest : Bytes) : Prop :=
-  bs ≠ [] ∧ data.length ≤ maxBody ∧
-    ∀ x : Bytes, parseRequest (bs ++ x) = (readChunks data (rest ++ x)).asBodyOf r
+theorem readChunksFuel_eq {fuel fuel' left : Nat} {body bs : Bytes} (h : bs.length < fuel)
+    (h' : bs.length < fuel') :
+    readChunksFuel fuel left body bs = readChunksFuel fuel' left body bs := by
+  induction fuel generalizing fuel' left body bs with
+  | zero => omega
+  | succ fuel ih =>
+    rw [readChunksFuel_step h, readChunksFuel_step h']
+    cases hl : readLine left bs with
+    | more => rfl
+    | bad => rfl
+    | done line rest =>
+      have := (readLine_length hl).1
+      dsimp only
+      cases readChunkSize line with
+      | none => rfl
+      | some n =>
+        dsimp only
+        rw [Nat.add_sub_cancel, ih (by rw [List.length_drop]; omega)
+          (fuel' := fuel' - 1) (by rw [List.length_drop]; omega)]
+
+/-- What `readChunks` does after the first line of a chunk of `size` bytes: it reads the data of the
+chunk, and then the other chunks. -/
+def readData (size left : Nat) (body bs : Bytes) : Parse Bytes :=
+  if bs.length < size + 2 then .more
+  else if (bs.drop size).take 2 = crlf then
+    readChunks (left - 2) (body ++ bs.take size) (bs.drop (size + 2))
+  else .bad
+
+/-- `readChunks` reads one line, and then what follows it. -/
+theorem readChunks_eq (left : Nat) (body bs : Bytes) :
+    readChunks left body bs = match readLine left bs with
+      | .more => .more
+      | .bad => .bad
+      | .done line rest =>
+        match readChunkSize line with
+        | none => .bad
+        | some size =>
+          if size = 0 then readTrailers (left - (line.length + 2)) body rest
+          else if maxBody < body.length + size then .bad
+          else readData size (left - (line.length + 2)) body rest := by
+  rw [readChunks, readChunksFuel_step (Nat.lt_succ_self _)]
+  cases hl : readLine left bs with
+  | more => rfl
+  | bad => rfl
+  | done line rest =>
+    have := (readLine_length hl).1
+    dsimp only
+    cases readChunkSize line with
+    | none => rfl
+    | some size =>
+      dsimp only
+      rw [readData, readChunks, Nat.sub_sub, readChunksFuel_eq
+        (fuel' := (rest.drop (size + 2)).length + 1) (by rw [List.length_drop]; omega) (by omega)]
+
+/-- How far a chunked body has been read. -/
+structure ChunkState where
+  /-- The last chunk has been read. What follows is the trailer fields and the empty line. -/
+  ended : Bool
+  /-- If not 0: the first line of a chunk with so many bytes of data has been read. What follows is
+  its data. -/
+  size : Nat
+  /-- How many more bytes that are not data the body may have. -/
+  left : Nat
+  /-- The data of the chunks that have been read. -/
+  data : Bytes
+
+namespace ChunkState
+
+/-- Nothing has been read. -/
+def start : ChunkState := ⟨false, 0, maxOverhead, []⟩
+
+/-- The rest of the body. -/
+def read (c : ChunkState) (bs : Bytes) : Parse Bytes :=
+  if c.ended then readTrailers c.left c.data bs
+  else if c.size = 0 then readChunks c.left c.data bs
+  else readData c.size c.left c.data bs
+
+/-- After a line of `n` bytes, not counting its CRLF. -/
+def afterLine (c : ChunkState) (n : Nat) : ChunkState := { c with left := c.left - (n + 2) }
+
+/-- `bs` has one more part of the body, and `rest` follows it: whatever arrives, the body is read
+from the state `c` at `bs` as from the state `next` at `rest`. -/
+def Step (c : ChunkState) (bs : Bytes) (next : ChunkState) (rest : Bytes) : Prop :=
+  ∀ x : Bytes, c.read (bs ++ x) = next.read (rest ++ x)
+
+/-- The first line of a chunk. -/
+theorem step_size {left size : Nat} {data bs line rest : Bytes}
+    (hline : readLine left bs = .done line rest) (hsize : readChunkSize line = some size)
+    (hmax : data.length + size ≤ maxBody) :
+    Step ⟨false, 0, left, data⟩ bs
+      ⟨decide (size = 0), size, left - (line.length + 2), data⟩ rest := by
+  intro x
+  simp only [read, Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq]
+  rw [readChunks_eq, readLine_done x hline]
+  simp only [hsize]
+  split
+  · rfl
+  · exact ite_eq_right (by omega)
+
+/-- The data of a chunk. -/
+theorem step_data {left : Nat} {data chunk after : Bytes} (hchunk : chunk.length ≠ 0) :
+    Step ⟨false, chunk.length, left, data⟩ (chunk ++ (crlf ++ after))
+      ⟨false, 0, left - 2, data ++ chunk⟩ after := by
+  intro x
+  simp only [read, Bool.false_eq_true, ↓reduceIte, hchunk]
+  rw [readData, ite_eq_right (by simp [crlf])]
+  simp [crlf, ← List.drop_drop]
+
+/-- A trailer field. -/
+theorem step_trailer {c : ChunkState} {bs line rest : Bytes} (hended : c.ended = true)
+    (hline : readLine c.left bs = .done line rest) (hne : line ≠ [])
+    (hfield : (readField line).isSome) : Step c bs (c.afterLine line.length) rest := by
+  intro x
+  simp only [read, afterLine, hended, ↓reduceIte]
+  rw [readTrailers_eq, readLine_done x hline]
+  simp only [hne, hfield, ↓reduceIte]
+
+end ChunkState
+
+/-- `bs` starts with the head of the request `r`, and then with a part of a chunked body. It has
+been read up to the state `c`. `rest` follows, and is read from there, whatever arrives after
+`bs`. -/
+def ChunksRead (bs : Bytes) (r : Request) (c : ChunkState) (rest : Bytes) : Prop :=
+  bs ≠ [] ∧ ∀ x : Bytes, parseRequest (bs ++ x) = (c.read (rest ++ x)).asBodyOf r
 
 theorem HeadRead.chunksRead {bs rest : Bytes} {r : Request} (h : HeadRead bs r .chunked rest) :
-    ChunksRead bs r [] rest :=
-  ⟨h.ne_nil, Nat.zero_le _, fun x => (h.append x).parse⟩
+    ChunksRead bs r .start rest :=
+  ⟨h.ne_nil, fun x => (h.append x).parse⟩
 
 namespace ChunksRead
-variable {bs data rest : Bytes} {r : Request}
+variable {bs rest : Bytes} {r : Request} {c : ChunkState}
 
-theorem append (h : ChunksRead bs r data rest) (d : Bytes) :
-    ChunksRead (bs ++ d) r data (rest ++ d) :=
-  ⟨by simp [h.1], h.2.1, fun x => by rw [List.append_assoc, List.append_assoc, h.2.2]⟩
+theorem append (h : ChunksRead bs r c rest) (d : Bytes) : ChunksRead (bs ++ d) r c (rest ++ d) :=
+  ⟨by simp [h.1], fun x => by rw [List.append_assoc, List.append_assoc, h.2]⟩
 
-/-- The chunks do not have to be read again. -/
-theorem parse (h : ChunksRead bs r data rest) :
-    parseRequest bs = (readChunks data rest).asBodyOf r := by
-  simpa using h.2.2 []
+/-- What has been read does not have to be read again. -/
+theorem parse (h : ChunksRead bs r c rest) : parseRequest bs = (c.read rest).asBodyOf r := by
+  simpa using h.2 []
 
-/-- One more chunk has been read. -/
-theorem next (h : ChunksRead bs r data rest) {chunk after : Bytes}
-    (hsize : readChunkSize rest = .done chunk.length (chunk ++ (crlf ++ after)))
-    (hpos : chunk.length ≠ 0) (hmax : data.length + chunk.length ≤ maxBody) :
-    ChunksRead bs r (data ++ chunk) after := by
-  refine ⟨h.1, by rwa [List.length_append], fun x => ?_⟩
-  rw [h.2.2, readChunks_eq, readChunkSize_done x hsize]
-  dsimp only
-  rw [ite_eq_right hpos, ite_eq_right (by omega), ite_eq_right (by simp [crlf])]
-  simp [crlf, ← List.drop_drop]
+/-- One more part has been read. -/
+theorem next (h : ChunksRead bs r c rest) {c' : ChunkState} {rest' : Bytes}
+    (step : c.Step rest c' rest') : ChunksRead bs r c' rest' :=
+  ⟨h.1, fun x => by rw [h.2, step]⟩
 
 end ChunksRead
 
