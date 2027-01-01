@@ -31,6 +31,7 @@ import Wandler.App.Clock
 import Wandler.App.ClockAdequacy
 import Wandler.App.Contract
 import Wandler.App.Mux
+import Wandler.App.ServerStreams
 import Wandler.Dial.Adequacy
 import Wandler.Dial.CallsAdequacy
 import Wandler.Examples.DocsDbNodes
@@ -82,6 +83,7 @@ import Wandler.Proof.Mux
 import Wandler.Proof.Number
 import Wandler.Proof.Serve
 import Wandler.Proof.Settings
+import Wandler.Proof.StreamApp
 import Wandler.Proof.H2
 import Wandler.Proof.H2Message
 import Wandler.Proof.H2Message.Expect

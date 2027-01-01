@@ -44,7 +44,7 @@ def HttpServer.all (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] (l
     HttpServer GF A where
   history := historyOf limits H2.hpack
   -- nothing is said of the parts of responses
-  stream history := (historyOf limits H2.hpack history).map .whole
+  Parts _ := True
   invariant names := httpInvAll limits (Contract.ofApp A names).onWire
   persistent _ := inferInstance
   start names := by
@@ -56,7 +56,7 @@ def HttpServer.all (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] (l
     imod ofApp_wire_good_all A names limits networkHistory $$ Hinv Happ Hnet with %good
     imodintro
     ipureintro
-    exact ⟨good, partsFit_nil.whole _⟩
+    exact ⟨good, trivial⟩
   next _ _ _ := .rfl
 
 end server

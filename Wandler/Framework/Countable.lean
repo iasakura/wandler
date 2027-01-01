@@ -4,6 +4,7 @@ Requests, responses and events can be the values of ghost state, which needs cou
 module
 
 public import Perennial.Proof.ProofPrelude
+public import Wandler.Http.Stream
 public import Wandler.Net.Specs
 
 @[expose] public section
@@ -51,5 +52,20 @@ instance event_countable : Pos.Countable Event :=
   .ofInjective (fun e => Pos.Countable.encode e.code) fun e e' h => by
     have h := Pos.encode_inj h
     cases e <;> cases e' <;> simp_all [Event.code]
+
+/-- The same for an event of the history with the parts of responses. -/
+def StreamEvent.code : StreamEvent → Event ⊕ (ReqId × ((Nat × List Field) ⊕ Bytes))
+  | .whole event => .inl event
+  | .head i ⟨status, fields⟩ => .inr (i, .inl (status, fields))
+  | .data i content => .inr (i, .inr content)
+
+instance streamEvent_countable : Pos.Countable StreamEvent :=
+  .ofInjective (fun e => Pos.Countable.encode e.code) fun e e' h => by
+    have h := Pos.encode_inj h
+    have same {head head' : ResponseHead} (status : head.status = head'.status)
+        (fields : head.fields = head'.fields) : head = head' := by
+      cases head; cases head'; cases status; cases fields; rfl
+    cases e <;> cases e' <;> simp_all [StreamEvent.code]
+    exact same h.2.1 h.2.2
 
 end Wandler

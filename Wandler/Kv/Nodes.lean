@@ -102,7 +102,7 @@ theorem HttpServer.invariants_alloc {A : App} [Pos.Countable A.State] [Pos.Count
       (∀ w, extsGlobalCtx (GF := serverGF) w ={⊤,∅}=∗
         ⌜(Wf (server.history (extGlobal tcpExt w)) ∧
           A.ProducesOnWire (server.history (extGlobal tcpExt w))) ∧
-          PartsFit A.ProducesOnWire (server.stream (extGlobal tcpExt w))⌝) := by
+          server.Parts (extGlobal tcpExt w)⌝) := by
   iintro Hg
   -- a local ghost state, only to state the invariants with
   imod goose_local_init (G := G) 2 (by omega) default g ⟨trivial, trivial, trivial⟩
@@ -136,7 +136,7 @@ theorem HttpServer.adequacy_database_nodes {A : App} [Pos.Countable A.State]
     {history : List NetEvent} {system : DistCfg}
     (execution : DbNodesExecution program store history system) :
     ((Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
-        PartsFit A.ProducesOnWire (server.stream history)) ∧
+        server.Parts history) ∧
       ∀ (node : Nat) (threads : List Expr) (σ : state),
         system.nodes[node]? = some (threads, σ) →
         ∀ thread ∈ threads,
@@ -181,7 +181,7 @@ theorem HttpServer.adequacy_database_nodes {A : App} [Pos.Countable A.State]
   · refine goose_dist_crash_invariance (GF := serverGF) (n + 1) (n + 2) nodes g
       (fun w => (Wf (server.history (extGlobal tcpExt w)) ∧
         A.ProducesOnWire (server.history (extGlobal tcpExt w))) ∧
-        PartsFit A.ProducesOnWire (server.stream (extGlobal tcpExt w)))
+        server.Parts (extGlobal tcpExt w))
       ⟨trivial, trivial, trivial⟩ initLocal (fun {_} _ => server.restart Stores) ?_ ?_ n κs
       system steps (by omega) oneThread below
     · intro G _

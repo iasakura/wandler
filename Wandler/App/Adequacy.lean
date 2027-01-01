@@ -77,7 +77,7 @@ theorem HttpServer.adequacy_on [GooseGpreS GF] {A : App} [Pos.Countable A.State]
     (run : RealNsteps steps ([program], ((σ, g) : CfgState)) observations (threads, machine)) :
     ((Wf (server.history (extGlobal tcpExt machine.2.globalWorld)) ∧
         A.ProducesOnWire (server.history (extGlobal tcpExt machine.2.globalWorld))) ∧
-        PartsFit A.ProducesOnWire (server.stream (extGlobal tcpExt machine.2.globalWorld))) ∧
+        server.Parts (extGlobal tcpExt machine.2.globalWorld)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   -- the resources of `A`, from the empty record of the network
   have resources [hG : HeapGS .hasLC GF] :
@@ -102,7 +102,7 @@ theorem HttpServer.adequacy_on [GooseGpreS GF] {A : App} [Pos.Countable A.State]
   · refine goose_invariance (GF := GF) (steps + 1) (steps + 2) program σ g
       (fun w => (Wf (server.history (extGlobal tcpExt w)) ∧
         A.ProducesOnWire (server.history (extGlobal tcpExt w))) ∧
-        PartsFit A.ProducesOnWire (server.stream (extGlobal tcpExt w)))
+        server.Parts (extGlobal tcpExt w))
       initGlobal initLocal ?_ run (by omega) oneThread below
     intro hG _ _ Hlctx
     iintro Hg Hl Hgs _
@@ -230,7 +230,7 @@ theorem HttpServer.adequacy {A : App} [Pos.Countable A.State] [Pos.Countable A.R
     {history : List NetEvent} {threads : List Expr} {machine : CfgState}
     (execution : Execution program history threads machine) :
     ((Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
-        PartsFit A.ProducesOnWire (server.stream history)) ∧
+        server.Parts history) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, start, steps, rfl⟩ := execution
   refine server.adequacy_on program σ g ⟨trivial, trivial⟩ ⟨trivial, trivial⟩

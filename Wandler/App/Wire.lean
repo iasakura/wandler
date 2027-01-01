@@ -71,7 +71,7 @@ theorem ofApp_wire_produces (history : List Event) :
   unfold App.isApp
   imod inv_acc (E := ⊤ ∖ ↑httpN) (N := appN) appN_sub $$ Happ with ⟨>Hbody, -⟩
   unfold App.body
-  icases Hbody with ⟨%H, %state, %log, Hh', -, -, ⟨%trace, %Hrun, %HT⟩, -⟩
+  icases Hbody with ⟨%H, %stream, %state, %log, Hh', -, -, -, ⟨%trace, %Hrun, %HT, -⟩, -⟩
   icases ghostVar_agree _ _ _ _ _ $$ Hh Hh' with %Heq
   subst Heq
   iapply fupd_mask_intro_discard Std.LawfulSet.empty_subset
@@ -86,12 +86,12 @@ theorem ofApp_wire_possible {history : List Event}
   rw [onWire_inv, Contract.toOrdered_inv]
   iintro ⟨%answers, Hanswers, %Hwire⟩
   rw [ofApp_inv]
-  icases Hanswers with ⟨Hh, #Happ⟩
+  icases Hanswers with ⟨Hh, Hp, #Happ⟩
   iapply ofApp_wire_produces A names history $$ Happ
   inext
   iexists answers
   rw [ofApp_inv]
-  iframe Hh Happ
+  iframe Hh Hp Happ
   ipureintro; exact Hwire
 
 /-- `ofApp_wire_good`, with the parts of responses: each belongs to a response that the model could

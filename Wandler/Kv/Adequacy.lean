@@ -138,7 +138,7 @@ theorem HttpServer.adequacy_database {A : App} [Pos.Countable A.State] [Pos.Coun
     {history : List NetEvent} {threads : List Expr} {machine : CfgState}
     (execution : DbExecution program store history threads machine) :
     ((Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
-        PartsFit A.ProducesOnWire (server.stream history)) ∧
+        server.Parts history) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, start, steps, rfl⟩ := execution
   refine server.adequacy_on program σ g ⟨trivial, trivial, trivial⟩
@@ -269,7 +269,7 @@ theorem HttpServer.adequacy_database_crash {A : App} [Pos.Countable A.State]
     {history : List NetEvent} {threads : List Expr} {machine : CfgState}
     (execution : DbCrashExecution program store history threads machine) :
     ((Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
-        PartsFit A.ProducesOnWire (server.stream history)) ∧
+        server.Parts history) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, didCrash, start, steps, rfl⟩ := execution
   have below : RealCrashThreadsBelow program (n + 2) n ([program], ((σ, g) : CfgState)) :=
@@ -282,7 +282,7 @@ theorem HttpServer.adequacy_database_crash {A : App} [Pos.Countable A.State]
         (∀ w, extsGlobalCtx (GF := serverGF) w ={⊤,∅}=∗
           ⌜(Wf (server.history (extGlobal tcpExt w)) ∧
             A.ProducesOnWire (server.history (extGlobal tcpExt w))) ∧
-            PartsFit A.ProducesOnWire (server.stream (extGlobal tcpExt w))⌝) := by
+            server.Parts (extGlobal tcpExt w)⌝) := by
     iintro Hg Hgs
     icases dbStart g.globalWorld $$ Hg with ⟨Hh, Hs⟩
     rw [show extGlobal tcpExt g.globalWorld = [] from start.history,
@@ -309,7 +309,7 @@ theorem HttpServer.adequacy_database_crash {A : App} [Pos.Countable A.State]
   · refine goose_crash_invariance (GF := serverGF) (n + 1) (n + 2) program σ g
       (fun w => (Wf (server.history (extGlobal tcpExt w)) ∧
         A.ProducesOnWire (server.history (extGlobal tcpExt w))) ∧
-        PartsFit A.ProducesOnWire (server.stream (extGlobal tcpExt w)))
+        server.Parts (extGlobal tcpExt w))
       ⟨trivial, trivial, trivial⟩ ⟨trivial, trivial, trivial⟩ (server.restart Stores) ?_ ?_ steps
       (by omega) start.threads below
     · intro hG _ _ _
