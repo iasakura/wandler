@@ -216,15 +216,18 @@ func unavailable(w *wandler.ResponseWriter) {
 }
 
 // tries is how many times a request does a transaction, if it fails because another one has changed what it
-// has read. What a transaction here reads changes three times at most: an order is placed once and settled
-// once, and a session ends once. So the fourth try does not fail for that reason. This is also why no key
-// is locked with kv.GetForUpdate.
+// has read. What a transaction here reads changes three times at most while it is tried: an order is placed
+// once and settled once, and a session ends once. So the fourth try does not fail for that reason, although
+// many requests may be about the same order. This is also why no key is locked with kv.GetForUpdate. The
+// database may refuse a transaction for other reasons.
 const tries uint64 = 4
 
 // transact does the transaction f, and says whether it was committed: see retry.Do. If not, nothing was
 // written, and what f has found out may be wrong. If the database cannot say, transact does not return.
 //
-// All tries are for the time that the request has read from the clock, which is the one in the response.
+// All tries are for the time that the request has read from the clock, which is the one that the response
+// shows. So a session that is over by another clock in the meantime may still be used, as if the first try
+// had been slow.
 func (s *Server) transact(f func(t uint64) bool) bool {
 	outcome := retry.Do(tries, f)
 	if outcome == kv.Unknown {

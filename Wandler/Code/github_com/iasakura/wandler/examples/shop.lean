@@ -692,9 +692,11 @@ noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
 /-- transact does the transaction f, and says whether it was committed: see retry.Do. If not, nothing was
     written, and what f has found out may be wrong. If the database cannot say, transact does not return.
 
-    All tries are for the time that the request has read from the clock, which is the one in the response.
+    All tries are for the time that the request has read from the clock, which is the one that the response
+    shows. So a session that is over by another clock in the meantime may still be used, as if the first try
+    had been slow.
 
-    go: shop.go:228:18 -/
+    go: shop.go:231:18 -/
 noncomputable def Server.transact.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "f"
@@ -723,7 +725,7 @@ noncomputable def Server.transact.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "outcome") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
-/-- go: shop.go:239:18 -/
+/-- go: shop.go:242:18 -/
 noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -855,7 +857,7 @@ noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))
   (Val #())))))))
 
-/-- go: shop.go:267:18 -/
+/-- go: shop.go:270:18 -/
 noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -939,7 +941,7 @@ noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
 /-- userOf reads, in the transaction t, who has the session token at the time now. If the session is over,
     userOf ends it: from the commit of t on it is over for every server, whatever their clocks show.
 
-    go: shop.go:289:6 -/
+    go: shop.go:292:6 -/
 noncomputable def userOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -1050,7 +1052,7 @@ noncomputable def userOf.impl [GooseExts] [GoGlobalContext] : val :=
 /-- tenantOf reads, in the transaction t, the tenant of the user who has the session token at the time
     now. It ends a session that is over, as userOf does.
 
-    go: shop.go:305:6 -/
+    go: shop.go:308:6 -/
 noncomputable def tenantOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -1122,7 +1124,7 @@ noncomputable def tenantOf.impl [GooseExts] [GoGlobalContext] : val :=
 /-- place places the order unless it is there, in one transaction. If the order then waits for the
     provider, place returns its tenant. Otherwise it answers the request and returns false.
 
-    go: shop.go:316:18 -/
+    go: shop.go:319:18 -/
 noncomputable def Server.place.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1362,7 +1364,7 @@ noncomputable def Server.place.impl [GooseExts] [GoGlobalContext] : val :=
 /-- settle notes the outcome of the order, unless it has one, in one transaction. It answers with the
     outcome that is then in the database.
 
-    go: shop.go:361:18 -/
+    go: shop.go:364:18 -/
 noncomputable def Server.settle.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1442,7 +1444,7 @@ noncomputable def Server.settle.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- writeOutcome answers with the state of an order that is settled.
 
-    go: shop.go:379:6 -/
+    go: shop.go:382:6 -/
 noncomputable def writeOutcome.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "state"
@@ -1478,7 +1480,7 @@ noncomputable def writeOutcome.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))))
   (Val #()))))
 
-/-- go: shop.go:392:18 -/
+/-- go: shop.go:395:18 -/
 noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1637,7 +1639,7 @@ noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
 /-- ask sends message to the server at address, and returns its answer, a line. It returns false if
     there is none.
 
-    go: shop.go:429:6 -/
+    go: shop.go:432:6 -/
 noncomputable def ask.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "address"
   (Lam "message"
@@ -1726,7 +1728,7 @@ noncomputable def ask.impl [GooseExts] [GoGlobalContext] : val :=
 /-- readLine receives from c until a newline is the last byte, and returns all that it received. It
     gives up after 100 bytes.
 
-    go: shop.go:445:6 -/
+    go: shop.go:448:6 -/
 noncomputable def readLine.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "c"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))

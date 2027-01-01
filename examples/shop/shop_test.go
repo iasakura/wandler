@@ -570,7 +570,7 @@ func TestConcurrent(t *testing.T) {
 	}
 }
 
-// A transaction that fails fewer times than it is tried is none that the client sees, but for the time.
+// A client does not notice a transaction that fails fewer times than it is tried.
 func TestTriesAgain(t *testing.T) {
 	db, p, send := start(t, rand.Text, unexpected(t))
 	check := checker(t, send)
@@ -593,7 +593,7 @@ func TestTriesAgain(t *testing.T) {
 	if got := p.calls(); len(got) != 1 {
 		t.Errorf("the provider was asked %q", got)
 	}
-	// Here each transaction of the PUT fails, the one that places the order and the one that settles it.
+	// Here the second transaction of the PUT fails, the one that settles the order.
 	db.failCommits(store.Failed, 1, tries-1)
 	check("PUT", "/orders/k2", alice, "5", 200, "paid\n")
 	db.failCommits(store.Failed, 0, tries-1)
