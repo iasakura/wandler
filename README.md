@@ -402,7 +402,7 @@ response. `cmd/shop` avoids this behind a load balancer. On SIGTERM it first ans
 more requests, and then the listener closes. In the model, `GET /healthz` is an action that changes
 nothing and may have either answer at any time, so no theorem says when it is 503. Measured with
 `scripts/update-shop.sh`: 24 replacements of a server with `-drain=500ms`, under load, lost none of
-27546 requests, and 6 replacements without it lost 159 of 5133.
+78671 requests, and 6 replacements without it lost 295 of 14790.
 
 A handler sees the address of the client in `Request.RemoteAddr`. The model says nothing about it: the
 theorems hold whatever the addresses are, and none is about them.
