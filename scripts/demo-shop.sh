@@ -91,9 +91,9 @@ start() { # start PORT PROGRAM ARGUMENTS...: sets $server to the process
   await curl -s "localhost:$1"
 }
 start_current() { # start_current PORT: starts cmd/shop
-  start "$1" shop "-listen=localhost:$1" -provider=localhost:8081 -driver=pgx -numbered=true "-dsn=$dsn"
+  start "$1" shop "-listen=localhost:$1" -provider=localhost:8081 -driver=pgx -postgres=true "-dsn=$dsn"
 }
-start 8080 shopv1 -listen localhost:8080 -driver pgx -numbered -dsn "$dsn"
+start 8080 shopv1 -listen localhost:8080 -driver pgx -postgres -dsn "$dsn"
 first=$server
 start_current 8082
 second=$server

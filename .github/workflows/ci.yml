@@ -40,18 +40,20 @@ jobs:
           test -z "$(git status --porcelain)"
       - name: Go tests
         run: |
-          test -z "$(gofmt -l ./*.go tcp clock hpack h2 kv snapkv settings cmd examples)"
+          test -z "$(gofmt -l ./*.go internal tcp clock hpack h2 kv snapkv settings cmd examples)"
           go vet ./*.go
-          go vet ./tcp/... ./clock ./hpack ./h2 ./kv/... ./snapkv/... ./settings ./cmd/... ./examples/...
+          go vet ./internal/... ./tcp/... ./clock ./hpack ./h2 ./kv/... ./snapkv/... ./settings ./cmd/... ./examples/...
           go test -race . ./tcp/... ./clock ./hpack ./h2 ./kv/... ./snapkv/... ./settings ./cmd/... ./examples/...
         env:
           WANDLER_MODEL: ${{ github.workspace }}/.lake/build/bin/model
-      # The database on a real PostgreSQL, and two processes of cmd/shop that use it.
+      # The database on a real PostgreSQL, whose histories the Lean model has to explain, and two processes
+      # of cmd/shop that use it.
       - name: Go tests with PostgreSQL
         run: |
-          go vet -tags pgx ./kv/store ./cmd/shop
-          go test -race -tags pgx -v -run Postgres ./kv/store ./cmd/shop
+          go vet -tags pgx ./kv/store ./kv/retry ./cmd/docsdb ./cmd/shop ./cmd/shopv1
+          go test -race -tags pgx -v -run Postgres ./kv/store ./kv/retry ./cmd/shop
         env:
+          WANDLER_MODEL: ${{ github.workspace }}/.lake/build/bin/model
           WANDLER_PG_DSN: postgres://postgres@localhost:5432/postgres
       # Once each: this checks that they run, not how fast.
       - name: Benchmarks

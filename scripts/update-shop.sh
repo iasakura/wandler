@@ -78,7 +78,7 @@ await bash -c 'exec 3<> /dev/tcp/127.0.0.1/8081'
 
 declare -A server # the process of the server on a port
 start() {         # start PORT
-  "$dir/shop" -listen="localhost:$1" -drain="$DRAIN" -driver=pgx -numbered=true \
+  "$dir/shop" -listen="localhost:$1" -drain="$DRAIN" -driver=pgx -postgres=true \
     -dsn="postgres://postgres@127.0.0.1:$PG_PORT/postgres" &
   server[$1]=$!
   pids+=("${server[$1]}")

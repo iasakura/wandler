@@ -2,9 +2,9 @@
 The functions of package kv, for the proofs of applications that keep their state in the database
 (`Wandler/Kv/App.lean`).
 
-`Get` is `App.wp_getTxn` and `Commit` is `App.wp_commitTxn`: the transaction is one action of the
-model. A proof that needs the database in another way uses the specifications of
-`Wandler/Kv/Specs.lean`.
+`Get` and `GetForUpdate` are `App.wp_getTxn`, and `Commit` is `App.wp_commitTxn`: the transaction
+is one action of the model. A proof that needs the database in another way uses the specifications
+of `Wandler/Kv/Specs.lean`.
 -/
 module
 
@@ -67,6 +67,20 @@ theorem wp_Get (A : Wandler.App) [Pos.Countable A.State] [Pos.Countable A.Result
     (txn : KvTxn) :
     {{ A.inDatabase (GF := GF) names Stores ∗ A.isApp names ∗ kvTxn t txn }}
       (App (App (App (Val (@! Get)) (Val #t)) (Val #table)) (Val #key))
+    {{ (seen : Option (Option GoString)),
+        RET (PairV #(seen.join.getD (go!"")) #seen.join.isSome);
+        kvTxn t (txn.read (table, key) seen) }} := by
+  wp_start as ⟨#Hdb, #Happ, Ht⟩
+  iapply A.wp_getTxn names Stores t table key txn Φ $$ Hdb Happ Ht
+  iintro %seen Ht
+  iapply HΦ $$ Ht
+
+/-- `GetForUpdate` has the specification of `Get`. That others wait for the key is not said here. -/
+theorem wp_GetForUpdate (A : Wandler.App) [Pos.Countable A.State] [Pos.Countable A.Result]
+    (names : AppNames) (Stores : KvStore → A.State → Prop) (t : w64) (table key : GoString)
+    (txn : KvTxn) :
+    {{ A.inDatabase (GF := GF) names Stores ∗ A.isApp names ∗ kvTxn t txn }}
+      (App (App (App (Val (@! GetForUpdate)) (Val #t)) (Val #table)) (Val #key))
     {{ (seen : Option (Option GoString)),
         RET (PairV #(seen.join.getD (go!"")) #seen.join.isSome);
         kvTxn t (txn.read (table, key) seen) }} := by

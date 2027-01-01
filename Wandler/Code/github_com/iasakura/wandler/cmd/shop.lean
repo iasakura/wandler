@@ -61,7 +61,7 @@ noncomputable def connect [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def unknown [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/shop.unknown"
 
-/-- go: main.go:66:6 -/
+/-- go: main.go:68:6 -/
 noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Seq (App (Val exceptionDo)
@@ -171,7 +171,7 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- setting returns the setting name, or otherwise if it is not set.
 
-    go: main.go:91:6 -/
+    go: main.go:93:6 -/
 noncomputable def setting.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "otherwise"
@@ -205,7 +205,7 @@ noncomputable def setting.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- newToken returns 128 random bits in hexadecimal.
 
-    go: main.go:100:6 -/
+    go: main.go:102:6 -/
 noncomputable def newToken.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -220,7 +220,7 @@ noncomputable def newToken.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- go: main.go:104:6 -/
+/-- go: main.go:106:6 -/
 noncomputable def hex.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))

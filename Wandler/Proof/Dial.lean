@@ -29,6 +29,7 @@ variable [package_sem : github_com.iasakura.wandler.tcp.Assumptions]
 variable {State Action Result : Type} [Pos.Countable State] [Pos.Countable Result]
 variable {initial : State} {step : State → Action → Result → State → Prop}
   {procedure : Wandler.Request → Procedure (CallAction Action) (CallResult Result)}
+  {environment : WithCalls State → WithCalls State → Prop}
 
 namespace github_com.iasakura.wandler.tcp
 
@@ -36,9 +37,37 @@ namespace github_com.iasakura.wandler.tcp
 theorem wp_Dial [HasExt tcpExt] (names : CallNames) (requestId : ReqId) (call : Call)
     (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
     {{ callsInv (GF := GF) State names ∗
+        (App.withCalls initial step procedure environment).isApp names.app ∗
+        (App.withCalls initial step procedure environment).remaining names.app requestId
+          (.ask call next) }}
+      (App (Val (@! Dial)) (Val #(call.address : GoString)))
+    {{ (c : w64) (ok : Bool), RET (PairV #c #ok);
+        if ok then ∃ number : Nat, onCall names c call number [] [] ∗
+          (App.withCalls initial step procedure environment).remaining names.app requestId
+            (.await number next)
+        else (App.withCalls initial step procedure environment).remaining names.app requestId
+          (next none) }} := by
+  wp_start as ⟨#Hcalls, #Happ, Hleft⟩
+  unfold Procedure.ask
+  iapply App.wp_startCall names requestId call _ Φ $$ Hcalls Happ Hleft
+  isplit
+  · iintro Hleft
+    iapply HΦ $$ %(W64 0) %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    iexact Hleft
+  · iintro %c %number Hcall Hleft
+    iapply HΦ $$ %c %true
+    simp only [↓reduceIte]
+    iexists number
+    iframe
+
+/-- `DialTLS` is `Dial` in the model. -/
+theorem wp_DialTLS [HasExt tcpExt] (names : CallNames) (requestId : ReqId) (call : Call)
+    (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
+    {{ callsInv (GF := GF) State names ∗
         (App.withCalls initial step procedure).isApp names.app ∗
         (App.withCalls initial step procedure).remaining names.app requestId (.ask call next) }}
-      (App (Val (@! Dial)) (Val #(call.address : GoString)))
+      (App (Val (@! DialTLS)) (Val #(call.address : GoString)))
     {{ (c : w64) (ok : Bool), RET (PairV #c #ok);
         if ok then ∃ number : Nat, onCall names c call number [] [] ∗
           (App.withCalls initial step procedure).remaining names.app requestId

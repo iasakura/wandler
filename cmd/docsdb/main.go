@@ -7,10 +7,11 @@
 //	curl -b token=TOKEN localhost:8080/docs/plan
 //
 // With -driver and -dsn it is a table of a database/sql database, which must exist and be filled
-// (kv/store says how, and what the database has to be). The driver has to be linked in: add a
-// file that imports it to this package. For PostgreSQL with pgx:
+// (kv/store says how, and what the database has to be). The driver has to be linked in: for
+// PostgreSQL build with the tag pgx (pgx.go), and for another database add a file like that one:
 //
-//	docsdb -driver pgx -dsn postgres://localhost/docs -numbered
+//	go build -tags pgx ./cmd/docsdb
+//	./docsdb -driver pgx -dsn postgres://localhost/docs -postgres
 //
 // Ctrl-C or SIGTERM ends the program after the requests that have begun to arrive are answered.
 //
@@ -100,7 +101,10 @@ func connect() {
 	driver := flag.String("driver", "", "the database/sql driver; without it, a database in memory")
 	dsn := flag.String("dsn", "", "the data source name for the driver")
 	table := flag.String("table", "kv", "the table")
-	numbered := flag.Bool("numbered", false, "parameters are written $1, $2 (PostgreSQL), not ?")
+	numbered := flag.Bool("numbered", false, "the database is PostgreSQL: its level SERIALIZABLE finds conflicts")
+	postgres := flag.Bool("postgres", false, "the database is PostgreSQL: lock the keys of a transaction. "+
+		"Servers that use one table must all have this flag, or none")
+	connections := flag.Int("connections", 20, "how many connections to the database may be open")
 	flag.Parse()
 	if *driver == "" {
 		m := store.NewMemory()
@@ -111,9 +115,31 @@ func connect() {
 		kv.Use(m)
 		return
 	}
-	db, err := sql.Open(*driver, *dsn)
-	if err != nil {
-		log.Fatal(err)
+	var db *sql.DB
+	switch {
+	case *postgres:
+		s, err := store.OpenPostgres(*driver, *dsn, *table)
+		if err != nil {
+			log.Fatal(err)
+		}
+		db = s.DB
+		kv.Use(s)
+	case *numbered:
+		s, err := store.OpenSerializable(*driver, *dsn, *table)
+		if err != nil {
+			log.Fatal(err)
+		}
+		db = s.DB
+		kv.Use(s)
+	default:
+		var err error
+		if db, err = sql.Open(*driver, *dsn); err != nil {
+			log.Fatal(err)
+		}
+		kv.Use(&store.SQL{DB: db, Table: *table})
 	}
-	kv.Use(&store.SQL{DB: db, Table: *table, Numbered: *numbered})
+	// Without these, database/sql opens a connection for every transaction that runs, keeps two, and
+	// gets errors when the database has no more.
+	db.SetMaxOpenConns(*connections)
+	db.SetMaxIdleConns(*connections)
 }

@@ -18,7 +18,9 @@
 //	driver         the database/sql driver; without it, a database in memory
 //	dsn            the data source name for the driver
 //	table          the table; kv if it is not set
-//	numbered       true if parameters are written $1, $2 (PostgreSQL), not ?
+//	numbered       true if the database is PostgreSQL, and its level SERIALIZABLE is to find conflicts
+//	postgres       true if the database is PostgreSQL, and the keys of a transaction are to be locked. A server
+//	               does not start while others use the table without this setting, and the other way round
 //	connections    how many connections to the database may be open; 20 if it is not set
 //	drain          on SIGTERM, how long to answer 503 to GET /healthz before the listener closes, such as
 //	               10s; 0s if it is not set
@@ -29,8 +31,8 @@
 // same provider and lifetime:
 //
 //	go build -tags pgx ./cmd/shop
-//	./shop -driver=pgx -dsn=postgres://localhost/shop -numbered=true -listen=localhost:8080
-//	./shop -driver=pgx -dsn=postgres://localhost/shop -numbered=true -listen=localhost:8082
+//	./shop -driver=pgx -dsn=postgres://localhost/shop -postgres=true -listen=localhost:8080
+//	./shop -driver=pgx -dsn=postgres://localhost/shop -postgres=true -listen=localhost:8082
 //
 // scripts/demo-shop.sh does this, and kills and restarts a server while it waits for the provider.
 //
@@ -151,7 +153,8 @@ func halt() {
 // connect tells package kv which database to use, before any transaction. In the model it does nothing:
 // the model has one database, which holds anything when the program starts.
 func connect() {
-	names := []string{"listen", "provider", "lifetime", "driver", "dsn", "table", "numbered", "connections", "drain"}
+	names := []string{"listen", "provider", "lifetime", "driver", "dsn", "table", "numbered", "postgres",
+		"connections", "drain"}
 	if argument, found := unknown(os.Args[1:], names); found {
 		log.Fatalf("%q is not an argument of this program: write -name=value, with a name of %q", argument, names)
 	}
@@ -174,19 +177,42 @@ func connect() {
 	if err != nil {
 		log.Fatal("numbered: ", err)
 	}
+	postgres, err := strconv.ParseBool(setting("postgres", "false"))
+	if err != nil {
+		log.Fatal("postgres: ", err)
+	}
 	connections, err := strconv.Atoi(setting("connections", "20"))
 	if err != nil {
 		log.Fatal("connections: ", err)
 	}
-	db, err := sql.Open(driver, settings.Get("dsn"))
-	if err != nil {
-		log.Fatal(err)
+	table := setting("table", "kv")
+	var db *sql.DB
+	switch {
+	case postgres:
+		s, err := store.OpenPostgres(driver, settings.Get("dsn"), table)
+		if err != nil {
+			log.Fatal(err)
+		}
+		db = s.DB
+		kv.Use(s)
+	case numbered:
+		s, err := store.OpenSerializable(driver, settings.Get("dsn"), table)
+		if err != nil {
+			log.Fatal(err)
+		}
+		db = s.DB
+		kv.Use(s)
+	default:
+		var err error
+		if db, err = sql.Open(driver, settings.Get("dsn")); err != nil {
+			log.Fatal(err)
+		}
+		kv.Use(&store.SQL{DB: db, Table: table})
 	}
 	// Without these, database/sql opens a connection for every transaction that runs, keeps two, and
 	// gets errors when the database has no more.
 	db.SetMaxOpenConns(connections)
 	db.SetMaxIdleConns(connections)
-	kv.Use(&store.SQL{DB: db, Table: setting("table", "kv"), Numbered: numbered})
 }
 
 // unknown returns an argument that does not set one of names, if there is one. Package settings would

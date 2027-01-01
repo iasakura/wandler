@@ -276,6 +276,108 @@ attribute [instance] Health.TypeAssumptions.type_repr
   Health.TypeAssumptions.ptr_Serving_unfold
   Health.TypeAssumptions.ptr_Stop_unfold
 
+class answerReader.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying answerReader.underlying answerReader
+  underlying : go.UnderlyingDirectedEq answerReader.ty answerReader.underlying
+  get_conn : ∀ (x : answerReader), go.IsGoStepPureDetTagged under (StructFieldGet answerReader.underlying go!"conn") #x (Val #(x.conn'))
+  set_conn : ∀ (x : answerReader) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet answerReader.underlying go!"conn") (PairV #x #y) (Val #(({ x with conn' := y } : answerReader)))
+  get_buf : ∀ (x : answerReader), go.IsGoStepPureDetTagged under (StructFieldGet answerReader.underlying go!"buf") #x (Val #(x.buf'))
+  set_buf : ∀ (x : answerReader) (y : GoSlice), go.IsGoStepPureDetTagged under (StructFieldSet answerReader.underlying go!"buf") (PairV #x #y) (Val #(({ x with buf' := y } : answerReader)))
+  get_left : ∀ (x : answerReader), go.IsGoStepPureDetTagged under (StructFieldGet answerReader.underlying go!"left") #x (Val #(x.left'))
+  set_left : ∀ (x : answerReader) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet answerReader.underlying go!"left") (PairV #x #y) (Val #(({ x with left' := y } : answerReader)))
+  method_set : go.MethodSetIs answerReader.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType answerReader.ty) [(go!"github.com/iasakura/wandler.readAnswer", (some (go.signature.Signature [go.string, AskConfig.ty] false [(go.GoType.PointerType Answer.ty), go.bool]))), (go!"github.com/iasakura/wandler.readBody", (some (go.signature.Signature [go.string, go.string, go.uint64, (go.GoType.SliceType Field.ty), AskConfig.ty] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readChunks", (some (go.signature.Signature [go.uint64] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readHead", (some (go.signature.Signature [] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readLine", (some (go.signature.Signature [] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readToEnd", (some (go.signature.Signature [go.uint64] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readTrailers", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.receive", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.wait", (some (go.signature.Signature [go.uint64] false [go.bool])))]
+  ptr_readAnswer_unfold : MethodUnfold (go.GoType.PointerType answerReader.ty) go!"readAnswer" answerReader.readAnswer.impl
+  ptr_readBody_unfold : MethodUnfold (go.GoType.PointerType answerReader.ty) go!"readBody" answerReader.readBody.impl
+  ptr_readChunks_unfold : MethodUnfold (go.GoType.PointerType answerReader.ty) go!"readChunks" answerReader.readChunks.impl
+  ptr_readHead_unfold : MethodUnfold (go.GoType.PointerType answerReader.ty) go!"readHead" answerReader.readHead.impl
+  ptr_readLine_unfold : MethodUnfold (go.GoType.PointerType answerReader.ty) go!"readLine" answerReader.readLine.impl
+  ptr_readToEnd_unfold : MethodUnfold (go.GoType.PointerType answerReader.ty) go!"readToEnd" answerReader.readToEnd.impl
+  ptr_readTrailers_unfold : MethodUnfold (go.GoType.PointerType answerReader.ty) go!"readTrailers" answerReader.readTrailers.impl
+  ptr_receive_unfold : MethodUnfold (go.GoType.PointerType answerReader.ty) go!"receive" answerReader.receive.impl
+  ptr_wait_unfold : MethodUnfold (go.GoType.PointerType answerReader.ty) go!"wait" answerReader.wait.impl
+
+attribute [instance] answerReader.TypeAssumptions.type_repr
+  answerReader.TypeAssumptions.underlying
+  answerReader.TypeAssumptions.get_conn
+  answerReader.TypeAssumptions.set_conn
+  answerReader.TypeAssumptions.get_buf
+  answerReader.TypeAssumptions.set_buf
+  answerReader.TypeAssumptions.get_left
+  answerReader.TypeAssumptions.set_left
+  answerReader.TypeAssumptions.method_set
+  answerReader.TypeAssumptions.ptr_method_set
+  answerReader.TypeAssumptions.ptr_readAnswer_unfold
+  answerReader.TypeAssumptions.ptr_readBody_unfold
+  answerReader.TypeAssumptions.ptr_readChunks_unfold
+  answerReader.TypeAssumptions.ptr_readHead_unfold
+  answerReader.TypeAssumptions.ptr_readLine_unfold
+  answerReader.TypeAssumptions.ptr_readToEnd_unfold
+  answerReader.TypeAssumptions.ptr_readTrailers_unfold
+  answerReader.TypeAssumptions.ptr_receive_unfold
+  answerReader.TypeAssumptions.ptr_wait_unfold
+
+class AskConfig.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying AskConfig.underlying AskConfig
+  underlying : go.UnderlyingDirectedEq AskConfig.ty AskConfig.underlying
+  get_TLS : ∀ (x : AskConfig), go.IsGoStepPureDetTagged under (StructFieldGet AskConfig.underlying go!"TLS") #x (Val #(x.TLS'))
+  set_TLS : ∀ (x : AskConfig) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet AskConfig.underlying go!"TLS") (PairV #x #y) (Val #(({ x with TLS' := y } : AskConfig)))
+  get_MaxHead : ∀ (x : AskConfig), go.IsGoStepPureDetTagged under (StructFieldGet AskConfig.underlying go!"MaxHead") #x (Val #(x.MaxHead'))
+  set_MaxHead : ∀ (x : AskConfig) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet AskConfig.underlying go!"MaxHead") (PairV #x #y) (Val #(({ x with MaxHead' := y } : AskConfig)))
+  get_MaxBody : ∀ (x : AskConfig), go.IsGoStepPureDetTagged under (StructFieldGet AskConfig.underlying go!"MaxBody") #x (Val #(x.MaxBody'))
+  set_MaxBody : ∀ (x : AskConfig) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet AskConfig.underlying go!"MaxBody") (PairV #x #y) (Val #(({ x with MaxBody' := y } : AskConfig)))
+  get_MaxOverhead : ∀ (x : AskConfig), go.IsGoStepPureDetTagged under (StructFieldGet AskConfig.underlying go!"MaxOverhead") #x (Val #(x.MaxOverhead'))
+  set_MaxOverhead : ∀ (x : AskConfig) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet AskConfig.underlying go!"MaxOverhead") (PairV #x #y) (Val #(({ x with MaxOverhead' := y } : AskConfig)))
+  get_Seconds : ∀ (x : AskConfig), go.IsGoStepPureDetTagged under (StructFieldGet AskConfig.underlying go!"Seconds") #x (Val #(x.Seconds'))
+  set_Seconds : ∀ (x : AskConfig) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet AskConfig.underlying go!"Seconds") (PairV #x #y) (Val #(({ x with Seconds' := y } : AskConfig)))
+  method_set : go.MethodSetIs AskConfig.ty [(go!"github.com/iasakura/wandler.withDefaults", (some (go.signature.Signature [] false [AskConfig.ty])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType AskConfig.ty) [(go!"github.com/iasakura/wandler.withDefaults", (some (go.signature.Signature [] false [AskConfig.ty])))]
+  withDefaults_unfold : MethodUnfold AskConfig.ty go!"withDefaults" AskConfig.withDefaults.impl
+  ptr_withDefaults_unfold : MethodUnfold (go.GoType.PointerType AskConfig.ty) go!"withDefaults" (LamV "$r"
+(App (Val (GoInstruction (MethodResolve AskConfig.ty go!"withDefaults"))) (App (Val (GoInstruction (GoLoad AskConfig.ty))) (Var "$r"))))
+
+attribute [instance] AskConfig.TypeAssumptions.type_repr
+  AskConfig.TypeAssumptions.underlying
+  AskConfig.TypeAssumptions.get_TLS
+  AskConfig.TypeAssumptions.set_TLS
+  AskConfig.TypeAssumptions.get_MaxHead
+  AskConfig.TypeAssumptions.set_MaxHead
+  AskConfig.TypeAssumptions.get_MaxBody
+  AskConfig.TypeAssumptions.set_MaxBody
+  AskConfig.TypeAssumptions.get_MaxOverhead
+  AskConfig.TypeAssumptions.set_MaxOverhead
+  AskConfig.TypeAssumptions.get_Seconds
+  AskConfig.TypeAssumptions.set_Seconds
+  AskConfig.TypeAssumptions.method_set
+  AskConfig.TypeAssumptions.ptr_method_set
+  AskConfig.TypeAssumptions.withDefaults_unfold
+  AskConfig.TypeAssumptions.ptr_withDefaults_unfold
+
+class Answer.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying Answer.underlying Answer
+  underlying : go.UnderlyingDirectedEq Answer.ty Answer.underlying
+  get_Status : ∀ (x : Answer), go.IsGoStepPureDetTagged under (StructFieldGet Answer.underlying go!"Status") #x (Val #(x.Status'))
+  set_Status : ∀ (x : Answer) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet Answer.underlying go!"Status") (PairV #x #y) (Val #(({ x with Status' := y } : Answer)))
+  get_Fields : ∀ (x : Answer), go.IsGoStepPureDetTagged under (StructFieldGet Answer.underlying go!"Fields") #x (Val #(x.Fields'))
+  set_Fields : ∀ (x : Answer) (y : GoSlice), go.IsGoStepPureDetTagged under (StructFieldSet Answer.underlying go!"Fields") (PairV #x #y) (Val #(({ x with Fields' := y } : Answer)))
+  get_Body : ∀ (x : Answer), go.IsGoStepPureDetTagged under (StructFieldGet Answer.underlying go!"Body") #x (Val #(x.Body'))
+  set_Body : ∀ (x : Answer) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet Answer.underlying go!"Body") (PairV #x #y) (Val #(({ x with Body' := y } : Answer)))
+  method_set : go.MethodSetIs Answer.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Answer.ty) [(go!"Header", (some (go.signature.Signature [go.string] false [go.string, go.uint64])))]
+  ptr_Header_unfold : MethodUnfold (go.GoType.PointerType Answer.ty) go!"Header" Answer.Header.impl
+
+attribute [instance] Answer.TypeAssumptions.type_repr
+  Answer.TypeAssumptions.underlying
+  Answer.TypeAssumptions.get_Status
+  Answer.TypeAssumptions.set_Status
+  Answer.TypeAssumptions.get_Fields
+  Answer.TypeAssumptions.set_Fields
+  Answer.TypeAssumptions.get_Body
+  Answer.TypeAssumptions.set_Body
+  Answer.TypeAssumptions.method_set
+  Answer.TypeAssumptions.ptr_method_set
+  Answer.TypeAssumptions.ptr_Header_unfold
+
 class Field.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   type_repr : go.TypeReprUnderlying Field.underlying Field
   underlying : go.UnderlyingDirectedEq Field.ty Field.underlying
@@ -625,6 +727,9 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   h2Stream_instance : h2Stream.TypeAssumptions
   h2Conn_instance : h2Conn.TypeAssumptions
   Health_instance : Health.TypeAssumptions
+  answerReader_instance : answerReader.TypeAssumptions
+  AskConfig_instance : AskConfig.TypeAssumptions
+  Answer_instance : Answer.TypeAssumptions
   Field_instance : Field.TypeAssumptions
   Request_instance : Request.TypeAssumptions
   Mux_instance : Mux.TypeAssumptions
@@ -680,6 +785,14 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   isH2Trailer_unfold : FuncUnfold isH2Trailer [] isH2Trailer.impl
   h2ResponseFields_unfold : FuncUnfold h2ResponseFields [] h2ResponseFields.impl
   NewHealth_unfold : FuncUnfold NewHealth [] NewHealth.impl
+  parseAnswerHead_unfold : FuncUnfold parseAnswerHead [] parseAnswerHead.impl
+  parseStatusLine_unfold : FuncUnfold parseStatusLine [] parseStatusLine.impl
+  otherFields_unfold : FuncUnfold otherFields [] otherFields.impl
+  Ask_unfold : FuncUnfold Ask [] Ask.impl
+  connect_unfold : FuncUnfold connect [] connect.impl
+  askOn_unfold : FuncUnfold askOn [] askOn.impl
+  isAskable_unfold : FuncUnfold isAskable [] isAskable.impl
+  renderRequest_unfold : FuncUnfold renderRequest [] renderRequest.impl
   refusal_unfold : FuncUnfold refusal [] refusal.impl
   parseHead_unfold : FuncUnfold parseHead [] parseHead.impl
   resolveTarget_unfold : FuncUnfold resolveTarget [] resolveTarget.impl
@@ -775,6 +888,9 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.h2Stream_instance
   Assumptions.h2Conn_instance
   Assumptions.Health_instance
+  Assumptions.answerReader_instance
+  Assumptions.AskConfig_instance
+  Assumptions.Answer_instance
   Assumptions.Field_instance
   Assumptions.Request_instance
   Assumptions.Mux_instance
@@ -830,6 +946,14 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.isH2Trailer_unfold
   Assumptions.h2ResponseFields_unfold
   Assumptions.NewHealth_unfold
+  Assumptions.parseAnswerHead_unfold
+  Assumptions.parseStatusLine_unfold
+  Assumptions.otherFields_unfold
+  Assumptions.Ask_unfold
+  Assumptions.connect_unfold
+  Assumptions.askOn_unfold
+  Assumptions.isAskable_unfold
+  Assumptions.renderRequest_unfold
   Assumptions.refusal_unfold
   Assumptions.parseHead_unfold
   Assumptions.resolveTarget_unfold

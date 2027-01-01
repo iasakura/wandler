@@ -198,6 +198,7 @@ theorem examples_docsdb_initialize' (table : GoString → IProp GF)
   iframe Hown
   iintro Hown
   wp_auto
+  wp_apply kv.retry.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hretry⟩
   wp_apply kv.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hkv⟩
   wp_apply wandler.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
   iframe Hown
@@ -237,6 +238,8 @@ def table (package : GoString) : IProp GF :=
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.h2
   else if package = pkg_id.github_com.iasakura.wandler.kv then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv
+  else if package = pkg_id.github_com.iasakura.wandler.kv.retry then
+    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv.retry
   else if package = pkg_id.sync then isPkgInit (PROP := IProp GF) pkg_id.sync
   else if package = pkg_id.sync.atomic then isPkgInit (PROP := IProp GF) pkg_id.sync.atomic
   else if package = pkg_id.internal.gomodel then
@@ -260,6 +263,7 @@ theorem table_ok :
   have hpack : table (GF := GF) pkg_id.github_com.iasakura.wandler.hpack = isPkgInit _ := rfl
   have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.h2 = isPkgInit _ := rfl
   have h5 : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv = isPkgInit _ := rfl
+  have hretry : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv.retry = isPkgInit _ := rfl
   have h6 : table (GF := GF) pkg_id.sync = isPkgInit _ := rfl
   have h7 : table (GF := GF) pkg_id.sync.atomic = isPkgInit _ := rfl
   have h8 : table (GF := GF) pkg_id.internal.gomodel = isPkgInit _ := rfl
