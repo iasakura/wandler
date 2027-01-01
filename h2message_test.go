@@ -424,9 +424,13 @@ func checkTime(t *testing.T, name string, factor int, small func(), large func()
 func TestH2RequestTime(t *testing.T) {
 	const factor = 128
 	for _, c := range largeSections {
+		want := complete
+		if c.name == "lengths" { // refused, once they are counted
+			want = malformed
+		}
 		read := func(fields []hpack.Field) func() {
 			return func() {
-				if verdict, _ := readH2Request(fields, false, "", 0); verdict != complete {
+				if verdict, _ := readH2Request(fields, false, "", 0); verdict != want {
 					t.Fatalf("%s: verdict %d", c.name, verdict)
 				}
 			}
