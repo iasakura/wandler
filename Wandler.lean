@@ -34,3 +34,7 @@ import Wandler.Proof.Serve
 import Wandler.Proof.Hpack
 import Wandler.Proof.Kv
 import Wandler.Proof.Url
+import Wandler.Proof.SnapKv
+import Wandler.SnapKv.Adequacy
+import Wandler.Examples.DocsSnapProof
+import Wandler.Examples.DocsSnapServer

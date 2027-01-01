@@ -34,6 +34,19 @@ theorem routedProcedure_perm {routes routes' : List (Route (RouteProcedure Actio
   funext request
   rw [routedProcedure, routedProcedure, routing_perm perm unambiguous]
 
+/-- To do something else for every procedure of the routes, and nothing else for a response, is to do it
+for the procedure of the request. -/
+theorem routedProcedure_map {Action' Result' : Type}
+    (change : Procedure Action Result → Procedure Action' Result')
+    (respond : ∀ response : Response, change (.respond response) = .respond response)
+    (routes : List (Route (RouteProcedure Action Result))) (request : Request) :
+    routedProcedure (routes.map (Route.map fun procedure request values =>
+      change (procedure request values))) request = change (routedProcedure routes request) := by
+  rw [routedProcedure, routedProcedure, routing_map]
+  cases routing routes request with
+  | found _ _ => rfl
+  | refused response => exact (respond response).symm
+
 /-- To know something of what a request does, look at each route, and at the responses of the `Mux`. -/
 theorem routedProcedure_cases (routes : List (Route (RouteProcedure Action Result)))
     (request : Request) :
