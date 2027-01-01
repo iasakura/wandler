@@ -79,6 +79,27 @@ theorem wp_secretFits (stored password : GoString) (Φ : val → IProp GF) :
   iapply wp_value'
   iexact HΦ
 
+theorem wp_secretDigest (token : GoString) (Φ : val → IProp GF) :
+    Φ #(Secret.digest token)
+    ⊢ WP (ExternalOp secretExt.name "Digest" (Val #token)) @ s; E {{ Φ }} := by
+  iintro HΦ
+  iapply wp_extStep "Digest" #token Φ (by simp)
+  iintro %σ %l %g Hheap Hl Hg
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hclose
+  isplitr
+  · ipureintro
+    exact ⟨_, σ, _, g, rfl, rfl, rfl, token, rfl, rfl⟩
+  inext
+  iintro %e' %σ' %l' %g' %Hst _
+  obtain ⟨rfl, rfl, rfl, token', Hargs, rfl⟩ := Hst
+  obtain rfl := go.intoVal_inj (V := GoString) Hargs
+  imod Hclose
+  imodintro
+  iframe Hheap Hl Hg
+  iapply wp_value'
+  iexact HΦ
+
 end lifting
 
 end Wandler

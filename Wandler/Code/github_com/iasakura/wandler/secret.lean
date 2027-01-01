@@ -31,6 +31,9 @@ opaque saltSize [GooseExts] [GoGlobalContext] : val
 
 opaque sumSize [GooseExts] [GoGlobalContext] : val
 
+noncomputable def Digest [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/secret.Digest"
+
 noncomputable def Hash [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/secret.Hash"
 
@@ -70,9 +73,11 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
 
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  Digest_unfold : FuncUnfold Digest [] Digest.impl
   Fits_unfold : FuncUnfold Fits [] Fits.impl
 
-attribute [instance] Assumptions.Fits_unfold
+attribute [instance] Assumptions.Digest_unfold
+  Assumptions.Fits_unfold
 
 end github_com.iasakura.wandler.secret
 

@@ -1,4 +1,5 @@
-// Package secret lets a program know whether a password is right without keeping the password.
+// Package secret lets a program know whether a password is right without keeping the password, and find a session by its
+// token without keeping the token.
 //
 // What is kept is a text that Hash makes from the password. Whoever reads the text can only find the password
 // by trying, and each try takes as long as a login: the text has the result of PBKDF2 (RFC 8018)
@@ -11,8 +12,9 @@
 // at least, work in Fits at a time. Other calls wait.
 //
 // It is trusted. Proofs use the model in Wandler/Secret/Impl.lean instead of this code, so this code must do nothing
-// the model does not allow: Fits is a function of its two arguments. Nothing more is known of it. So no theorem
-// says that it is true for the right password and false for the others: tests do.
+// the model does not allow: Fits is a function of its two arguments, and Digest one of its argument. Nothing more is known
+// of them. So no theorem says that Fits is true for the right password and false for the others, nor that two tokens
+// have two digests.
 package secret
 
 import (
@@ -37,6 +39,14 @@ const (
 
 // slots has one element for each call of Fits that is at work.
 var slots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
+
+// Digest returns the SHA-256 of token in hexadecimal. A program keeps it instead of a token that it has made at random.
+// Whoever reads it cannot find the token, as there are too many to try: that holds for 128 random bits, and not for a
+// password.
+func Digest(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
 
 // Hash returns a text for password, which Fits accepts with password. It is another one each time.
 func Hash(password string) string {

@@ -20,6 +20,7 @@ import (
 	"github.com/iasakura/wandler/examples/shop"
 	"github.com/iasakura/wandler/kv"
 	"github.com/iasakura/wandler/kv/store"
+	"github.com/iasakura/wandler/secret"
 	"github.com/iasakura/wandler/tcp"
 )
 
@@ -327,10 +328,10 @@ func TestSessions(t *testing.T) {
 	if alice == "" || again == "" || alice == again {
 		t.Fatalf("tokens %q, %q", alice, again)
 	}
-	ends, user, _ := strings.Cut(db.get("sessions", alice), " ")
+	ends, user, _ := strings.Cut(db.get("sessions", secret.Digest(alice)), " ")
 	now := time.Now().Unix()
 	if at, err := strconv.ParseInt(ends, 10, 64); err != nil || user != "alice" || at < now+lifetime-60 || now+lifetime+60 < at {
-		t.Errorf("at %d, the session of alice is %q", now, db.get("sessions", alice))
+		t.Errorf("at %d, the session of alice is %q", now, db.get("sessions", secret.Digest(alice)))
 	}
 	check("PUT", "/orders/a", alice, "5", 200, "paid\n")
 	check("POST", "/logout", alice, "", 200, "Logged out\n")
@@ -338,7 +339,7 @@ func TestSessions(t *testing.T) {
 	check("GET", "/orders/a", alice, "", 403, forbidden)
 	check("PUT", "/orders/a", alice, "5", 403, forbidden)
 	check("GET", "/orders/a", again, "", 200, "paid 5\n")
-	if got := db.get("sessions", alice); got != "" {
+	if got := db.get("sessions", secret.Digest(alice)); got != "" {
 		t.Errorf("after the logout, the session of alice is %q", got)
 	}
 
@@ -357,6 +358,7 @@ func TestExpiry(t *testing.T) {
 	db, _, send := start(t, rand.Text, unexpected(t))
 	check := checker(t, send)
 	now := time.Now().Unix()
+	digest := secret.Digest("t")
 	in := func(seconds int64) string { return fmt.Sprint(now+seconds, " alice") }
 	for _, c := range []struct {
 		method, path, body string
@@ -366,27 +368,32 @@ func TestExpiry(t *testing.T) {
 		{"PUT", "/orders/a", "5", 200, "paid\n"}, {"GET", "/orders/a", "", 200, "paid 5\n"},
 		{"POST", "/logout", "", 200, "Logged out\n"},
 	} {
-		db.Set("sessions", "t", in(60))
+		db.Set("sessions", digest, in(60))
 		check(c.method, c.path, "t", c.body, c.status, c.answer)
 		for _, over := range []string{in(-60), in(-1000), "0 alice"} {
-			db.Set("sessions", "t", over)
+			db.Set("sessions", digest, over)
 			check(c.method, c.path, "t", c.body, 403, forbidden)
-			if got := db.get("sessions", "t"); got != "" {
+			if got := db.get("sessions", digest); got != "" {
 				t.Errorf("%s %s: the session that is over is %q", c.method, c.path, got)
 			}
 			check(c.method, c.path, "t", c.body, 403, forbidden)
 		}
 		// If the transaction fails, the client is not told that the session is over.
-		db.Set("sessions", "t", in(-60))
+		db.Set("sessions", digest, in(-60))
 		db.failCommits(store.Failed, 0, tries)
 		check(c.method, c.path, "t", c.body, 503, unavailable)
-		if got := db.get("sessions", "t"); got != in(-60) {
+		if got := db.get("sessions", digest); got != in(-60) {
 			t.Errorf("%s %s: after the failure, the session is %q", c.method, c.path, got)
 		}
 	}
+	// What the database keeps is not a token, and a token that it has as it is opens nothing.
+	db.Set("sessions", digest, in(60))
+	check("GET", "/orders/a", digest, "", 403, forbidden)
+	db.Set("sessions", "u", in(60))
+	check("GET", "/orders/a", "u", "", 403, forbidden)
 	// Rows that the shop does not write are no sessions.
 	for _, row := range []string{"+alice", "alice", fmt.Sprint(now + 60), "x alice", " alice", "-1 alice"} {
-		db.Set("sessions", "t", row)
+		db.Set("sessions", digest, row)
 		check("GET", "/orders/a", "t", "", 403, forbidden)
 	}
 	// Names may have spaces.
