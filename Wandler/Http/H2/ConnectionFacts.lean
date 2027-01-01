@@ -151,25 +151,53 @@ theorem IsRequest.unique {fields : List Field} {content : Bytes} {request reques
   rfl
 
 open Classical in
-/-- The request that fields and content are, if Wandler serves it. -/
-noncomputable def arrival (fields : List Field) (content : Bytes) : Option Request :=
-  if h : ∃ request, IsRequest fields content request ∧ Supported request then some h.choose
-  else none
+/-- The request that fields and content are, if Wandler serves it, or the reason to refuse it. -/
+noncomputable def arrival (limits : Limits) (fields : List Field) (content : Bytes) :
+    Except Refusal Request :=
+  if limits.head < Hpack.listSize fields then .error .headTooLong
+  else if limits.body < content.length then .error .bodyTooLong
+  else if h : ∃ request, IsRequest fields content request ∧ Supported limits fields request then
+    .ok h.choose
+  else .error .malformed
 
-theorem arrives_iff {fields : List Field} {content : Bytes} {request : Option Request} :
-    Arrives fields content request ↔ request = arrival fields content := by
+/-- The content of a request is its body. -/
+theorem IsRequest.body_eq {fields : List Field} {content : Bytes} {request : Request}
+    (h : IsRequest fields content request) : request.body = content := by
+  cases h; rfl
+
+theorem arrives_iff {limits : Limits} {fields : List Field} {content : Bytes}
+    {request : Except Refusal Request} :
+    Arrives limits fields content request ↔ request = arrival limits fields content := by
   unfold arrival
   constructor
   · intro arrives
-    cases request with
-    | none => rw [dite_eq_right fun ⟨request, h⟩ => arrives request h]
-    | some request =>
-      have h : ∃ request, IsRequest fields content request ∧ Supported request := ⟨request, arrives⟩
-      rw [dite_eq_left h, arrives.1.unique h.choose_spec.1]
+    match request, arrives with
+    | .ok request, arrives =>
+      have h : ∃ request, IsRequest fields content request ∧ Supported limits fields request :=
+        ⟨request, arrives⟩
+      have body := arrives.2.body
+      rw [arrives.1.body_eq] at body
+      rw [ite_eq_right (Nat.not_lt.2 arrives.2.head), ite_eq_right (Nat.not_lt.2 body),
+        dite_eq_left h, arrives.1.unique h.choose_spec.1]
+    | .error .headTooLong, long =>
+      have long : limits.head < Hpack.listSize fields := long
+      rw [ite_eq_left long]
+    | .error .bodyTooLong, ⟨fits, long⟩ =>
+      rw [ite_eq_right (Nat.not_lt.2 fits), ite_eq_left long]
+    | .error .malformed, ⟨fits, fitsBody, noRequest⟩ =>
+      rw [ite_eq_right (Nat.not_lt.2 fits), ite_eq_right (Nat.not_lt.2 fitsBody),
+        dite_eq_right fun ⟨request, h⟩ => noRequest request h]
   · rintro rfl
     split
-    · next h => exact h.choose_spec
-    · next h => exact fun request both => h ⟨request, both⟩
+    · next long => exact long
+    · next fits =>
+      split
+      · next long => exact ⟨Nat.not_lt.1 fits, long⟩
+      · next fitsBody =>
+        split
+        · next h => exact h.choose_spec
+        · next h =>
+          exact ⟨Nat.not_lt.1 fits, Nat.not_lt.1 fitsBody, fun request both => h ⟨request, both⟩⟩
 
 /-! ## A block is read in at most one way -/
 
@@ -188,7 +216,7 @@ noncomputable def decode (hpack : Compression) (table : hpack.Table) (block : By
     some h.choose
   else none
 
-variable {hpack : Compression}
+variable {limits : Limits} {hpack : Compression}
 
 theorem isFieldBlock_of_decode {table after : hpack.Table} {block : Bytes} {fields : List Field}
     (h : decode hpack table block = some (fields, after)) :
@@ -228,8 +256,8 @@ theorem decode_eq_none {table : hpack.Table} {block : Bytes} :
 /-! ## What a piece of the client does, as a function -/
 
 /-- What a field block does. -/
-noncomputable def receiveBlock (hpack : Compression) (state : State hpack.Table) (stream : Nat)
-    (endStream : Bool) (block : Bytes) : Outcome hpack.Table :=
+noncomputable def receiveBlock (limits : Limits) (hpack : Compression) (state : State hpack.Table)
+    (stream : Nat) (endStream : Bool) (block : Bytes) : Outcome hpack.Table :=
   match decode hpack state.client.decoder block with
   | none => .error .compressionError
   | some (fields, decoder) =>
@@ -238,8 +266,12 @@ noncomputable def receiveBlock (hpack : Compression) (state : State hpack.Table)
       if endStream = true then
         .next
           ({ state.client with decoder, lastStream := stream }.setRequest stream
-            (.arrived (arrival fields [])))
-          (state.server.hears stream (arrival fields []))
+            (.arrived (arrival limits fields [])))
+          (state.server.hears stream (arrival limits fields []))
+      else if limits.head < Hpack.listSize fields then
+        .next
+          ({ state.client with decoder, lastStream := stream }.setRequest stream .refused)
+          (state.server.hears stream (.error .headTooLong))
       else
         .next
           ({ state.client with decoder, lastStream := stream }.setRequest stream
@@ -252,26 +284,33 @@ noncomputable def receiveBlock (hpack : Compression) (state : State hpack.Table)
         if endStream = true then
           .next
             ({ state.client with decoder }.setRequest stream
-              (.arrived (if IsTrailerSection fields then arrival requestFields content else none)))
+              (.arrived
+                (if IsTrailerSection fields then arrival limits requestFields content
+                  else .error .malformed)))
             (state.server.hears stream
-              (if IsTrailerSection fields then arrival requestFields content else none))
+              (if IsTrailerSection fields then arrival limits requestFields content
+                else .error .malformed))
         else
           .next ({ state.client with decoder }.setRequest stream .refused)
-            (state.server.hears stream none)
+            (state.server.hears stream (.error .malformed))
       | some _ => .next { state.client with decoder } none
 
 variable {Table : Type}
 
 /-- What a DATA frame does. -/
-noncomputable def receiveData (state : State Table) (stream : Nat) (endStream : Bool)
-    (data : Bytes) : Outcome Table :=
+noncomputable def receiveData (limits : Limits) (state : State Table) (stream : Nat)
+    (endStream : Bool) (data : Bytes) : Outcome Table :=
   if state.client.Idle stream then .error .protocolError
   else
     match state.client.requests stream with
     | some (.started fields content) =>
       if endStream = true then
-        .next (state.client.setRequest stream (.arrived (arrival fields (content ++ data))))
-          (state.server.hears stream (arrival fields (content ++ data)))
+        .next
+          (state.client.setRequest stream (.arrived (arrival limits fields (content ++ data))))
+          (state.server.hears stream (arrival limits fields (content ++ data)))
+      else if limits.body < (content ++ data).length then
+        .next (state.client.setRequest stream .refused)
+          (state.server.hears stream (.error .bodyTooLong))
       else .next (state.client.setRequest stream (.started fields (content ++ data))) none
     | _ => .next state.client none
 
@@ -304,8 +343,8 @@ def receiveWindowUpdate (state : State Table) (stream increment : Nat) : Outcome
 
 /-- What a frame that is a piece does. HEADERS and CONTINUATION frames are never pieces
 (`assemble`), so what stands for them here does not matter. -/
-noncomputable def receiveFrame (state : State Table) : Frame → Outcome Table
-  | .data stream endStream data _ => receiveData state stream endStream data
+noncomputable def receiveFrame (limits : Limits) (state : State Table) : Frame → Outcome Table
+  | .data stream endStream data _ => receiveData limits state stream endStream data
   | .rstStream stream _ => receiveReset state stream
   | .settings settings => receiveSettings state settings
   | .settingsAck => .next state.client none
@@ -332,14 +371,14 @@ instance (piece : Piece) : Decidable (∀ settings, piece ≠ .frame (.settings 
     | frame frame => cases frame <;> simp [Piece.isSettings])
 
 /-- What a piece of the client does. -/
-noncomputable def receive (hpack : Compression) (state : State hpack.Table) (piece : Piece) :
-    Outcome hpack.Table :=
+noncomputable def receive (limits : Limits) (hpack : Compression) (state : State hpack.Table)
+    (piece : Piece) : Outcome hpack.Table :=
   if state.client.started = false ∧ ∀ settings, piece ≠ .frame (.settings settings) then
     .error .protocolError
   else
     match piece with
-    | .block stream endStream block => receiveBlock hpack state stream endStream block
-    | .frame frame => receiveFrame state frame
+    | .block stream endStream block => receiveBlock limits hpack state stream endStream block
+    | .frame frame => receiveFrame limits state frame
 
 /-! ## Some rule applies -/
 
@@ -387,8 +426,8 @@ theorem not_idle_iff {client : ClientSide Table} {stream : Nat} :
 
 theorem receiveBlock_receives {state : State hpack.Table} (started : state.client.started = true)
     (stream : Nat) (endStream : Bool) (block : Bytes) :
-    Receives hpack state (.block stream endStream block)
-      (receiveBlock hpack state stream endStream block) := by
+    Receives limits hpack state (.block stream endStream block)
+      (receiveBlock limits hpack state stream endStream block) := by
   unfold receiveBlock
   split
   · next undecoded => exact .notDecoded started (decode_eq_none.1 undecoded)
@@ -400,7 +439,12 @@ theorem receiveBlock_receives {state : State hpack.Table} (started : state.clien
       · rw [ite_eq_left above]
         cases endStream with
         | true => exact .opensAndEnds started isBlock client above (arrives_iff.2 rfl)
-        | false => exact .opens started isBlock client above
+        | false =>
+          by_cases long : limits.head < Hpack.listSize fields
+          · simp only [Bool.false_eq_true, ↓reduceIte, long]
+            exact .opensTooLong started isBlock client above long
+          · simp only [Bool.false_eq_true, ↓reduceIte, long]
+            exact .opens started isBlock client above (Nat.not_lt.1 long)
       · rw [ite_eq_right above]
         have notIdle : ¬ state.client.Idle stream := not_idle_iff.2 ⟨client, above⟩
         cases isRequest : state.client.requests stream with
@@ -423,8 +467,8 @@ theorem receiveBlock_receives {state : State hpack.Table} (started : state.clien
 
 theorem receiveData_receives {state : State hpack.Table} (started : state.client.started = true)
     (stream : Nat) (endStream : Bool) (data : Bytes) (padding : Option Bytes) :
-    Receives hpack state (.frame (.data stream endStream data padding))
-      (receiveData state stream endStream data) := by
+    Receives limits hpack state (.frame (.data stream endStream data padding))
+      (receiveData limits state stream endStream data) := by
   unfold receiveData
   by_cases idle : state.client.Idle stream
   · rw [ite_eq_left idle]
@@ -438,7 +482,12 @@ theorem receiveData_receives {state : State hpack.Table} (started : state.client
       | started fields content =>
         cases endStream with
         | true => exact .lastContent started idle isRequest (arrives_iff.2 rfl)
-        | false => exact .content started idle isRequest
+        | false =>
+          by_cases long : limits.body < (content ++ data).length
+          · simp only [Bool.false_eq_true, ↓reduceIte, long]
+            exact .contentTooLong started idle isRequest long
+          · simp only [Bool.false_eq_true, ↓reduceIte, long]
+            exact .content started idle isRequest (Nat.not_lt.1 long)
       | ended method =>
         exact .dataDiscarded started idle fun _ _ same => by rw [isRequest] at same; cases same
       | refused =>
@@ -448,7 +497,7 @@ theorem receiveData_receives {state : State hpack.Table} (started : state.client
 
 theorem receiveReset_receives {state : State hpack.Table} (started : state.client.started = true)
     (stream code : Nat) :
-    Receives hpack state (.frame (.rstStream stream code)) (receiveReset state stream) := by
+    Receives limits hpack state (.frame (.rstStream stream code)) (receiveReset state stream) := by
   unfold receiveReset
   by_cases idle : state.client.Idle stream
   · rw [ite_eq_left idle]
@@ -468,7 +517,7 @@ theorem receiveReset_receives {state : State hpack.Table} (started : state.clien
         exact .resetAfterEnd started idle fun _ _ same => by rw [isRequest] at same; cases same
 
 theorem receiveSettings_receives (state : State hpack.Table) (settings : List (Nat × Nat)) :
-    Receives hpack state (.frame (.settings settings)) (receiveSettings state settings) := by
+    Receives limits hpack state (.frame (.settings settings)) (receiveSettings state settings) := by
   unfold receiveSettings
   split
   · next code isError => exact .badSettings isError
@@ -476,7 +525,7 @@ theorem receiveSettings_receives (state : State hpack.Table) (settings : List (N
 
 theorem receiveWindowUpdate_receives {state : State hpack.Table}
     (started : state.client.started = true) (stream increment : Nat) :
-    Receives hpack state (.frame (.windowUpdate stream increment))
+    Receives limits hpack state (.frame (.windowUpdate stream increment))
       (receiveWindowUpdate state stream increment) := by
   unfold receiveWindowUpdate
   by_cases connection : stream = 0
@@ -491,8 +540,9 @@ theorem receiveWindowUpdate_receives {state : State hpack.Table}
       exact .streamWindow started connection idle
 
 /-- Some rule applies to every piece that `assemble` gives, in every state. -/
-theorem receive_receives (state : State hpack.Table) {piece : Piece} (proper : piece.Proper) :
-    Receives hpack state piece (receive hpack state piece) := by
+theorem receive_receives (limits : Limits) (state : State hpack.Table) {piece : Piece}
+    (proper : piece.Proper) :
+    Receives limits hpack state piece (receive limits hpack state piece) := by
   unfold receive
   split
   · next first => exact .noSettingsFirst first.1 first.2
@@ -530,23 +580,23 @@ theorem receive_receives (state : State hpack.Table) {piece : Piece} (proper : p
 
 theorem receive_started {state : State hpack.Table} (started : state.client.started = true)
     (piece : Piece) :
-    receive hpack state piece =
+    receive limits hpack state piece =
       match piece with
-      | .block stream endStream block => receiveBlock hpack state stream endStream block
-      | .frame frame => receiveFrame state frame := by
+      | .block stream endStream block => receiveBlock limits hpack state stream endStream block
+      | .frame frame => receiveFrame limits state frame := by
   unfold receive
   rw [ite_eq_right fun first => by rw [started] at first; exact absurd first.1 (by decide)]
 
 theorem receive_settings (state : State hpack.Table) (settings : List (Nat × Nat)) :
-    receive hpack state (.frame (.settings settings)) = receiveSettings state settings := by
+    receive limits hpack state (.frame (.settings settings)) = receiveSettings state settings := by
   unfold receive
   rw [ite_eq_right fun first => first.2 settings rfl]
   rfl
 
 /-- What a rule says is what the function computes. -/
 theorem Receives.eq_receive (unique : hpack.Unique) {state : State hpack.Table} {piece : Piece}
-    {outcome : Outcome hpack.Table} (h : Receives hpack state piece outcome) :
-    outcome = receive hpack state piece := by
+    {outcome : Outcome hpack.Table} (h : Receives limits hpack state piece outcome) :
+    outcome = receive limits hpack state piece := by
   cases h with
   | noSettingsFirst notStarted notSettings =>
     unfold receive
@@ -561,10 +611,14 @@ theorem Receives.eq_receive (unique : hpack.Unique) {state : State hpack.Table} 
     simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock]
     rw [ite_eq_right (not_not_intro client), ite_eq_right below]
     simp only [noRequest]
-  | opens started isBlock client above =>
+  | opens started isBlock client above fits =>
     simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock]
     rw [ite_eq_right (not_not_intro client), ite_eq_left above]
-    simp only [Bool.false_eq_true, ↓reduceIte]
+    simp only [Bool.false_eq_true, ↓reduceIte, Nat.not_lt.2 fits]
+  | opensTooLong started isBlock client above long =>
+    simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock]
+    rw [ite_eq_right (not_not_intro client), ite_eq_left above]
+    simp only [Bool.false_eq_true, ↓reduceIte, long]
   | opensAndEnds started isBlock client above arrives =>
     cases arrives_iff.1 arrives
     simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock]
@@ -574,7 +628,8 @@ theorem Receives.eq_receive (unique : hpack.Unique) {state : State hpack.Table} 
       isStarted arrives =>
     obtain ⟨client, below⟩ := not_idle_iff.1 notIdle
     have isRequest :
-        request = if IsTrailerSection trailer then arrival fields content else none := by
+        request = if IsTrailerSection trailer then arrival limits fields content
+          else .error .malformed := by
       by_cases isTrailer : IsTrailerSection trailer
       · rw [ite_eq_left isTrailer] at arrives ⊢
         exact arrives_iff.1 arrives
@@ -605,10 +660,14 @@ theorem Receives.eq_receive (unique : hpack.Unique) {state : State hpack.Table} 
   | @dataDiscarded stream endStream data padding started notIdle notStarted =>
     simp only [receive_started started, receiveFrame, receiveData]
     rw [ite_eq_right notIdle]
-  | content started notIdle isStarted =>
+  | content started notIdle isStarted fits =>
     simp only [receive_started started, receiveFrame, receiveData]
     rw [ite_eq_right notIdle]
-    simp only [isStarted, Bool.false_eq_true, ↓reduceIte]
+    simp only [isStarted, Bool.false_eq_true, ↓reduceIte, Nat.not_lt.2 fits]
+  | contentTooLong started notIdle isStarted long =>
+    simp only [receive_started started, receiveFrame, receiveData]
+    rw [ite_eq_right notIdle]
+    simp only [isStarted, Bool.false_eq_true, ↓reduceIte, long]
   | lastContent started notIdle isStarted arrives =>
     cases arrives_iff.1 arrives
     simp only [receive_started started, receiveFrame, receiveData]
@@ -648,13 +707,13 @@ theorem Receives.eq_receive (unique : hpack.Unique) {state : State hpack.Table} 
 /-- The function computes the relation, for the pieces that `assemble` gives. -/
 theorem receives_iff (unique : hpack.Unique) {state : State hpack.Table} {piece : Piece}
     (proper : piece.Proper) {outcome : Outcome hpack.Table} :
-    Receives hpack state piece outcome ↔ outcome = receive hpack state piece :=
-  ⟨Receives.eq_receive unique, fun same => same ▸ receive_receives state proper⟩
+    Receives limits hpack state piece outcome ↔ outcome = receive limits hpack state piece :=
+  ⟨Receives.eq_receive unique, fun same => same ▸ receive_receives limits state proper⟩
 
 /-- All rules that apply to a piece give the same outcome. -/
 theorem Receives.unique (unique : hpack.Unique) {state : State hpack.Table} {piece : Piece}
-    {outcome outcome' : Outcome hpack.Table} (h : Receives hpack state piece outcome)
-    (h' : Receives hpack state piece outcome') : outcome = outcome' :=
+    {outcome outcome' : Outcome hpack.Table} (h : Receives limits hpack state piece outcome)
+    (h' : Receives limits hpack state piece outcome') : outcome = outcome' :=
   (h.eq_receive unique).trans (h'.eq_receive unique).symm
 
 /-! ## What the server may send is determined -/

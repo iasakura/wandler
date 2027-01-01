@@ -1,9 +1,11 @@
 /-
 The requests and responses of HTTP/2, as functions.
 
-`readRequest` computes the request that a header section and content are, if Wandler serves it:
-`IsRequest` and `Supported` of `Wandler/Http/H2/Message.lean` (`readRequest_iff`). `readResponse`
-computes `IsResponse` (`readResponse_iff`). So the functions need no review: the relations do.
+`readRequest` computes the request that a header section and content are, if Wandler serves it, and
+else the reason to refuse it: `IsRequest` and `Supported` of `Wandler/Http/H2/Message.lean`
+(`readRequest_iff`), and `Arrives` of `Wandler/Http/H2/Connection.lean` (`readRequest_arrives`).
+`readResponse` computes `IsResponse` (`readResponse_iff`). So the functions need no review: the
+relations do.
 -/
 module
 
@@ -33,8 +35,8 @@ def hostSupported (fields : List Field) : Bool :=
   | [value] => isHostPort value
   | _ => false
 
-/-- The request that a header section and content are, if Wandler serves it. -/
-def readRequest (fields : List Field) (content : Bytes) : Option Request :=
+/-- The request that a header section and content are, if a server with some limits serves it. -/
+def readMessage (fields : List Field) (content : Bytes) : Option Request :=
   let pseudo := fields.takeWhile isPseudo
   let regular := fields.dropWhile isPseudo
   match pseudoValue (ascii ":method") pseudo, pseudoValue (ascii ":scheme") pseudo,
@@ -47,11 +49,21 @@ def readRequest (fields : List Field) (content : Bytes) : Option Request :=
         isPath method path = true ∧
         (∀ field ∈ regular, ValidField field) ∧ NoConnectionFields regular ∧
         HostAgrees authority regular ∧ ContentLengthIs regular content.length ∧
-        hostSupported (handlerFields authority regular) = true ∧
-        content.length ≤ Limits.default.body then
+        hostSupported (handlerFields authority regular) = true then
       some ⟨method, path, handlerFields authority regular, content, ascii "HTTP/2.0"⟩
     else none
   | _, _, _ => none
+
+/-- The request that a header section and content are, if a server with the limits `limits` serves
+it, or the reason to refuse it. -/
+def readRequest (limits : Limits) (fields : List Field) (content : Bytes) :
+    Except Refusal Request :=
+  if limits.head < Hpack.listSize fields then .error .headTooLong
+  else if limits.body < content.length then .error .bodyTooLong
+  else
+    match readMessage fields content with
+    | some request => .ok request
+    | none => .error .malformed
 
 /-- 8.1.1: the content of a response: none, if the response is defined to have none, and else as
 long as `content-length` says. This is the condition of `IsResponse`, with a name. -/
@@ -297,27 +309,27 @@ theorem hostValues_handlerFields {authority : Bytes} {regular : List Field}
 
 /-! ## The functions compute the relations -/
 
-/-- `readRequest` reads exactly the requests that Wandler serves. -/
-theorem readRequest_iff {fields : List Field} {content : Bytes} {request : Request} :
-    readRequest fields content = some request ↔
-      IsRequest fields content request ∧ Supported request := by
+/-- `readMessage` reads exactly the requests that a server with some limits serves. -/
+theorem readMessage_iff {fields : List Field} {content : Bytes} {request : Request} :
+    readMessage fields content = some request ↔
+      IsRequest fields content request ∧
+        ∃ value, Fields.values request.fields (ascii "host") = [value] ∧ Rfc9110.host value := by
   constructor
   · intro read
-    unfold readRequest at read
+    unfold readMessage at read
     dsimp only at read
     split at read
     · next method scheme path isMethod isScheme isPath =>
       split at read
       · next ok =>
-        obtain ⟨perm, plain, token, schemeOk, pathOk, valid, noConnection, agrees, length, host,
-          small⟩ := ok
+        obtain ⟨perm, plain, token, schemeOk, pathOk, valid, noConnection, agrees, length, host⟩ :=
+          ok
         cases read
         have isHost := hostSupported_iff.1 host
         refine ⟨.request ⟨fields.takeWhile isPseudo, scheme,
             List.takeWhile_append_dropWhile.symm, plain, List.isPerm_iff.1 perm,
             (token_iff method).2 token, (scheme_iff scheme).2 schemeOk, isPath_iff.1 pathOk,
-            fun value isValue => ?_⟩ valid noConnection agrees length,
-          ⟨isHost, small⟩⟩
+            fun value isValue => ?_⟩ valid noConnection agrees length, isHost⟩
         obtain ⟨found, isFound, foundHost⟩ := isHost
         rw [Option.mem_def.1 isValue, hostValues_handlerFields valid] at isFound
         cases isFound
@@ -325,30 +337,51 @@ theorem readRequest_iff {fields : List Field} {content : Bytes} {request : Reque
       · cases read
     · cases read
   · rintro ⟨⟨⟨pseudo, scheme, split, plain, perm, token, schemeOk, pathOk, -⟩, valid,
-      noConnection, agrees, length⟩, ⟨isHost, small⟩⟩
+      noConnection, agrees, length⟩, isHost⟩
     have isPseudo : ∀ field ∈ pseudo, isPseudo field = true := fun field mem =>
       controlData_isPseudo field (perm.subset mem)
     obtain ⟨taken, dropped⟩ := takeWhile_split H2.isPseudo isPseudo plain
     obtain ⟨isMethod, isScheme, isPath, isAuthority⟩ := pseudoValue_controlData perm
-    unfold readRequest
+    unfold readMessage
     dsimp only
     rw [split, taken, dropped, isMethod, isScheme, isPath, isAuthority]
     dsimp only
     rw [ite_eq_left ⟨List.isPerm_iff.2 perm, plain, (token_iff _).1 token,
       (scheme_iff _).1 schemeOk, isPath_iff.2 pathOk, valid, noConnection, agrees, length,
-      hostSupported_iff.2 isHost, small⟩]
+      hostSupported_iff.2 isHost⟩]
+
+/-- `readRequest` says what a message that has ended is for a server with the limits `limits`. -/
+theorem readRequest_arrives (limits : Limits) (fields : List Field) (content : Bytes) :
+    Arrives limits fields content (readRequest limits fields content) := by
+  unfold readRequest
+  split
+  · next long => exact long
+  · next fits =>
+    split
+    · next long => exact ⟨Nat.not_lt.1 fits, long⟩
+    · next fitsBody =>
+      split
+      · next request read =>
+        obtain ⟨isRequest, isHost⟩ := readMessage_iff.1 read
+        exact ⟨isRequest, Nat.not_lt.1 fits, isHost, by
+          rw [isRequest.body_eq]; exact Nat.not_lt.1 fitsBody⟩
+      · next unread =>
+        refine ⟨Nat.not_lt.1 fits, Nat.not_lt.1 fitsBody, fun request both => ?_⟩
+        rw [readMessage_iff.2 ⟨both.1, both.2.host⟩] at unread
+        cases unread
 
 /-- `arrival`, which `receive` reads a request with, is the function `readRequest`. -/
-theorem arrival_eq_readRequest (fields : List Field) (content : Bytes) :
-    arrival fields content = readRequest fields content := by
-  symm
-  apply arrives_iff.1
-  cases read : readRequest fields content with
-  | some request => exact readRequest_iff.1 read
-  | none =>
-    intro request both
-    rw [readRequest_iff.2 both] at read
-    cases read
+theorem arrival_eq_readRequest (limits : Limits) (fields : List Field) (content : Bytes) :
+    arrival limits fields content = readRequest limits fields content :=
+  (arrives_iff.1 (readRequest_arrives limits fields content)).symm
+
+/-- `readRequest` reads exactly the requests that a server with the limits `limits` serves. -/
+theorem readRequest_iff {limits : Limits} {fields : List Field} {content : Bytes}
+    {request : Request} :
+    readRequest limits fields content = .ok request ↔
+      IsRequest fields content request ∧ Supported limits fields request := by
+  rw [← arrival_eq_readRequest]
+  exact eq_comm.trans (arrives_iff (request := .ok request)).symm
 
 /-- `readResponse` reads exactly the responses. -/
 theorem readResponse_iff {method : Bytes} {fields : List Field} {content : Bytes}

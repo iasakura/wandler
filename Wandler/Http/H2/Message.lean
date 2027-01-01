@@ -17,6 +17,7 @@ section.
 -/
 module
 
+public import Wandler.Http.Hpack.Spec
 public import Wandler.Http.Supported
 
 @[expose] public section
@@ -157,17 +158,24 @@ inductive IsRequest : (fields : List Field) → (content : Bytes) → Request �
       IsRequest fields content
         ⟨method, path, handlerFields authority regular, content, ascii "HTTP/2.0"⟩
 
-/-- The requests of HTTP/2 that Wandler serves. Every other request is refused: it does not reach
-a handler. Each condition is one kind of request that is well-formed and refused, and to support
-that kind is to remove the condition. `Wandler/Http/Supported.lean` has the list for HTTP/1.1. -/
-structure Supported (request : Request) : Prop where
+/-- A server with the limits `limits` serves the request `request`, which was sent with the header
+section `fields`. Every other request is refused: it does not reach a handler. Each condition is one
+kind of request that is well-formed and refused, and to support that kind is to remove the
+condition. `Wandler/Http/Supported.lean` has the list for HTTP/1.1. -/
+structure Supported (limits : Limits) (fields : List Field) (request : Request) : Prop where
+  /-- The header section, with the pseudo-header fields, has at most the size `limits.head`.
+  `Hpack.listSize` measures it as 6.5.2 does for SETTINGS_MAX_HEADER_LIST_SIZE: "The value is based
+  on the uncompressed size of field lines, including the length of the name and value in units of
+  octets plus an overhead of 32 octets for each field line." In HTTP/1.1 the limit is on the bytes
+  of the head, which HTTP/2 does not have. -/
+  head : Hpack.listSize fields ≤ limits.head
   /-- Exactly one `host`, whose value is `uri-host [ ":" port ]` (RFC 9110, 7.2). It is the
   ":authority" of the request, or else the `Host` that the client sent. HTTP/2 allows a request
   without either, with several `Host` fields, or with one that is no host. HTTP/1.1 does not (RFC
   9112, 3.2), and a handler relies on it. -/
   host : ∃ value, Fields.values request.fields (ascii "host") = [value] ∧ Rfc9110.host value
-  /-- The content has at most `Limits.default.body` octets. -/
-  body : request.body.length ≤ Limits.default.body
+  /-- The content has at most `limits.body` octets. -/
+  body : request.body.length ≤ limits.body
 
 /-- 8.1: "Trailers MUST NOT include pseudo-header fields (Section 8.3). An endpoint that receives
 pseudo-header fields in trailers MUST treat the request or response as malformed". A server may
