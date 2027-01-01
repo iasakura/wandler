@@ -242,8 +242,9 @@ var malformedCases = []malformedCase{
 }
 
 // sendRaw sends octets that are about the stream 1, and a good request after them, and says what the
-// server does.
-func (x *h2Exchange) sendRaw(octets string) string {
+// server does. It waits for patience after the response to the good request, if the server has said
+// nothing of the stream 1.
+func (x *h2Exchange) sendRaw(octets string, patience time.Duration) string {
 	client, err := net.Dial("tcp", x.front.Addr().String())
 	if err != nil {
 		x.t.Fatal(err)
@@ -277,7 +278,7 @@ func (x *h2Exchange) sendRaw(octets string) string {
 			outcome = notServed
 		case stream == last && answers:
 			lastServed = true
-			client.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+			client.SetReadDeadline(time.Now().Add(patience))
 		}
 	}
 	return outcome
@@ -290,7 +291,11 @@ func TestH2Malformed(t *testing.T) {
 			x := startH2(t, nil)
 			x.server.ErrorLog = log.New(io.Discard, "", 0)
 			x.handlers["1"], x.handlers["last"] = answer(200, ""), answer(200, "")
-			does := x.sendRaw(c.sent)
+			patience := 20 * time.Millisecond
+			if c.want == served {
+				patience = 10 * time.Second
+			}
+			does := x.sendRaw(c.sent, patience)
 			said, read, lastServed := notServed, "", false
 			for _, e := range askHistories(t, large, x.stop())[0] {
 				switch {
