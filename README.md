@@ -158,6 +158,7 @@ of these relations that Wandler supports.
 | Jobs: what a server does without a request, such as sending what it has stored. In a model a job is a procedure, as the work of a request is, and the state has the jobs that were started (`App.withJobs` in `Wandler/App/Jobs.lean`). A step of a job is a change of the state without a request, so the runs and the histories of a model are what they were. If no request and no job starts a call that is not allowed, no such call is made (`App.Run.calls_allowed`). In proofs, a thread has what is left of its job, and the rules for the calls of requests have their like for jobs (`App.startJob`, `App.wp_startJobCall`, `App.commitOwnJob` in `Wandler/Service/Jobs.lean`). For a program that is proved with the invariant of the jobs, the theorem about services holds, for the threads and the connections of jobs too (`App.adequacy_service_jobs` in `Wandler/Service/JobsAdequacy.lean`). Where the application keeps its own state in the database, a transaction is an action of a request or of a job (`App.wp_commitTxnAs` in `Wandler/Service/JobsDatabase.lean`, `App.adequacy_service_jobs_database`). The rules for the Go functions are for both, too: `kv.wp_GetAs` and `kv.wp_CommitAs` in `Wandler/Service/JobsKv.lean`, and `wandler.wp_AskLine` in `Wandler/Proof/AskLine.lean`. Who goes on with an answer, a request or a job, has started the call itself, and every call was started by one of them (`App.Run.asked_by`, `App.Run.caller_by` in `Wandler/App/JobFacts.lean`) | proved |
 | **Every execution of the program `cmd/herald`**, which starts a thread that tells another server that it is up, on several nodes, each with any number of crashes and restarts: the history of all of them together is what clients see of a history of the model, no thread panics, also not that of the job, and on every connection that a node opened it has sent the line "up", or the start of it, to `localhost:8081` (`Wandler/Examples/HeraldServer.lean`) | proved |
 | **Every execution of several processes of `cmd/shop`**, which use one database and ask a payment provider, each with any number of crashes and restarts. The HTTP history of all of them together and the connections that they opened come from one run of the model of the shop, and no thread panics (`nodes_correct`, `nodes_safe` in `Wandler/Examples/ShopNodes.lean`, from `App.adequacy_service_of`). For a shop without sessions and orders at first: nobody is told of an order without a login with the right password, or with a token after its logout; users are shown only the orders of their own tenant, and cannot tell that there are others; an order has one amount, is not both `paid` and `declined`, and once a user is told of it, it is not lost in a crash; the shop says `paid` only if the provider has said so; and the provider is asked only to charge orders that users have sent, with the same bytes for the same order (`Wandler/Examples/ShopGuarantees.lean`). All this also holds while the service is updated one process at a time, when some processes run `cmd/shop` and others its first version `cmd/shopv1`, and whatever address each process listens on, if all ask the same payment provider and let a session last as long (`ShopExecution`) | proved |
+| **Every execution of the program `cmd/news`**, whose clients get messages while the response goes on (Server-Sent Events): the history is what clients see of one run of the model, also of the responses that are not complete, and it does not panic. At every moment there is one list of messages, each posted by a request of its own, and whoever reads along has a beginning of the events of this list (`one_board` in `Wandler/Examples/NewsServer.lean`). A client that asks again, after the last message that it got, misses none and gets none twice (`Explains.ask_again` in `Wandler/Examples/News.lean`) | proved |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
 | Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved |
 | Sessions of the shop end with time, whatever the clocks of the nodes show. A session is used only while the clock of the node shows a time before its end, and once a token from a login has got 403, it is of no use at any node. Each answer says what the clock showed, so these theorems are about what clients see. If no clock is more than `skew` seconds wrong, no session is used `lifetime + 2 * skew` seconds after its login (`Wandler/Examples/ShopExpiry.lean`) | proved |
@@ -219,6 +220,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `cmd/gate/` | a program that shows a document to those whom another server approves |
 | `cmd/guard/` | the same, where the other server is an HTTP or HTTPS server |
 | `cmd/herald/` | a program that says hello, and tells another server when it starts |
+| `cmd/news/` | a program where clients post messages, and read along in a browser while messages come |
 | `clock/` | the time since a server started, and the computer's date, for handlers |
 | `examples/tickets/`, `cmd/tickets/` | an application that issues tickets which expire, and a program that serves it; the model and the proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
@@ -250,7 +252,9 @@ For the responses of which a client has
 only a part, read the definitions in `Wandler/Http/Stream.lean` and `Wandler/Http/Parts.lean`. For
 handlers that send their response in parts, read `StreamContract`, `canFlush` and `isStreamHandler` in
 `Wandler/Framework/Contract.lean`, and `Serve.stream_spec` in `Wandler/Spec/Serve.lean`. For such a
-handler of a model, read `App.Shows` in `Wandler/App/Parts.lean`.
+handler of a model, read `App.Shows` in `Wandler/App/Parts.lean`. For a program with such handlers,
+read the first section of `Wandler/Examples/News.lean`, `Explains` there, and the last section of
+`Wandler/Examples/NewsServer.lean`.
 For applications, read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
 `Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`, and
 for which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
@@ -470,11 +474,12 @@ not that it advances. Linux's stops while the computer sleeps, so what expires t
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
 nothing that `Wandler/Net/Impl.lean` does not allow, where what `tcp.Wait` has read ahead counts as
-received when `tcp.Read` returns it (in the model `tcp.Wait` does nothing), and the models of `random`, `waitForSignal` and
-`fail` in `cmd/docs/main.go` and `cmd/docstls/main.go`, of `waitAnHour` and `fail` in `cmd/expiry/main.go`, and of `fail` in
-`cmd/first/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go`
-is not translated either, but nothing is trusted about it: the proofs show that a handler that
-follows a contract never leads to a call.
+received when `tcp.Read` returns it (in the model `tcp.Wait` does nothing), and the models of
+`random`, `waitForSignal` and `fail` in `cmd/docs/main.go` and `cmd/docstls/main.go`, of
+`waitAnHour` and `fail` in `cmd/expiry/main.go`, of `fail` in `cmd/first/main.go`, and of
+`waitAWhile` and `fail` in `cmd/news/main.go`. That tokens are hard to guess is not in the model.
+`logPanic` in `wandler.go` is not translated either, but nothing is trusted about it: the proofs
+show that a handler that follows a contract never leads to a call.
 
 For a program that connects to other servers, also: that `tcp/dial.go` does nothing that
 `Wandler/Dial/Impl.lean` does not allow, and for `cmd/gate` and `cmd/guard` the models of `fail` in
