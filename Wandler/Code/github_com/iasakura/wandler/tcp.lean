@@ -68,6 +68,15 @@ noncomputable def RemoteAddr [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Close [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Close"
 
+noncomputable def ListenTLS [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.ListenTLS"
+
+noncomputable def AddTLSListener [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.AddTLSListener"
+
+noncomputable def DialTLS [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.DialTLS"
+
 /-- The package variables goose does not translate (the `skip` entries of the package's
 goose config): no Lean name, allocation or initialization step, so no translated code names
 them. Trusted: not running each one's Go initializer is unobservable (it terminates, cannot
@@ -114,6 +123,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Write_unfold : FuncUnfold Write [] Write.impl
   RemoteAddr_unfold : FuncUnfold RemoteAddr [] RemoteAddr.impl
   Close_unfold : FuncUnfold Close [] Close.impl
+  ListenTLS_unfold : FuncUnfold ListenTLS [] ListenTLS.impl
+  DialTLS_unfold : FuncUnfold DialTLS [] DialTLS.impl
 
 attribute [instance] Assumptions.Dial_unfold
   Assumptions.ReadDialed_unfold
@@ -128,6 +139,8 @@ attribute [instance] Assumptions.Dial_unfold
   Assumptions.Write_unfold
   Assumptions.RemoteAddr_unfold
   Assumptions.Close_unfold
+  Assumptions.ListenTLS_unfold
+  Assumptions.DialTLS_unfold
 
 end github_com.iasakura.wandler.tcp
 
