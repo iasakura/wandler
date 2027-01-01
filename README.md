@@ -167,6 +167,7 @@ token tells nothing about the document (`login_may_return_content`).
 | Path | |
 |---|---|
 | `wandler.go`, `server.go`, `reader.go`, `message.go`, `chunked.go`, `address.go` | the server and the HTTP/1.1 parser |
+| `health.go` | what a server says to a load balancer that asks whether to send it requests |
 | `versions.go`, `h2conn.go` | the server for clients that speak HTTP/1.1 or HTTP/2, and the connections of HTTP/2 |
 | `h2message.go` | the requests and responses of HTTP/2, as header fields |
 | `url.go` | what handlers read of a request: header fields, path, query and forms |
@@ -179,8 +180,9 @@ token tells nothing about the document (`login_may_return_content`).
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
 | `examples/docssnap/`, `cmd/docssnap/` | the same application on a database with snapshot isolation, and a program that serves it |
-| `examples/shop/`, `cmd/shop/` | an application where users of several tenants place orders that another server charges, with all its data in the database, and a program that serves it. The model and the proofs are `Wandler/Examples/Shop*.lean`. `scripts/demo-shop.sh` runs two of these servers on one PostgreSQL, and kills one |
+| `examples/shop/`, `cmd/shop/` | an application where users of several tenants place orders that another server charges, with all its data in the database, and a program that serves it. The model and the proofs are `Wandler/Examples/Shop*.lean`. `scripts/demo-shop.sh` runs two of these servers on one PostgreSQL, and kills one. `scripts/update-shop.sh` replaces them one after the other under load |
 | `cmd/provider/` | a stand-in for the payment provider of `cmd/shop`, for tests and demonstrations |
+| `cmd/balance/` | sends orders to several servers of `cmd/shop` as a load balancer does, and counts those without a response |
 | `cmd/expiry/` | a program that shows a document for an hour |
 | `cmd/first/` | a program that tells one request that it is the first, for clients that speak HTTP/1.1 or HTTP/2 |
 | `cmd/gate/` | a program that shows a document to those whom another server approves |
@@ -324,6 +326,14 @@ requests that have begun to arrive, and return from `main`. The theorems cover t
 come at any time in the model. They are about safety, so that every such request is answered is tested
 (`cmd/stop_test.go`) and not proved.
 
+A connection that a client opens at the moment when the listener closes may still end without a
+response. `cmd/shop` avoids this behind a load balancer. On SIGTERM it first answers 503 to
+`GET /healthz` for the time of its flag `-drain`, and serves all else. The load balancer sends it no
+more requests, and then the listener closes. In the model, `GET /healthz` is an action that changes
+nothing and may have either answer at any time, so no theorem says when it is 503. Measured with
+`scripts/update-shop.sh`: 24 replacements of a server with `-drain 500ms`, under load, lost none of
+27546 requests, and 6 replacements without it lost 159 of 5133.
+
 A handler sees the address of the client in `Request.RemoteAddr`. The model says nothing about it: the
 theorems hold whatever the addresses are, and none is about them.
 
@@ -347,8 +357,8 @@ its `main.go`.
 
 For a program that uses the database, also: that `kv/` and the database behind it do nothing
 that `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb` and `cmd/shop` the models of
-`random`, `fail`, `halt` and `connect` in their `main.go`, and for `cmd/docsdb` that of
-`waitForSignal`. `cmd/shop` built with the tag `pgx` also
+`random`, `waitForSignal`, `fail`, `halt` and `connect` in their `main.go`, and for `cmd/shop` that
+of `waitForBalancers`. `cmd/shop` built with the tag `pgx` also
 has the driver [pgx](https://github.com/jackc/pgx) for PostgreSQL, which is trusted as the database is;
 without the tag, nothing here needs another module. The model of `kv/` asks the database to be strict
 serializable and to keep what it has committed; `kv/store/sql.go` says which settings of which
