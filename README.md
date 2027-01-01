@@ -88,6 +88,8 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is one of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
 | What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
 | **Every execution of the program `cmd/expiry`**, which stops showing its document by itself: the same as for `cmd/docs`, and after a response that says that the document is gone, every request that arrives is told the same (`Wandler/Examples/ExpiryServer.lean`) | proved |
+| The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
+| Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved for the handlers; no program that serves it is verified yet |
 
 So two programs are verified from `main` to the bytes on the network. The theorems about their
 executions do not mention Iris. This is one of them, where `Execution` is the operational semantics
@@ -118,6 +120,8 @@ token tells nothing about the document (`login_may_return_content`).
 | `tcp/` | the network, trusted |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `cmd/expiry/` | a program that shows a document for an hour |
+| `clock/` | the time since a server started, for handlers |
+| `examples/tickets/` | an application that issues tickets which expire; its model and proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
@@ -158,6 +162,10 @@ theorems hold whatever the addresses are, and none is about them.
 
 No code uses a database yet. The theorems about snapshot isolation are about models; that a
 database behaves as `Snapshot.Step` says is proved for none.
+
+Times are those of the server's clock (`clock/`), and no theorem relates them to real time. The
+model of the operating system's monotonic clock says that it never goes back while the program runs,
+not that it advances. Linux's stops while the computer sleeps, so what expires then lives longer.
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
 nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and
