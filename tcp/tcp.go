@@ -103,15 +103,19 @@ func get(c uint64) *limit.Conn {
 	return conns[c]
 }
 
-// Read waits for data on c and returns some of it: at least one byte, at most max. It returns
-// false when there will be no more data, the client takes too long (SetIdleTimeout and
-// SetReadDeadline), or the connection failed or is closed.
+// maxRead is the most that one call of Read or ReadDialed returns. The caller may pass any max, also
+// one for which there is no memory.
+const maxRead = 64 << 10
+
+// Read waits for data on c and returns some of it: at least one byte, at most max, and never more than
+// 64 KiB. It returns false when there will be no more data, the client takes too long (SetIdleTimeout
+// and SetReadDeadline), or the connection failed or is closed.
 func Read(c uint64, max uint64) (string, bool) {
 	conn := get(c)
 	if conn == nil || max == 0 {
 		return "", false
 	}
-	buf := make([]byte, max)
+	buf := make([]byte, min(max, maxRead))
 	for {
 		n, err := conn.Read(buf)
 		if n > 0 {
