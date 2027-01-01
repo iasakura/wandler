@@ -106,8 +106,9 @@ type Conn struct {
 // may still be sending and may not have read an answer yet, Close closes the side for writing first,
 // and drops what comes, until the client closes or the time is over (RFC 9112, 9.6).
 //
-// Close does not wait if no Write succeeded since the last Read that failed: the client had its answer
-// before that Read, and was silent for the whole Read. Nor does it wait if a Read is waiting.
+// Close does not wait if no Write succeeded since the last Read that failed. Then the server was waiting
+// for the client when that Read failed, and has not answered since: the client is idle or too slow, or
+// it has closed the connection. Nor does Close wait if a Read is waiting.
 func (c *Conn) Close() error {
 	if c.reading.TryLock() {
 		defer c.reading.Unlock()
