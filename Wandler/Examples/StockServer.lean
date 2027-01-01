@@ -243,7 +243,31 @@ theorem added_item_is_listed (execution : Execution program history threads mach
     ∃ (item : Json) (items : List Json),
       Json.IsText Json.maxDepth added.body item ∧
       Json.IsText Json.maxDepth listed.body (.array items) ∧ item ∈ items := by
-  sorry
+  obtain ⟨wf, answers, produces, onWire⟩ := (program_adequate execution).1
+  have wf' : Wf answers := (wf_wire answers).1 (by rw [onWire]; exact wf)
+  -- the same events, in the history of what the model answered
+  rw [order] at onWire
+  obtain ⟨before', added', rest, rfl, rfl, addedAs, onWire⟩ := wire_split onWire
+  obtain ⟨between', rest, rfl, -, onWire⟩ := wireFrom_eq_append onWire
+  obtain ⟨arrival, rest, rfl, isArrival, onWire⟩ := wireFrom_eq_cons onWire
+  obtain rfl := wireEvent_eq_req isArrival
+  obtain ⟨during', rest, rfl, -, onWire⟩ := wireFrom_eq_append onWire
+  obtain ⟨answer, later', rfl, isAnswer, -⟩ := wireFrom_eq_cons onWire
+  obtain ⟨listed', rfl, listedAs⟩ := wireEvent_eq_resp isAnswer
+  rw [← addedAs, Response.onWire_status] at created
+  obtain ⟨add, item, items, arrivedAdd, isAdd, described, rfl, rfl, isIn, utf8⟩ :=
+    list_has_added produces wf' rfl created lists.isList
+  -- neither is a `HEAD` request, so the clients get the bodies
+  have sameAdded : added.body = (addedResponse item).body := by
+    rw [← addedAs, methodIn_req ((wf_append _ _).1 wf').1 arrivedAdd]
+    exact onWire_body (by rw [isAdd.method]; decide) _
+  have sameListed : listed.body = (listResponse items).body := by
+    rw [← listedAs, methodIn_req (r := list) ?_ (by simp)]
+    · exact onWire_body (by rw [lists.1]; decide) _
+    · exact ((wf_append _ (.resp listId (listResponse items) :: later')).1 (by simpa using wf')).1
+  refine ⟨item.toJson, items.map Item.toJson, ?_, ?_, List.mem_map_of_mem isIn⟩
+  · rw [sameAdded]; exact addedResponse_isText (itemOf_utf8 described)
+  · rw [sameListed]; exact listResponse_isText utf8
 
 /-- The response to `GET /items` is a JSON array. Each element is an item that some client has asked for
 in a `POST` request before, whose body was a JSON object with this name and this quantity. -/
@@ -260,7 +284,26 @@ theorem listed_items_were_added (execution : Execution program history threads m
         asked.get (ascii "name") = .string name ∧
         (asked.get (ascii "quantity")).int? = some quantity ∧
         item = .object [(ascii "name", .string name), (ascii "quantity", .int quantity)] := by
-  sorry
+  obtain ⟨wf, answers, produces, onWire⟩ := (program_adequate execution).1
+  have wf' : Wf answers := (wf_wire answers).1 (by rw [onWire]; exact wf)
+  rw [order] at onWire
+  obtain ⟨before', listed', later', rfl, rfl, listedAs, -⟩ := wire_split onWire
+  rw [mem_wire_req] at arrived
+  obtain ⟨items, rfl, described⟩ := list_explained produces wf' rfl arrived lists.isList
+  have same : listed.body = (listResponse items).body := by
+    rw [← listedAs, methodIn_req ((wf_append _ _).1 wf').1 arrived]
+    exact onWire_body (by rw [lists.1]; decide) _
+  refine ⟨items.map Item.toJson, by rw [← listedAs]; rfl, ?_, fun element helement => ?_⟩
+  · rw [same]
+    exact listResponse_isText fun item h =>
+      let ⟨_, _, _, _, described⟩ := described item h
+      itemOf_utf8 described
+  · obtain ⟨item, h, rfl⟩ := List.mem_map.1 helement
+    obtain ⟨addId, add, arrived, isAdd, described⟩ := described item h
+    obtain ⟨asked, body, described⟩ := Option.bind_eq_some_iff.1 described
+    obtain ⟨name, quantity⟩ := itemOf_eq_some described
+    exact ⟨addId, add, asked, item.name, item.quantity, mem_wire_req.2 arrived, isAdd.method,
+      (Request.json_eq_some.1 body).2, name, quantity, rfl⟩
 
 end executions
 

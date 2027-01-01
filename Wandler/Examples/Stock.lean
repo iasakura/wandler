@@ -108,26 +108,31 @@ theorem get_wellFormed {depth : Nat} {json : Json} (h : json.WellFormed depth) (
       exact ⟨_, values (name, value) (by simp)⟩
     | _ => cases found
 
+/-- What a description of `item` says. -/
+theorem itemOf_eq_some {json : Json} {item : Item} (h : itemOf? json = some item) :
+    json.get (ascii "name") = .string item.name ∧
+      (json.get (ascii "quantity")).int? = some item.quantity := by
+  rw [itemOf?] at h
+  split at h
+  · next name quantity hname hquantity =>
+    split at h
+    · cases h
+      refine ⟨?_, (Option.filter_eq_some_iff.1 hquantity).1⟩
+      generalize json.get (ascii "name") = value at hname
+      cases value with
+      | string => cases hname; rfl
+      | _ => cases hname
+    · cases h
+  · cases h
+
 /-- The name of an item that a client describes is in UTF-8, as JSON needs. -/
 theorem itemOf_utf8 {request : Request} {item : Item} (h : request.json.bind itemOf? = some item) :
     Rfc3629.IsUtf8 item.name := by
   obtain ⟨json, hjson, h⟩ := Option.bind_eq_some_iff.1 h
   obtain ⟨_, wellFormed⟩ := get_wellFormed (Request.json_eq_some.1 hjson).2.wellFormed (ascii "name")
-  rw [itemOf?] at h
-  generalize json.get (ascii "name") = name at *
-  cases name with
-  | string text =>
-    simp only [Json.string?] at h
-    split at h
-    · next hname _ =>
-      cases hname
-      split at h
-      · cases h
-        cases wellFormed with
-        | string utf8 => exact utf8
-      · cases h
-    · cases h
-  | _ => simp [Json.string?] at h
+  rw [(itemOf_eq_some h).1] at wellFormed
+  cases wellFormed with
+  | string utf8 => exact utf8
 
 theorem Item.toJson_wellFormed {item : Item} (h : Rfc3629.IsUtf8 item.name) (depth : Nat) :
     item.toJson.WellFormed (depth + 1) := by
@@ -142,6 +147,16 @@ theorem Item.toJson_wellFormed {item : Item} (h : Rfc3629.IsUtf8 item.name) (dep
     rcases hmember with rfl | rfl
     · exact Rfc3629.isUtf8_of_ascii (text := ascii "name") (by decide)
     · exact Rfc3629.isUtf8_of_ascii (text := ascii "quantity") (by decide)
+
+theorem addedResponse_isText {item : Item} (h : Rfc3629.IsUtf8 item.name) :
+    Json.IsText Json.maxDepth (addedResponse item).body item.toJson :=
+  Response.json_read (item.toJson_wellFormed h _)
+
+theorem listResponse_isText {items : List Item} (h : ∀ item ∈ items, Rfc3629.IsUtf8 item.name) :
+    Json.IsText Json.maxDepth (listResponse items).body (.array (items.map Item.toJson)) := by
+  refine Response.json_read (.array fun element helement => ?_)
+  obtain ⟨item, hitem, rfl⟩ := List.mem_map.1 helement
+  exact item.toJson_wellFormed (h item hitem) _
 
 /-! ## Runs -/
 
@@ -222,15 +237,18 @@ inductive Explained (trace : List (TraceItem stockApp)) (requestId : ReqId) (req
   | error {response : Response} : ¬ IsList request → response.status = 400 ∨ response.status = 404 →
       Explained trace requestId request response
 
+theorem IsAdd.method {request : Request} (isAdd : IsAdd request) : request.method = ascii "POST" := by
+  unfold IsAdd Request.match? at isAdd
+  split at isAdd
+  · next post => exact post.1
+  · cases isAdd
+
 theorem IsAdd.not_isList {request : Request} (isAdd : IsAdd request) : ¬ IsList request := by
   intro isList
-  unfold IsAdd IsList Request.match? at *
-  split at isAdd
-  · next post =>
-    split at isList
-    · next get => exact absurd (post.1.symm.trans get.1) (by decide)
-    · cases isList
-  · cases isAdd
+  unfold IsList Request.match? at isList
+  split at isList
+  · next get => exact absurd (isAdd.method.symm.trans get.1) (by decide)
+  · cases isList
 
 theorem explained {requestId : ReqId} {request : Request} {response : Response}
     (reaches : (stockProcedure request).Reaches (Performed trace requestId) response) :
@@ -310,7 +328,8 @@ theorem list_has_added {history before between during later : List Event}
     (created : added.status = 201) (isList : IsList list) :
     ∃ (add : Request) (item : Item) (items : List Item),
       .req addId add ∈ before ∧ IsAdd add ∧ add.json.bind itemOf? = some item ∧
-      added = addedResponse item ∧ listed = listResponse items ∧ item ∈ items := by
+      added = addedResponse item ∧ listed = listResponse items ∧ item ∈ items ∧
+      ∀ other ∈ items, Rfc3629.IsUtf8 other.name := by
   obtain ⟨trace, state, pending, run, rfl⟩ := produces
   obtain ⟨t1, rest, rfl, rfl, order'⟩ := httpEvents_split order
   obtain ⟨t2, rest, rfl, -, order'⟩ := httpEvents_split order'
@@ -367,6 +386,8 @@ theorem list_has_added {history before between during later : List Event}
             (b ++ .http (.resp listId (listResponse items)) :: t4) := by simp
       rw [same] at run
       obtain ⟨_, _, _, run, -, rfl, -⟩ := run.at_action
-      exact stays run
+      refine ⟨stays run, fun other h => ?_⟩
+      obtain ⟨_, _, _, _, described⟩ := added_before run h
+      exact itemOf_utf8 described
 
 end Wandler.Stock
