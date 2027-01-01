@@ -69,6 +69,10 @@ theorem Procedure.AllActions.after {Action Result : Type} {allowed : Action → 
     | respond response => simp [Procedure.after] at isLeft
     | perform action next => exact ih (ok.2 first) isLeft
 
+/-- The end of a job. A procedure ends with a response, and that of a job is not used. -/
+def Procedure.done {Action Result : Type} : Procedure Action Result :=
+  .respond { status := 200, body := [] }
+
 /-! ## Models -/
 
 /-- The state of an application, and the jobs that it has started, the first one first: for each,

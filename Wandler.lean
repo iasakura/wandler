@@ -44,6 +44,7 @@ import Wandler.Service.Jobs
 import Wandler.Service.JobsAdequacy
 import Wandler.Examples.GateServer
 import Wandler.Examples.GateNodes
+import Wandler.Examples.HeraldServer
 import Wandler.Examples.TicketsHistory
 import Wandler.Examples.TicketsProof
 import Wandler.Examples.TicketsServer
@@ -58,6 +59,7 @@ import Wandler.Proof.H2
 import Wandler.Proof.H2Message
 import Wandler.Proof.H2Message.Expect
 import Wandler.Proof.Hpack
+import Wandler.Proof.Jobs
 import Wandler.Proof.Kv
 import Wandler.Proof.Url
 import Wandler.Proof.ServeAll
