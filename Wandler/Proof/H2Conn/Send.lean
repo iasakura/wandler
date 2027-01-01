@@ -50,7 +50,8 @@ theorem wp_h2Conn_reset (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Ke
         else True }} := by
   wp_start as ⟨#Hinv, Hserial, Hst⟩
   wp_auto
-  wp_apply wp_h2Conn_drop config C c p st v kept keeps heard $$ [$Hst] as Hst
+  wp_apply wp_h2Conn_drop config C γ c p st v kept keeps streams receiving octets heard _
+    $$ [$Hserial $Hst] as ⟨Hserial, Hst⟩
   iunfold ownKept at Hst
   icases Hst with ⟨%w, Hst, %right, Hmessage⟩
   wp_auto
@@ -127,7 +128,9 @@ theorem wp_h2Conn_finish (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
   icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
   iunfold ownConn at Hp
   icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
+  ihave #Hlog := ownNotes_log $$ Hdates
   wp_auto
+  wp_apply wp_h2Log_end $$ Hlog
   ihave Hserial : (ownSerial config C γ c p streams receiving octets heard
       (front ++ { kept with progress := .discarding } :: back) : IProp GF)
     $$ [Hc Hp Hdecoder Hdates]
@@ -136,7 +139,8 @@ theorem wp_h2Conn_finish (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
   cases isEnded : v.ended' with
   | true =>
     wp_auto
-    wp_apply wp_h2Conn_drop config C c p st v kept keeps heard $$ [$Hst] as Hst
+    wp_apply wp_h2Conn_drop config C γ c p st v kept keeps streams receiving octets heard _
+      $$ [$Hserial $Hst] as ⟨Hserial, Hst⟩
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     iframe
@@ -380,6 +384,9 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
   | true =>
   simp only [↓reduceIte]
   icases Hc with ⟨Hc, Hdone⟩
+  ihave #Hlog := ownNotes_log $$ Hdates
+  wp_auto
+  wp_apply wp_h2Log_sent $$ Hlog
   have right : KeepsStream
       { v with sent' := v.sent' + size, rest' := v.rest'.drop (uint.nat size) }
       ⟨stream, credit, sent + uint.nat size, consumed,
@@ -598,7 +605,10 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
       rw [← isEmpty]
       rfl
   wp_apply wp_unixTime as %now -
+  iunfold ownNotes at Hdates
+  icases Hdates with ⟨Hdates, #Hlog⟩
   wp_apply wp_dateCache_at $$ Hdates as Hdates
+  ihave Hdates := ownNotes_intro $$ [$Hdates $Hlog]
   rw [show body.len = W64 (response.body.length : Int) by word]
   wp_apply wp_h2ResponseFields (uint.nat now) response sized fields dq
     (by have := valid.1.2.1; omega) (by word) $$ Hfields as %section' ⟨Hsection, -⟩
@@ -748,7 +758,22 @@ theorem wp_h2Conn_refuse (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
           ownKept config C c heard st kept
         else True }} := by
   wp_start as ⟨#Hinv, Hserial, Hst⟩
+  iunfold ownSerial at Hserial
+  icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
+  iunfold ownConn at Hp
+  icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
+  ihave #Hlog := ownNotes_log $$ Hdates
+  ihave #Hfields : (isH2Log pv.log' : IProp GF) $$ []
+  · iexact Hlog
+  iunfold isH2Log at Hfields
+  icases Hfields with ⟨%log, %lock, -, -, #Hfunction, -⟩
   wp_auto
+  wp_apply wp_refusedEntry as %e -
+  wp_apply wp_h2Log_begin $$ Hlog
+  ihave Hserial : (ownSerial config C γ c p streams receiving octets heard
+      (front ++ kept :: back) : IProp GF) $$ [Hc Hp Hdecoder Hdates]
+  · iapply ownSerial_intro config C γ c same agrees isReceiving isAll
+    iframe
   wp_apply wp_refusal why
   -- `h2ResponseFields` adds the type, so the server passes the response without it.
   let bare : Response := { Response.refusal why with fields := [] }

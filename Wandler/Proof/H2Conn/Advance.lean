@@ -429,7 +429,7 @@ theorem wp_h2Conn_advance (p : Loc) (receiving : Option H2.Unfinished) (octets :
   -- What the program has when `rest` has returned.
   have idle : ∀ (oldest : w64) (patient : Bool),
       ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗
-        hpack.ownDecoder pv.decoder' serial.decoder ∗ ownDateCache pv.dates' ∗
+        hpack.ownDecoder pv.decoder' serial.decoder ∗ ownNotes pv.dates' pv.log' ∗
         ownStreams config C c heard pv.streams' all ∗
         p ↦ { pv with oldest' := oldest, patient' := patient } ⊢
       ownKeeping config C γ c receiving p octets := fun oldest patient => by

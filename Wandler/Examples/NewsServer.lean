@@ -851,6 +851,7 @@ theorem wp_main :
   wp_apply wandler.wp_Serve_stream (fun _ => iprop(True)) (StreamContract.ofApp boardApp names) l
     (interface.mk (go.PointerType board.ty) #b) _ $$ []
   · rw [limitsOf_zero]
+    ihave #Hlog := isLog_nil
     iframe #
     iapply isBoard_isStreamHandler names b $$ [] Hboard
     iPkgInit

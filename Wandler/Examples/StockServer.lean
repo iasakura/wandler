@@ -73,6 +73,7 @@ theorem wp_main :
   wp_apply wandler.wp_ServeAll (Contract.ofApp stockApp names) l
     (interface.mk (go.PointerType examples.stock.Store.ty) #s) _ $$ []
   · rw [limitsOf_zero]
+    ihave #Hlog := isLog_nil
     iframe #
     iapply examples.stock.isStore_isHandler names s $$ [] Hstore
     iPkgInit

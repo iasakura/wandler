@@ -228,6 +228,7 @@ theorem wp_main :
   wp_apply wandler.wp_Serve (Contract.ofApp documentApp names).toOrdered l
     (interface.mk (go.PointerType document.ty) #d) _ $$ []
   · rw [limitsOf_zero]
+    ihave #Hlog := isLog_nil
     iframe #
     rw [Contract.toOrdered_pre, Contract.toOrdered_post]
     iapply isDocument_isHandler names d $$ [] Hdocument

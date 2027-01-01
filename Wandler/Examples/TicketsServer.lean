@@ -163,6 +163,7 @@ theorem wp_main (names : AppNames) :
   wp_apply wandler.wp_Serve (Contract.ofApp app names).toOrdered l
     (interface.mk (go.PointerType examples.tickets.Office.ty) #o) _ $$ []
   · rw [limitsOf_zero]
+    ihave #Hlog := isLog_nil
     iframe #
     rw [Contract.toOrdered_pre, Contract.toOrdered_post]
     iapply examples.tickets.isOffice_isHandler (W64 60000000000) names o $$ [] Hoffice

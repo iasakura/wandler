@@ -30,6 +30,17 @@ type Config struct {
 	// it is for the oldest request that is arriving, from when its header fields have arrived and it is
 	// the oldest (h2conn.go).
 	RequestSeconds uint64
+
+	// Log, if it is not nil, hears of each response when the server has sent it, or has found that it
+	// cannot send all of it: also of a 500 after a panic, and of the responses to requests that the
+	// server refuses. It hears nothing where there is no response: of a connection that ends before a
+	// request has arrived, and, over HTTP/2, of an error of the connection and of a stream that the server
+	// resets because there are too many.
+	//
+	// The server calls it on the goroutine that sends the response, so for several responses at the same
+	// time, and waits until it returns. Nothing else happens on the connection meanwhile, so Log should
+	// be quick. It must not panic. Package observe has functions for it.
+	Log func(LogEntry)
 }
 
 // The defaults of the limits on a request are those of Limits in Wandler/Http/Message.lean.
@@ -49,6 +60,7 @@ func (config Config) withDefaults() Config {
 		MaxOverhead:    orDefault(config.MaxOverhead, defaultMaxOverhead),
 		MaxConns:       orDefault(config.MaxConns, defaultMaxConns),
 		RequestSeconds: orDefault(config.RequestSeconds, defaultRequestSeconds),
+		Log:            config.Log,
 	}
 }
 

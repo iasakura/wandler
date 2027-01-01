@@ -215,6 +215,7 @@ theorem wp_main (configured : checkerOf (nodeSettings GF) = checker) :
       wp_apply wandler.wp_Serve (Contract.ofApp (planApp _) names.app).toOrdered l
         (interface.mk (go.PointerType gate.ty) #g) _ $$ []
       · rw [limitsOf_zero]
+        ihave #Hlog := isLog_nil
         iframe #
         rw [Contract.toOrdered_pre, Contract.toOrdered_post]
         iapply isGate_isHandler names _ g $$ [] Hgate

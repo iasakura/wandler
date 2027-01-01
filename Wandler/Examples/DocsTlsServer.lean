@@ -150,6 +150,7 @@ theorem wp_main (names : AppNames) :
   wp_apply wandler.wp_ServeAll (Contract.ofApp docsApp names) l
     (interface.mk (go.PointerType examples.docs.Server.ty) #s) _ $$ []
   · rw [limitsOf_zero]
+    ihave #Hlog := isLog_nil
     iframe #
     rw [show (Contract.ofApp docsApp names : Contract GF) =
       Docs.docContract settings Docs.docProcedure names from rfl]
