@@ -125,6 +125,26 @@ theorem forall₂_iff {α β : Type} {R : α → β → Prop} {as : List α} {bs
         exact ⟨all 0 a b rfl rfl, by simpa using same, fun n a b ha hb =>
           all (n + 1) a b (by simpa using ha) (by simpa using hb)⟩
 
+theorem forall₂_left {α β : Type} {R : α → β → Prop} {as : List α} {bs : List β}
+    (h : List.Forall₂ R as bs) {a : α} (ha : a ∈ as) : ∃ b ∈ bs, R a b := by
+  induction h with
+  | nil => cases ha
+  | cons here _ ih =>
+    rcases List.mem_cons.1 ha with rfl | ha
+    · exact ⟨_, List.mem_cons_self, here⟩
+    · obtain ⟨b, hb, h⟩ := ih ha
+      exact ⟨b, List.mem_cons_of_mem _ hb, h⟩
+
+theorem forall₂_right {α β : Type} {R : α → β → Prop} {as : List α} {bs : List β}
+    (h : List.Forall₂ R as bs) {b : β} (hb : b ∈ bs) : ∃ a ∈ as, R a b := by
+  induction h with
+  | nil => cases hb
+  | cons here _ ih =>
+    rcases List.mem_cons.1 hb with rfl | hb
+    · exact ⟨_, List.mem_cons_self, here⟩
+    · obtain ⟨a, ha, h⟩ := ih hb
+      exact ⟨a, List.mem_cons_of_mem _ ha, h⟩
+
 theorem nodup_index {α : Type} {l : List α} (nodup : l.Nodup) {i j : Nat} {a : α}
     (hi : l[i]? = some a) (hj : l[j]? = some a) : i = j := by
   exact (List.Nodup.getElem?_inj (List.getElem?_eq_some_iff.1 hi).1 nodup).1 (hi.trans hj.symm)

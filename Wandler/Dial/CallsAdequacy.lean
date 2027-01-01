@@ -105,6 +105,7 @@ theorem App.adequacy_calls {State Action Result : Type} [Pos.Countable State]
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   refine ⟨?_, ?_⟩
   · obtain ⟨σ, g, n, κs, start, steps, rfl, rfl⟩ := execution
+    have oneThread := start.threads
     have below : RealThreadsBelow (n + 2) n ([program], ((σ, g) : CfgState)) := by
       intro k κs ρ hk h
       have := real_nsteps_threads h
@@ -114,7 +115,7 @@ theorem App.adequacy_calls {State Action Result : Type} [Pos.Countable State]
       (fun w => Wf (httpOf limits (extGlobal tcpExt w)) ∧
         (App.withCalls initial step procedure).ProducesWithCalls WithCalls.calls
           (httpOf limits (extGlobal tcpExt w)) (exchanges (extGlobal dialExt w)))
-      ⟨trivial, trivial, trivial⟩ ⟨trivial, trivial, trivial⟩ ?_ steps (by omega) start.threads below
+      ⟨trivial, trivial, trivial⟩ ⟨trivial, trivial, trivial⟩ ?_ steps (by omega) oneThread below
     intro hG _ _ sameContext
     iintro Hg - Hgs -
     rw [start.packageState]
