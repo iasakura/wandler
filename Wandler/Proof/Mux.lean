@@ -1242,7 +1242,7 @@ theorem isMux_isHandler (pre : ReqId → Wandler.Request → IProp GF)
       iapply HΦ $$ %{ status := 404, body := ascii "Not Found\n" }
       iframe
       ipureintro; decide
-    · let allow : Wandler.Field := ⟨ascii "Allow",
+    · let allow : Wandler.Field := ⟨ascii "allow",
         (ascii ", ").intercalate (Wandler.allowedMethods (entries.map (·.1)) segments)⟩
       have Hrouting : routing (entries.map (·.1)) request = .refused
           { status := 405, fields := [allow], body := ascii "Method Not Allowed\n" } := by
@@ -1254,8 +1254,11 @@ theorem isMux_isHandler (pre : ReqId → Wandler.Request → IProp GF)
       rw [decide_false_of (mt Hempty.1 Hnone)]
       wp_auto
       wp_apply wp_ResponseWriter_WriteHeader w _ 405 (by omega) $$ [$Hw] as Hw
+      have Hname : Bytes.toLower go!"Allow" = ascii "allow" := by decide
       wp_apply wp_ResponseWriter_AddHeader w _ (⟨go!"Allow", allow.value⟩ : Wandler.Field)
-        (Hvalid.2 allow (List.mem_singleton.2 rfl)) $$ [$Hw] as Hw
+        ((Wandler.Field.addable_lower _).1 (by
+          rw [Hname]; exact (Hvalid.2 allow (List.mem_singleton.2 rfl)).1)) $$ [$Hw] as Hw
+      rw [Hname]
       wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
       iapply HΦ $$ %{ status := 405, fields := [allow], body := ascii "Method Not Allowed\n" }
       iframe

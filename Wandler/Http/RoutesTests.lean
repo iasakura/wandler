@@ -70,7 +70,7 @@ def ask (routes : List (Route String)) (method target : String) : String ⊕ Nat
 where
   toText (bs : Bytes) : String := String.ofList (bs.map fun b => Char.ofNat b.toNat)
 
-def allow (methods : String) : List Field := [⟨ascii "Allow", ascii methods⟩]
+def allow (methods : String) : List Field := [⟨ascii "allow", ascii methods⟩]
 
 #guard ask routes "GET" "/docs/plan?x=1" = .inl "GET /docs/{doc} doc=plan"
 #guard ask routes "GET" "/docs/a%2Fb" = .inl "GET /docs/{doc} doc=a/b"

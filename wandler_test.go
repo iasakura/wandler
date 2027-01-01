@@ -180,6 +180,28 @@ func TestAddHeader(t *testing.T) {
 	}
 }
 
+// The names of the fields that a handler adds are sent in lower case, whatever their case was. A
+// value keeps its case.
+func TestAddHeaderLowerCase(t *testing.T) {
+	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		w.AddHeader("Set-Cookie", "Token=A")
+		w.AddHeader("X-9_Y", "Ok")
+	})
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprint(conn, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+	raw, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(raw); !strings.Contains(got, "\r\nset-cookie: Token=A\r\nx-9_y: Ok\r\n") {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestAddHeaderRefuses(t *testing.T) {
 	for _, f := range [][2]string{
 		{"X", "a\r\nSet-Cookie: b"}, {"X\r\nY", "a"}, {"X Y", "a"}, {"", "a"}, {"X", " a"},

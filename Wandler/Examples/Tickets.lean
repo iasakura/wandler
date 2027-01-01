@@ -67,7 +67,7 @@ inductive TicketStep (lifetime now : Time) :
 
 def issuedResponse (ticket : Ticket) : Response :=
   { status := 200
-    fields := [⟨ascii "Set-Cookie", ascii "ticket=" ++ ticket ++
+    fields := [⟨ascii "set-cookie", ascii "ticket=" ++ ticket ++
       ascii "; Path=/; HttpOnly; SameSite=Strict"⟩]
     body := ascii "Here is your ticket\n" }
 

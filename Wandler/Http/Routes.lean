@@ -260,7 +260,7 @@ def routing {Handler : Type} (routes : List (Route Handler)) (request : Request)
     | none, [] => .refused { status := 404, body := ascii "Not Found\n" }
     | none, methods => .refused {
         status := 405
-        fields := [⟨ascii "Allow", (ascii ", ").intercalate methods⟩]
+        fields := [⟨ascii "allow", (ascii ", ").intercalate methods⟩]
         body := ascii "Method Not Allowed\n" }
 
 end Wandler

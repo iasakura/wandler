@@ -300,11 +300,13 @@ def Field.Addable (f : Field) : Prop := f.WellFormed ∧ f.isFraming = false
 other statuses of that rule, 1xx, are not final. -/
 def Response.noBody (v : Response) : Bool := v.status = 204 || v.status = 304
 
-/-- The responses a handler may give: the status is a final one, and there is a body only if the
-status allows one. -/
+/-- The responses a handler may give: the status is a final one, there is a body only if the status
+allows one, and the names of the fields are in lower case, as `AddHeader` leaves them. The case of a
+name has no meaning (RFC 9110, 5.1), and HTTP/2 allows lower case only (RFC 9113, 8.2), so with this
+a response is the same value in every version. -/
 def Response.Valid (v : Response) : Prop :=
   (200 ≤ v.status ∧ v.status ≤ 599 ∧ (v.noBody = true → v.body = [])) ∧
-    ∀ f ∈ v.fields, f.Addable
+    ∀ f ∈ v.fields, f.Addable ∧ Bytes.toLower f.name = f.name
 
 instance (f : Field) : Decidable f.WellFormed := by unfold Field.WellFormed; infer_instance
 instance (f : Field) : Decidable f.Addable := by unfold Field.Addable; infer_instance

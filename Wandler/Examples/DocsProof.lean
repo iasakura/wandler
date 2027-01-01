@@ -159,7 +159,7 @@ theorem loggedIn_valid (token : GoString) (h : token.all Byte.isToken) :
     (Docs.loggedIn token).Valid := by
   refine ⟨by simp [Docs.loggedIn, Response.noBody], fun field hfield => ?_⟩
   obtain rfl := List.mem_singleton.1 hfield
-  refine ⟨⟨List.cons_ne_nil _ _, rfl, ?_, ?_⟩, rfl⟩
+  refine ⟨⟨⟨List.cons_ne_nil _ _, rfl, ?_, ?_⟩, rfl⟩, rfl⟩
   · simp only [List.all_append, Bool.and_eq_true]
     exact ⟨⟨rfl, List.all_eq_true.2 fun b hb =>
       isFieldValue_of_isToken b (List.all_eq_true.1 h b hb)⟩, rfl⟩
@@ -612,9 +612,12 @@ theorem wp_login (s w : Loc) (user password : GoString) :
       iframe
       ipureintro; exact Hrep.setSession token ⟨user, true⟩
     have Hvalid := loggedIn_valid token Htoken
+    have Hname : Bytes.toLower go!"Set-Cookie" = ascii "set-cookie" := by decide
     wp_apply wp_ResponseWriter_AddHeader w .initial ⟨go!"Set-Cookie",
       go!"token=" ++ token ++ go!"; Path=/; HttpOnly; SameSite=Strict"⟩
-      (Hvalid.2 _ (List.mem_singleton.2 rfl)) $$ [$Hw] as Hw
+      ((Wandler.Field.addable_lower _).1 (by
+        rw [Hname]; exact (Hvalid.2 _ (List.mem_singleton.2 rfl)).1)) $$ [$Hw] as Hw
+    rw [Hname]
     wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
     iapply HΦ $$ %(Docs.loggedIn token)
     iframe
