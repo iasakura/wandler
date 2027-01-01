@@ -26,6 +26,9 @@ def Count.impl : val := λ: "e", #()
 /-- Type: func(wandler.LogEntry) -/
 def Print.impl : val := λ: "e", #()
 
+/-- Type: func(string) -/
+def Event.impl : val := λ: "name", #()
+
 /-- It can fail, if the address is in use. Type: func(string) bool -/
 def Serve.impl : val := λ: "addr", ArbitraryInt =⟨go.uint64⟩ #(W64 0)
 
