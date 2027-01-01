@@ -1,7 +1,7 @@
 /-
 The list of orders in examples/shop/shop.go follows the model of `Wandler/Examples/Shop.lean`: the
-query of `GET /orders` (`wp_pageOf`), the transaction with its answer (`wp_list`), and the lines of
-the answer (`wp_orderLines`). What the two tables that it reads say together is in
+query of `GET /orders` (`wp_pageOf`), the view with its answer (`wp_list`), and the lines of the
+answer (`wp_orderLines`). What the two tables that it reads say together is in
 `Wandler/Examples/ShopPages.lean`.
 -/
 module
@@ -9,6 +9,7 @@ module
 public import Wandler.Examples.ShopPages
 public import Wandler.Examples.ShopProof
 public import Wandler.Proof.Url
+public import Wandler.Service.JobsView
 
 @[expose] public section
 
@@ -342,80 +343,107 @@ theorem wp_orderLines (amountRows stateRows : GoSlice) (amounts states : List Kv
       iexact Hlines
     ipureintro; exact ⟨more, further⟩
 
-/-- `GET /orders`. -/
-theorem wp_list (s w : Loc) (token after : GoString) (limit now : w64) :
-    Answers (GF := GF) settings provider initial names s w (uint.nat now)
-      (.list token ⟨after, uint.nat limit⟩ (uint.nat now))
-      (App (App (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"list"))
-        (Val #w)) (Val #token)) (Val #after)) (Val #limit)) (Val #now)) := by
+/-- `tenantIn` finds the tenant that the session has in what the view sees. -/
+theorem wp_tenantIn (v : kv.View) (sees : Option KvStore) (token : GoString) (now : w64)
+    (seen : ∀ store, sees = some store → ∃ state, Shop.Stores settings store state) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv ∗ kv.ownView v sees }}
+      (App (App (App (Val (@! tenantIn)) (Val #v)) (Val #token)) (Val #now))
+    {{ (tenant : Option GoString), RET (PairV #(tenant.getD (go!"")) #tenant.isSome);
+        kv.ownView v sees ∗
+        ⌜∀ store, sees = some store → tenant = Shop.tenantIn store token (uint.nat now)⌝ }} := by
+  iintro %Φ ⟨#Hkv, Hv⟩ HΦ
+  wp_func_call
+  wp_call
+  wp_auto
+  rw [show (go!"sessions" : GoString) = ascii "sessions" from rfl,
+    show (go!"tenants" : GoString) = ascii "tenants" from rfl]
+  have noTenant : (PairV #(go!"") #false : val) =
+      PairV #((none : Option GoString).getD (go!"")) #(none : Option GoString).isSome := rfl
+  wp_apply kv.wp_View_Get $$ [$Hkv $Hv] as %row ⟨Hv, %isRow⟩
+  wp_apply wp_Cut as %digits %user %isOpen %cut
+  cases isOpen with
+  | false =>
+    wp_auto
+    rw [noTenant]
+    iapply HΦ $$ %none
+    iframe Hv
+    ipureintro
+    intro store same
+    unfold Shop.tenantIn
+    rw [← isRow store same, show Wandler.cutByte Byte.space (row.getD []) = none from cut]
+    rfl
+  | true =>
+    have number (store : KvStore) (same : sees = some store) : ∃ ends : Nat,
+        digits = Bytes.ofNat ends ∧ ends < 2 ^ 64 ∧
+        Shop.tenantIn store token (uint.nat now) =
+          if ends ≤ uint.nat now then none else store !! (ascii "tenants", user) := by
+      obtain ⟨state, stores⟩ := seen store same
+      obtain ⟨value, stored, cut'⟩ := Shop.row_of_cut (row := some row) cut
+      obtain ⟨ends, -, isNumber, fits⟩ :=
+        stores.open_session ((isRow store same).symm.trans stored) cut'
+      refine ⟨ends, isNumber, fits, ?_⟩
+      unfold Shop.tenantIn
+      rw [← isRow store same,
+        show Wandler.cutByte Byte.space (row.getD []) = some (digits, user) from cut]
+      simp only [Option.bind_eq_bind, Option.bind_some, isNumber, Bytes.toNat?_ofNat]
+    wp_auto
+    wp_apply wp_ParseUint as %ends %ok %parsed
+    wp_if_destruct
+    · rw [noTenant]
+      iapply HΦ $$ %none
+      iframe Hv
+      ipureintro
+      intro store same
+      obtain ⟨ends', isNumber, fits, found⟩ := number store same
+      rw [found, ite_eq_left (parsed_number parsed isNumber fits ▸ Int.ofNat_le.1 Hif)]
+    · wp_apply kv.wp_View_Get $$ [$Hkv $Hv] as %tenant ⟨Hv, %isTenant⟩
+      iapply HΦ $$ %tenant
+      iframe Hv
+      ipureintro
+      intro store same
+      obtain ⟨ends', isNumber, fits, found⟩ := number store same
+      obtain rfl := parsed_number parsed isNumber fits
+      rw [found, ite_eq_right fun over => Hif (Int.ofNat_le.2 over)]
+      exact isTenant store same
+
+/-- `refuse` takes an action that needs a tenant, if the session has none. -/
+theorem wp_refuse (s w : Loc) (token : GoString) (now : w64) (action : Shop.Action)
+    (needs : Shop.NeedsTenant token (uint.nat now) action) :
+    Answers (GF := GF) settings provider initial names s w (uint.nat now) action
+      (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"refuse"))
+        (Val #w)) (Val #token)) (Val #now)) := by
   intro requestId
   wp_start as ⟨#Hserver, Hw, Hleft⟩
   icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
   unfold Shop.answer
   wp_auto
   ipersist token
-  ipersist after
-  ipersist limit
   ipersist now
-  ihave Hfound : (∃ (found : Bool) (amounts states : GoSlice), found_ptr ↦ found ∗
-      amounts_ptr ↦ amounts ∗ states_ptr ↦ states : IProp GF) $$ [found amounts states]
-  · iexists _, _, _
-    iframe
-  wp_apply wp_transact settings provider initial names s (.request requestId)
-    (.list token ⟨after, uint.nat limit⟩ (uint.nat now)) _
-    _ iprop(∃ (found : Bool) (amounts states : GoSlice), found_ptr ↦ found ∗
-      amounts_ptr ↦ amounts ∗ states_ptr ↦ states)
-    (fun result => iprop(∃ (found : Bool) (amountRows stateRows : GoSlice)
-        (amounts states : List KvRow),
-      found_ptr ↦ found ∗ amounts_ptr ↦ amountRows ∗ states_ptr ↦ stateRows ∗
-      ⌜result = if found then Shop.listResult amounts states else .refused⌝ ∗
-      if found then amountRows ↦* amounts.map KvRow.toGo ∗ stateRows ↦* states.map KvRow.toGo
-      else True))
-    (fun result => by
-      iintro ⟨%found, %amountRows, %stateRows, %amounts, %states, found, amounts, states, -⟩
-      iexists _, _, _
-      iframe)
-    $$ [$Hpkg $Hserver $Hleft $Hfound] as %committed Hout
-  · iintro !> %t %Ψ !> ⟨⟨%found, %amountRows, %stateRows, found, amounts, states⟩, Ht⟩ HΨ
+  wp_apply wp_transact settings provider initial names s (.request requestId) action _ _
+    iprop(True) (fun result => iprop(⌜result = .refused⌝)) (fun _ => by iintro -; itrivial)
+    $$ [$Hpkg $Hserver $Hleft] as %committed Hout
+  · isplitr
+    · itrivial
+    iintro !> %t %Ψ !> ⟨-, Ht⟩ HΨ
     rw [← recv_eq_func_mk BAnon (BNamed "t")]
     wp_call
     wp_auto
-    rw [show (go!"amounts/" : GoString) = ascii "amounts/" from rfl,
-      show (go!"states/" : GoString) = ascii "states/" from rfl]
     wp_apply wp_tenantOf settings provider initial names $$ [$Hdb $Hcalls $Happ $Ht]
       as %tenant %txn ⟨Ht, %Hfinds⟩
     cases tenant with
     | none =>
-      simp only [Option.isSome_none, Option.getD_none]
-      wp_auto
+      simp only [Option.isSome_none, Bool.not_false]
       iapply HΨ $$ %true %_
       iframe Ht
       simp only [↓reduceIte]
-      iexists _
-      isplitr
-      · ipureintro; exact Hfinds _ ⟨rfl, rfl⟩
-      iexists false, _, _, [], []
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      iframe
-      ipureintro; exact ⟨trivial, trivial⟩
+      iexists .refused
+      ipureintro; exact ⟨Hfinds action needs, rfl⟩
     | some tenant =>
-      simp only [Option.isSome_some, Option.getD_some]
-      wp_auto
-      wp_apply kv.wp_ListAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht]
-        as %stored %amountRows' ⟨-, Hamounts, Ht⟩
-      wp_apply kv.wp_ListAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht]
-        as %texts %stateRows' ⟨-, Hstates, Ht⟩
-      iapply HΨ $$ %true %_
+      simp only [Option.isSome_some, Bool.not_true]
+      iapply HΨ $$ %false %_
       iframe Ht
-      simp only [↓reduceIte]
-      iexists _
-      isplitr
-      · ipureintro; exact Hfinds.commits_list ⟨after, uint.nat limit⟩ stored texts
-      iexists true, _, _, _, _
-      iframe
-      simp only [↓reduceIte]
-      iframe
-      ipureintro; rfl
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      itrivial
   cases committed with
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
@@ -426,20 +454,82 @@ theorem wp_list (s w : Loc) (token after : GoString) (limit now : w64) :
     ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
   | true =>
     simp only [↓reduceIte]
-    icases Hout with ⟨%result, Hleft, %found, %amountRows, %stateRows, %amounts, %states, found,
-      amounts, states, %Hresult, Hrows⟩
-    subst Hresult
-    cases found with
-    | false =>
+    icases Hout with ⟨%result, Hleft, %isRefused⟩
+    subst isRefused
+    wp_auto
+    unfold timed
+    wp_apply wp_forbid w [Shop.timeField (uint.nat now)] $$ [$Hw] as Hw
+    iapply HΦ $$ %(Shop.Result.refused.responseAt (uint.nat now))
+    iframe
+    ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
+
+/-- `GET /orders`. -/
+theorem wp_list (s w : Loc) (token after : GoString) (limit now : w64) :
+    Answers (GF := GF) settings provider initial names s w (uint.nat now)
+      (.list token ⟨after, uint.nat limit⟩ (uint.nat now))
+      (App (App (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"list"))
+        (Val #w)) (Val #token)) (Val #after)) (Val #limit)) (Val #now)) := by
+  intro requestId
+  wp_start as ⟨#Hserver, Hw, Hleft⟩
+  icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
+  wp_auto
+  rw [show (go!"amounts/" : GoString) = ascii "amounts/" from rfl,
+    show (go!"states/" : GoString) = ascii "states/" from rfl]
+  obtain ⟨next, isNext, taken⟩ : ∃ next : CallResult Shop.Result → Shop.ShopProcedure,
+      Shop.answer (uint.nat now) (.list token ⟨after, uint.nat limit⟩ (uint.nat now)) =
+        .perform (.own (.list token ⟨after, uint.nat limit⟩ (uint.nat now))) next ∧
+      ∀ result : Shop.Result, next (.own result) = .respond (result.responseAt (uint.nat now)) :=
+    ⟨_, rfl, fun _ => rfl⟩
+  rw [isNext]
+  wp_apply kv.wp_BeginViewAs names (Shop.Stores settings) (.request requestId)
+    (.list token ⟨after, uint.nat limit⟩ (uint.nat now)) next
+    (Shop.listIn token ⟨after, uint.nat limit⟩ (uint.nat now)) Shop.step_listIn
+    $$ [$Hdb $Hcalls $Happ $Hleft] as %v %sees ⟨Hv, %seen, Hleft⟩
+  wp_apply wp_tenantIn settings v sees token now seen $$ [$Hv] as %tenant ⟨Hv, %isTenant⟩
+  cases tenant with
+  | none =>
+    simp only [Option.isSome_none, Option.getD_none]
+    wp_auto
+    wp_apply kv.wp_View_End $$ [$Hv]
+    have noResult :
+        sees.bind (Shop.listIn token ⟨after, uint.nat limit⟩ (uint.nat now)) = none := by
+      cases sees with
+      | none => rfl
+      | some store =>
+        rw [Option.bind_some, Shop.listIn, ← isTenant store rfl]; rfl
+    rw [leftInView_none noResult, ← isNext]
+    wp_apply wp_refuse settings provider initial names s w token now
+      (.list token ⟨after, uint.nat limit⟩ (uint.nat now)) ⟨rfl, rfl⟩ requestId
+      $$ [$Hpkg $Hserver $Hw $Hleft]
+      as %response ⟨Hw, %isValid, Hleft⟩
+    iapply HΦ $$ %response
+    iframe
+    ipureintro; exact isValid
+  | some tenant =>
+    simp only [Option.isSome_some, Option.getD_some]
+    wp_auto
+    wp_apply kv.wp_View_List $$ [$Hv] as %amounts %amountRows ⟨Hamounts, Hv, -, %amountsPage⟩
+    wp_apply kv.wp_View_List $$ [$Hv] as %states %stateRows ⟨Hstates, Hv, -, %statesPage⟩
+    wp_apply kv.wp_View_End $$ [$Hv]
+    cases sees with
+    | none =>
+      rw [leftInView_none (Option.bind_none _), Option.isSome_none]
       wp_auto
-      unfold timed
-      wp_apply wp_forbid w [Shop.timeField (uint.nat now)] $$ [$Hw] as Hw
-      iapply HΦ $$ %(Shop.Result.refused.responseAt (uint.nat now))
+      imod App.refuseAs names (Shop.Stores settings) (.request requestId) _ _ .unavailable
+        (fun _ => .unavailable) $$ Hdb Hcalls Happ Hleft with Hleft
+      rw [taken]
+      wp_apply wp_unavailable $$ [$Hw] as Hw
+      iapply HΦ $$ %(Shop.Result.unavailable.responseAt (uint.nat now))
       iframe
       ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
-    | true =>
-    simp only [↓reduceIte]
-    icases Hrows with ⟨Hamounts, Hstates⟩
+    | some store =>
+    have isResult : Shop.listIn token ⟨after, uint.nat limit⟩ (uint.nat now) store =
+        some (Shop.listResult amounts states) := by
+      rw [Shop.listIn, ← isTenant store rfl, Option.map_some,
+        (store.isPage_page _).unique (amountsPage store rfl),
+        (store.isPage_page _).unique (statesPage store rfl)]
+    rw [leftInView_some (resultOf := Shop.listIn token ⟨after, uint.nat limit⟩ (uint.nat now))
+      (sees := some store) isResult, taken, Option.isSome_some]
     wp_auto
     wp_apply wp_orderLines $$ [$Hamounts $Hstates] as %lines %fit Hlines
     unfold Shop.listResult

@@ -171,7 +171,7 @@ example [GoGlobalContext] [lctx : GoLocalContext] (program : Expr) (settings : S
       system.nodes.length = count := by
   let first (node : Nat) : state :=
     { heap := ∅, goState := ⟨lctx, ∅⟩,
-      world := (⟨node, 0⟩, (∅, (⟨node, 0⟩, (default, (default, (settings, ⟨⟩)))))),
+      world := (⟨node, 0⟩, (⟨∅, ∅⟩, (⟨node, 0⟩, (default, (default, (settings, ⟨⟩)))))),
       threads := 1 }
   let g : GlobalState :=
     { globalWorld := ([], ({ store := store }, ([], (default, (default, ((), ⟨⟩)))))),

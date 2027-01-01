@@ -1,9 +1,10 @@
 # The database is trusted: its functions are modelled in terms of the database extension
-# (Wandler/TrustedCode/github_com/iasakura/wandler/kv.lean) and nothing of them is translated. List is
-# made of two of them, and is translated.
-translate = ["!*", "List", "Row"]
+# (Wandler/TrustedCode/github_com/iasakura/wandler/kv.lean) and nothing of them is translated. List,
+# View and BeginView are made of them, and are translated.
+translate = ["!*", "List", "Row", "View", "View.Get", "View.List", "View.End", "BeginView"]
 imports = ["!*"]
-trusted = ["Begin", "Get", "GetForUpdate", "Put", "Delete", "Commit", "Abort", "list", "row"]
+trusted = ["Begin", "Get", "GetForUpdate", "Put", "Delete", "Commit", "Abort", "list", "row", "beginView", "getIn",
+  "listIn", "rowIn", "endView"]
 
 [[skip]]
 names = ["client"]

@@ -71,7 +71,7 @@ example [GoGlobalContext] [lctx : GoLocalContext] (program : Expr) (store : KvSt
     ∃ system : DistCfg, DbNodesExecution program store [] system ∧
       system.nodes.length = count := by
   let first (node : Nat) : state :=
-    { heap := ∅, goState := ⟨lctx, ∅⟩, world := (⟨node, 0⟩, (∅, ⟨⟩)), threads := 1 }
+    { heap := ∅, goState := ⟨lctx, ∅⟩, world := (⟨node, 0⟩, (⟨∅, ∅⟩, ⟨⟩)), threads := 1 }
   let g : GlobalState := { globalWorld := ([], ({ store := store }, ⟨⟩)), usedProphId := ∅ }
   refine ⟨distInit (((List.range count).map first).map fun σ => (program, σ)) g,
     ⟨(List.range count).map first, g, 0, [], ?_, ⟨rfl, rfl⟩, .refl _, rfl⟩, by simp [distInit]⟩

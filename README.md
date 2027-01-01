@@ -128,6 +128,7 @@ of these relations that Wandler supports.
 | The contract of a model, and what holds for every model, do not use the order of HTTP/1.1: they need `Wf` only, which also holds where responses leave in any order, as in HTTP/2 (`Contract.ofApp`, `Wandler/App/Facts.lean`) | proved |
 | Specifications of the database operations against the model (`Wandler/Kv/Specs.lean`), and the rule by which a transaction is one action of a model whose state is in the database (`App.wp_commitTxn` in `Wandler/Kv/App.lean`) | proved |
 | A transaction can read a table page by page (`kv.List`, `kv.wp_List` in `Wandler/Proof/Kv.lean`). It commits only if the pages it has read are still the same, so also if nobody has added a key to them (`KvTxn.Current` in `Wandler/Kv/Impl.lean`). Every range of a table has exactly one page (`Wandler/Kv/Pages.lean`) | proved |
+| A transaction that only reads (`kv.BeginView`) sees the database as it was at one moment, never fails because of others, and is one action of a model whose state is in the database (`kv.wp_BeginView` in `Wandler/Proof/KvView.lean`, `kv.wp_BeginViewAs` in `Wandler/Service/JobsView.lean`) | proved, from the model of the database |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | What clients of a shop with several tenants can rely on, in the model of the example `shop`, which uses a database and asks a payment provider (`Wandler/Examples/Shop.lean`): orders only after a login and not after a logout, one amount and one outcome for each order, `paid` only if the provider said so, and no call of the provider that is not for an order (`Wandler/Examples/ShopHistory.lean`); and that a tenant cannot tell from the answers that there are others (`Wandler/Examples/ShopTenants.lean`) | proved, for the model |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
@@ -218,7 +219,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `h2/` | the frames of HTTP/2 |
 | `json/` | reading and writing JSON, and helpers for handlers that speak it |
 | `settings/` | the settings that a process was started with, from its arguments and its environment, trusted |
-| `kv/` | a database of keys and values with transactions, trusted. `kv/store` has the interface to a database, and implementations in memory, on PostgreSQL and on `database/sql` |
+| `kv/` | a database of keys and values with transactions, and with views, which only read, trusted. `kv/store` has the interface to a database, and implementations in memory, on PostgreSQL and on `database/sql` |
 | `kv/retry/` | transactions that are done again if they fail |
 | `snapkv/` | the same for a database with snapshot isolation, trusted. `snapkv/store` has the interface to a database, and an implementation in memory |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
@@ -606,7 +607,14 @@ There are two ways to get that from a real database, and what is trusted differs
   A transaction that has listed a table (`kv.List`) and writes takes a lock of the whole table at its commit,
   which the transactions that write to the table share. One that only reads takes no lock.
 
-The two must not use one table at the same time. Each connection to PostgreSQL holds a lock that names its kind,
+The model has views, which are transactions that only read (`kv.BeginView`, `KvViewStep` in
+`Wandler/Kv/Impl.lean`). `store.Postgres` trusts that a transaction of PostgreSQL at `REPEATABLE READ`
+reads from one snapshot, taken at its first statement, and that it has what has become visible by then.
+`store.SQL` on PostgreSQL trusts that a `SERIALIZABLE, READ ONLY, DEFERRABLE` transaction has a snapshot that
+is a state of the order of the others. `kv/store/view_sql.go` says what it trusts of SQLite. On MySQL and
+MariaDB a view always fails. A view has a connection to the database until it ends.
+
+`store.SQL` and `store.Postgres` must not use one table at the same time. Each connection to PostgreSQL holds a lock that names its kind,
 and a server does not start while another one uses the table in the other way (`kv/store/kinds.go`, which says
 what that asks for). To change from one to the other, stop all servers of the table first.
 
@@ -649,7 +657,7 @@ The theorems about `cmd/shop` do not say that a request is answered, that the pa
 an order once, or that tokens are hard to guess. They say that the provider gets the same bytes for the
 same order, so that it can tell that it has had it before. Nor do they say that an order that waits for
 the provider is settled at some time. Each such order is in the table `unsettled`, which every process
-reads again and again. A list of orders gets 503 if orders of its page keep changing while it is read.
+reads again and again. A list of orders gets 503 if the database fails while it is read, or if it is MySQL or MariaDB.
 The theorems are about a database that has no
 sessions and no orders when the first node starts; `nodes_correct` is about any database that holds a
 state of the model. The theorems about a mix of versions are for versions that use the same code of the
@@ -665,7 +673,8 @@ of the same keys. `snapkv/store` has only a database in memory: one on `database
 
 When the database fails, or refuses a transaction because another one has changed what it has read,
 `cmd/docsdb` does the transaction up to three times, and `cmd/docssnap` and `cmd/shop` up to four times.
-If each try fails, the first two answer 403, and `cmd/shop` 503. No theorem says how often that
+If each try fails, the first two answer 403, and `cmd/shop` 503. A list of orders, which others cannot make fail, is
+read once. No theorem says how often that
 is. All three stop when the database cannot say whether it committed a transaction: the models have no
 response for a request whose action may or may not have happened.
 

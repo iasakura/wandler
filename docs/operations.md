@@ -547,10 +547,12 @@ and no theorem is about them.
 The proxy also answers 503 itself, if it reaches no node. A 503 of a node says one of two things. At
 `/healthz`, the node is about to end. At any other path, the database has refused the transaction
 four times, and the request has changed nothing in it: this is `transaction_refused`, which also
-counts the transactions of orders that a node goes on with by itself. In one run with 55938 requests
-through the proxy, in which both nodes were replaced, there was no 503. If there are many, the
-reason is one of these: PostgreSQL is away, or has too few connections; transactions wait longer
-than `lock_timeout`; or many clients change the same key. The metrics do not say which one it is.
+counts the transactions of orders that a node goes on with by itself. Only `GET /orders` reads in a
+transaction of another kind, which others cannot make fail and which is tried once: if the database
+fails then, the 503 is not in `transaction_refused`. In one run with 55938 requests through the proxy, in
+which both nodes were replaced, there was no 503. If there are many, the reason is one of these:
+PostgreSQL is away, or has too few connections; transactions wait longer than `lock_timeout`; or many
+clients change the same key. The metrics do not say which one it is.
 The log of PostgreSQL does, except for a connection that did not reach it.
 
 **Whether the database works for a node.** A login with a user that does not exist changes nothing,

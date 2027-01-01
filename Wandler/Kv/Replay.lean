@@ -47,6 +47,8 @@ inductive Call where
   | failed (txn : Txn)
   /-- `Commit` answered that it does not know, or the client died before it got an answer. -/
   | unknown (txn : Txn)
+  /-- A `BeginView` whose view has ended well, with what was read in it. It has no writes. -/
+  | view (seen : Txn)
 
 /-- A call with the times of its start and its return. -/
 structure TimedCall where
@@ -113,6 +115,10 @@ def State.take (state : State) : Call → Option State
   | .failed _ => some state
   | .unknown txn =>
     if txn.writes.isEmpty then none else some { state with inDoubt := state.inDoubt ++ [txn] }
+  | .view seen =>
+    if seen.writes = [] ∧ (∀ list ∈ seen.lists, list.1.limit < 2 ^ 64) ∧ seen.current state.store then
+      some state
+    else none
 
 /-- One step, or `none` if the model does not have it. -/
 def State.next (state : State) : Step → Option State

@@ -50,7 +50,7 @@ type Write struct {
 
 // A Store is a database. Any number of goroutines and processes may use it at once.
 //
-// The model takes each call of Get, List and Commit to happen at one moment between the call and its
+// The model takes each call of Get, List, Commit and View to happen at one moment between the call and its
 // return, so the database must be strict serializable for them: there is an order of all the
 // calls that explains every result, in which a call that returned before another began comes
 // first. It must also keep what it has committed. SQL says which settings of which databases
@@ -72,6 +72,14 @@ type Store interface {
 	// returns Unknown: then the step happens as for Committed, once, now or at any later
 	// moment, or never. A Store that returns from Commit without knowing must return Unknown.
 	Commit(reads []Read, pages []Page, writes []Write) uint64
+
+	// View returns what the Store holds at one moment between the call and the return. That moment is in the
+	// same order as those of the other calls: the View has what every Commit before it has written, and nothing of
+	// those after it. In particular, a Commit that returned before the call is seen, and one that is called after the
+	// return is not. A View does not fail because others write, and nobody waits for it.
+	//
+	// A Store that cannot do so must return an error.
+	View() (View, error)
 }
 
 // A Locker is a Store that can lock the keys that a transaction reads, until its Commit. That changes nothing of what
@@ -110,17 +118,18 @@ type txn struct {
 	writes []Write
 }
 
-// A Client builds transactions on a Store. Package kv has one.
+// A Client builds transactions and views on a Store. Package kv has one.
 type Client struct {
 	mu    sync.Mutex
 	store Store
 	last  uint64 // the last number given out
 	open  map[uint64]*txn
+	views map[uint64]*openView // by numbers that are not in open
 }
 
-// NewClient returns a Client without a database: every Get, List and Commit fails.
+// NewClient returns a Client without a database: every Get, List and Commit fails, and every view.
 func NewClient() *Client {
-	return &Client{open: map[uint64]*txn{}}
+	return &Client{open: map[uint64]*txn{}, views: map[uint64]*openView{}}
 }
 
 // Use makes s the database.
