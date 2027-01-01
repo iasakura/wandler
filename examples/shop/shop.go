@@ -575,11 +575,27 @@ func (s *Server) list(w *wandler.ResponseWriter, token string, after string, lim
 		forbid(w)
 		return
 	}
-	if len(amounts) != len(states) {
+	lines, fit := orderLines(amounts, states)
+	if !fit {
 		unavailable(w) // both tables have the same keys
 		return
 	}
-	for i, row := range amounts {
-		w.Write("/orders/" + row.Key + " " + states[i].Value + " " + row.Value + "\n")
+	w.Write(string(lines))
+}
+
+// orderLines makes the lines of a list from a page of the amounts and the same page of the states. It returns false
+// if they do not fit together: if their keys differ, or a state is none of the three.
+func orderLines(amounts []kv.Row, states []kv.Row) ([]byte, bool) {
+	var lines []byte
+	if len(amounts) != len(states) {
+		return lines, false
 	}
+	for at, row := range amounts {
+		state := states[at]
+		if state.Key != row.Key || state.Value != "placed" && state.Value != "paid" && state.Value != "declined" {
+			return lines, false
+		}
+		lines = append(lines, "/orders/"+row.Key+" "+state.Value+" "+row.Value+"\n"...)
+	}
+	return lines, true
 }

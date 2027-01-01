@@ -117,8 +117,14 @@ func TestListFails(t *testing.T) {
 	check("GET", "/orders", alice, "", 200, "/orders/k paid 5\n")
 	db.failCommits(store.Failed, 0, tries)
 	check("GET", "/orders", alice, "", 503, unavailable)
-	db.Set("amounts/north", "broken", "1") // an order without a state, which the shop does not write
+	// The shop writes no orders like these.
+	db.Set("amounts/north", "broken", "1")
 	check("GET", "/orders", alice, "", 503, unavailable)
+	db.Set("states/north", "other", "paid")
+	check("GET", "/orders", alice, "", 503, unavailable)
+	db.Set("states/north", "broken", "sent")
+	check("GET", "/orders?limit=1", alice, "", 503, unavailable)
+	check("GET", "/orders?after=broken&limit=1", alice, "", 200, "/orders/k paid 5\n")
 }
 
 // While others place orders, somebody reads all pages again and again. What was there before the first page is in the
