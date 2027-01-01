@@ -199,7 +199,8 @@ theorem wire_resp {H : List Event} (wf : Wf H) {i : ReqId} {r : Request} (h : .r
 /-- The answer to bytes that are not a request, on the wire. -/
 theorem wire_refuse {H : List Event} (wf : Wf H) {i : ReqId} (h : .bad i ∈ H) :
     wire (H ++ [.resp i .badRequest]) = wire H ++ [.resp i .badRequest] := by
-  rw [wire_snoc, wireEvent, methodIn_bad wf h, show Response.badRequest.onWire [] = _ by decide]
+  rw [wire_snoc, wireEvent, methodIn_bad wf h,
+    show Response.badRequest.onWire [] = .badRequest by decide]
 
 /-! ### From the history on the wire back to what handlers answered -/
 

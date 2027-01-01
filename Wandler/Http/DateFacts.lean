@@ -106,20 +106,61 @@ theorem dayAfter_year_le (n k : Nat) : (dayAfter n).year ≤ (dayAfter (n + k)).
     · exact Nat.le_refl _
     · split <;> simp only <;> omega
 
+/-- The day before the first day of a year is in the year before. -/
+theorem year_before {n year : Nat} (h : dayAfter (n + 1) = ⟨year + 1, 1, 1⟩) :
+    (dayAfter n).year = year := by
+  have valid := dayAfter_valid n
+  rw [dayAfter_succ, Day.next] at h
+  split at h
+  · simp at h; omega
+  · split at h <;> simp at h <;> omega
+
+/-- The days of a year, from its first. -/
+theorem year_of_lt {n year k : Nat} (h : dayAfter n = ⟨year, 1, 1⟩) (hk : k < daysInYear year) :
+    (dayAfter (n + k)).year = year := by
+  have low : (dayAfter n).year ≤ (dayAfter (n + k)).year := dayAfter_year_le n k
+  have last : (dayAfter (n + (daysInYear year - 1))).year = year := year_before (by
+    rw [show n + (daysInYear year - 1) + 1 = n + daysInYear year by omega, dayAfter_year h])
+  have high := dayAfter_year_le (n + k) (daysInYear year - 1 - k)
+  rw [show n + k + (daysInYear year - 1 - k) = n + (daysInYear year - 1) by omega, last] at high
+  rw [h] at low
+  exact Nat.le_antisymm high low
+
 theorem year_lt {now : Nat} (h : now < endOfDates) : (dayAfter (now / 86400)).year < 10000 := by
   obtain ⟨n, begins, count⟩ := year_begins 8030
   obtain rfl : n = 2932896 + 1 := by omega
-  -- the day before
-  have last : (dayAfter 2932896).year = 9999 := by
-    have valid := dayAfter_valid 2932896
-    rw [dayAfter_succ, Day.next] at begins
-    split at begins
-    · simp at begins; omega
-    · split at begins <;> simp at begins <;> omega
   have := dayAfter_year_le (now / 86400) (2932896 - now / 86400)
   rw [show now / 86400 + (2932896 - now / 86400) = 2932896 by
-    unfold endOfDates at h; omega, last] at this
+    unfold endOfDates at h; omega, year_before begins] at this
   omega
+
+/-! ## The names, as the Go code finds them, and words -/
+
+theorem dayName_eq {n : Nat} (h : n < 7) :
+    ((ascii "ThuFriSatSunMonTueWed").drop (3 * n)).take 3 = dayNames.getD n [] := by
+  have all : ∀ n : Fin 7, ((ascii "ThuFriSatSunMonTueWed").drop (3 * n)).take 3 =
+      dayNames.getD n [] := by decide
+  exact all ⟨n, h⟩
+
+theorem monthName_eq {n : Nat} (h : n < 12) :
+    ((ascii "JanFebMarAprMayJunJulAugSepOctNovDec").drop (3 * n)).take 3 =
+      monthNames.getD n [] := by
+  have all : ∀ n : Fin 12, ((ascii "JanFebMarAprMayJunJulAugSepOctNovDec").drop (3 * n)).take 3 =
+      monthNames.getD n [] := by decide
+  exact all ⟨n, h⟩
+
+theorem three_mul {n : BitVec 64} (h : n.toNat < 100) :
+    (BitVec.ofInt 64 3 * n).toNat = 3 * n.toNat := by
+  rw [BitVec.toNat_mul, show (BitVec.ofInt 64 3).toNat = 3 from rfl]
+  omega
+
+theorem isLeap_word (year : BitVec 64) :
+    isLeap year.toNat = (decide (year % 4#64 = 0#64) &&
+      (!decide (year % 100#64 = 0#64) || decide (year % 400#64 = 0#64))) := by
+  have rem (n : BitVec 64) : decide (year % n = 0#64) = decide (year.toNat % n.toNat = 0) := by
+    rw [decide_eq_decide, ← BitVec.toNat_inj, BitVec.toNat_umod]; rfl
+  rw [rem, rem, rem, isLeap]
+  simp
 
 /-! ## The value of `Date` -/
 

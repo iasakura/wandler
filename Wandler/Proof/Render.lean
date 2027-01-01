@@ -33,6 +33,19 @@ theorem digit_eq (k : Nat) (h : k < 10) :
   | 8 => rw [Nat.digitChar_eq_eight.2 rfl]; rfl
   | 9 => rw [Nat.digitChar_eq_nine.2 rfl]; rfl
 
+theorem count_zero {values : List Bytes} (few : values.length < 2 ^ 63) :
+    decide (BitVec.ofInt 64 (values.length : Int) = BitVec.ofInt 64 0) = decide (values = []) := by
+  rw [decide_eq_decide, ← List.length_eq_zero_iff]
+  constructor <;> intro h
+  · have := congrArg BitVec.toNat h
+    simp only [BitVec.toNat_ofInt] at this
+    omega
+  · rw [h]; rfl
+
+/-- The line of `Date` in a response at the time `now`, after the line before it. -/
+def dateLine (now : Nat) : Bytes :=
+  if now < endOfDates then ascii "\r\nDate: " ++ httpDate now else []
+
 end Wandler
 
 namespace Perennial
@@ -87,12 +100,13 @@ theorem wp_decimal (n : w64) :
     iapply HΦ
     ipureintro; trivial
 
-theorem wp_isFraming (name : GoString) :
-    {{ (True : IProp GF) }} (App (Val (@! isFraming)) (Val #name))
-    {{ RET #(framingNames.contains (Bytes.toLower name)); (True : IProp GF) }} := by
+theorem wp_isReserved (name : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! isReserved)) (Val #name))
+    {{ RET #(reservedNames.contains (Bytes.toLower name)); (True : IProp GF) }} := by
   wp_start
-  generalize Hr : framingNames.contains (Bytes.toLower name) = r
-  rw [framingNames, show ascii "connection" = go!"connection" by decide,
+  generalize Hr : reservedNames.contains (Bytes.toLower name) = r
+  rw [reservedNames, show ascii "connection" = go!"connection" by decide,
+    show ascii "date" = go!"date" by decide,
     show ascii "content-length" = go!"content-length" by decide,
     show ascii "transfer-encoding" = go!"transfer-encoding" by decide] at Hr
   wp_auto
@@ -115,7 +129,16 @@ theorem wp_isFraming (name : GoString) :
   erw [decide_false_of h2]
   wp_auto
   wp_apply wp_equalLower
-  rw [show r = decide (Bytes.toLower name = go!"connection") by rw [← Hr]; simp [h1, h2]]
+  by_cases h3 : Bytes.toLower name = go!"connection"
+  · erw [decide_true_of h3]
+    wp_auto
+    obtain rfl : true = r := by rw [← Hr, h3]; decide
+    iapply HΦ
+    ipureintro; trivial
+  erw [decide_false_of h3]
+  wp_auto
+  wp_apply wp_equalLower
+  rw [show r = decide (Bytes.toLower name = go!"date") by rw [← Hr]; simp [h1, h2, h3]]
   iapply HΦ
   ipureintro; trivial
 
@@ -125,24 +148,24 @@ theorem wp_isAddable (field : Wandler.Field) :
   wp_start
   wp_auto
   wp_apply wp_isToken
-  wp_join (v := #(!decide (field.name = []) && field.name.all Byte.isToken && !field.isFraming)) at
+  wp_join (v := #(!decide (field.name = []) && field.name.all Byte.isToken && !field.isReserved)) at
     (if: _ then GoUnOp GoNot go.bool _ else #false) with [f]
   · cases (!decide (field.name = []) && field.name.all Byte.isToken) with
     | false => wp_auto; iframe; ipureintro; rfl
     | true =>
       wp_auto
-      wp_apply wp_isFraming
+      wp_apply wp_isReserved
       iframe
       ipureintro; rfl
   have Hadd : decide field.Addable = ((!decide (field.name = []) && field.name.all Byte.isToken &&
-      !field.isFraming) && field.value.all Byte.isFieldValue &&
+      !field.isReserved) && field.value.all Byte.isFieldValue &&
       decide (Bytes.trim field.value = field.value)) := by
     rw [Bool.eq_iff_iff]
     simp only [Wandler.Field.Addable, Wandler.Field.WellFormed, decide_eq_true_eq, Bool.and_eq_true,
       Bool.not_eq_true', decide_eq_false_iff_not, ne_eq]
     grind
   rw [Hadd]
-  cases (!decide (field.name = []) && field.name.all Byte.isToken && !field.isFraming) with
+  cases (!decide (field.name = []) && field.name.all Byte.isToken && !field.isReserved) with
   | false =>
     simp only [Bool.false_and]
     wp_auto; iapply HΦ; ipureintro; trivial
@@ -168,13 +191,15 @@ theorem wp_noBody (status : w64) :
   · iapply HΦ; itrivial
   · iapply HΦ; itrivial
 
-theorem wp_renderResponse (v : Response) (fields body : GoSlice) (dqf dqb : DFrac)
+
+
+theorem wp_renderResponse (now : Nat) (v : Response) (fields body : GoSlice) (dqf dqb : DFrac)
     (closing headOnly : Bool)
     (hv : v.status < 2 ^ 64) :
     {{ (fields ↦*{dqf} v.fields.map Wandler.Field.toGo ∗ body ↦*{dqb} v.body : IProp GF) }}
-      (App (App (App (App (App (Val (@! renderResponse)) (Val #(W64 (v.status : Int))))
-        (Val #fields)) (Val #body)) (Val #closing)) (Val #headOnly))
-    {{ RET #(v.render closing headOnly);
+      (App (App (App (App (App (App (Val (@! renderResponse)) (Val #(W64 (v.status : Int))))
+        (Val #fields)) (Val #body)) (Val #closing)) (Val #headOnly)) (Val #(Wandler.dateLine now)))
+    {{ RET #(v.render now closing headOnly);
         fields ↦*{dqf} v.fields.map Wandler.Field.toGo ∗ body ↦*{dqb} v.body }} := by
   wp_start as ⟨Hs, Hbody⟩
   ihave %Hbodylen := ownSlice_len $$ Hbody
@@ -213,13 +238,17 @@ theorem wp_renderResponse (v : Response) (fields body : GoSlice) (dqf dqb : DFra
     iexists h'
     iframe
   icases Hh with ⟨%head₁, head, Hhead, Hcap, body⟩
+  wp_auto
+  wp_apply wp_string_to_bytes as %date' ⟨Hdate, -⟩
+  wp_apply wp_slice_append $$ [$Hhead $Hcap $Hdate] as %head₂ ⟨Hhead, Hcap, -⟩
+  generalize Hdated : start ++ Wandler.dateLine now = dated
   ihave %Hlen := ownSlice_len $$ Hs
   have Hlen' : v.fields.length = sint.nat fields.len ∧ v.fields.length < 2 ^ 63 := by
     simp only [List.length_map] at Hlen; constructor <;> word
   clear Hlen
   ihave HI : (∃ (before after : List Wandler.Field) (f : Field) (h : GoSlice),
       "i" ∷ i_ptr ↦ W64 (before.length : Int) ∗ "f" ∷ f_ptr ↦ f ∗ "head" ∷ head_ptr ↦ h ∗
-      "Hhead" ∷ h ↦* (start ++ before.flatMap (crlf ++ ·.render)) ∗
+      "Hhead" ∷ h ↦* (dated ++ before.flatMap (crlf ++ ·.render)) ∗
       "Hcap" ∷ ownSliceCap w8 h (DFrac.own 1) ∗
       "%Hsplit" ∷ ⌜v.fields = before ++ after⌝ : IProp GF) $$ [i f head Hhead Hcap]
   · iexists [], v.fields, _, _
@@ -232,10 +261,48 @@ theorem wp_renderResponse (v : Response) (fields body : GoSlice) (dqf dqb : DFra
     rw [List.append_nil] at Hsplit
     rw [loop_off (by rw [← Hsplit]; word)]
     wp_auto
+    wp_apply wp_lookup fields v.fields go!"content-type" $$ Hs as Hs
+    wp_apply wp_noBody
+    rw [Hno, Hb]
+    have Hsent : v.sentFields.flatMap (crlf ++ ·.render) = before.flatMap (crlf ++ ·.render) ++
+        if !nb && decide (Fields.values v.fields (ascii "content-type") = []) then
+          ascii "\r\ncontent-type: text/plain; charset=utf-8" else [] := by
+      rw [← Hsplit, Response.sentFields, Hb]
+      have Htype : ascii "\r\ncontent-type: text/plain; charset=utf-8" = crlf ++ Wandler.defaultType.render := by
+        decide
+      cases nb <;> by_cases h : Fields.values v.fields (ascii "content-type") = [] <;>
+        simp [h, Htype]
+    icases Hs with ⟨Hs, %Hfew⟩
+    have Hnone : decide (W64 ((Fields.values v.fields go!"content-type").length : Int) = W64 0) =
+        decide (Fields.values v.fields (ascii "content-type") = []) :=
+      count_zero (Nat.lt_of_le_of_lt (values_length _ _) Hfew)
+    wp_join (v := #(!nb && decide (Fields.values v.fields (ascii "content-type") = []))) at
+      (if: _ then _ else #false) with [types]
+    · rw [← Hnone]
+      cases nb with
+      | true => wp_auto; iframe; ipureintro; rfl
+      | false => wp_auto; iframe; ipureintro; rfl
+    generalize (!nb && decide (Fields.values v.fields (ascii "content-type") = [])) = add at Hsent
     wp_join iprop(∃ h : GoSlice, "head" ∷ head_ptr ↦ h ∗
-        "Hhead" ∷ h ↦* (start ++ before.flatMap (crlf ++ ·.render) ++
+        "Hhead" ∷ h ↦* (dated ++ v.sentFields.flatMap (crlf ++ ·.render)) ∗
+        "Hcap" ∷ ownSliceCap w8 h (DFrac.own 1)) with [head Hhead Hcap] as Hh
+    · rw [ite_eq_right (by decide), List.append_nil] at Hsent
+      rw [Hsent]
+      iexists h
+      iframe
+    · rw [ite_eq_left rfl] at Hsent
+      wp_apply wp_string_to_bytes as %line ⟨Hline, -⟩
+      wp_apply wp_slice_append $$ [$Hhead $Hcap $Hline] as %h' ⟨Hhead, Hcap, -⟩
+      isplitr
+      · ipureintro; rfl
+      iexists h'
+      rw [Hsent, ← List.append_assoc]
+      iframe
+    icases Hh with ⟨%head₃, head, Hhead, Hcap⟩
+    wp_join iprop(∃ h : GoSlice, "head" ∷ head_ptr ↦ h ∗
+        "Hhead" ∷ h ↦* (dated ++ v.sentFields.flatMap (crlf ++ ·.render) ++
           if closing then ascii "\r\nConnection: close" else [])) with [head Hhead Hcap] as Hh
-    · iexists h
+    · iexists head₃
       rw [List.append_nil]; iframe
     · wp_apply wp_string_to_bytes as %last ⟨Hlast, -⟩
       wp_apply wp_slice_append $$ [$Hhead $Hcap $Hlast] as %h' ⟨Hhead, -, -⟩
@@ -246,11 +313,11 @@ theorem wp_renderResponse (v : Response) (fields body : GoSlice) (dqf dqb : DFra
     icases Hh with ⟨%h', head, Hhead⟩
     wp_apply wp_noBody
     rw [Hno, Hb]
-    have Hrender : Response.render closing v headOnly =
-        start ++ before.flatMap (crlf ++ ·.render) ++
+    have Hrender : Response.render now closing v headOnly =
+        dated ++ v.sentFields.flatMap (crlf ++ ·.render) ++
         (if closing then ascii "\r\nConnection: close" else []) ++ go!"\r\n\r\n" ++
         (if nb || headOnly then [] else v.body) := by
-      rw [Response.render, Hb, ← Hstart, Hsplit]; rfl
+      rw [Response.render, Hb, ← Hdated, ← Hstart]; rfl
     cases nb with
     | true =>
       simp only [Bool.true_or, ↓reduceIte, List.append_nil] at Hrender
@@ -290,8 +357,8 @@ theorem wp_renderResponse (v : Response) (fields body : GoSlice) (dqf dqb : DFra
     iexists before ++ [field], after, field.toGo, h'
     rw [show W64 (before.length : Int) + W64 1 = W64 ((before ++ [field]).length : Int) by
       simp only [List.length_append, List.length_singleton]; word,
-      show start ++ (before ++ [field]).flatMap (crlf ++ ·.render) =
-        start ++ before.flatMap (crlf ++ ·.render) ++ (go!"\r\n" ++ field.name ++ go!": " ++
+      show dated ++ (before ++ [field]).flatMap (crlf ++ ·.render) =
+        dated ++ before.flatMap (crlf ++ ·.render) ++ (go!"\r\n" ++ field.name ++ go!": " ++
           field.value) by
         simp only [List.flatMap_append, List.flatMap_singleton, Wandler.Field.render,
           List.append_assoc]; rfl]
