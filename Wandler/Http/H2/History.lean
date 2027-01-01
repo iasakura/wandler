@@ -17,7 +17,8 @@ with a state, `Reading`, one frame at a time:
   `Sends` allows, and nothing else.
 
 The header compression is an argument, and the functions use the axiom of choice, so `h2Of` is no
-program yet. It becomes one with a decoder for the header compression.
+program. With HPACK as the header compression, `h2Run` in `Wandler/Http/H2/Run.lean` is the same
+function as a program.
 -/
 module
 
