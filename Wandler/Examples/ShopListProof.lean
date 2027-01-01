@@ -193,8 +193,8 @@ theorem wp_pageOf (r : Loc) (request : Wandler.Request) :
     iframe
     ipureintro; exact ite_eq_left ⟨rfl, isZero⟩
 
-/-- What `orderLines` makes of a page of the amounts and the same page of the states: the body of the
-answer that the model gives, or false if they do not fit together. -/
+/-- What `orderLines` makes of a page of the amounts and the same page of the states: the body of
+the answer that the model gives, or false if they do not fit together. -/
 theorem wp_orderLines (amountRows stateRows : GoSlice) (amounts states : List KvRow) :
     {{ (amountRows ↦* amounts.map KvRow.toGo ∗ stateRows ↦* states.map KvRow.toGo : IProp GF) }}
       (App (App (Val (@! orderLines)) (Val #amountRows)) (Val #stateRows))
@@ -216,7 +216,8 @@ theorem wp_orderLines (amountRows stateRows : GoSlice) (amounts states : List Kv
     ipureintro; exact Shop.ordersOf_length same
   rw [decide_true_of (show amountRows.len = stateRows.len by word)]
   wp_auto
-  ihave HI : (∃ (done : Nat) (rows : List (Shop.OrderKey × Shop.Order)) (sl : GoSlice) (row : kv.Row)
+  ihave HI : (∃ (done : Nat) (rows : List (Shop.OrderKey × Shop.Order)) (sl : GoSlice)
+      (row : kv.Row)
       (number : w64),
       "i" ∷ i_ptr ↦ W64 (done : Int) ∗ "number" ∷ at_ptr ↦ number ∗ "row" ∷ row_ptr ↦ row ∗
       "lines" ∷ lines_ptr ↦ sl ∗
@@ -252,7 +253,8 @@ theorem wp_orderLines (amountRows stateRows : GoSlice) (amounts states : List Kv
   rw [loop_on (by word)]
   wp_auto
   rw [ite_eq_left (by word)]
-  wp_apply wp_load_slice_index amountRows _ _ _ amounts[done].toGo (by word) $$ [Hamounts] as Hamounts
+  wp_apply wp_load_slice_index amountRows _ _ _ amounts[done].toGo (by word) $$ [Hamounts]
+    as Hamounts
   · iframe Hamounts
     ipureintro
     rw [show (sint.Z (W64 (done : Int))).toNat = done by word, List.getElem?_map,

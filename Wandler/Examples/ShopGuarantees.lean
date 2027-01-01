@@ -163,9 +163,9 @@ theorem order_needs_login (new : OnlyUsers store)
   obtain ⟨tenant, loggedIn⟩ := orders_need_login serves sent arrived asks notRefused
   exact ⟨request, tenant, arrived, loggedIn⟩
 
-/-- Without such a login, the only answers to a `PUT` or a `GET` of an order, or to a `GET` of a list,
-are 400, 403 and 503. So one cannot even learn that there is no such order, which would be 404, or
-that the list is empty. -/
+/-- Without such a login, the only answers to a `PUT` or a `GET` of an order, or to a `GET` of a
+list, are 400, 403 and 503. So one cannot even learn that there is no such order, which would be
+404, or that the list is empty. -/
 theorem refused_without_login (new : OnlyUsers store)
     (execution : ShopExecution provider lifetime store history dialed system)
     (sent : seen history = before ++ .resp requestId response :: after)
@@ -187,14 +187,12 @@ theorem no_order_after_logout (new : OnlyUsers store)
     (isLater : ArrivesAfter (seen history) laterId logoutId)
     (arrived : .req laterId later ∈ seen history)
     (answered : .resp laterId response ∈ seen history) :
-    ¬ TellsOfOrder response ∧
-      (AsksForOrders later → response.status ∈ [400, 403, 503]) := by
+    ¬ TellsOfOrder response ∧ (AsksForOrders later → response.status ∈ [400, 403, 503]) := by
   have serves : Serves (settingsOf store lifetime) provider (seen history) _ :=
     nodes_serve new execution
   obtain ⟨logout, answer, logoutArrived, isLogout, sameToken, logoutAnswered, succeeded⟩ :=
     loggedOut
-  have refused (asks : AsksForOrders later) :
-      response.status ∈ [400, 403, 503] :=
+  have refused (asks : AsksForOrders later) : response.status ∈ [400, 403, 503] :=
     Shop.no_order_after_logout serves logoutArrived isLogout logoutAnswered succeeded isLater
       arrived asks sameToken.symm answered
   refine ⟨fun tells => ?_, refused⟩
@@ -231,12 +229,10 @@ theorem no_order_after_refusal {start : Seconds} (new : OnlyUsers store)
     (isLater : ArrivesAfter (seen history) laterId refusedId)
     (arrived : .req laterId later ∈ seen history)
     (answered : .resp laterId response ∈ seen history) :
-    ¬ TellsOfOrder response ∧
-      (AsksForOrders later → response.status ∈ [400, 403, 503]) := by
+    ¬ TellsOfOrder response ∧ (AsksForOrders later → response.status ∈ [400, 403, 503]) := by
   have serves : Serves (settingsOf store lifetime) provider (seen history) _ :=
     nodes_serve new execution
-  have refusedLater (asks : AsksForOrders later) :
-      response.status ∈ [400, 403, 503] :=
+  have refusedLater (asks : AsksForOrders later) : response.status ∈ [400, 403, 503] :=
     Shop.no_order_after_refusal serves loggedIn afterLogin refused isLater arrived asks answered
   refine ⟨fun tells => ?_, refusedLater⟩
   obtain ⟨before, after, sent⟩ := List.append_of_mem answered
@@ -286,8 +282,8 @@ theorem order_of_own_tenant {state : OrderState} (new : OnlyUsers store)
     exact ⟨tenant, _, _, place, placeId, ⟨arrived, isRead, loggedIn⟩,
       arrived', isPlace, sameAmount, loggedIn'⟩
 
-/-- The same for a list. Every line of it is an order of the user's own tenant: a user of this tenant
-has sent a `PUT` of the order with this amount before. -/
+/-- The same for a list. Every line of it is an order of the user's own tenant: a user of this
+tenant has sent a `PUT` of the order with this amount before. -/
 theorem list_of_own_tenant (new : OnlyUsers store)
     (execution : ShopExecution provider lifetime store history dialed system)
     (sent : seen history = before ++ .resp requestId response :: after)
@@ -376,13 +372,14 @@ theorem outcome_stays (new : OnlyUsers store)
   · exact (settled_put_stays serves answered says isLater answeredLater isPlace).imp_right
       (Or.imp_left fun differs => ⟨isPlace, differs⟩)
   · exact (settled_order_stays serves answered says isLater answeredLater isRead).imp_right .inr
-  · exact (settled_order_is_listed serves answered says isLater answeredLater inRange).imp_right .inr
+  · exact (settled_order_is_listed serves answered says isLater answeredLater inRange).imp_right
+      .inr
 
 /-! ## All pages of a list
 
-`GotAll` says that a user of `tenant` has read all orders after the key `start`, page by page, each page
-from the last key of the one before, and that `lines` are the lines of all pages together. The first
-page is the answer to the request `requestId`. -/
+`GotAll` says that a user of `tenant` has read all orders after the key `start`, page by page, each
+page from the last key of the one before, and that `lines` are the lines of all pages together. The
+first page is the answer to the request `requestId`. -/
 
 /-- Who reads all pages misses no order. If the answer that there is an order had left before the
 first page was asked for, the order is in one of the pages, with the same amount, however many
@@ -398,8 +395,8 @@ theorem pages_miss_no_order {start : OrderKey} {lines : List Bytes} (new : OnlyU
     ∃ state : OrderState, Order.listed key ⟨amount, state⟩ ∈ lines :=
   all_pages_have (nodes_serve new execution) got answered says isLater inRange
 
-/-- No order is in the pages twice: the keys in all pages together are in their order, each less than
-the next one. -/
+/-- No order is in the pages twice: the keys in all pages together are in their order, each less
+than the next one. -/
 theorem pages_in_order {start : OrderKey} {lines : List Bytes} (new : OnlyUsers store)
     (execution : ShopExecution provider lifetime store history dialed system)
     (got : GotAll (settingsOf store lifetime) (seen history) tenant requestId start lines) :

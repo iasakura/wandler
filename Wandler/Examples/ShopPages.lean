@@ -156,9 +156,11 @@ theorem isPage_of_table {table : Bytes} {part : Order → Bytes}
       (key, part order) ∈ rows.map fun row => (row.1, part row.2) :=
     List.mem_map_of_mem (f := fun row : OrderKey × Order => (row.1, part row.2)) mem
   refine ⟨rows, ⟨fun key order mem => ⟨here key order mem, (isPage.isHere _ _ (stored mem)).2⟩,
-    List.pairwise_map (f := fun row : OrderKey × Order => (row.1, part row.2)).1 isPage.inOrder, by simpa only [List.length_map] using isPage.atMost,
+    List.pairwise_map (f := fun row : OrderKey × Order => (row.1, part row.2)).1 isPage.inOrder,
+    by simpa only [List.length_map] using isPage.atMost,
     fun key order found after => ?_⟩, rfl⟩
-  rcases isPage.complete key (part order) (by rw [holds, found]; rfl) after with mem | ⟨full, before⟩
+  rcases isPage.complete key (part order) (by rw [holds, found]; rfl) after
+    with mem | ⟨full, before⟩
   · obtain ⟨⟨key', order'⟩, mem, same⟩ := List.mem_map.1 mem
     cases congrArg Prod.fst same
     cases found.symm.trans (here _ _ mem)
