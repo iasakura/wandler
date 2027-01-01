@@ -444,8 +444,8 @@ func TestPostgresHistories(t *testing.T) {
 	}
 }
 
-// The check finds the errors that the comments of Postgres and of the two View say their rules are for, and those of SQL and Postgres on
-// one table, for which the guard is.
+// The check finds the errors that the comments of Postgres and of the two View say their rules are for, and those of
+// SQL and Postgres on one table, for which the guard is.
 func TestPostgresHistoriesFindErrors(t *testing.T) {
 	for _, name := range []string{"no locks", "no lock of a table", "old snapshot", "both",
 		"view of many moments", "view that begins late", "SQL with the view of Postgres"} {
