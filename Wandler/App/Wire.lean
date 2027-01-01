@@ -59,18 +59,14 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] (names : AppNames)
 
-/-- At any moment, the HTTP history computed from the network's record is well-formed, and it is
-what clients see of a history that the model `A` produces. -/
-theorem ofApp_wire_good (limits : Limits) (networkHistory : List NetEvent) :
-    ⊢ httpInv (GF := GF) limits (Contract.ofApp A names).toOrdered.onWire -∗
-      A.isApp names -∗
-      tcpHalf (extGlobalGS tcpExt) networkHistory ={⊤, ∅}=∗
-      ⌜Wf (httpOf limits networkHistory) ∧ A.ProducesOnWire (httpOf limits networkHistory)⌝ := by
-  iintro #Hinv #Happ Hnet
-  iapply httpInv_good limits _ A.ProducesOnWire ∅ networkHistory $$ Hinv [] Hnet
-  rw [onWire_inv]
-  iintro ⟨%answers, Hanswers, >%Hwire⟩
-  rw [Contract.toOrdered_inv, ofApp_inv]
+/-- What the contract of `A` holds of a history on the wire: it is what clients see of a history that
+the model `A` produces. Both versions of the framework's invariant hold this. -/
+theorem ofApp_wire_produces (history : List Event) :
+    ⊢ A.isApp (GF := GF) names -∗
+      ▷ (∃ answers, (Contract.ofApp A names).inv answers ∗ ⌜wire answers = history⌝)
+        ={⊤ ∖ ↑httpN, ∅}=∗ ⌜A.ProducesOnWire history⌝ := by
+  iintro #Happ ⟨%answers, Hanswers, >%Hwire⟩
+  rw [ofApp_inv]
   icases Hanswers with ⟨>Hh, -⟩
   unfold App.isApp
   imod inv_acc (E := ⊤ ∖ ↑httpN) (N := appN) appN_sub $$ Happ with ⟨>Hbody, -⟩
@@ -81,6 +77,18 @@ theorem ofApp_wire_good (limits : Limits) (networkHistory : List NetEvent) :
   iapply fupd_mask_intro_discard Std.LawfulSet.empty_subset
   ipureintro
   exact ⟨_, ⟨trace, state, _, Hrun, HT⟩, Hwire⟩
+
+/-- At any moment, the HTTP history computed from the network's record is well-formed, and it is
+what clients see of a history that the model `A` produces. -/
+theorem ofApp_wire_good (limits : Limits) (networkHistory : List NetEvent) :
+    ⊢ httpInv (GF := GF) limits (Contract.ofApp A names).toOrdered.onWire -∗
+      A.isApp names -∗
+      tcpHalf (extGlobalGS tcpExt) networkHistory ={⊤, ∅}=∗
+      ⌜Wf (httpOf limits networkHistory) ∧ A.ProducesOnWire (httpOf limits networkHistory)⌝ := by
+  iintro #Hinv #Happ Hnet
+  iapply httpInv_good limits _ A.ProducesOnWire ∅ networkHistory $$ Hinv [] Hnet
+  rw [onWire_inv, Contract.toOrdered_inv]
+  iapply ofApp_wire_produces A names $$ Happ
 
 end app
 
