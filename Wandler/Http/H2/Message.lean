@@ -192,7 +192,8 @@ def IsResponseSection (fields : List Field) (status : Nat) (regular : List Field
     ∀ field ∈ regular, isPseudo field = false
 
 /-- RFC 9110, 6.4.1: "All 1xx (Informational), 204 (No Content), and 304 (Not Modified) responses
-do not include content." A 1xx response is not final, and Wandler sends none. -/
+do not include content." A 1xx response is not final, and Wandler sends none. For a response `v`,
+this is `v.noBody`, which HTTP/1.1 uses. -/
 def noContent (status : Nat) : Bool := status = 204 || status = 304
 
 /-- A response that is defined to have no content: one with such a status, and a response to a
@@ -214,7 +215,7 @@ HTTP/2 message").
   message is defined as having no content. For example, 204 or 304 responses contain no content,
   as does the response to a HEAD request." Such a response has no content in DATA frames, and it
   "MAY have a non-zero content-length header field". So the response to HEAD is the response to
-  GET without its content: what a client gets of it (`Response.onWire` for HTTP/1.1).
+  GET without its content: what a client gets of it (`Response.onWire`, as for HTTP/1.1).
 * RFC 9110, 8.6: "A server MUST NOT send a Content-Length header field in any response with a
   status code of 1xx (Informational) or 204 (No Content)." -/
 inductive IsResponse (method : Bytes) :
@@ -236,8 +237,8 @@ the status 204 or 304 has no content, and no `content-length` (RFC 9110, 8.6). F
 allows one, the length of the response to GET, which a handler does not give. -/
 def responseSection (response : Response) : List Field :=
   ⟨ascii ":status", Bytes.ofNat response.status⟩ ::
-    (if noContent response.status then []
-      else [⟨ascii "content-length", Bytes.ofNat response.body.length⟩]) ++
-    response.fields.map fun field => ⟨Bytes.toLower field.name, field.value⟩
+    ((if response.noBody then []
+        else [⟨ascii "content-length", Bytes.ofNat response.body.length⟩]) ++
+      response.fields.map fun field => ⟨Bytes.toLower field.name, field.value⟩)
 
 end Wandler.H2

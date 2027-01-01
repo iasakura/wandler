@@ -220,7 +220,7 @@ def asks (method path : String) (authority : Option String) (regular : List Fiel
 #guard readRequest (asks "GET" "/" (some "[::1]") []) [] = none
 -- HEAD is a request as any other.
 #guard readRequest (asks "HEAD" "/" (some "example.org") []) [] =
-  some ⟨ascii "HEAD", ascii "/", [field "host" "example.org"], []⟩
+  some ⟨ascii "HEAD", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩
 
 -- 8.3.2: a response without ":status", with a status that is not final, and with ":status" after
 -- a regular field.
@@ -251,6 +251,13 @@ def asks (method path : String) (authority : Option String) (regular : List Fiel
 -- What Wandler writes for a response with the status 204 or 304 has no `content-length`.
 #guard responseSection ⟨204, [], []⟩ = [field ":status" "204"]
 #guard responseSection ⟨304, [field "ETag" "x"], []⟩ = [field ":status" "304", field "etag" "x"]
+-- What Wandler writes is read as what a client gets of the response
+-- (`isResponse_responseSection`): for HEAD, the response without its content.
+#guard readResponse (ascii "HEAD") (responseSection ⟨200, [field "etag" "x"], ascii "hello"⟩) [] =
+  some ⟨200, [field "etag" "x"], []⟩
+#guard readResponse (ascii "GET") (responseSection ⟨200, [field "etag" "x"], ascii "hello"⟩)
+    (ascii "hello") =
+  some ⟨200, [field "etag" "x"], ascii "hello"⟩
 
 #guard responseSection ⟨200, [field "Set-Cookie" "a=1"], ascii "hi"⟩ =
   [field ":status" "200", field "content-length" "2", field "set-cookie" "a=1"]

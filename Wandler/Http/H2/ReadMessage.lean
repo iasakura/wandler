@@ -388,4 +388,128 @@ theorem readResponse_iff {method : Bytes} {fields : List Field} {content : Bytes
     dsimp only
     rw [ite_eq_left ⟨rfl, three, plain, final, valid, noConnection, noTe, length, noLength⟩]
 
+/-! ## What Wandler writes for a response -/
+
+/-- The name of a well-formed field does not begin with a colon. -/
+theorem isPseudo_wellFormed {field : Field} (h : field.WellFormed) : isPseudo field = false := by
+  obtain ⟨notEmpty, tokens, -⟩ := h
+  unfold isPseudo
+  cases name : field.name with
+  | nil => exact absurd name notEmpty
+  | cons first rest =>
+    rw [name] at tokens
+    have isToken : Byte.isToken first = true := (List.all_eq_true.1 tokens) first List.mem_cons_self
+    have notColon : first ≠ 0x3a := fun same => by rw [same] at isToken; revert isToken; decide
+    simp only [List.head?_cons, Option.some.injEq, decide_eq_false_iff_not]
+    exact notColon
+
+/-- What Wandler writes for the response `v` of a handler (`responseSection`) is read as what a
+client gets of `v`: `v`, or `v` without its content if the request was HEAD (`Response.onWire`, as
+in HTTP/1.1). The handler's fields must be ones that HTTP/2 allows: none of a connection (8.2.2),
+and no `te`. -/
+theorem isResponse_responseSection {method : Bytes} {v : Response} (valid : v.Valid)
+    (noConnection : NoConnectionFields v.fields)
+    (noTe : ∀ field ∈ v.fields, field.name ≠ ascii "te") :
+    IsResponse method (responseSection v) (v.onWire method).body (v.onWire method) := by
+  obtain ⟨⟨final, bounded, empty⟩, fields⟩ := valid
+  have lower : (v.fields.map fun field => (⟨Bytes.toLower field.name, field.value⟩ : Field)) =
+      v.fields := by
+    conv => rhs; rw [← List.map_id v.fields]
+    exact List.map_congr_left fun field mem => by rw [(fields field mem).2]; rfl
+  have addable : ∀ field ∈ v.fields, field.Addable := fun field mem => (fields field mem).1
+  have noLength : Fields.values v.fields (ascii "content-length") = [] :=
+    values_addable addable (by decide)
+  have kept : v.fields.filter (!·.isFraming) = v.fields :=
+    List.filter_eq_self.2 fun field mem => by simp [(addable field mem).2]
+  have plain : ∀ field ∈ v.fields, isPseudo field = false := fun field mem =>
+    isPseudo_wellFormed (addable field mem).1
+  have validFields : ∀ field ∈ v.fields, ValidField field := fun field mem =>
+    ⟨(addable field mem).1, (fields field mem).2⟩
+  have status : (Bytes.ofNat v.status).length = 3 :=
+    status_length ⟨⟨final, bounded, empty⟩, fields⟩
+  unfold responseSection
+  rw [lower]
+  by_cases noBody : v.noBody = true
+  · -- No content, and no `content-length`.
+    rw [ite_eq_left noBody, List.nil_append]
+    have isEmpty : (v.onWire method).body = [] := by
+      unfold Response.onWire
+      split
+      · rfl
+      · exact empty noBody
+    have same : v.onWire method = ⟨v.status, v.fields.filter (!·.isFraming), []⟩ := by
+      rw [kept]
+      unfold Response.onWire
+      split
+      · rfl
+      · obtain ⟨code, handler, body⟩ := v
+        cases (empty noBody : body = [])
+        rfl
+    rw [isEmpty, same]
+    exact .response ⟨_, rfl, status, Bytes.toNat?_ofNat _, plain⟩ final validFields noConnection
+      noTe (by rw [ite_eq_left (.inr noBody)]) (fun _ => noLength)
+  · -- `content-length` is the length of the handler's content.
+    rw [ite_eq_right noBody]
+    have length : (lengthField v).WellFormed := lengthField_wellFormed v
+    have lowerName : Bytes.toLower (ascii "content-length") = ascii "content-length" := by decide
+    have notTe : ascii "content-length" ≠ ascii "te" := by decide
+    have isLength : ValidField ⟨ascii "content-length", Bytes.ofNat v.body.length⟩ :=
+      ⟨⟨(show ascii "content-length" ≠ [] from by decide),
+        (show (ascii "content-length").all Byte.isToken = true from by decide), length.2.2.1,
+        length.2.2.2⟩, lowerName⟩
+    have values :
+        Fields.values
+          ([(⟨ascii "content-length", Bytes.ofNat v.body.length⟩ : Field)] ++ v.fields)
+          (ascii "content-length") = [Bytes.ofNat v.body.length] := by
+      rw [values_append, noLength]
+      simp [Fields.values, lowerName]
+    have same : v.onWire method =
+        ⟨v.status,
+          ([(⟨ascii "content-length", Bytes.ofNat v.body.length⟩ : Field)] ++ v.fields).filter
+            (!·.isFraming), (v.onWire method).body⟩ := by
+      have dropped : ([(⟨ascii "content-length", Bytes.ofNat v.body.length⟩ : Field)] ++
+          v.fields).filter (!·.isFraming) = v.fields := by
+        rw [List.filter_append, kept]
+        simp [Field.isFraming, framingNames, lowerName]
+      rw [dropped]
+      unfold Response.onWire
+      split <;> rfl
+    have notStatus : v.status ≠ 204 := fun is204 => noBody (by simp [Response.noBody, is204])
+    conv => rhs; rw [same]
+    refine .response ⟨_, rfl, status, Bytes.toNat?_ofNat _, fun field mem => ?_⟩ final
+      (fun field mem => ?_) (fun field mem => ?_) (fun field mem => ?_) ?_
+      (fun is204 => absurd is204 notStatus)
+    · rcases List.mem_append.1 mem with first | rest
+      · cases List.mem_singleton.1 first
+        exact isPseudo_wellFormed isLength.1
+      · exact plain field rest
+    · rcases List.mem_append.1 mem with first | rest
+      · cases List.mem_singleton.1 first
+        exact isLength
+      · exact validFields field rest
+    · rcases List.mem_append.1 mem with first | rest
+      · cases List.mem_singleton.1 first
+        exact ⟨(show ascii "content-length" ∉ connectionSpecific from by decide),
+          fun isTe => absurd isTe notTe⟩
+      · exact noConnection field rest
+    · rcases List.mem_append.1 mem with first | rest
+      · cases List.mem_singleton.1 first
+        exact notTe
+      · exact noTe field rest
+    · by_cases head : method = ascii "HEAD"
+      · rw [ite_eq_left (.inl head)]
+        unfold Response.onWire
+        rw [ite_eq_left head]
+      · have hasContent : ¬ WithoutContent method v.status := fun without =>
+          without.elim head (fun isNone => noBody isNone)
+        rw [ite_eq_right hasContent]
+        intro value mem
+        rw [values] at mem
+        cases List.mem_singleton.1 mem
+        have whole : (v.onWire method).body = v.body := by
+          unfold Response.onWire
+          rw [ite_eq_right head]
+        rw [whole]
+        exact Bytes.toNat?_ofNat _
+
 end Wandler.H2

@@ -261,7 +261,7 @@ def oneRequest (method : String) : Bytes :=
 -- server writes the header section of the response with the content "hello", and no DATA frame.
 -- The history has the response without the content (`Response.onWire` for HTTP/1.1).
 #guard h2Run [.recv 7 (oneRequest "HEAD"), .send 7 (settingsOctets ++ headers 1 true (ok "hello"))] =
-  [.req ⟨7, 1⟩ ⟨ascii "HEAD", ascii "/", [field "host" "example.org"], []⟩,
+  [.req ⟨7, 1⟩ ⟨ascii "HEAD", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩,
     .resp ⟨7, 1⟩ ⟨200, [], []⟩]
 -- The same octets are no response to GET: the content is missing.
 #guard (h2Run
@@ -276,7 +276,7 @@ def oneRequest (method : String) : Bytes :=
 #guard h2Run
     [.recv 7 (oneRequest "GET"),
       .send 7 (settingsOctets ++ headers 1 true (responseSection ⟨204, [], []⟩))] =
-  [.req ⟨7, 1⟩ ⟨ascii "GET", ascii "/", [field "host" "example.org"], []⟩,
+  [.req ⟨7, 1⟩ ⟨ascii "GET", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩,
     .resp ⟨7, 1⟩ ⟨204, [], []⟩]
 #guard (h2Run
     [.recv 7 (oneRequest "GET"),
