@@ -45,6 +45,16 @@ instance get_isPkgInit_wf_inst :
 
 end github_com.iasakura.wandler.hpack
 
+namespace github_com.iasakura.wandler.h2
+
+instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.h2 :=
+  define_is_pkg_init iprop(True)
+instance get_isPkgInit_wf_inst :
+    GetIsPkgInitWf (IProp GF) pkg_id.github_com.iasakura.wandler.h2 :=
+  build_get_is_pkg_init_wf
+
+end github_com.iasakura.wandler.h2
+
 namespace github_com.iasakura.wandler
 
 instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler :=

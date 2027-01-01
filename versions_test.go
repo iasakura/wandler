@@ -1,11 +1,9 @@
 package wandler_test
 
 import (
-	"io"
 	"net"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/iasakura/wandler"
 	"github.com/iasakura/wandler/tcp"
@@ -58,39 +56,5 @@ func TestServeAllNoPreface(t *testing.T) {
 		if got := talk(t, addr, pieces...); !strings.HasPrefix(got, "HTTP/1.1 400 ") {
 			t.Errorf("%q: the client received %q", pieces, got)
 		}
-	}
-}
-
-// ServeAll does not serve HTTP/2 yet. It sends nothing to a client that speaks it, and closes the
-// connection. The handler is not called.
-func TestServeAllHTTP2(t *testing.T) {
-	called := make(chan struct{}, 1)
-	addr := serveAll(t, func(w *wandler.ResponseWriter, r *wandler.Request) { called <- struct{}{} })
-	for _, pieces := range [][]string{
-		{preface + settings},
-		{preface[:18], preface[18:], settings},
-		strings.Split(preface, ""),
-	} {
-		c, err := net.Dial("tcp", addr)
-		if err != nil {
-			t.Fatal(err)
-		}
-		c.SetDeadline(time.Now().Add(10 * time.Second))
-		for _, piece := range pieces {
-			if _, err := io.WriteString(c, piece); err != nil {
-				break // the server may have closed the connection
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		got, _ := io.ReadAll(c)
-		if len(got) != 0 {
-			t.Errorf("%d pieces: the client received %q", len(pieces), got)
-		}
-		c.Close()
-	}
-	select {
-	case <-called:
-		t.Error("the handler was called")
-	default:
 	}
 }
