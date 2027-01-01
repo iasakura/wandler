@@ -1379,7 +1379,7 @@ noncomputable def readH2Request.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- h2Request returns the request that a header section and content are (section 8.3.1). It returns false
     if they are none, or one that this server does not support: CONNECT, or a request without exactly one
-    host.
+    host, or with more than one Content-Length.
 
     A handler gets the same fields as with HTTP/1.1. So it gets the authority as the field host, in
     place of those that the client sent.
@@ -1459,6 +1459,16 @@ noncomputable def h2Request.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "regular"))
+  (Let "$a1" (Val #(go!"content-length"))
+  (App (App (App (Val (GoInstruction (FuncResolve lookup' []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "lengths" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "regular"))
@@ -1531,10 +1541,10 @@ noncomputable def h2Request.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))
   (App (Val doExecute)
   (Val #()))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "regular"))
+  (If (If (App (Val (GoInstruction (GoOp GoGt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "lengths")) (Val #(W64 1)))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "regular"))
   (Let "$a1" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "content"))
   (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))))
-  (App (App (App (Val (GoInstruction (FuncResolve agreesWithLength []))) (Val #())) (Var "$a0")) (Var "$a1")))))
+  (App (App (App (Val (GoInstruction (FuncResolve agreesWithLength []))) (Val #())) (Var "$a0")) (Var "$a1"))))))
   (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType Request.ty)))) (Val UntypedNil))
   (Let "$r1" (Val #false)
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -1547,6 +1557,10 @@ noncomputable def h2Request.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (Var "$res0") (Var "$r0")))))))
   (App (Val doExecute)
   (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "lengths") (Var "$r1")))))))
+  (App (Val doExecute)
+  (Var "$r0")))))))))))
   (If (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))
   (App (App (Val (GoInstruction (FuncResolve isToken []))) (Val #())) (Var "$a0")))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "scheme"))
   (App (App (Val (GoInstruction (FuncResolve isScheme []))) (Val #())) (Var "$a0"))))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))
@@ -1639,7 +1653,7 @@ noncomputable def h2Request.impl [GooseExts] [GoGlobalContext] : val :=
 /-- cutPseudo cuts a header section into the pseudo-header fields, whose names begin with a colon, and
     the fields after them. It returns false if one of these is no field of a request.
 
-    go: h2message.go:81:6 -/
+    go: h2message.go:82:6 -/
 noncomputable def cutPseudo.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "fields"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Field.ty)))) (Val #())))
@@ -1736,7 +1750,7 @@ noncomputable def cutPseudo.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isLowerField says whether HTTP/2 allows a field with this name and value: its name is in lower case
     (section 8.2.1).
 
-    go: h2message.go:101:6 -/
+    go: h2message.go:102:6 -/
 noncomputable def isLowerField.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "value"
@@ -1760,7 +1774,7 @@ noncomputable def isLowerField.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isH2Field says whether a request may have this field after the pseudo-header fields: it is not about
     the connection (section 8.2.2).
 
-    go: h2message.go:107:6 -/
+    go: h2message.go:108:6 -/
 noncomputable def isH2Field.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "value"
@@ -1800,7 +1814,7 @@ noncomputable def isH2Field.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- pseudoValue returns the first value with this name, and whether there is one.
 
-    go: h2message.go:119:6 -/
+    go: h2message.go:120:6 -/
 noncomputable def pseudoValue.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "fields"
   (Lam "name"
@@ -1849,7 +1863,7 @@ noncomputable def pseudoValue.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isH2Path says whether s is the path of a request with this method: "*" for OPTIONS, or a path with or
     without a query. A request with CONNECT has none.
 
-    go: h2message.go:130:6 -/
+    go: h2message.go:131:6 -/
 noncomputable def isH2Path.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "method"
   (Lam "s"
@@ -1878,7 +1892,7 @@ noncomputable def isH2Path.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- agreesWithLength says whether each Content-Length is the length of the content (section 8.1.1).
 
-    go: h2message.go:138:6 -/
+    go: h2message.go:139:6 -/
 noncomputable def agreesWithLength.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "fields"
   (Lam "length"
@@ -1948,7 +1962,7 @@ noncomputable def agreesWithLength.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- agreesWithHost says whether each Host is the authority, without the case of the letters.
 
-    go: h2message.go:154:6 -/
+    go: h2message.go:155:6 -/
 noncomputable def agreesWithHost.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "fields"
   (Lam "authority"
@@ -1997,7 +2011,7 @@ noncomputable def agreesWithHost.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- withHost returns fields with the authority as the field host, in place of those that are there.
 
-    go: h2message.go:165:6 -/
+    go: h2message.go:166:6 -/
 noncomputable def withHost.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "authority"
   (Lam "fields"
@@ -2044,7 +2058,7 @@ noncomputable def withHost.impl [GooseExts] [GoGlobalContext] : val :=
 /-- joinCookies puts all cookies into the first field of them (section 8.2.3): a client may send them in
     several fields, which HTTP/1.1 does not allow.
 
-    go: h2message.go:177:6 -/
+    go: h2message.go:178:6 -/
 noncomputable def joinCookies.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "fields"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Field.ty)))) (Val #())))
@@ -2106,7 +2120,7 @@ noncomputable def joinCookies.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- allCookies is the values of the fields called cookie, with "; " between them.
 
-    go: h2message.go:193:6 -/
+    go: h2message.go:194:6 -/
 noncomputable def allCookies.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "fields"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -2162,7 +2176,7 @@ noncomputable def allCookies.impl [GooseExts] [GoGlobalContext] : val :=
 /-- h2ExpectsContinue says whether the client may wait for 100 Continue before it sends the content of the
     request with these fields, as expectsContinue does for HTTP/1.1.
 
-    go: h2message.go:210:6 -/
+    go: h2message.go:211:6 -/
 noncomputable def h2ExpectsContinue.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "fields"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -2204,7 +2218,7 @@ noncomputable def h2ExpectsContinue.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isH2Trailer says whether fields are a trailer section (section 8.1): none of them is a pseudo-header
     field. The server drops them.
 
-    go: h2message.go:221:6 -/
+    go: h2message.go:222:6 -/
 noncomputable def isH2Trailer.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "fields"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -2245,7 +2259,7 @@ noncomputable def isH2Trailer.impl [GooseExts] [GoGlobalContext] : val :=
     body that the handler wrote, also if it is not sent, in the response to a HEAD request. date is the
     line of Date, as dateLine gives it. The fields are the same as those of renderResponse.
 
-    go: h2message.go:233:6 -/
+    go: h2message.go:234:6 -/
 noncomputable def h2ResponseFields.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "status"
   (Lam "fields"

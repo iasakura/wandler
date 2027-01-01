@@ -859,7 +859,7 @@ a stream, reset it, or send GOAWAY and close the connection.
 * The windows for what the client sends: a receiver may check them, and need not (6.9).
 * What the RFC allows a server and Wandler does not do: server push (8.4), interim responses other
   than 100 Continue and trailers of a response (8.1), a response of a handler that is complete
-  before its request is (8.1), PRIORITY frames (6.3).
+  before its request is (8.1), PRIORITY frames (6.3), PING frames of its own (6.7).
 * Promises that are about time: the acknowledgement of SETTINGS, the answer to PING and 100 Continue
   leave "immediately", and a connection error is followed by GOAWAY and the end of the connection
   (5.4.1).

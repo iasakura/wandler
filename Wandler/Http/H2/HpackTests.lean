@@ -42,6 +42,7 @@ theorem c31_isRequest : IsRequest c31Fields [] get := by
 theorem get_supported : Supported .default c31Fields get where
   head := by decide
   host := ⟨ascii "www.example.com", by decide, (isHostPort_iff _).1 (by decide)⟩
+  length := by decide
   body := by decide
 
 /-! ## The response -/

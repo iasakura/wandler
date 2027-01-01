@@ -168,6 +168,19 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
     unfold madeRequest; ipureintro; rfl
   | true =>
   wp_auto
+  wp_apply wp_lookup $$ Hrs as ⟨Hrs, %Hfew⟩
+  have Hlengths := values_length regular go!"content-length"
+  by_cases Hsingle : (Fields.values regular (ascii "content-length")).length ≤ 1
+  case neg =>
+    rw [show ascii "content-length" = go!"content-length" by decide] at Hsingle
+    rw [decide_true_of (by word)]
+    wp_auto; iapply HΦ
+    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority content.length =>
+      absurd h.2.2.2.2.1.1 (by rwa [show ascii "content-length" = go!"content-length" by decide])]
+    unfold madeRequest; ipureintro; rfl
+  rw [decide_false_of (by
+    rw [show ascii "content-length" = go!"content-length" by decide] at Hsingle; word)]
+  wp_auto
   wp_apply wp_string_len as %Hcontent
   wp_apply wp_agreesWithLength $$ Hrs as Hrs
   rw [show uint.nat (W64 (content.length : Int)) = content.length by word]
@@ -176,7 +189,7 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
     rw [decide_false_of Hlength]
     wp_auto; iapply HΦ
     rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority content.length =>
-      Hlength h.2.2.2.2.1]
+      Hlength h.2.2.2.2.1.2]
     unfold madeRequest; ipureintro; rfl
   rw [decide_true_of Hlength]
   wp_auto
@@ -247,7 +260,7 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
   wp_apply wp_joinCookies $$ Hrs as %out Hout
   rw [← H2.joinCookies_eq (H2.lower_withHost Hregular)]
   have Hchecks : H2.Checks pseudo regular method scheme path authority content.length :=
-    ⟨Hcount, Htoken, Hscheme, Hpath, Hlength, Hagrees, Hhost.2 ⟨Hone, Hport⟩⟩
+    ⟨Hcount, Htoken, Hscheme, Hpath, ⟨Hsingle, Hlength⟩, Hagrees, Hhost.2 ⟨Hone, Hport⟩⟩
   iapply HΦ
   rw [ite_eq_left Hchecks, show ascii "HTTP/2.0" = go!"HTTP/2.0" by decide]
   unfold madeRequest ownRequest

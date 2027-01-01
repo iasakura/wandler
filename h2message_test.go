@@ -144,6 +144,7 @@ func TestMalformedH2Requests(t *testing.T) {
 		{"a content-length with a sign", getWith("content-length", "+1"), "a"},
 		{"a content-length of 2^64 + 1", getWith("content-length", "18446744073709551617"), "a"},
 		{"content-lengths that differ", getWith("content-length", "1", "content-length", "2"), "a"},
+		{"a content-length twice", getWith("content-length", "1", "content-length", "1"), "a"},
 	} {
 		if verdict, r := readH2Request(c.fields, false, c.content, 100); verdict != malformed || r != nil {
 			t.Errorf("%s: verdict %d, %+v", c.name, verdict, r)
@@ -472,9 +473,13 @@ func checkTime(t *testing.T, name string, factor int, small func(), large func()
 func TestH2RequestTime(t *testing.T) {
 	const factor = 128
 	for _, c := range largeSections {
+		want := complete
+		if c.name == "lengths" { // refused, once they are counted
+			want = malformed
+		}
 		read := func(fields []hpack.Field) func() {
 			return func() {
-				if verdict, _ := readH2Request(fields, false, "", 0); verdict != complete {
+				if verdict, _ := readH2Request(fields, false, "", 0); verdict != want {
 					t.Fatalf("%s: verdict %d", c.name, verdict)
 				}
 				if h2ExpectsContinue(fields) {

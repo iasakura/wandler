@@ -175,6 +175,14 @@ structure Supported (limits : Limits) (fields : List Field) (request : Request) 
   without either, with several `Host` fields, or with one that is no host. HTTP/1.1 does not (RFC
   9112, 3.2), and a handler relies on it. -/
   host : ∃ value, Fields.values request.fields (ascii "host") = [value] ∧ Rfc9110.host value
+  /-- At most one `content-length`. HTTP/2 allows several that each are the length of the content
+  (`ContentLengthIs`). Wandler refuses them in HTTP/1.1 (`Rfc9112.RequestFraming`), and a handler
+  relies on it. RFC 9110, 8.6, leaves the choice: "a recipient of a Content-Length header field value
+  consisting of the same decimal value repeated as a comma-separated list (e.g, "Content-Length: 42,
+  42") MAY either reject the message as invalid or replace that invalid field value with a single
+  instance of the decimal value". Several field lines with one name have such a list as their value
+  (RFC 9110, 5.2). -/
+  length : (Fields.values request.fields (ascii "content-length")).length ≤ 1
   /-- The content has at most `limits.body` octets. -/
   body : request.body.length ≤ limits.body
 
