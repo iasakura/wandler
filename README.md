@@ -231,8 +231,15 @@ a minute, or has not sent a whole request five minutes after it connected or aft
 before. It serves 1000 connections at once, and other clients wait until one of them ends, so 1000
 clients that send nothing can keep others waiting for a minute. The five minutes and the 1000
 connections are defaults, and a `Config` may have others. The limits of a minute are constants
-(`tcp/internal/limit/`). All theorems are about safety: a server that never answers satisfies them.
-So they hold whatever these limits are, and none says that the server keeps them; tests do.
+(`tcp/internal/limit/`).
+
+When the server closes a connection after a response, it first ends only what it sends, and drops what
+the client still sends, for at most half a second. Otherwise TCP may reset the connection, and a
+client that is still sending loses the end of the response. Such a connection counts as one of the
+1000. A client that goes on for longer may still lose it.
+
+All theorems are about safety: a server that never answers satisfies them. So they hold whatever these
+limits are, and none says that the server keeps them, or that the client gets the response; tests do.
 
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
 request, answers the requests that have begun to arrive, and returns. The limits above hold for the

@@ -8,6 +8,7 @@
 package limit
 
 import (
+	"io"
 	"net"
 	"sync"
 	"time"
@@ -75,26 +76,61 @@ const (
 	// Write is for the time in which the client takes no data of a Write. There is no limit on the
 	// whole Write: a large response to a slow client takes as long as it needs.
 	Write = time.Minute
+	// Close is the longest time that Close waits for the client. It is that of net/http: about what a
+	// packet needs to go around the world and back.
+	Close = time.Second / 2
 )
 
-// A Conn is a connection with limits. It counts for its listener until it is closed.
+// A Conn is a connection with limits. It counts for its listener until Close returns.
 type Conn struct {
 	net.Conn
 	from   *Listener
 	closed sync.Once
 	write  time.Duration
 
+	reading sync.Mutex // held by Read, and by Close while it drops data
+
 	mu sync.Mutex
 	// read is the limit on a single Read.
 	read time.Duration
 	// deadline is that of SetReadDeadline, or zero.
 	deadline time.Time
+	// answered says that a Write succeeded, and that no Read or Write has failed since.
+	answered bool
+	// closing says that Close has begun. Then the deadlines are its own.
+	closing bool
 }
 
+// Close closes the connection. If data has come that nobody has read, or comes later, the operating
+// system resets the connection, and then the client may not get what was written last. So if the client
+// may still be sending and may not have read an answer yet, Close closes the side for writing first,
+// and drops what comes, until the client closes or the time is over (RFC 9112, 9.6).
+//
+// Close does not wait if no Write succeeded since the last Read that failed: the client had its answer
+// before that Read, and was silent for the whole Read. Nor does it wait if a Read is waiting.
 func (c *Conn) Close() error {
+	if c.reading.TryLock() {
+		defer c.reading.Unlock()
+		c.drop()
+	}
 	err := c.Conn.Close()
 	c.closed.Do(c.from.release)
 	return err
+}
+
+// drop drops what the client sends, if Close has to wait.
+func (c *Conn) drop() {
+	conn, ok := c.Conn.(interface{ CloseWrite() error }) // as net.TCPConn
+	c.mu.Lock()
+	ok = ok && c.answered
+	c.closing = true
+	if ok {
+		c.Conn.SetReadDeadline(time.Now().Add(Close))
+	}
+	c.mu.Unlock()
+	if ok && conn.CloseWrite() == nil {
+		io.Copy(io.Discard, c.Conn)
+	}
 }
 
 // SetReadDeadline sets a time after which Read fails. The limit on a single Read holds as well. As in
@@ -117,6 +153,9 @@ func (c *Conn) SetIdleTimeout(d time.Duration) error {
 
 // limitRead sets the deadline for a Read that starts now. Its caller has locked mu.
 func (c *Conn) limitRead() error {
+	if c.closing {
+		return net.ErrClosed
+	}
 	end := time.Now().Add(c.read)
 	if !c.deadline.IsZero() && c.deadline.Before(end) {
 		end = c.deadline
@@ -125,13 +164,25 @@ func (c *Conn) limitRead() error {
 }
 
 func (c *Conn) Read(p []byte) (int, error) {
+	c.reading.Lock()
+	defer c.reading.Unlock()
 	c.mu.Lock()
 	err := c.limitRead()
 	c.mu.Unlock()
 	if err != nil {
 		return 0, err
 	}
-	return c.Conn.Read(p)
+	n, err := c.Conn.Read(p)
+	if err != nil {
+		c.setAnswered(false)
+	}
+	return n, err
+}
+
+func (c *Conn) setAnswered(answered bool) {
+	c.mu.Lock()
+	c.answered = answered
+	c.mu.Unlock()
 }
 
 func (c *Conn) Write(p []byte) (int, error) {
@@ -143,6 +194,7 @@ func (c *Conn) Write(p []byte) (int, error) {
 		if timeout, ok := err.(net.Error); n > 0 && ok && timeout.Timeout() {
 			continue // the client is slow, but it took some data
 		}
+		c.setAnswered(err == nil)
 		return written, err
 	}
 }
