@@ -142,7 +142,8 @@ of these relations that Wandler supports.
 | **Requests to other HTTP servers**: the function `Ask` (`httpclient.go`, `httpanswer.go`) does the step `Procedure.askHttp` of a model (`Wandler/App/AskHttp.lean`), so a proof about a handler has one step for the whole call (`wp_Ask` in `Wandler/Proof/HttpClient.lean`) | proved |
 | What `Ask` sends is a request of RFC 9112, and a server reads the same request back (`isRequest_asSent`, `parseRequest_asSent` in `Wandler/Http/AnswerAgree.lean`). What it returns is the response in the bytes that came back: the relation `IsAnswer` says with the rules of RFC 9112 which response that is, also where interim responses come first or the end of the connection is the end of the body (`Wandler/Http/Answer.lean`), and a function that the Go code computes finds it (`readAnswer_iff`, `wp_answerReader_readAnswer` in `Wandler/Proof/HttpBody.lean`) | proved |
 | `Ask` works with the server of Go's `net/http`, with responses of each framing, in any pieces, slow, too long, cut off or broken (`httpclient_test.go`) | tested |
-| **Every execution of the program `cmd/guard`**, which asks another HTTP server about the `Authorization` of each request: the same as for `cmd/docs`. Nothing is sent to other servers but questions about credentials of requests that arrived. The document is sent only after a connection on which the program sent a request of RFC 9112 about these credentials, and on which a response of RFC 9112 with the status 200 came back, for each request again (`Wandler/Examples/GuardServer.lean`) | proved |
+| `Ask` over TLS gets the response of an HTTPS server that the computer trusts, sends nothing to another, and takes no response for whole that somebody has cut off on the way (`httpclient_tls_test.go`, `cmd/guard/main_test.go`) | tested |
+| **Every execution of the program `cmd/guard`**, which asks another HTTP or HTTPS server about the `Authorization` of each request, on several nodes, each with any number of crashes and restarts: the same as for `cmd/gate`. The address of that server and its scheme are settings. The document is sent only after a connection to that address on which a node sent a request of RFC 9112 about these credentials, and on which a response of RFC 9112 with the status 200 came back (`Wandler/Examples/GuardServer.lean`) | proved |
 | A service: several servers that use one database and call other servers, each of which may crash and start again. Its machine has the network, the database of `kv/`, `tcp.Dial`, the clocks and the settings of each node (`ServiceExecution` in `Wandler/Service/Machine.lean`). The state of the application itself is in the database, and a transaction is one of its actions (`ownInDatabase`, `App.wp_commitOwnTxn` in `Wandler/Service/Database.lean`); the rules for calls are the same as without a database. For a program that is proved with these invariants, the HTTP history of all the servers and all their runs together, and the connections that all of them opened, come from one run of the model (`App.adequacy_service` in `Wandler/Service/Adequacy.lean`, and `App.adequacy_service_all` for programs that call `ServeAll`) | proved |
 | Settings, and servers that do not all run the same program. A program reads the settings that its process was started with, by name (`settings/`, `wp_Get` in `Wandler/Proof/Settings.lean`), and a theorem about it says for which settings it holds: the model may depend on them, such as on the address of a server that the program asks. The nodes of a service may run different programs, with different settings, if each of them is proved with the same invariants, which is what an update of one process at a time needs (`ServiceExecutionOf`, `App.adequacy_service_of`) | proved |
 | **Every execution of several processes of `cmd/shop`**, which use one database and ask a payment provider, each with any number of crashes and restarts. The HTTP history of all of them together and the connections that they opened come from one run of the model of the shop, and no thread panics (`program_correct`, `program_safe` in `Wandler/Examples/ShopServer.lean`, from `App.adequacy_service`). For a shop without sessions and orders at first: nobody is told of an order without a login with the right password, or with a token after its logout; users are shown only the orders of their own tenant, and cannot tell that there are others; an order has one amount, is not both `paid` and `declined`, and once a user is told of it, it is not lost in a crash; the shop says `paid` only if the provider has said so; and the provider is asked only to charge orders that users have sent, with the same bytes for the same order (`Wandler/Examples/ShopGuarantees.lean`) | proved |
@@ -196,7 +197,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `cmd/expiry/` | a program that shows a document for an hour |
 | `cmd/first/` | a program that tells one request that it is the first, for clients that speak HTTP/1.1 or HTTP/2 |
 | `cmd/gate/` | a program that shows a document to those whom another server approves |
-| `cmd/guard/` | the same, where the other server is an HTTP server |
+| `cmd/guard/` | the same, where the other server is an HTTP or HTTPS server |
 | `clock/` | the time since a server started, for handlers |
 | `examples/tickets/`, `cmd/tickets/` | an application that issues tickets which expire, and a program that serves it; the model and the proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
@@ -355,22 +356,24 @@ the environment variable `SSL_CERT_FILE` names a file with other authorities (`c
 says what is sent to other servers if it is written with `App.withCalls`, where a call is one message
 and one answer on a connection of its own.
 
-`Ask` (`httpclient.go`) is for other servers that speak HTTP. It sends one request on a connection of its
-own, with `Connection: close`, and returns the response, with any status: it follows no redirects. It
-speaks HTTP/1.1 only, without TLS, and reads responses of HTTP/1.1 and HTTP/1.0. It drops interim
-responses, such as 103, and chunk extensions, trailer fields, and the fields `Content-Length`,
-`Transfer-Encoding`, `Connection` and `Date`. A `CONNECT` request, a field that a handler may not add to a
-response, and a line break in a field are refused before anything is sent. An `AskConfig` has
-limits: the seconds from when the connection is open to the end of the response, by default 60, and the
-lengths of the head, of the body, and of what a chunked body has besides its data, with the same defaults
-as for requests. If a response is longer, late, cut off or not valid, `Ask` returns false.
-A server that answers before it has read the whole request, and then closes the connection, can be one of
-these cases. A model may always go on without a response, so the theorems hold whatever the limits are,
-and none says that the program gets a response, or that it keeps the limits; tests do. The theorems say
-that a response was in the bytes that came back. If nothing but the end of the connection ends the body,
-they do not say that the other server ended it on purpose: `tcp.EndedDialed` finds that out, inside TLS
-too, and the history does not have it. A model cannot tell either whether the other server has got a request that has
-no response.
+`Ask` (`httpclient.go`) is for other servers that speak HTTP. It sends one request on a connection of
+its own, with `Connection: close`, and returns the response, with any status: it follows no redirects.
+If the field `TLS` of its `AskConfig` is set, the connection is one of `tcp.DialTLS`, so for `https`
+URLs. The model is the same for both, so no theorem says that something is sent inside TLS only. It
+speaks HTTP/1.1 only, and reads responses of HTTP/1.1 and HTTP/1.0. It drops interim responses, such as
+103, and chunk extensions, trailer fields, and the fields `Content-Length`, `Transfer-Encoding`,
+`Connection` and `Date`. A `CONNECT` request, a field that a handler may not add to a response, and a
+line break in a field are refused before anything is sent. An `AskConfig` also has limits: the seconds
+from when the connection is open to the end of the response, by default 60, and the lengths of the
+head, of the body, and of what a chunked body has besides its data, with the same defaults as for
+requests. If a response is longer, late, cut off or not valid, `Ask` returns false. A server that
+answers before it has read the whole request, and then closes the connection, can be one of these
+cases. A model may always go on without a response, so the theorems hold whatever the limits are, and
+none says that the program gets a response, or that it keeps the limits; tests do. The theorems say
+that a response was in the bytes that came back. If nothing but the end of the connection ends the
+body, they do not say that the other server ended it on purpose: `tcp.EndedDialed` finds that out,
+inside TLS too, and the history does not have it. A model cannot tell either whether the other server
+has got a request that has no response.
 
 The theorems are about handlers that are proved to follow a contract, which includes that they do not
 panic. When another handler panics, the server logs it, answers 500 and closes the connection, and

@@ -386,6 +386,28 @@ variable {State Action Result : Type} [Pos.Countable State] [Pos.Countable Resul
   {procedure : Wandler.Request → Procedure (CallAction Action) (CallResult Result)}
 variable (names : CallNames)
 
+/-- `connect` is `Dial` in the model, inside TLS or not. -/
+theorem wp_connect (requestId : ReqId) (call : Call) (tls : Bool)
+    (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
+    {{ callsInv (GF := GF) State names ∗
+        (App.withCalls initial step procedure).isApp names.app ∗
+        (App.withCalls initial step procedure).remaining names.app requestId (.ask call next) }}
+      (App (App (Val (@! connect)) (Val #(call.address : GoString))) (Val #tls))
+    {{ (c : w64) (ok : Bool), RET (PairV #c #ok);
+        if ok then ∃ number : Nat, onCall names c call number [] [] ∗
+          (App.withCalls initial step procedure).remaining names.app requestId
+            (.await number next)
+        else (App.withCalls initial step procedure).remaining names.app requestId (next none) }} := by
+  wp_start as ⟨#Hcalls, #Happ, Hleft⟩
+  wp_auto
+  cases tls
+  · wp_auto
+    wp_apply tcp.wp_Dial names requestId call next $$ [$Hcalls $Happ $Hleft] as %c %ok Hleft
+    iapply HΦ $$ Hleft
+  · wp_auto
+    wp_apply tcp.wp_DialTLS names requestId call next $$ [$Hcalls $Happ $Hleft] as %c %ok Hleft
+    iapply HΦ $$ Hleft
+
 /-- What is left to do after `askOn` is what the model does with the bytes that came back, in which the
 response was read, or what it does without an answer. -/
 theorem wp_askOn (requestId : ReqId) (c : w64) (address : Bytes) (message method : GoString)
@@ -444,8 +466,8 @@ theorem wp_askOn (requestId : ReqId) (c : w64) (address : Bytes) (message method
     iframe
 
 /-- **The rule for `Ask`.** It is one step of a procedure: what is left to do after it is what the model
-does with the response, or what it does without one. The field `Proto` of `*p` can have any value
-`proto`, also `""`. -/
+does with the response, or what it does without one. This is so for every `config`, also whether it says
+`TLS` or not. The field `Proto` of `*p` can have any value `proto`, also `""`. -/
 theorem wp_Ask (requestId : ReqId) (address : GoString) (p : Loc) (question : Wandler.Request)
     (proto : GoString) (config : AskConfig)
     (next : Option Response → Procedure (CallAction Action) (CallResult Result)) :
@@ -478,8 +500,8 @@ theorem wp_Ask (requestId : ReqId) (address : GoString) (p : Loc) (question : Wa
   rw [decide_true_of askable, ite_eq_left askable]
   unfold httpCall
   wp_auto
-  wp_apply tcp.wp_Dial names requestId
-    ⟨address, (question.asSent address).bytes⟩ _ $$ [$Hcalls $Happ $Hleft]
+  wp_apply wp_connect names requestId
+    ⟨address, (question.asSent address).bytes⟩ config.TLS' _ $$ [$Hcalls $Happ $Hleft]
     as %c %ok Hleft
   cases ok with
   | false =>
