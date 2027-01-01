@@ -52,6 +52,42 @@ theorem wp_GetAs (names : JobNames) (Stores : KvStore → State → Prop) (t : w
   iintro %seen Ht
   iapply HΦ $$ Ht
 
+/-- `GetForUpdate` has the specification of `Get`. That others wait for the key is not said here. -/
+theorem wp_GetForUpdateAs (names : JobNames) (Stores : KvStore → State → Prop) (t : w64)
+    (table key : GoString) (txn : KvTxn) :
+    {{ jobsInDatabase (GF := GF) initial step procedure work names Stores ∗
+        callsInv (WithJobs State Job (CallResult Result)) names.calls ∗
+        (App.withJobs initial step procedure work).isApp names.calls.app ∗ kvTxn t txn }}
+      (App (App (App (Val (@! GetForUpdate)) (Val #t)) (Val #table)) (Val #key))
+    {{ (seen : Option (Option GoString)),
+        RET (PairV #(seen.join.getD (go!"")) #seen.join.isSome);
+        kvTxn t (txn.read (table, key) seen) }} := by
+  wp_start as ⟨#Hdb, #Hcalls, #Happ, Ht⟩
+  iapply App.wp_getTxnAs names Stores t table key txn Φ $$ Hdb Hcalls Happ Ht
+  iintro %seen Ht
+  iapply HΦ $$ Ht
+
+/-- `List`, in a transaction of a request or of a job, as `wp_GetAs`. It returns the rows `seen`, or
+none if it failed. -/
+theorem wp_ListAs (names : JobNames) (Stores : KvStore → State → Prop) (t : w64)
+    (table after : GoString) (limit : w64) (txn : KvTxn) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv ∗
+        jobsInDatabase (GF := GF) initial step procedure work names Stores ∗
+        callsInv (WithJobs State Job (CallResult Result)) names.calls ∗
+        (App.withJobs initial step procedure work).isApp names.calls.app ∗ kvTxn t txn }}
+      (App (App (App (App (Val (@! List')) (Val #t)) (Val #table)) (Val #after)) (Val #limit))
+    {{ (seen : Option (List KvRow)) (rows : GoSlice),
+        RET #rows; rows ↦* (seen.getD []).map KvRow.toGo ∗
+          kvTxn t (txn.list ⟨table, after, limit.toNat⟩ seen) }} := by
+  iintro %Φ ⟨#Hpkg, #Hdb, #Hcalls, #Happ, Ht⟩ HΦ
+  iapply wp_List_of t table after limit txn Φ $$ Hpkg [] Ht
+  · iintro %Ψ Ht HΨ
+    iapply App.wp_listTxnAs names Stores t table after limit txn Ψ $$ Hdb Hcalls Happ Ht HΨ
+  · inext
+    iintro %seen %rows Hrows Ht
+    iapply HΦ
+    iframe
+
 /-- `Commit` takes the action `action` of the application itself, for `actor`, a request or a job. If
 the transaction commits, the action has the result `result`; if it fails, `refused`. If the outcome
 is unknown, the transaction is in doubt, and the proof has nothing left of the actor. -/

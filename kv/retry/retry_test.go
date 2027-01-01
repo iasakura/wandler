@@ -18,14 +18,14 @@ type scripted struct {
 	commits  int
 }
 
-func (s *scripted) Commit(reads []store.Read, writes []store.Write) uint64 {
+func (s *scripted) Commit(reads []store.Read, pages []store.Page, writes []store.Write) uint64 {
 	s.commits++
 	if len(s.outcomes) > 0 {
 		outcome := s.outcomes[0]
 		s.outcomes = s.outcomes[1:]
 		return outcome
 	}
-	return s.Memory.Commit(reads, writes)
+	return s.Memory.Commit(reads, pages, writes)
 }
 
 func TestDo(t *testing.T) {

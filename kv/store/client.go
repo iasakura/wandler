@@ -8,7 +8,7 @@ import "sync"
 const (
 	// Failed: nothing was written.
 	Failed uint64 = 0
-	// Committed: every key that the transaction read still had the value that it saw, and the
+	// Committed: every key and every page that the transaction read was still as it saw it, and the
 	// writes were made, at one moment.
 	Committed uint64 = 1
 	// Unknown: the transaction is in doubt. It was committed as for Committed, or will be at
@@ -25,6 +25,21 @@ type Read struct {
 	Found bool
 }
 
+// A Row is a key of a table and its value.
+type Row struct {
+	Key   string
+	Value string
+}
+
+// A Page is what a transaction saw of a part of a table: the rows whose keys come after After, in the order of the
+// bytes of the keys, the first Limit of them.
+type Page struct {
+	Table string
+	After string
+	Limit uint64
+	Rows  []Row
+}
+
 // A Write sets the value of a key, or with Delete removes it.
 type Write struct {
 	Table  string
@@ -35,7 +50,7 @@ type Write struct {
 
 // A Store is a database. Any number of goroutines and processes may use it at once.
 //
-// The model takes each call of Get and Commit to happen at one moment between the call and its
+// The model takes each call of Get, List and Commit to happen at one moment between the call and its
 // return, so the database must be strict serializable for them: there is an order of all the
 // calls that explains every result, in which a call that returned before another began comes
 // first. It must also keep what it has committed. SQL says which settings of which databases
@@ -44,14 +59,19 @@ type Store interface {
 	// Get returns the value of key in table, and whether it has one.
 	Get(table string, key string) (value string, found bool, err error)
 
+	// List returns the rows of table whose keys come after the key after, in the order of the bytes of the
+	// keys, the first limit of them.
+	List(table string, after string, limit uint64) ([]Row, error)
+
 	// Commit checks that every key in reads has the value given there, or none if Found is
-	// false. If so it makes the writes, in their order, and returns Committed. The check and
-	// the writes are one step. Otherwise it returns Failed and writes nothing.
+	// false, and that List would return the rows of every page in pages. If so it makes the writes, in their
+	// order, and returns Committed. The check and the writes are one step. Otherwise it returns Failed and
+	// writes nothing.
 	//
 	// Failed means that nothing was written and nothing will be. If the Store cannot tell, it
 	// returns Unknown: then the step happens as for Committed, once, now or at any later
 	// moment, or never. A Store that returns from Commit without knowing must return Unknown.
-	Commit(reads []Read, writes []Write) uint64
+	Commit(reads []Read, pages []Page, writes []Write) uint64
 }
 
 // A Locker is a Store that can lock the keys that a transaction reads, until its Commit. That changes nothing of what
@@ -71,8 +91,10 @@ type Holder interface {
 	GetForUpdate(table string, key string) (value string, found bool, err error)
 	// Get is as that of Store.
 	Get(table string, key string) (value string, found bool, err error)
+	// List is as that of Store.
+	List(table string, after string, limit uint64) ([]Row, error)
 	// Commit is as that of Store. It checks the values of locked keys too.
-	Commit(reads []Read, writes []Write) uint64
+	Commit(reads []Read, pages []Page, writes []Write) uint64
 	// Abort ends the transaction without writing.
 	Abort()
 }
@@ -80,9 +102,11 @@ type Holder interface {
 // A txn is a transaction that is being built.
 type txn struct {
 	mu     sync.Mutex // one call at a time, even if a caller shares a transaction
-	failed bool       // a Get failed, or the transaction has ended: Commit will not try
+	failed bool       // a Get or List failed, or the transaction has ended: Commit will not try
 	holder Holder     // what it has locked, or nil if nothing
 	reads  []Read
+	pages  []Page
+	rows   []Row // of the last List, or none if it failed
 	writes []Write
 }
 
@@ -94,7 +118,7 @@ type Client struct {
 	open  map[uint64]*txn
 }
 
-// NewClient returns a Client without a database: every Get and Commit fails.
+// NewClient returns a Client without a database: every Get, List and Commit fails.
 func NewClient() *Client {
 	return &Client{open: map[uint64]*txn{}}
 }
@@ -176,6 +200,48 @@ func (x *txn) get(s Store, table string, key string, forUpdate bool) (string, bo
 	return s.Get(table, key)
 }
 
+// List reads a page of table for the transaction t. It returns the number of its rows, which Row returns.
+func (c *Client) List(t uint64, table string, after string, limit uint64) uint64 {
+	x, s := c.find(t, false)
+	if x == nil {
+		return 0
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.rows = nil
+	if s == nil || x.failed {
+		x.failed = true
+		return 0
+	}
+	list := s.List
+	if x.holder != nil {
+		list = x.holder.List // as in get
+	}
+	rows, err := list(table, after, limit)
+	if err != nil {
+		x.failed = true
+		return 0
+	}
+	x.rows = rows
+	x.pages = append(x.pages, Page{Table: table, After: after, Limit: limit, Rows: rows})
+	return uint64(len(rows))
+}
+
+// Row returns the key and the value of the row i of the last List of the transaction t, or "" and "" if there is no
+// such row.
+func (c *Client) Row(t uint64, i uint64) (string, string) {
+	x, _ := c.find(t, false)
+	if x == nil {
+		return "", ""
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if i >= uint64(len(x.rows)) {
+		return "", ""
+	}
+	return x.rows[i].Key, x.rows[i].Value
+}
+
 // Write notes w for the transaction t.
 func (c *Client) Write(t uint64, w Write) {
 	x, _ := c.find(t, false)
@@ -205,11 +271,11 @@ func (c *Client) Commit(t uint64) uint64 {
 	}
 	var outcome uint64
 	if x.holder != nil {
-		outcome = x.holder.Commit(x.reads, x.writes)
+		outcome = x.holder.Commit(x.reads, x.pages, x.writes)
 	} else {
-		outcome = s.Commit(x.reads, x.writes)
+		outcome = s.Commit(x.reads, x.pages, x.writes)
 	}
-	x.failed = true // for a Get that had found x before it ended: it must not lock anything now
+	x.failed = true // for a Get or List that had found x before it ended: it must not lock anything now
 	if outcome == Committed {
 		return Committed
 	}

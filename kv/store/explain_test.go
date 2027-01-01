@@ -43,20 +43,32 @@ func (b binding) String() string {
 	return fmt.Sprintf("%x/%x/%s", b.table, b.key, value)
 }
 
+// pageText returns a page in the form in which the Lean program reads it.
+func pageText(p Page) string {
+	text := fmt.Sprintf("%x/%x/%d", p.Table, p.After, p.Limit)
+	for _, row := range p.Rows {
+		text += fmt.Sprintf("/%x/%x", row.Key, row.Value)
+	}
+	return text
+}
+
 // The kinds of calls, as the model names them.
 const (
 	didGet       = "get"
 	didGetFail   = "get-failed"
+	didList      = "list"
+	didListFail  = "list-failed"
 	didCommit    = "committed"
 	didFail      = "failed"
 	didNotTellIt = "unknown"
 )
 
-// A call is a call of a Store and what it answered. For Get, reads has one element.
+// A call is a call of a Store and what it answered. For Get, reads has one element, and for List, pages.
 type call struct {
 	start, finish int64 // finish is noFinish if the call did not return
 	kind          string
 	reads, writes []binding
+	pages         []Page
 }
 
 const noFinish = math.MaxInt64
@@ -74,11 +86,19 @@ func (c call) String() string {
 	if c.finish != noFinish {
 		finish = fmt.Sprint(c.finish)
 	}
-	text := fmt.Sprintf("%s:%d:%s:%s", c.kind, c.start, finish, join(c.reads))
-	if c.kind == didGet || c.kind == didGetFail {
-		return text
+	var pages []string
+	for _, p := range c.pages {
+		pages = append(pages, pageText(p))
 	}
-	return text + ":" + join(c.writes)
+	text := fmt.Sprintf("%s:%d:%s:", c.kind, c.start, finish)
+	switch c.kind {
+	case didGet, didGetFail:
+		return text + join(c.reads)
+	case didList, didListFail:
+		return text + pages[0]
+	default:
+		return text + join(c.reads) + ":" + strings.Join(pages, ",") + ":" + join(c.writes)
+	}
 }
 
 // A recorder is a Store that notes the calls. now is the clock.
@@ -98,6 +118,18 @@ func (r *recorder) Get(table string, key string) (string, bool, error) {
 	c.reads = []binding{bind(table, key, value, found)}
 	r.note(c)
 	return value, found, err
+}
+
+func (r *recorder) List(table string, after string, limit uint64) ([]Row, error) {
+	c := call{kind: didList, start: r.now()}
+	rows, err := r.Store.List(table, after, limit)
+	c.finish = r.now()
+	if err != nil {
+		c.kind = didListFail
+	}
+	c.pages = []Page{{Table: table, After: after, Limit: limit, Rows: rows}}
+	r.note(c)
+	return rows, err
 }
 
 // bindingsOf returns what a transaction read and what it writes.
@@ -124,10 +156,10 @@ func kindOf(outcome uint64, writes []Write) string {
 	}
 }
 
-func (r *recorder) Commit(reads []Read, writes []Write) uint64 {
-	c := call{start: r.now()}
+func (r *recorder) Commit(reads []Read, pages []Page, writes []Write) uint64 {
+	c := call{start: r.now(), pages: pages}
 	c.reads, c.writes = bindingsOf(reads, writes)
-	outcome := r.Store.Commit(reads, writes)
+	outcome := r.Store.Commit(reads, pages, writes)
 	c.finish = r.now()
 	c.kind = kindOf(outcome, writes)
 	r.note(c)
@@ -144,10 +176,15 @@ func randomTransaction(c *Client, rng *rand.Rand, prefix string, name string, co
 	t := c.Begin()
 	for range rng.Intn(4) {
 		table, k := key()
-		if rng.Intn(3) == 0 {
+		switch rng.Intn(6) {
+		case 0, 1:
 			c.GetForUpdate(t, table, k)
-		} else {
+		case 2, 3:
 			c.Get(t, table, k)
+		case 4:
+			c.List(t, table, k, uint64(rng.Intn(3)))
+		case 5:
+			c.List(t, table, "", uint64(1+rng.Intn(5)))
 		}
 	}
 	if rng.Intn(4) > 0 {
@@ -176,14 +213,31 @@ type search struct {
 	blocked []call
 }
 
-func (s *search) current(reads []binding) bool {
-	for _, r := range reads {
+// current says whether the database is as the call c saw it.
+func (s *search) current(c call) bool {
+	for _, r := range c.reads {
 		value, found := s.store[[2]string{r.table, r.key}]
 		if found != r.found || value != r.value {
 			return false
 		}
 	}
+	for _, p := range c.pages {
+		if !slices.Equal((&Memory{rows: s.store}).page(p.Table, p.After, p.Limit), p.Rows) {
+			return false
+		}
+	}
 	return true
+}
+
+// saw says whether p is as it is if w has just been written.
+func saw(p Page, w binding) bool {
+	isFull := uint64(len(p.Rows)) == p.Limit
+	if w.table != p.Table || w.key <= p.After || isFull && (p.Limit == 0 || w.key > p.Rows[p.Limit-1].Key) {
+		return false
+	}
+	return slices.ContainsFunc(p.Rows, func(row Row) bool {
+		return row.Key == w.key && (row.Value == w.value || !w.found)
+	}) == w.found
 }
 
 func (s *search) apply(writes []binding) {
@@ -230,8 +284,8 @@ func (s *search) advance() {
 			switch {
 			case c.kind == didNotTellIt:
 				s.inDoubt = append(s.inDoubt, i)
-			case c.kind == didFail || c.kind == didGetFail:
-			case len(c.writes) == 0 && s.current(c.reads):
+			case c.kind == didFail || c.kind == didGetFail || c.kind == didListFail:
+			case len(c.writes) == 0 && s.current(c):
 			default:
 				continue
 			}
@@ -241,12 +295,14 @@ func (s *search) advance() {
 	}
 }
 
-// matters says whether some call or transaction in doubt that is left read a value that the transaction in
+// matters says whether some call or transaction in doubt that is left read something that the transaction in
 // doubt at position writes. If none did, it makes no difference whether it is committed.
 func (s *search) matters(position int) bool {
 	reads := func(i int) bool {
 		return slices.ContainsFunc(s.calls[i].reads, func(r binding) bool {
 			return slices.Contains(s.calls[s.inDoubt[position]].writes, r)
+		}) || slices.ContainsFunc(s.calls[i].pages, func(p Page) bool {
+			return slices.ContainsFunc(s.calls[s.inDoubt[position]].writes, func(w binding) bool { return saw(p, w) })
 		})
 	}
 	for i := range s.calls {
@@ -318,7 +374,7 @@ func (s *search) run() bool {
 		if c.start > horizon {
 			break
 		}
-		if !s.isDone[i] && len(c.writes) > 0 && s.current(c.reads) {
+		if !s.isDone[i] && len(c.writes) > 0 && s.current(c) {
 			s.apply(c.writes)
 			s.take(i)
 			if s.run() {
@@ -328,7 +384,7 @@ func (s *search) run() bool {
 		}
 	}
 	for position, i := range inDoubt {
-		if s.current(s.calls[i].reads) && s.matters(position) {
+		if s.current(s.calls[i]) && s.matters(position) {
 			s.apply(s.calls[i].writes)
 			s.inDoubt = slices.Delete(s.inDoubt, position, position+1)
 			s.steps = append(s.steps, fmt.Sprint("settle:", position))
@@ -437,6 +493,7 @@ func save(t *testing.T, history []call) string {
 func TestExplain(t *testing.T) {
 	x := func(value string) []binding { return []binding{{"t", "x", value, value != ""}} }
 	y := func(value string) []binding { return []binding{{"t", "y", value, value != ""}} }
+	page := func(rows ...Row) []Page { return []Page{{"t", "", 5, rows}} }
 	both := func(a, b string) []binding { return append(x(a), y(b)...) }
 	tests := []struct {
 		name    string
@@ -444,29 +501,39 @@ func TestExplain(t *testing.T) {
 		isGood  bool
 	}{
 		{"reads around a write", []call{
-			{1, 9, didCommit, nil, x("1")}, {2, 3, didGet, x(""), nil}, {4, 5, didGet, x("1"), nil}}, true},
+			{1, 9, didCommit, nil, x("1"), nil}, {2, 3, didGet, x(""), nil, nil}, {4, 5, didGet, x("1"), nil, nil}}, true},
 		{"a read goes back", []call{
-			{1, 9, didCommit, nil, x("1")}, {2, 3, didGet, x("1"), nil}, {4, 5, didGet, x(""), nil}}, false},
-		{"an old value", []call{{1, 2, didCommit, nil, x("1")}, {3, 4, didGet, x(""), nil}}, false},
+			{1, 9, didCommit, nil, x("1"), nil}, {2, 3, didGet, x("1"), nil, nil}, {4, 5, didGet, x(""), nil, nil}}, false},
+		{"an old value", []call{{1, 2, didCommit, nil, x("1"), nil}, {3, 4, didGet, x(""), nil, nil}}, false},
 		{"a lost update", []call{
-			{1, 5, didCommit, x(""), x("1")}, {2, 6, didCommit, x(""), x("2")}}, false},
+			{1, 5, didCommit, x(""), x("1"), nil}, {2, 6, didCommit, x(""), x("2"), nil}}, false},
 		{"write skew", []call{
-			{1, 5, didCommit, both("", ""), x("1")}, {2, 6, didCommit, both("", ""), y("1")}}, false},
+			{1, 5, didCommit, both("", ""), x("1"), nil}, {2, 6, didCommit, both("", ""), y("1"), nil}}, false},
 		{"a failed transaction that wrote", []call{
-			{1, 2, didFail, nil, x("1")}, {3, 4, didGet, x("1"), nil}}, false},
-		{"in doubt and never", []call{{1, 2, didNotTellIt, nil, x("1")}, {3, 4, didGet, x(""), nil}}, true},
-		{"in doubt and late", []call{{1, 2, didNotTellIt, nil, x("1")},
-			{3, 4, didGet, x(""), nil}, {5, 6, didGet, x("1"), nil}}, true},
-		{"in doubt and twice", []call{{1, 2, didNotTellIt, nil, x("1")}, {3, 4, didGet, x("1"), nil},
-			{5, 6, didCommit, nil, x("2")}, {7, 8, didGet, x("2"), nil}, {9, 10, didGet, x("1"), nil}}, false},
-		{"in doubt, but what it read has changed", []call{{1, 2, didNotTellIt, x(""), y("1")},
-			{3, 4, didCommit, nil, x("1")}, {5, 6, didGet, y(""), nil}, {7, 8, didGet, y("1"), nil}}, false},
-		{"half of a transaction", []call{{1, 9, didCommit, nil, both("1", "1")},
-			{2, 3, didCommit, both("1", ""), nil}}, false},
-		{"a removal in doubt", []call{{1, 2, didCommit, nil, x("1")},
-			{3, 4, didNotTellIt, nil, x("")},
-			{5, 6, didGet, x("1"), nil}, {7, 8, didGet, x(""), nil}}, true},
-		{"a client that died", []call{{1, noFinish, didNotTellIt, nil, x("1")}, {5, 6, didGet, x("1"), nil}}, true},
+			{1, 2, didFail, nil, x("1"), nil}, {3, 4, didGet, x("1"), nil, nil}}, false},
+		{"in doubt and never", []call{{1, 2, didNotTellIt, nil, x("1"), nil}, {3, 4, didGet, x(""), nil, nil}}, true},
+		{"in doubt and late", []call{{1, 2, didNotTellIt, nil, x("1"), nil},
+			{3, 4, didGet, x(""), nil, nil}, {5, 6, didGet, x("1"), nil, nil}}, true},
+		{"in doubt and twice", []call{{1, 2, didNotTellIt, nil, x("1"), nil}, {3, 4, didGet, x("1"), nil, nil},
+			{5, 6, didCommit, nil, x("2"), nil}, {7, 8, didGet, x("2"), nil, nil}, {9, 10, didGet, x("1"), nil, nil}}, false},
+		{"in doubt, but what it read has changed", []call{{1, 2, didNotTellIt, x(""), y("1"), nil},
+			{3, 4, didCommit, nil, x("1"), nil}, {5, 6, didGet, y(""), nil, nil}, {7, 8, didGet, y("1"), nil, nil}}, false},
+		{"half of a transaction", []call{{1, 9, didCommit, nil, both("1", "1"), nil},
+			{2, 3, didCommit, both("1", ""), nil, nil}}, false},
+		{"a removal in doubt", []call{{1, 2, didCommit, nil, x("1"), nil},
+			{3, 4, didNotTellIt, nil, x(""), nil},
+			{5, 6, didGet, x("1"), nil, nil}, {7, 8, didGet, x(""), nil, nil}}, true},
+		{"a key added to a page that two transactions have read", []call{
+			{1, 5, didCommit, nil, x("1"), page()}, {2, 6, didCommit, nil, y("1"), page()}}, false},
+		{"a key added to a page that one transaction has read", []call{
+			{1, 5, didCommit, nil, x("1"), page()}, {2, 6, didCommit, nil, y("1"), nil}}, true},
+		{"a page before and after a write", []call{{1, 9, didCommit, nil, y("1"), nil},
+			{2, 3, didList, nil, nil, page()}, {4, 5, didList, nil, nil, page(Row{"y", "1"})}}, true},
+		{"a page without a key", []call{{1, 2, didCommit, nil, both("1", "2"), nil},
+			{3, 4, didList, nil, nil, page(Row{"y", "2"})}}, false},
+		{"a page in doubt and late", []call{{1, 2, didNotTellIt, nil, x("1"), nil},
+			{3, 4, didList, nil, nil, page()}, {5, 6, didList, nil, nil, page(Row{"x", "1"})}}, true},
+		{"a client that died", []call{{1, noFinish, didNotTellIt, nil, x("1"), nil}, {5, 6, didGet, x("1"), nil, nil}}, true},
 	}
 	for _, test := range tests {
 		errs := unexplained(t, [][]call{test.history})
@@ -484,10 +551,16 @@ func TestModelRefuses(t *testing.T) {
 		t.Skip("set WANDLER_MODEL to .lake/build/bin/model")
 	}
 	cmd := exec.Command(path)
-	cmd.Stdin = strings.NewReader("kv committed:1:9::74/78/31 get:2:3:74/78/-\n" +
-		"kv get:2:3:74/78/- committed:1:9::74/78/31\nkv get:5:6:74/78/- get-failed:1:4:74/78/-\n")
+	cmd.Stdin = strings.NewReader("kv committed:1:9:::74/78/31 get:2:3:74/78/-\n" +
+		"kv get:2:3:74/78/- committed:1:9:::74/78/31\nkv get:5:6:74/78/- get-failed:1:4:74/78/-\n" +
+		// Pages that leave a key out, that have one too many, or not in the order.
+		"kv committed:1:2:::74/78/31,74/79/32 list:3:4:74//5/78/31\n" +
+		"kv committed:1:2:::74/78/31,74/79/32 list:3:4:74//1/78/31/79/32\n" +
+		"kv committed:1:2:::74/78/31,74/79/32 list:3:4:74//5/79/32/78/31\n" +
+		"kv committed:1:2:::74/78/31,74/79/32 list:3:4:74//5/78/31/79/32 list:5:6:74//1/78/31 list:7:8:74/78/1/79/32\n")
 	out, err := cmd.Output()
-	if want := "refused 1\nexplained 2\nrefused 1\n"; err != nil || string(out) != want {
+	want := "refused 1\nexplained 2\nrefused 1\nrefused 1\nrefused 1\nrefused 1\nexplained 4\n"
+	if err != nil || string(out) != want {
 		t.Errorf("the model answered %q, %v, want %q", out, err, want)
 	}
 }
@@ -495,8 +568,8 @@ func TestModelRefuses(t *testing.T) {
 // A forgetful is a Store that often does not tell how a transaction ended.
 type forgetful struct{ Store }
 
-func (f forgetful) Commit(reads []Read, writes []Write) uint64 {
-	outcome := f.Store.Commit(reads, writes)
+func (f forgetful) Commit(reads []Read, pages []Page, writes []Write) uint64 {
+	outcome := f.Store.Commit(reads, pages, writes)
 	if len(writes) > 0 && rand.Intn(3) == 0 {
 		return Unknown
 	}

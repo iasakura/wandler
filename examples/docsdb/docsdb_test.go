@@ -39,7 +39,7 @@ func (f *flaky) Get(table string, key string) (string, bool, error) {
 	return f.Memory.Get(table, key)
 }
 
-func (f *flaky) Commit(reads []store.Read, writes []store.Write) uint64 {
+func (f *flaky) Commit(reads []store.Read, pages []store.Page, writes []store.Write) uint64 {
 	f.mu.Lock()
 	next := store.Committed
 	if f.times > 0 {
@@ -48,12 +48,12 @@ func (f *flaky) Commit(reads []store.Read, writes []store.Write) uint64 {
 	}
 	f.mu.Unlock()
 	if next == store.Unknown {
-		f.Memory.Commit(reads, writes)
+		f.Memory.Commit(reads, pages, writes)
 	}
 	if next != store.Committed {
 		return next
 	}
-	return f.Memory.Commit(reads, writes)
+	return f.Memory.Commit(reads, pages, writes)
 }
 
 func (f *flaky) failNextGet() {

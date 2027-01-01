@@ -37,8 +37,14 @@ namespace Wandler
 
 open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
 
+instance kvRange_countable : Pos.Countable KvRange :=
+  .ofInjective (fun range => Pos.Countable.encode (range.table, range.after, range.limit))
+    fun a b h => by
+      have h := Pos.encode_inj h
+      cases a; cases b; cases h; rfl
+
 instance kvTxn_countable : Pos.Countable KvTxn :=
-  .ofInjective (fun txn => Pos.Countable.encode (txn.reads, txn.writes))
+  .ofInjective (fun txn => Pos.Countable.encode (txn.reads, txn.lists, txn.writes))
     fun a b h => by
       have h := Pos.encode_inj h
       cases a; cases b; cases h; rfl
@@ -265,6 +271,86 @@ theorem wp_kvGet (t : w64) (table key : GoString) (txn : KvTxn) :
     iframe Hheap Hl Hg
     iapply wp_value'
     iapply HΦ $$ Ht
+
+/-- `list(t, table, after, limit)` sees what the range has at one step, after the database has
+committed some of the transactions in doubt, and the transaction notes it. Or it fails, and the
+transaction notes that. It returns the number of rows, which `row` returns one by one. -/
+theorem wp_kvList (t : w64) (table after : GoString) (limit : w64) (txn : KvTxn) :
+    {{ kvTxn (GF := GF) t txn }}
+    <<{ ∀∀ db, kvDb db }>>
+      (ExternalOp kvExt.name "list" (Val (PairV (PairV (PairV #t #table) #after) #limit))) @@ ∅
+    <<{ ∃∃ (db' : KvDb) (seen : Option (List KvRow)), £ 1 ∗ kvDb db' ∗
+        ⌜(seen = none ∧ db' = db) ∨
+          (db.Settles db' ∧
+            ∃ rows, seen = some rows ∧ db'.store.IsPage ⟨table, after, limit.toNat⟩ rows)⌝ }>>
+    {{ RET #(W64 (seen.getD []).length);
+       kvTxn t (txn.list ⟨table, after, limit.toNat⟩ seen) }} := by
+  iintro %Φ Ht HAU
+  rw [Std.LawfulSet.diff_empty]
+  iloeb as IH
+  iapply wp_extStep "list" (PairV (PairV (PairV #t #table) #after) #limit) Φ (by simp [val.isPanic])
+  iintro %σ %opened %db Hheap Hl Hg
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hclose
+  isplitr
+  · ipureintro
+    exact ⟨_, σ, opened, db, rfl, t, table, after, limit, rfl, .inl ⟨rfl, rfl, rfl⟩⟩
+  inext
+  iintro %e' %σ' %opened' %db' %Hst Hlc
+  obtain ⟨rfl, t', table', after', limit', Hv, Hst⟩ := Hst
+  obtain ⟨Hv, Hlimit⟩ := val.PairV.inj Hv
+  obtain ⟨Hv, Hafter⟩ := val.PairV.inj Hv
+  obtain ⟨Ht, Htable⟩ := val.PairV.inj Hv
+  obtain rfl := go.intoVal_inj Ht
+  obtain rfl := go.intoVal_inj (V := GoString) Htable
+  obtain rfl := go.intoVal_inj (V := GoString) Hafter
+  obtain rfl := go.intoVal_inj Hlimit
+  icases kvOwn_lookup _ _ _ _ $$ Hl Ht with %isOpen
+  imod Hclose
+  rcases Hst with ⟨rfl, rfl, rfl⟩ | ⟨seen, effect, rfl, rfl⟩
+  · imodintro
+    iframe Hheap Hl Hg
+    iapply IH $$ Ht HAU
+  · rw [KvOpen.change_of_open isOpen]
+    imod HAU with ⟨%db₁, Hs, Hdone⟩
+    icases kvHalf_agree _ _ _ $$ Hg Hs with %Heq
+    subst Heq
+    imod kvHalf_update _ _ _ db' $$ Hg Hs with ⟨Hg, Hs⟩
+    imod Hdone $$ %db' %seen [$Hlc $Hs] with HΦ
+    · ipureintro; exact effect
+    imod kvOwn_update _ _ _ _ (txn.list ⟨table, after, limit.toNat⟩ seen) $$ Hl Ht with ⟨Hl, Ht⟩
+    imodintro
+    iframe Hheap Hl Hg
+    iapply wp_value'
+    iapply HΦ $$ Ht
+
+/-- `row(t, i)` returns the row `i` of the last `list`. -/
+theorem wp_kvRow (t i : w64) (txn : KvTxn) (row : KvRow) (isRow : txn.lastRows[i.toNat]? = some row)
+    (Φ : val → IProp GF) :
+    ⊢ kvTxn t txn -∗ (kvTxn t txn -∗ Φ (PairV #row.1 #row.2)) -∗
+      WP (ExternalOp kvExt.name "row" (Val (PairV #t #i))) @ s; E {{ Φ }} := by
+  iintro Ht HΦ
+  iapply wp_extStep "row" (PairV #t #i) Φ (by simp [val.isPanic])
+  iintro %σ %opened %db Hheap Hl Hg
+  icases kvOwn_lookup _ _ _ _ $$ Hl Ht with %isOpen
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hclose
+  isplitr
+  · ipureintro
+    exact ⟨_, σ, opened, db, rfl, t, i, rfl, rfl, rfl, _, rfl, rfl⟩
+  inext
+  iintro %e' %σ' %opened' %db' %Hst _
+  obtain ⟨rfl, t', i', Hv, rfl, rfl, row', isRow', rfl⟩ := Hst
+  obtain ⟨Ht, Hi⟩ := val.PairV.inj Hv
+  obtain rfl := go.intoVal_inj Ht
+  obtain rfl := go.intoVal_inj Hi
+  rw [isOpen, Option.getD_some, isRow, Option.getD_some] at isRow'
+  subst isRow'
+  imod Hclose
+  imodintro
+  iframe Hheap Hl Hg
+  iapply wp_value'
+  iapply HΦ $$ Ht
 
 /-- `Put(t, table, key, value)` (`write = some value`) and `Delete(t, table, key)`
 (`write = none`): the transaction notes what to write. -/

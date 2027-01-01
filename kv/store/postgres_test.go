@@ -64,7 +64,7 @@ func testPostgres(t *testing.T, s Store, _ string) {
 	for b := range 256 {
 		all += string([]byte{byte(b)})
 	}
-	if got := s.Commit([]Read{{Table: "a", Key: "x"}}, []Write{{Table: "a", Key: "x", Value: "1"},
+	if got := s.Commit([]Read{{Table: "a", Key: "x"}}, nil, []Write{{Table: "a", Key: "x", Value: "1"},
 		{Table: "a", Key: "y"}, {Table: "", Key: "", Value: all}, {Table: all, Key: all, Value: "all"},
 		{Table: "a", Key: "x", Value: "2"}, {Table: "a", Key: "z", Value: "3"},
 		{Table: "a", Key: "z", Delete: true}}); got != Committed {
@@ -75,11 +75,11 @@ func testPostgres(t *testing.T, s Store, _ string) {
 		if got, found, err := s.Get(c.Table, c.Key); got != c.Value || found != c.Found || err != nil {
 			t.Errorf("Get(%q, %q) = %q, %v, %v", c.Table, c.Key, got, found, err)
 		}
-		if got := s.Commit([]Read{c}, nil); got != Committed {
+		if got := s.Commit([]Read{c}, nil, nil); got != Committed {
 			t.Errorf("Commit with the read %+v = %d", c, got)
 		}
 		c.Found = !c.Found
-		if got := s.Commit([]Read{c}, []Write{{Table: "a", Key: "x", Value: "9"}}); got != Failed {
+		if got := s.Commit([]Read{c}, nil, []Write{{Table: "a", Key: "x", Value: "9"}}); got != Failed {
 			t.Errorf("Commit with the read %+v = %d", c, got)
 		}
 	}
@@ -156,7 +156,7 @@ func testPostgresConnectionsCut(t *testing.T, s Store, table string) {
 	for g := range goroutines {
 		wg.Go(func() {
 			for i := range times {
-				outcomes[g][i] = s.Commit(nil, []Write{{Table: fmt.Sprint(g), Key: fmt.Sprint(i), Value: "x"}})
+				outcomes[g][i] = s.Commit(nil, nil, []Write{{Table: fmt.Sprint(g), Key: fmt.Sprint(i), Value: "x"}})
 			}
 		})
 	}

@@ -17,6 +17,63 @@ open Iris Iris.BI
 noncomputable section
 namespace github_com.iasakura.wandler.kv
 
+namespace Row
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.kv.Assumptions]
+
+noncomputable instance Row_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.kv.Row where
+  typedPointstoDef l v dq := iprop(
+    "Key" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.kv.Row go!"Key" l) v.Key' dq ∗
+    "Value" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.kv.Row go!"Value" l) v.Value' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance Row_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.kv.Row github_com.iasakura.wandler.kv.Row.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance Row_access_load_Key (l : Loc) (v : github_com.iasakura.wandler.kv.Row) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.kv.Row go!"Key" l) v.Key' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.kv.Row go!"Key" l) v.Key' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Row_access_store_Key (l : Loc) (v : github_com.iasakura.wandler.kv.Row) (Key' : GoString) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.kv.Row go!"Key" l) v.Key' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.kv.Row go!"Key" l) Key' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with Key' := Key' } : github_com.iasakura.wandler.kv.Row) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Row_access_load_Value (l : Loc) (v : github_com.iasakura.wandler.kv.Row) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.kv.Row go!"Value" l) v.Value' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.kv.Row go!"Value" l) v.Value' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Row_access_store_Value (l : Loc) (v : github_com.iasakura.wandler.kv.Row) (Value' : GoString) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.kv.Row go!"Value" l) v.Value' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.kv.Row go!"Value" l) Value' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with Value' := Value' } : github_com.iasakura.wandler.kv.Row) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end Row
+
 end github_com.iasakura.wandler.kv
 end
 end Perennial

@@ -39,24 +39,43 @@ open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
 namespace KvTxn
 
 @[simp] theorem current_empty (store : KvStore) : ({} : KvTxn).Current store :=
-  fun _ _ h => nomatch h
+  ⟨nofun, nofun⟩
 
 @[simp] theorem current_read (txn : KvTxn) (key : KvKey) (seen : Option (Option GoString))
     (store : KvStore) :
     (txn.read key seen).Current store ↔ txn.Current store ∧ seen = some (store !! key) := by
-  refine ⟨fun h => ⟨fun k s hk => h k s (List.mem_append_left _ hk),
-    h key seen (List.mem_append_right _ (List.mem_singleton.2 rfl))⟩, fun h k s hk => ?_⟩
-  rcases List.mem_append.1 hk with hk | hk
-  · exact h.1 k s hk
-  · cases List.mem_singleton.1 hk; exact h.2
+  simp only [KvTxn.Current, KvTxn.read, List.mem_append, List.mem_singleton, or_imp, forall_and,
+    Prod.mk.injEq, and_imp, forall_eq_apply_imp_iff, forall_eq]
+  exact and_right_comm
+
+/-- What an application learns from a `list`, when the transaction commits. -/
+@[simp] theorem current_list (txn : KvTxn) (range : KvRange) (seen : Option (List KvRow))
+    (store : KvStore) :
+    (txn.list range seen).Current store ↔
+      txn.Current store ∧ ∃ rows, seen = some rows ∧ store.IsPage range rows := by
+  simp only [KvTxn.Current, KvTxn.list, List.mem_append, List.mem_singleton, or_imp, forall_and,
+    Prod.mk.injEq, and_imp, forall_eq_apply_imp_iff, forall_eq, and_assoc]
+
+/-- A transaction that has listed `range` and nothing else commits only if the rows are still those
+of the database. -/
+example (range : KvRange) (seen : Option (List KvRow)) (store : KvStore)
+    (current : (({} : KvTxn).list range seen).Current store) :
+    ∃ rows, seen = some rows ∧ store.IsPage range rows := by simpa using current
 
 @[simp] theorem current_write (txn : KvTxn) (key : KvKey) (value : Option GoString)
     (store : KvStore) : (txn.write key value).Current store ↔ txn.Current store := Iff.rfl
+
+@[simp] theorem lastRows_list (txn : KvTxn) (range : KvRange) (seen : Option (List KvRow)) :
+    (txn.list range seen).lastRows = seen.getD [] := by
+  simp [KvTxn.lastRows, KvTxn.list]
 
 @[simp] theorem apply_empty (store : KvStore) : ({} : KvTxn).apply store = store := rfl
 
 @[simp] theorem apply_read (txn : KvTxn) (key : KvKey) (seen : Option (Option GoString))
     (store : KvStore) : (txn.read key seen).apply store = txn.apply store := rfl
+
+@[simp] theorem apply_list (txn : KvTxn) (range : KvRange) (seen : Option (List KvRow))
+    (store : KvStore) : (txn.list range seen).apply store = txn.apply store := rfl
 
 @[simp] theorem apply_put (txn : KvTxn) (key : KvKey) (value : GoString) (store : KvStore) :
     (txn.write key (some value)).apply store = <[key := value]> (txn.apply store) := by
@@ -246,6 +265,49 @@ theorem App.wp_getTxn (Stores : KvStore → A.State → Prop) (t : w64) (table k
   imodintro
   iintro Ht
   iapply HΦ $$ Ht
+
+/-- `list` in a transaction of the application, as `Get`. The Go function `List` has the rule that
+programs use (`wp_List`). -/
+theorem App.wp_listTxn (Stores : KvStore → A.State → Prop) (t : w64) (table after : GoString)
+    (limit : w64) (txn : KvTxn) (Φ : val → IProp GF) :
+    ⊢ A.inDatabase names Stores -∗ A.isApp names -∗ kvTxn t txn -∗
+      (∀ seen : Option (List KvRow), ⌜(seen.getD []).length ≤ limit.toNat⌝ -∗
+        kvTxn t (txn.list ⟨table, after, limit.toNat⟩ seen) -∗
+        Φ #(W64 (seen.getD []).length)) -∗
+      WP (ExternalOp kvExt.name "list"
+        (Val (PairV (PairV (PairV #t #table) #after) #limit))) {{ Φ }} := by
+  iintro #Hdb #Happ Ht HΦ
+  iapply wp_kvList t table after limit txn $$ Ht
+  rw [Std.LawfulSet.diff_empty]
+  inext
+  unfold App.inDatabase
+  imod inv_acc (E := ⊤) (N := kvN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
+  unfold App.stored
+  icases Hstored with ⟨%db, %state, Hs, Hstate, %stores, Hdoubt⟩
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hmask
+  iexists db
+  iframe Hs
+  iintro %db' %seen ⟨-, Hs, %effect⟩
+  have settles : db.Settles db' := by
+    rcases effect with ⟨-, rfl⟩ | ⟨settles, -⟩
+    · exact .none db'
+    · exact settles
+  have fits : (seen.getD []).length ≤ limit.toNat := by
+    rcases effect with ⟨rfl, -⟩ | ⟨-, rows, rfl, isPage⟩
+    · exact Nat.zero_le _
+    · exact isPage.atMost
+  imod Hmask
+  imod A.settle names Stores appN_sub_kv settles state stores $$ Happ Hstate Hdoubt
+    with ⟨%state', Hstate, %stores', Hdoubt⟩
+  imod Hclose $$ [Hs Hstate Hdoubt] with -
+  · inext
+    iexists db', state'
+    iframe Hs Hstate Hdoubt
+    ipureintro; exact stores'
+  imodintro
+  iintro Ht
+  iapply HΦ $$ %seen %fits Ht
 
 /-- A transaction as one action of the model. -/
 theorem App.wp_commitTxn (Stores : KvStore → A.State → Prop) (requestId : ReqId)

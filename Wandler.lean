@@ -42,6 +42,7 @@ import Wandler.Examples.ExpiryServer
 import Wandler.Examples.FirstServer
 import Wandler.Kv.ServerAll
 import Wandler.Kv.ReplayFacts
+import Wandler.Kv.Pages
 import Wandler.Service.Adequacy
 import Wandler.Service.Example
 import Wandler.Service.Jobs
