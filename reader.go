@@ -1,18 +1,22 @@
 package wandler
 
-// A requestReader reads the requests that arrive on a connection. It reads a head once, and does
-// not look at a body before all of it has arrived. So its time is proportional to the number of
-// bytes, however they are cut into pieces.
+// A requestReader reads the requests that arrive on a connection. It reads a head once, and a chunk
+// of a chunked body once, and does not look at the data of a body or of a chunk before all of it has
+// arrived. So its time is proportional to the number of bytes, however they are cut into pieces.
 type requestReader struct {
 	// buf holds the bytes that have arrived and are not read yet.
 	buf []byte
 	// If request is nil, buf starts with the head of the next request, and no empty line starts in
 	// its first searched bytes.
 	searched uint64
-	// If request is not nil, it is the next request, without its body. The body has length bytes, and
-	// is at the start of buf.
+	// If request is not nil, it is the next request, without its body. Unless chunked, the body has
+	// length bytes, and is at the start of buf.
 	request *Request
 	length  uint64
+	// If chunked, body is the data of the chunks that have been read, and buf starts with the next
+	// chunk.
+	chunked bool
+	body    []byte
 }
 
 // add adds data that has arrived.
@@ -35,10 +39,13 @@ func (in *requestReader) next() (uint64, *Request) {
 			return verdict, nil
 		}
 	}
+	if in.chunked {
+		return in.readChunks()
+	}
 	return in.readBody()
 }
 
-// readHead sets request and length if the verdict is complete.
+// readHead sets request, length and chunked if the verdict is complete.
 func (in *requestReader) readHead() uint64 {
 	n := uint64(len(in.buf))
 	end, found := headEnd(in.buf, in.searched)
@@ -54,7 +61,7 @@ func (in *requestReader) readHead() uint64 {
 	if end+4 > maxHead {
 		return refused
 	}
-	r, length, ok := parseHead(string(in.buf[:end]))
+	r, length, chunked, ok := parseHead(string(in.buf[:end]))
 	if !ok {
 		return refused
 	}
@@ -62,6 +69,7 @@ func (in *requestReader) readHead() uint64 {
 	in.searched = 0
 	in.request = r
 	in.length = length
+	in.chunked = chunked
 	return complete
 }
 
@@ -70,14 +78,50 @@ func (in *requestReader) readBody() (uint64, *Request) {
 	if uint64(len(in.buf)) < in.length {
 		return needMore, nil
 	}
+	return complete, in.finish(string(in.buf[:in.length]), in.buf[in.length:])
+}
+
+// readChunks reads the chunks that have arrived. It returns request with its body if the verdict is
+// complete.
+func (in *requestReader) readChunks() (uint64, *Request) {
+	for {
+		verdict, size, start := chunkSize(in.buf)
+		if verdict != complete {
+			return verdict, nil
+		}
+		rest := in.buf[start:]
+		if size == 0 {
+			verdict := chunkedEnd(rest)
+			if verdict != complete {
+				return verdict, nil
+			}
+			return complete, in.finish(string(in.body), rest[2:])
+		}
+		if size > maxBody-uint64(len(in.body)) {
+			return refused, nil
+		}
+		if uint64(len(rest)) < size+2 {
+			return needMore, nil
+		}
+		if rest[size] != '\r' || rest[size+1] != '\n' {
+			return refused, nil
+		}
+		in.body = append(in.body, rest[:size]...)
+		in.buf = rest[size+2:]
+	}
+}
+
+// finish returns request with this body. The bytes after the request are rest.
+func (in *requestReader) finish(body string, rest []byte) *Request {
 	r := in.request
-	r.Body = string(in.buf[:in.length])
+	r.Body = body
 	in.request = nil
-	in.buf = in.buf[in.length:]
-	if len(in.buf) == 0 {
+	in.body = nil
+	in.buf = rest
+	if len(rest) == 0 {
 		in.buf = nil // so that a connection does not keep the memory of its last request
 	}
-	return complete, r
+	return r
 }
 
 // headEnd finds the first empty line (CRLF CRLF) of buf that starts at i or later.
