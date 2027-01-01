@@ -59,6 +59,15 @@
 // and answers with the line "paid" or "declined". It must charge the order KEY of TENANT once at most,
 // and answer the same whenever it is asked about it again, because the shop asks again after a crash
 // or a lost answer. The name of a tenant must have no spaces and no newlines.
+//
+// The shop counts these events for its operators (observe.Event):
+//
+//	transaction_retried  a transaction failed, and is tried again
+//	transaction_refused  a transaction failed each time, so that the request gets a 503
+//	provider_asked       the provider was asked to charge an order
+//	provider_failed      and there was no answer, or one that the shop does not know
+//	order_resumed        an order that waited was found by ResumeAll, and goes on
+//	search_finished      ResumeAll has been through all orders that waited
 package shop
 
 import (
@@ -68,6 +77,7 @@ import (
 	"github.com/iasakura/wandler/clock"
 	"github.com/iasakura/wandler/kv"
 	"github.com/iasakura/wandler/kv/retry"
+	"github.com/iasakura/wandler/observe"
 )
 
 // A Server is the application. It is a wandler.Handler. It keeps nothing in memory.
@@ -175,6 +185,9 @@ func (s *Server) serveOrder(w *wandler.ResponseWriter, r *wandler.Request, value
 // other servers may ask about the same orders meanwhile, because the provider charges an order once. If the process
 // ends, the orders that it was asking about stay placed or are settled, as if a request had been cut off.
 func (s *Server) ResumeAll(atOnce uint64) {
+	if atOnce == 0 {
+		return
+	}
 	after := ""
 	for s.health.Serving() {
 		// The rows are only hints: resume reads the order again. So this transaction need not commit. It writes
@@ -183,6 +196,7 @@ func (s *Server) ResumeAll(atOnce uint64) {
 		rows := kv.List(t, "unsettled", after, atOnce)
 		kv.Abort(t)
 		if len(rows) == 0 {
+			observe.Event("search_finished")
 			return
 		}
 		var jobs sync.WaitGroup
@@ -206,6 +220,7 @@ func (s *Server) resume(row string) {
 	}
 	amount, waits := s.find(tenant, key)
 	if waits {
+		observe.Event("order_resumed")
 		s.charge(tenant, key, amount)
 	}
 }
@@ -313,7 +328,17 @@ const tries uint64 = 4
 // shows. So a session that is over by another clock in the meantime may still be used, as if the first try
 // had been slow.
 func (s *Server) transact(f func(t uint64) bool) bool {
-	outcome := retry.Do(tries, f)
+	isRetry := false
+	outcome := retry.Do(tries, func(t uint64) bool {
+		if isRetry {
+			observe.Event("transaction_retried")
+		}
+		isRetry = true
+		return f(t)
+	})
+	if outcome == kv.Failed {
+		observe.Event("transaction_refused")
+	}
 	if outcome == kv.Unknown {
 		s.stop()
 	}
@@ -467,6 +492,7 @@ func (s *Server) find(tenant string, key string) (string, bool) {
 // charge has the provider charge an order that is placed, and settles the order if the provider answers. It returns
 // the state of the order after that, or "" if the transaction failed.
 func (s *Server) charge(tenant string, key string, amount string) string {
+	observe.Event("provider_asked")
 	answer, _ := wandler.AskLine(s.provider, "charge "+tenant+" "+key+" "+amount+"\n")
 	if answer == "paid\n" {
 		return s.settle(tenant, key, "paid")
@@ -474,6 +500,7 @@ func (s *Server) charge(tenant string, key string, amount string) string {
 	if answer == "declined\n" {
 		return s.settle(tenant, key, "declined")
 	}
+	observe.Event("provider_failed")
 	return "placed"
 }
 

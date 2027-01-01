@@ -10,6 +10,8 @@
 //		observe.Print(e)
 //	}
 //
+// A program can count what else happens in it with Event.
+//
 // The package is trusted. In the model its functions return and do nothing else
 // (Wandler/TrustedCode/github_com/iasakura/wandler/observe.lean), so the theorems about a program do not
 // depend on what it observes, and say nothing about the lines and the counters. They do not say either
@@ -18,10 +20,14 @@ package observe
 
 import (
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -44,6 +50,24 @@ var (
 	times     [len(bounds) + 1]atomic.Uint64
 	total     atomic.Uint64 // nanoseconds
 )
+
+// What Event counts, of the whole process.
+var (
+	eventsMu sync.Mutex
+	events   = map[string]uint64{}
+)
+
+// Event counts that something has happened, which name says, such as "provider_asked". Serve shows the counter
+// with its name from the first time on. name should be one of a few that are written in the program, and not made
+// of what a client has sent: after 100 different names, each new one is counted as "other".
+func Event(name string) {
+	eventsMu.Lock()
+	defer eventsMu.Unlock()
+	if _, isKnown := events[name]; !isKnown && len(events) >= 100 {
+		name = "other"
+	}
+	events[name]++
+}
 
 // Count counts the response e.
 func Count(e wandler.LogEntry) {
@@ -99,12 +123,16 @@ func line(now time.Time, e wandler.LogEntry) []byte {
 	return append(b, '\n')
 }
 
-// Serve answers GET /metrics on the TCP address addr ("host:port") with what Count has counted and the
-// number of open connections, in the text format of Prometheus. It returns whether it could listen, and
-// goes on in the background until the process ends. addr should not be one that clients can reach.
+// Serve answers GET /metrics on the TCP address addr ("host:port") with what Count and Event have
+// counted and the number of open connections, in the text format of Prometheus. It returns whether it could
+// listen, and goes on in the background until the process ends. addr should not be one that clients can reach.
+// With "" for addr it listens nowhere, and returns true.
 //
 // This server is that of net/http, and not verified.
 func Serve(addr string) bool {
+	if addr == "" {
+		return true
+	}
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		return false
@@ -159,5 +187,16 @@ func metrics() string {
 	sample("wandler_response_seconds_count", n)
 	head("wandler_open_connections", "gauge", "Open connections of clients.")
 	sample("wandler_open_connections", tcp.CountConns())
+
+	head("wandler_events_total", "counter", "What the program has counted itself, by name.")
+	eventsMu.Lock()
+	counted := maps.Clone(events)
+	eventsMu.Unlock()
+	for _, name := range slices.Sorted(maps.Keys(counted)) {
+		sample(`wandler_events_total{event="`+label.Replace(name)+`"}`, counted[name])
+	}
 	return string(b)
 }
+
+// label quotes the value of a label.
+var label = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)

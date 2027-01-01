@@ -247,10 +247,10 @@ var malformedCases = []malformedCase{
 	{"large integer", whole(with() + "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01"), ended, ""},
 }
 
-// sendRaw sends octets that are about the stream 1, and a good request after them, and says what the
-// server does. It waits for patience after the response to the good request, if the server has said
+// sendRaw sends octets that are about the stream 1, and a good request after them. It returns all that it
+// has sent, and says what the server does. It waits for patience after the response to the good request, if the server has said
 // nothing of the stream 1.
-func (x *h2Exchange) sendRaw(octets string, patience time.Duration) string {
+func (x *h2Exchange) sendRaw(octets string, patience time.Duration) (sent string, does string) {
 	client, err := net.Dial("tcp", x.front.Addr().String())
 	if err != nil {
 		x.t.Fatal(err)
@@ -258,26 +258,27 @@ func (x *h2Exchange) sendRaw(octets string, patience time.Duration) string {
 	defer client.Close()
 	const last = 101
 	block := h2Block(":method", "GET", ":scheme", "http", ":path", "/", ":authority", "h", "x-id", "last")
-	io.WriteString(client, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"+h2Frame(4, 0, 0, "")+octets+h2Frame(1, 5, last, block))
+	sent = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + h2Frame(4, 0, 0, "") + octets + h2Frame(1, 5, last, block)
+	io.WriteString(client, sent)
 	client.SetReadDeadline(time.Now().Add(10 * time.Second))
 	outcome, lastServed := "", false
 	for outcome == "" || !lastServed {
 		frame := make([]byte, 9)
 		if _, err := io.ReadFull(client, frame); err != nil {
 			if lastServed {
-				return notServed // and the server has not said so
+				return sent, notServed // and the server has not said so
 			}
-			return ended
+			return sent, ended
 		}
 		payload := make([]byte, int(frame[1])<<8|int(frame[2]))
 		if _, err := io.ReadFull(client, payload); err != nil {
-			return ended
+			return sent, ended
 		}
 		stream := binary.BigEndian.Uint32(frame[5:])
 		answers := frame[3] == 1 && payload[0] == 0x88 // :status 200 (RFC 7541, appendix A)
 		switch {
 		case frame[3] == 7: // GOAWAY
-			return ended
+			return sent, ended
 		case stream == 1 && answers:
 			outcome = served
 		case stream == 1 && (frame[3] == 1 || frame[3] == 3):
@@ -287,7 +288,7 @@ func (x *h2Exchange) sendRaw(octets string, patience time.Duration) string {
 			client.SetReadDeadline(time.Now().Add(patience))
 		}
 	}
-	return outcome
+	return sent, outcome
 }
 
 func TestH2Malformed(t *testing.T) {
@@ -301,9 +302,17 @@ func TestH2Malformed(t *testing.T) {
 			if c.want == served {
 				patience = 10 * time.Second
 			}
-			does := x.sendRaw(c.sent, patience)
+			sent, does := x.sendRaw(c.sent, patience)
 			said, read, lastServed := notServed, "", false
-			for _, e := range askHistories(t, large, x.stop())[0] {
+			// A server that ends the connection may do so before x has passed on all that the client has sent.
+			// The specification is asked about all of it. See record: the server may have known less.
+			history := []h2Event{{connection: 1, octets: []byte(sent)}}
+			for _, e := range x.stop() {
+				if e.sent {
+					history = append(history, e)
+				}
+			}
+			for _, e := range askHistories(t, large, history)[0] {
 				switch {
 				case e.kind == "junk" && c.want != ended:
 					t.Error("the server has sent what it may not send")

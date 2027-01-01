@@ -98,6 +98,7 @@ of these relations that Wandler supports.
 | The Go code for the messages of HTTP/2 (`h2message.go`). `readH2Request` makes a request from decoded header fields and content, or returns the status that refuses them, as `readRequest` does (`wp_readH2Request` in `Wandler/Proof/H2Message.lean`). `isH2Trailer` says whether fields are a trailer section (`wp_isH2Trailer`), and `h2ExpectsContinue` whether the client may wait for 100 Continue (`wp_h2ExpectsContinue`). `h2ResponseFields` writes the header section of a response, with `date` (`wp_h2ResponseFields`), and a client reads the same response of it as without (`isResponse_datedSection` in `Wandler/Http/H2/DatedSection.lean`) | proved |
 | The HTTP history of HTTP/2 connections can be run on octets: `h2Run` is `h2Of` with HPACK, as a program (`h2Run_eq` in `Wandler/Http/H2/Run.lean`). What the server may send is a function too (`sendPiece_iff` in `Wandler/Http/H2/Send.lean`) | proved |
 | The definitions of HTTP/2 and HPACK agree with an implementation that has nothing to do with Wandler. A client and the server of Go's `net/http` speak HTTP/2, and `h2Run` reads from their octets the requests that the handler got and the responses that the client got (`h2interop_test.go`). Of octets that a client may not send, `h2Run` says what that server does with them, and the test lists where the two differ and what the RFC asks for (`h2malformed_test.go`). Of frames that `h2Run` lets a server send, the client reads the same responses as `h2Run`. The test also lists the frames of which it is known that `h2Run` allows them and the RFC does not (`h2sends_test.go`) | tested, with `model` |
+| The server passes 129 of the 147 cases of [h2spec](https://github.com/summerwind/h2spec) 2.6.0, a conformance test for RFC 7540 that has nothing to do with Wandler. `scripts/h2spec.txt` lists the other 18, and says for each why RFC 9113 allows what the server does: in 15 of them it answers a malformed request with a 400 before the stream closes, where h2spec waits for a reset. `scripts/h2spec.sh` fails if other cases pass or fail | tested |
 | The HTTP history of a server whose connections speak HTTP/1.1 or HTTP/2, each as its client chooses with its first octets (`versionOf`, `historyOf` in `Wandler/Http/Versions.lean`) | defined, for review |
 | The same history with the parts of responses that are not complete (`streamAllOf` in `Wandler/Http/VersionsStream.lean`). Over HTTP/2 a part is what a HEADERS frame or a DATA frame shows by the rules of the connection (`H2.partEvent` in `Wandler/Http/H2/Stream.lean`) | defined, for review |
 | Without the parts, it is the history of whole messages (`wholeOf_streamAllOf` in `Wandler/Http/VersionsStreamFacts.lean`). On octets it can be run (`streamAllRun_eq` in `Wandler/Http/VersionsStreamRun.lean`), and the checked examples are in `Wandler/Http/VersionsStreamTests.lean` | proved |
@@ -203,7 +204,7 @@ token tells nothing about the document (`login_may_return_content`).
 |---|---|
 | `wandler.go`, `stream.go`, `server.go`, `reader.go`, `message.go`, `chunked.go`, `address.go` | the server and the HTTP/1.1 parser |
 | `log.go` | what `Config.Log` hears of each response |
-| `observe/` | functions for it, which write a line for each response and count them for Prometheus, trusted |
+| `observe/` | functions for it, which write a line for each response and count them for Prometheus, and one that counts what else happens in a program, trusted |
 | `health.go` | what a server says to a load balancer that asks whether to send it requests |
 | `versions.go`, `h2conn.go`, `h2flush.go`, `pause.go` | the server for clients that speak HTTP/1.1 or HTTP/2, and the connections of HTTP/2 |
 | `h2message.go` | the requests and responses of HTTP/2, as header fields |
@@ -357,14 +358,19 @@ has nothing that is there to be secret: no header fields, no bodies, and of the 
 before the first `?`, as queries often carry tokens. It does not get the address of the client either.
 What clients put into a path is in it, so an application should not put secrets there.
 `observe.Count` and `observe.Print` are such functions, and `observe.Serve` shows the counters to
-Prometheus, on a port of its own (`cmd/docs`). The server waits until `Log` returns. Over HTTP/2,
-the responses to the other requests of the connection leave meanwhile.
+Prometheus, on a port of its own (`cmd/docs`, `cmd/shop`). A handler can count what else happens with
+`observe.Event`: the shop counts the transactions that it tries again and those that are refused, its
+questions to the payment provider and those without an answer, and the orders that wait.
+[docs/operations.md](docs/operations.md#what-to-watch) says what to look for.
+
+The server waits until `Log` returns. Over HTTP/2, the responses to the other requests of the connection
+leave meanwhile.
 
 The specifications of `Serve` and `ServeAll` have one assumption about this function: that it returns
 if it is called, whatever it gets, and that what the caller knows still holds then (`isLog` in
 `Wandler/Spec/Serve.lean`). It is for the proof of the program to show this, and it is immediate for a
 program without the function (`isLog_nil`). The theorems about the executions of a program do not
-mention it: those of `cmd/docs`, which has such a function, are the same as before it had one. Nothing
+mention it: those of `cmd/docs` and `cmd/shop`, which have such functions, are the same as before. Nothing
 is proved about what the function gets. A call and the two readings of the clock take about 50 ns, and
 without the function no clock is read.
 
@@ -674,6 +680,7 @@ scripts/translate.sh          # after changing Go code: regenerate the Lean tran
 lake build model              # the Lean definitions as a program, for the Go tests
 WANDLER_MODEL=$PWD/.lake/build/bin/model go test .
 go test -run '^$' -bench . .   # benchmarks, with net/http for comparison
+scripts/h2spec.sh             # the cases of h2spec; it downloads h2spec on Linux
 ```
 
 [perennial]: https://github.com/mit-pdos/perennial
