@@ -49,7 +49,7 @@ def silentBodies : List Bytes :=
   [[], ascii "Bad Request\n", ascii "Forbidden\n", ascii "Not Found\n",
     ascii "Method Not Allowed\n", ascii "Conflict\n", ascii "Content Too Large\n",
     ascii "Request Header Fields Too Large\n", ascii "Service Unavailable\n", ascii "Logged in\n",
-    ascii "Logged out\n"]
+    ascii "Logged out\n", ascii "OK\n"]
 
 theorem tells_nothing {response : Response} (silent : response.body ∈ silentBodies) :
     ¬ TellsOfOrder response := by
@@ -151,7 +151,7 @@ theorem answer_tells (serves : Serves settings history exchanges) {before after 
       refine .shown order (early arrived) ⟨method, path, ?_⟩ status body
       rintro rfl
       exact absurd isKey.1 (by decide)
-    | login _ _ | logout _ | readMissing _ _ | refused _ | unavailable =>
+    | login _ _ | logout _ | readMissing _ _ | health | refused _ | unavailable =>
       exact silent (by simp [Result.response, silentBodies])
 
 /-- An answer that tells of an order is to a `PUT` or a `GET` of an order, and it is none of the

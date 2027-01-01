@@ -45,6 +45,11 @@ noncomputable def h2Conn.ty [GooseExts] [GoGlobalContext] : go.GoType :=
 
 attribute [irreducible] h2Conn.ty
 
+noncomputable def Health.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler.Health" [])
+
+attribute [irreducible] Health.ty
+
 noncomputable def Field.ty [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.Named go!"github.com/iasakura/wandler.Field" [])
 
@@ -315,6 +320,9 @@ noncomputable def isH2Trailer [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def h2ResponseFields [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.h2ResponseFields"
+
+noncomputable def NewHealth [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.NewHealth"
 
 noncomputable def refusal [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.refusal"
@@ -719,6 +727,28 @@ noncomputable instance equals_unfold_h2Conn [GooseExts] [GoGlobalContext] :
 
 @[reducible] noncomputable def h2Conn.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.StructType h2Conn.fields)
+
+structure Health [GooseExts] where
+  mk ::
+  mu' : _root_.Perennial.sync.Mutex
+  stopping' : Bool
+
+noncomputable instance Health.zero_val [GooseExts] : ZeroVal Health :=
+  ⟨Health.mk zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def Health.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"mu" _root_.Perennial.sync.Mutex.ty),
+(go.field_decl.FieldDecl go!"stopping" go.bool)]
+
+@[irreducible] noncomputable def Health.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  Health.fieldsUnsealed
+
+noncomputable instance equals_unfold_Health [GooseExts] [GoGlobalContext] :
+    EqualsUnfold Health.fields Health.fieldsUnsealed :=
+  ⟨by unfold Health.fields; rfl⟩
+
+@[reducible] noncomputable def Health.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType Health.fields)
 
 structure Field [GooseExts] where
   mk ::
