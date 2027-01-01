@@ -58,11 +58,18 @@ proved. Applications whose requests take more actions are specified in the same 
 The history is not declared by ghost code. It is a function of the bytes received and sent
 (`httpOf`), so the statement can be read, run and tested without Iris.
 
+What a request and a response are is not said by a parser. It is said by two relations between
+bytes and syntax trees, `IsRequest` and `IsResponse`, with one definition for each rule of RFC 9112,
+to be read beside the RFC. The functions that `httpOf` uses are proved to read exactly the messages
+of these relations that Wandler supports.
+
 ## Status
 
 | | |
 |---|---|
 | Where a message ends does not depend on how TCP cuts the stream (`parse_append_done`, `parse_append_bad`) | proved |
+| The parsers read exactly the requests of RFC 9112 that Wandler supports, and the responses that the specification understands (`parseRequest_done`, `parseRequest_bad`, `parseResponse_done` in `Wandler/Http/Agree.lean`); what the server writes for a response is that response, by the RFC (`render_isResponse`) | proved |
+| A message of RFC 9112 is read in one way: its bytes have one syntax tree, and a message that says where it ends is not the start of another (`isRequest_unique`, `isRequest_prefix`, `isResponse_unique`, `isResponse_prefix` in `Wandler/Http/Unique.lean`) | proved |
 | A response the framework writes, with the header fields the handler added, reads back as itself (`parseResponse_render`) | proved |
 | Clients cannot make a history ill-formed (`wf_recv`) | proved |
 | What is read from any bytes is in the order of HTTP/1.1 (`inOrder_httpOf`). With `Wf`, this says that a response goes to the oldest unanswered request of its connection (`wf_inOrder_iff`) | proved |
@@ -131,6 +138,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `clock/` | the time since a server started, for handlers |
 | `examples/tickets/` | an application that issues tickets which expire; its model and proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
+| `Wandler/Http/Abnf.lean`, `Rfc3986.lean`, `Rfc9110.lean`, `Rfc9112.lean`, `Supported.lean` | what an HTTP/1.1 message is, rule by rule as in the RFCs, and which messages Wandler does not read |
 | `Wandler/Http/Hpack/` | what a compressed block of header fields means in HTTP/2, with a decoder and an encoder. `scripts/hpack_tables.py` takes the tables and the examples from the text of the RFC |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Kv/` | the model of the database, its Iris specifications, and the rule for applications that keep their state in it |
@@ -142,7 +150,11 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
 
 To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl.lean`,
-`Wandler/Framework/Contract.lean` and `Wandler/Spec/Serve.lean`, in this order. For applications,
+`Wandler/Framework/Contract.lean` and `Wandler/Spec/Serve.lean`, in this order. For what a message
+is, put RFC 9112 beside `Wandler/Http/Rfc9112.lean` (and RFC 3986 and RFC 9110 beside the files with
+their numbers), then read `Wandler/Http/Supported.lean` and the statements of the theorems in
+`Wandler/Http/Agree.lean` and `Wandler/Http/Unique.lean`. The parsers in `Wandler/Http/Message.lean`
+and their proofs need no review. For applications,
 read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
 `Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`, and
 for which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
@@ -154,12 +166,14 @@ last section of `Wandler/Examples/DocsDbServer.lean`. For compressed header fiel
 
 ## Limits
 
-The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`, `HEAD`
-and `CONNECT` get a 400. Handlers cannot stream a response, and `Content-Length` and `Connection`
-are the server's to write. The server disconnects a client that sends nothing for a minute, takes
-more than five minutes to send a request, or takes no data of a response for a minute. These limits
-are fixed (`tcp/internal/limit/`). There is no limit on the number of connections. All theorems are
-about safety: a server that never answers satisfies them.
+The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`, `HEAD`,
+`CONNECT` and hosts in brackets (IPv6 addresses, in `Host` or in the target) get a 400. `Supported`
+in `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers cannot stream a
+response, and `Content-Length` and `Connection` are the server's to write. The server disconnects a
+client that sends nothing for a minute, takes more than five minutes to send a request, or takes no
+data of a response for a minute. These limits are fixed (`tcp/internal/limit/`). There is no limit
+on the number of connections. All theorems are about safety: a server that never answers satisfies
+them.
 
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
 request, answers the requests that have begun to arrive, and returns. The limits above hold for the
@@ -182,10 +196,11 @@ model of the operating system's monotonic clock says that it never goes back whi
 not that it advances. Linux's stops while the computer sleeps, so what expires then lives longer.
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
-nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and
-`fail` in `cmd/docs/main.go`, and of `waitAnHour` and `fail` in `cmd/expiry/main.go`. That tokens are
-hard to guess is not in the model. `logPanic` in `wandler.go` is not translated either, but nothing is
-trusted about it: the proofs show that a handler that follows a contract never leads to a call.
+nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal`
+and `fail` in `cmd/docs/main.go`, and of `waitAnHour` and `fail` in `cmd/expiry/main.go`. That tokens
+are hard to guess is not in the model. `logPanic` in `wandler.go` is not translated either, but
+nothing is trusted about it: the proofs show that a handler that follows a contract never leads to a
+call.
 
 For a program that uses the database, also: that `kv/` and the database behind it do nothing
 that `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb` the models of `random`, `fail`,

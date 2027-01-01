@@ -6,6 +6,7 @@ theorems are at the end: `read_encoded_target`, `read_encoded_form` and `splitTa
 -/
 module
 
+public import Wandler.Http.Cut
 public import Wandler.Http.Url
 
 @[expose] public section
@@ -20,9 +21,7 @@ def Byte.hexDigit (n : Nat) : Byte := (ascii "0123456789ABCDEF").getD n 0
 def Byte.escape (b : Byte) : Bytes :=
   [Byte.percent, hexDigit (b.toNat / 16), hexDigit (b.toNat % 16)]
 
-/-- The bytes that need no encoding anywhere in a URL (RFC 3986, section 2.3). -/
-def Byte.isUnreserved (b : Byte) : Bool := isAlpha b || isDigit b || (ascii "-._~").contains b
-
+/-- The unreserved bytes need no encoding anywhere in a URL (RFC 3986, section 2.3). -/
 def percentEncode (bs : Bytes) : Bytes :=
   bs.flatMap fun b => if b.isUnreserved then [b] else b.escape
 
@@ -89,15 +88,6 @@ theorem splitAt_of_not_mem {sep : Byte} {bs : Bytes} (h : sep ∉ bs) : Bytes.sp
   | cons b bs ih =>
     simp only [List.mem_cons, not_or] at h
     rw [Bytes.splitAt, ih h.2]
-    simp [Ne.symm h.1]
-
-theorem cutByte_append {sep : Byte} {before : Bytes} (after : Bytes) (h : sep ∉ before) :
-    cutByte sep (before ++ sep :: after) = some (before, after) := by
-  induction before with
-  | nil => simp [cutByte]
-  | cons b before ih =>
-    simp only [List.mem_cons, not_or] at h
-    rw [List.cons_append, cutByte, ih h.2]
     simp [Ne.symm h.1]
 
 /-- The bytes of an escape. -/
@@ -194,7 +184,7 @@ theorem decodeParam_encode (param : Param) :
   have h : Byte.equalsSign ∉ encodeFormText param.name :=
     not_mem_encodeFormText _ (by decide) (by decide)
   rw [show ascii "=" = [Byte.equalsSign] from rfl, List.append_assoc, List.singleton_append, decodeParam,
-    cutByte_append _ h]
+    cutByte_append h]
   simp [decodeFormText_encodeFormText]
 
 theorem encodeForm_cons (param next : Param) (params : List Param) :
@@ -269,7 +259,7 @@ theorem read_encoded_target {r : Request} {segments : List Bytes} {params : List
   have split : splitTarget r.target = some (encodePath (segment :: rest), encodeForm params) := by
     rw [target, show ascii "?" = [Byte.questionMark] from rfl, List.append_assoc, List.singleton_append,
       splitTarget, ite_eq_right, withoutAuthority, ite_eq_left (by simp [encodePath]), Option.map_some,
-      cutByte_append _ (notInPath (by decide) (by decide) (by decide))]
+      cutByte_append (notInPath (by decide) (by decide) (by decide))]
     · simp [encodePath]
     · simp only [List.mem_append, List.mem_cons, not_or]
       exact ⟨notInPath (by decide) (by decide) (by decide), by decide, notInQuery params⟩

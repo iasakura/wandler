@@ -7,13 +7,14 @@ has three answers: `more` (undecided, wait for bytes), `bad`, and `done m rest`.
 says that more bytes never change a decision; everything about how TCP cuts the stream into
 reads rests on that theorem.
 
-The subset: bodies are delimited by `Content-Length` only. `Transfer-Encoding`, repeated
-`Content-Length` or `Host`, bare CR or LF in the head, `HEAD` and `CONNECT` are refused
-(`bad`), never guessed at.
+These functions are not the definition of a message. That is `IsRequest` and `IsResponse` in
+`Wandler/Http/Rfc9112.lean`, which follow the RFC rule by rule. `Wandler/Http/Agree.lean` proves
+that `parseRequest` reads exactly the requests of the RFC that Wandler supports (`Supported`), and
+`parseResponse` exactly the responses that the specification understands (`Understood`).
 -/
 module
 
-public import Wandler.Http.Bytes
+public import Wandler.Http.Uri
 
 @[expose] public section
 
@@ -257,9 +258,10 @@ def readRequestHead (head : Bytes) : Option (Request × Nat) :=
     | [method, target, version], some n =>
       if method ≠ [] ∧ method.all Byte.isToken ∧
           method ≠ ascii "HEAD" ∧ method ≠ ascii "CONNECT" ∧
-          target ≠ [] ∧ target.all Byte.isVisible ∧
+          isTarget method target ∧
           version = ascii "HTTP/1.1" ∧
-          (Fields.values fields (ascii "host")).length = 1 ∧ n ≤ maxBody then
+          (Fields.values fields (ascii "host")).length = 1 ∧
+          isHostPort ((Fields.values fields (ascii "host")).headD []) ∧ n ≤ maxBody then
         some (⟨method, target, fields, []⟩, n)
       else none
     | _, _ => none
@@ -312,20 +314,36 @@ def Response.render (close : Bool) (v : Response) : Bytes :=
     Bytes.ofNat v.body.length ++ v.fields.flatMap (crlf ++ ·.render) ++
     (if close then ascii "\r\nConnection: close" else []) ++ crlf2 ++ v.body
 
-/-- A response's head, as a response with no body, and the length of its body. -/
+/-- The status code of a status line: `HTTP/1.1`, three digits, and a reason that may be empty. -/
+def readStatusLine (line : Bytes) : Option Nat :=
+  match cutByte 32 line with
+  | none => none
+  | some (version, rest) =>
+    match cutByte 32 rest with
+    | none => none
+    | some (status, reason) =>
+      if version = ascii "HTTP/1.1" ∧ status.length = 3 ∧ status.all Byte.isDigit ∧
+          reason.all Byte.isFieldValue then
+        Bytes.toNat? status
+      else none
+
+/-- A response's head, as a response with no body, and the length of its body. Interim responses
+(1xx), responses with a `Transfer-Encoding` and responses that end when the connection is closed
+are not read. A response with the status 204 or 304 has no body, whatever its fields say. -/
 def readResponseHead (head : Bytes) : Option (Response × Nat) :=
   match readLines head with
   | none => none
   | some (start, fields) =>
-    match Bytes.splitAt 32 start, Fields.bodyLength fields with
-    | version :: status :: _, some n =>
-      match Bytes.toNat? status with
-      | some s =>
-        if version = ascii "HTTP/1.1" ∧ status.length = 3 then
-          some (⟨s, fields.filter (!·.isFraming), []⟩, n)
-        else none
-      | none => none
-    | _, _ => none
+    match readStatusLine start with
+    | none => none
+    | some status =>
+      if (100 ≤ status ∧ status ≤ 199) ∨ Fields.values fields (ascii "transfer-encoding") ≠ [] then
+        none
+      else if status = 204 ∨ status = 304 then
+        some (⟨status, fields.filter (!·.isFraming), []⟩, 0)
+      else match Fields.values fields (ascii "content-length") with
+        | [value] => (Bytes.toNat? value).map fun n => (⟨status, fields.filter (!·.isFraming), []⟩, n)
+        | _ => none
 
 /-- Clients differ in how long a head they accept, so none is too long here. -/
 def parseResponse (bs : Bytes) : Parse Response :=

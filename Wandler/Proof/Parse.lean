@@ -6,7 +6,7 @@ module
 
 public import Wandler.Http.Cut
 public import Wandler.Framework.Contract
-public import Wandler.Proof.Chars
+public import Wandler.Proof.Uri
 
 @[expose] public section
 
@@ -28,55 +28,6 @@ namespace github_com.iasakura.wandler
 open github_com.mit_pdos.perennial.goose.model.strings (wp_string_len)
 
 /-! ## Cutting -/
-
-theorem wp_cutByte (s : GoString) (sep : w8) :
-    {{ (True : IProp GF) }} (App (App (Val (@! cutByte)) (Val #s)) (Val #sep))
-    {{ (before after : GoString) (ok : Bool), RET (PairV (PairV #before #after) #ok);
-        ⌜Wandler.cutByte sep s = if ok then some (before, after) else none⌝ }} := by
-  wp_start
-  wp_auto
-  wp_apply wp_string_len as %Hl
-  ihave HI : (∃ (pre post : GoString), "i" ∷ i_ptr ↦ W64 (pre.length : Int) ∗
-      "%Hs" ∷ ⌜s = pre ++ post⌝ ∗
-      "%Hcut" ∷ ⌜Wandler.cutByte sep s =
-        (Wandler.cutByte sep post).map fun (before, after) => (pre ++ before, after)⌝ :
-      IProp GF) $$ [i]
-  · iexists [], s
-    iframe i
-    ipureintro; simp
-  wp_for HI
-  subst Hs
-  cases post with
-  | nil =>
-    rw [loop_off (not_index_lt pre)]
-    wp_auto
-    iapply HΦ
-    ipureintro
-    rw [Hcut]; rfl
-  | cons b post =>
-    rw [loop_on (index_lt Hl)]
-    wp_auto
-    rw [byte_at Hl]
-    wp_auto
-    wp_if_destruct
-    · rw [slice_to Hl]
-      wp_auto
-      wp_apply wp_string_len as %-
-      rw [next_index, List.append_cons pre b post, slice_from (by simpa using Hl)]
-      wp_auto
-      wp_for_post
-      iapply HΦ
-      ipureintro
-      simp_all [Wandler.cutByte]
-    · wp_for_post
-      iframe
-      iexists pre ++ [b], post
-      rw [next_index]
-      iframe
-      ipureintro
-      refine ⟨by simp, ?_⟩
-      rw [Hcut, Wandler.cutByte, ite_eq_right (by assumption), Option.map_map]
-      congr 1; funext x; simp
 
 theorem wp_cutLine (s : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! cutLine)) (Val #s))
@@ -296,7 +247,7 @@ theorem wp_parseRequestLine (line : GoString) :
   simp only [↓reduceIte] at Hr
   wp_auto
   wp_apply wp_isTarget
-  cases Htarget : decide (target ≠ []) && target.all Byte.isVisible with
+  cases Htarget : Wandler.isTarget method target with
   | false => wp_auto; iapply HΦ; ipureintro; grind
   | true =>
   wp_auto
@@ -712,8 +663,16 @@ theorem wp_parseHead (head : GoString) :
     by_cases Hone : (Fields.values done go!"host").length = 1
     · rw [decide_true_of (by rw [Hone]; rfl)]
       wp_auto
+      wp_apply wp_isHostPort
+      cases Hhost : Wandler.isHostPort ((Fields.values done go!"host").headD []) with
+      | false =>
+        wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false
+        simp only [Bool.false_eq_true, ↓reduceIte, Hone, and_false]
+        ipureintro; trivial
+      | true =>
+      wp_auto
       iapply HΦ $$ %_ %n %true
-      simp only [↓reduceIte, Hone]
+      simp only [↓reduceIte, Hone, and_self]
       iexists _
       isplitr
       · ipureintro; exact ⟨rfl, shortBodyLength_le Hlength⟩
@@ -722,7 +681,7 @@ theorem wp_parseHead (head : GoString) :
         iframe
     · rw [decide_false_of (by word)]
       wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false
-      simp only [Bool.false_eq_true, ↓reduceIte, Hone]
+      simp only [Bool.false_eq_true, ↓reduceIte, Hone, false_and]
       ipureintro; trivial
   | true =>
     rw [loop_true]

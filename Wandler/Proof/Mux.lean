@@ -27,20 +27,6 @@ def PatternSegment.toGo : PatternSegment → github_com.iasakura.wandler.pattern
 
 end pure
 
-theorem cutByte_eq_some {sep : Byte} {bs before after : Bytes}
-    (h : cutByte sep bs = some (before, after)) : bs = before ++ sep :: after ∧ sep ∉ before := by
-  induction bs generalizing before with
-  | nil => cases h
-  | cons b bs ih =>
-    rw [cutByte] at h
-    split at h
-    · next hb => cases h; exact ⟨by rw [hb]; rfl, List.not_mem_nil⟩
-    · next hb =>
-      obtain ⟨⟨before', after'⟩, h', heq⟩ := Option.map_eq_some_iff.1 h
-      cases heq
-      obtain ⟨rfl, hmem⟩ := ih h'
-      exact ⟨rfl, fun hm => (List.mem_cons.1 hm).elim (fun h => hb h.symm) hmem⟩
-
 /-- `parse` as the Go code computes it. -/
 theorem PatternSegment.parse_eq (text : Bytes) : PatternSegment.parse text =
     match cutByte Byte.openingBrace text with
@@ -63,7 +49,7 @@ theorem PatternSegment.parse_eq (text : Bytes) : PatternSegment.parse text =
     · rw [ite_eq_left ⟨hno, hclose⟩, ite_eq_right hclose]
   | some pair =>
     obtain ⟨before, inside⟩ := pair
-    obtain ⟨rfl, hbefore⟩ := cutByte_eq_some hopen
+    obtain ⟨rfl, hbefore⟩ := cutByte_eq_some.1 hopen
     rw [ite_eq_right (fun h => h.1 (by simp))]
     -- What is read is the only way to write the text as a name in braces.
     have written {name : Bytes} (h : before ++ Byte.openingBrace :: inside =
@@ -79,14 +65,14 @@ theorem PatternSegment.parse_eq (text : Bytes) : PatternSegment.parse text =
       obtain ⟨h, hne, hopening, hclosing⟩ := h
       obtain ⟨rfl, hinside⟩ := written h
       generalize List.dropLast _ = name at *
-      rw [hinside, cutByte_append [] hclosing]
+      rw [hinside, cutByte_append hclosing]
       exact (ite_eq_left ⟨rfl, rfl, hne, hopening⟩).symm
     · next h =>
       cases hcut : cutByte Byte.closingBrace inside with
       | none => rfl
       | some pair =>
         obtain ⟨name, after⟩ := pair
-        obtain ⟨rfl, hclosing⟩ := cutByte_eq_some hcut
+        obtain ⟨rfl, hclosing⟩ := cutByte_eq_some.1 hcut
         refine (ite_eq_right ?_).symm
         rintro ⟨rfl, rfl, hne, hopening⟩
         have hname : (List.drop 1 ([] ++ Byte.openingBrace :: (name ++ [Byte.closingBrace]))).dropLast =
