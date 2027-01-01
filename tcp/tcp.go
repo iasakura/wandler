@@ -26,7 +26,7 @@ var (
 	mu        sync.Mutex
 	last      uint64 // the last number given out
 	listeners = map[uint64]*limit.Listener{}
-	conns     = map[uint64]net.Conn{}
+	conns     = map[uint64]*limit.Conn{}
 )
 
 // Listen listens on the TCP address addr ("host:port"). It returns the listener and whether
@@ -97,14 +97,14 @@ func Accept(l uint64, max uint64) (uint64, bool) {
 	}
 }
 
-func get(c uint64) net.Conn {
+func get(c uint64) *limit.Conn {
 	mu.Lock()
 	defer mu.Unlock()
 	return conns[c]
 }
 
 // Read waits for data on c and returns some of it: at least one byte, at most max. It returns
-// false when there will be no more data, the client takes too long (package limit says how long, and
+// false when there will be no more data, the client takes too long (SetIdleTimeout and
 // SetReadDeadline), or the connection failed or is closed.
 func Read(c uint64, max uint64) (string, bool) {
 	conn := get(c)
@@ -124,16 +124,33 @@ func Read(c uint64, max uint64) (string, bool) {
 }
 
 // SetReadDeadline gives the client on c this many seconds from now: then Read fails, however much
-// the client sends. It replaces the deadline of the call before. Without a call, only the limit on a
-// single Read holds.
+// the client sends. It replaces the deadline of the call before. Without a call, only the limit of
+// SetIdleTimeout holds.
 //
 // Package tcp does not know what the client sends. The caller says with this that it waits for
 // something new, such as the next request.
 func SetReadDeadline(c uint64, seconds uint64) {
-	const most = 1 << 32 // over a century; more would be too much for time.Duration
 	if conn := get(c); conn != nil {
-		conn.SetReadDeadline(time.Now().Add(time.Duration(min(seconds, most)) * time.Second))
+		conn.SetReadDeadline(time.Now().Add(duration(seconds)))
 	}
+}
+
+// SetIdleTimeout says for how many seconds the client on c may send nothing: then Read fails. Until
+// the first call it is a minute. The deadline of SetReadDeadline holds as well.
+//
+// It is for a caller that reads while the client has a reason to be silent, such as waiting for a
+// response. If another goroutine waits in Read, the client has this many seconds from now, so the
+// caller can return to a short limit when the reason is gone. A client whose computer or network is
+// gone is found out by TCP keep-alive, also if seconds is very large.
+func SetIdleTimeout(c uint64, seconds uint64) {
+	if conn := get(c); conn != nil {
+		conn.SetIdleTimeout(duration(seconds))
+	}
+}
+
+func duration(seconds uint64) time.Duration {
+	const most = 1 << 32 // over a century; more would be too much for time.Duration
+	return time.Duration(min(seconds, most)) * time.Second
 }
 
 // Write sends data on c. It returns false if the client takes no data for too long, or the
@@ -162,6 +179,15 @@ func RemoteAddr(c uint64) string {
 }
 
 // Close closes c. Closing it again does nothing.
+//
+// If the client may not have read yet what was written last, Close first ends only what the server
+// sends, and drops what the client still sends, until the client closes too or half a second is over.
+// Otherwise a client that is still sending may not get the end of the last response (RFC 9112, 9.6).
+// Until Close returns, c counts for Accept.
+//
+// Close does not wait if nothing was written since the last Read that failed, or if another goroutine
+// waits in Read on c. To end a connection on which another goroutine reads, it is better to call
+// SetReadDeadline(c, 0): then Read fails, and that goroutine can close c.
 func Close(c uint64) {
 	mu.Lock()
 	conn := conns[c]

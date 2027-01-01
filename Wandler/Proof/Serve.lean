@@ -398,7 +398,7 @@ theorem wp_Serve_returns : Serve.returns_spec (GF := GF) := by
   | false =>
     wp_auto
     wp_for_post
-    wp_apply wp_server_stop γs R config.full.words C.onWire γ s $$ [$Hinv $Hserver $Hserving] as HR
+    wp_apply wp_server_stop γs R s $$ [$Hserver $Hserving] as HR
     iapply HΦ $$ HR
   | true =>
     simp only [↓reduceIte]

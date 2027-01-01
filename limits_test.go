@@ -38,6 +38,25 @@ func (p *pipes) dial() net.Conn {
 	return client
 }
 
+// halves is one end of a connection in memory whose two directions end separately, as in TCP.
+type halves struct {
+	net.Conn          // to read
+	out      net.Conn // to write
+}
+
+func (c halves) Write(p []byte) (int, error)        { return c.out.Write(p) }
+func (c halves) SetWriteDeadline(t time.Time) error { return c.out.SetWriteDeadline(t) }
+func (c halves) CloseWrite() error                  { return c.out.Close() }
+func (c halves) Close() error                       { c.out.Close(); return c.Conn.Close() }
+
+// dialHalves is dial for a connection that the server can close for writing only.
+func (p *pipes) dialHalves() halves {
+	toServer, atServer := net.Pipe()
+	fromServer, ofServer := net.Pipe()
+	p.accept <- halves{atServer, ofServer}
+	return halves{fromServer, toServer}
+}
+
 // serve starts a server for h with this Config. It returns its listener, a function that closes the
 // listener, and a channel that is closed when Serve returns.
 func serve(config Config, h HandlerFunc) (p *pipes, stop func(), returned chan struct{}) {
@@ -192,4 +211,41 @@ func TestStopWhileFull(t *testing.T) {
 			<-sent
 		}
 	})
+}
+
+// Clients that do not close their connections delay the end of Serve by half a second in all, and only
+// if they have just got a response. A server whose connections are idle stops at once.
+func TestStopWithClientsThatStay(t *testing.T) {
+	const handling, clients = time.Second, 5
+	for _, busy := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			p, stop, returned := serve(Config{}, func(w *ResponseWriter, r *Request) {
+				time.Sleep(handling)
+				w.Write("ok")
+			})
+			var open []net.Conn
+			for range clients {
+				c := p.dialHalves()
+				open = append(open, c)
+				io.WriteString(c, request)
+				go io.Copy(io.Discard, c)
+			}
+			if !busy {
+				time.Sleep(2 * handling)
+			}
+			synctest.Wait()
+			start, want := time.Now(), time.Duration(0)
+			if busy {
+				want = handling + time.Second/2
+			}
+			stop()
+			<-returned
+			if d := time.Since(start); d != want {
+				t.Errorf("busy = %v: Serve returned after %v, not %v", busy, d, want)
+			}
+			for _, c := range open {
+				c.Close()
+			}
+		})
+	}
 }
