@@ -1,0 +1,6 @@
+# Waiting, and the end of the program, are trusted
+# (Wandler/TrustedCode/github_com/iasakura/wandler/cmd/expiry.lean). They are all that uses `time` and
+# `log`.
+translate = ["!*", "document", "document.ServeHTTP", "document.expire", "main"]
+trusted = ["waitAnHour", "fail"]
+imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/tcp", "sync"]

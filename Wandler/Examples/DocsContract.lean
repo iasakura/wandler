@@ -42,8 +42,10 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable (settings : DocSettings) (procedureOf : Request → Procedure DocAction DocResult)
 
-instance : Pos.Countable (docApp settings procedureOf).State := docState_countable
-instance : Pos.Countable (docApp settings procedureOf).Result := docResult_countable
+instance (environment : Environment) :
+    Pos.Countable (docApp settings procedureOf environment).State := docState_countable
+instance (environment : Environment) :
+    Pos.Countable (docApp settings procedureOf environment).Result := docResult_countable
 
 /-- What the handlers are to be proved against. -/
 def docContract (names : AppNames) : Contract GF := .ofApp (docApp settings procedureOf) names

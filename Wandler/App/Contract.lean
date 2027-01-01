@@ -8,10 +8,14 @@ A proof about a handler has two resources, neither of which can be copied:
 * `A.remaining names requestId procedure`: `procedure` is left to do for `requestId`. The handler
   gets it with the request.
 
-`App.commit` is the only rule that changes them. It takes one action off the procedure and moves the
-state along `A.step`, so it needs a proof that the action is permitted in the current state. The
-handler starts with the procedure of its request and must end with `.respond` of its response
-(`Contract.ofApp`), so it has to commit the actions of the procedure, each once and in order.
+Two rules change them.
+
+* `App.commit` takes one action off the procedure and moves the state along `A.step`, so it needs a
+  proof that the action is permitted in the current state. The handler starts with the procedure of
+  its request and must end with `.respond` of its response (`Contract.ofApp`), so it has to commit
+  the actions of the procedure, each once and in order.
+* `App.commitEnvironment` is for the changes that no request asks for. It moves the state along
+  `A.environment`, and leaves the procedures alone.
 
 The main theorem is `ofApp_good`: every HTTP history of the server is one that the model produces.
 -/
@@ -181,6 +185,31 @@ theorem App.commit {mask : CoPset} (maskHasApp : ↑appN ⊆ mask)
   iexists request, results ++ [result]
   iframe Hi
   ipureintro; exact hp'
+
+/-- The commit rule for a change without a request: whoever has the state of the model may change it
+as `environment` allows. -/
+theorem App.commitEnvironment {mask : CoPset} (maskHasApp : ↑appN ⊆ mask)
+    (stateBefore stateAfter : A.State) (allowed : A.environment stateBefore stateAfter) :
+    ⊢ A.isApp (GF := GF) names -∗
+      A.modelState names stateBefore ={mask}=∗
+      A.modelState names stateAfter := by
+  unfold App.isApp App.modelState
+  iintro #Hinv Hs
+  imod inv_acc (E := mask) (N := appN) maskHasApp $$ Hinv with ⟨>Hbody, Hclose⟩
+  unfold App.body
+  icases Hbody with ⟨%H, %state, %log, Hh, Hs', HM, ⟨%trace, %Hrun, %HT⟩, %Hdom⟩
+  icases ghostVar_agree _ _ _ _ _ $$ Hs Hs' with %Heq
+  subst Heq
+  imod ghostVar_update_halves stateAfter _ _ _ $$ Hs Hs' with ⟨Hs, Hs'⟩
+  imod Hclose $$ [Hh Hs' HM] with -
+  · inext
+    iexists H, stateAfter, log
+    iframe Hh Hs' HM
+    ipureintro
+    exact ⟨⟨_, .environmentActs Hrun allowed, by
+      rw [httpEvents_append, HT, httpEvents_environment, List.append_nil]⟩, Hdom⟩
+  imodintro
+  iframe Hs
 
 /-- One HTTP event that the model allows, and what it does to the log. The four updates of
 `Contract.ofApp` are instances. -/

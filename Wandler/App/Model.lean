@@ -6,8 +6,15 @@ permissions (`step`), and for each request the actions it takes and the response
 their results (`procedure`). The two are separate because handling a request need not be atomic:
 other requests may act between two of its actions.
 
-`A.Run trace state pending` says that `A` can behave as `trace`, a list of HTTP events and actions
-in the order they happened. `A.Produces history` forgets the actions, which a client cannot see.
+The state may also change without a request: another program writes to the same database, or the
+server itself does something at a certain time. `environment` says which of these changes there may
+be. That the server's own changes are among them is proved (`App.commitEnvironment`). That those of
+another program are is an assumption, which the reader of the specification has to check. A model
+that does not mention `environment` allows none.
+
+`A.Run trace state pending` says that `A` can behave as `trace`, a list of HTTP events, actions and
+changes without a request, in the order they happened. `A.Produces history` keeps the HTTP events
+only, because a client cannot see the others.
 The main theorem, `ofApp_good` in `Wandler/App/Contract.lean`, says that every HTTP history of the
 server is one that the model produces. Authentication, authorization and the like are theorems
 about the model alone, in plain Lean (`Wandler/Examples/Docs.lean`).
@@ -41,18 +48,24 @@ structure App where
   step : (stateBefore : State) → (action : Action) → (result : Result) → (stateAfter : State) → Prop
   /-- What a request does. It is computed from the request alone. -/
   procedure : (request : Request) → Procedure Action Result
+  /-- `environment stateBefore stateAfter`: whenever the state is `stateBefore`, it may change to
+  `stateAfter` without a request. -/
+  environment : (stateBefore : State) → (stateAfter : State) → Prop := fun _ _ => False
 
-/-- What happens in a run: HTTP events, and actions of the application. -/
+/-- What happens in a run: HTTP events, actions of the application, changes without a request. -/
 inductive TraceItem (A : App) where
   | http (event : Event)
   /-- The request `requestId` performed `performed` in the state `stateBefore`, and got `result`. -/
   | action (requestId : ReqId) (performed : A.Action) (result : A.Result) (stateBefore : A.State)
+  /-- The state changed from `stateBefore` to `stateAfter` without a request. -/
+  | environment (stateBefore stateAfter : A.State)
 
 /-- The HTTP events of a trace. -/
 def httpEvents {A : App} (trace : List (TraceItem A)) : List Event :=
   trace.filterMap fun
     | .http event => some event
     | .action .. => none
+    | .environment .. => none
 
 /-- What is left to do for each request that has no response yet. -/
 abbrev App.Pending (A : App) : Type := ReqId → Option (Procedure A.Action A.Result)
@@ -94,6 +107,12 @@ inductive App.Run (A : App) : List (TraceItem A) → A.State → A.Pending → P
       A.Run trace state pending →
       .bad requestId ∈ httpEvents trace →
       A.Run (trace ++ [.http (.resp requestId .badRequest)]) state pending
+  /-- The state changes without a request. No request goes on. -/
+  | environmentActs {trace : List (TraceItem A)} {stateBefore stateAfter : A.State}
+      {pending : A.Pending} :
+      A.Run trace stateBefore pending →
+      A.environment stateBefore stateAfter →
+      A.Run (trace ++ [.environment stateBefore stateAfter]) stateAfter pending
 
 /-- `history` is the HTTP history of a run of `A`. -/
 def App.Produces (A : App) (history : List Event) : Prop :=
@@ -149,7 +168,8 @@ request, no procedure can act with others: it needs no proof for each procedure,
 `App.withRequest_request`. -/
 def App.withRequest {State Action Result : Type} (initial : State)
     (step : State → Request → Action → Result → State → Prop)
-    (procedure : Request → Procedure Action Result) : App where
+    (procedure : Request → Procedure Action Result)
+    (environment : State → State → Prop := fun _ _ => False) : App where
   State := State
   Action := Request × Action
   Result := Result
@@ -157,5 +177,6 @@ def App.withRequest {State Action Result : Type} (initial : State)
   step stateBefore tagged result stateAfter :=
     step stateBefore tagged.1 tagged.2 result stateAfter
   procedure request := (procedure request).tag request
+  environment := environment
 
 end Wandler

@@ -45,6 +45,10 @@ computes from their results. `Contract.ofApp` turns a model into a contract, and
 that every history of the server is one that the model produces. A handler is proved to follow the
 model with one rule, `App.commit`, which takes an action if the model permits it.
 
+The state may also change without a request, in the ways that the model allows (`environment`). That
+the server's own changes are among them is proved, with the rule `App.commitEnvironment`. That the
+changes of another program are, such as an administrator's, is an assumption.
+
 Authentication, authorization and revocation are then theorems about the model, in plain Lean,
 which hold however the requests interleave (`Wandler/Examples/Docs.lean`). Where every request
 takes exactly one action, each response is explained by one moment between the request's arrival
@@ -79,11 +83,13 @@ The history is not declared by ghost code. It is a function of the bytes receive
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`) | proved |
 | **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is one of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
+| What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
+| **Every execution of the program `cmd/expiry`**, which stops showing its document by itself: the same as for `cmd/docs`, and after a response that says that the document is gone, every request that arrives is told the same (`Wandler/Examples/ExpiryServer.lean`) | proved |
 
-So one program is verified from `main` to the bytes on the network. The theorems in the last row do
-not mention Iris. This is one of them, where `Execution` is the operational semantics of Go,
-`httpOf` reads the HTTP history off the bytes received and sent, and `pathSegments` are the decoded
-segments of the path:
+So two programs are verified from `main` to the bytes on the network. The theorems about their
+executions do not mention Iris. This is one of them, where `Execution` is the operational semantics
+of Go, `httpOf` reads the HTTP history off the bytes received and sent, and `pathSegments` are the
+decoded segments of the path:
 
 ```lean
 theorem plan_needs_alice (execution : Execution program history threads machine)
@@ -108,11 +114,12 @@ token tells nothing about the document (`login_may_return_content`).
 | `mux.go` | a router |
 | `tcp/` | the network, trusted |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
+| `cmd/expiry/` | a program that shows a document for an hour |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
 | `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, their contract, and what a proof in Iris says of executions |
-| `Wandler/Examples/` | the model of that application, the proof that its handlers follow it, and the theorems about the program |
+| `Wandler/Examples/` | the models of these applications, the proofs that their handlers follow them, and the theorems about the programs |
 | `Wandler/Spec/` | the specification of `Serve` |
 | `Wandler/Proof/` | the proofs about the Go code |
 | `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
@@ -148,9 +155,9 @@ theorems hold whatever the addresses are, and none is about them.
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
 nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and
-`fail` in `cmd/docs/main.go`. That tokens are hard to guess is not in the model. `logPanic` in
-`wandler.go` is not translated either, but nothing is trusted about it: the proofs show that a handler
-that follows a contract never leads to a call.
+`fail` in `cmd/docs/main.go`, and of `waitAnHour` and `fail` in `cmd/expiry/main.go`. That tokens are
+hard to guess is not in the model. `logPanic` in `wandler.go` is not translated either, but nothing is
+trusted about it: the proofs show that a handler that follows a contract never leads to a call.
 
 ## Building
 
