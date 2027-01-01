@@ -155,6 +155,7 @@ theorem answer_tells (serves : Serves settings provider history exchanges)
     | place _ _ | placeAgain _ _ | placeSettled _ _ | placeConflict _ _ _ =>
       exact absurd rfl (notPlace _ _ _ _)
     | settle _ | settleAgain _ => exact absurd rfl (notSettle _ _ _)
+    | find _ | findMissing _ => exact asks.elim
     | @read _ key _ order _ _ _ =>
       obtain ⟨method, path, -, isKey⟩ := asks
       refine .shown order (early arrived) ⟨method, path, ?_⟩ status body

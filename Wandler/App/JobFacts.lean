@@ -107,6 +107,19 @@ theorem CallStep.withoutJobs
   | answered waiting => exact ⟨.answered waiting, rfl⟩
   | noAnswer waiting => exact ⟨.noAnswer waiting, rfl⟩
 
+/-- The same action, with any jobs. -/
+theorem CallStep.withJobs {before after : WithCalls State}
+    (acts : CallStep step before action result after)
+    (jobs : List (Job × List (CallResult Result))) :
+    CallStep (withJobsStep step) ⟨⟨before.value, jobs⟩, before.calls⟩ action result
+      ⟨⟨after.value, jobs⟩, after.calls⟩ := by
+  cases acts with
+  | own acts => exact .own ⟨acts, rfl⟩
+  | started => exact .started
+  | noConnection => exact .noConnection
+  | answered waiting => exact .answered waiting
+  | noAnswer waiting => exact .noAnswer waiting
+
 /-- One change of the state is an action of one job. -/
 theorem JobPerforms.unique (performs : JobPerforms work number action result stateBefore stateAfter)
     (performs' : JobPerforms work number' action' result' stateBefore stateAfter) :

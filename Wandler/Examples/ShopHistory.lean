@@ -102,7 +102,7 @@ def ArrivesAfter (history : List Event) (laterId firstId : ReqId) : Prop :=
 section proofs
 variable {settings : Settings} {provider : Bytes}
   {trace : List (TraceItem (app settings provider))}
-  {state : WithCalls State} {pending : (app settings provider).Pending}
+  {state : AppState} {pending : (app settings provider).Pending}
 
 /-- What a client gets of an answer to another request than `HEAD`: a response with the same status
 and body. -/
@@ -169,7 +169,7 @@ theorem loggedIn {later : List (TraceItem (app settings provider))}
     LoggedIn settings (wire (httpEvents (trace ++ later))) past token tenant := by
   obtain ⟨_, _, runBefore⟩ := run.prefix
   obtain ⟨user, ends, session, -, ofTenant⟩ := State.tenantOf_eq.1 acts
-  obtain ⟨earlier, rest, _, _, _, rfl, runAt, -⟩ := did.before runBefore
+  obtain ⟨earlier, rest, _, _, _, rfl, runAt, rfl, -⟩ := did.before runBefore
   obtain ⟨loginId, _, _, _, right, login⟩ := session_from_login (fun _ => rfl) runAt session
   obtain ⟨request, arrived, method, path, rfl⟩ := login.asked runAt
   refine ⟨loginId, request, user, inPast _ _ ?_, ⟨method, path⟩, right, ofTenant,
@@ -369,7 +369,7 @@ theorem run_until (run : (app settings provider).Run trace state pending)
     (order : wire (httpEvents trace) = past ++ .resp requestId response :: rest)
     (arrived : .req requestId request ∈ past) (notHead : request.method ≠ ascii "HEAD") :
     ∃ (earlier later : List (TraceItem (app settings provider))) (answer : Response)
-    (state' : WithCalls State)
+    (state' : AppState)
       (pending' : (app settings provider).Pending),
       trace = earlier ++ later ∧ (app settings provider).Run earlier state' pending' ∧
       Wf (httpEvents earlier) ∧ .req requestId request ∈ httpEvents earlier ∧
@@ -410,15 +410,15 @@ theorem acts_apart (run : (app settings provider).Run trace state pending)
   obtain ⟨t1, rest', rfl, -, order'⟩ := httpEvents_split order
   obtain ⟨t2, t3, rfl, -, -⟩ := httpEvents_split order'
   refine ⟨t1 ++ .http (.resp firstId first) :: t2, .http (.req laterId later) :: t3, by simp, ?_, ?_⟩
-  · rintro fact ⟨action, result, stateBefore, ⟨calls, here⟩, known⟩
-    refine ⟨action, result, stateBefore, ⟨calls, ?_⟩, known⟩
+  · rintro fact ⟨action, result, _, ⟨before, rfl, _, here, rfl⟩, known⟩
+    refine ⟨action, result, _, did_of_mem ?_, known⟩
     rcases List.mem_append.1 here with here | here
     · exact List.mem_append_left _ here
     · rcases List.mem_cons.1 here with here | here
       · cases here
       · exact absurd here (run.no_action_after_response wf _ _ _)
-  · rintro action result stateBefore ⟨calls, here⟩
-    refine ⟨calls, ?_⟩
+  · rintro action result _ ⟨before, rfl, _, here, rfl⟩
+    refine did_of_mem ?_
     rw [show t1 ++ .http (.resp firstId first) :: (t2 ++ .http (.req laterId later) :: t3) =
       (t1 ++ .http (.resp firstId first) :: t2) ++ .http (.req laterId later) :: t3 by simp]
       at run wf here
@@ -451,11 +451,11 @@ theorem exchange_of_called {called : List Called} {exchanges : List Exchange}
 theorem settled_exchange (run : (app settings provider).Run trace state pending)
     {tenant : TenantName}
     {key : OrderKey} {amount : Amount} {outcome : Outcome}
-    (here : state.value.orders !! (tenant, key) = some ⟨amount, .settled outcome⟩) :
+    (here : state.value.value.orders !! (tenant, key) = some ⟨amount, .settled outcome⟩) :
     (⟨chargeCall provider tenant key amount, .answered outcome.line⟩ : Called) ∈ state.calls := by
-  obtain ⟨settleId, _, settles⟩ := settled_from_settle (fun _ => rfl) run ⟨_, here⟩
-  obtain ⟨request, _, _, -, -, placed, made⟩ := settle_from_provider run settles
-  obtain ⟨_, here'⟩ := (placed.charge_learns run).2.now (hasAmount_lasts _ _) run
+  obtain ⟨_, _, settles⟩ := settled_from_settle (fun _ => rfl) run ⟨_, here⟩
+  obtain ⟨_, learned, made⟩ := settle_from_provider run settles
+  obtain ⟨_, here'⟩ := learned.now (hasAmount_lasts _ _) run
   rw [here] at here'
   cases here'
   exact made
@@ -541,7 +541,7 @@ theorem no_order_after_logout (serves : Serves settings provider history exchang
 /-- Nor does it place an order. This is about the actions in the run (`Did`), since a client that is
 told 503 cannot know: the action has one of the two results that leave the orders as they were. -/
 theorem nothing_placed_after_logout {trace : List (TraceItem (app settings provider))}
-    {state : WithCalls State} {pending : (app settings provider).Pending}
+    {state : AppState} {pending : (app settings provider).Pending}
     (run : (app settings provider).Run trace state pending) (wf : Wf (httpEvents trace))
     {logoutId laterId : ReqId} {token : Token} {key : OrderKey} {amount : Amount} {result : Result}
     {atLogout now : Seconds} {stateAtLogout stateBefore : State}
@@ -587,7 +587,7 @@ theorem shown_order_was_placed (serves : Serves settings provider history exchan
     exact absurd ok (refused.status_ne (by decide))
   | missing _ _ _ => cases ok
   | @shown tenant _ _ order did acts here =>
-    obtain ⟨past', rest', calls, _, _, rfl, runAt, -⟩ := did.before runBefore
+    obtain ⟨past', rest', _, _, _, rfl, runAt, rfl, -⟩ := did.before runBefore
     obtain ⟨placeId, token, _, _, placed, acts'⟩ := order_from_place (fun _ => rfl) runAt here
     obtain ⟨place, placeArrived, method, path, nonempty, rfl, amount, -, -⟩ := placed.asked runAt
     refine ⟨tenant, order, placeId, place, loggedIn run wf inPast did acts, body,
@@ -669,7 +669,7 @@ theorem placed_order_stays (serves : Serves settings provider history exchanges)
     exact .inl (.inr ⟨reads, orderState, rfl⟩)
 
 /-- What a request finds that arrives after an answer that says that the order is settled. -/
-theorem settled_before {trace : List (TraceItem (app settings provider))} {state : WithCalls State}
+theorem settled_before {trace : List (TraceItem (app settings provider))} {state : AppState}
     {pending : (app settings provider).Pending}
     (run : (app settings provider).Run trace state pending)
     (wf : Wf (httpEvents trace))
@@ -785,20 +785,19 @@ theorem charges_are_for_orders (serves : Serves settings provider history exchan
           SaysPlaced key amount request response → amountOf tenant key = amount := by
   obtain ⟨wf, trace, state, pending, run, rfl, carried⟩ := serves
   have wf := (wf_wire _).1 wf
-  refine ⟨fun tenant key => ((state.value.orders !! (tenant, key)).map Order.amount).getD [],
+  refine ⟨fun tenant key => ((state.value.value.orders !! (tenant, key)).map Order.amount).getD [],
     fun exchange opened => ?_, fun tenant key amount requestId request response answered says => ?_⟩
   rotate_left
   · obtain ⟨_, here⟩ := (answered.placed run wf says).now (hasAmount_lasts _ _) run
     simp only [here, Option.map_some, Option.getD_some]
   obtain ⟨called, made, carries⟩ := forall₂_left carried opened
-  obtain ⟨placeId, place, tenant, key, _, _, arrived, asks, placed, asked⟩ :=
-    call_from_place run made
-  obtain ⟨acts, learned⟩ := placed.charge_learns run
+  obtain ⟨_, tenant, key, _, learned, asked⟩ := call_for_order run made
   obtain ⟨_, here⟩ := learned.now (hasAmount_lasts _ _) run
+  obtain ⟨placeId, _, _, _, placed, acts⟩ := order_from_place (fun _ => rfl) run here
+  obtain ⟨place, arrived, method, path, nonempty, rfl, rfl, isKey, isAmount⟩ := placed.asked run
   have address := carries.address
   have message := carries.message
   rw [asked] at address message
-  obtain ⟨method, path, nonempty, -, -, isKey, isAmount⟩ := asks
   refine ⟨address, tenant, key, placeId, place, ?_, mem_wire_req.2 arrived,
     ⟨method, path, nonempty⟩, ?_, isKey, isAmount, loggedIn_now run wf placed acts⟩
   · simpa only [here, Option.map_some, Option.getD_some] using message
