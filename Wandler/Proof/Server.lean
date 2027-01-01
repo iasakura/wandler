@@ -309,11 +309,11 @@ use. -/
 theorem wp_server_read (C : OrderedContract GF) (γhttp : GName) (s c : Loc) (number : w64) (q : Qp)
     (idle : Bool) (rs ss : Bytes) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt γhttp C ∗
-        isServer γ R s ∗ ownStarted γ c number q ∗ ownConn γhttp number rs ss }}
+        isServer γ R s ∗ ownStarted γ c number q ∗ ownConn γhttp (tcpConn GF number) rs ss }}
       (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"read")) (Val #c)) (Val #idle))
     {{ (d : GoString) (ok : Bool), RET (PairV #d #ok); ownStarted γ c number q ∗
-        if ok then ownConn γhttp number (rs ++ d) ss ∗
-          [∗list] k ↦ m ∈ newRequests rs d, C.given ⟨number, (requests rs).length + k⟩ m
+        if ok then ownConn γhttp (tcpConn GF number) (rs ++ d) ss ∗
+          [∗list] k ↦ m ∈ newRequests rs d, C.given ⟨tcpConn GF number, (requests rs).length + k⟩ m
         else True }} := by
   wp_start as ⟨#Hhttp, #Hserver, Hstarted, Hconn⟩
   ihave #Hnumber : isConn c number $$ [Hstarted]

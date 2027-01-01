@@ -73,6 +73,14 @@ def isServer (s : Loc) : IProp GF :=
 instance isServer_persistent (s : Loc) : Persistent (isServer (GF := GF) settings names s) := by
   unfold isServer named; infer_instance
 
+theorem isServer_db (s : Loc) :
+    ⊢ isServer (GF := GF) settings names s -∗
+      (app settings).isApp names ∗ (app settings).inDatabase names (Docs.Stores settings) := by
+  iintro #Hserver
+  unfold isServer
+  iNamed Hserver
+  iframe #
+
 theorem isServer_newToken (s : Loc) :
     ⊢ isServer (GF := GF) settings names s -∗
       ∃ server : Server, s ↦□ server ∗ examples.docs.isTokenSource server.newToken' := by
@@ -107,14 +115,12 @@ theorem deny (s : Loc) (requestId : ReqId) (action : Docs.DocAction)
     (fun _ => .denied) $$ Hdb Happ Hleft
 
 /-- `commit` takes the action `action` at the step at which the transaction commits, with the
-result `result`, or denies it. It does not return when the database cannot say which. -/
+result `result`, or denies it. It does not return when the database cannot say which: the
+transaction is then in doubt, and the action is taken if the database commits it later. -/
 theorem wp_commit (s : Loc) (requestId : ReqId) (action : Docs.DocAction)
     (next : Docs.DocResult → Procedure Docs.DocAction Docs.DocResult) (t : w64) (txn : KvTxn)
     (result : Docs.DocResult) (response : Response)
-    (commits : ∀ (store : KvStore) (state : Docs.DocState), Docs.Stores settings store state →
-      txn.Current store → ∃ stateAfter : Docs.DocState,
-        Docs.DocStep settings state action result stateAfter ∧
-        Docs.Stores settings (txn.apply store) stateAfter)
+    (commits : (app settings).Commits (Docs.Stores settings) txn action result)
     (answers : next result = .respond response)
     (denies : next .denied = .respond Docs.forbidden) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb ∗
@@ -179,13 +185,14 @@ def Allowed (txn : KvTxn) (token doc : GoString) : Prop :=
     (store !! (ascii "readers/" ++ doc, user)).isSome
 
 theorem wp_mayRead (t : w64) (token doc : GoString) :
-    {{ (kvTxn t {} : IProp GF) }}
+    {{ (app settings).inDatabase (GF := GF) names (Docs.Stores settings) ∗
+        (app settings).isApp names ∗ kvTxn t {} }}
       (App (App (App (Val (@! mayRead)) (Val #t)) (Val #token)) (Val #doc))
     {{ (allowed : Bool) (txn : KvTxn), RET #allowed; kvTxn t txn ∗
         ⌜txn.writes = [] ∧ (allowed = true → Allowed txn token doc)⌝ }} := by
-  wp_start as Ht
+  wp_start as ⟨#Hdb, #Happ, Ht⟩
   wp_auto
-  wp_apply kv.wp_Get $$ [$Ht] as %session Ht
+  wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht] as %session Ht
   cases Hsession : session.join with
   | none =>
     simp only [Option.isSome_none, Option.getD_none]
@@ -207,7 +214,7 @@ theorem wp_mayRead (t : w64) (token doc : GoString) :
     wp_apply github_com.mit_pdos.perennial.goose.model.strings.wp_string_len as %Hlen
     rw [slice_from_one Hlen Hempty]
     wp_auto
-    wp_apply kv.wp_Get $$ [$Ht] as %reader Ht
+    wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht] as %reader Ht
     iapply HΦ $$ %reader.join.isSome %_
     iframe Ht
     ipureintro
@@ -238,9 +245,10 @@ theorem wp_read (s w : Loc) (token doc : GoString) :
   intro requestId
   wp_start as ⟨#Hserver, Hw, Hleft⟩
   unfold Docs.readProcedure
+  icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
   wp_auto
   wp_apply kv.wp_Begin as %t Ht
-  wp_apply wp_mayRead $$ [$Ht] as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
+  wp_apply wp_mayRead settings names $$ [$Hdb $Happ $Ht] as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
   cases allowed with
   | false =>
     wp_auto
@@ -252,7 +260,7 @@ theorem wp_read (s w : Loc) (token doc : GoString) :
     ipureintro; decide
   | true =>
     wp_auto
-    wp_apply kv.wp_Get $$ [$Ht] as %content Ht
+    wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht] as %content Ht
     have commits : ∀ (store : KvStore) (state : Docs.DocState),
         Docs.Stores settings store state →
         (txn.read (go!"contents", doc) content).Current store →
@@ -295,9 +303,10 @@ theorem wp_logout (s w : Loc) (token : GoString) :
   intro requestId
   wp_start as ⟨#Hserver, Hw, Hleft⟩
   unfold Docs.logoutProcedure
+  icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
   wp_auto
   wp_apply kv.wp_Begin as %t Ht
-  wp_apply kv.wp_Get $$ [$Ht] as %session Ht
+  wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht] as %session Ht
   cases Hsession : session.join with
   | none =>
     simp only [Option.isSome_none, Option.getD_none]
@@ -371,9 +380,10 @@ theorem wp_share (s w : Loc) (token doc user : GoString) :
   intro requestId
   wp_start as ⟨#Hserver, Hw, Hleft⟩
   unfold Docs.shareProcedure
+  icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
   wp_auto
   wp_apply kv.wp_Begin as %t Ht
-  wp_apply wp_mayRead $$ [$Ht] as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
+  wp_apply wp_mayRead settings names $$ [$Hdb $Happ $Ht] as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
   cases allowed with
   | false =>
     wp_auto
@@ -423,9 +433,10 @@ theorem wp_unshare (s w : Loc) (token doc user : GoString) :
   intro requestId
   wp_start as ⟨#Hserver, Hw, Hleft⟩
   unfold Docs.unshareProcedure
+  icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
   wp_auto
   wp_apply kv.wp_Begin as %t Ht
-  wp_apply wp_mayRead $$ [$Ht] as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
+  wp_apply wp_mayRead settings names $$ [$Hdb $Happ $Ht] as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
   cases allowed with
   | false =>
     wp_auto
@@ -474,6 +485,7 @@ theorem wp_login (s w : Loc) (user password : GoString) :
   intro requestId
   wp_start as ⟨#Hserver, Hw, Hleft⟩
   unfold Docs.loginProcedure
+  icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
   icases isServer_newToken settings names s $$ Hserver with ⟨%server, #Hs, #HnewToken⟩
   ihave #Hfields := Hs
   iStructNamed Hfields
@@ -481,7 +493,7 @@ theorem wp_login (s w : Loc) (user password : GoString) :
   unfold examples.docs.isTokenSource
   wp_apply HnewToken as %token %Htoken
   wp_apply kv.wp_Begin as %t Ht
-  wp_apply kv.wp_Get $$ [$Ht] as %expected Ht
+  wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht] as %expected Ht
   cases Hexpected : expected.join with
   | none =>
     simp only [Option.isSome_none, Option.getD_none]
@@ -508,7 +520,7 @@ theorem wp_login (s w : Loc) (user password : GoString) :
     rw [decide_true_of Hpassword]
     subst Hpassword
     wp_auto
-    wp_apply kv.wp_Get $$ [$Ht] as %used Ht
+    wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht] as %used Ht
     cases Hused : used.join.isSome with
     | true =>
       wp_auto

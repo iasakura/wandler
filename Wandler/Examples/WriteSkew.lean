@@ -80,7 +80,7 @@ def offB : Request := { method := ascii "POST", target := ascii "/off/b", fields
 
 /-- Two requests arrive on two connections, and both are told that their doctor is off call. -/
 def skew : List Event :=
-  [.req ⟨1, 0⟩ offA, .req ⟨2, 0⟩ offB, .resp ⟨1, 0⟩ ok, .resp ⟨2, 0⟩ ok]
+  [.req ⟨⟨0, 1⟩, 0⟩ offA, .req ⟨⟨0, 2⟩, 0⟩ offB, .resp ⟨⟨0, 1⟩, 0⟩ ok, .resp ⟨⟨0, 2⟩, 0⟩ ok]
 
 /-! ## With snapshot isolation, the history happens -/
 
@@ -118,24 +118,24 @@ theorem skew_under_snapshot :
   let server := Snapshot.app (Choice := Unit) both fun request =>
     Snapshot.lower 0 (procedure goOff request)
   have r0 : server.Run [] { store := both, commits := [] } (fun _ => none) := .start
-  have r1 := App.Run.requestArrives ⟨1, 0⟩ offA r0
-  have r2 := App.Run.requestArrives ⟨2, 0⟩ offB r1
+  have r1 := App.Run.requestArrives ⟨⟨0, 1⟩, 0⟩ offA r0
+  have r2 := App.Run.requestArrives ⟨⟨0, 2⟩, 0⟩ offB r1
   have lowerA : server.procedure offA = _ :=
     (congrArg _ (procedure_offA goOff)).trans (lower_offProcedure (goOff .a))
   have lowerB : server.procedure offB = _ :=
     (congrArg _ (procedure_offB goOff)).trans (lower_offProcedure (goOff .b))
   rw [lowerA, lowerB] at r2
   -- both transactions start, and read that both doctors are on call
-  have r3 := App.Run.actionHappens (A := server) (requestId := ⟨1, 0⟩) (action := .begin) r2
+  have r3 := App.Run.actionHappens (A := server) (requestId := ⟨⟨0, 1⟩, 0⟩) (action := .begin) r2
     (by simp [App.Pending.set]; rfl) Snapshot.Step.begin
-  have r4 := App.Run.actionHappens (A := server) (requestId := ⟨2, 0⟩) (action := .begin) r3
+  have r4 := App.Run.actionHappens (A := server) (requestId := ⟨⟨0, 2⟩, 0⟩) (action := .begin) r3
     (by simp [App.Pending.set]; rfl) Snapshot.Step.begin
   -- the first commits a write to `a`, the second a write to `b`: no conflict
-  have r5 := App.Run.actionHappens (A := server) (requestId := ⟨1, 0⟩)
+  have r5 := App.Run.actionHappens (A := server) (requestId := ⟨⟨0, 1⟩, 0⟩)
     (action := .commit 0 {[Doctor.a := false]}) (result := .committed) r4
     (by simp [App.Pending.set, goOff, both_onCall]; rfl)
     (Snapshot.Step.commit (by simp [Snapshot.NoConflict]))
-  have r6 := App.Run.actionHappens (A := server) (requestId := ⟨2, 0⟩)
+  have r6 := App.Run.actionHappens (A := server) (requestId := ⟨⟨0, 2⟩, 0⟩)
     (action := .commit 0 {[Doctor.b := false]}) (result := .committed) r5
     (by simp [App.Pending.set, goOff, both_onCall]; rfl)
     (Snapshot.Step.commit (by
@@ -144,9 +144,9 @@ theorem skew_under_snapshot :
       subst isLater
       simp only [GMap.mem_iff, GMap.lookup_singleton_iff] at written ⊢
       cases key <;> simp at written ⊢))
-  have r7 := App.Run.responseLeaves (requestId := ⟨1, 0⟩) (response := ok) r6
+  have r7 := App.Run.responseLeaves (requestId := ⟨⟨0, 1⟩, 0⟩) (response := ok) r6
     (by simp [App.Pending.set])
-  have r8 := App.Run.responseLeaves (requestId := ⟨2, 0⟩) (response := ok) r7
+  have r8 := App.Run.responseLeaves (requestId := ⟨⟨0, 2⟩, 0⟩) (response := ok) r7
     (by simp [App.Pending.set])
   exact ⟨_, _, _, r8, rfl⟩
 
@@ -287,9 +287,11 @@ second finds a doctor off call. -/
 theorem skew_not_atomic (takesOff : TakesOff off) :
     ¬ (Atomic.app (Choice := Unit) both (procedure off)).Produces skew := by
   rintro ⟨trace, store, pending, run, events⟩
-  have arrivedA (other : Request) (h : .req ⟨1, 0⟩ other ∈ httpEvents trace) : other = offA := by
+  have arrivedA (other : Request) (h : .req ⟨⟨0, 1⟩, 0⟩ other ∈ httpEvents trace) :
+      other = offA := by
     rw [events] at h; simpa [skew] using h
-  have arrivedB (other : Request) (h : .req ⟨2, 0⟩ other ∈ httpEvents trace) : other = offB := by
+  have arrivedB (other : Request) (h : .req ⟨⟨0, 2⟩, 0⟩ other ∈ httpEvents trace) :
+      other = offB := by
     rw [events] at h; simpa [skew] using h
   obtain ⟨storeA, ranA⟩ := ok_explained run arrivedA (procedure_offA off)
     (by rw [events]; simp [skew])
@@ -308,10 +310,11 @@ theorem skew_not_atomic (takesOff : TakesOff off) :
     · cases same
     · -- the transaction of `a` is first: when that of `b` starts, `a` is off call
       obtain ⟨between, last, rfl⟩ := List.append_of_mem isAfter
-      rw [show beforeA ++ .action ⟨1, 0⟩ (.transaction (off .a)) (.returned true) storeA ::
-          (between ++ .action ⟨2, 0⟩ (.transaction (off .b)) (.returned true) storeB :: last) =
-          (beforeA ++ .action ⟨1, 0⟩ (.transaction (off .a)) (.returned true) storeA :: between) ++
-            .action ⟨2, 0⟩ (.transaction (off .b)) (.returned true) storeB :: last by simp] at run
+      rw [show beforeA ++ .action ⟨⟨0, 1⟩, 0⟩ (.transaction (off .a)) (.returned true) storeA ::
+          (between ++ .action ⟨⟨0, 2⟩, 0⟩ (.transaction (off .b)) (.returned true) storeB :: last) =
+          (beforeA ++ .action ⟨⟨0, 1⟩, 0⟩ (.transaction (off .a)) (.returned true) storeA ::
+            between) ++
+            .action ⟨⟨0, 2⟩, 0⟩ (.transaction (off .b)) (.returned true) storeB :: last by simp] at run
       obtain ⟨_, _, _, runBefore, -, -⟩ := run.at_action
       have offCallA := (after_off takesOff runBefore).2
       have onCallA := (after_off (doctor := .b) takesOff run).1.1

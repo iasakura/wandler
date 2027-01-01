@@ -2,9 +2,9 @@
 The functions of package kv, for the proofs of applications that keep their state in the database
 (`Wandler/Kv/App.lean`).
 
-`Get` is `wp_kvGet_forCommit`: the proof looks at the database only when the transaction commits.
-`Commit` is `App.wp_commitTxn`: the transaction is one action of the model. A proof that needs
-the database at another step uses the specifications of `Wandler/Kv/Specs.lean`.
+`Get` is `App.wp_getTxn` and `Commit` is `App.wp_commitTxn`: the transaction is one action of the
+model. A proof that needs the database in another way uses the specifications of
+`Wandler/Kv/Specs.lean`.
 -/
 module
 
@@ -59,17 +59,19 @@ theorem wp_Begin :
   iintro %t Ht
   iapply HΦ $$ Ht
 
-omit [HasExt tcpExt] in
-/-- `Get` returns the value `seen.join` of the key, if it has one, and the transaction notes
-`seen`. -/
-theorem wp_Get (t : w64) (table key : GoString) (txn : KvTxn) :
-    {{ (kvTxn t txn : IProp GF) }}
+/-- `Get`, in a transaction of the model `A`, whose state is in the database. It returns the
+value `seen.join` of the key, if it has one, and the transaction notes `seen`. What follows from
+it is said when the transaction commits. -/
+theorem wp_Get (A : Wandler.App) [Pos.Countable A.State] [Pos.Countable A.Result]
+    (names : AppNames) (Stores : KvStore → A.State → Prop) (t : w64) (table key : GoString)
+    (txn : KvTxn) :
+    {{ A.inDatabase (GF := GF) names Stores ∗ A.isApp names ∗ kvTxn t txn }}
       (App (App (App (Val (@! Get)) (Val #t)) (Val #table)) (Val #key))
     {{ (seen : Option (Option GoString)),
         RET (PairV #(seen.join.getD (go!"")) #seen.join.isSome);
         kvTxn t (txn.read (table, key) seen) }} := by
-  wp_start as Ht
-  iapply wp_kvGet_forCommit t table key txn Φ $$ Ht
+  wp_start as ⟨#Hdb, #Happ, Ht⟩
+  iapply A.wp_getTxn names Stores t table key txn Φ $$ Hdb Happ Ht
   iintro %seen Ht
   iapply HΦ $$ Ht
 
@@ -103,14 +105,12 @@ theorem wp_Abort (t : w64) (txn : KvTxn) :
 
 /-- `Commit` takes the action `action` of the model `A`, whose state is in the database. If the
 transaction commits, the action has the result `result`; if it fails, `refused`. If the outcome
-is unknown, the proof has nothing left of the request. -/
+is unknown, the transaction is in doubt, and the proof has nothing left of the request. -/
 theorem wp_Commit (A : Wandler.App) [Pos.Countable A.State] [Pos.Countable A.Result]
     (names : AppNames) (Stores : KvStore → A.State → Prop) (requestId : ReqId)
     (action : A.Action) (next : A.Result → Procedure A.Action A.Result)
     (t : w64) (txn : KvTxn) (result refused : A.Result)
-    (commits : ∀ (store : KvStore) (state : A.State), Stores store state → txn.Current store →
-      ∃ stateAfter : A.State,
-        A.step state action result stateAfter ∧ Stores (txn.apply store) stateAfter)
+    (commits : A.Commits Stores txn action result)
     (refuses : ∀ state : A.State, A.step state action refused state) :
     {{ A.inDatabase (GF := GF) names Stores ∗ A.isApp names ∗ kvTxn t txn ∗
         A.remaining names requestId (.perform action next) }}
