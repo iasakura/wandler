@@ -42,7 +42,8 @@ theorem wp_CloseListener (l : w64) :
 
 theorem wp_Accept (C : OrderedContract GF) (γ : GName) (l : w64) :
     {{ httpInvAt γ C }} (App (Val (@! tcp.Accept)) (Val #l))
-    {{ (c : w64) (ok : Bool), RET (PairV #c #ok); if ok then ownConn γ c [] [] else True }} := by
+    {{ (c : w64) (ok : Bool), RET (PairV #c #ok);
+        if ok then ownConn γ (tcpConn GF c) [] [] else True }} := by
   wp_start as #Hinv
   iapply wp_httpAccept C γ l Φ $$ Hinv
   isplit
@@ -55,12 +56,12 @@ theorem wp_Accept (C : OrderedContract GF) (γ : GName) (l : w64) :
     iexact Hc
 
 theorem wp_Read (C : OrderedContract GF) (γ : GName) (c max : w64) (rs ss : Bytes) :
-    {{ httpInvAt γ C ∗ ownConn γ c rs ss }}
+    {{ httpInvAt γ C ∗ ownConn γ (tcpConn GF c) rs ss }}
       (App (App (Val (@! tcp.Read)) (Val #c)) (Val #max))
     {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
-        if ok then ownConn γ c (rs ++ d) ss ∗
-          [∗list] k ↦ m ∈ newRequests rs d, C.given ⟨c, (requests rs).length + k⟩ m
-        else ownConn γ c rs ss }} := by
+        if ok then ownConn γ (tcpConn GF c) (rs ++ d) ss ∗
+          [∗list] k ↦ m ∈ newRequests rs d, C.given ⟨tcpConn GF c, (requests rs).length + k⟩ m
+        else ownConn γ (tcpConn GF c) rs ss }} := by
   wp_start as ⟨#Hinv, Hc⟩
   iapply wp_httpRead C γ c max rs ss Φ $$ Hinv Hc
   isplit
@@ -77,10 +78,10 @@ theorem wp_Write (C : OrderedContract GF) (γ : GName) (c : w64) (rs ss : Bytes)
     (m : Option Wandler.Request) (v : Response) (closing : Bool) (hv : v.Valid) (hss : Settled ss)
     (hn : (messages Wandler.parseResponse parseResponse_stable.lt ss).length = n)
     (hm : (requests rs)[n]? = some m) :
-    {{ httpInvAt γ C ∗ ownConn γ c rs ss ∗ C.owed ⟨c, n⟩ v m }}
+    {{ httpInvAt γ C ∗ ownConn γ (tcpConn GF c) rs ss ∗ C.owed ⟨tcpConn GF c, n⟩ v m }}
       (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(v.render closing : GoString)))
     {{ (ok : Bool), RET #ok;
-        if ok then ownConn γ c rs (ss ++ v.render closing) else True }} := by
+        if ok then ownConn γ (tcpConn GF c) rs (ss ++ v.render closing) else True }} := by
   wp_start as ⟨#Hinv, Hc, Howed⟩
   iapply wp_httpRespond C γ c rs ss n m v closing hv hss hn hm Φ $$ Hinv Hc Howed
   isplit

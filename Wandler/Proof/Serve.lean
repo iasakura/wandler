@@ -77,7 +77,7 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     (s conn : Loc) (c : w64) (q : Qp) (h : GoInterfaceOk) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt γ C ∗
         isHandlerUsing R C.pre C.post h ∗ isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
-        ownConn γ c [] [] }}
+        ownConn γ (tcpConn GF c) [] [] }}
       (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveConn")) (Val #conn))
         (Val #(interface.ok h)))
     {{ RET #(); (True : IProp GF) }} := by
@@ -92,7 +92,7 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
   ihave Hreader := ownReader_new p $$ «$r0»
   ihave HI : (∃ (buf rs ss : GoString) (n : Nat),
       "Hreader" ∷ ownReader p buf ∗
-      "Hc" ∷ ownConn γ c rs ss ∗ "Hpending" ∷ pending C c buf n ∗
+      "Hc" ∷ ownConn γ (tcpConn GF c) rs ss ∗ "Hpending" ∷ pending C (tcpConn GF c) buf n ∗
       "%Hleft" ∷ ⌜Left rs buf n⌝ ∗ "%Hss" ∷ ⌜Settled ss⌝ ∗
       "%Hn" ∷ ⌜(messages Wandler.parseResponse parseResponse_stable.lt ss).length = n⌝ : IProp GF)
       $$ [Hreader Hc]
@@ -162,8 +162,8 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     unfold ownRequest
     icases Hr with ⟨%reqFields, %-, Hr, HreqFields⟩
     wp_auto
-    icases pending_done C c n Hparse $$ Hpending with ⟨Hqueued, Hpending⟩
-    imod http_turn C γ c rs ss n r Hn Hmsg $$ Hinv Hc Hqueued Hlc1 with ⟨Hc, Hpre⟩
+    icases pending_done C (tcpConn GF c) n Hparse $$ Hpending with ⟨Hqueued, Hpending⟩
+    imod http_turn C γ (tcpConn GF c) rs ss n r Hn Hmsg $$ Hinv Hc Hqueued Hlc1 with ⟨Hc, Hpre⟩
     ihave Hw : (ownWriter «$r0_ptr» .initial : IProp GF) $$ [«$r0»]
     · unfold ownWriter Response.initial
       iexists slice.nil, slice.nil
@@ -176,7 +176,7 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
       isplitl []
       · iapply ownSlice_nil
       · iapply ownSliceCap_nil
-    wp_apply wp_callHandler R C h _ _ ⟨c, n⟩ r q $$ [$Hhandler Hr HreqFields $Hw $Hpre $HR]
+    wp_apply wp_callHandler R C h _ _ ⟨tcpConn GF c, n⟩ r q $$ [$Hhandler Hr HreqFields $Hw $Hpre $HR]
       as %v ⟨Hw, %Hvalid, Hpost, HR⟩
     · unfold ownRequest
       iexists reqFields, addr

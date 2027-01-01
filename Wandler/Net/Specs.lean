@@ -1,15 +1,19 @@
 /-
 Reasoning principles for the network extension.
 
-`tcpHist h` says that the history so far is `h`. There is one for the whole program. Whoever
-owns it decides what may be received and sent, so it lives in an invariant (`httpInv`,
-`Wandler/Framework/Contract.lean`), and the specs below are logically atomic: they borrow it for
-one step. They also hand over the later credit of that step, to strip the later of what comes
-out of the invariant with it.
+`tcpHist h` says that the history so far is `h`. There is one for the whole program, and it stays
+when the server crashes. Whoever owns it decides what may be received and sent, so it lives in an
+invariant (`httpInv`, `Wandler/Framework/Contract.lean`), and the specs below are logically
+atomic: they borrow it for one step. They also hand over the later credit of that step, to strip
+the later of what comes out of the invariant with it.
+
+`tcpRun` is the run of the server that a proof is about, and `tcpConn c` the connection that this
+run knows by the number `c`.
 -/
 module
 
 public import Perennial.GooseLang.Lifting
+public import Perennial.GooseLang.CrashAdequacy
 public import Perennial.Ghost.GhostVar
 public import Perennial.Golang.Defn.PostLang
 public import Wandler.Net.Impl
@@ -22,16 +26,24 @@ namespace Wandler
 
 open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
 
-def NetEvent.repr' : NetEvent → (w64 ⊕ (w64 × Bytes)) ⊕ ((w64 × Bytes) ⊕ w64)
-  | .accept c => .inl (.inl c)
-  | .recv c d => .inl (.inr (c, d))
-  | .send c d => .inr (.inl (c, d))
-  | .close c => .inr (.inr c)
+instance conn_countable : Pos.Countable Conn :=
+  .ofInjective (fun c => Pos.Countable.encode (c.run, c.number)) fun c d h => by
+    have h := Pos.encode_inj h
+    cases c; cases d; cases h; rfl
+
+def NetEvent.repr' :
+    NetEvent → ((Nat × w64) ⊕ ((Nat × w64) × Bytes)) ⊕ (((Nat × w64) × Bytes) ⊕ (Nat × w64))
+  | .accept c => .inl (.inl (c.run, c.number))
+  | .recv c d => .inl (.inr ((c.run, c.number), d))
+  | .send c d => .inr (.inl ((c.run, c.number), d))
+  | .close c => .inr (.inr (c.run, c.number))
 
 instance netEvent_countable : Pos.Countable NetEvent :=
   .ofInjective (fun e => Pos.Countable.encode e.repr') fun a b h => by
     have h := Pos.encode_inj h
-    cases a <;> cases b <;> simp_all [NetEvent.repr']
+    rcases a with ⟨⟨_, _⟩⟩ | ⟨⟨_, _⟩, _⟩ | ⟨⟨_, _⟩, _⟩ | ⟨⟨_, _⟩⟩ <;>
+      rcases b with ⟨⟨_, _⟩⟩ | ⟨⟨_, _⟩, _⟩ | ⟨⟨_, _⟩, _⟩ | ⟨⟨_, _⟩⟩ <;>
+      simp_all [NetEvent.repr']
 
 /-! ## Ghost state -/
 
@@ -39,6 +51,10 @@ instance netEvent_countable : Pos.Countable NetEvent :=
 structure TcpGS (GF : BundledGFunctors) where
   allG : AllG GF
   name : GName
+
+/-- What a run of the server knows of the network: which run it is. -/
+structure TcpRunGS where
+  run : Nat
 
 section ghost
 variable {GF : BundledGFunctors}
@@ -72,11 +88,11 @@ theorem tcp_global_init (hPre : AllG GF) (h : List NetEvent) :
 
 end ghost
 
-/-- The program starts with the history. -/
+/-- The program starts with the history. A run knows which run it is. -/
 instance tcp_interp : ExtInterp tcpExt where
-  LocalGS _ := Unit
+  LocalGS _ := TcpRunGS
   GlobalGS := TcpGS
-  localCtx _ _ := iprop(True)
+  localCtx hL run := iprop(⌜hL.run = run⌝)
   globalCtx := tcpHalf
   PreG := AllG
   initgP _ := True
@@ -84,14 +100,33 @@ instance tcp_interp : ExtInterp tcpExt where
   globalStart := tcpHalf
   localStart _ _ := iprop(True)
   global_init _ hPre h _ := tcp_global_init hPre h
-  local_init _ _ _ _ _ := by
+  local_init _ _ run _ _ := by
     iapply bupd_intro
-    iexists ()
-    isplitl [] <;> itrivial
+    iexists (⟨run⟩ : TcpRunGS)
+    isplitl []
+    · ipureintro; rfl
+    · itrivial
 
 instance tcp_init_compat : ExtInitCompat tcpExt where
   initgP_of_init _ _ := trivial
   initP_of_init _ _ _ := trivial
+
+theorem tcp_local_crash (GF : BundledGFunctors) (hL : TcpRunGS) (run : Nat) :
+    ⊢@{IProp GF} iprop(⌜hL.run = run⌝) ==∗
+      ∃ hL' : TcpRunGS, iprop(⌜hL'.run = run + 1⌝) ∗ iprop(⌜hL'.run = hL.run + 1⌝) := by
+  iintro %Hrun
+  imodintro
+  iexists (⟨run + 1⟩ : TcpRunGS)
+  isplit
+  · ipureintro; rfl
+  · ipureintro; exact congrArg (· + 1) Hrun.symm
+
+/-- After a crash the server is in its next run. The history is as it was. -/
+instance tcp_crash_interp : ExtCrashInterp tcpExt where
+  crashStart hL hL' := iprop(⌜hL'.run = hL.run + 1⌝)
+  local_crash GF _ hL run run' crashed := by
+    obtain rfl : run' = run + 1 := crashed
+    exact tcp_local_crash GF hL run
 
 /-! ## Specs -/
 
@@ -104,6 +139,23 @@ variable {s : Stuckness} {E : CoPset}
 /-- The history so far. -/
 abbrev tcpHist (h : List NetEvent) : IProp GF := tcpHalf (extGlobalGS tcpExt) h
 
+variable (GF) in
+/-- The run of the server that the proof is about. -/
+abbrev tcpRun : Nat := (extLocalGS (GF := GF) tcpExt).run
+
+variable (GF) in
+/-- The connection that this run of the server knows by the number `c`. -/
+abbrev tcpConn (c : w64) : Conn := ⟨tcpRun GF, c⟩
+
+theorem tcp_local_ctx_eq (run : Nat) :
+    ExtInterp.localCtx (E := tcpExt) (GF := GF) (extLocalGS tcpExt) run ⊣⊢
+      ⌜tcpRun GF = run⌝ := .rfl
+
+theorem tcp_local_ctx :
+    ⊢ ExtInterp.localCtx (E := tcpExt) (GF := GF) (extLocalGS tcpExt) (tcpRun GF) := by
+  iapply (tcp_local_ctx_eq _).mpr
+  ipureintro; rfl
+
 /-- `Listen(addr)` returns some number, and may fail. -/
 theorem wp_tcpListen (addr : GoString) (Φ : val → IProp GF) :
     (∀ (l : w64) (ok : Bool), Φ (PairV #l #ok))
@@ -111,14 +163,17 @@ theorem wp_tcpListen (addr : GoString) (Φ : val → IProp GF) :
   iintro HΦ
   iapply wp_extStep "Listen" #addr Φ (by simp)
   iintro %σ %u %h Hheap Hl Hg
+  icases (tcp_local_ctx_eq u).mp $$ Hl with %Hrun
+  subst Hrun
+  ihave Hl := tcp_local_ctx
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hclose
   isplitr
   · ipureintro
-    exact ⟨_, σ, u, h, rfl, addr, rfl, rfl, W64 0, false, rfl⟩
+    exact ⟨_, σ, _, h, rfl, rfl, addr, rfl, rfl, W64 0, false, rfl⟩
   inext
   iintro %e' %σ' %u' %h' %Hst _
-  obtain ⟨rfl, _, -, rfl, l, ok, rfl⟩ := Hst
+  obtain ⟨rfl, rfl, _, -, rfl, l, ok, rfl⟩ := Hst
   imod Hclose
   imodintro
   iframe Hheap Hl Hg
@@ -129,20 +184,24 @@ theorem wp_tcpListen (addr : GoString) (Φ : val → IProp GF) :
 theorem wp_tcpAccept (l : w64) (Φ : val → IProp GF) :
     (£ 1 -∗ |={E,∅}=> ∃ h, tcpHist h ∗
       ((tcpHist h ={∅,E}=∗ Φ (PairV #(W64 0) #false)) ∧
-       (∀ c, ⌜Fresh h c⌝ -∗ tcpHist (h ++ [.accept c]) ={∅,E}=∗ Φ (PairV #c #true))))
+       (∀ c : w64, ⌜Fresh h (tcpConn GF c)⌝ -∗
+         tcpHist (h ++ [.accept (tcpConn GF c)]) ={∅,E}=∗ Φ (PairV #c #true))))
     ⊢ WP (ExternalOp tcpExt.name "Accept" (Val #l)) @ s; E {{ Φ }} := by
   iloeb as IH
   iintro HAU
   iapply wp_extStep "Accept" #l Φ (by simp)
   iintro %σ %u %h Hheap Hl Hg
+  icases (tcp_local_ctx_eq u).mp $$ Hl with %Hrun
+  subst Hrun
+  ihave Hl := tcp_local_ctx
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hclose
   isplitr
   · ipureintro
-    exact ⟨_, σ, u, h, rfl, l, rfl, .inl ⟨rfl, rfl⟩⟩
+    exact ⟨_, σ, _, h, rfl, rfl, l, rfl, .inl ⟨rfl, rfl⟩⟩
   inext
   iintro %e' %σ' %u' %h' %Hst Hlc
-  obtain ⟨rfl, l', -, Hst⟩ := Hst
+  obtain ⟨rfl, rfl, l', -, Hst⟩ := Hst
   imod Hclose
   rcases Hst with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨c, Hc, rfl, rfl⟩
   · imodintro
@@ -171,21 +230,26 @@ theorem wp_tcpAccept (l : w64) (Φ : val → IProp GF) :
 theorem wp_tcpRead (c max : w64) (Φ : val → IProp GF) :
     (£ 1 -∗ |={E,∅}=> ∃ h, tcpHist h ∗
       ((tcpHist h ={∅,E}=∗ Φ (PairV #(go!"") #false)) ∧
-       (∀ data : GoString, ⌜data ≠ [] ∧ data.length ≤ max.toNat ∧ IsOpen h c⌝ -∗
-         tcpHist (h ++ [.recv c data]) ={∅,E}=∗ Φ (PairV #data #true))))
+       (∀ data : GoString,
+         ⌜data ≠ [] ∧ data.length ≤ max.toNat ∧ IsOpen h (tcpConn GF c)⌝ -∗
+         tcpHist (h ++ [.recv (tcpConn GF c) data]) ={∅,E}=∗
+         Φ (PairV #data #true))))
     ⊢ WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) @ s; E {{ Φ }} := by
   iloeb as IH
   iintro HAU
   iapply wp_extStep "Read" (PairV #c #max) Φ (by simp [val.isPanic])
   iintro %σ %u %h Hheap Hl Hg
+  icases (tcp_local_ctx_eq u).mp $$ Hl with %Hrun
+  subst Hrun
+  ihave Hl := tcp_local_ctx
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hclose
   isplitr
   · ipureintro
-    exact ⟨_, σ, u, h, rfl, c, max, rfl, .inl ⟨rfl, rfl⟩⟩
+    exact ⟨_, σ, _, h, rfl, rfl, c, max, rfl, .inl ⟨rfl, rfl⟩⟩
   inext
   iintro %e' %σ' %u' %h' %Hst Hlc
-  obtain ⟨rfl, c', max', Hv, Hst⟩ := Hst
+  obtain ⟨rfl, rfl, c', max', Hv, Hst⟩ := Hst
   obtain ⟨Hc, Hmax⟩ := val.PairV.inj Hv
   obtain rfl := go.intoVal_inj Hc
   obtain rfl := go.intoVal_inj Hmax
@@ -217,7 +281,8 @@ theorem wp_tcpRead (c max : w64) (Φ : val → IProp GF) :
 while `rest` is still to be sent. If the call fails, some `rest` was not sent. -/
 theorem wp_tcpWrite (c : w64) (data : GoString) (P : GoString → IProp GF) (Φ : val → IProp GF) :
     ⊢ □ (∀ (d₁ : GoString) (d₂ : GoString), ⌜d₁ ≠ []⌝ -∗ P (d₁ ++ d₂) -∗ £ 1 ={E,∅}=∗
-        ∃ h, tcpHist h ∗ (⌜IsOpen h c⌝ -∗ tcpHist (h ++ [.send c d₁]) ={∅,E}=∗ P d₂)) -∗
+        ∃ h, tcpHist h ∗ (⌜IsOpen h (tcpConn GF c)⌝ -∗
+          tcpHist (h ++ [.send (tcpConn GF c) d₁]) ={∅,E}=∗ P d₂)) -∗
       P data -∗ ((P [] -∗ Φ #true) ∧ (∀ rest, P rest -∗ Φ #false)) -∗
       WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #data))) @ s; E {{ Φ }} := by
   iintro #Hsend
@@ -225,14 +290,17 @@ theorem wp_tcpWrite (c : w64) (data : GoString) (P : GoString → IProp GF) (Φ 
   iintro HP HΦ
   iapply wp_extStep "Write" (PairV #c #data) Φ (by simp [val.isPanic])
   iintro %σ %u %h Hheap Hl Hg
+  icases (tcp_local_ctx_eq u).mp $$ Hl with %Hrun
+  subst Hrun
+  ihave Hl := tcp_local_ctx
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hclose
   isplitr
   · ipureintro
-    exact ⟨_, σ, u, h, rfl, c, data, rfl, .inr (.inl ⟨rfl, rfl⟩)⟩
+    exact ⟨_, σ, _, h, rfl, rfl, c, data, rfl, .inr (.inl ⟨rfl, rfl⟩)⟩
   inext
   iintro %e' %σ' %u' %h' %Hst Hlc
-  obtain ⟨rfl, c', data', Hv, Hst⟩ := Hst
+  obtain ⟨rfl, rfl, c', data', Hv, Hst⟩ := Hst
   obtain ⟨Hc, Hd⟩ := val.PairV.inj Hv
   obtain rfl := go.intoVal_inj Hc
   obtain rfl := go.intoVal_inj (V := GoString) Hd
@@ -264,14 +332,17 @@ theorem wp_tcpRemoteAddr (c : w64) (Φ : val → IProp GF) :
   iintro HΦ
   iapply wp_extStep "RemoteAddr" #c Φ (by simp)
   iintro %σ %u %h Hheap Hl Hg
+  icases (tcp_local_ctx_eq u).mp $$ Hl with %Hrun
+  subst Hrun
+  ihave Hl := tcp_local_ctx
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hclose
   isplitr
   · ipureintro
-    exact ⟨_, σ, u, h, rfl, c, rfl, rfl, go!"", rfl⟩
+    exact ⟨_, σ, _, h, rfl, rfl, c, rfl, rfl, go!"", rfl⟩
   inext
   iintro %e' %σ' %u' %h' %Hst _
-  obtain ⟨rfl, _, -, rfl, addr, rfl⟩ := Hst
+  obtain ⟨rfl, rfl, _, -, rfl, addr, rfl⟩ := Hst
   imod Hclose
   imodintro
   iframe Hheap Hl Hg
@@ -281,19 +352,23 @@ theorem wp_tcpRemoteAddr (c : w64) (Φ : val → IProp GF) :
 /-- `Close(c)` closes `c` if it is open. -/
 theorem wp_tcpClose (c : w64) (Φ : val → IProp GF) :
     (|={E,∅}=> ∃ h, tcpHist h ∗
-      (tcpHist (if IsOpen h c then h ++ [.close c] else h) ={∅,E}=∗ Φ #()))
+      (tcpHist (if IsOpen h (tcpConn GF c) then h ++ [.close (tcpConn GF c)]
+        else h) ={∅,E}=∗ Φ #()))
     ⊢ WP (ExternalOp tcpExt.name "Close" (Val #c)) @ s; E {{ Φ }} := by
   iintro HAU
   iapply wp_extStep "Close" #c Φ (by simp)
   iintro %σ %u %h Hheap Hl Hg
+  icases (tcp_local_ctx_eq u).mp $$ Hl with %Hrun
+  subst Hrun
+  ihave Hl := tcp_local_ctx
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hclose
   isplitr
   · ipureintro
-    exact ⟨_, σ, u, _, rfl, c, rfl, rfl, rfl⟩
+    exact ⟨_, σ, _, _, rfl, rfl, c, rfl, rfl, rfl⟩
   inext
   iintro %e' %σ' %u' %h' %Hst _
-  obtain ⟨rfl, c', Hc, rfl, rfl⟩ := Hst
+  obtain ⟨rfl, rfl, c', Hc, rfl, rfl⟩ := Hst
   obtain rfl := go.intoVal_inj Hc
   imod Hclose
   imod HAU with ⟨%h₁, Hh, Hdone⟩
