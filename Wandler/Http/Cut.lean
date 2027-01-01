@@ -419,48 +419,55 @@ theorem readRequestHead_eq (head : Bytes) :
 
 /-! ## Chunked bodies -/
 
-/-- One step of `readChunksFuel`, with enough fuel for the bytes that are left. -/
-theorem readChunksFuel_step {fuel : Nat} {body bs : Bytes} (hf : bs.length ≤ fuel) :
-    readChunksFuel fuel body bs = match readChunkSize bs with
+/-- One step of `readTrailersFuel`, with enough fuel for the bytes that are left. -/
+theorem readTrailersFuel_step {fuel left : Nat} {body bs : Bytes} (hf : bs.length < fuel) :
+    readTrailersFuel fuel left body bs = match readLine left bs with
       | .more => .more
       | .bad => .bad
-      | .done n rest =>
-        if n = 0 then readEnd body rest
-        else if maxBody < body.length + n then .bad
-        else if rest.length < n + 2 then .more
-        else if (rest.drop n).take 2 = crlf then
-          readChunksFuel (fuel - 1) (body ++ rest.take n) (rest.drop (n + 2))
+      | .done line rest =>
+        if line = [] then .done body rest
+        else if (readField line).isSome then
+          readTrailersFuel (fuel - 1) (left - (line.length + 2)) body rest
         else .bad := by
   cases fuel with
-  | zero =>
-    obtain rfl : bs = [] := List.length_eq_zero_iff.1 (by omega)
-    rfl
+  | zero => omega
+  | succ fuel => rfl
+
+/-- One step of `readChunksFuel`, with enough fuel for the bytes that are left. -/
+theorem readChunksFuel_step {fuel left : Nat} {body bs : Bytes} (hf : bs.length < fuel) :
+    readChunksFuel fuel left body bs = match readLine left bs with
+      | .more => .more
+      | .bad => .bad
+      | .done line rest =>
+        match readSize line with
+        | none => .bad
+        | some n =>
+          if n = 0 then readTrailers (left - (line.length + 2)) body rest
+          else if maxBody < body.length + n then .bad
+          else if rest.length < n + 2 then .more
+          else if (rest.drop n).take 2 = crlf then
+            readChunksFuel (fuel - 1) (left - (line.length + 4)) (body ++ rest.take n)
+              (rest.drop (n + 2))
+          else .bad := by
+  cases fuel with
+  | zero => omega
   | succ fuel => rfl
 
 theorem hexadecimal_snoc (digits : Bytes) (digit : Byte) :
     hexadecimal (digits ++ [digit]) = 16 * hexadecimal digits + hexDigit digit := by
   simp [hexadecimal]
 
-theorem hexadecimal_lt {digits : Bytes} (h : digits.all Byte.isHex = true) :
-    hexadecimal digits < 16 ^ digits.length := by
-  have digit : ∀ b : Byte, b.isHex = true → hexDigit b < 16 := by decide
-  have key : ∀ (digits : Bytes) (n : Nat), digits.all Byte.isHex = true →
-      digits.foldl (fun n digit => 16 * n + hexDigit digit) n < (n + 1) * 16 ^ digits.length := by
-    intro digits
-    induction digits with
-    | nil => intro n _; simp
-    | cons d digits ih =>
-      intro n h
-      simp only [List.all_cons, Bool.and_eq_true] at h
-      have h1 := ih (16 * n + hexDigit d) h.2
-      have h2 := digit d h.1
-      rw [List.foldl_cons, List.length_cons, Nat.pow_succ]
-      have h3 : (16 * n + hexDigit d + 1) * 16 ^ digits.length ≤
-          (n + 1) * (16 ^ digits.length * 16) := by
-        rw [← Nat.mul_assoc, Nat.mul_right_comm (n + 1)]
-        exact Nat.mul_le_mul_right _ (by omega)
-      omega
-  simpa [hexadecimal] using key digits 0 h
+/-- More digits do not make a number smaller. -/
+theorem hexadecimal_append (digits more : Bytes) :
+    hexadecimal digits ≤ hexadecimal (digits ++ more) := by
+  have key : ∀ (more : Bytes) (n : Nat),
+      n ≤ more.foldl (fun n digit => 16 * n + hexDigit digit) n := by
+    intro more
+    induction more with
+    | nil => exact fun n => Nat.le_refl n
+    | cons d more ih => exact fun n => Nat.le_trans (by omega) (ih (16 * n + hexDigit d))
+  rw [hexadecimal, hexadecimal, List.foldl_append]
+  exact key more _
 
 /-- The digits that a loop has passed are the hexadecimal digits at the start, once the next byte is
 none. -/
@@ -476,34 +483,23 @@ theorem takeWhile_split {p : Byte → Bool} {pre post : Bytes} (hpre : pre.all p
     rw [List.takeWhile_cons_of_neg (by simp [hb]), List.dropWhile_cons_of_neg (by simp [hb])]
     simp
 
-/-- A seventeenth digit makes the size too long. -/
-theorem takeWhile_long {p : Byte → Bool} {pre post : Bytes} {b : Byte} (hpre : pre.all p = true)
-    (hb : p b = true) : pre.length < ((pre ++ b :: post).takeWhile p).length := by
-  rw [List.takeWhile_append_of_pos fun c hc => List.all_eq_true.1 hpre c hc,
-    List.takeWhile_cons_of_pos hb]
-  simp
-
-/-- What `readChunkSize` returns, given the digits that a loop passed. -/
-theorem readChunkSize_eq {pre post : Bytes} (hpre : pre.all Byte.isHex = true)
-    (hpost : post.head?.any Byte.isHex = false) (hlen : pre.length ≤ 16) :
-    readChunkSize (pre ++ post) = match (generalizing := false) post with
-      | [] => .more
-      | [b] => if b = 13 then .more else .bad
-      | b :: b' :: rest =>
-        if b = 13 ∧ b' = 10 ∧ pre ≠ [] then .done (hexadecimal pre) rest else .bad := by
+/-- What `readSize` returns, given the digits that a loop passed. -/
+theorem readSize_eq {pre post : Bytes} (hpre : pre.all Byte.isHex = true)
+    (hpost : post.head?.any Byte.isHex = false) :
+    readSize (pre ++ post) =
+      if pre ≠ [] ∧ isChunkExt post then some (hexadecimal pre) else none := by
   obtain ⟨ht, hd⟩ := takeWhile_split hpre hpost
-  unfold readChunkSize
-  rw [ht, hd, ite_eq_right (by omega)]
-  match post with
-  | [] => rfl
-  | [_] => rfl
-  | _ :: _ :: _ => rfl
+  rw [readSize, ht, hd]
 
-theorem readChunkSize_long {pre post : Bytes} {b : Byte} (hpre : pre.all Byte.isHex = true)
-    (hb : b.isHex = true) (hlen : pre.length = 16) : readChunkSize (pre ++ b :: post) = .bad := by
-  have := takeWhile_long (post := post) hpre hb
-  unfold readChunkSize
-  rw [ite_eq_left (by omega)]
+/-- The size is at least what the first digits say. -/
+theorem readSize_le {pre post : Bytes} {n : Nat} (hpre : pre.all Byte.isHex = true)
+    (h : readSize (pre ++ post) = some n) : hexadecimal pre ≤ n := by
+  rw [readSize] at h
+  split at h
+  · cases h
+    rw [List.takeWhile_append_of_pos fun b hb => List.all_eq_true.1 hpre b hb]
+    exact hexadecimal_append _ _
+  · cases h
 
 /-- The data of a chunk and the two bytes after it. -/
 theorem chunk_split {rest : Bytes} {n : Nat} (h : n + 2 ≤ rest.length) :
