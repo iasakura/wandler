@@ -86,14 +86,17 @@ func TestParseRequest(t *testing.T) {
 		{"GET /%zz HTTP/1.1\r\nHost: x\r\n\r\n", malformed, ""},
 		{"GET * HTTP/1.1\r\nHost: x\r\n\r\n", malformed, ""},
 		{"GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n", complete, ""},
-		{"GET http://u@[2001:db8::1]:80/a HTTP/1.1\r\nHost: [2001:db8::1]:80\r\n\r\n", complete, ""},
+		{"GET http://[2001:db8::1]:80/a HTTP/1.1\r\nHost: [2001:db8::1]:80\r\n\r\n", complete, ""},
 		{"GET / HTTP/1.1\r\nHost: [::1\r\n\r\n", malformed, ""},
 		{"GET / HTTP/1.1\r\nHost: [1::2::3]\r\n\r\n", malformed, ""},
 		{"GET http://[::1]x/ HTTP/1.1\r\nHost: x\r\n\r\n", malformed, ""},
 		{"GET /[::1] HTTP/1.1\r\nHost: x\r\n\r\n", malformed, ""},
 		{"OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n", complete, ""},
 		{"GET /a/b;c=1?d=%20e&f HTTP/1.1\r\nHost: example.com:8080\r\n\r\n", complete, ""},
-		{"GET http://user@example.com:8080/a?b=c HTTP/1.1\r\nHost: example.com:8080\r\n\r\n", complete, ""},
+		{"GET http://user@example.com:8080/a?b=c HTTP/1.1\r\nHost: example.com:8080\r\n\r\n", malformed, ""},
+		{"GET http://x/ HTTP/1.1\r\n\r\n", malformed, ""},
+		{"GET http://x/ HTTP/1.1\r\nHost: a b\r\n\r\n", malformed, ""},
+		{"GET http://x/ HTTP/1.1\r\nHost: x\r\nHost: x\r\n\r\n", malformed, ""},
 		{"GET / HTTP/1.1\r\nHost:\r\n\r\n", complete, ""},
 		{"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", complete, ""},
 	} {
@@ -381,7 +384,7 @@ func TestHostsAgreeWithModel(t *testing.T) {
 	for i := range inputs {
 		target, host := "/", randomHost(rng)
 		if rng.Intn(2) == 0 {
-			target, host = "http://"+[]string{"", "u@", "u:p@"}[rng.Intn(3)]+host+[]string{"", "/", "/a?b"}[rng.Intn(3)], "x"
+			target, host = "http://"+[]string{"", "", "", "", "u@", "u:p@"}[rng.Intn(6)]+host+[]string{"", "/", "/a?b"}[rng.Intn(3)], "x"
 		}
 		inputs[i] = "GET " + target + " HTTP/1.1\r\nHost: " + host + "\r\n\r\n"
 		queries[i] = parseQuery(Config{}, inputs[i])

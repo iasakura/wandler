@@ -748,11 +748,9 @@ theorem wp_cutAuthority (target : GoString) :
   simp only [↓reduceIte, Option.bind_some]
   by_cases Hempty : authority = []
   · rw [decide_true_of Hempty, ite_eq_left Hempty]
-    wp_auto
-    iapply HΦ $$ %_ %false; ipureintro; rfl
+    iapply HΦ; ipureintro; rfl
   · rw [decide_false_of Hempty, ite_eq_right Hempty]
-    wp_auto
-    iapply HΦ $$ %_ %true; ipureintro; rfl
+    iapply HΦ; ipureintro; rfl
 
 theorem wp_splitTarget (target : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! splitTarget)) (Val #target))

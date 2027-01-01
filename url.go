@@ -10,7 +10,8 @@ func (r *Request) Header(name string) (string, uint64) {
 }
 
 // PathSegments returns the parts of r's path between the slashes, decoded: "a b" and "c" for the
-// targets "/a%20b/c?x=1" and "http://host/a%20b/c". The last one is empty if the path ends in a slash.
+// target "/a%20b/c?x=1", and for a request that a program makes itself with the target
+// "http://host/a%20b/c". The last one is empty if the path ends in a slash.
 //
 // The path is cut before it is decoded, so "%2F" is a slash inside a segment, and never separates two.
 // A segment may have any bytes, also "..", which has no special meaning.

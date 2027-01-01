@@ -1565,7 +1565,8 @@ noncomputable def Request.Header.impl [GooseExts] [GoGlobalContext] : val :=
   (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res1"))))))))
 
 /-- PathSegments returns the parts of r's path between the slashes, decoded: "a b" and "c" for the
-    targets "/a%20b/c?x=1" and "http://host/a%20b/c". The last one is empty if the path ends in a slash.
+    target "/a%20b/c?x=1", and for a request that a program makes itself with the target
+    "http://host/a%20b/c". The last one is empty if the path ends in a slash.
 
     The path is cut before it is decoded, so "%2F" is a slash inside a segment, and never separates two.
     A segment may have any bytes, also "..", which has no special meaning.
@@ -1573,7 +1574,7 @@ noncomputable def Request.Header.impl [GooseExts] [GoGlobalContext] : val :=
     It returns false if the target is not a path or an http URL, or has a "#", or if the path has a "%"
     without two hexadecimal digits after it. The answer to such a request should be a 400.
 
-    go: url.go:20:19 -/
+    go: url.go:21:19 -/
 noncomputable def Request.PathSegments.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Lam BAnon
@@ -1633,7 +1634,7 @@ noncomputable def Request.PathSegments.impl [GooseExts] [GoGlobalContext] : val 
 /-- Query returns the parameters after the "?" in the target of r, decoded, in their order. It returns
     false for the same targets as PathSegments, except that the "%" that matter are those of the query.
 
-    go: url.go:36:19 -/
+    go: url.go:37:19 -/
 noncomputable def Request.Query.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Lam BAnon
@@ -1694,7 +1695,7 @@ noncomputable def Request.Query.impl [GooseExts] [GoGlobalContext] : val :=
     is not a form, which a Content-Type of application/x-www-form-urlencoded says, or if it has a "%"
     without two hexadecimal digits after it.
 
-    go: url.go:47:19 -/
+    go: url.go:48:19 -/
 noncomputable def Request.Form.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Lam BAnon
@@ -1752,7 +1753,7 @@ noncomputable def Request.Form.impl [GooseExts] [GoGlobalContext] : val :=
     none it returns "". A client may send a name twice, and another program may take the last value where
     this one takes the first: where that matters, accept a count of 1 only.
 
-    go: url.go:58:6 -/
+    go: url.go:59:6 -/
 noncomputable def Lookup.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "params"
   (Lam "name"
@@ -1809,7 +1810,7 @@ noncomputable def Lookup.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- splitTarget returns the path and the query in target, both still encoded.
 
-    go: url.go:73:6 -/
+    go: url.go:74:6 -/
 noncomputable def splitTarget.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "target"
   (Let "path" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1944,7 +1945,7 @@ noncomputable def splitTarget.impl [GooseExts] [GoGlobalContext] : val :=
 /-- cutAuthority returns target if it is a path, and what follows the host and the port if it is an
     http or https URL.
 
-    go: url.go:95:6 -/
+    go: url.go:96:6 -/
 noncomputable def cutAuthority.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "target"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -2000,7 +2001,7 @@ noncomputable def cutAuthority.impl [GooseExts] [GoGlobalContext] : val :=
 /-- cutURL cuts an http or https URL after its host and port: it returns them, and the path and the query.
     It returns false for another string.
 
-    go: url.go:105:6 -/
+    go: url.go:106:6 -/
 noncomputable def cutURL.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "url"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -2095,7 +2096,7 @@ noncomputable def cutURL.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- cutPrefixLower returns what follows prefix in s, if s in lower case starts with prefix.
 
-    go: url.go:122:6 -/
+    go: url.go:123:6 -/
 noncomputable def cutPrefixLower.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "prefix"
@@ -2143,7 +2144,7 @@ noncomputable def cutPrefixLower.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- decodePath returns the decoded segments of path, which starts with a slash.
 
-    go: url.go:131:6 -/
+    go: url.go:132:6 -/
 noncomputable def decodePath.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "path"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType go.string)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType go.string)))) (Val #())))
@@ -2246,7 +2247,7 @@ noncomputable def decodePath.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- decodeForm returns the parameters in s, which has the form a=1&b=2.
 
-    go: url.go:152:6 -/
+    go: url.go:153:6 -/
 noncomputable def decodeForm.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Param.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Param.ty)))) (Val #())))
@@ -2348,7 +2349,7 @@ noncomputable def decodeForm.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "rest") (Var "$r0"))))))))))
   (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Param.ty)))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))
 
-/-- go: url.go:174:6 -/
+/-- go: url.go:175:6 -/
 noncomputable def decodeParam.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "pair"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc Param.ty))) (App (Val (GoInstruction (GoZeroVal Param.ty))) (Val #())))
@@ -2459,7 +2460,7 @@ noncomputable def decodeParam.impl [GooseExts] [GoGlobalContext] : val :=
 /-- percentDecode replaces each "%XX" in s by the byte that it stands for, and each "+" by a space if
     plusIsSpace. It returns false if a "%" does not have two hexadecimal digits after it.
 
-    go: url.go:193:6 -/
+    go: url.go:194:6 -/
 noncomputable def percentDecode.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "plusIsSpace"
@@ -2587,7 +2588,7 @@ noncomputable def percentDecode.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- hexDigit returns the value of a hexadecimal digit.
 
-    go: url.go:220:6 -/
+    go: url.go:221:6 -/
 noncomputable def hexDigit.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.byte))) (App (Val (GoInstruction (GoZeroVal go.byte))) (Val #())))
@@ -2650,7 +2651,7 @@ noncomputable def hexDigit.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isFormType says whether contentType is that of a form, whatever its parameters are.
 
-    go: url.go:234:6 -/
+    go: url.go:235:6 -/
 noncomputable def isFormType.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "contentType"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -2696,7 +2697,7 @@ noncomputable def isFormType.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- lowerCase returns s in lower case.
 
-    go: url.go:243:6 -/
+    go: url.go:244:6 -/
 noncomputable def lowerCase.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
