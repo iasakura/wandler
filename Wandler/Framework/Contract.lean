@@ -227,7 +227,7 @@ def Field.toGo (f : Field) : wandler.Field := wandler.Field.mk f.name f.value
 the bytes received. It may be any string. -/
 def ownRequest (p : Loc) (r : Request) : IProp GF :=
   iprop(∃ (fields : GoSlice) (addr : GoString),
-    p ↦ wandler.Request.mk r.method r.target fields r.body addr ∗
+    p ↦ wandler.Request.mk r.method r.target fields r.body r.proto addr ∗
     fields ↦* r.fields.map Field.toGo)
 
 /-- `p` points to a writer that holds the response `v`. The owner may add fields and bytes to it. -/

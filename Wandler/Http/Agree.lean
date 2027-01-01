@@ -45,20 +45,37 @@ theorem isVersion_http11 : IsVersion (ascii "HTTP/1.1") .http11 := by
   rwa [show ascii "HTTP" ++ ascii "/" ++ ascii "1" ++ ascii "." ++ ascii "1" = ascii "HTTP/1.1"
     from by decide] at this
 
+theorem digit_zero : DIGIT (ascii "0") := (digit_iff _).2 ⟨48, by decide, by decide⟩
+
+theorem isVersion_http10 : IsVersion (ascii "HTTP/1.0") .http10 := by
+  have := IsVersion.mk (name := ascii "HTTP") (major := ascii "1") (minor := ascii "0") rfl
+    digit_one digit_zero
+  rwa [show ascii "HTTP" ++ ascii "/" ++ ascii "1" ++ ascii "." ++ ascii "0" = ascii "HTTP/1.0"
+    from by decide] at this
+
 theorem Rfc9112.IsVersion.eq {bs : Bytes} {version : Version} (h : IsVersion bs version) :
-    bs = ascii "HTTP/" ++ version.major ++ ascii "." ++ version.minor := by
+    bs = version.bytes := by
   cases h with
   | @mk name major minor hname hmajor hminor =>
     rw [show name = ascii "HTTP" from hname]
-    simp [show ascii "HTTP/" = ascii "HTTP" ++ ascii "/" from by decide]
+    simp [Version.bytes, show ascii "HTTP/" = ascii "HTTP" ++ ascii "/" from by decide]
 
 theorem isVersion_http11_eq {bs : Bytes} (h : IsVersion bs .http11) : bs = ascii "HTTP/1.1" := by
   rw [h.eq]; decide
 
-/-- `readRequestLine` reads the request lines of HTTP/1.1 that Wandler supports. -/
-theorem readRequestLine_iff {line method target : Bytes} :
-    readRequestLine line = some (method, target) ↔
-      ∃ tree : Target, IsRequestLine line ⟨method, tree, .http11⟩ ∧ tree.bytes = target ∧
+/-- The two versions that Wandler supports, as bytes. -/
+theorem version_bytes {version : Version} {proto : Bytes} (h : version.bytes = proto) :
+    (version = .http11 ∨ version = .http10) → proto = ascii "HTTP/1.1" ∨ proto = ascii "HTTP/1.0" := by
+  rintro (rfl | rfl)
+  · exact .inl (by rw [← h]; decide)
+  · exact .inr (by rw [← h]; decide)
+
+/-- `readRequestLine` reads the request lines that Wandler supports, of HTTP/1.1 and HTTP/1.0. -/
+theorem readRequestLine_iff {line method target proto : Bytes} :
+    readRequestLine line = some (method, target, proto) ↔
+      ∃ (tree : Target) (version : Version),
+        IsRequestLine line ⟨method, tree, version⟩ ∧ tree.bytes = target ∧
+        version.bytes = proto ∧ (version = .http11 ∨ version = .http10) ∧
         method ≠ ascii "CONNECT" ∧ (91 : Byte) ∉ target := by
   have space : ascii " " = [32] := by decide
   constructor
@@ -79,19 +96,23 @@ theorem readRequestLine_iff {line method target : Bytes} :
         split at h
         · next hcond =>
           cases h
-          obtain ⟨⟨hne, htok, hconnect⟩, htarget, rfl⟩ := hcond
+          obtain ⟨⟨hne, htok, hconnect⟩, htarget, hversion⟩ := hcond
           obtain ⟨rfl, -⟩ := cutByte_eq_some.1 hc
           obtain ⟨rfl, -⟩ := cutByte_eq_some.1 hc'
           obtain ⟨⟨tree, hT⟩, hno⟩ := (isTarget_iff hconnect).1 htarget
-          refine ⟨tree, ?_, hT.bytes, hconnect, hno⟩
-          have := IsRequestLine.mk ((token_iff _).2 ⟨hne, htok⟩) hT isVersion_http11
-          simpa [space] using this
+          rcases hversion with rfl | rfl
+          · refine ⟨tree, .http11, ?_, hT.bytes, by decide, .inl rfl, hconnect, hno⟩
+            have := IsRequestLine.mk ((token_iff _).2 ⟨hne, htok⟩) hT isVersion_http11
+            simpa [space] using this
+          · refine ⟨tree, .http10, ?_, hT.bytes, by decide, .inr rfl, hconnect, hno⟩
+            have := IsRequestLine.mk ((token_iff _).2 ⟨hne, htok⟩) hT isVersion_http10
+            simpa [space] using this
         · cases h
-  · rintro ⟨tree, hline, hbytes, hconnect, hno⟩
+  · rintro ⟨tree, version, hline, hbytes, hproto, hversion, hconnect, hno⟩
     cases hline with
-    | @mk m t v tree' version hm hT hV =>
+    | @mk m t v tree' version' hm hT hV =>
       obtain rfl : t = target := by rw [← hT.bytes, hbytes]
-      obtain rfl := isVersion_http11_eq hV
+      obtain rfl : v = proto := by rw [hV.eq, hproto]
       obtain ⟨hne, htok⟩ := (token_iff method).1 hm
       have htarget : isTarget method t = true := (isTarget_iff hconnect).2 ⟨⟨tree, hT⟩, hno⟩
       have h32m : (32 : Byte) ∉ method := fun hmem =>
@@ -100,22 +121,24 @@ theorem readRequestLine_iff {line method target : Bytes} :
         have := isTarget_bytes htarget 32 hmem
         revert this; decide
       unfold readRequestLine
-      rw [show method ++ ascii " " ++ t ++ ascii " " ++ ascii "HTTP/1.1" =
-        method ++ 32 :: (t ++ 32 :: ascii "HTTP/1.1") by simp [space], cutByte_append h32m]
+      rw [show method ++ ascii " " ++ t ++ ascii " " ++ v =
+        method ++ 32 :: (t ++ 32 :: v) by simp [space], cutByte_append h32m]
       simp only [cutByte_append h32t]
-      rw [ite_eq_left ⟨⟨hne, htok, hconnect⟩, htarget, trivial⟩]
+      rw [ite_eq_left ⟨⟨hne, htok, hconnect⟩, htarget, version_bytes hproto hversion⟩]
 
 /-- A request line that is read has no CR and no LF. -/
-theorem readRequestLine_plain {line method target : Bytes}
-    (h : readRequestLine line = some (method, target)) : Plain line := by
-  obtain ⟨tree, hline, hbytes, hconnect, hno⟩ := readRequestLine_iff.1 h
+theorem readRequestLine_plain {line method target proto : Bytes}
+    (h : readRequestLine line = some (method, target, proto)) : Plain line := by
+  obtain ⟨tree, version, hline, hbytes, hproto, hversion, hconnect, hno⟩ := readRequestLine_iff.1 h
   cases hline with
-  | @mk m t v tree' version hm hT hV =>
+  | @mk m t v tree' version' hm hT hV =>
     obtain rfl : t = target := by rw [← hT.bytes, hbytes]
-    obtain rfl := isVersion_http11_eq hV
+    obtain rfl : v = proto := by rw [hV.eq, hproto]
     obtain ⟨-, htok⟩ := (token_iff method).1 hm
     have htarget : isTarget method t = true := (isTarget_iff hconnect).2 ⟨⟨tree, hT⟩, hno⟩
     have all : ∀ b : Byte, Rfc3986.uriClass (ascii ":@/?") b = true → b ≠ 13 ∧ b ≠ 10 := by decide
+    have hplain : Plain v := by
+      rcases version_bytes hproto hversion with rfl | rfl <;> (unfold Plain; decide)
     intro b hb
     simp only [List.mem_append] at hb
     rcases hb with (((hb | hb) | hb) | hb) | hb
@@ -123,7 +146,7 @@ theorem readRequestLine_plain {line method target : Bytes}
     · revert b; decide
     · exact all b (isTarget_bytes htarget b hb)
     · revert b; decide
-    · revert b; decide
+    · exact hplain b hb
 
 /-! ## The length of a body -/
 
@@ -208,22 +231,34 @@ theorem isBody_iff {framing : Framing} {n : Nat} (h : framing.length? = some n) 
 
 /-! ## Host -/
 
-/-- The parser's check of `Host` is the rule of RFC 9112, 3.2 for HTTP/1.1, without brackets. -/
-theorem hostValid_iff {fields : List Field} :
-    (HostValid .http11 fields ∧
+/-- The parser's check of `Host` is the rule of RFC 9112, 3.2, without brackets: in HTTP/1.0 a
+request need not have the field. -/
+theorem hostValid_iff {version : Version} (hversion : version = .http11 ∨ version = .http10)
+    {fields : List Field} :
+    (HostValid version fields ∧
         ∀ value ∈ Fields.values fields (ascii "host"), ¬ ascii "[" ⊆ value) ↔
-      (Fields.values fields (ascii "host")).length = 1 ∧
-        isHostPort ((Fields.values fields (ascii "host")).headD []) = true := by
+      hostOk version.bytes (Fields.values fields (ascii "host")) = true := by
+  have h11 : version = .http11 → version.bytes ≠ ascii "HTTP/1.0" := by rintro rfl; decide
+  have h10 : version = .http10 → version.bytes = ascii "HTTP/1.0" := by rintro rfl; decide
   generalize hvs : Fields.values fields (ascii "host") = values
+  unfold hostOk
+  simp only [Bool.and_eq_true, decide_eq_true_eq]
   constructor
   · rintro ⟨⟨hp, ho, hv⟩, hno⟩
     rw [hvs] at hp ho hv
-    match values, hp rfl, ho with
-    | [value], _, _ =>
-      exact ⟨rfl, (isHostPort_iff value).2
-        ⟨hv value (by simp), (bracket_iff value).1 (hno value (by simp))⟩⟩
-  · rintro ⟨hlen, hhost⟩
+    match values, ho with
+    | [], _ =>
+      refine ⟨⟨by simp, by decide⟩, fun _ => ?_⟩
+      rcases hversion with h | h
+      · exact absurd rfl (hp h)
+      · exact h10 h
+    | [value], _ =>
+      exact ⟨⟨by simp, (isHostPort_iff value).2
+        ⟨hv value (by simp), (bracket_iff value).1 (hno value (by simp))⟩⟩, by simp⟩
+  · rintro ⟨⟨hlen, hhost⟩, hzero⟩
     match values, hlen with
+    | [], _ =>
+      refine ⟨⟨fun h => absurd (hzero rfl) (h11 h), by simp [hvs], by simp [hvs]⟩, by simp⟩
     | [value], _ =>
       obtain ⟨hv, hno⟩ := (isHostPort_iff value).1 hhost
       refine ⟨⟨fun _ => by simp [hvs], by simp [hvs], ?_⟩, ?_⟩
@@ -274,7 +309,7 @@ theorem parse_done_iff {α : Type} {limit : Option Nat} {f : Bytes → Option (�
 
 theorem readRequestHead_eq' (head : Bytes) :
     readRequestHead head = (readLines head).bind fun x =>
-      (readRequestLine x.1).bind fun y => requestWith y.1 y.2 x.2 := by
+      (readRequestLine x.1).bind fun y => requestWith y.1 y.2.1 y.2.2 x.2 := by
   rw [readRequestHead_eq, readLines_eq]
   cases cutLine head with
   | none => rfl
@@ -287,11 +322,11 @@ theorem readRequestHead_eq' (head : Bytes) :
       simp only [Option.map_some, Option.bind_some]
       cases readRequestLine line <;> rfl
 
-theorem requestWith_iff {method target : Bytes} {fields : List Field} {r : Request} {n : Nat} :
-    requestWith method target fields = some (r, n) ↔
-      r = ⟨method, target, fields, []⟩ ∧ Fields.bodyLength fields = some n ∧ n ≤ maxBody ∧
-        (Fields.values fields (ascii "host")).length = 1 ∧
-        isHostPort ((Fields.values fields (ascii "host")).headD []) = true := by
+theorem requestWith_iff {method target proto : Bytes} {fields : List Field} {r : Request}
+    {n : Nat} :
+    requestWith method target proto fields = some (r, n) ↔
+      r = ⟨method, target, fields, [], proto⟩ ∧ Fields.bodyLength fields = some n ∧ n ≤ maxBody ∧
+        hostOk proto (Fields.values fields (ascii "host")) = true := by
   constructor
   · intro h
     unfold requestWith at h
@@ -317,36 +352,40 @@ theorem requestWith_iff {method target : Bytes} {fields : List Field} {r : Reque
 /-- The head of a request that Wandler supports: its lines, by the rules of the RFC. -/
 theorem readRequestHead_iff {head : Bytes} {r : Request} {n : Nat} :
     readRequestHead head = some (r, n) ↔
-      ∃ (start : Bytes) (lines : List Bytes) (target : Target) (framing : Framing),
+      ∃ (start : Bytes) (lines : List Bytes) (target : Target) (version : Version)
+        (framing : Framing),
         head = joinLines start lines ∧ FieldLines lines r.fields ∧
-        IsRequestLine start ⟨r.method, target, .http11⟩ ∧ target.bytes = r.target ∧ r.body = [] ∧
+        IsRequestLine start ⟨r.method, target, version⟩ ∧ target.bytes = r.target ∧
+        version.bytes = r.proto ∧ (version = .http11 ∨ version = .http10) ∧ r.body = [] ∧
         r.method ≠ ascii "CONNECT" ∧ (91 : Byte) ∉ r.target ∧
         Fields.values r.fields (ascii "transfer-encoding") = [] ∧
-        RequestFraming .http11 r.fields framing ∧ framing.length? = some n ∧ n ≤ maxBody ∧
-        HostValid .http11 r.fields ∧
+        RequestFraming version r.fields framing ∧ framing.length? = some n ∧ n ≤ maxBody ∧
+        HostValid version r.fields ∧
         ∀ value ∈ Fields.values r.fields (ascii "host"), ¬ ascii "[" ⊆ value := by
   rw [readRequestHead_eq']
   constructor
   · intro h
     obtain ⟨⟨start, fields⟩, hlines, h⟩ := Option.bind_eq_some_iff.1 h
-    obtain ⟨⟨method, target⟩, hline, h⟩ := Option.bind_eq_some_iff.1 h
+    obtain ⟨⟨method, target, proto⟩, hline, h⟩ := Option.bind_eq_some_iff.1 h
     obtain ⟨rfl, hb, hk, hhost⟩ := requestWith_iff.1 h
     obtain ⟨lines, rfl, -, hfl⟩ := readLines_iff.1 hlines
-    obtain ⟨tree, hrl, hbytes, hconnect, hno⟩ := readRequestLine_iff.1 hline
-    obtain ⟨hte, framing, hframing, hlen⟩ := (bodyLength_iff (version := .http11)).1 hb
-    obtain ⟨hhv, hnb⟩ := hostValid_iff.2 hhost
-    exact ⟨start, lines, tree, framing, rfl, hfl, hrl, hbytes, rfl, hconnect, hno, hte,
-      hframing, hlen, hk, hhv, hnb⟩
-  · rintro ⟨start, lines, target, framing, rfl, hfl, hrl, hbytes, hbody, hconnect, hno, hte,
-      hframing, hlen, hk, hhv, hnb⟩
-    have hline : readRequestLine start = some (r.method, r.target) :=
-      readRequestLine_iff.2 ⟨target, hrl, hbytes, hconnect, hno⟩
+    obtain ⟨tree, version, hrl, hbytes, hproto, hversion, hconnect, hno⟩ :=
+      readRequestLine_iff.1 hline
+    obtain ⟨hte, framing, hframing, hlen⟩ := (bodyLength_iff (version := version)).1 hb
+    subst hproto
+    obtain ⟨hhv, hnb⟩ := (hostValid_iff hversion).2 hhost
+    exact ⟨start, lines, tree, version, framing, rfl, hfl, hrl, hbytes, rfl, hversion, rfl,
+      hconnect, hno, hte, hframing, hlen, hk, hhv, hnb⟩
+  · rintro ⟨start, lines, target, version, framing, rfl, hfl, hrl, hbytes, hproto, hversion, hbody,
+      hconnect, hno, hte, hframing, hlen, hk, hhv, hnb⟩
+    have hline : readRequestLine start = some (r.method, r.target, r.proto) :=
+      readRequestLine_iff.2 ⟨target, version, hrl, hbytes, hproto, hversion, hconnect, hno⟩
     have hlines : readLines (joinLines start lines) = some (start, r.fields) :=
       readLines_iff.2 ⟨lines, rfl, readRequestLine_plain hline, hfl⟩
     rw [hlines]
     simp only [Option.bind_some, hline]
     refine requestWith_iff.2 ⟨?_, bodyLength_iff.2 ⟨hte, framing, hframing, hlen⟩, hk,
-      hostValid_iff.1 ⟨hhv, hnb⟩⟩
+      hproto ▸ (hostValid_iff hversion).1 ⟨hhv, hnb⟩⟩
     cases r
     dsimp only at hbody
     subst hbody
@@ -372,15 +411,15 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
       simp only [Parse.done.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       obtain ⟨head, hs, hlim, hf⟩ := parse_done_iff.1 hp
-      obtain ⟨start, lines, target, framing, rfl, hfl, hrl, hbytes, hbody, hconnect, hno,
-        hte, hframing, hlen, hk, hhv, hnb⟩ := readRequestHead_iff.1 hf
+      obtain ⟨start, lines, target, version, framing, rfl, hfl, hrl, hbytes, hproto, hversion,
+        hbody, hconnect, hno, hte, hframing, hlen, hk, hhv, hnb⟩ := readRequestHead_iff.1 hf
       refine ⟨joinLines start lines ++ crlf2 ++ body,
-        ⟨⟨r0.method, target, .http11⟩, r0.fields, .plain body⟩, ?_, ?_, ?_, ?_⟩
+        ⟨⟨r0.method, target, version⟩, r0.fields, .plain body⟩, ?_, ?_, ?_, ?_⟩
       · rw [splitHead_eq hs]; simp
       · rw [← section_eq]
         exact IsRequest.mk hrl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩) hhv hframing
           ((isBody_iff hlen).2 ⟨rfl, rfl⟩)
-      · refine ⟨?_, hk, rfl, hconnect, hte, ?_, hnb⟩
+      · refine ⟨?_, hk, hversion, hconnect, hte, ?_, hnb⟩
         · simp only [Option.any_some, decide_eq_false_iff_not] at hlim
           simp only [List.length_append, show crlf2.length = 4 from rfl, Body.data]
           omega
@@ -389,8 +428,8 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
           rw [hbytes]
           exact hno
       · cases r0
-        dsimp only at hbytes
-        simp [Rfc9112.Request.toRequest, hbytes, Body.data]
+        dsimp only at hbytes hproto
+        simp [Rfc9112.Request.toRequest, hbytes, hproto, Body.data]
   · rintro ⟨message, tree, rfl, hreq, hsup, rfl⟩
     cases hreq with
     | @mk startLine fieldLines bodyBytes line fields framing body hline hsection hhost hframing
@@ -399,7 +438,6 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
       obtain ⟨hhead, hbodylen, hv, hnc, hte, hnbt, hnbh⟩ := hsup
       obtain ⟨method, target, version⟩ := line
       dsimp only at hv hnc hte hnbt hnbh hhost hframing hhead hbodylen
-      subst hv
       obtain ⟨n, hlen⟩ : ∃ n, framing.length? = some n := by
         cases hframing with
         | chunked hte' => exact absurd hte hte'
@@ -408,11 +446,12 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
       obtain ⟨rfl, rfl⟩ := (isBody_iff hlen).1 hbody
       have hno : (91 : Byte) ∉ target.bytes := (bracket_iff _).1 hnbt
       have hf : readRequestHead (joinLines startLine lines) =
-          some (⟨method, target.bytes, fields, []⟩, bodyBytes.length) :=
-        readRequestHead_iff.2 ⟨startLine, lines, target, framing, rfl, hfl, hline, rfl, rfl,
-          hnc, hno, hte, hframing, hlen, hbodylen, hhost, hnbh⟩
+          some (⟨method, target.bytes, fields, [], version.bytes⟩, bodyBytes.length) :=
+        readRequestHead_iff.2 ⟨startLine, lines, target, version, framing, rfl, hfl, hline, rfl,
+          rfl, hv, rfl, hnc, hno, hte, hframing, hlen, hbodylen, hhost, hnbh⟩
       have hstart : Plain startLine :=
-        readRequestLine_plain (readRequestLine_iff.2 ⟨target, hline, rfl, hnc, hno⟩)
+        readRequestLine_plain
+          (readRequestLine_iff.2 ⟨target, version, hline, rfl, rfl, hv, hnc, hno⟩)
       have hs : splitHead (startLine ++ crlf ++ lines.flatMap (· ++ crlf) ++ crlf ++ bodyBytes ++
           rest) = some (joinLines startLine lines, bodyBytes ++ rest) := by
         rw [section_eq, List.append_assoc]
