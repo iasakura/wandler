@@ -82,4 +82,10 @@ theorem encode_ok (limit : Nat) (table : Table) (fields : List Field) :
   | nil => exact .nil
   | cons field fields ih => exact .cons (encodeField_ok _ field) ih
 
+/-- 4.2: a block that begins with the maximum size 0 is right after every change of the limit. -/
+theorem encode_signals (lowest : Nat) (table : Table) (fields : List Field) :
+    Signals lowest table (encode fields) :=
+  .inr ⟨[0b001_00000], fields.flatMap encodeField, 0, rfl, .short (by decide) (by decide),
+    Nat.zero_le _⟩
+
 end Wandler.Hpack

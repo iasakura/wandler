@@ -35,7 +35,7 @@ variable {Table : Type}
 /-- What of the client's side the server reads when it sends, after more pieces of the client: it
 has only grown. Streams that were not idle are not idle, requests that had arrived have arrived, a
 client that might wait for 100 Continue on a stream still might, the settings that had arrived are
-there, and the windows and the PING frames are not fewer. -/
+there, and the windows, the content that has arrived and the PING frames are not fewer. -/
 structure ClientSide.Grows (before after : ClientSide Table) : Prop where
   lastStream : before.lastStream ≤ after.lastStream
   requests : ∀ stream request, ¬ before.Idle stream → before.requests stream = some request →
@@ -44,6 +44,7 @@ structure ClientSide.Grows (before after : ClientSide Table) : Prop where
   settings : ∃ more, after.settings = before.settings ++ more
   credit : before.credit ≤ after.credit
   streamCredit : ∀ stream, before.streamCredit stream ≤ after.streamCredit stream
+  received : ∀ stream, before.received stream ≤ after.received stream
   pings : ∀ data, before.pings.count data ≤ after.pings.count data
 
 theorem ClientSide.Grows.refl (client : ClientSide Table) : client.Grows client where
@@ -53,6 +54,7 @@ theorem ClientSide.Grows.refl (client : ClientSide Table) : client.Grows client 
   settings := ⟨[], (List.append_nil _).symm⟩
   credit := Nat.le_refl _
   streamCredit _ := Nat.le_refl _
+  received _ := Nat.le_refl _
   pings _ := Nat.le_refl _
 
 theorem ClientSide.Grows.not_idle {before after : ClientSide Table} (grows : before.Grows after)
@@ -73,6 +75,7 @@ theorem ClientSide.Grows.trans {first second third : ClientSide Table}
     exact ⟨more ++ more', by rw [isThird, isSecond, List.append_assoc]⟩
   credit := Nat.le_trans one.credit two.credit
   streamCredit stream := Nat.le_trans (one.streamCredit stream) (two.streamCredit stream)
+  received stream := Nat.le_trans (one.received stream) (two.received stream)
   pings data := Nat.le_trans (one.pings data) (two.pings data)
 
 /-- A step that changes the request of one stream, which had not arrived or was idle. -/
@@ -86,7 +89,9 @@ theorem ClientSide.Grows.setRequest {client after : ClientSide Table} {stream : 
     (settings : after.settings = client.settings) (credit : after.credit = client.credit)
     (streamCredit : after.streamCredit = client.streamCredit) (pings : after.pings = client.pings)
     (expecting : ∀ other ∈ client.expecting, other ∈ after.expecting :=
-      by exact fun _ isExpecting => isExpecting) :
+      by exact fun _ isExpecting => isExpecting)
+    (received : ∀ other, client.received other ≤ after.received other :=
+      by exact fun _ => Nat.le_refl _) :
     client.Grows after where
   lastStream := last
   requests other found opened isFound arrived := by
@@ -100,7 +105,21 @@ theorem ClientSide.Grows.setRequest {client after : ClientSide Table} {stream : 
   settings := ⟨[], by rw [settings, List.append_nil]⟩
   credit := Nat.le_of_eq credit.symm
   streamCredit other := Nat.le_of_eq (congrFun streamCredit other).symm
+  received := received
   pings data := Nat.le_of_eq (congrArg (List.count data) pings).symm
+
+/-- Content that arrives lets what has arrived grow. -/
+theorem ClientSide.takes_received (client : ClientSide Table) (stream length other : Nat) :
+    client.received other ≤ (client.takes stream length).received other := by
+  show client.received other ≤
+    if other = 0 ∨ other = stream then client.received other + length else client.received other
+  split
+  · exact Nat.le_add_right _ _
+  · exact Nat.le_refl _
+
+theorem ClientSide.takes_grows (client : ClientSide Table) (stream length : Nat) :
+    client.Grows (client.takes stream length) :=
+  { ClientSide.Grows.refl client with received := client.takes_received stream length }
 
 variable {limits : Limits} {hpack : Compression}
 
@@ -137,13 +156,16 @@ theorem Receives.grows {state : State hpack.Table} {piece : Piece}
     exact .setRequest (Nat.le_refl _) rfl (started isRequest) rfl rfl rfl rfl
   | headersAfterEnd isStarted isBlock notIdle isRequest notStarted =>
     exact { ClientSide.Grows.refl state.client with }
-  | dataDiscarded isStarted notIdle notStarted => exact .refl _
+  | dataDiscarded isStarted notIdle notStarted => exact state.client.takes_grows _ _
   | content isStarted notIdle isRequest fits =>
     exact .setRequest (Nat.le_refl _) rfl (started isRequest) rfl rfl rfl rfl
+      (received := state.client.takes_received _ _)
   | contentTooLong isStarted notIdle isRequest long =>
     exact .setRequest (Nat.le_refl _) rfl (started isRequest) rfl rfl rfl rfl
+      (received := state.client.takes_received _ _)
   | lastContent isStarted notIdle isRequest arrives =>
     exact .setRequest (Nat.le_refl _) rfl (started isRequest) rfl rfl rfl rfl
+      (received := state.client.takes_received _ _)
   | resetBeforeEnd isStarted notIdle isRequest =>
     exact .setRequest (Nat.le_refl _) rfl (started isRequest) rfl rfl rfl rfl
   | resetAfterEnd isStarted notIdle notStarted => exact .refl _
@@ -246,30 +268,40 @@ theorem Sends.of_grows {state : State hpack.Table} {client : ClientSide hpack.Ta
   | settings allowed => exact .settings allowed
   | settingsAck started pending =>
     obtain ⟨more, isMore⟩ := grows.settings
-    refine .settingsAck started ?_
-    show state.server.acknowledged < client.settings.length
-    rw [isMore, List.length_append]
-    exact Nat.lt_of_lt_of_le pending (Nat.le_add_right _ _)
-  | interim started may isBlock =>
-    exact .interim started (may.grows grows) (peer ▸ isBlock)
-  | responseHead started answers isNone isBlock isResponse =>
-    exact .responseHead started (answers.grows grows) isNone (peer ▸ isBlock) isResponse
-  | responseWithoutContent started answers isNone isBlock isResponse =>
-    exact .responseWithoutContent started (answers.grows grows) isNone (peer ▸ isBlock) isResponse
-  | content started answers isOpen fitsStream fits =>
+    have same : client.settings.getD state.server.acknowledged {} =
+        state.client.settings.getD state.server.acknowledged {} := by
+      simp only [isMore, List.getD_eq_getElem?_getD, List.getElem?_append_left pending]
+    have sends := Sends.settingsAck (hpack := hpack) (state := { state with client }) started (by
+      show state.server.acknowledged < client.settings.length
+      rw [isMore, List.length_append]
+      exact Nat.lt_of_lt_of_le pending (Nat.le_add_right _ _))
+    dsimp only at sends
+    rwa [same] at sends
+  | interim started may isBlock signals =>
+    exact peer ▸ .interim started (may.grows grows) (peer ▸ isBlock) signals
+  | responseHead started answers isNone isBlock signals isResponse =>
+    exact peer ▸
+      .responseHead started (answers.grows grows) isNone (peer ▸ isBlock) signals isResponse
+  | responseWithoutContent started answers isNone isBlock signals isResponse =>
+    exact peer ▸
+      .responseWithoutContent started (answers.grows grows) isNone (peer ▸ isBlock) signals isResponse
+  | content started answers isOpen fitsStream fits goesOn =>
     exact .content started (answers.grows grows) isOpen
-      (Int.le_trans fitsStream (streamWindow _)) (Int.le_trans fits window)
+      (Int.le_trans fitsStream (streamWindow _)) (Int.le_trans fits window) goesOn
   | lastContent started answers isOpen fits isResponse =>
     exact .lastContent started (answers.grows grows) isOpen
       (fits.imp (fun both => ⟨Int.le_trans both.1 (streamWindow _), Int.le_trans both.2 window⟩)
         id)
       isResponse
-  | reset started notIdle => exact .reset started (grows.not_idle notIdle)
+  | reset started notIdle notRefused => exact .reset started (grows.not_idle notIdle) notRefused
   | pingAck started owed =>
     exact .pingAck started (Nat.lt_of_lt_of_le owed (grows.pings _))
-  | goaway started notHigher => exact .goaway started notHigher
-  | windowUpdate started allowed =>
-    exact .windowUpdate started (allowed.imp id grows.not_idle)
+  | goaway started notHigher notBelow => exact .goaway started notHigher notBelow
+  | @windowUpdate stream increment started allowed small =>
+    exact .windowUpdate started (allowed.imp id grows.not_idle) (by
+      have := grows.received stream
+      dsimp only
+      omega)
 
 /-- What the server may send does not become less when a piece of the client arrives: the server
 may send the same piece, and it does the same to the server's side and shows the same parts. -/
@@ -290,18 +322,18 @@ theorem Sends.ignores {state : State hpack.Table} {out : Piece} {server : Server
   cases sends with
   | settings allowed => exact ignored
   | settingsAck started pending => exact ignored
-  | interim started may isBlock => exact ignored
-  | responseHead started answers isNone isBlock isResponse => exact ignored
-  | responseWithoutContent started answers isNone isBlock isResponse => exact ignored
-  | content started answers isOpen fitsStream fits => exact ignored
+  | interim started may isBlock signals => exact ignored
+  | responseHead started answers isNone isBlock signals isResponse => exact ignored
+  | responseWithoutContent started answers isNone isBlock signals isResponse => exact ignored
+  | content started answers isOpen fitsStream fits goesOn => exact ignored
   | lastContent started answers isOpen fits isResponse => exact ignored
-  | reset started notIdle => exact ignored.imp (List.mem_cons_of_mem _) id
+  | reset started notIdle notRefused => exact ignored.imp (List.mem_cons_of_mem _) id
   | pingAck started owed => exact ignored
-  | @goaway lastStream code debug started notHigher =>
+  | @goaway lastStream code debug started notHigher notBelow =>
     rcases ignored with wasReset | ⟨last, isLast, below⟩
     · exact .inl wasReset
     · exact .inr ⟨lastStream, rfl, Nat.lt_of_le_of_lt (notHigher last isLast) below⟩
-  | windowUpdate started allowed => exact ignored
+  | windowUpdate started allowed small => exact ignored
 
 /-- A request that a server hears which ignores more streams is the same, or none. -/
 theorem hears_of_ignores {before after : ServerSide Table}

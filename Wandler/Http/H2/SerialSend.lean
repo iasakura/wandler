@@ -41,9 +41,12 @@ theorem Serial.AgreesWithout.encodes {state : State Table} {serial : Serial Tabl
 theorem elsewhere_server {stream : Nat} {state : State Table} {server : ServerSide Table}
     (responses : ∀ other, other ≠ stream → server.responses other = state.server.responses other)
     (sent : ∀ other, other ≠ stream → server.streamSent other = state.server.streamSent other)
-    (ignores : ∀ other, other ≠ stream → server.Ignores other → state.server.Ignores other) :
+    (ignores : ∀ other, other ≠ stream → server.Ignores other → state.server.Ignores other)
+    (granted : ∀ other, other ≠ stream →
+      server.granted other = state.server.granted other := by exact fun _ _ => rfl) :
     Elsewhere stream state { state with server } :=
-  ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, responses, sent, ignores⟩
+  ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _, responses, sent,
+    granted, ignores⟩
 
 /-! ## The connection -/
 
@@ -66,6 +69,9 @@ theorem Serial.Agrees.start (hpack : Compression) {streams : Nat} (small : strea
         reset := by simp [State.initial]
         continued := by simp [State.initial]
         unopened := fun _ _ => ⟨rfl, rfl⟩
+        lastResponse := Nat.le_refl _
+        ungranted := fun _ _ => rfl
+        granted := by simp [State.initial, Serial.new]
         acknowledged := rfl
         initial := rfl
         maxFrame := rfl
@@ -83,10 +89,11 @@ theorem Serial.Agrees.sendSettingsAck {state : State hpack.Table} {serial : Seri
     (agrees : serial.Agrees
       ⟨state.client, { state.server with acknowledged := state.server.acknowledged + 1 }⟩) :
     ∃ server, MaySendAll hpack state Frame.settingsAck.encode server [] ∧
-      serial.Agrees { state with server } :=
-  ⟨_, .one (.frame rfl trivial (by simp [Frame.payloadLength, Frame.encode, writeFrame_length])
+      serial.Agrees { state with server } := by
+  refine ⟨_, .one (.frame rfl trivial (by simp [Frame.payloadLength, Frame.encode, writeFrame_length])
     (by simp [Frame.payloadLength, Frame.encode, writeFrame_length])) (.settingsAck greeted new),
-    agrees⟩
+    agrees.others (stream := 0) rfl { agrees.toAgreesWithout with window := agrees.window }
+      agrees.ne_zero (elsewhere_server (fun _ _ => rfl) (fun _ _ => rfl) fun _ _ => id)⟩
 
 /-- 6.7: the server answers a PING frame that it has read. -/
 theorem Serial.Agrees.sendPong {state : State hpack.Table} {serial : Serial hpack.Table}
@@ -107,26 +114,71 @@ theorem Serial.Agrees.sendPong {state : State hpack.Table} {serial : Serial hpac
           · next same => rw [← beq_iff_eq.1 same]; exact less
           · omega }
 
-/-- 6.8: the server ends the connection. -/
+/-- 6.8: the server ends the connection. It names the last stream that the client has opened. -/
 theorem Serial.Agrees.sendGoaway {state : State hpack.Table} {serial : Serial hpack.Table}
-    (agrees : serial.Agrees state) {last code : Nat} (isLast : last < 2 ^ 31)
-    (isCode : code < 2 ^ 32) :
-    ∃ server, MaySendAll hpack state (Frame.goaway last code []).encode server [] := by
-  refine ⟨_, .one (agrees.encodes rfl ⟨isLast, isCode⟩ ?_)
-    (.goaway agrees.greeted (by rw [agrees.noGoaway]; simp))⟩
+    (agrees : serial.Agrees state) {code : Nat} (isCode : code < 2 ^ 32) :
+    ∃ server, MaySendAll hpack state (Frame.goaway serial.last code []).encode server [] := by
+  refine ⟨_, .one (agrees.encodes rfl ⟨agrees.bounds.1, isCode⟩ ?_)
+    (.goaway agrees.greeted (by rw [agrees.noGoaway]; simp) agrees.lastResponse)⟩
   simp [Frame.payloadLength, Frame.encode, writeFrame_length, toUint_length]
 
-/-- 6.9: the server lets the client send more content, on the connection or on a stream that the
-client has opened. -/
+/-- 6.9: the server lets the client send as many octets again on the connection as it has read, and
+those of the next DATA frame, which has `ahead` octets. -/
 theorem Serial.Agrees.sendWindow {state : State hpack.Table} {serial : Serial hpack.Table}
-    (agrees : serial.Agrees state) {stream increment : Nat} (isStream : stream < 2 ^ 31)
+    (agrees : serial.Agrees state) {increment ahead : Nat}
     (isIncrement : increment ≠ 0 ∧ increment < 2 ^ 31)
-    (opened : stream = 0 ∨ byClient stream ∧ stream ≤ serial.last) :
-    MaySendAll hpack state (Frame.windowUpdate stream increment).encode state.server [] := by
-  refine .one (agrees.encodes rfl ⟨isStream, isIncrement⟩ ?_)
-    (.windowUpdate agrees.greeted (opened.imp id fun ⟨client, le⟩ =>
-      not_idle_iff.2 ⟨client, by rw [agrees.last]; exact Nat.not_lt.2 le⟩))
-  simp [Frame.payloadLength, Frame.encode, writeFrame_length, toUint_length]
+    (read : (increment : Int) ≤ serial.consumed + ahead) (few : ahead ≤ 16384) :
+    ∃ server, MaySendAll hpack state (Frame.windowUpdate 0 increment).encode server [] ∧
+      { serial with consumed := -ahead }.Agrees { state with server } := by
+  have granted := agrees.granted
+  refine ⟨_, .one (agrees.encodes rfl ⟨by decide, isIncrement⟩ ?_)
+    (.windowUpdate agrees.greeted (.inl rfl) ?_), ?_⟩
+  · simp [Frame.payloadLength, Frame.encode, writeFrame_length, toUint_length]
+  · show ((65535 : Nat) + state.server.granted 0 + increment : Int) ≤ (2 ^ 31 - 1 : Nat) + _
+    omega
+  · refine agrees.others (stream := 0) rfl ?_ agrees.ne_zero
+      (elsewhere_server (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => id)
+        fun other ne => by simp [ne])
+    exact
+      { agrees.toAgreesWithout with
+        ungranted := fun other (above : serial.last < other) => by
+          have ne : other ≠ 0 := by omega
+          simpa [ne] using agrees.ungranted other above
+        window := agrees.window
+        granted := by
+          simp only [↓reduceIte]
+          omega }
+
+/-- 6.9: the server lets the client send as many octets again on a stream as it has read. -/
+theorem Serial.Agrees.sendStreamWindow {state : State hpack.Table} {serial : Serial hpack.Table}
+    {front back : List Kept} {kept : Kept} (agrees : serial.Agrees state)
+    (isAt : serial.streams = front ++ kept :: back) {increment : Nat}
+    (isIncrement : increment ≠ 0 ∧ increment < 2 ^ 31) (read : increment ≤ kept.consumed) :
+    ∃ server, MaySendAll hpack state (Frame.windowUpdate kept.stream increment).encode server [] ∧
+      (serial.keep (front ++ { kept with consumed := 0 } :: back)).Agrees { state with server } := by
+  have right := agrees.at isAt
+  have granted := right.granted
+  have mem : kept ∈ serial.streams := by rw [isAt]; simp
+  have small := Nat.lt_of_le_of_lt (agrees.stream_le mem) agrees.bounds.1
+  refine ⟨_, .one (agrees.encodes rfl ⟨small, isIncrement⟩ ?_)
+    (.windowUpdate agrees.greeted (.inr right.opened) ?_), ?_⟩
+  · simp [Frame.payloadLength, Frame.encode, writeFrame_length, toUint_length]
+  · show ((65535 : Nat) + state.server.granted kept.stream + increment : Int) ≤
+      (2 ^ 31 - 1 : Nat) + _
+    omega
+  · refine agrees.update isAt rfl ?_ rfl
+      (elsewhere_server (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => id)
+        fun other ne => by simp [ne])
+      ⟨right.opened, right.credit, right.sent, by simp only [↓reduceIte]; omega, right.progress⟩
+    exact
+      { agrees.toAgreesWithout with
+        ungranted := fun other (above : serial.last < other) => by
+          have ne : other ≠ kept.stream := by have := agrees.stream_le mem; omega
+          simpa [ne] using agrees.ungranted other above
+        window := agrees.window
+        granted := by
+          have := agrees.granted
+          simpa [right.ne_zero.symm] using this }
 
 /-! ## Streams -/
 
@@ -143,14 +195,25 @@ theorem Serial.Agrees.discard {state : State Table} {serial : Serial Table}
     (serial.keep (front ++ { kept with progress := .discarding } :: back)).Agrees state := by
   have right := agrees.at isAt
   exact agrees.update isAt rfl { agrees.toAgreesWithout with } rfl
-    ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ _ => rfl, fun _ _ => rfl,
-      fun _ _ => id⟩ ⟨right.opened, right.credit, right.sent, right.known⟩
+    ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _,
+      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id⟩
+    ⟨right.opened, right.credit, right.sent, right.granted, right.known⟩
 
-/-- 6.4: the server resets a stream. What the client still sends on it is discarded. -/
+/-- The server has not begun the response of a stream whose message it reads or has just read. -/
+theorem Progress.Agrees.unanswered {state : State Table} {stream : Nat} {progress : Progress}
+    (agrees : progress.Agrees state stream) (notPast : ¬ progress.Past) :
+    state.server.responses stream = .none := by
+  cases progress with
+  | receiving | arrived => exact agrees.2.1
+  | sending | discarding => exact absurd trivial notPast
+
+/-- 6.4: the server resets a stream. What the client still sends on it is discarded. 8.7: it does not
+refuse a stream whose response has begun. -/
 theorem Serial.Agrees.sendReset {state : State hpack.Table} {serial : Serial hpack.Table}
     {front back : List Kept} {kept : Kept} (agrees : serial.Agrees state)
     (isAt : serial.streams = front ++ kept :: back)
-    {code : Nat} (isCode : code < 2 ^ 32) :
+    {code : Nat} (isCode : code < 2 ^ 32)
+    (notRefused : code = ErrorCode.refusedStream.toNat → ¬ kept.progress.Past) :
     ∃ server, MaySendAll hpack state (Frame.rstStream kept.stream code).encode server [] ∧
       (serial.keep (front ++ { kept with progress := .discarding } :: back)).Agrees
         { state with server } := by
@@ -158,11 +221,12 @@ theorem Serial.Agrees.sendReset {state : State hpack.Table} {serial : Serial hpa
   have right := agrees.streams kept mem
   obtain ⟨nonzero, small⟩ := agrees.isStream mem
   refine ⟨_, .one (agrees.encodes rfl ⟨nonzero, small, isCode⟩ ?_)
-    (.reset agrees.greeted right.opened), ?_⟩
+    (.reset agrees.greeted right.opened fun refused =>
+      right.progress.unanswered (notRefused refused)), ?_⟩
   · simp [Frame.payloadLength, Frame.encode, writeFrame_length, toUint_length]
   · refine agrees.update isAt rfl ?_ rfl
       (elsewhere_server (fun _ _ => rfl) (fun _ _ => rfl) fun other ne => ?_)
-      ⟨right.opened, right.credit, right.sent, right.known⟩
+      ⟨right.opened, right.credit, right.sent, right.granted, right.known⟩
     · exact
         { agrees.toAgreesWithout with
           reset := fun other mem' => by
@@ -176,13 +240,14 @@ theorem Serial.Agrees.sendReset {state : State hpack.Table} {serial : Serial hpa
 /-- 6.4: the server resets a stream that it does not keep. -/
 theorem Serial.Agrees.sendResetElsewhere {state : State hpack.Table} {serial : Serial hpack.Table}
     (agrees : serial.Agrees state) {stream code : Nat} (isCode : code < 2 ^ 32)
-    (opened : byClient stream ∧ stream ≤ serial.last)
+    (notRefused : code ≠ ErrorCode.refusedStream.toNat) (opened : byClient stream ∧ stream ≤ serial.last)
     (absent : ∀ kept ∈ serial.streams, kept.stream ≠ stream) :
     ∃ server, MaySendAll hpack state (Frame.rstStream stream code).encode server [] ∧
       serial.Agrees { state with server } := by
   refine ⟨_, .one (agrees.encodes rfl ⟨?_, Nat.lt_of_le_of_lt opened.2 agrees.bounds.1, isCode⟩ ?_)
     (.reset agrees.greeted (not_idle_iff.2
-      ⟨opened.1, by rw [agrees.last]; exact Nat.not_lt.2 opened.2⟩)), ?_⟩
+      ⟨opened.1, by rw [agrees.last]; exact Nat.not_lt.2 opened.2⟩)
+      fun refused => absurd refused notRefused), ?_⟩
   · rintro rfl; exact absurd opened.1 (by decide)
   · simp [Frame.payloadLength, Frame.encode, writeFrame_length, toUint_length]
   · refine agrees.others rfl ?_ absent
@@ -202,13 +267,14 @@ theorem Serial.Agrees.sendContinue {state : State hpack.Table} {serial : Serial 
     (agrees : serial.Agrees state) {stream : Nat} (may : state.MayContinue stream)
     (isStream : stream ≠ 0 ∧ stream ≤ serial.last) {block : Bytes} {encoder : hpack.Table}
     (isBlock : hpack.IsFieldBlock state.peer.headerTableSize state.server.encoder block
-      continueSection encoder) :
+      continueSection encoder)
+    (signals : hpack.Signals state.server.lowestTable state.server.encoder block) :
     ∃ server, MaySendAll hpack state (encodeBlock stream false block serial.maxFrame) server [] ∧
       serial.Agrees { state with server } := by
   refine ⟨_, .one (.block ⟨isStream.1, Nat.lt_of_le_of_lt isStream.2 agrees.bounds.1⟩
     ⟨by have := agrees.sizes.1; omega, agrees.sizes.2⟩
     (by rw [agrees.peer, agrees.maxFrame]; exact Nat.le_refl _))
-    (.interim agrees.greeted may isBlock), ?_⟩
+    (.interim agrees.greeted may isBlock signals), ?_⟩
   refine agrees.others (stream := 0) rfl ?_ agrees.ne_zero
     (elsewhere_server (fun _ _ => rfl) (fun _ _ => rfl) fun _ _ => id)
   exact
@@ -244,6 +310,7 @@ theorem Serial.Agrees.sendHead {state : State hpack.Table} {serial : Serial hpac
     {encoder : hpack.Table} {response : Response}
     (isBlock : hpack.IsFieldBlock state.peer.headerTableSize state.server.encoder block fields
       encoder)
+    (signals : hpack.Signals state.server.lowestTable state.server.encoder block)
     (isResponse : IsResponse (RequestState.arrived request).method fields content response) :
     ∃ server, MaySendAll hpack state
         (encodeBlock kept.stream (decide (content = [])) block serial.maxFrame) server
@@ -267,29 +334,30 @@ theorem Serial.Agrees.sendHead {state : State hpack.Table} {serial : Serial hpac
         (state'.server.Ignores kept.stream → state.server.Ignores kept.stream) →
         progress.Agrees state' kept.stream) →
       (serial.keep (front ++ { kept with progress } :: back)).Agrees
-        { state with server :=
-          { state.server with encoder }.setResponse kept.stream answer } := by
+        ⟨state.client, { state.server with
+          encoder, lowestTable := state.peer.headerTableSize }.setResponse kept.stream answer⟩ := by
     intro answer progress isRight
     refine agrees.update isAt rfl ?_ rfl
       (elsewhere_server (fun other ne => by simp [ServerSide.setResponse, ne]) (fun _ _ => rfl)
         fun _ _ => id)
-      ⟨right.opened, right.credit, right.sent,
+      ⟨right.opened, right.credit, right.sent, right.granted,
         isRight _ rfl (by simp [ServerSide.setResponse]) id⟩
     exact
       { agrees.toAgreesWithout with
         unopened := fun other (above : serial.last < other) => by
           have ne : other ≠ kept.stream := by have := agrees.stream_le mem; omega
-          simpa [ServerSide.setResponse, ne] using agrees.unopened other above }
+          simpa [ServerSide.setResponse, ne] using agrees.unopened other above
+        lastResponse := Nat.max_le.2 ⟨agrees.lastResponse, agrees.stream_le mem⟩ }
   unfold leftover lastPart
   by_cases empty : content = []
   · subst empty
     simp only [↓reduceIte, decide_true]
     exact ⟨_, .one (encodes _) (.responseWithoutContent agrees.greeted answers unanswered isBlock
-      isResponse), keeps .ended .discarding fun state' client _ _ =>
+      signals isResponse), keeps .ended .discarding fun state' client _ _ =>
         ⟨_, by rw [client]; exact isRequest⟩⟩
   · simp only [ite_eq_right empty, decide_eq_false empty]
     exact ⟨_, .one (encodes _) (.responseHead agrees.greeted answers unanswered isBlock
-      isResponse), keeps (.started fields []) (.sending request response content)
+      signals isResponse), keeps (.started fields []) (.sending request response content)
         fun state' client isAnswer ignores =>
           ⟨by rw [client]; exact isRequest, fun ignored => heard (ignores ignored), empty,
             fields, [], isAnswer, isResponse⟩⟩
@@ -361,12 +429,13 @@ theorem Serial.Agrees.sendData {state : State hpack.Table} {serial : Serial hpac
       (elsewhere_server (fun other ne => by simp [ServerSide.setResponse, ne])
         (fun other ne => by simp [ServerSide.setResponse, ne]) fun _ _ => id)
       ⟨right.opened, right.credit, by simp [ServerSide.setResponse, length, right.sent],
-        isRight _ rfl (by simp [ServerSide.setResponse]) id⟩
+        right.granted, isRight _ rfl (by simp [ServerSide.setResponse]) id⟩
     exact
       { agrees.toAgreesWithout with
         unopened := fun other (above : serial.last < other) => by
           have ne : other ≠ kept.stream := by have := agrees.stream_le mem; omega
           simpa [ServerSide.setResponse, ne] using agrees.unopened other above
+        lastResponse := Nat.max_le.2 ⟨agrees.lastResponse, agrees.stream_le mem⟩
         window := by
           have := agrees.window
           unfold State.window at this ⊢
@@ -385,7 +454,7 @@ theorem Serial.Agrees.sendData {state : State hpack.Table} {serial : Serial hpac
       (.inl ⟨inStream, inConnection⟩) whole), keeps .ended .discarding fun state' client _ _ =>
         ⟨_, by rw [client]; exact isRequest⟩⟩
   · simp only [ite_eq_right empty, decide_eq_false empty, List.append_nil]
-    exact ⟨_, .one (encodes _) (.content agrees.greeted answers started inStream inConnection),
+    exact ⟨_, .one (encodes _) (.content agrees.greeted answers started inStream inConnection whole),
       keeps (.started fields (content ++ rest.take size))
         (.sending request response (rest.drop size)) fun state' client isAnswer ignores =>
           ⟨by rw [client]; exact isRequest, fun ignored => heard (ignores ignored), empty,

@@ -82,6 +82,34 @@ def nextStep (maxBlock : Nat) (receiving : Option Unfinished) (octets : Bytes) :
       | none => .more
       | some (raw, rest) => frameStep maxBlock receiving raw rest
 
+/-- 8.7: no error of a stream that the reader finds says that the server has refused the stream. -/
+theorem nextStep_notRefused {maxBlock stream : Nat} {code : ErrorCode}
+    {receiving : Option Unfinished} {octets rest : Bytes}
+    (step : nextStep maxBlock receiving octets = .streamError stream code rest) :
+    code ≠ .refusedStream := by
+  have reads : ∀ {raw : RawFrame}, readFrame raw = .error (.stream stream code) →
+      code ≠ .refusedStream := by
+    intro raw reads
+    unfold readFrame at reads
+    repeat' split at reads
+    all_goals
+      try unfold readData at reads
+      try unfold readHeaders at reads
+      try unfold readPriorityFrame at reads
+      try unfold readRstStream at reads
+      try unfold readSettingsFrame at reads
+      try unfold readPushPromise at reads
+      try unfold readPing at reads
+      try unfold readGoaway at reads
+      try unfold readWindowUpdate at reads
+      try unfold readContinuation at reads
+      repeat' split at reads
+      all_goals cases reads <;> decide
+  unfold nextStep frameStep at step
+  repeat' split at step
+  all_goals cases step
+  next isError _ => exact reads isError
+
 /-! ## What is read fits the words of a program -/
 
 /-- The numbers of a frame that has arrived are as large as their fields allow, and its payload has

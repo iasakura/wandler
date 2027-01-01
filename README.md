@@ -83,7 +83,7 @@ of these relations that Wandler supports.
 | The Go package `hpack` does the same: its decoder accepts a block exactly if the specification does, and returns what the block says. If that is larger than the limit of the caller, it says so instead, and its table is still right for the next block, so that a server can refuse the request and keep the connection. Its encoder writes the block of the Lean one (`Wandler/Proof/Hpack.lean`) | proved |
 | HTTP/2 frames, as relations that follow RFC 9113 rule by rule (`Wandler/Http/H2/Frame.lean`): bytes are at most one frame, a frame has a layout or one of the errors of layout that the RFC names, and what a sender writes is read back (`Wandler/Http/H2/FrameFacts.lean`) | proved |
 | The Go package `h2` reads and writes these frames. Its reader gets octets in any pieces, and each call of `Next` does one step of the specification: the frame, or the error of its layout, or the field block that HEADERS and CONTINUATION frames make (`wp_Reader_Next` in `Wandler/Proof/H2.lean`). A frame that is too long and a field block over the limit of the server end the connection. The steps together are what `receive` reads (`Reading.readAll_step` in `Wandler/Http/H2/Step.lean`), and a field block that the package writes is read as one block (`wp_EncodeBlock`, `Reading.send_block` in `Wandler/Http/H2/Block.lean`) | proved |
-| HTTP/2 messages and connections: which fields are a request or a response, the state of a connection, what each frame of the client does to it, and which frames a server may send (`Wandler/Http/H2/Message.lean`, `Connection.lean`). A server may send 100 Continue to a client that may wait for it, also after the content has arrived, which it may not know yet. The state has a side that only the client's frames change and a side that only the server's frames change, so that a server that has not yet read what has arrived can still tell what it may send. For that, the rules are more lenient than RFC 9113 in three places, which `Connection.lean` lists | defined, for review |
+| HTTP/2 messages and connections: which fields are a request or a response, the state of a connection, what each frame of the client does to it, and which frames a server may send (`Wandler/Http/H2/Message.lean`, `Connection.lean`). A server may send 100 Continue to a client that may wait for it, also after the content has arrived, which it may not know yet. The state has a side that only the client's frames change and a side that only the server's frames change, so that a server that has not yet read what has arrived can still tell what it may send. For that, the rules are more lenient than RFC 9113 in four places, which `Connection.lean` lists | defined, for review |
 | In every state of an HTTP/2 connection, exactly one thing happens for each frame of the client: some rule applies, and all rules that apply agree (`receive_receives`, `Receives.unique` in `Wandler/Http/H2/ConnectionFacts.lean`). What the server may send is determined too (`Sends.unique`) | proved |
 | The rules of an HTTP/2 connection are made for a server that has not yet read what has arrived: what it may send does not become less when a frame of the client arrives (`Sends.stable`), whether a frame of the client is a connection error does not depend on what the server has sent, and a frame that the server reads after it has sent something completes the request that arrived, or none (`Receives.after_send` in `Wandler/Http/H2/Stable.lean`) | proved |
 | The HTTP history of connections that speak HTTP/2, read off the bytes received and sent, for a server with given limits (`h2Of` in `Wandler/Http/H2/History.lean`). A message that is too long is refused with the reason as soon as that is clear, as in HTTP/1.1. HTTP/2 has no bytes of a head, so the limit is on the size of the header fields as RFC 9113, 6.5.2 counts it, with 32 bytes for each field. A trailer section has the same limit, by itself | defined, for review |
@@ -95,7 +95,7 @@ of these relations that Wandler supports.
 | In HTTP/2, what Wandler writes for a response is read as what a client gets of it: the response, or for a `HEAD` request the response without its content. A response with the status 204 or 304 has no content and no `content-length` (`isResponse_responseSection` in `Wandler/Http/H2/ReadMessage.lean`) | proved |
 | The Go code for the messages of HTTP/2 (`h2message.go`). `readH2Request` makes a request from decoded header fields and content, or returns the status that refuses them, as `readRequest` does (`wp_readH2Request` in `Wandler/Proof/H2Message.lean`). `isH2Trailer` says whether fields are a trailer section (`wp_isH2Trailer`), and `h2ExpectsContinue` whether the client may wait for 100 Continue (`wp_h2ExpectsContinue`). `h2ResponseFields` writes the header section of a response, with `date` (`wp_h2ResponseFields`), and a client reads the same response of it as without (`isResponse_datedSection` in `Wandler/Http/H2/DatedSection.lean`) | proved |
 | The HTTP history of HTTP/2 connections can be run on octets: `h2Run` is `h2Of` with HPACK, as a program (`h2Run_eq` in `Wandler/Http/H2/Run.lean`). What the server may send is a function too (`sendPiece_iff` in `Wandler/Http/H2/Send.lean`) | proved |
-| The definitions of HTTP/2 and HPACK agree with an implementation that has nothing to do with Wandler. A client and the server of Go's `net/http` speak HTTP/2, and `h2Run` reads from their octets the requests that the handler got and the responses that the client got (`h2interop_test.go`). Of octets that a client may not send, `h2Run` says what that server does with them, and the test lists where the two differ and what the RFC asks for (`h2malformed_test.go`). Of frames that `h2Run` lets a server send, the client reads the same responses as `h2Run`. The test also lists frames that `h2Run` allows and the RFCs do not (`h2sends_test.go`) | tested, with `model` |
+| The definitions of HTTP/2 and HPACK agree with an implementation that has nothing to do with Wandler. A client and the server of Go's `net/http` speak HTTP/2, and `h2Run` reads from their octets the requests that the handler got and the responses that the client got (`h2interop_test.go`). Of octets that a client may not send, `h2Run` says what that server does with them, and the test lists where the two differ and what the RFC asks for (`h2malformed_test.go`). Of frames that `h2Run` lets a server send, the client reads the same responses as `h2Run`. The test also lists the frames of which it is known that `h2Run` allows them and the RFC does not (`h2sends_test.go`) | tested, with `model` |
 | The HTTP history of a server whose connections speak HTTP/1.1 or HTTP/2, each as its client chooses with its first octets (`versionOf`, `historyOf` in `Wandler/Http/Versions.lean`) | defined, for review |
 | In the history of a server of both versions, the events of a connection are what `httpOf` or `h2Of` reads of that connection alone, and the history is well-formed exactly if that of each connection is. No client can make it ill-formed (`historyOf_conn`, `historyOf_single`, `wf_iff_conns`, `wf_historyOf_snoc`, `wf_historyOf_single`, `wf_historyOf_recv` in `Wandler/Http/VersionsFacts.lean`). It can be run on octets (`historyRun_eq` in `Wandler/Http/VersionsRun.lean`) | proved |
 | A handler finds the path and the host of a request in one place, however the client names them: `Target` is a path or `*`, and there is exactly one field `host`, with a host and maybe a port (`parseRequest_forHandler` for HTTP/1.1 and `H2.forHandler` for HTTP/2, in `Wandler/Http/VersionsRequest.lean`) | proved |
@@ -258,9 +258,12 @@ ignored, and a handler cannot answer before the body has arrived.
 `ServeAll` serves clients that speak HTTP/2 too, if they start with its preface: there is no TLS, and
 no change from HTTP/1.1 to HTTP/2 on a connection. The server calls the handler for one request of a
 connection after the other, and reads nothing from the connection while the handler runs. A client
-may have 100 requests open at a time. The server keeps the bodies of all of them, so a connection can
-take 100 times the limit on a body. When the server disconnects a client, for one of the limits of time
-below or because the program stops, it does not say so with a GOAWAY frame.
+may have 100 requests open at a time. Of the body of each, it can send 65535 bytes, and more only of
+the oldest request that has not arrived yet. So a connection keeps at most 65535 bytes of each body,
+and one body of the size of the limit. In return, a client that sends several large bodies at a time
+sends them one after the other. A client that holds the oldest one back, and waits for the response to
+a later one first, can wait in vain, until the limit of time below ends the connection. That the
+server keeps to this is tested, not proved.
 
 A response has the type `text/plain; charset=utf-8` if the handler adds no `Content-Type`, and is not
 a 204 or a 304: the server does not guess the type from the body. A handler that writes HTML has to
@@ -271,9 +274,12 @@ of the theorems do not have the date. A clock that shows a time before 1970 or a
 
 The server disconnects a client that sends nothing for a minute, or takes no data of a response for
 a minute, or has not sent a whole request five minutes after it connected or after the response
-before. It serves 1000 connections at once, and other clients wait until one of them ends, so 1000
-clients that send nothing can keep others waiting for a minute. The five minutes and the 1000
-connections are defaults, and a `Config` may have others. The limits of a minute are constants
+before. On a connection of HTTP/2, the five minutes are for the oldest request that is arriving,
+from when its header fields have arrived and it is the oldest. There is no such limit while no
+request arrives, so a client that sends a ping each minute keeps its connection. It serves 1000
+connections at once, and other clients wait until one of them ends, so 1000 clients that send
+nothing can keep others waiting for a minute. The five minutes and the 1000 connections are
+defaults, and a `Config` may have others. The limits of a minute are constants
 (`tcp/internal/limit/`).
 
 When the server closes a connection after a response, it first ends only what it sends, and drops what
@@ -286,8 +292,10 @@ limits are, and none says that the server keeps them, or that the client gets th
 
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
 request, answers the requests that have begun to arrive, and returns. The limits above hold for the
-clients that it waits for. There is none for handlers. The theorems do not say which connections it
-closes, or that it returns; tests do.
+clients that it waits for. On a connection of HTTP/2, `ServeAll` refuses requests that begin after
+that, and the others have five minutes together. It ends such a connection with a GOAWAY frame, also
+when a client has taken too long, so that the client knows which requests it can send again. Handlers
+have no limit. The theorems do not say which connections it closes, or that it returns; tests do.
 
 A handler can connect to other servers with `tcp.Dial` (`tcp/dial.go`), and then has other functions to
 send and receive than the server has for its clients. Each call waits for at most a minute. The

@@ -349,7 +349,7 @@ theorem Tracks.receives {connection : Conn} {state : State hpack.Table} {piece :
       (notYet isStarted)
   | headersAfterEnd started isBlock notIdle isRequest notStarted =>
     exact Tracks.quiet (old.sameRequests rfl rfl)
-  | dataDiscarded started notIdle notStarted => exact Tracks.quiet old
+  | dataDiscarded started notIdle notStarted => exact Tracks.quiet (old.sameRequests rfl rfl)
   | content started notIdle isStarted fits =>
     exact Tracks.quiet (old.goesOn (Nat.le_refl _) (old.opened _ _ isStarted) rfl
       (notYet isStarted) not_arrived_started)
@@ -586,28 +586,28 @@ theorem Tracks.sends {connection : Conn} {state : State hpack.Table} {piece : Pi
   cases sends with
   | settings allowed => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
   | settingsAck started pending => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
-  | interim started may isBlock => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
-  | responseHead started answers isNone isBlock isResponse =>
+  | interim started may isBlock signals => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
+  | responseHead started answers isNone isBlock signals isResponse =>
     rw [sentEvent_head, ← sentEvent_nil connection]
     exact old.silent (fun _ h => h) (changed isNone nofun nofun)
-  | responseWithoutContent started answers isNone isBlock isResponse =>
+  | responseWithoutContent started answers isNone isBlock signals isResponse =>
     rw [sentEvent_headEnded]
     exact old.responds answers (by rw [isNone]; exact nofun) (fun _ h => h) rfl
-  | content started answers isOpen fitsStream fits =>
+  | content started answers isOpen fitsStream fits goesOn =>
     rw [sentEvent_data, ← sentEvent_nil connection]
     exact old.silent (fun _ h => h) (changed isOpen nofun nofun)
   | lastContent started answers isOpen fits isResponse =>
     rw [sentEvent_dataEnded]
     exact old.responds answers (by rw [isOpen]; exact nofun) (fun _ h => h) rfl
-  | reset started notIdle =>
+  | reset started notIdle notRefused =>
     exact old.silent (fun _ ignored => ignored.imp (List.mem_cons_of_mem _) id) (fun _ => Iff.rfl)
   | pingAck started owed => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
-  | @goaway lastStream code debug started notHigher =>
+  | @goaway lastStream code debug started notHigher notBelow =>
     refine old.silent (fun other ignored => ?_) (fun _ => Iff.rfl)
     rcases ignored with wasReset | ⟨last, isLast, below⟩
     · exact .inl wasReset
     · exact .inr ⟨lastStream, rfl, Nat.lt_of_le_of_lt (notHigher last isLast) below⟩
-  | windowUpdate started allowed => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
+  | windowUpdate started allowed small => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
 
 /-- Events that are not about the connection change nothing for it. -/
 theorem Tracks.elsewhere {connection : Conn} {state : State Table} {H new : List Event}

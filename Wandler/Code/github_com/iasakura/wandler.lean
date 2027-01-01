@@ -139,6 +139,10 @@ class h2Conn.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   set_decoder : ∀ (x : h2Conn) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet h2Conn.underlying go!"decoder") (PairV #x #y) (Val #(({ x with decoder' := y } : h2Conn)))
   get_dates : ∀ (x : h2Conn), go.IsGoStepPureDetTagged under (StructFieldGet h2Conn.underlying go!"dates") #x (Val #(x.dates'))
   set_dates : ∀ (x : h2Conn) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet h2Conn.underlying go!"dates") (PairV #x #y) (Val #(({ x with dates' := y } : h2Conn)))
+  get_stopping : ∀ (x : h2Conn), go.IsGoStepPureDetTagged under (StructFieldGet h2Conn.underlying go!"stopping") #x (Val #(x.stopping'))
+  set_stopping : ∀ (x : h2Conn) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet h2Conn.underlying go!"stopping") (PairV #x #y) (Val #(({ x with stopping' := y } : h2Conn)))
+  get_oldest : ∀ (x : h2Conn), go.IsGoStepPureDetTagged under (StructFieldGet h2Conn.underlying go!"oldest") #x (Val #(x.oldest'))
+  set_oldest : ∀ (x : h2Conn) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet h2Conn.underlying go!"oldest") (PairV #x #y) (Val #(({ x with oldest' := y } : h2Conn)))
   get_started : ∀ (x : h2Conn), go.IsGoStepPureDetTagged under (StructFieldGet h2Conn.underlying go!"started") #x (Val #(x.started'))
   set_started : ∀ (x : h2Conn) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet h2Conn.underlying go!"started") (PairV #x #y) (Val #(({ x with started' := y } : h2Conn)))
   get_last : ∀ (x : h2Conn), go.IsGoStepPureDetTagged under (StructFieldGet h2Conn.underlying go!"last") #x (Val #(x.last'))
@@ -154,18 +158,21 @@ class h2Conn.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   get_streams : ∀ (x : h2Conn), go.IsGoStepPureDetTagged under (StructFieldGet h2Conn.underlying go!"streams") #x (Val #(x.streams'))
   set_streams : ∀ (x : h2Conn) (y : GoSlice), go.IsGoStepPureDetTagged under (StructFieldSet h2Conn.underlying go!"streams") (PairV #x #y) (Val #(({ x with streams' := y } : h2Conn)))
   method_set : go.MethodSetIs h2Conn.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Conn.ty) [(go!"github.com/iasakura/wandler.active", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.answer", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty), Handler.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.drop", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty)] false []))), (go!"github.com/iasakura/wandler.fail", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Error.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.find", (some (go.signature.Signature [go.uint64] false [(go.GoType.PointerType h2Stream.ty)]))), (go!"github.com/iasakura/wandler.finish", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.forget", (some (go.signature.Signature [] false []))), (go!"github.com/iasakura/wandler.goaway", (some (go.signature.Signature [go.uint64] false [go.bool]))), (go!"github.com/iasakura/wandler.grant", (some (go.signature.Signature [go.uint64, go.uint64] false [go.bool]))), (go!"github.com/iasakura/wandler.ignore", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty), go.bool] false [go.bool]))), (go!"github.com/iasakura/wandler.isIdle", (some (go.signature.Signature [go.uint64] false [go.bool]))), (go!"github.com/iasakura/wandler.open", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty, (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty), go.bool, Handler.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.receive", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty, Handler.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.receiveData", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty, Handler.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.receiveHeaders", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty, Handler.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.receiveReset", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.receiveSettings", (some (go.signature.Signature [(go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.h2.Setting.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.receiveWindowUpdate", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.refuse", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty), go.uint64] false [go.bool]))), (go!"github.com/iasakura/wandler.reset", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty), go.uint64] false [go.bool]))), (go!"github.com/iasakura/wandler.respond", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty), go.uint64, (go.GoType.SliceType Field.ty), (go.GoType.SliceType go.byte), go.bool] false [go.bool]))), (go!"github.com/iasakura/wandler.send", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.sendAll", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.sendable", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty)] false [go.uint64]))), (go!"github.com/iasakura/wandler.write", (some (go.signature.Signature [go.string] false [go.bool])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Conn.ty) [(go!"github.com/iasakura/wandler.active", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.advance", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.answer", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty), Handler.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.drop", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty)] false []))), (go!"github.com/iasakura/wandler.fail", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Error.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.find", (some (go.signature.Signature [go.uint64] false [(go.GoType.PointerType h2Stream.ty)]))), (go!"github.com/iasakura/wandler.finish", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.first", (some (go.signature.Signature [] false [(go.GoType.PointerType h2Stream.ty)]))), (go!"github.com/iasakura/wandler.forget", (some (go.signature.Signature [] false []))), (go!"github.com/iasakura/wandler.goaway", (some (go.signature.Signature [go.uint64] false [go.bool]))), (go!"github.com/iasakura/wandler.grant", (some (go.signature.Signature [go.uint64, go.uint64] false [go.bool]))), (go!"github.com/iasakura/wandler.ignore", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty), go.bool] false [go.bool]))), (go!"github.com/iasakura/wandler.isIdle", (some (go.signature.Signature [go.uint64] false [go.bool]))), (go!"github.com/iasakura/wandler.limit", (some (go.signature.Signature [go.uint64] false []))), (go!"github.com/iasakura/wandler.open", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty, (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty), go.bool, Handler.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.receive", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty, Handler.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.receiveData", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty, Handler.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.receiveHeaders", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty, Handler.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.receiveReset", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.receiveSettings", (some (go.signature.Signature [(go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.h2.Setting.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.receiveWindowUpdate", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.refuse", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty), go.uint64] false [go.bool]))), (go!"github.com/iasakura/wandler.reset", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty), go.uint64] false [go.bool]))), (go!"github.com/iasakura/wandler.respond", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty), go.uint64, (go.GoType.SliceType Field.ty), (go.GoType.SliceType go.byte), go.bool] false [go.bool]))), (go!"github.com/iasakura/wandler.send", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.sendAll", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.sendable", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty)] false [go.uint64]))), (go!"github.com/iasakura/wandler.write", (some (go.signature.Signature [go.string] false [go.bool])))]
   ptr_active_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"active" h2Conn.active.impl
+  ptr_advance_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"advance" h2Conn.advance.impl
   ptr_answer_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"answer" h2Conn.answer.impl
   ptr_drop_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"drop" h2Conn.drop.impl
   ptr_fail_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"fail" h2Conn.fail.impl
   ptr_find_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"find" h2Conn.find.impl
   ptr_finish_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"finish" h2Conn.finish.impl
+  ptr_first_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"first" h2Conn.first.impl
   ptr_forget_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"forget" h2Conn.forget.impl
   ptr_goaway_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"goaway" h2Conn.goaway.impl
   ptr_grant_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"grant" h2Conn.grant.impl
   ptr_ignore_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"ignore" h2Conn.ignore.impl
   ptr_isIdle_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"isIdle" h2Conn.isIdle.impl
+  ptr_limit_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"limit" h2Conn.limit.impl
   ptr_open_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"open" h2Conn.«open».impl
   ptr_receive_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"receive" h2Conn.receive.impl
   ptr_receiveData_unfold : MethodUnfold (go.GoType.PointerType h2Conn.ty) go!"receiveData" h2Conn.receiveData.impl
@@ -197,6 +204,10 @@ attribute [instance] h2Conn.TypeAssumptions.type_repr
   h2Conn.TypeAssumptions.set_decoder
   h2Conn.TypeAssumptions.get_dates
   h2Conn.TypeAssumptions.set_dates
+  h2Conn.TypeAssumptions.get_stopping
+  h2Conn.TypeAssumptions.set_stopping
+  h2Conn.TypeAssumptions.get_oldest
+  h2Conn.TypeAssumptions.set_oldest
   h2Conn.TypeAssumptions.get_started
   h2Conn.TypeAssumptions.set_started
   h2Conn.TypeAssumptions.get_last
@@ -214,16 +225,19 @@ attribute [instance] h2Conn.TypeAssumptions.type_repr
   h2Conn.TypeAssumptions.method_set
   h2Conn.TypeAssumptions.ptr_method_set
   h2Conn.TypeAssumptions.ptr_active_unfold
+  h2Conn.TypeAssumptions.ptr_advance_unfold
   h2Conn.TypeAssumptions.ptr_answer_unfold
   h2Conn.TypeAssumptions.ptr_drop_unfold
   h2Conn.TypeAssumptions.ptr_fail_unfold
   h2Conn.TypeAssumptions.ptr_find_unfold
   h2Conn.TypeAssumptions.ptr_finish_unfold
+  h2Conn.TypeAssumptions.ptr_first_unfold
   h2Conn.TypeAssumptions.ptr_forget_unfold
   h2Conn.TypeAssumptions.ptr_goaway_unfold
   h2Conn.TypeAssumptions.ptr_grant_unfold
   h2Conn.TypeAssumptions.ptr_ignore_unfold
   h2Conn.TypeAssumptions.ptr_isIdle_unfold
+  h2Conn.TypeAssumptions.ptr_limit_unfold
   h2Conn.TypeAssumptions.ptr_open_unfold
   h2Conn.TypeAssumptions.ptr_receive_unfold
   h2Conn.TypeAssumptions.ptr_receiveData_unfold
