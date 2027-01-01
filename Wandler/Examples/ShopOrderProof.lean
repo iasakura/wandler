@@ -515,8 +515,8 @@ theorem serveRead_does (s : Loc) :
       iframe
       ipureintro; decide
 
-/-- What is left after the call of the provider, by its answer. Without one, `AskLine` returns the empty
-string, which the shop does not understand. -/
+/-- What is left after the call of the provider, by its answer. Without one, `AskLine` returns the
+empty string, which the shop does not understand. -/
 theorem settleProcedure_eq (tenant key : GoString) (answer : Option Bytes) :
     Shop.settleProcedure tenant key answer =
       if answer.getD [] = ascii "paid\n" then Shop.actOnce (.settle tenant key .paid)
