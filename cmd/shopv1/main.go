@@ -1,13 +1,13 @@
 // Command shopv1 is the first version of cmd/shop, without package settings. Its payment provider is
-// always on localhost:8081. It is kept as an example of an update: a service that runs it can be updated
-// to cmd/shop one process at a time, while the other processes go on, and the theorems of
-// Wandler/Examples/ShopGuarantees.lean hold all the time. Wandler/Examples/ShopNodes.lean says which
-// processes may run together.
+// always on localhost:8081, and a session always lasts 12 hours. It is kept as an example of an update:
+// a service that runs it can be updated to cmd/shop one process at a time, while the other processes go
+// on, and the theorems of Wandler/Examples/ShopGuarantees.lean hold all the time.
+// Wandler/Examples/ShopNodes.lean says which processes may run together.
 //
 //	go build -tags pgx ./cmd/shopv1
 //	./shopv1 -driver pgx -dsn postgres://localhost/shop -postgres -listen localhost:8080
 //
-// The flags are the settings of cmd/shop, but for provider. cmd/shop says what they mean.
+// The flags are the settings of cmd/shop, but for provider and lifetime. cmd/shop says what they mean.
 package main
 
 import (
@@ -42,7 +42,7 @@ func main() {
 		waitForBalancers()
 		tcp.CloseListener(l)
 	}()
-	wandler.Serve(l, shop.New("localhost:8081", newToken, halt, health), wandler.Config{})
+	wandler.Serve(l, shop.New("localhost:8081", 43200, newToken, halt, health), wandler.Config{})
 }
 
 // newToken returns 128 random bits in hexadecimal.
