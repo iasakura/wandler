@@ -62,6 +62,8 @@ type h2Exchange struct {
 	// sentAgain says that the client may send a request again, because the server has reset its stream and
 	// not processed it (RFC 9113, 8.7). Then it arrives twice, and is answered once.
 	sentAgain bool
+	// opened gets an entry for each HEADERS frame that reaches a server of h2sends_test.go.
+	opened chan struct{}
 }
 
 // startH2 starts a server and a relay, and makes a client. configure may be nil.
