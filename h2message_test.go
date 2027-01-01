@@ -203,6 +203,25 @@ func TestH2ResponseFields(t *testing.T) {
 	}
 }
 
+func TestH2ExpectsContinue(t *testing.T) {
+	for _, c := range []struct {
+		fields []hpack.Field
+		want   bool
+	}{
+		{nil, false},
+		{getWith("x", "y", "expect", "100-continue", "x", "y"), true},
+		{getWith("expect", "100-Continue"), true},
+		{getWith("expect", "x", "expect", "100-continue"), true},
+		{getWith("expect", "100-continu"), false},
+		{getWith("expect", ""), false},
+		{getWith("x", "100-continue"), false},
+	} {
+		if got := h2ExpectsContinue(c.fields); got != c.want {
+			t.Errorf("h2ExpectsContinue(%v) = %t", c.fields, got)
+		}
+	}
+}
+
 func TestIsH2Trailer(t *testing.T) {
 	for _, c := range []struct {
 		fields []hpack.Field
@@ -332,6 +351,36 @@ func TestH2RequestsAgreeWithModel(t *testing.T) {
 	}
 }
 
+// TestH2ExpectsAgreesWithModel compares h2ExpectsContinue with ExpectsContinue.
+func TestH2ExpectsAgreesWithModel(t *testing.T) {
+	rng := rand.New(rand.NewSource(7))
+	names := []string{"expect", "expect", "Expect", "x", "expec", ""}
+	values := []string{"100-continue", "100-CONTINUE", "100-continue ", "", "101-continue"}
+	var queries []string
+	var answers []bool
+	for range 5000 {
+		var fields []hpack.Field
+		for range rng.Intn(4) {
+			name, value := names[rng.Intn(len(names))], values[rng.Intn(len(values))]
+			fields = append(fields, hpack.Field{Name: name, Value: value})
+		}
+		queries = append(queries, "h2-expects "+hpackText(fields))
+		answers = append(answers, h2ExpectsContinue(fields))
+	}
+	expecting := 0
+	for i, want := range askModel(t, queries) {
+		if fmt.Sprint(answers[i]) != want {
+			t.Fatalf("%s\n   Go: %t\n Lean: %s", queries[i], answers[i], want)
+		}
+		if answers[i] {
+			expecting++
+		}
+	}
+	if expecting < 1000 || expecting > 4000 {
+		t.Errorf("%d of %d requests expect 100 Continue: the comparison says little", expecting, len(queries))
+	}
+}
+
 // TestH2ResponsesAgreeWithModel compares h2ResponseFields with datedSection.
 func TestH2ResponsesAgreeWithModel(t *testing.T) {
 	rng := rand.New(rand.NewSource(6))
@@ -427,6 +476,9 @@ func TestH2RequestTime(t *testing.T) {
 			return func() {
 				if verdict, _ := readH2Request(fields, false, "", 0); verdict != complete {
 					t.Fatalf("%s: verdict %d", c.name, verdict)
+				}
+				if h2ExpectsContinue(fields) {
+					t.Fatalf("%s: the client waits for 100 Continue", c.name)
 				}
 			}
 		}
