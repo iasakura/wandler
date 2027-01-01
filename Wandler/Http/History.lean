@@ -213,16 +213,16 @@ def methodOf : Except Refusal Request → Bytes
 
 /-- What a server may send because of a message, or of the start of one. -/
 inductive Turn where
-  /-- The whole message has arrived, and the server may send its response. `method` is its method. If
-  `expects`, the server may send `continueResponse` once before the response. -/
+  /-- The whole message has arrived, and the server may send its response. `method` is its method.
+  If `expects`, the server may send `continueResponse` once before the response. -/
   | answer (method : Bytes) (expects : Bool)
-  /-- Only the head of the message has arrived, and the client may wait for `continueResponse` before it
-  sends the rest. The server may send `continueResponse`, and nothing else. -/
+  /-- Only the head of the message has arrived, and the client may wait for `continueResponse`
+  before it sends the rest. The server may send `continueResponse`, and nothing else. -/
   | waits
 deriving Repr, DecidableEq
 
-/-- What a server with the limits `limits` may send after it has received the bytes `bs`: one turn for
-each message of `messages`, in order, and one for a message whose client may be waiting. -/
+/-- What a server with the limits `limits` may send after it has received the bytes `bs`: one turn
+for each message of `messages`, in order, and one for a message whose client may be waiting. -/
 def turns (limits : Limits) (bs : Bytes) : List Turn :=
   match h : parseRequest limits bs with
   | .more => if expectsContinue limits bs then [.waits] else []
@@ -239,8 +239,8 @@ def parseAnswer (method : Bytes) (expects : Bool) (bs : Bytes) : Parse Response 
   else parseResponse method bs
 
 /-- The responses at the start of a stream, where `turns` say what the server may send, in order.
-`none` stands for bytes that the server may not send: they are not a response, or no message was left
-to answer. Nothing after them is read. -/
+`none` stands for bytes that the server may not send: they are not a response, or no message was
+left to answer. Nothing after them is read. -/
 def responses : List Turn → Bytes → List (Option Response)
   | [], bs => if bs = [] then [] else [none]
   | .waits :: _, bs => if bs <+: continueResponse then [] else [none]

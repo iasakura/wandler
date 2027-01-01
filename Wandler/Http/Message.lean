@@ -746,8 +746,8 @@ def parseRequest (limits : Limits) (bs : Bytes) : Parse Request :=
   | .bad why => .bad why
   | .done (r, body) rest => .done { r with body } rest
 
-/-- `bs` starts with the whole head of a request that a server with the limits `limits` reads, and the
-client may wait for `continueResponse` before it sends the body. -/
+/-- `bs` starts with the whole head of a request that a server with the limits `limits` reads, and
+the client may wait for `continueResponse` before it sends the body. -/
 def expectsContinue (limits : Limits) (bs : Bytes) : Bool :=
   match splitHead bs with
   | none => false

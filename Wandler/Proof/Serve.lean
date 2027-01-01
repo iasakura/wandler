@@ -2,9 +2,10 @@
 `Serve` meets its specification (`Wandler/Spec/Serve.lean`).
 
 `serveConn` owns its connection. At the start of each round of its loop, the reader has what follows
-the requests that it has answered (`Left`), the bytes sent are the responses to those requests
-(`Sent`), and for each request in the reader it has what the contract gives (`pending`). It also has
-a share of what the handlers use, from `server.start` to `server.finish` (`Wandler/Proof/Server.lean`).
+the requests that it has answered (`Left`), the bytes sent are the responses to those requests, and
+`100 Continue` if the client of the next one was told to go on (`Sent`), and for each request in the
+reader it has what the contract gives (`pending`). It also has a share of what the handlers use,
+from `server.start` to `server.finish` (`Wandler/Proof/Server.lean`).
 -/
 module
 

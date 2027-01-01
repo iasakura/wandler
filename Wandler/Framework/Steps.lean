@@ -5,8 +5,9 @@ These are the parts of the proof of `Serve` that are not about Go code. They sho
 invariant has the right shape: with `ownConn`, the goroutine of a connection can receive its
 requests (`http_recv`, which gives it their `queued`), take the next one to the handler
 (`http_turn`, which turns `queued` into `pre`) and send its responses (`http_send`, which takes
-their `post`), whatever the other connections do. The last section applies them to the
-operations of the network (`wp_httpAccept`, `wp_httpRead`, `wp_httpRespond`, `wp_httpClose`).
+their `post`), whatever the other connections do. It can also send `100 Continue`, which takes and
+gives nothing (`http_continue`). The last section applies them to the operations of the network
+(`wp_httpAccept`, `wp_httpRead`, `wp_httpContinue`, `wp_httpRespond`, `wp_httpClose`).
 `Wandler/Proof/Serve.lean` uses them for the Go code: the loop, the parser, and the call of the
 handler.
 -/
@@ -259,9 +260,9 @@ theorem http_turn (c : Conn) (rs buf ss : Bytes) (n : Nat) (told : Bool) (r : Re
   iframe Hc Hpre
 
 /-- Sending: the piece `d` of a response of which `a` was sent and `b` is still to be sent. The
-bytes `a ++ d ++ b` are the response `v` to the message `m`, the oldest one that has no response. `m`
-is the first message of `buf`, which is what follows those that have one (`Sent`). Its `post` is needed
-only when the last piece leaves; before that, it is kept. -/
+bytes `a ++ d ++ b` are the response `v` to the message `m`, the oldest one that has no response.
+`m` is the first message of `buf`, which is what follows those that have one (`Sent`). Its `post` is
+needed only when the last piece leaves; before that, it is kept. -/
 theorem http_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
     (m : Except Refusal Request) (v : Response)
     (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v (a ++ d ++ b)) (hd : d ≠ [])
@@ -328,8 +329,8 @@ theorem http_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
     iframe Hc
     iright; iexact Howed
 
-/-- Sending the piece `d` of `continueResponse`, of which `a` was sent and `b` is still to be sent, to a
-client that may wait for it. Nothing happens in the HTTP history. -/
+/-- Sending the piece `d` of `continueResponse`, of which `a` was sent and `b` is still to be sent,
+to a client that may wait for it. Nothing happens in the HTTP history. -/
 theorem http_continue (c : Conn) (rs buf ss a d b : Bytes) (n : Nat)
     (hss : Sent limits rs buf ss n false) (expects : expectsContinue limits buf = true)
     (whole : a ++ d ++ b = continueResponse) :
@@ -491,7 +492,8 @@ theorem wp_httpRespond (c : w64) (rs buf ss : Bytes) (n : Nat) (told : Bool)
     icases Howed with (%Hnil | Howed)
     · exact absurd (List.append_eq_nil_iff.1 Hnil).1 Hd
     imod http_send limits C γ (tcpConn GF c) rs buf ss a d₁ d₂ n told m v hss
-      (by rw [List.append_assoc, ← Ha]; exact hr) Hd hm hbuf $$ Hinv Hc Howed Hlc with ⟨%h, Hh, Hdone⟩
+      (by rw [List.append_assoc, ← Ha]; exact hr) Hd hm hbuf $$ Hinv Hc Howed Hlc
+      with ⟨%h, Hh, Hdone⟩
     imodintro
     iexists h
     iframe Hh
@@ -518,8 +520,8 @@ theorem wp_httpRespond (c : w64) (rs buf ss : Bytes) (n : Nat) (told : Bool)
       icases HΦ with ⟨-, HΦ⟩
       iexact HΦ
 
-/-- Sending `continueResponse` to a client that may wait for it. If the write fails, a part of it may
-have been sent, and the connection can only be closed. -/
+/-- Sending `continueResponse` to a client that may wait for it. If the write fails, a part of it
+may have been sent, and the connection can only be closed. -/
 theorem wp_httpContinue (c : w64) (rs buf ss : Bytes) (n : Nat)
     (hss : Sent limits rs buf ss n false) (expects : expectsContinue limits buf = true)
     (Φ : val → IProp GF) :

@@ -914,4 +914,14 @@ theorem render_isResponse {method : Bytes} {v : Response} {now : Nat} {closing :
   rw [List.append_nil] at e
   exact ⟨tree, e ▸ hresp, hund, htree⟩
 
+/-- `continueResponse` is by the RFC a whole response to any request. It has the status 100, no
+field and no body. -/
+theorem continueResponse_isResponse (method : Bytes) :
+    IsResponse method continueResponse
+      ⟨⟨.http11, ascii "100", ascii "Continue"⟩, [], .plain []⟩ := by
+  have code : statusCode (ascii "100") := (statusCode_iff _).2 (by decide)
+  have reason : reasonPhrase (ascii "Continue") := (reasonPhrase_iff _).2 (by decide)
+  have line := IsStatusLine.mk isVersion_http11 code (.inr reason)
+  exact .mk line .nil (.noBody (.inr (.inl (by decide)))) .none
+
 end Wandler

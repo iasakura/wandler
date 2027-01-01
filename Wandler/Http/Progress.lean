@@ -172,14 +172,16 @@ theorem responses_append (ts : List Turn) (bs x : Bytes) :
     cases t with
     | waits =>
       by_cases hbs : bs <+: continueResponse
-      · exact ⟨responses (.waits :: ts) (bs ++ x), by simp [responses, hbs], by simp [responses, hbs]⟩
+      · exact ⟨responses (.waits :: ts) (bs ++ x), by simp [responses, hbs],
+          by simp [responses, hbs]⟩
       · refine ⟨[], ?_, fun _ => rfl⟩
         rw [responses, responses, ite_eq_right hbs,
           ite_eq_right fun h => hbs ((List.prefix_append bs x).trans h)]; rfl
     | answer m e =>
     cases hp : parseAnswer m e bs with
     | more =>
-      exact ⟨responses (.answer m e :: ts) (bs ++ x), by simp [responses, hp], by simp [responses, hp]⟩
+      exact ⟨responses (.answer m e :: ts) (bs ++ x), by simp [responses, hp],
+        by simp [responses, hp]⟩
     | bad _ =>
       exact ⟨[], by simp [responses, hp, (parseAnswer_stable m e).bad x hp], fun _ => rfl⟩
     | done v rest =>
@@ -535,11 +537,12 @@ theorem renders_render (method : Bytes) (now : Nat) (closing : Bool) {v : Respon
 /-- What the server has sent for the next message: `continueResponse` if `told`. -/
 def interim (told : Bool) : Bytes := if told then continueResponse else []
 
-/-- The bytes of a response are read as the response also after `continueResponse`, if the client may
-have waited for that. -/
+/-- The bytes of a response are read as the response also after `continueResponse`, if the client
+may have waited for that. -/
 theorem Renders.answer {method : Bytes} {v : Response} {bytes : Bytes}
     (h : Renders method v bytes) {told expects : Bool} (may : told = true → expects = true)
-    (rest : Bytes) : parseAnswer method expects (interim told ++ (bytes ++ rest)) = .done v rest := by
+    (rest : Bytes) :
+    parseAnswer method expects (interim told ++ (bytes ++ rest)) = .done v rest := by
   cases told with
   | true => rw [may rfl, interim, ite_eq_left rfl, parseAnswer_skip]; exact h rest
   | false =>
@@ -551,8 +554,8 @@ theorem Renders.answer {method : Bytes} {v : Response} {bytes : Bytes}
       cases this
 
 /-- `ss` is `n` whole responses, to the first `n` messages of `rs`, and then `continueResponse` if
-`told`. `buf` is what follows these messages. What follows `ss` is read afresh, as the answers to the
-messages of `buf`, whatever arrives later. -/
+`told`. `buf` is what follows these messages. What follows `ss` is read afresh, as the answers to
+the messages of `buf`, whatever arrives later. -/
 structure Sent (limits : Limits) (rs buf ss : Bytes) (n : Nat) (told : Bool) : Prop where
   read : ∃ read : List Response, read.length = n ∧
     ∀ later x, responses (turns limits (rs ++ later)) (ss ++ x) =
