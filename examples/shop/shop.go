@@ -43,7 +43,6 @@ package shop
 import (
 	"github.com/iasakura/wandler"
 	"github.com/iasakura/wandler/kv"
-	"github.com/iasakura/wandler/tcp"
 )
 
 // A Server is the application. It is a wandler.Handler. It keeps nothing in memory.
@@ -122,7 +121,7 @@ func (s *Server) serveOrder(w *wandler.ResponseWriter, r *wandler.Request, value
 	if !isPlaced {
 		return
 	}
-	answer, _ := ask(s.provider, "charge "+tenant+" "+key+" "+amount+"\n")
+	answer, _ := wandler.AskLine(s.provider, "charge "+tenant+" "+key+" "+amount+"\n")
 	if answer == "paid\n" {
 		s.settle(w, tenant, key, "paid")
 		return
@@ -349,37 +348,4 @@ func (s *Server) read(w *wandler.ResponseWriter, token string, key string) {
 		return
 	}
 	w.Write(state + " " + amount + "\n")
-}
-
-// ask sends message to the server at address, and returns its answer, a line. It returns false if
-// there is none.
-func ask(address string, message string) (string, bool) {
-	c, ok := tcp.Dial(address)
-	if !ok {
-		return "", false
-	}
-	if !tcp.WriteDialed(c, message) {
-		tcp.CloseDialed(c)
-		return "", false
-	}
-	answer, ok := readLine(c)
-	tcp.CloseDialed(c)
-	return answer, ok
-}
-
-// readLine receives from c until a newline is the last byte, and returns all that it received. It
-// gives up after 100 bytes.
-func readLine(c uint64) (string, bool) {
-	line := ""
-	for uint64(len(line)) < 100 {
-		data, ok := tcp.ReadDialed(c, 100)
-		if !ok {
-			return "", false
-		}
-		line += data
-		if data[uint64(len(data))-1] == '\n' {
-			return line, true
-		}
-	}
-	return "", false
 }

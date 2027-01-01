@@ -366,6 +366,12 @@ noncomputable def isAskable [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def renderRequest [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.renderRequest"
 
+noncomputable def AskLine [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.AskLine"
+
+noncomputable def readAnswerLine [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.readAnswerLine"
+
 noncomputable def refusal [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.refusal"
 

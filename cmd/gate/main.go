@@ -38,7 +38,7 @@ func (g *gate) ServeHTTP(w *wandler.ResponseWriter, r *wandler.Request) {
 		w.Write("Unauthorized\n")
 		return
 	}
-	answer, ok := ask(g.checker, token+"\n")
+	answer, ok := wandler.AskLine(g.checker, token+"\n")
 	if !ok {
 		w.WriteHeader(502)
 		w.Write("Bad Gateway\n")
@@ -50,39 +50,6 @@ func (g *gate) ServeHTTP(w *wandler.ResponseWriter, r *wandler.Request) {
 		return
 	}
 	w.Write(g.content)
-}
-
-// ask sends message to the server at address, and returns its answer, a line. It returns false if
-// there is none.
-func ask(address string, message string) (string, bool) {
-	c, ok := tcp.Dial(address)
-	if !ok {
-		return "", false
-	}
-	if !tcp.WriteDialed(c, message) {
-		tcp.CloseDialed(c)
-		return "", false
-	}
-	answer, ok := readLine(c)
-	tcp.CloseDialed(c)
-	return answer, ok
-}
-
-// readLine receives from c until a newline is the last byte, and returns all that it received. It
-// gives up after 100 bytes.
-func readLine(c uint64) (string, bool) {
-	line := ""
-	for uint64(len(line)) < 100 {
-		data, ok := tcp.ReadDialed(c, 100)
-		if !ok {
-			return "", false
-		}
-		line += data
-		if data[uint64(len(data))-1] == '\n' {
-			return line, true
-		}
-	}
-	return "", false
 }
 
 func main() {
