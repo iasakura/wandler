@@ -85,9 +85,9 @@ theorem parseResponse_continue (method x : Bytes) :
   have status : readStatusLine (ascii "HTTP/1.1 100 Continue") = some 100 := by decide
   simp [parseResponse, parse, splitHead_append x split, readResponseHead, lines, status]
 
-/-- Nor is it a response if only a part of it has been sent. -/
-theorem parseResponse_partContinue (method : Bytes) {bs : Bytes} (h : bs <+: continueResponse)
-    (part : bs ≠ continueResponse) : parseResponse method bs = .more := by
+/-- Before the last byte of `continueResponse`, it has no head that is whole. -/
+theorem splitHead_partContinue {bs : Bytes} (h : bs <+: continueResponse)
+    (part : bs ≠ continueResponse) : splitHead bs = none := by
   have parts : ∀ n < continueResponse.length, splitHead (continueResponse.take n) = none := by
     decide
   obtain ⟨x, h⟩ := h
@@ -96,10 +96,13 @@ theorem parseResponse_partContinue (method : Bytes) {bs : Bytes} (h : bs <+: con
     have : x ≠ [] := by rintro rfl; exact part (by simpa using h)
     have := List.length_pos_iff.2 this
     omega
-  have hbs : splitHead bs = none := by
-    have := parts _ short
-    rwa [← h, List.take_left] at this
-  simp [parseResponse, parse, hbs]
+  have := parts _ short
+  rwa [← h, List.take_left] at this
+
+/-- Nor is it a response if only a part of it has been sent. -/
+theorem parseResponse_partContinue (method : Bytes) {bs : Bytes} (h : bs <+: continueResponse)
+    (part : bs ≠ continueResponse) : parseResponse method bs = .more := by
+  simp [parseResponse, parse, splitHead_partContinue h part]
 
 theorem parseAnswer_skip (method x : Bytes) :
     parseAnswer method true (continueResponse ++ x) = parseResponse method x := by
