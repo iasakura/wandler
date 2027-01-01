@@ -445,17 +445,25 @@ func isFieldValue(s string) bool {
 	return true
 }
 
-// isFraming says whether name is a field that delimits messages or manages the connection. The
-// server writes those itself.
-func isFraming(name string) bool {
+// isReserved says whether name is a field that the server writes itself: one that delimits messages
+// or manages the connection, or the date.
+func isReserved(name string) bool {
 	return equalLower(name, "content-length") || equalLower(name, "transfer-encoding") ||
-		equalLower(name, "connection")
+		equalLower(name, "connection") || equalLower(name, "date")
+}
+
+// isOfConnection says whether name is another field about one connection, which the server does not
+// write. HTTP/2 forbids these fields in a response (RFC 9113, section 8.2.2).
+func isOfConnection(name string) bool {
+	return equalLower(name, "keep-alive") || equalLower(name, "proxy-connection") ||
+		equalLower(name, "te") || equalLower(name, "upgrade")
 }
 
 // isAddable says whether a handler may add f to its response: the client reads back the same
-// field, and it does not change where the response ends.
+// field, it does not change where the response ends, and every version of HTTP allows it.
 func isAddable(f Field) bool {
-	return isToken(f.Name) && !isFraming(f.Name) && isFieldValue(f.Value) && trim(f.Value) == f.Value
+	return isToken(f.Name) && !isReserved(f.Name) && !isOfConnection(f.Name) &&
+		isFieldValue(f.Value) && trim(f.Value) == f.Value
 }
 
 // noBody says whether a response with this status has no body, whatever the handler wrote
@@ -464,16 +472,28 @@ func noBody(status uint64) bool {
 	return status == 204 || status == 304
 }
 
+// defaultType is the type of a body when the handler has not said one. A browser that gets no type
+// guesses, and may take text from a user for a page, and run a script in it.
+const defaultType = "text/plain; charset=utf-8"
+
 // renderResponse is the bytes of a response. closing announces that the server closes the
 // connection after it. A response that has no body has no Content-Length either. With headOnly,
-// the bytes answer a HEAD request: the body is not sent, and Content-Length is its length.
-func renderResponse(status uint64, fields []Field, body []byte, closing bool, headOnly bool) string {
+// the bytes answer a HEAD request: the body is not sent, and Content-Length is its length. date is
+// the line of Date, as dateLine gives it.
+//
+// If the handler has not added a Content-Type, a response that has a body gets defaultType.
+func renderResponse(status uint64, fields []Field, body []byte, closing bool, headOnly bool, date string) string {
 	head := []byte("HTTP/1.1 " + decimal(status) + " ")
 	if !noBody(status) {
 		head = append(head, "\r\nContent-Length: "+decimal(uint64(len(body)))...)
 	}
+	head = append(head, date...)
 	for _, f := range fields {
 		head = append(head, "\r\n"+f.Name+": "+f.Value...)
+	}
+	_, types := lookup(fields, "content-type")
+	if !noBody(status) && types == 0 {
+		head = append(head, "\r\ncontent-type: "+defaultType...)
 	}
 	if closing {
 		head = append(head, "\r\nConnection: close"...)

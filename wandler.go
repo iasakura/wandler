@@ -78,10 +78,14 @@ func (w *ResponseWriter) WriteHeader(status uint64) {
 }
 
 // AddHeader adds a header field after those added before. A name may be added more than once, as
-// Set-Cookie often is. The name must be a token, and not Content-Length, Transfer-Encoding or
-// Connection, which the server writes itself. The value must have no control characters and no
-// blanks at its ends. AddHeader panics on any other field, so a handler that takes a name or a
-// value from the client must ask ValidHeader first.
+// Set-Cookie often is. The name must be a token, and not Content-Length, Transfer-Encoding,
+// Connection or Date, which the server writes itself, nor Keep-Alive, Proxy-Connection, TE or
+// Upgrade, which are about the connection too and not allowed in HTTP/2 (RFC 9113, 8.2.2). The value
+// must have no control characters and no blanks at its ends. AddHeader panics on any other field, so
+// a handler that takes a name or a value from the client must ask ValidHeader first.
+//
+// If the handler adds no Content-Type, the server sends "text/plain; charset=utf-8", unless the
+// status is 204 or 304. So a handler that writes HTML has to say so.
 //
 // The name is kept and sent in lower case. The case of a name has no meaning (RFC 9110, 5.1), and
 // HTTP/2 allows lower case only (RFC 9113, 8.2), so a response is the same in every version.
@@ -144,6 +148,7 @@ func (s *server) serveConn(c *conn, h Handler) {
 	defer s.finish(c)
 	addr := tcp.RemoteAddr(c.number)
 	reader := &requestReader{}
+	var dates dateCache
 	tcp.SetReadDeadline(c.number, requestSeconds)
 	for {
 		verdict, r := reader.next()
@@ -156,7 +161,7 @@ func (s *server) serveConn(c *conn, h Handler) {
 			continue
 		}
 		if verdict == refused {
-			tcp.Write(c.number, renderResponse(400, nil, []byte("Bad Request\n"), true, false))
+			tcp.Write(c.number, renderResponse(400, nil, []byte("Bad Request\n"), true, false, dates.at(unixTime())))
 			break
 		}
 		// The request belongs to the handler from its call on. A HEAD request is answered as any
@@ -166,11 +171,13 @@ func (s *server) serveConn(c *conn, h Handler) {
 		headOnly := r.Method == "HEAD"
 		w := &ResponseWriter{status: 200}
 		if !callHandler(h, w, r) {
-			tcp.Write(c.number, renderResponse(500, nil, []byte("Internal Server Error\n"), true, headOnly))
+			tcp.Write(c.number, renderResponse(500, nil, []byte("Internal Server Error\n"), true, headOnly,
+				dates.at(unixTime())))
 			break
 		}
 		closing = closing || s.isStopping()
-		if !tcp.Write(c.number, renderResponse(w.status, w.fields, w.body, closing, headOnly)) || closing {
+		response := renderResponse(w.status, w.fields, w.body, closing, headOnly, dates.at(unixTime()))
+		if !tcp.Write(c.number, response) || closing {
 			break
 		}
 		// The next request may have begun to arrive, but it gets its own time.

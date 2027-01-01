@@ -25,7 +25,8 @@ variable [package_sem : github_com.iasakura.wandler.Assumptions]
 /-- `Serve(l, h)`, for any application `C` that `h` implements, keeps `httpInv C.onWire`: at every
 step while it runs, and also after it has returned, as `httpInv C.onWire` is an invariant. `C` is
 about what the handlers answer, and `C.onWire` is `C` for the history that clients see: the server
-sends the response to a `HEAD` request without its body (`Wandler/Framework/Wire.lean`). By
+adds the type `text/plain` to a response without one, and sends the response to a `HEAD` request
+without its body (`Wandler/Framework/Wire.lean`). By
 `httpInv_good`, every history of the server is then well-formed and is the history on the wire of
 one that `C.inv` accepts.
 
