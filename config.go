@@ -22,10 +22,13 @@ type Config struct {
 
 	// MaxConns is how many connections of one call of Serve are open at most. Other clients wait
 	// until one of them ends. The default is 1000. Each connection may hold a request of the size that
-	// MaxHead, MaxBody and MaxOverhead allow.
+	// MaxHead, MaxBody and MaxOverhead allow. A connection of HTTP/2 may hold 99 more, each with header
+	// fields of the size MaxHead and 65535 bytes of its body (h2conn.go).
 	MaxConns uint64
 	// RequestSeconds is how many seconds the server waits for a whole request, from the start of the
-	// connection or the end of the response before it. The default is 300.
+	// connection or the end of the response before it. The default is 300. On a connection of HTTP/2,
+	// it is for the oldest request that is arriving, from when its header fields have arrived and it is
+	// the oldest (h2conn.go).
 	RequestSeconds uint64
 }
 

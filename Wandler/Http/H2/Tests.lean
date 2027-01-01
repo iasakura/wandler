@@ -293,6 +293,7 @@ def plain : Compression where
   Table := Unit
   initial := ()
   IsFieldBlock _ _ octets fields _ := octets = block fields
+  Signals _ _ _ := True
 
 /-- The client's SETTINGS frame, the request of 8.8.1 in one HEADERS frame on stream 1, the
 server's SETTINGS frame, and a response in one HEADERS frame: the request arrives, and the response
@@ -313,7 +314,7 @@ example :
     ⟨requestFields_isRequest, request_supported⟩, ?_⟩
   refine ⟨_, Sends.settings (fun _ h => nomatch h), ?_⟩
   refine ⟨_, Sends.responseWithoutContent (method := ascii "GET") (fields := responseFields)
-    (encoder := ()) rfl ⟨by decide, ⟨.ended (ascii "GET"), rfl, trivial, rfl⟩, by decide⟩ rfl rfl
+    (encoder := ()) rfl ⟨by decide, ⟨.ended (ascii "GET"), rfl, trivial, rfl⟩, by decide⟩ rfl rfl trivial
     responseFields_isResponse, ?_⟩
   rfl
 
@@ -340,6 +341,7 @@ def toy : Compression where
   initial := ()
   IsFieldBlock _ _ octets fields _ :=
     (octets = [1] ∧ fields = requestFields) ∨ (octets = [2] ∧ fields = responseFields)
+  Signals _ _ _ := True
 
 theorem toy_unique : toy.Unique := by
   intro limit before after after' octets fields fields' h h'
@@ -378,6 +380,6 @@ example :
     (Sends.responseWithoutContent (hpack := toy) (method := ascii "GET")
       (fields := responseFields) (encoder := ()) rfl
       ⟨by decide, ⟨.ended (ascii "GET"), rfl, trivial, rfl⟩, by decide⟩ rfl (.inr ⟨rfl, rfl⟩)
-      responseFields_isResponse)⟩
+      trivial responseFields_isResponse)⟩
 
 end Wandler.H2.Tests

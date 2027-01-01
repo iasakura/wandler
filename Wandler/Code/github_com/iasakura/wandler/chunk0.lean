@@ -132,8 +132,14 @@ attribute [irreducible] ResponseWriter.ty
 @[reducible] noncomputable def maxWindow [GooseExts] [GoGlobalContext] : val :=
   #(W64 2147483647)
 
+@[reducible] noncomputable def firstWindow [GooseExts] [GoGlobalContext] : val :=
+  #(W64 65535)
+
 @[reducible] noncomputable def grantAfter [GooseExts] [GoGlobalContext] : val :=
   #(W64 32768)
+
+@[reducible] noncomputable def noDeadline [GooseExts] [GoGlobalContext] : val :=
+  #(W64 4294967296)
 
 @[reducible] noncomputable def receiving [GooseExts] [GoGlobalContext] : val :=
   #(W64 0)
@@ -661,6 +667,8 @@ structure h2Conn [GooseExts] where
   requestSeconds' : w64
   decoder' : Loc
   dates' : Loc
+  stopping' : Bool
+  oldest' : w64
   started' : Bool
   last' : w64
   window' : w64
@@ -670,7 +678,7 @@ structure h2Conn [GooseExts] where
   streams' : GoSlice
 
 noncomputable instance h2Conn.zero_val [GooseExts] : ZeroVal h2Conn :=
-  ⟨h2Conn.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨h2Conn.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def h2Conn.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"number" go.uint64),
@@ -680,6 +688,8 @@ noncomputable instance h2Conn.zero_val [GooseExts] : ZeroVal h2Conn :=
 (go.field_decl.FieldDecl go!"requestSeconds" go.uint64),
 (go.field_decl.FieldDecl go!"decoder" (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.hpack.Decoder.ty)),
 (go.field_decl.FieldDecl go!"dates" (go.GoType.PointerType dateCache.ty)),
+(go.field_decl.FieldDecl go!"stopping" go.bool),
+(go.field_decl.FieldDecl go!"oldest" go.uint64),
 (go.field_decl.FieldDecl go!"started" go.bool),
 (go.field_decl.FieldDecl go!"last" go.uint64),
 (go.field_decl.FieldDecl go!"window" go.uint64),

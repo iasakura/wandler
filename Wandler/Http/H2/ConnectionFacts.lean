@@ -301,20 +301,24 @@ variable {Table : Type}
 
 /-- What a DATA frame does. -/
 noncomputable def receiveData (limits : Limits) (state : State Table) (stream : Nat)
-    (endStream : Bool) (data : Bytes) : Outcome Table :=
+    (endStream : Bool) (data : Bytes) (length : Nat) : Outcome Table :=
   if state.client.Idle stream then .error .protocolError
   else
     match state.client.requests stream with
     | some (.started fields content) =>
       if endStream = true then
         .next
-          (state.client.setRequest stream (.arrived (arrival limits fields (content ++ data))))
+          ((state.client.takes stream length).setRequest stream
+            (.arrived (arrival limits fields (content ++ data))))
           (state.server.hears stream (arrival limits fields (content ++ data)))
       else if limits.body < (content ++ data).length then
-        .next (state.client.setRequest stream .refused)
+        .next ((state.client.takes stream length).setRequest stream .refused)
           (state.server.hears stream (.error .bodyTooLong))
-      else .next (state.client.setRequest stream (.started fields (content ++ data))) none
-    | _ => .next state.client none
+      else
+        .next
+          ((state.client.takes stream length).setRequest stream (.started fields (content ++ data)))
+          none
+    | _ => .next (state.client.takes stream length) none
 
 /-- What a RST_STREAM frame does. -/
 def receiveReset (state : State Table) (stream : Nat) : Outcome Table :=
@@ -346,7 +350,8 @@ def receiveWindowUpdate (state : State Table) (stream increment : Nat) : Outcome
 /-- What a frame that is a piece does. HEADERS and CONTINUATION frames are never pieces
 (`assemble`), so what stands for them here does not matter. -/
 noncomputable def receiveFrame (limits : Limits) (state : State Table) : Frame → Outcome Table
-  | .data stream endStream data _ => receiveData limits state stream endStream data
+  | .data stream endStream data padding =>
+    receiveData limits state stream endStream data (dataLength data padding)
   | .rstStream stream _ => receiveReset state stream
   | .settings settings => receiveSettings state settings
   | .settingsAck => .next state.client none
@@ -467,7 +472,7 @@ theorem receiveBlock_receives {state : State hpack.Table} (started : state.clien
 theorem receiveData_receives {state : State hpack.Table} (started : state.client.started = true)
     (stream : Nat) (endStream : Bool) (data : Bytes) (padding : Option Bytes) :
     Receives limits hpack state (.frame (.data stream endStream data padding))
-      (receiveData limits state stream endStream data) := by
+      (receiveData limits state stream endStream data (dataLength data padding)) := by
   unfold receiveData
   by_cases idle : state.client.Idle stream
   · rw [ite_eq_left idle]
@@ -763,35 +768,35 @@ theorem Sends.unique (unique : hpack.Unique) {state : State hpack.Table} {piece 
   cases h with
   | settings allowed => cases h'; exact ⟨rfl, rfl⟩
   | settingsAck started pending => cases h'; exact ⟨rfl, rfl⟩
-  | interim started may isBlock =>
+  | interim started may isBlock signals =>
     cases h' with
-    | interim started' may' isBlock' =>
+    | interim started' may' isBlock' signals' =>
       obtain ⟨-, rfl⟩ := unique isBlock isBlock'
       exact ⟨rfl, rfl⟩
-    | responseHead started' answers' isNone' isBlock' isResponse' =>
+    | responseHead started' answers' isNone' isBlock' signals' isResponse' =>
       cases (unique isBlock isBlock').1
       exact (isResponse'.not_continue).elim
-  | responseHead started answers isNone isBlock isResponse =>
+  | responseHead started answers isNone isBlock signals isResponse =>
     cases h' with
-    | interim started' may' isBlock' =>
+    | interim started' may' isBlock' signals' =>
       cases (unique isBlock isBlock').1
       exact (isResponse.not_continue).elim
-    | responseHead started' answers' isNone' isBlock' isResponse' =>
+    | responseHead started' answers' isNone' isBlock' signals' isResponse' =>
       obtain ⟨rfl, rfl⟩ := unique isBlock isBlock'
       cases answers.method_unique answers'
       obtain ⟨sameStatus, sameFields⟩ := isResponse.head_unique isResponse'
       rw [sameStatus, sameFields]
       exact ⟨rfl, rfl⟩
-  | responseWithoutContent started answers isNone isBlock isResponse =>
+  | responseWithoutContent started answers isNone isBlock signals isResponse =>
     cases h' with
-    | responseWithoutContent started' answers' isNone' isBlock' isResponse' =>
+    | responseWithoutContent started' answers' isNone' isBlock' signals' isResponse' =>
       obtain ⟨rfl, rfl⟩ := unique isBlock isBlock'
       cases answers.method_unique answers'
       cases isResponse.unique isResponse'
       exact ⟨rfl, rfl⟩
-  | content started answers isOpen fitsStream fits =>
+  | content started answers isOpen fitsStream fits goesOn =>
     cases h' with
-    | content started' answers' isOpen' fitsStream' fits' =>
+    | content started' answers' isOpen' fitsStream' fits' goesOn' =>
       rw [isOpen] at isOpen'
       cases isOpen'
       exact ⟨rfl, rfl⟩
@@ -803,9 +808,9 @@ theorem Sends.unique (unique : hpack.Unique) {state : State hpack.Table} {piece 
       cases answers.method_unique answers'
       cases isResponse.unique isResponse'
       exact ⟨rfl, rfl⟩
-  | reset started notIdle => cases h'; exact ⟨rfl, rfl⟩
+  | reset started notIdle notRefused => cases h'; exact ⟨rfl, rfl⟩
   | pingAck started owed => cases h'; exact ⟨rfl, rfl⟩
-  | goaway started notHigher => cases h'; exact ⟨rfl, rfl⟩
-  | windowUpdate started allowed => cases h'; exact ⟨rfl, rfl⟩
+  | goaway started notHigher notBelow => cases h'; exact ⟨rfl, rfl⟩
+  | windowUpdate started allowed small => cases h'; exact ⟨rfl, rfl⟩
 
 end Wandler.H2

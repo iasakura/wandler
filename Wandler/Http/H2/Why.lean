@@ -416,12 +416,12 @@ variable {client : ClientSide Table} {requests' : Nat → Option RequestState} {
   {arrived arrived' : Arrivals} {server server' : ServerSide Table}
 
 theorem Agree.receiveData (old : Agree limits larger client requests' arrived arrived')
-    (stream : Nat) (endStream : Bool) (data : Bytes) :
+    (stream : Nat) (endStream : Bool) (data : Bytes) (length : Nat) :
     Agreed limits larger arrived arrived'
-      (receiveData limits ⟨client, server⟩ stream endStream data)
+      (receiveData limits ⟨client, server⟩ stream endStream data length)
       (H2.receiveData larger
         ⟨{ client with requests := requests', expecting := expecting' }, server'⟩ stream endStream
-        data) := by
+        data length) := by
   unfold H2.receiveData
   by_cases idle : client.Idle stream
   · rw [ite_eq_left idle, ite_eq_left (show ClientSide.Idle
@@ -433,19 +433,20 @@ theorem Agree.receiveData (old : Agree limits larger client requests' arrived ar
     ⟨fields, content, started⟩ | ⟨not, not'⟩
   · cases endStream with
     | true =>
-      exact old.goesOn (goesOn := .failed) (next := client) (not_idle_iff.1 idle).2 rfl rfl
-        (verdicts_arrival fields (content ++ data)) (fun is => by simp only [is]; rfl)
+      exact old.goesOn (goesOn := .failed) (next := client.takes stream length)
+        (not_idle_iff.1 idle).2 rfl rfl (verdicts_arrival fields (content ++ data)) (fun is => by simp only [is]; rfl)
         (fun is => by simp only [is]) (fun is => by simp only [is]; rfl)
-        (fun is => by simp only [is]) started
+        (fun is => by simp only [is]; rfl) started
     | false =>
-      exact old.goesOn (goesOn := .started fields (content ++ data)) (next := client)
+      exact old.goesOn (goesOn := .started fields (content ++ data))
+        (next := client.takes stream length)
         (not_idle_iff.1 idle).2 rfl rfl
         (verdicts_limit (size := (content ++ data).length) (limit := limits.body)
           (limit' := larger.body) (why := .bodyTooLong) id)
         (fun is => by simp only [is, Bool.false_eq_true, ↓reduceIte]; exact outcome_limit)
         (fun is => by simp only [is])
         (fun is => by simp only [is, Bool.false_eq_true, ↓reduceIte]; exact outcome_limit)
-        (fun is => by simp only [is]) started
+        (fun is => by simp only [is]; rfl) started
   · split
     · next is => exact absurd is (not _ _)
     · exact ⟨rfl, old.quiet rfl rfl⟩
@@ -568,7 +569,7 @@ theorem Agree.receiveFrame (old : Agree limits larger client requests' arrived a
       (H2.receiveFrame larger
         ⟨{ client with requests := requests', expecting := expecting' }, server'⟩ frame) := by
   cases frame with
-  | data stream endStream data padding => exact old.receiveData stream endStream data
+  | data stream endStream data padding => exact old.receiveData stream endStream data _
   | rstStream stream code =>
     simp only [H2.receiveFrame, receiveReset_eq]
     by_cases idle : client.Idle stream

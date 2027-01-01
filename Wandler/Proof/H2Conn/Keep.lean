@@ -47,7 +47,8 @@ structure Keeps (v : h2Conn) (streams : GoSlice) (serial : H2.Serial H2.hpack.Ta
   last : v.last' = W64 (serial.last : Int)
   window : v.window' = W64 (serial.window : Int)
   windowSmall : serial.window < 2 ^ 31
-  consumed : uint.nat v.consumed' < 32768
+  consumed : (uint.nat v.consumed' : Int) ≤ serial.consumed
+  consumedSmall : uint.nat v.consumed' < 32768
   initial : v.initial' = W64 (serial.initial : Int)
   maxFrame : v.maxFrame' = W64 (serial.maxFrame : Int)
   streams : v.streams' = streams
@@ -71,6 +72,7 @@ structure KeepsStream (v : h2Stream) (kept : H2.Kept) : Prop where
   stream : kept.stream < 2 ^ 31
   credit : v.credit' = W64 (kept.credit : Int)
   sent : v.sent' = W64 (kept.sent : Int)
+  consumed : uint.nat v.consumed' ≤ kept.consumed
   creditSmall : kept.credit ≤ 2 ^ 31 + kept.sent
   sentSmall : kept.sent < 2 ^ 63
 
@@ -79,7 +81,7 @@ left, it has what the handler has returned. -/
 def ownProgress (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2Stream)
     (kept : H2.Kept) : H2.Progress → IProp GF
   | .receiving fields content =>
-    iprop(⌜v.progress' = W64 0 ∧ v.ended' = false ∧ uint.nat v.consumed' < 32768 ∧
+    iprop(⌜v.progress' = W64 0 ∧ v.ended' = false ∧ uint.nat v.consumed' ≤ 65535 ∧
         kept.sent = 0 ∧ Hpack.listSize fields ≤ config.words.head ∧
         content.length ≤ config.words.body⌝ ∗
       v.fields' ↦* fields.map Wandler.Field.toHpack ∗
@@ -172,22 +174,23 @@ theorem wp_h2Conn_write (p : Loc) (v : h2Conn) (number : v.number' = c)
 /-- `goaway` ends the connection. `serial` is what the program has kept of the state `seen`; after
 the decoder has read a field block, its table is another one. -/
 theorem wp_h2Conn_goaway (p : Loc) (v : h2Conn) (number : v.number' = c)
-    (last : uint.nat v.last' < 2 ^ 31) (code : w64) (isCode : uint.nat code < 2 ^ 32)
+    (code : w64) (isCode : uint.nat code < 2 ^ 32)
     (seen : H2.Reading H2.hpack.Table) (octets : Bytes)
     (heard : List (Nat × Except Refusal Wandler.Request)) (serial : H2.Serial H2.hpack.Table)
-    (agrees : serial.Agrees seen.state) :
+    (agrees : serial.Agrees seen.state) (last : v.last' = W64 (serial.last : Int)) :
     {{ httpInvAllAt config.words H2.hpack γ C ∗
         ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"goaway")) (Val #code))
     {{ RET #false; (True : IProp GF) }} := by
   wp_start as ⟨#Hinv, Hc, Hp⟩
-  obtain ⟨server, maySend⟩ := agrees.sendGoaway last isCode
+  obtain ⟨server, maySend⟩ := agrees.sendGoaway isCode
+  have small := agrees.bounds.1
   wp_auto
-  wp_apply h2.wp_Encode_plain (.goaway (uint.nat v.last') (uint.nat code) []) trivial
-    ⟨last, isCode⟩ rfl (by
+  wp_apply h2.wp_Encode_plain (.goaway serial.last (uint.nat code) []) trivial
+    ⟨small, isCode⟩ rfl (by
       unfold H2.Frame.toGo
       dsimp only
-      rw [word_nat, word_nat]
+      rw [word_nat, last]
       rfl)
   wp_apply wp_h2Conn_write config C γ c p v number seen octets heard _ server [] maySend
     $$ [$Hinv $Hc $Hp] as %ok -
@@ -694,7 +697,7 @@ theorem wp_h2Conn_drop (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Kee
     iexists _
     iframe Hst
     ipureintro
-    exact ⟨⟨keeps.id, keeps.stream, keeps.credit, keeps.sent, keeps.creditSmall,
+    exact ⟨⟨keeps.id, keeps.stream, keeps.credit, keeps.sent, keeps.consumed, keeps.creditSmall,
       keeps.sentSmall⟩, rfl⟩
   | false =>
     wp_auto
@@ -703,7 +706,7 @@ theorem wp_h2Conn_drop (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Kee
     iexists _
     iframe Hst
     ipureintro
-    exact ⟨⟨keeps.id, keeps.stream, keeps.credit, keeps.sent, keeps.creditSmall,
+    exact ⟨⟨keeps.id, keeps.stream, keeps.credit, keeps.sent, keeps.consumed, keeps.creditSmall,
       keeps.sentSmall⟩, rfl⟩
 
 end github_com.iasakura.wandler
