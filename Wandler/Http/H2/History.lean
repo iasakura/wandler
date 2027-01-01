@@ -2,8 +2,10 @@
 The HTTP history of connections that speak HTTP/2: the requests that arrive and the responses that
 leave, read off the octets that the server receives and sends (RFC 9113).
 
-`h2Of hpack history` is for HTTP/2 what `httpOf history` is for HTTP/1.1. A request arrives when
-the last octet of the frame that ends it is received, and it has the name `⟨connection, stream⟩`.
+`h2Of limits hpack history` is for HTTP/2 what `httpOf limits history` is for HTTP/1.1. A request
+arrives when the last octet of the frame that ends it is received, and it has the name
+`⟨connection, stream⟩`. A message that is refused arrives when the last octet of the frame that
+decides this is received.
 A response leaves when the last octet of the frame that ends it is sent.
 
 What a frame means depends on the frames before it in both directions, so a connection is read
@@ -102,9 +104,10 @@ def Reading.streamError (reading : Reading Table) (stream : Nat) : Reading Table
       state := { reading.state with client := reading.state.client.failStream stream } }
 
 /-- What a frame of the client does, and the requests that it completes: the stream, with the
-request, or with nothing if what arrived is no request that Wandler serves. -/
-noncomputable def receiveRaw (hpack : Compression) (reading : Reading hpack.Table)
-    (raw : RawFrame) : Reading hpack.Table × Option (Nat × Option Request) :=
+request, or with the reason if what has arrived is no request that Wandler serves. -/
+noncomputable def receiveRaw (limits : Limits) (hpack : Compression)
+    (reading : Reading hpack.Table) (raw : RawFrame) :
+    Reading hpack.Table × Option (Nat × Except Refusal Request) :=
   -- 4.2: "An endpoint MUST send an error code of FRAME_SIZE_ERROR if a frame exceeds the size
   -- defined in SETTINGS_MAX_FRAME_SIZE".
   if serverSettings.maxFrameSize < raw.payload.length then
@@ -119,20 +122,21 @@ noncomputable def receiveRaw (hpack : Compression) (reading : Reading hpack.Tabl
       | .error _ => ({ reading with failed := true }, none)
       | .ok (receiving, none) => ({ reading with receiving }, none)
       | .ok (receiving, some piece) =>
-        match receive hpack reading.state piece with
+        match receive limits hpack reading.state piece with
         | .error _ => ({ reading with receiving, failed := true }, none)
         | .next client arrived =>
           ({ reading with receiving, state := { reading.state with client } }, arrived)
 
 /-- What frames of the client do, one after the other, until a connection error. -/
-noncomputable def receiveFrames (hpack : Compression) (reading : Reading hpack.Table) :
-    List (RawFrame × Bytes) → Reading hpack.Table × List (Nat × Option Request)
+noncomputable def receiveFrames (limits : Limits) (hpack : Compression)
+    (reading : Reading hpack.Table) :
+    List (RawFrame × Bytes) → Reading hpack.Table × List (Nat × Except Refusal Request)
   | [] => (reading, [])
   | (raw, _) :: frames =>
     if reading.failed then (reading, [])
     else
-      let (next, arrived) := receiveRaw hpack reading raw
-      let (last, more) := receiveFrames hpack next frames
+      let (next, arrived) := receiveRaw limits hpack reading raw
+      let (last, more) := receiveFrames limits hpack next frames
       (last, arrived.toList ++ more)
 
 /-- 3.4: "The client connection preface starts with a sequence of 24 octets … Clients and servers
@@ -147,8 +151,9 @@ def Reading.afterPreface (reading : Reading Table) : Reading Table :=
   else { reading with failed := true }
 
 /-- What octets of the client do, and the requests that they complete. -/
-noncomputable def Reading.receive (hpack : Compression) (reading : Reading hpack.Table)
-    (octets : Bytes) : Reading hpack.Table × List (Nat × Option Request) :=
+noncomputable def Reading.receive (limits : Limits) (hpack : Compression)
+    (reading : Reading hpack.Table) (octets : Bytes) :
+    Reading hpack.Table × List (Nat × Except Refusal Request) :=
   if reading.failed then (reading, [])
   else
     let arrived : Reading hpack.Table :=
@@ -156,7 +161,7 @@ noncomputable def Reading.receive (hpack : Compression) (reading : Reading hpack
     if arrived.failed || !arrived.prefaced then (arrived, [])
     else
       let (frames, left) := rawFrames arrived.received
-      receiveFrames hpack { arrived with received := left } frames
+      receiveFrames limits hpack { arrived with received := left } frames
 
 /-! ## What the server sends -/
 
@@ -223,37 +228,42 @@ noncomputable def Reading.send (hpack : Compression) (connection : Conn)
 
 /-! ## The history -/
 
-/-- The event of a request that arrives on the connection `connection`. A message that is no request
-that Wandler serves is `.malformed`, also if the reason is that its content is too long. -/
-def arrivedEvent (connection : Conn) : Nat × Option Request → Event
-  | (stream, some request) => .req ⟨connection, stream⟩ request
-  | (stream, none) => .bad ⟨connection, stream⟩ .malformed
+/-- The event of a request that arrives on the connection `connection`, or of a message that is no
+request that Wandler serves, with the reason. -/
+def arrivedEvent (connection : Conn) : Nat × Except Refusal Request → Event
+  | (stream, .ok request) => .req ⟨connection, stream⟩ request
+  | (stream, .error why) => .bad ⟨connection, stream⟩ why
 
 /-- The HTTP events of the network events `history`, after `readings`. -/
-noncomputable def h2From (hpack : Compression) (readings : Conn → Reading hpack.Table) :
+noncomputable def h2From (limits : Limits) (hpack : Compression)
+    (readings : Conn → Reading hpack.Table) :
     List NetEvent → List Event
   | [] => []
   | .recv connection octets :: history =>
-    let (reading, arrived) := (readings connection).receive hpack octets
+    let (reading, arrived) := (readings connection).receive limits hpack octets
     arrived.map (arrivedEvent connection) ++
-      h2From hpack (fun other => if other = connection then reading else readings other) history
+      h2From limits hpack (fun other => if other = connection then reading else readings other)
+        history
   | .send connection octets :: history =>
     let (reading, events) := (readings connection).send hpack connection octets
     events ++
-      h2From hpack (fun other => if other = connection then reading else readings other) history
-  | .accept _ :: history => h2From hpack readings history
-  | .close _ :: history => h2From hpack readings history
+      h2From limits hpack (fun other => if other = connection then reading else readings other)
+        history
+  | .accept _ :: history => h2From limits hpack readings history
+  | .close _ :: history => h2From limits hpack readings history
 
-/-- The HTTP history of a history of octets, for a server whose connections all speak HTTP/2. -/
-noncomputable def h2Of (hpack : Compression) (history : List NetEvent) : List Event :=
-  h2From hpack (fun _ => Reading.initial hpack) history
+/-- The HTTP history of a history of octets, for a server with the limits `limits` whose connections
+all speak HTTP/2. -/
+noncomputable def h2Of (limits : Limits) (hpack : Compression) (history : List NetEvent) :
+    List Event :=
+  h2From limits hpack (fun _ => Reading.initial hpack) history
 
 /-! ## The functions and the rules
 
 The functions above are defined from the rules of `Receives` and `Sends`. These are the rules
 again, for the functions: what a proof about a server uses. -/
 
-variable {hpack : Compression}
+variable {limits : Limits} {hpack : Compression}
 
 theorem send_of_sends (unique : hpack.Unique) {state : State hpack.Table}
     {server : ServerSide hpack.Table} {piece : Piece} {parts : List (Nat × Part)}
@@ -279,11 +289,11 @@ theorem sends_of_send {state : State hpack.Table} {server : ServerSide hpack.Tab
 /-- A frame of the client that is a piece does what `Receives` says. -/
 theorem receiveRaw_of_receives (unique : hpack.Unique) {reading : Reading hpack.Table}
     {raw : RawFrame} {frame : Frame} {receiving : Option Unfinished} {piece : Piece}
-    {client : ClientSide hpack.Table} {arrived : Option (Nat × Option Request)}
+    {client : ClientSide hpack.Table} {arrived : Option (Nat × Except Refusal Request)}
     (small : raw.payload.length ≤ serverSettings.maxFrameSize) (isFrame : IsFrame raw frame)
     (assembled : assemble reading.receiving frame = .ok (receiving, some piece))
-    (receives : Receives hpack reading.state piece (.next client arrived)) :
-    receiveRaw hpack reading raw =
+    (receives : Receives limits hpack reading.state piece (.next client arrived)) :
+    receiveRaw limits hpack reading raw =
       ({ reading with receiving, state := { reading.state with client } }, arrived) := by
   unfold receiveRaw
   rw [ite_eq_right (Nat.not_lt.2 small)]

@@ -78,10 +78,11 @@ of these relations that Wandler supports.
 | For HTTP/2: the meaning of a block of compressed header fields (HPACK, RFC 7541) is a relation, `IsFieldBlock`. A block has at most one meaning (`IsFieldBlock.unique`), a decoder in Lean finds it (`decode_iff`), and what an encoder in Lean writes reads back as itself (`encode_ok`) | proved |
 | The Go package `hpack` does the same: its decoder accepts a block exactly if the specification does, and returns what the block says; its encoder writes the block of the Lean one (`Wandler/Proof/Hpack.lean`). The server does not use it yet | proved |
 | HTTP/2 frames, as relations that follow RFC 9113 rule by rule (`Wandler/Http/H2/Frame.lean`): bytes are at most one frame, a frame has a layout or one of the errors of layout that the RFC names, and what a sender writes is read back (`Wandler/Http/H2/FrameFacts.lean`) | proved |
-| HTTP/2 messages and connections: which fields are a request or a response, the state of a connection, what each frame of the client does to it, and which frames a server may send (`Wandler/Http/H2/Message.lean`, `Connection.lean`). The state has a side that only the client's frames change and a side that only the server's frames change, so that a server that has not yet read what has arrived can still tell what it may send. For that, the rules are more lenient than RFC 9113 in three places, which `Connection.lean` lists | defined, for review. The server does not speak HTTP/2 yet |
+| HTTP/2 messages and connections: which fields are a request or a response, the state of a connection, what each frame of the client does to it, and which frames a server may send (`Wandler/Http/H2/Message.lean`, `Connection.lean`). A server may send 100 Continue to a client that may wait for it, also after the content has arrived, which it may not know yet. The state has a side that only the client's frames change and a side that only the server's frames change, so that a server that has not yet read what has arrived can still tell what it may send. For that, the rules are more lenient than RFC 9113 in three places, which `Connection.lean` lists | defined, for review. The server does not speak HTTP/2 yet |
 | In every state of an HTTP/2 connection, exactly one thing happens for each frame of the client: some rule applies, and all rules that apply agree (`receive_receives`, `Receives.unique` in `Wandler/Http/H2/ConnectionFacts.lean`). What the server may send is determined too (`Sends.unique`) | proved |
 | The rules of an HTTP/2 connection are made for a server that has not yet read what has arrived: what it may send does not become less when a frame of the client arrives (`Sends.stable`), whether a frame of the client is a connection error does not depend on what the server has sent, and a frame that the server reads after it has sent something completes the request that arrived, or none (`Receives.after_send` in `Wandler/Http/H2/Stable.lean`) | proved |
-| The HTTP history of connections that speak HTTP/2, read off the bytes received and sent (`h2Of` in `Wandler/Http/H2/History.lean`) | defined, for review |
+| The HTTP history of connections that speak HTTP/2, read off the bytes received and sent, for a server with given limits (`h2Of` in `Wandler/Http/H2/History.lean`). A message that is too long is refused with the reason as soon as that is clear, as in HTTP/1.1. HTTP/2 has no bytes of a head, so the limit is on the size of the header fields as RFC 9113, 6.5.2 counts it, with 32 bytes for each field. A trailer section has the same limit, by itself | defined, for review |
+| The reason that a server gives for a refusal in HTTP/2 is right: if it is a limit, then only servers with a larger one get a request from the same bytes on that stream, and if it is not, none does (`h2Of_why` in `Wandler/Http/H2/Why.lean`) | proved |
 | The history of HTTP/2 connections is well-formed exactly if the server has not sent what it may not send. No client can make it ill-formed, and a frame that `Sends` allows keeps it well-formed (`wf_recv`, `wf_send`, `wf_h2Of_iff`, `wf_send_frame` in `Wandler/Http/H2/HistoryFacts.lean`) | proved |
 | HPACK as the header compression of the HTTP/2 rules (`hpack`, `hpack_unique` in `Wandler/Http/H2/Hpack.lean`), and an exchange from octets to the HTTP history: the request of RFC 7541, C.3.1, and the response of C.5.1 (`exchange` in `Wandler/Http/H2/HpackTests.lean`) | proved |
 | The requests and the responses of HTTP/2 are read by functions that compute the relations (`readRequest_iff`, `readResponse_iff` in `Wandler/Http/H2/ReadMessage.lean`) | proved |
@@ -106,6 +107,7 @@ of these relations that Wandler supports.
 | The handlers of the same application with all its data in a database (`examples/docsdb/`) follow the same model, for any database and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model, with a `Content-Type` where its responses have none, and the responses to `HEAD` requests sent without their bodies (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` and `App.adequacy_snapshot` in `Wandler/SnapKv/Adequacy.lean` for a program that also uses a database, and `App.adequacy_clock` in `Wandler/App/ClockAdequacy.lean` for one that uses the clock) | proved |
 | The same for a server that crashes and starts again, if the state of its model is in the database: the history of all its runs together is what clients see of one of the model (`App.adequacy_database_crash`, from `goose_crash_invariance` in `Wandler/App/CrashInvariance.lean`) | proved |
+| The same for several servers that all use one database, each of which may crash and start again: the history of all of them together is what clients see of one of the model (`App.adequacy_database_nodes` in `Wandler/Kv/Nodes.lean`, from `goose_dist_crash_invariance` in `Wandler/App/NodesInvariance.lean`) | proved |
 | A model with smaller actions has only histories of a model whose actions they carry out (`produces_of_implements` in `Wandler/App/Layers.lean`) | proved |
 | A database with snapshot isolation as a model: transactions that write every key they read, tried again a limited number of times, are single actions that may fail (`Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`). Others need not be (write skew, `Wandler/Examples/WriteSkew.lean`). A commit whose outcome the database does not tell, and a read that fails, are in the model | proved |
 | The example application over such a database has only histories of its model, so the theorems about authentication, authorization and revocation hold for it (`Wandler/Examples/DocsSnapshot.lean`, and with the tables of `examples/docsdb` `Wandler/Examples/DocsSnap.lean`). A transaction that reads the token and does not write it back gives a history that the model does not have (`Wandler/Examples/DocsWriteSkew.lean`) | proved |
@@ -113,6 +115,7 @@ of these relations that Wandler supports.
 | The handlers of the same application on that database (`examples/docssnap/`) run the transactions of the model, each tried up to four times (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsSnapProof.lean`) | proved |
 | **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is what clients see of a history of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
 | **Every execution of the program `cmd/docsdb`, with any number of crashes and restarts**, whatever its database holds when it first starts: the same, for the model with the passwords, documents, readers and sessions that the database holds then (`Wandler/Examples/DocsDbServer.lean`) | proved |
+| **Every execution of several processes of `cmd/docsdb` that use one database**, each with any number of crashes and restarts: the same, for the history of all of them together. So a login at one of them counts at the others, and so does a logout (`Wandler/Examples/DocsDbNodes.lean`) | proved |
 | **Every execution of the program `cmd/docssnap`**, whose database has snapshot isolation: the same, without crashes (`Wandler/Examples/DocsSnapServer.lean`) | proved |
 | What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
 | **Every execution of the program `cmd/expiry`**, which stops showing its document by itself: the same as for `cmd/docs`, and after a response that says that the document is gone, every request that arrives is told the same (`Wandler/Examples/ExpiryServer.lean`) | proved |
@@ -185,7 +188,9 @@ for which route gets a request, `Wandler/Http/Routes.lean`. For the program, rea
 `Wandler/App/Adequacy.lean` and the last section of `Wandler/Examples/DocsServer.lean`. For the
 database, read `Wandler/Kv/Impl.lean`, the statements of `wp_kvCommit` in `Wandler/Kv/Specs.lean`
 and `App.wp_commitTxn` in `Wandler/Kv/App.lean`, `Stores` in `Wandler/Examples/DocsDb.lean`, and the
-last section of `Wandler/Examples/DocsDbServer.lean`. For the database with snapshot isolation, read
+last section of `Wandler/Examples/DocsDbServer.lean`. For several servers with one database, read
+`DbNodesExecution` in `Wandler/Kv/Nodes.lean` and `Wandler/Examples/DocsDbNodes.lean`. For the
+database with snapshot isolation, read
 `Snapshot.Step` and the statement of `Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`,
 `Wandler/SnapKv/Impl.lean`, the transactions in `Wandler/Examples/DocsSnap.lean`, and the last
 section of `Wandler/Examples/DocsSnapServer.lean`. For the clock, read `Wandler/App/Clock.lean`,
@@ -231,8 +236,15 @@ a minute, or has not sent a whole request five minutes after it connected or aft
 before. It serves 1000 connections at once, and other clients wait until one of them ends, so 1000
 clients that send nothing can keep others waiting for a minute. The five minutes and the 1000
 connections are defaults, and a `Config` may have others. The limits of a minute are constants
-(`tcp/internal/limit/`). All theorems are about safety: a server that never answers satisfies them.
-So they hold whatever these limits are, and none says that the server keeps them; tests do.
+(`tcp/internal/limit/`).
+
+When the server closes a connection after a response, it first ends only what it sends, and drops what
+the client still sends, for at most half a second. Otherwise TCP may reset the connection, and a
+client that is still sending loses the end of the response. Such a connection counts as one of the
+1000. A client that goes on for longer may still lose it.
+
+All theorems are about safety: a server that never answers satisfies them. So they hold whatever these
+limits are, and none says that the server keeps them, or that the client gets the response; tests do.
 
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
 request, answers the requests that have begun to arrive, and returns. The limits above hold for the
@@ -274,6 +286,16 @@ gone, and a transaction that was being committed may still be committed later. T
 about crashes are for a server that keeps the state of its model in the database of `kv/`. For one
 that keeps it in memory, as `cmd/docs`, the model would have to go back to its start. For the
 database of `snapkv/` they are not proved.
+
+Several servers that use one database are in the models too: each has its own memory and its own
+connections, and they share the database and the order in which things happen. The theorems ask
+what those about crashes ask, that the state of the model is in the database of `kv/`, and the
+database must then be strict serializable across the connections of all the servers. Two
+processes of `cmd/docsdb` without `-driver` are not this: each has its own database in memory.
+What sends the clients to the servers is not in the model. A load balancer that sends a request
+again to another server, when the first did not answer, sends another request: the model may act
+on both. `cmd/docsdb` listens on one fixed address, so two of them need two machines, or two
+network namespaces.
 
 For a program that uses the database with snapshot isolation, instead: that `snapkv/` and the
 database behind it do nothing that `Wandler/SnapKv/Impl.lean` does not allow, and for

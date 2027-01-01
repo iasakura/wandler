@@ -39,7 +39,8 @@ theorem c31_isRequest : IsRequest c31Fields [] get := by
     (by decide) (by decide) (by decide) (by decide)
   exact h
 
-theorem get_supported : Supported get where
+theorem get_supported : Supported .default c31Fields get where
+  head := by decide
   host := ⟨ascii "www.example.com", by decide, (isHostPort_iff _).1 (by decide)⟩
   body := by decide
 
@@ -109,13 +110,14 @@ def responseOctets : Bytes := (Frame.headers 1 true true none c51 none).encode
 next client's side, and a piece of the server the next server's side. -/
 
 theorem settings_receives :
-    Receives hpack (State.initial hpack) (.frame (.settings [])) (.next started.client none) :=
+    Receives .default hpack (State.initial hpack) (.frame (.settings []))
+      (.next started.client none) :=
   Receives.settings (next := {}) rfl
 
 theorem request_receives :
-    Receives hpack started (.block 1 true c31) (.next asked.client (some (1, some get))) :=
+    Receives .default hpack started (.block 1 true c31) (.next asked.client (some (1, .ok get))) :=
   Receives.opensAndEnds (state := started) (stream := 1) (fields := c31Fields)
-    (decoder := c31Table) (request := some get)
+    (decoder := c31Table) (request := .ok get)
     rfl c31_isFieldBlock (by decide) (by decide) ⟨c31_isRequest, get_supported⟩
 
 theorem settings_sends : Sends hpack asked (.frame (.settings [])) served.server [] :=
@@ -138,18 +140,19 @@ theorem response_sends :
 /-! What the octets of each frame do. -/
 
 theorem preface_step :
-    (Reading.initial hpack).receive hpack clientPreface = (reading (State.initial hpack), []) :=
+    (Reading.initial hpack).receive .default hpack clientPreface =
+      (reading (State.initial hpack), []) :=
   Reading.receive_preface rfl rfl rfl
 
 theorem settings_step :
-    (reading (State.initial hpack)).receive hpack settingsOctets = (reading started, []) :=
+    (reading (State.initial hpack)).receive .default hpack settingsOctets = (reading started, []) :=
   Reading.receive_frame hpack_unique (reading := reading (State.initial hpack))
     (raw := ⟨4, 0x00, false, 0, []⟩) (frame := .settings []) (receiving := none)
     rfl rfl rfl (isRawFrame_of_read (by decide +kernel)) (by decide)
     (isFrame_iff.2 (by decide)) rfl settings_receives
 
 theorem request_step :
-    (reading started).receive hpack requestOctets = (reading asked, [(1, some get)]) :=
+    (reading started).receive .default hpack requestOctets = (reading asked, [(1, .ok get)]) :=
   Reading.receive_frame hpack_unique (reading := reading started)
     (raw := ⟨1, 0x05, false, 1, c31⟩) (frame := .headers 1 true true none c31 none)
     (receiving := none)
@@ -184,12 +187,12 @@ request of C.3.1 in a HEADERS frame that ends stream 1. The server sends its SET
 acknowledgement of the client's, and the response of C.5.1 in a HEADERS frame that ends the
 stream. The history has the request, with the authority as its `host`, and then the response. -/
 theorem exchange (connection : Conn) :
-    h2Of hpack
+    h2Of .default hpack
         [.recv connection clientPreface, .recv connection settingsOctets,
           .recv connection requestOctets, .send connection settingsOctets,
           .send connection Frame.settingsAck.encode, .send connection responseOctets] =
       [.req ⟨connection, 1⟩ get, .resp ⟨connection, 1⟩ found] := by
-  show h2Of hpack
+  show h2Of .default hpack
       ([] ++ [.recv connection clientPreface] ++ [.recv connection settingsOctets] ++
         [.recv connection requestOctets] ++ [.send connection settingsOctets] ++
         [.send connection Frame.settingsAck.encode] ++ [.send connection responseOctets]) = _
@@ -200,7 +203,7 @@ theorem exchange (connection : Conn) :
 
 /-- The server has sent nothing that it may not send, so the history is well-formed. -/
 example (connection : Conn) :
-    Wf (h2Of hpack
+    Wf (h2Of .default hpack
       [.recv connection clientPreface, .recv connection settingsOctets,
         .recv connection requestOctets, .send connection settingsOctets,
         .send connection Frame.settingsAck.encode, .send connection responseOctets]) :=
@@ -208,25 +211,26 @@ example (connection : Conn) :
 
 /-! ## The history, run
 
-`h2Run` is `h2Of hpack` as a program (`h2Run_eq`). So these lines say what `h2Of hpack` is for
+`h2Run` is `h2Of` with HPACK as a program (`h2Run_eq`). So these lines say what `h2Of` is for
 some octets. -/
 
-/-- In these tests a number is the connection of that number in the first run. -/
-local instance (n : Nat) : OfNat Conn n := ⟨⟨0, BitVec.ofNat 64 n⟩⟩
+/-- In these tests a number is the connection of that number in the first run of the first
+node. -/
+local instance (n : Nat) : OfNat Conn n := ⟨⟨⟨0, 0⟩, BitVec.ofNat 64 n⟩⟩
 
 -- The exchange above. How the octets are cut into network events does not matter: here all
 -- octets of the client arrive at once, and those of the server are cut in the middle of a frame.
-#guard h2Run
+#guard h2Run .default
     [.recv 7 (clientPreface ++ settingsOctets ++ requestOctets),
       .send 7 (settingsOctets ++ Frame.settingsAck.encode ++ responseOctets.take 20),
       .send 7 (responseOctets.drop 20)] =
   [.req ⟨7, 1⟩ get, .resp ⟨7, 1⟩ found]
 
 -- 3.4: octets that are not the client's preface are a connection error. Nothing arrives.
-#guard h2Run [.recv 7 (ascii "GET / HTTP/1.1\r\nHost: example.org\r\n\r\n")] = []
-#guard h2Run [.recv 7 (settingsOctets ++ requestOctets)] = []
+#guard h2Run .default [.recv 7 (ascii "GET / HTTP/1.1\r\nHost: example.org\r\n\r\n")] = []
+#guard h2Run .default [.recv 7 (settingsOctets ++ requestOctets)] = []
 -- 3.4: the first frame of the client is a SETTINGS frame.
-#guard h2Run [.recv 7 (clientPreface ++ requestOctets)] = []
+#guard h2Run .default [.recv 7 (clientPreface ++ requestOctets)] = []
 
 /-- A frame with the fields of a header section, as the encoder of
 `Wandler/Http/Hpack/Encode.lean` writes them. -/
@@ -238,23 +242,197 @@ def post : List Field :=
 
 -- 8.1: a request with content: a HEADERS frame, and a DATA frame that ends the stream. The
 -- request arrives with the last octet of the DATA frame.
-#guard h2Run
+#guard h2Run .default
     [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 false post),
       .recv 7 ((Frame.data 1 true (ascii "hi") none).encode.take 10)] = []
-#guard h2Run
+#guard h2Run .default
     [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 false post ++
       (Frame.data 1 true (ascii "hi") none).encode)] =
   [.req ⟨7, 1⟩ ⟨ascii "POST", ascii "/notes",
     [field "host" "example.org", field "content-length" "2"], ascii "hi", ascii "HTTP/2.0"⟩]
 -- 8.1.1: content that is not as long as `content-length` says. The message is no request.
-#guard h2Run
+#guard h2Run .default
     [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 false post ++
       (Frame.data 1 true (ascii "hello") none).encode)] =
   [.bad ⟨7, 1⟩ .malformed]
 -- What Wandler refuses (`Supported`): a request without a host.
-#guard h2Run
+#guard h2Run .default
     [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 true (asks "GET" "/" none []))] =
   [.bad ⟨7, 1⟩ .malformed]
+
+/-! ## Messages that are too long
+
+The server has limits on the header section and on the content. A message that exceeds one is
+refused with the reason, as soon as that is clear: the client need not have ended it. -/
+
+/-- At most 200 octets of header section, and 3 of content. -/
+def small : Limits := { head := 200, body := 3 }
+
+/-- The client's preface, its SETTINGS frame, and these frames. -/
+def connected (frames : Bytes) : Bytes := clientPreface ++ settingsOctets ++ frames
+
+/-- A POST request with a field of `length` octets. -/
+def upload (length : Nat) : List Field :=
+  asks "POST" "/" (some "a.org") [⟨ascii "x", List.replicate length 97⟩]
+
+-- 6.5.2: the size of the section counts 32 octets for each of its five fields.
+#guard Hpack.listSize (upload 0) = 5 * 32 + (7 + 4) + (7 + 5) + (10 + 5) + (5 + 1) + 1
+#guard Hpack.listSize (upload 0) = 205
+#guard Hpack.listSize (upload 10) = 215
+
+def content (endStream : Bool) (data : String) : Bytes :=
+  (Frame.data 1 endStream (ascii data) none).encode
+
+/-- The limits for which `upload 10` is as long as it may be. -/
+def exact : Limits := { head := 215, body := 3 }
+
+-- A section that is too long is refused when its frame has arrived. Nothing that follows on the
+-- stream is an event.
+#guard h2Run small [.recv 7 (connected (headers 1 false (upload 10)))] = [.bad ⟨7, 1⟩ .headTooLong]
+#guard h2Run small [.recv 7 (connected (headers 1 false (upload 10) ++ content true "abcd"))] =
+  [.bad ⟨7, 1⟩ .headTooLong]
+#guard h2Run small [.recv 7 (connected (headers 1 true (upload 10)))] = [.bad ⟨7, 1⟩ .headTooLong]
+#guard (h2Run exact [.recv 7 (connected (headers 1 true (upload 10)))]).length = 1
+#guard (h2Run exact [.recv 7 (connected (headers 1 true (upload 10)))]).all fun event =>
+  match event with | .req _ _ => true | _ => false
+#guard h2Run exact [.recv 7 (connected (headers 1 true (upload 11)))] = [.bad ⟨7, 1⟩ .headTooLong]
+-- Content that is too long is refused when the frame that exceeds the limit has arrived.
+#guard h2Run exact
+    [.recv 7 (connected (headers 1 false (upload 0) ++ content false "ab" ++ content false "cd"))] =
+  [.bad ⟨7, 1⟩ .bodyTooLong]
+#guard h2Run exact [.recv 7 (connected (headers 1 false (upload 0) ++ content true "abcd"))] =
+  [.bad ⟨7, 1⟩ .bodyTooLong]
+#guard h2Run exact
+    [.recv 7 (connected (headers 1 false (upload 0) ++ content false "ab" ++ content false "c"))] =
+  []
+-- The server may answer at once, before the client has ended the message (8.1).
+#guard h2Run exact
+    [.recv 7 (connected (headers 1 false (upload 0) ++ content false "abcd")),
+      .send 7 (settingsOctets ++ headers 1 false (responseSection (.refusal .bodyTooLong)) ++
+        (Frame.data 1 true (Response.refusal .bodyTooLong).body none).encode),
+      .recv 7 (content true "e")] =
+  [.bad ⟨7, 1⟩ .bodyTooLong, .resp ⟨7, 1⟩ (.refusal .bodyTooLong)]
+-- 8.1: "a server MAY request that the client abort transmission of a request without error by sending
+-- a RST_STREAM with an error code of NO_ERROR after sending a complete response". The client is free
+-- to send the rest all the same.
+#guard h2Run exact
+    [.recv 7 (connected (headers 1 false (upload 0) ++ content false "abcd")),
+      .send 7 (settingsOctets ++ headers 1 false (responseSection (.refusal .bodyTooLong)) ++
+        (Frame.data 1 true (Response.refusal .bodyTooLong).body none).encode ++
+        (Frame.rstStream 1 0).encode),
+      .recv 7 (content true "e" ++ headers 3 false (upload 10)),
+      .recv 7 (content true "abc")] =
+  [.bad ⟨7, 1⟩ .bodyTooLong, .resp ⟨7, 1⟩ (.refusal .bodyTooLong)]
+-- It may not before that is clear.
+#guard (h2Run exact
+    [.recv 7 (connected (headers 1 false (upload 0) ++ content false "abc")),
+      .send 7 (settingsOctets ++ headers 1 false (responseSection (.refusal .bodyTooLong)))]
+    ).getLast? = some (.junk ⟨7, 0⟩)
+-- 4.3: the section that is refused is decoded all the same, because a later one may refer to it.
+-- The first one is that of RFC 7541, C.3.1, and a long field. The second one takes its authority
+-- from the table, where the first one has put it.
+#guard h2Run small
+    [.recv 7 (connected
+      ((Frame.headers 1 false true none (c31 ++ Hpack.encodeField (field "x" "0123456789"))
+          none).encode ++
+        (Frame.headers 3 true true none (hex "8286 84be") none).encode))] =
+  [.bad ⟨7, 1⟩ .headTooLong, .req ⟨7, 3⟩ get]
+
+/-- A trailer section with the size 33 + `length`. -/
+def trailer (length : Nat) : Bytes := headers 1 true [⟨ascii "x", List.replicate length 97⟩]
+
+-- 6.5.2: a trailer section has the limit of the header section, by itself: here 215.
+#guard (h2Run exact
+    [.recv 7 (connected (headers 1 false (upload 10) ++ trailer 182))]).length = 1
+#guard (h2Run exact
+    [.recv 7 (connected (headers 1 false (upload 10) ++ trailer 182))]).all fun event =>
+  match event with | .req _ _ => true | _ => false
+#guard h2Run exact [.recv 7 (connected (headers 1 false (upload 10) ++ trailer 183))] =
+  [.bad ⟨7, 1⟩ .headTooLong]
+#guard h2Run .default [.recv 7 (connected
+    (headers 1 false (upload 0) ++ headers 1 true [field ":path" "/"]))] = [.bad ⟨7, 1⟩ .malformed]
+
+/-! ## 100 Continue
+
+RFC 9110, 10.1.1: a client that sends `expect: 100-continue` may wait for 100 Continue before it
+sends the content. The server may send it once, before the response. It is no event. -/
+
+/-- A request whose client may wait. -/
+def careful : List Field := asks "POST" "/" (some "a.org") [field "expect" "100-Continue"]
+
+/-- The request, as a handler gets it. -/
+def carefulRequest (body : String) : Request :=
+  ⟨ascii "POST", ascii "/", [field "host" "a.org", field "expect" "100-Continue"], ascii body,
+    ascii "HTTP/2.0"⟩
+
+/-- 100 Continue on stream 1. -/
+def goOn : Bytes := headers 1 false continueSection
+
+/-- The response to the request on stream 1, and nothing that the server sends before it. -/
+def answer : Bytes :=
+  headers 1 false (responseSection ⟨200, [], ascii "ok"⟩) ++ content true "ok"
+
+def answered : Event := .resp ⟨7, 1⟩ ⟨200, [defaultType], ascii "ok"⟩
+
+-- The client sends the header section and waits. The server asks for the content, and answers.
+#guard h2Run .default
+    [.recv 7 (connected (headers 1 false careful)), .send 7 (settingsOctets ++ goOn),
+      .recv 7 (content true "data"), .send 7 answer] =
+  [.req ⟨7, 1⟩ (carefulRequest "data"), answered]
+-- The client has not waited, and the server does not know yet. It may send 100 Continue when some
+-- of the content has arrived, and when all of it has.
+#guard h2Run .default
+    [.recv 7 (connected (headers 1 false careful ++ content false "da")),
+      .send 7 (settingsOctets ++ goOn), .recv 7 (content true "ta"), .send 7 answer] =
+  [.req ⟨7, 1⟩ (carefulRequest "data"), answered]
+#guard h2Run .default
+    [.recv 7 (connected (headers 1 false careful ++ content true "data")),
+      .send 7 (settingsOctets ++ goOn), .send 7 answer] =
+  [.req ⟨7, 1⟩ (carefulRequest "data"), answered]
+-- So it is if the client has reset the stream, or has sent more than the limit.
+#guard h2Run .default
+    [.recv 7 (connected (headers 1 false careful ++ (Frame.rstStream 1 8).encode)),
+      .send 7 (settingsOctets ++ goOn)] = []
+#guard h2Run ⟨65536, 3, 0⟩
+    [.recv 7 (connected (headers 1 false careful ++ content false "data")),
+      .send 7 (settingsOctets ++ goOn ++
+        headers 1 false (responseSection (.refusal .bodyTooLong)) ++
+        (Frame.data 1 true (Response.refusal .bodyTooLong).body none).encode)] =
+  [.bad ⟨7, 1⟩ .bodyTooLong, .resp ⟨7, 1⟩ (.refusal .bodyTooLong)]
+-- The server may answer without it.
+#guard h2Run .default
+    [.recv 7 (connected (headers 1 false careful ++ content true "data")),
+      .send 7 (settingsOctets ++ answer)] = [.req ⟨7, 1⟩ (carefulRequest "data"), answered]
+
+/-- The history has junk if the server sends `sent` after its SETTINGS frame, and the client has
+sent `received` after its own. -/
+def junk (received sent : Bytes) : Bool :=
+  (h2Run ⟨300, 1048576, 0⟩ [.recv 7 (connected received), .send 7 (settingsOctets ++ sent)]
+    ).contains (.junk ⟨7, 0⟩)
+
+#guard !junk (headers 1 false careful) goOn
+-- Not twice, not with or after the response, and not with END_STREAM.
+#guard junk (headers 1 false careful) (goOn ++ goOn)
+#guard !junk (headers 1 false careful ++ content true "data") (goOn ++ answer)
+#guard junk (headers 1 false careful ++ content true "data") (answer ++ goOn)
+#guard junk (headers 1 false careful ++ content true "data")
+  (headers 1 false (responseSection ⟨200, [], ascii "ok"⟩) ++ goOn)
+#guard junk (headers 1 false careful) (headers 1 true continueSection)
+-- Not if the client does not wait: it has no expectation, no content follows, or the header section
+-- is too long.
+#guard junk (headers 1 false post) goOn
+#guard junk (headers 1 true careful) goOn
+#guard junk (headers 1 false (careful ++ [⟨ascii "x", List.replicate 200 97⟩])) goOn
+-- Not on another stream, not before the SETTINGS frame, and not after the server has reset the
+-- stream.
+#guard junk (headers 1 false careful ++ headers 3 false post) (headers 3 false continueSection)
+#guard (h2Run .default [.recv 7 (connected (headers 1 false careful)), .send 7 goOn]).contains
+  (.junk ⟨7, 0⟩)
+#guard junk (headers 1 false careful) ((Frame.rstStream 1 0).encode ++ goOn)
+-- No other interim response, and no response before the message has ended.
+#guard junk (headers 1 false careful) (headers 1 false [field ":status" "103"])
+#guard junk (headers 1 false careful) (headers 1 false [field ":status" "100", field "a" "b"])
+#guard junk (headers 1 false careful) answer
 
 def ok (body : String) : List Field :=
   responseSection ⟨200, [], ascii body⟩
@@ -267,25 +445,26 @@ def oneRequest (method : String) : Bytes :=
 -- server writes the header section of the response with the content "hello", and no DATA frame.
 -- The history has the response without the content, and with its type (`Response.onWire`, as for
 -- HTTP/1.1).
-#guard h2Run [.recv 7 (oneRequest "HEAD"), .send 7 (settingsOctets ++ headers 1 true (ok "hello"))] =
+#guard h2Run .default
+    [.recv 7 (oneRequest "HEAD"), .send 7 (settingsOctets ++ headers 1 true (ok "hello"))] =
   [.req ⟨7, 1⟩ ⟨ascii "HEAD", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩,
     .resp ⟨7, 1⟩ ⟨200, [defaultType], []⟩]
 -- The same octets are no response to GET: the content is missing.
-#guard (h2Run
+#guard (h2Run .default
     [.recv 7 (oneRequest "GET"), .send 7 (settingsOctets ++ headers 1 true (ok "hello"))]
     ).getLast? = some (.junk ⟨7, 0⟩)
 -- Content in a response to HEAD is junk.
-#guard (h2Run
+#guard (h2Run .default
     [.recv 7 (oneRequest "HEAD"),
       .send 7 (settingsOctets ++ headers 1 false (ok "hello") ++
         (Frame.data 1 true (ascii "hello") none).encode)]).getLast? = some (.junk ⟨7, 0⟩)
 -- RFC 9110, 8.6: a response with the status 204 has no content and no `content-length`.
-#guard h2Run
+#guard h2Run .default
     [.recv 7 (oneRequest "GET"),
       .send 7 (settingsOctets ++ headers 1 true (responseSection ⟨204, [], []⟩))] =
   [.req ⟨7, 1⟩ ⟨ascii "GET", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩,
     .resp ⟨7, 1⟩ ⟨204, [], []⟩]
-#guard (h2Run
+#guard (h2Run .default
     [.recv 7 (oneRequest "GET"),
       .send 7 (settingsOctets ++
         headers 1 true [field ":status" "204", field "content-length" "0"])]).getLast? =
@@ -298,7 +477,7 @@ def twoRequests : Bytes :=
 
 -- 5: the streams of a connection are independent. The server answers the second request first,
 -- which HTTP/1.1 does not allow (`InOrder`). The history is well-formed.
-#guard h2Run
+#guard h2Run .default
     [.recv 7 twoRequests,
       .send 7 (settingsOctets ++ headers 3 false (ok "b") ++
         (Frame.data 3 true (ascii "b") none).encode ++ headers 1 true (ok ""))] =
@@ -309,32 +488,33 @@ def twoRequests : Bytes :=
 -- What the server may not send is junk: a response before its SETTINGS frame, a response on a
 -- stream without a request, a second response on a stream, and octets that are no frame that a
 -- sender writes.
-#guard h2Run [.recv 7 twoRequests, .send 7 (headers 1 true (ok ""))] =
+#guard h2Run .default [.recv 7 twoRequests, .send 7 (headers 1 true (ok ""))] =
   [.req ⟨7, 1⟩ ⟨ascii "GET", ascii "/a", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩,
     .req ⟨7, 3⟩ ⟨ascii "GET", ascii "/b", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩,
     .junk ⟨7, 0⟩]
-#guard h2Run [.recv 7 (clientPreface ++ settingsOctets),
+#guard h2Run .default [.recv 7 (clientPreface ++ settingsOctets),
     .send 7 (settingsOctets ++ headers 1 true (ok ""))] = [.junk ⟨7, 0⟩]
-#guard (h2Run [.recv 7 twoRequests,
+#guard (h2Run .default [.recv 7 twoRequests,
     .send 7 (settingsOctets ++ headers 1 true (ok "") ++ headers 1 true (ok ""))]).getLast? =
   some (.junk ⟨7, 0⟩)
-#guard (h2Run [.recv 7 twoRequests, .send 7 (settingsOctets ++ hex "000000 04 00 80000000")]
+#guard (h2Run .default
+    [.recv 7 twoRequests, .send 7 (settingsOctets ++ hex "000000 04 00 80000000")]
     ).getLast? = some (.junk ⟨7, 0⟩)
 
 -- 6.4: the client resets a stream whose request has arrived. The server may still answer it: it
 -- may not have read the RST_STREAM frame yet ("Where the rules are lenient" in `Connection.lean`).
-#guard (h2Run [.recv 7 (twoRequests ++ (Frame.rstStream 1 8).encode),
+#guard (h2Run .default [.recv 7 (twoRequests ++ (Frame.rstStream 1 8).encode),
     .send 7 (settingsOctets ++ headers 1 true (ok ""))]).getLast? =
   some (.resp ⟨7, 1⟩ ⟨200, [defaultType], []⟩)
 -- A stream that the client resets before its request is complete has no request. A response on
 -- it is junk.
-#guard h2Run
+#guard h2Run .default
     [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 false post ++
       (Frame.rstStream 1 8).encode ++ (Frame.data 1 true (ascii "hi") none).encode),
       .send 7 (settingsOctets ++ headers 1 true (ok ""))] =
   [.junk ⟨7, 0⟩]
 -- A stream that the server has reset: a request that is complete after that does not arrive.
-#guard h2Run
+#guard h2Run .default
     [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 false post),
       .send 7 (settingsOctets ++ (Frame.rstStream 1 7).encode),
       .recv 7 (Frame.data 1 true (ascii "hi") none).encode] = []
@@ -345,31 +525,31 @@ def noWindow : Bytes := (Frame.settings [(4, 0)]).encode
 
 -- 6.5.3: the settings of the client bind the server when it has acknowledged them. Before that,
 -- it may send content as before.
-#guard (h2Run
+#guard (h2Run .default
     [.recv 7 (oneRequest "GET" ++ noWindow),
       .send 7 (settingsOctets ++ headers 1 false (ok "b") ++
         (Frame.data 1 true (ascii "b") none).encode)]).getLast? =
   some (.resp ⟨7, 1⟩ ⟨200, [defaultType], ascii "b"⟩)
 -- After the acknowledgement of both SETTINGS frames of the client, content is junk.
-#guard (h2Run
+#guard (h2Run .default
     [.recv 7 (oneRequest "GET" ++ noWindow),
       .send 7 (settingsOctets ++ Frame.settingsAck.encode ++ Frame.settingsAck.encode ++
         headers 1 false (ok "b") ++ (Frame.data 1 true (ascii "b") none).encode)]).getLast? =
   some (.junk ⟨7, 0⟩)
 -- An acknowledgement of settings that have not arrived is junk.
-#guard (h2Run
+#guard (h2Run .default
     [.recv 7 (oneRequest "GET"),
       .send 7 (settingsOctets ++ Frame.settingsAck.encode ++ Frame.settingsAck.encode)]
     ).getLast? = some (.junk ⟨7, 0⟩)
 -- 3.4: the server may announce SETTINGS_MAX_CONCURRENT_STREAMS, and no setting that changes what
 -- a frame of the client means.
-#guard h2Run [.recv 7 (oneRequest "GET"), .send 7 (Frame.settings [(3, 100)]).encode] =
+#guard h2Run .default [.recv 7 (oneRequest "GET"), .send 7 (Frame.settings [(3, 100)]).encode] =
   [.req ⟨7, 1⟩ ⟨ascii "GET", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩]
-#guard (h2Run [.recv 7 (oneRequest "GET"), .send 7 (Frame.settings [(5, 32768)]).encode]
+#guard (h2Run .default [.recv 7 (oneRequest "GET"), .send 7 (Frame.settings [(5, 32768)]).encode]
     ).getLast? = some (.junk ⟨7, 0⟩)
 
 -- Two connections do not see each other.
-#guard h2Run
+#guard h2Run .default
     [.recv 7 (clientPreface ++ settingsOctets), .recv 8 (clientPreface ++ settingsOctets),
       .recv 8 (headers 1 true (asks "GET" "/b" (some "example.org") [])),
       .recv 7 (headers 1 true (asks "GET" "/a" (some "example.org") []))] =

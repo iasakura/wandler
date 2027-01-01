@@ -144,7 +144,8 @@ theorem requestFields_isRequest : IsRequest requestFields [] request := by
     (by decide) (by decide) (by decide) (by decide)
   exact h
 
-theorem request_supported : Supported request where
+theorem request_supported : Supported .default requestFields request where
+  head := by decide
   host := ⟨ascii "example.org", by decide, (isHostPort_iff _).1 (by decide)⟩
   body := by decide
 
@@ -175,7 +176,7 @@ theorem responseFields_isResponse :
 /-! The functions `readRequest` and `readResponse` compute the relations (`readRequest_iff`,
 `readResponse_iff`), so these lines are about `IsRequest`, `Supported` and `IsResponse`. -/
 
-#guard readRequest requestFields [] = some request
+#guard readRequest .default requestFields [] = .ok request
 #guard readResponse (ascii "GET") responseFields [] = some ⟨200, [], []⟩
 
 /-- The fields of a request for `path`, with an authority and other fields. -/
@@ -184,45 +185,51 @@ def asks (method path : String) (authority : Option String) (regular : List Fiel
   [field ":method" method, field ":scheme" "https"] ++
     (authority.toList.map (field ":authority")) ++ [field ":path" path] ++ regular
 
-#guard readRequest (asks "GET" "/a?b=c" (some "example.org:8080") []) [] =
-  some ⟨ascii "GET", ascii "/a?b=c", [field "host" "example.org:8080"], [], ascii "HTTP/2.0"⟩
+#guard readRequest .default (asks "GET" "/a?b=c" (some "example.org:8080") []) [] =
+  .ok ⟨ascii "GET", ascii "/a?b=c", [field "host" "example.org:8080"], [], ascii "HTTP/2.0"⟩
 -- 8.3.1: without ":authority", the `Host` of the client is the host.
-#guard readRequest (asks "GET" "/" none [field "host" "example.org"]) [] =
-  some ⟨ascii "GET", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩
-#guard readRequest (asks "OPTIONS" "*" (some "example.org") []) [] =
-  some ⟨ascii "OPTIONS", ascii "*", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩
+#guard readRequest .default (asks "GET" "/" none [field "host" "example.org"]) [] =
+  .ok ⟨ascii "GET", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩
+#guard readRequest .default (asks "OPTIONS" "*" (some "example.org") []) [] =
+  .ok ⟨ascii "OPTIONS", ascii "*", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩
 -- 8.1.1: content, with the length that `content-length` says.
-#guard readRequest (asks "POST" "/" (some "example.org") [field "content-length" "2"])
+#guard readRequest .default (asks "POST" "/" (some "example.org") [field "content-length" "2"])
     (ascii "hi") =
-  some ⟨ascii "POST", ascii "/",
+  .ok ⟨ascii "POST", ascii "/",
     [field "host" "example.org", field "content-length" "2"], ascii "hi", ascii "HTTP/2.0"⟩
 
 -- 8.3.1: a path that is no absolute path, `*` for another method than OPTIONS, and an authority
 -- with a character that no host has.
-#guard readRequest (asks "GET" "foo" (some "example.org") []) [] = none
-#guard readRequest (asks "GET" "*" (some "example.org") []) [] = none
-#guard readRequest (asks "GET" "/" (some "example.org\r") []) [] = none
+#guard readRequest .default (asks "GET" "foo" (some "example.org") []) [] = .error .malformed
+#guard readRequest .default (asks "GET" "*" (some "example.org") []) [] = .error .malformed
+#guard readRequest .default (asks "GET" "/" (some "example.org\r") []) [] = .error .malformed
 -- 8.3.1: a `Host` that is not the authority.
-#guard readRequest (asks "GET" "/" (some "example.org") [field "host" "example.com"]) [] = none
+#guard readRequest .default (asks "GET" "/" (some "example.org") [field "host" "example.com"]) [] =
+  .error .malformed
 -- 8.3: a pseudo-header field twice, after a regular field, and one that is not defined.
-#guard readRequest (field ":method" "GET" :: asks "GET" "/" (some "example.org") []) [] = none
-#guard readRequest (asks "GET" "/" (some "example.org") [field ":path" "/"]) [] = none
-#guard readRequest (asks "GET" "/" (some "example.org") [] ++ [field ":status" "200"]) [] = none
+#guard readRequest .default (field ":method" "GET" :: asks "GET" "/" (some "example.org") []) [] =
+  .error .malformed
+#guard readRequest .default (asks "GET" "/" (some "example.org") [field ":path" "/"]) [] =
+  .error .malformed
+#guard readRequest .default (asks "GET" "/" (some "example.org") [] ++ [field ":status" "200"]) [] =
+  .error .malformed
 -- 8.2.1, 8.2.2: a name in upper case, and a field of a connection.
-#guard readRequest (asks "GET" "/" (some "example.org") [field "Accept" "x"]) [] = none
-#guard readRequest (asks "GET" "/" (some "example.org") [field "connection" "close"]) [] = none
+#guard readRequest .default (asks "GET" "/" (some "example.org") [field "Accept" "x"]) [] =
+  .error .malformed
+#guard readRequest .default (asks "GET" "/" (some "example.org") [field "connection" "close"]) [] =
+  .error .malformed
 -- 8.1.1: a wrong `content-length`.
-#guard readRequest (asks "POST" "/" (some "example.org") [field "content-length" "3"])
-  (ascii "hi") = none
+#guard readRequest .default (asks "POST" "/" (some "example.org") [field "content-length" "3"])
+  (ascii "hi") = .error .malformed
 -- What HTTP/2 allows and Wandler refuses (`Supported`): no host, and one that is no host.
-#guard readRequest (asks "GET" "/" none []) [] = none
-#guard readRequest (asks "GET" "/" (some "[::1") []) [] = none
+#guard readRequest .default (asks "GET" "/" none []) [] = .error .malformed
+#guard readRequest .default (asks "GET" "/" (some "[::1") []) [] = .error .malformed
 -- A host in brackets is a host as any other.
-#guard readRequest (asks "GET" "/" (some "[::1]:8080") []) [] =
-  some ⟨ascii "GET", ascii "/", [field "host" "[::1]:8080"], [], ascii "HTTP/2.0"⟩
+#guard readRequest .default (asks "GET" "/" (some "[::1]:8080") []) [] =
+  .ok ⟨ascii "GET", ascii "/", [field "host" "[::1]:8080"], [], ascii "HTTP/2.0"⟩
 -- HEAD is a request as any other.
-#guard readRequest (asks "HEAD" "/" (some "example.org") []) [] =
-  some ⟨ascii "HEAD", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩
+#guard readRequest .default (asks "HEAD" "/" (some "example.org") []) [] =
+  .ok ⟨ascii "HEAD", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩
 
 -- 8.3.2: a response without ":status", with a status that is not final, and with ":status" after
 -- a regular field.
@@ -287,16 +294,17 @@ server's SETTINGS frame, and a response in one HEADERS frame: the request arrive
 leaves. A piece of the client gives the next client's side, and a piece of the server the next
 server's side. -/
 example :
-    ∃ started, Receives plain (State.initial plain) (.frame (.settings [])) (.next started none) ∧
-    ∃ asked, Receives plain ⟨started, (State.initial plain).server⟩
-      (.block 1 true (block requestFields)) (.next asked (some (1, some request))) ∧
+    ∃ started, Receives .default plain (State.initial plain) (.frame (.settings []))
+      (.next started none) ∧
+    ∃ asked, Receives .default plain ⟨started, (State.initial plain).server⟩
+      (.block 1 true (block requestFields)) (.next asked (some (1, .ok request))) ∧
     ∃ served, Sends plain ⟨asked, (State.initial plain).server⟩ (.frame (.settings [])) served [] ∧
     ∃ answered, Sends plain ⟨asked, served⟩ (.block 1 true (block responseFields)) answered
       [(1, .head 200 []), (1, .ended ⟨200, [], []⟩)] ∧
     answered.responses 1 = .ended := by
   refine ⟨_, Receives.settings (next := {}) rfl, ?_⟩
   refine ⟨_, Receives.opensAndEnds (fields := requestFields) (decoder := ())
-    (request := some request) rfl rfl (by decide) (by decide)
+    (request := .ok request) rfl rfl (by decide) (by decide)
     ⟨requestFields_isRequest, request_supported⟩, ?_⟩
   refine ⟨_, Sends.settings (fun _ h => nomatch h), ?_⟩
   refine ⟨_, Sends.responseWithoutContent (method := ascii "GET") (fields := responseFields)
@@ -337,8 +345,10 @@ theorem toy_unique : toy.Unique := by
 request in a HEADERS frame, then the server's SETTINGS frame and its response in a HEADERS frame.
 The request arrives with the second, and the response leaves with the fourth. -/
 example :
-    ∃ started, receiveRaw toy (Reading.initial toy) ⟨4, 0x00, false, 0, []⟩ = (started, none) ∧
-    ∃ asked, receiveRaw toy started ⟨1, 0x05, false, 1, [1]⟩ = (asked, some (1, some request)) ∧
+    ∃ started, receiveRaw .default toy (Reading.initial toy) ⟨4, 0x00, false, 0, []⟩ =
+      (started, none) ∧
+    ∃ asked, receiveRaw .default toy started ⟨1, 0x05, false, 1, [1]⟩ =
+      (asked, some (1, .ok request)) ∧
     ∃ served,
       sendRaw toy asked ⟨4, 0x00, false, 0, []⟩ (Frame.settings []).encode = (served, []) ∧
     ∃ answered,
@@ -353,7 +363,7 @@ example :
   refine ⟨_, receiveRaw_of_receives toy_unique (reading := Reading.initial toy)
     (receiving := none) (by decide) settingsFrame rfl (Receives.settings (next := {}) rfl), ?_⟩
   refine ⟨_, receiveRaw_of_receives toy_unique (receiving := none) (by decide) requestFrame rfl
-    (Receives.opensAndEnds (fields := requestFields) (decoder := ()) (request := some request)
+    (Receives.opensAndEnds (fields := requestFields) (decoder := ()) (request := .ok request)
       rfl (.inl ⟨rfl, rfl⟩) (by decide) (by decide)
       ⟨requestFields_isRequest, request_supported⟩), ?_⟩
   refine ⟨_, sendRaw_of_sends toy_unique (sending := none) settingsFrame

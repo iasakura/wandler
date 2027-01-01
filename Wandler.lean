@@ -11,6 +11,7 @@ import Wandler.Http.H2.FrameFacts
 import Wandler.Http.H2.ConnectionFacts
 import Wandler.Http.H2.HistoryFacts
 import Wandler.Http.H2.Stable
+import Wandler.Http.H2.Why
 import Wandler.Http.H2.HpackTests
 import Wandler.Framework.Order
 import Wandler.Framework.Prod
@@ -20,6 +21,7 @@ import Wandler.App.Clock
 import Wandler.App.ClockAdequacy
 import Wandler.App.Contract
 import Wandler.App.Mux
+import Wandler.Examples.DocsDbNodes
 import Wandler.Examples.DocsDbProof
 import Wandler.Examples.DocsDbServer
 import Wandler.Examples.DocsEnvironment

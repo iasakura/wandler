@@ -28,34 +28,36 @@ variable {Table : Type}
 /-! ## The history, one network event at a time -/
 
 /-- The readings of the connections after the network events `history`. -/
-noncomputable def readingsFrom (hpack : Compression) (readings : Conn → Reading hpack.Table) :
+noncomputable def readingsFrom (limits : Limits) (hpack : Compression)
+    (readings : Conn → Reading hpack.Table) :
     List NetEvent → Conn → Reading hpack.Table
   | [] => readings
   | .recv connection octets :: history =>
-    readingsFrom hpack
+    readingsFrom limits hpack
       (fun other =>
-        if other = connection then ((readings connection).receive hpack octets).1
+        if other = connection then ((readings connection).receive limits hpack octets).1
         else readings other)
       history
   | .send connection octets :: history =>
-    readingsFrom hpack
+    readingsFrom limits hpack
       (fun other =>
         if other = connection then ((readings connection).send hpack connection octets).1
         else readings other)
       history
-  | .accept _ :: history => readingsFrom hpack readings history
-  | .close _ :: history => readingsFrom hpack readings history
+  | .accept _ :: history => readingsFrom limits hpack readings history
+  | .close _ :: history => readingsFrom limits hpack readings history
 
 /-- The readings of the connections after a history of octets. -/
-noncomputable def readingsAfter (hpack : Compression) (history : List NetEvent) :
+noncomputable def readingsAfter (limits : Limits) (hpack : Compression) (history : List NetEvent) :
     Conn → Reading hpack.Table :=
-  readingsFrom hpack (fun _ => Reading.initial hpack) history
+  readingsFrom limits hpack (fun _ => Reading.initial hpack) history
 
-variable {hpack : Compression}
+variable {limits : Limits} {hpack : Compression}
 
 theorem h2From_append (readings : Conn → Reading hpack.Table) (history later : List NetEvent) :
-    h2From hpack readings (history ++ later) =
-      h2From hpack readings history ++ h2From hpack (readingsFrom hpack readings history) later := by
+    h2From limits hpack readings (history ++ later) =
+      h2From limits hpack readings history ++
+        h2From limits hpack (readingsFrom limits hpack readings history) later := by
   induction history generalizing readings with
   | nil => rfl
   | cons event history ih =>
@@ -69,8 +71,8 @@ theorem h2From_append (readings : Conn → Reading hpack.Table) (history later :
 
 theorem readingsFrom_append (readings : Conn → Reading hpack.Table)
     (history later : List NetEvent) :
-    readingsFrom hpack readings (history ++ later) =
-      readingsFrom hpack (readingsFrom hpack readings history) later := by
+    readingsFrom limits hpack readings (history ++ later) =
+      readingsFrom limits hpack (readingsFrom limits hpack readings history) later := by
   induction history generalizing readings with
   | nil => rfl
   | cons event history ih =>
@@ -78,13 +80,14 @@ theorem readingsFrom_append (readings : Conn → Reading hpack.Table)
 
 /-- What one more network event adds to the history. -/
 theorem h2Of_snoc (history : List NetEvent) (event : NetEvent) :
-    h2Of hpack (history ++ [event]) =
-      h2Of hpack history ++ h2From hpack (readingsAfter hpack history) [event] :=
+    h2Of limits hpack (history ++ [event]) =
+      h2Of limits hpack history ++
+        h2From limits hpack (readingsAfter limits hpack history) [event] :=
   h2From_append _ history [event]
 
 theorem readingsAfter_snoc (history : List NetEvent) (event : NetEvent) :
-    readingsAfter hpack (history ++ [event]) =
-      readingsFrom hpack (readingsAfter hpack history) [event] :=
+    readingsAfter limits hpack (history ++ [event]) =
+      readingsFrom limits hpack (readingsAfter limits hpack history) [event] :=
   readingsFrom_append _ history [event]
 
 /-! ## What the state knows of the history -/
@@ -217,21 +220,22 @@ theorem Tracks.goesOn {connection : Conn} {state : State Table} {client : Client
 
 /-! ## What the client sends -/
 
-theorem arrived_arrivedEvent {connection : Conn} {stream other : Nat} {request : Option Request} :
+theorem arrived_arrivedEvent {connection : Conn} {stream other : Nat}
+    {request : Except Refusal Request} :
     Arrived [arrivedEvent connection (stream, request)] ⟨connection, other⟩ ↔ other = stream := by
   cases request <;> simp [Arrived, arrivedEvent]
 
-theorem not_responded_arrivedEvent {connection : Conn} {arrived : Nat × Option Request}
+theorem not_responded_arrivedEvent {connection : Conn} {arrived : Nat × Except Refusal Request}
     {i : ReqId} : ¬ Responded [arrivedEvent connection arrived] i := by
   obtain ⟨stream, request⟩ := arrived
   cases request <;> simp [Responded, arrivedEvent]
 
-theorem allowed_arrivedEvent {connection : Conn} {stream : Nat} {request : Option Request}
+theorem allowed_arrivedEvent {connection : Conn} {stream : Nat} {request : Except Refusal Request}
     {H : List Event} :
     Allowed H (arrivedEvent connection (stream, request)) ↔ ¬ Arrived H ⟨connection, stream⟩ := by
   cases request <;> rfl
 
-theorem arrived_arrivedState (request : Option Request) :
+theorem arrived_arrivedState (request : Except Refusal Request) :
     (RequestState.arrived request).Arrived := by
   cases request <;> trivial
 
@@ -244,15 +248,17 @@ theorem not_arrived_failed : ¬ RequestState.failed.Arrived := id
 theorem Tracks.quiet {connection : Conn} {next : State Table} {H : List Event}
     (tracked : Tracks connection next H) :
     Tracks connection next
-        (H ++ (none : Option (Nat × Option Request)).toList.map (arrivedEvent connection)) ∧
-      WfFrom H ((none : Option (Nat × Option Request)).toList.map (arrivedEvent connection)) :=
+        (H ++ (none : Option (Nat × Except Refusal Request)).toList.map (arrivedEvent connection)) ∧
+      WfFrom H
+        ((none : Option (Nat × Except Refusal Request)).toList.map (arrivedEvent connection)) :=
   ⟨by simpa using tracked, trivial⟩
 
 /-- A step of the client with which the message of a stream ends. The request arrives, unless
 the server has said that it does not answer the stream, and it has a name that no request before
 it has. -/
 theorem Tracks.ends {connection : Conn} {state : State Table} {client : ClientSide Table}
-    {H : List Event} {stream : Nat} {request : Option Request} (old : Tracks connection state H)
+    {H : List Event} {stream : Nat} {request : Except Refusal Request}
+    (old : Tracks connection state H)
     (last : state.client.lastStream ≤ client.lastStream) (isOpened : stream ≤ client.lastStream)
     (requests : client.requests =
       fun other => if other = stream then some (.arrived request) else state.client.requests other)
@@ -311,9 +317,10 @@ theorem Tracks.ends {connection : Conn} {state : State Table} {client : ClientSi
 /-- A piece of the client keeps `Tracks`, and a request that it completes has a name that no
 request before it has. -/
 theorem Tracks.receives {connection : Conn} {state : State hpack.Table} {piece : Piece}
-    {client : ClientSide hpack.Table} {arrived : Option (Nat × Option Request)} {H : List Event}
+    {client : ClientSide hpack.Table} {arrived : Option (Nat × Except Refusal Request)}
+    {H : List Event}
     (old : Tracks connection state H)
-    (receives : Receives hpack state piece (.next client arrived)) :
+    (receives : Receives limits hpack state piece (.next client arrived)) :
     Tracks connection { state with client } (H ++ arrived.toList.map (arrivedEvent connection)) ∧
       WfFrom H (arrived.toList.map (arrivedEvent connection)) := by
   have notYet : ∀ {stream : Nat} {fields : List Field} {content : Bytes},
@@ -327,22 +334,28 @@ theorem Tracks.receives {connection : Conn} {state : State hpack.Table} {piece :
       ∀ before, state.client.requests stream = some before → ¬ before.Arrived :=
     fun above before isBefore => absurd (old.opened _ _ isBefore) (Nat.not_le.2 above)
   cases receives with
-  | opens started isBlock client above =>
+  | opens started isBlock client above fits =>
     exact Tracks.quiet (old.goesOn (Nat.le_of_lt above) (Nat.le_refl _) rfl (unopened above)
       not_arrived_started)
+  | opensTooLong started isBlock client above long =>
+    exact old.ends (request := .error .headTooLong) (Nat.le_of_lt above) (Nat.le_refl _) rfl
+      (unopened above)
   | opensAndEnds started isBlock client above arrives =>
     exact old.ends (Nat.le_of_lt above) (Nat.le_refl _) rfl (unopened above)
   | trailers started isBlock notIdle isStarted arrives =>
     exact old.ends (Nat.le_refl _) (old.opened _ _ isStarted) rfl (notYet isStarted)
   | secondHeaders started isBlock notIdle isStarted =>
-    exact old.ends (request := none) (Nat.le_refl _) (old.opened _ _ isStarted) rfl
+    exact old.ends (request := .error .malformed) (Nat.le_refl _) (old.opened _ _ isStarted) rfl
       (notYet isStarted)
   | headersAfterEnd started isBlock notIdle isRequest notStarted =>
     exact Tracks.quiet (old.sameRequests rfl rfl)
   | dataDiscarded started notIdle notStarted => exact Tracks.quiet old
-  | content started notIdle isStarted =>
+  | content started notIdle isStarted fits =>
     exact Tracks.quiet (old.goesOn (Nat.le_refl _) (old.opened _ _ isStarted) rfl
       (notYet isStarted) not_arrived_started)
+  | contentTooLong started notIdle isStarted long =>
+    exact old.ends (request := .error .bodyTooLong) (Nat.le_refl _) (old.opened _ _ isStarted) rfl
+      (notYet isStarted)
   | lastContent started notIdle isStarted arrives =>
     exact old.ends (Nat.le_refl _) (old.opened _ _ isStarted) rfl (notYet isStarted)
   | resetBeforeEnd started notIdle isStarted =>
@@ -387,10 +400,10 @@ theorem Tracks.streamError {connection : Conn} {reading : Reading Table} {H : Li
 request before it has. -/
 theorem Tracks.receiveRaw {connection : Conn} {reading : Reading hpack.Table} {H : List Event}
     (old : Tracks connection reading.state H) (raw : RawFrame) :
-    Tracks connection (receiveRaw hpack reading raw).1.state
-        (H ++ (receiveRaw hpack reading raw).2.toList.map (arrivedEvent connection)) ∧
-      WfFrom H ((receiveRaw hpack reading raw).2.toList.map (arrivedEvent connection)) := by
-  generalize result : H2.receiveRaw hpack reading raw = step
+    Tracks connection (receiveRaw limits hpack reading raw).1.state
+        (H ++ (receiveRaw limits hpack reading raw).2.toList.map (arrivedEvent connection)) ∧
+      WfFrom H ((receiveRaw limits hpack reading raw).2.toList.map (arrivedEvent connection)) := by
+  generalize result : H2.receiveRaw limits hpack reading raw = step
   unfold H2.receiveRaw at result
   split at result
   · split at result <;> subst result
@@ -407,7 +420,7 @@ theorem Tracks.receiveRaw {connection : Conn} {reading : Reading hpack.Table} {H
         · subst result; exact old.quiet
         · next client arrived received =>
           subst result
-          have receives := receive_receives reading.state (assemble_proper assembled)
+          have receives := receive_receives limits reading.state (assemble_proper assembled)
           rw [received] at receives
           exact old.receives receives
 
@@ -415,9 +428,9 @@ theorem Tracks.receiveRaw {connection : Conn} {reading : Reading hpack.Table} {H
 request before them has. -/
 theorem Tracks.receiveFrames {connection : Conn} (frames : List (RawFrame × Bytes)) :
     ∀ {reading : Reading hpack.Table} {H : List Event}, Tracks connection reading.state H →
-      Tracks connection (receiveFrames hpack reading frames).1.state
-          (H ++ (receiveFrames hpack reading frames).2.map (arrivedEvent connection)) ∧
-        WfFrom H ((receiveFrames hpack reading frames).2.map (arrivedEvent connection)) := by
+      Tracks connection (receiveFrames limits hpack reading frames).1.state
+          (H ++ (receiveFrames limits hpack reading frames).2.map (arrivedEvent connection)) ∧
+        WfFrom H ((receiveFrames limits hpack reading frames).2.map (arrivedEvent connection)) := by
   induction frames with
   | nil => exact fun old => ⟨by simpa [H2.receiveFrames] using old, trivial⟩
   | cons frame frames ih =>
@@ -426,7 +439,7 @@ theorem Tracks.receiveFrames {connection : Conn} (frames : List (RawFrame × Byt
     unfold H2.receiveFrames
     split
     · exact ⟨by simpa using old, trivial⟩
-    · obtain ⟨first, allowed⟩ := old.receiveRaw (hpack := hpack) raw
+    · obtain ⟨first, allowed⟩ := old.receiveRaw (limits := limits) (hpack := hpack) raw
       obtain ⟨rest, allowedRest⟩ := ih first
       simp only [List.map_append, ← List.append_assoc]
       exact ⟨rest, (wfFrom_append _ _ _).2 ⟨allowed, allowedRest⟩⟩
@@ -444,9 +457,9 @@ theorem afterPreface_state (reading : Reading Table) :
 arrive have names that no request before them has. -/
 theorem Tracks.receive {connection : Conn} {reading : Reading hpack.Table} {H : List Event}
     (old : Tracks connection reading.state H) (octets : Bytes) :
-    Tracks connection (reading.receive hpack octets).1.state
-        (H ++ (reading.receive hpack octets).2.map (arrivedEvent connection)) ∧
-      WfFrom H ((reading.receive hpack octets).2.map (arrivedEvent connection)) := by
+    Tracks connection (reading.receive limits hpack octets).1.state
+        (H ++ (reading.receive limits hpack octets).2.map (arrivedEvent connection)) ∧
+      WfFrom H ((reading.receive limits hpack octets).2.map (arrivedEvent connection)) := by
   unfold Reading.receive
   split
   · exact ⟨by simpa using old, trivial⟩
@@ -573,6 +586,7 @@ theorem Tracks.sends {connection : Conn} {state : State hpack.Table} {piece : Pi
   cases sends with
   | settings allowed => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
   | settingsAck started pending => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
+  | interim started may isBlock => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
   | responseHead started answers isNone isBlock isResponse =>
     rw [sentEvent_head, ← sentEvent_nil connection]
     exact old.silent (fun _ h => h) (changed isNone nofun nofun)
@@ -693,47 +707,47 @@ theorem Tracks.send {connection : Conn} {reading : Reading hpack.Table} {H : Lis
 /-! ## The history is well-formed unless the server sends what it may not send -/
 
 theorem h2From_recv (readings : Conn → Reading hpack.Table) (connection : Conn) (octets : Bytes) :
-    h2From hpack readings [.recv connection octets] =
-      ((readings connection).receive hpack octets).2.map (arrivedEvent connection) := by
+    h2From limits hpack readings [.recv connection octets] =
+      ((readings connection).receive limits hpack octets).2.map (arrivedEvent connection) := by
   simp [h2From]
 
 theorem h2From_send (readings : Conn → Reading hpack.Table) (connection : Conn) (octets : Bytes) :
-    h2From hpack readings [.send connection octets] =
+    h2From limits hpack readings [.send connection octets] =
       ((readings connection).send hpack connection octets).2 := by
   simp [h2From]
 
 /-- What octets of a client add to the history. -/
 theorem h2Of_recv (history : List NetEvent) (connection : Conn) (octets : Bytes) :
-    h2Of hpack (history ++ [.recv connection octets]) =
-      h2Of hpack history ++
-        ((readingsAfter hpack history connection).receive hpack octets).2.map
+    h2Of limits hpack (history ++ [.recv connection octets]) =
+      h2Of limits hpack history ++
+        ((readingsAfter limits hpack history connection).receive limits hpack octets).2.map
           (arrivedEvent connection) := by
   rw [h2Of_snoc, h2From_recv]
 
 /-- What octets of the server add to the history. -/
 theorem h2Of_send (history : List NetEvent) (connection : Conn) (octets : Bytes) :
-    h2Of hpack (history ++ [.send connection octets]) =
-      h2Of hpack history ++
-        ((readingsAfter hpack history connection).send hpack connection octets).2 := by
+    h2Of limits hpack (history ++ [.send connection octets]) =
+      h2Of limits hpack history ++
+        ((readingsAfter limits hpack history connection).send hpack connection octets).2 := by
   rw [h2Of_snoc, h2From_send]
 
 theorem readingsAfter_nil (connection : Conn) :
-    readingsAfter hpack [] connection = Reading.initial hpack := rfl
+    readingsAfter limits hpack [] connection = Reading.initial hpack := rfl
 
 theorem readingsAfter_recv (history : List NetEvent) (connection : Conn) (octets : Bytes) :
-    readingsAfter hpack (history ++ [.recv connection octets]) connection =
-      ((readingsAfter hpack history connection).receive hpack octets).1 := by
+    readingsAfter limits hpack (history ++ [.recv connection octets]) connection =
+      ((readingsAfter limits hpack history connection).receive limits hpack octets).1 := by
   rw [readingsAfter_snoc]
   simp [readingsFrom]
 
 theorem readingsAfter_send (history : List NetEvent) (connection : Conn) (octets : Bytes) :
-    readingsAfter hpack (history ++ [.send connection octets]) connection =
-      ((readingsAfter hpack history connection).send hpack connection octets).1 := by
+    readingsAfter limits hpack (history ++ [.send connection octets]) connection =
+      ((readingsAfter limits hpack history connection).send hpack connection octets).1 := by
   rw [readingsAfter_snoc]
   simp [readingsFrom]
 
 /-- What arrives on a connection is about that connection. -/
-theorem arrived_map_arrivedEvent {connection : Conn} {arrived : List (Nat × Option Request)}
+theorem arrived_map_arrivedEvent {connection : Conn} {arrived : List (Nat × Except Refusal Request)}
     {i : ReqId} (h : Arrived (arrived.map (arrivedEvent connection)) i) : i.conn = connection := by
   have about : ∀ r, Event.req i r ∉ arrived.map (arrivedEvent connection) ∨ i.conn = connection :=
     fun r => by
@@ -749,7 +763,7 @@ theorem arrived_map_arrivedEvent {connection : Conn} {arrived : List (Nat × Opt
     rfl
 
 theorem not_responded_map_arrivedEvent {connection : Conn}
-    {arrived : List (Nat × Option Request)} {i : ReqId} :
+    {arrived : List (Nat × Except Refusal Request)} {i : ReqId} :
     ¬ Responded (arrived.map (arrivedEvent connection)) i := by
   rintro ⟨v, mem⟩
   obtain ⟨⟨stream, request⟩, _, same⟩ := List.mem_map.1 mem
@@ -803,7 +817,8 @@ theorem send_events {connection : Conn} (reading : Reading hpack.Table) (octets 
 /-- The state of every connection tracks the history, whatever the client and the server send. -/
 theorem tracks_h2Of (history : List NetEvent) :
     ∀ connection : Conn,
-      Tracks connection (readingsAfter hpack history connection).state (h2Of hpack history) := by
+      Tracks connection (readingsAfter limits hpack history connection).state
+        (h2Of limits hpack history) := by
   induction history using snocInduction with
   | nil => exact fun connection => tracks_initial hpack connection
   | snoc history event ih =>
@@ -842,26 +857,27 @@ theorem tracks_h2Of (history : List NetEvent) :
 
 /-- Whatever a client sends, a well-formed history stays well-formed. -/
 theorem wf_recv {history : List NetEvent} (connection : Conn) (octets : Bytes)
-    (wf : Wf (h2Of hpack history)) : Wf (h2Of hpack (history ++ [.recv connection octets])) := by
+    (wf : Wf (h2Of limits hpack history)) :
+    Wf (h2Of limits hpack (history ++ [.recv connection octets])) := by
   rw [h2Of_snoc, h2From_recv]
   exact (wf_append _ _).2 ⟨wf, ((tracks_h2Of history connection).receive octets).2⟩
 
 /-- What the server sends keeps a well-formed history well-formed, unless it sends what it may not
 send: octets that are not frames, or a frame that `Sends` does not allow. -/
 theorem wf_send {history : List NetEvent} (connection : Conn) (octets : Bytes)
-    (wf : Wf (h2Of hpack history))
-    (allowed : ∀ i, Event.junk i ∉ h2Of hpack (history ++ [.send connection octets])) :
-    Wf (h2Of hpack (history ++ [.send connection octets])) := by
+    (wf : Wf (h2Of limits hpack history))
+    (allowed : ∀ i, Event.junk i ∉ h2Of limits hpack (history ++ [.send connection octets])) :
+    Wf (h2Of limits hpack (history ++ [.send connection octets])) := by
   rw [h2Of_snoc, h2From_send] at allowed ⊢
   exact (wf_append _ _).2 ⟨wf, ((tracks_h2Of history connection).send octets).2 fun i mem =>
     allowed i (List.mem_append_right _ mem)⟩
 
 theorem h2Of_accept (history : List NetEvent) (connection : Conn) :
-    h2Of hpack (history ++ [.accept connection]) = h2Of hpack history := by
+    h2Of limits hpack (history ++ [.accept connection]) = h2Of limits hpack history := by
   simp [h2Of_snoc, h2From]
 
 theorem h2Of_close (history : List NetEvent) (connection : Conn) :
-    h2Of hpack (history ++ [.close connection]) = h2Of hpack history := by
+    h2Of limits hpack (history ++ [.close connection]) = h2Of limits hpack history := by
   simp [h2Of_snoc, h2From]
 
 theorem not_junk_of_wfFrom {past H : List Event} (wf : WfFrom past H) (i : ReqId) :
@@ -878,13 +894,13 @@ theorem not_junk_of_wfFrom {past H : List Event} (wf : WfFrom past H) (i : ReqId
 what it may not send. So no client can make it ill-formed, and a server keeps it well-formed by
 sending only frames that `Sends` allows. -/
 theorem wf_h2Of_iff (history : List NetEvent) :
-    Wf (h2Of hpack history) ↔ ∀ i, Event.junk i ∉ h2Of hpack history := by
+    Wf (h2Of limits hpack history) ↔ ∀ i, Event.junk i ∉ h2Of limits hpack history := by
   refine ⟨fun wf i => not_junk_of_wfFrom wf i, ?_⟩
   induction history using snocInduction with
   | nil => exact fun _ => trivial
   | snoc history event ih =>
     intro allowed
-    have before : Wf (h2Of hpack history) := ih fun i mem => allowed i (by
+    have before : Wf (h2Of limits hpack history) := ih fun i mem => allowed i (by
       rw [h2Of_snoc]; exact List.mem_append_left _ mem)
     cases event with
     | accept connection => rwa [h2Of_accept]
@@ -966,15 +982,15 @@ sent whole frames (`whole`), and nothing that it may not send (`clean`). -/
 theorem wf_send_frame (unique : hpack.Unique) {history : List NetEvent} {connection : Conn}
     {reading : Reading hpack.Table} {frame : Frame} {sending : Option Unfinished} {piece : Piece}
     {server : ServerSide hpack.Table} {parts : List (Nat × Part)}
-    (wf : Wf (h2Of hpack history))
-    (after : readingsAfter hpack history connection = reading)
+    (wf : Wf (h2Of limits hpack history))
+    (after : readingsAfter limits hpack history connection = reading)
     (whole : reading.sent = []) (clean : reading.junk = false)
     (maySend : MaySend reading.state frame) (small : frame.payloadLength < 2 ^ 24)
     (assembled : assemble reading.sending frame = .ok (sending, some piece))
     (sends : Sends hpack reading.state piece server parts) :
-    h2Of hpack (history ++ [.send connection frame.encode]) =
-        h2Of hpack history ++ sentEvent connection false parts ∧
-      Wf (h2Of hpack (history ++ [.send connection frame.encode])) := by
+    h2Of limits hpack (history ++ [.send connection frame.encode]) =
+        h2Of limits hpack history ++ sentEvent connection false parts ∧
+      Wf (h2Of limits hpack (history ++ [.send connection frame.encode])) := by
   subst after
   rw [h2Of_snoc, h2From_send, Reading.send_frame unique whole clean maySend small assembled sends]
   exact ⟨rfl, (wf_append _ _).2 ⟨wf, ((tracks_h2Of history connection).sends sends).2⟩⟩
@@ -985,14 +1001,14 @@ theorem readingsAfter_send_frame (unique : hpack.Unique) {history : List NetEven
     {connection : Conn} {reading : Reading hpack.Table} {frame : Frame}
     {sending : Option Unfinished} {piece : Piece} {server : ServerSide hpack.Table}
     {parts : List (Nat × Part)}
-    (after : readingsAfter hpack history connection = reading)
+    (after : readingsAfter limits hpack history connection = reading)
     (whole : reading.sent = []) (clean : reading.junk = false)
     (maySend : MaySend reading.state frame) (small : frame.payloadLength < 2 ^ 24)
     (assembled : assemble reading.sending frame = .ok (sending, some piece))
     (sends : Sends hpack reading.state piece server parts) (other : Conn) :
-    readingsAfter hpack (history ++ [.send connection frame.encode]) other =
+    readingsAfter limits hpack (history ++ [.send connection frame.encode]) other =
       if other = connection then { reading with sending, state := { reading.state with server } }
-      else readingsAfter hpack history other := by
+      else readingsAfter limits hpack history other := by
   subst after
   rw [readingsAfter_snoc]
   simp only [readingsFrom]
@@ -1007,7 +1023,7 @@ at a time. -/
 theorem Reading.receive_preface {reading : Reading hpack.Table}
     (whole : reading.received = []) (first : reading.prefaced = false)
     (alive : reading.failed = false) :
-    reading.receive hpack clientPreface = ({ reading with prefaced := true }, []) := by
+    reading.receive limits hpack clientPreface = ({ reading with prefaced := true }, []) := by
   obtain ⟨state, prefaced, received, receiving, failed, sent, sending, junk⟩ := reading
   cases whole
   cases first
@@ -1024,14 +1040,15 @@ theorem Reading.receive_preface {reading : Reading hpack.Table}
 of the piece. -/
 theorem Reading.receive_frame (unique : hpack.Unique) {reading : Reading hpack.Table}
     {octets : Bytes} {raw : RawFrame} {frame : Frame} {receiving : Option Unfinished}
-    {piece : Piece} {client : ClientSide hpack.Table} {arrived : Option (Nat × Option Request)}
+    {piece : Piece} {client : ClientSide hpack.Table}
+    {arrived : Option (Nat × Except Refusal Request)}
     (whole : reading.received = []) (prefaced : reading.prefaced = true)
     (alive : reading.failed = false)
     (isRaw : IsRawFrame octets raw) (small : raw.payload.length ≤ serverSettings.maxFrameSize)
     (isFrame : IsFrame raw frame)
     (assembled : assemble reading.receiving frame = .ok (receiving, some piece))
-    (receives : Receives hpack reading.state piece (.next client arrived)) :
-    reading.receive hpack octets =
+    (receives : Receives limits hpack reading.state piece (.next client arrived)) :
+    reading.receive limits hpack octets =
       ({ reading with receiving, state := { reading.state with client } }, arrived.toList) := by
   obtain ⟨before, wasPrefaced, received, unfinished, failed, sent, sending, junk⟩ := reading
   cases whole

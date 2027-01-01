@@ -53,8 +53,8 @@ func (s *server) read(c *conn, idle bool) (string, bool) {
 		return "", false
 	}
 	data, ok := tcp.Read(c.number, readSize)
-	// If the server is stopping now, it has closed c, so a request in data cannot be answered. No
-	// handler gets it.
+	// If the server is stopping now, it has ended the wait, and c is closed. No handler gets a request
+	// in data.
 	if !s.setIdle(c, false) {
 		return "", false
 	}
@@ -77,14 +77,14 @@ func (s *server) isStopping() bool {
 	return stopping
 }
 
-// stop closes the idle connections and waits until the others have ended. No connection may start
+// stop ends the idle connections and waits until the others have ended. No connection may start
 // after it.
 func (s *server) stop() {
 	s.mu.Lock()
 	s.stopping = true
 	for c, idle := range s.conns {
 		if idle {
-			tcp.Close(c.number)
+			tcp.SetReadDeadline(c.number, 0) // its goroutine closes it
 		}
 	}
 	for len(s.conns) > 0 {
