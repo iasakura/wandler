@@ -136,20 +136,20 @@ theorem Serial.Agrees.isStream {state : State Table} {serial : Serial Table} {ke
     kept.stream ≠ 0 ∧ kept.stream < 2 ^ 31 :=
   ⟨agrees.ne_zero kept mem, Nat.lt_of_le_of_lt (agrees.stream_le mem) agrees.bounds.1⟩
 
-/-- The server forgets a stream. -/
-theorem Serial.Agrees.close {state : State Table} {serial : Serial Table}
+/-- The server has nothing more to do with a stream. -/
+theorem Serial.Agrees.discard {state : State Table} {serial : Serial Table}
     {front back : List Kept} {kept : Kept} (agrees : serial.Agrees state)
     (isAt : serial.streams = front ++ kept :: back) :
-    (serial.keep (front ++ { kept with progress := .closed } :: back)).Agrees state := by
+    (serial.keep (front ++ { kept with progress := .discarding } :: back)).Agrees state := by
   have right := agrees.at isAt
   exact agrees.update isAt rfl { agrees.toAgreesWithout with } rfl
     ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ _ => rfl, fun _ _ => rfl,
-      fun _ _ => id⟩ ⟨right.opened, right.credit, right.sent, trivial⟩
+      fun _ _ => id⟩ ⟨right.opened, right.credit, right.sent, right.known⟩
 
 /-- 6.4: the server resets a stream. What the client still sends on it is discarded. -/
 theorem Serial.Agrees.sendReset {state : State hpack.Table} {serial : Serial hpack.Table}
     {front back : List Kept} {kept : Kept} (agrees : serial.Agrees state)
-    (isAt : serial.streams = front ++ kept :: back) (isOpen : kept.progress ≠ .closed)
+    (isAt : serial.streams = front ++ kept :: back)
     {code : Nat} (isCode : code < 2 ^ 32) :
     ∃ server, MaySendAll hpack state (Frame.rstStream kept.stream code).encode server [] ∧
       (serial.keep (front ++ { kept with progress := .discarding } :: back)).Agrees
@@ -162,7 +162,7 @@ theorem Serial.Agrees.sendReset {state : State hpack.Table} {serial : Serial hpa
   · simp [Frame.payloadLength, Frame.encode, writeFrame_length, toUint_length]
   · refine agrees.update isAt rfl ?_ rfl
       (elsewhere_server (fun _ _ => rfl) (fun _ _ => rfl) fun other ne => ?_)
-      ⟨right.opened, right.credit, right.sent, right.known isOpen⟩
+      ⟨right.opened, right.credit, right.sent, right.known⟩
     · exact
         { agrees.toAgreesWithout with
           reset := fun other mem' => by
@@ -171,6 +171,30 @@ theorem Serial.Agrees.sendReset {state : State hpack.Table} {serial : Serial hpa
             · exact agrees.reset other before }
     · rintro (mem' | above)
       · exact .inl ((List.mem_cons.1 mem').resolve_left ne)
+      · exact .inr above
+
+/-- 6.4: the server resets a stream that it does not keep. -/
+theorem Serial.Agrees.sendResetElsewhere {state : State hpack.Table} {serial : Serial hpack.Table}
+    (agrees : serial.Agrees state) {stream code : Nat} (isCode : code < 2 ^ 32)
+    (opened : byClient stream ∧ stream ≤ serial.last)
+    (absent : ∀ kept ∈ serial.streams, kept.stream ≠ stream) :
+    ∃ server, MaySendAll hpack state (Frame.rstStream stream code).encode server [] ∧
+      serial.Agrees { state with server } := by
+  refine ⟨_, .one (agrees.encodes rfl ⟨?_, Nat.lt_of_le_of_lt opened.2 agrees.bounds.1, isCode⟩ ?_)
+    (.reset agrees.greeted (not_idle_iff.2
+      ⟨opened.1, by rw [agrees.last]; exact Nat.not_lt.2 opened.2⟩)), ?_⟩
+  · rintro rfl; exact absurd opened.1 (by decide)
+  · simp [Frame.payloadLength, Frame.encode, writeFrame_length, toUint_length]
+  · refine agrees.others rfl ?_ absent
+      (elsewhere_server (fun _ _ => rfl) (fun _ _ => rfl) fun other ne => ?_)
+    · exact
+        { agrees.toAgreesWithout with
+          reset := fun other mem => by
+            rcases List.mem_cons.1 mem with rfl | before
+            · exact opened.2
+            · exact agrees.reset other before }
+    · rintro (mem | above)
+      · exact .inl ((List.mem_cons.1 mem).resolve_left ne)
       · exact .inr above
 
 /-- 8.1: the server sends 100 Continue. `block` encodes `continueSection`. -/

@@ -3,6 +3,7 @@ module
 
 public import Perennial.Proof.ProofPrelude
 public import Wandler.ManualProof.github_com.iasakura.wandler
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.h2
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.hpack
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.tcp
 public import Perennial.GeneratedProof.sync
