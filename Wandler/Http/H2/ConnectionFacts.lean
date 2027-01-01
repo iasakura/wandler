@@ -431,7 +431,8 @@ theorem receiveData_receives {state : State hpack.Table} (started : state.client
     exact .dataOnIdle started idle
   · rw [ite_eq_right idle]
     cases isRequest : state.client.requests stream with
-    | none => exact .dataDiscarded started idle fun _ _ same => by rw [isRequest] at same; cases same
+    | none =>
+      exact .dataDiscarded started idle fun _ _ same => by rw [isRequest] at same; cases same
     | some request =>
       cases request with
       | started fields content =>
@@ -454,7 +455,8 @@ theorem receiveReset_receives {state : State hpack.Table} (started : state.clien
     exact .resetIdle started idle
   · rw [ite_eq_right idle]
     cases isRequest : state.client.requests stream with
-    | none => exact .resetAfterEnd started idle fun _ _ same => by rw [isRequest] at same; cases same
+    | none =>
+      exact .resetAfterEnd started idle fun _ _ same => by rw [isRequest] at same; cases same
     | some request =>
       cases request with
       | started fields content => exact .resetBeforeEnd started idle isRequest

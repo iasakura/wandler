@@ -23,8 +23,8 @@ its own side, and the client's side as it was. So the rules are made for a serve
   sent, and
 * a request that arrives does so whatever the server sends later.
 
-They are why some rules are more lenient than the RFC: see "Where the rules are lenient" at the
-end of this file.
+`Wandler/Http/H2/Stable.lean` proves these three. They are why some rules are more lenient than
+the RFC: see "Where the rules are lenient" at the end of this file.
 
 Header compression (RFC 7541) is an argument, `Compression`.
 
