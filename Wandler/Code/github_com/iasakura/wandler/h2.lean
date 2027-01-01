@@ -1834,9 +1834,11 @@ noncomputable def EncodeBlock.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0"))))))))
 
-/-- NewReader returns a reader that has received nothing.
+/-- NewReader returns a reader that has received nothing. maxBlock limits the octets of a field block,
+    not its frames: a client may send CONTINUATION frames with no octets without end, and the caller must
+    count the verdict Part to stop it.
 
-    go: reader.go:39:6 -/
+    go: reader.go:41:6 -/
 noncomputable def NewReader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "maxBlock"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Reader.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Reader.ty)))) (Val #())))
@@ -1853,7 +1855,7 @@ noncomputable def NewReader.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Add adds octets that have arrived.
 
-    go: reader.go:44:18 -/
+    go: reader.go:46:18 -/
 noncomputable def Reader.Add.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Lam "octets"
@@ -1875,7 +1877,7 @@ noncomputable def Reader.Add.impl [GooseExts] [GoGlobalContext] : val :=
     the header of the frame has arrived. So the reader never holds more than one frame that is not
     complete, one field block, and what the last call of Add has added.
 
-    go: reader.go:55:18 -/
+    go: reader.go:57:18 -/
 noncomputable def Reader.Next.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Lam BAnon
@@ -2015,7 +2017,7 @@ noncomputable def Reader.Next.impl [GooseExts] [GoGlobalContext] : val :=
 /-- cut takes the next frame from buf if the verdict is Complete. The verdict is Failed if the frame is
     too long.
 
-    go: reader.go:76:18 -/
+    go: reader.go:78:18 -/
 noncomputable def Reader.cut.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Lam BAnon
@@ -2123,7 +2125,7 @@ noncomputable def Reader.cut.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- assemble adds a frame to the frames before it (4.3).
 
-    go: reader.go:103:18 -/
+    go: reader.go:105:18 -/
 noncomputable def Reader.assemble.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Lam "f"
