@@ -1,6 +1,12 @@
-# Logging the panic of a handler and reading the computer's clock are not translated
+# Logging the panic of a handler and reading the computer's clocks are not translated
 # (Wandler/TrustedCode/github_com/iasakura/wandler.lean). Of the standard library, the rest uses only
 # sync, which Perennial translates.
-translate = ["*", "!logPanic", "!unixTime"]
-trusted = ["logPanic", "unixTime"]
+translate = ["*", "!logPanic", "!ticks", "!unixTime"]
+trusted = ["logPanic", "ticks", "unixTime"]
 imports = ["!*", "github.com/iasakura/wandler/h2", "github.com/iasakura/wandler/hpack", "github.com/iasakura/wandler/tcp", "sync"]
+
+[[skip]]
+names = ["startup"]
+reason = """
+When the program started, read once from the clock. Only ticks reads it, which is trusted.
+"""
