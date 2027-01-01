@@ -1,0 +1,378 @@
+/-
+The requests and responses of HTTP/2, as functions.
+
+`readRequest` computes the request that a header section and content are, if Wandler serves it:
+`IsRequest` and `Supported` of `Wandler/Http/H2/Message.lean` (`readRequest_iff`). `readResponse`
+computes `IsResponse` (`readResponse_iff`). So the functions need no review: the relations do.
+-/
+module
+
+public import Wandler.Http.Agree
+public import Wandler.Http.H2.ConnectionFacts
+
+@[expose] public section
+
+namespace Wandler.H2
+
+open Rfc3986 Rfc9110 Rfc9112
+
+/-! ## The functions -/
+
+/-- The value of the first field with this name. -/
+def pseudoValue (name : Bytes) (fields : List Field) : Option Bytes :=
+  (fields.find? (·.name = name)).map (·.value)
+
+/-- 8.3.1: `IsPath`, as a function. -/
+def isPath (method path : Bytes) : Bool :=
+  (method ≠ ascii "CONNECT" && isOriginForm path) ||
+    (method = ascii "OPTIONS" && path = ascii "*")
+
+/-- `Supported.host` and `Supported.noBracket`, as a function: exactly one `host`, which is a host
+without brackets. -/
+def hostSupported (fields : List Field) : Bool :=
+  match Fields.values fields (ascii "host") with
+  | [value] => isHostPort value
+  | _ => false
+
+/-- The request that a header section and content are, if Wandler serves it. -/
+def readRequest (fields : List Field) (content : Bytes) : Option Request :=
+  let pseudo := fields.takeWhile isPseudo
+  let regular := fields.dropWhile isPseudo
+  match pseudoValue (ascii ":method") pseudo, pseudoValue (ascii ":scheme") pseudo,
+      pseudoValue (ascii ":path") pseudo with
+  | some method, some scheme, some path =>
+    let authority := pseudoValue (ascii ":authority") pseudo
+    if pseudo.isPerm (controlData method scheme path authority) = true ∧
+        (∀ field ∈ regular, isPseudo field = false) ∧
+        (method ≠ [] ∧ method.all Byte.isToken = true) ∧ isScheme scheme = true ∧
+        isPath method path = true ∧
+        (∀ field ∈ regular, ValidField field) ∧ NoConnectionFields regular ∧
+        HostAgrees authority regular ∧ ContentLengthIs regular content.length ∧
+        hostSupported (handlerFields authority regular) = true ∧ content.length ≤ maxBody ∧
+        method ≠ ascii "HEAD" then
+      some ⟨method, path, handlerFields authority regular, content, ascii "HTTP/2.0"⟩
+    else none
+  | _, _, _ => none
+
+/-- The response that a header section and content are. -/
+def readResponse (fields : List Field) (content : Bytes) : Option Response :=
+  match fields with
+  | [] => none
+  | first :: regular =>
+    match Bytes.toNat? first.value with
+    | none => none
+    | some status =>
+      if first.name = ascii ":status" ∧ first.value.length = 3 ∧
+          (∀ field ∈ regular, isPseudo field = false) ∧ 200 ≤ status ∧
+          (∀ field ∈ regular, ValidField field) ∧ NoConnectionFields regular ∧
+          (∀ field ∈ regular, field.name ≠ ascii "te") ∧
+          ContentLengthIs regular content.length then
+        some ⟨status, regular.filter (!·.isFraming), content⟩
+      else none
+
+/-! ## The header section of a request -/
+
+/-- A list that begins with the elements where `p` holds is cut there by `takeWhile`. -/
+theorem takeWhile_split {α : Type} (p : α → Bool) :
+    ∀ {first rest : List α}, (∀ x ∈ first, p x = true) → (∀ x ∈ rest, p x = false) →
+      (first ++ rest).takeWhile p = first ∧ (first ++ rest).dropWhile p = rest
+  | [], [], _, _ => ⟨rfl, rfl⟩
+  | [], x :: rest, _, no => by
+    have fails := no x List.mem_cons_self
+    simp [fails]
+  | x :: first, rest, yes, no => by
+    have holds := yes x List.mem_cons_self
+    obtain ⟨taken, dropped⟩ := takeWhile_split p (first := first) (rest := rest)
+      (fun y h => yes y (List.mem_cons_of_mem _ h)) no
+    simp [holds, taken, dropped]
+
+theorem pseudoValue_of_mem {name value : Bytes} {fields : List Field}
+    (mem : ⟨name, value⟩ ∈ fields)
+    (only : ∀ field ∈ fields, field.name = name → field.value = value) :
+    pseudoValue name fields = some value := by
+  unfold pseudoValue
+  cases found : fields.find? (·.name = name) with
+  | none =>
+    have absent := List.find?_eq_none.1 found ⟨name, value⟩ mem
+    simp at absent
+  | some field =>
+    have isName : field.name = name := by simpa using List.find?_some found
+    exact congrArg some (only field (List.mem_of_find?_eq_some found) isName)
+
+theorem pseudoValue_eq_none {name : Bytes} {fields : List Field}
+    (absent : ∀ field ∈ fields, field.name ≠ name) : pseudoValue name fields = none := by
+  unfold pseudoValue
+  rw [List.find?_eq_none.2 fun field mem => by simpa using absent field mem]
+  rfl
+
+theorem pseudoValue_mem {name value : Bytes} {fields : List Field}
+    (h : pseudoValue name fields = some value) : ⟨name, value⟩ ∈ fields := by
+  unfold pseudoValue at h
+  cases found : fields.find? (·.name = name) with
+  | none => rw [found] at h; cases h
+  | some field =>
+    rw [found] at h
+    have isName : field.name = name := by simpa using List.find?_some found
+    have isValue : field.value = value := Option.some.inj h
+    have mem := List.mem_of_find?_eq_some found
+    cases field
+    cases isName
+    cases isValue
+    exact mem
+
+/-- What the pseudo-header fields of a request say, field by field. -/
+theorem controlData_value {method scheme path : Bytes} {authority : Option Bytes} {field : Field}
+    (mem : field ∈ controlData method scheme path authority) :
+    (field.name = ascii ":method" → field.value = method) ∧
+      (field.name = ascii ":scheme" → field.value = scheme) ∧
+      (field.name = ascii ":path" → field.value = path) ∧
+      (field.name = ascii ":authority" → authority = some field.value) := by
+  have methodScheme : ascii ":method" ≠ ascii ":scheme" := by decide
+  have methodPath : ascii ":method" ≠ ascii ":path" := by decide
+  have methodAuthority : ascii ":method" ≠ ascii ":authority" := by decide
+  have schemePath : ascii ":scheme" ≠ ascii ":path" := by decide
+  have schemeAuthority : ascii ":scheme" ≠ ascii ":authority" := by decide
+  have pathAuthority : ascii ":path" ≠ ascii ":authority" := by decide
+  rcases mem_controlData.1 mem with rfl | rfl | rfl | ⟨isAuthority, name⟩
+  · exact ⟨fun _ => rfl, fun h => absurd h methodScheme, fun h => absurd h methodPath,
+      fun h => absurd h methodAuthority⟩
+  · exact ⟨fun h => absurd h methodScheme.symm, fun _ => rfl, fun h => absurd h schemePath,
+      fun h => absurd h schemeAuthority⟩
+  · exact ⟨fun h => absurd h methodPath.symm, fun h => absurd h schemePath.symm, fun _ => rfl,
+      fun h => absurd h pathAuthority⟩
+  · exact ⟨fun h => absurd (name.symm.trans h) methodAuthority.symm,
+      fun h => absurd (name.symm.trans h) schemeAuthority.symm,
+      fun h => absurd (name.symm.trans h) pathAuthority.symm, fun _ => isAuthority⟩
+
+/-- The pseudo-header fields of a request are found by their names. -/
+theorem pseudoValue_controlData {pseudo : List Field} {method scheme path : Bytes}
+    {authority : Option Bytes} (perm : pseudo.Perm (controlData method scheme path authority)) :
+    pseudoValue (ascii ":method") pseudo = some method ∧
+      pseudoValue (ascii ":scheme") pseudo = some scheme ∧
+      pseudoValue (ascii ":path") pseudo = some path ∧
+      pseudoValue (ascii ":authority") pseudo = authority := by
+  have value := fun field (mem : field ∈ pseudo) => controlData_value (perm.subset mem)
+  refine ⟨pseudoValue_of_mem (perm.symm.subset (mem_controlData.2 (.inl rfl)))
+      fun field mem => (value field mem).1,
+    pseudoValue_of_mem (perm.symm.subset (mem_controlData.2 (.inr (.inl rfl))))
+      fun field mem => (value field mem).2.1,
+    pseudoValue_of_mem (perm.symm.subset (mem_controlData.2 (.inr (.inr (.inl rfl)))))
+      fun field mem => (value field mem).2.2.1, ?_⟩
+  cases authority with
+  | none =>
+    exact pseudoValue_eq_none fun field mem isName => by
+      have := (value field mem).2.2.2 isName
+      cases this
+  | some given =>
+    exact pseudoValue_of_mem
+      (perm.symm.subset (mem_controlData.2 (.inr (.inr (.inr ⟨rfl, rfl⟩)))))
+      fun field mem isName => (Option.some.inj ((value field mem).2.2.2 isName)).symm
+
+/-! ## Paths and hosts -/
+
+theorem isPath_iff {method path : Bytes} : isPath method path = true ↔ IsPath method path := by
+  unfold isPath
+  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  constructor
+  · rintro (⟨notConnect, origin⟩ | ⟨rfl, rfl⟩)
+    · rcases (isOriginForm_iff path).1 origin with plain | ⟨front, query, rfl, isFront, isQuery⟩
+      · exact .origin (.origin notConnect plain)
+      · exact .origin (.originQuery notConnect isFront isQuery)
+    · exact .asterisk (.asterisk rfl)
+  · rintro (⟨isTarget⟩ | ⟨isTarget⟩)
+    · generalize tree : Target.origin _ _ = target at isTarget
+      cases isTarget with
+      | origin notConnect plain => exact .inl ⟨notConnect, (isOriginForm_iff _).2 (.inl plain)⟩
+      | originQuery notConnect isFront isQuery =>
+        exact .inl ⟨notConnect, (isOriginForm_iff _).2 (.inr ⟨_, _, rfl, isFront, isQuery⟩)⟩
+      | absolute => cases tree
+      | authority => cases tree
+      | asterisk => cases tree
+    · generalize tree : Target.asterisk = target at isTarget
+      cases isTarget with
+      | origin => cases tree
+      | originQuery => cases tree
+      | absolute => cases tree
+      | authority => cases tree
+      | asterisk options => exact .inr ⟨options, rfl⟩
+
+/-- A host with a port is an authority without userinfo (RFC 3986, 3.2). -/
+theorem authority_of_host {value : Bytes} (h : Rfc9110.host value) : Rfc3986.authority value := by
+  obtain ⟨name, port, rfl, isName, isPort⟩ := h
+  exact ⟨name, port, rfl, ⟨[], name, rfl, .inl rfl, isName⟩, isPort⟩
+
+theorem isAuthority_of_host {scheme value : Bytes} (h : Rfc9110.host value) :
+    IsAuthority scheme value := by
+  unfold IsAuthority
+  split
+  · exact h
+  · exact authority_of_host h
+
+theorem hostSupported_iff {fields : List Field} :
+    hostSupported fields = true ↔
+      (∃ value, Fields.values fields (ascii "host") = [value] ∧ Rfc9110.host value) ∧
+        ∀ value ∈ Fields.values fields (ascii "host"), ¬ ascii "[" ⊆ value := by
+  unfold hostSupported
+  constructor
+  · intro h
+    split at h
+    · next value isValue =>
+      obtain ⟨isHost, noBracket⟩ := (isHostPort_iff value).1 h
+      rw [isValue]
+      exact ⟨⟨value, rfl, isHost⟩, fun other mem => by
+        cases List.mem_singleton.1 mem
+        exact (bracket_iff value).2 noBracket⟩
+    · cases h
+  · rintro ⟨⟨value, isValue, isHost⟩, noBracket⟩
+    rw [isValue]
+    exact (isHostPort_iff value).2
+      ⟨isHost, (bracket_iff value).1 (noBracket value (by rw [isValue]; exact List.mem_singleton.2 rfl))⟩
+
+/-! ## The `host` of the fields that a handler sees -/
+
+theorem values_append (first rest : List Field) (name : Bytes) :
+    Fields.values (first ++ rest) name = Fields.values first name ++ Fields.values rest name := by
+  simp [Fields.values, List.filter_append]
+
+/-- Fields that are left out by a name that is not `name` are not among the values of `name`. -/
+theorem values_filter_ne {fields : List Field} {name other : Bytes}
+    (differ : Bytes.toLower other ≠ name) :
+    Fields.values (fields.filter (·.name ≠ other)) name = Fields.values fields name := by
+  unfold Fields.values
+  rw [List.filter_filter]
+  congr 1
+  apply List.filter_congr
+  intro field _
+  by_cases isName : Bytes.toLower field.name = name
+  · have kept : field.name ≠ other := fun same => differ (same ▸ isName)
+    simp [isName, kept]
+  · simp [isName]
+
+theorem values_joinCookies {fields : List Field} {name : Bytes}
+    (notCookie : name ≠ ascii "cookie") :
+    Fields.values (joinCookies fields) name = Fields.values fields name := by
+  have lower : Bytes.toLower (ascii "cookie") ≠ name := fun same =>
+    notCookie ((show Bytes.toLower (ascii "cookie") = ascii "cookie" from by decide) ▸ same.symm)
+  unfold joinCookies
+  dsimp only
+  split
+  · rfl
+  · have dropped :
+        fields.drop (fields.takeWhile (·.name ≠ ascii "cookie")).length =
+          fields.dropWhile (·.name ≠ ascii "cookie") := by
+      have cut := congrArg (List.drop (fields.takeWhile (·.name ≠ ascii "cookie")).length)
+        (List.takeWhile_append_dropWhile (p := (·.name ≠ ascii "cookie")) (l := fields))
+      rw [List.drop_left' rfl] at cut
+      exact cut.symm
+    have whole : fields =
+        fields.takeWhile (·.name ≠ ascii "cookie") ++
+          fields.drop (fields.takeWhile (·.name ≠ ascii "cookie")).length := by
+      rw [dropped]
+      exact List.takeWhile_append_dropWhile.symm
+    conv => rhs; rw [whole]
+    rw [values_append, values_append]
+    congr 1
+    rw [show ∀ (field : Field) (rest : List Field), field :: rest = [field] ++ rest from
+      fun _ _ => rfl, values_append, values_filter_ne lower]
+    simp [Fields.values, lower]
+
+/-- 8.3.1: with an authority, the `host` that a handler sees is the authority. -/
+theorem hostValues_handlerFields {authority : Bytes} {regular : List Field}
+    (valid : ∀ field ∈ regular, ValidField field) :
+    Fields.values (handlerFields (some authority) regular) (ascii "host") = [authority] := by
+  unfold handlerFields
+  dsimp only
+  rw [values_joinCookies (by decide),
+    show ∀ (field : Field) (rest : List Field), field :: rest = [field] ++ rest from
+      fun _ _ => rfl, values_append]
+  have none : Fields.values (regular.filter (·.name ≠ ascii "host")) (ascii "host") = [] := by
+    simp only [Fields.values, List.map_eq_nil_iff, List.filter_eq_nil_iff, List.mem_filter,
+      decide_eq_true_eq]
+    rintro field ⟨mem, notHost⟩ isHost
+    exact notHost ((valid field mem).2 ▸ isHost)
+  rw [none]
+  simp [Fields.values, show Bytes.toLower (ascii "host") = ascii "host" from by decide]
+
+/-! ## The functions compute the relations -/
+
+/-- `readRequest` reads exactly the requests that Wandler serves. -/
+theorem readRequest_iff {fields : List Field} {content : Bytes} {request : Request} :
+    readRequest fields content = some request ↔
+      IsRequest fields content request ∧ Supported request := by
+  constructor
+  · intro read
+    unfold readRequest at read
+    dsimp only at read
+    split at read
+    · next method scheme path isMethod isScheme isPath =>
+      split at read
+      · next ok =>
+        obtain ⟨perm, plain, token, schemeOk, pathOk, valid, noConnection, agrees, length, host,
+          small, notHead⟩ := ok
+        cases read
+        obtain ⟨isHost, noBracket⟩ := hostSupported_iff.1 host
+        refine ⟨.request ⟨fields.takeWhile isPseudo, scheme,
+            List.takeWhile_append_dropWhile.symm, plain, List.isPerm_iff.1 perm,
+            (token_iff method).2 token, (scheme_iff scheme).2 schemeOk, isPath_iff.1 pathOk,
+            fun value isValue => ?_⟩ valid noConnection agrees length,
+          ⟨isHost, noBracket, small, notHead⟩⟩
+        obtain ⟨found, isFound, foundHost⟩ := isHost
+        rw [Option.mem_def.1 isValue, hostValues_handlerFields valid] at isFound
+        cases isFound
+        exact isAuthority_of_host foundHost
+      · cases read
+    · cases read
+  · rintro ⟨⟨⟨pseudo, scheme, split, plain, perm, token, schemeOk, pathOk, -⟩, valid,
+      noConnection, agrees, length⟩, ⟨isHost, noBracket, small, notHead⟩⟩
+    have isPseudo : ∀ field ∈ pseudo, isPseudo field = true := fun field mem =>
+      controlData_isPseudo field (perm.subset mem)
+    obtain ⟨taken, dropped⟩ := takeWhile_split H2.isPseudo isPseudo plain
+    obtain ⟨isMethod, isScheme, isPath, isAuthority⟩ := pseudoValue_controlData perm
+    unfold readRequest
+    dsimp only
+    rw [split, taken, dropped, isMethod, isScheme, isPath, isAuthority]
+    dsimp only
+    rw [ite_eq_left ⟨List.isPerm_iff.2 perm, plain, (token_iff _).1 token,
+      (scheme_iff _).1 schemeOk, isPath_iff.2 pathOk, valid, noConnection, agrees, length,
+      hostSupported_iff.2 ⟨isHost, noBracket⟩, small, notHead⟩]
+
+/-- `arrival`, which `receive` reads a request with, is the function `readRequest`. -/
+theorem arrival_eq_readRequest (fields : List Field) (content : Bytes) :
+    arrival fields content = readRequest fields content := by
+  symm
+  apply arrives_iff.1
+  cases read : readRequest fields content with
+  | some request => exact readRequest_iff.1 read
+  | none =>
+    intro request both
+    rw [readRequest_iff.2 both] at read
+    cases read
+
+/-- `readResponse` reads exactly the responses. -/
+theorem readResponse_iff {fields : List Field} {content : Bytes} {response : Response} :
+    readResponse fields content = some response ↔ IsResponse fields content response := by
+  constructor
+  · intro read
+    unfold readResponse at read
+    split at read
+    · cases read
+    · next first regular =>
+      split at read
+      · cases read
+      · next status isStatus =>
+        split at read
+        · next ok =>
+          obtain ⟨name, three, plain, final, valid, noConnection, noTe, length⟩ := ok
+          cases read
+          obtain ⟨firstName, code⟩ := first
+          cases name
+          exact .response ⟨code, rfl, three, isStatus, plain⟩ final valid noConnection noTe length
+        · cases read
+  · rintro ⟨⟨code, rfl, three, isStatus, plain⟩, final, valid, noConnection, noTe, length⟩
+    unfold readResponse
+    dsimp only
+    rw [isStatus]
+    dsimp only
+    rw [ite_eq_left ⟨rfl, three, plain, final, valid, noConnection, noTe, length⟩]
+
+end Wandler.H2
