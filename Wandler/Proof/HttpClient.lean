@@ -444,24 +444,29 @@ theorem wp_askOn (requestId : ReqId) (c : w64) (address : Bytes) (message method
     iframe
 
 /-- **The rule for `Ask`.** It is one step of a procedure: what is left to do after it is what the model
-does with the response, or what it does without one. -/
+does with the response, or what it does without one. The field `Proto` of `*p` can have any value
+`proto`, also `""`. -/
 theorem wp_Ask (requestId : ReqId) (address : GoString) (p : Loc) (question : Wandler.Request)
-    (config : AskConfig)
+    (proto : GoString) (config : AskConfig)
     (next : Option Response → Procedure (CallAction Action) (CallResult Result)) :
     {{ callsInv (GF := GF) State names ∗
         (App.withCalls initial step procedure).isApp names.app ∗
-        ownRequest p question ∗
+        ownRequest p { question with proto } ∗
         (App.withCalls initial step procedure).remaining names.app requestId
           (.askHttp address question next) }}
       (App (App (App (Val (@! Ask)) (Val #address)) (Val #p)) (Val #config))
     {{ (answer : Loc) (ok : Bool), RET (PairV #answer #ok);
-        ownRequest p question ∗
+        ownRequest p { question with proto } ∗
         if ok then ∃ response : Response, ownAnswer answer response ∗
           (App.withCalls initial step procedure).remaining names.app requestId (next (some response))
         else (App.withCalls initial step procedure).remaining names.app requestId (next none) }} := by
   wp_start as ⟨#Hcalls, #Happ, Hr, Hleft⟩
   wp_auto
-  wp_apply wp_isAskable address p question $$ [$Hr] as Hr
+  wp_apply wp_isAskable address p { question with proto } $$ [$Hr] as Hr
+  rw [show decide (Request.Askable address { question with proto }) =
+      decide (question.Askable address) from decide_eq_decide.2
+        ⟨fun ⟨method, target, fields, host⟩ => ⟨method, target, fields, host⟩,
+          fun ⟨method, target, fields, host⟩ => ⟨method, target, fields, host⟩⟩]
   unfold Procedure.askHttp
   by_cases askable : question.Askable address
   case neg =>
@@ -486,7 +491,8 @@ theorem wp_Ask (requestId : ReqId) (address : GoString) (p : Loc) (question : Wa
   simp only [↓reduceIte]
   icases Hleft with ⟨%number, Hcall, Hleft⟩
   wp_auto
-  wp_apply wp_renderRequest address p question $$ [$Hr] as Hr
+  wp_apply wp_renderRequest address p { question with proto } $$ [$Hr] as Hr
+  rw [show Request.asSent address { question with proto } = question.asSent address from rfl]
   unfold ownRequest
   icases Hr with ⟨%s, %addr, Hr, Hs⟩
   wp_auto

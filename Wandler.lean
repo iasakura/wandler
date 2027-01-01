@@ -1,4 +1,5 @@
 import Wandler.Http.Tests
+import Wandler.Http.AnswerTests
 import Wandler.Http.Hpack.Tests
 import Wandler.Http.RoutesFacts
 import Wandler.Http.RoutesTests
@@ -39,6 +40,7 @@ import Wandler.Examples.ExpiryServer
 import Wandler.Examples.FirstServer
 import Wandler.Kv.ServerAll
 import Wandler.Examples.GateServer
+import Wandler.Examples.GuardServer
 import Wandler.Examples.TicketsHistory
 import Wandler.Examples.TicketsProof
 import Wandler.Examples.TicketsServer
@@ -46,6 +48,7 @@ import Wandler.Spec.Serve
 import Wandler.Spec.ServeAll
 import Wandler.Proof.Clock
 import Wandler.Proof.Dial
+import Wandler.Proof.HttpClient
 import Wandler.Proof.Mux
 import Wandler.Proof.Serve
 import Wandler.Proof.H2
