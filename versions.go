@@ -34,7 +34,8 @@ func versionOf(received string) uint64 {
 // ServeAll is Serve for clients that speak HTTP/1.1 or HTTP/2. Each client chooses with the first
 // bytes that it sends.
 //
-// A connection of HTTP/2 is not served yet: ServeAll closes it, and sends nothing on it.
+// On a connection of HTTP/2, the handler is called for one request after the other, as on a connection
+// of HTTP/1.1. What is not a request is refused with the same status, and the connection goes on.
 func ServeAll(l uint64, h Handler, config Config) {
 	limits := config.withDefaults()
 	s := newServer()
@@ -69,5 +70,8 @@ func (s *server) serveAnyConn(c *conn, h Handler, config Config) {
 		reader := newReader(config)
 		reader.add(received)
 		s.serveRequests(c, h, config, reader)
+	}
+	if version == http2 {
+		s.serveHTTP2(c, h, config, received[uint64(len(clientPreface)):])
 	}
 }
