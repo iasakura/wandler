@@ -807,6 +807,36 @@ theorem h2From_send (readings : Conn → Reading hpack.Table) (connection : Conn
       ((readings connection).send hpack connection octets).2 := by
   simp [h2From]
 
+/-- What octets of a client add to the history. -/
+theorem h2Of_recv (history : List NetEvent) (connection : Conn) (octets : Bytes) :
+    h2Of hpack (history ++ [.recv connection octets]) =
+      h2Of hpack history ++
+        ((readingsAfter hpack history connection).receive hpack octets).2.map
+          (arrivedEvent connection) := by
+  rw [h2Of_snoc, h2From_recv]
+
+/-- What octets of the server add to the history. -/
+theorem h2Of_send (history : List NetEvent) (connection : Conn) (octets : Bytes) :
+    h2Of hpack (history ++ [.send connection octets]) =
+      h2Of hpack history ++
+        ((readingsAfter hpack history connection).send hpack connection octets).2 := by
+  rw [h2Of_snoc, h2From_send]
+
+theorem readingsAfter_nil (connection : Conn) :
+    readingsAfter hpack [] connection = Reading.initial hpack := rfl
+
+theorem readingsAfter_recv (history : List NetEvent) (connection : Conn) (octets : Bytes) :
+    readingsAfter hpack (history ++ [.recv connection octets]) connection =
+      ((readingsAfter hpack history connection).receive hpack octets).1 := by
+  rw [readingsAfter_snoc]
+  simp [readingsFrom]
+
+theorem readingsAfter_send (history : List NetEvent) (connection : Conn) (octets : Bytes) :
+    readingsAfter hpack (history ++ [.send connection octets]) connection =
+      ((readingsAfter hpack history connection).send hpack connection octets).1 := by
+  rw [readingsAfter_snoc]
+  simp [readingsFrom]
+
 /-- What arrives on a connection is about that connection. -/
 theorem arrived_map_arrivedEvent {connection : Conn} {arrived : List (Nat × Option Request)}
     {i : ReqId} (h : Arrived (arrived.map (arrivedEvent connection)) i) : i.conn = connection := by
@@ -960,6 +990,12 @@ the frame does. -/
 theorem rawFramesWith_nil (fuel : Nat) : rawFramesWith fuel [] = ([], []) := by
   cases fuel <;> rfl
 
+/-- Octets that `readRaw` reads to their end are one raw frame. -/
+theorem isRawFrame_of_read {octets : Bytes} {raw : RawFrame}
+    (h : readRaw octets = some (raw, [])) : IsRawFrame octets raw := by
+  obtain ⟨frame, rfl, isRaw⟩ := isRawFrame_of_readRaw h
+  rwa [List.append_nil]
+
 /-- The octets of one raw frame are read as that frame, and none are left. -/
 theorem rawFrames_of_isRawFrame {octets : Bytes} {raw : RawFrame} (h : IsRawFrame octets raw) :
     rawFrames octets = ([(raw, octets)], []) := by
@@ -1050,5 +1086,49 @@ theorem readingsAfter_send_frame (unique : hpack.Unique) {history : List NetEven
   rw [readingsAfter_snoc]
   simp only [readingsFrom]
   rw [Reading.send_frame unique whole clean maySend small assembled sends]
+
+/-! ## A frame that the client sends
+
+The same for the other direction: the client sends its preface, and then the octets of one frame
+at a time. -/
+
+/-- 3.4: the client's preface, on a connection on which nothing has arrived. -/
+theorem Reading.receive_preface {reading : Reading hpack.Table}
+    (whole : reading.received = []) (first : reading.prefaced = false)
+    (alive : reading.failed = false) :
+    reading.receive hpack clientPreface = ({ reading with prefaced := true }, []) := by
+  obtain ⟨state, prefaced, received, receiving, failed, sent, sending, junk⟩ := reading
+  cases whole
+  cases first
+  cases alive
+  have read : (⟨state, false, clientPreface, receiving, false, sent, sending, junk⟩ :
+      Reading hpack.Table).afterPreface =
+      ⟨state, true, [], receiving, false, sent, sending, junk⟩ := by
+    unfold Reading.afterPreface
+    rw [ite_eq_right (by simp), ite_eq_left (by simp)]
+    simp
+  simp [Reading.receive, read, rawFrames, rawFramesWith, H2.receiveFrames]
+
+/-- What the octets of one frame of the client do, if the frame ends a piece: what `Receives` says
+of the piece. -/
+theorem Reading.receive_frame (unique : hpack.Unique) {reading : Reading hpack.Table}
+    {octets : Bytes} {raw : RawFrame} {frame : Frame} {receiving : Option Unfinished}
+    {piece : Piece} {state : State hpack.Table} {arrived : Option (Nat × Option Request)}
+    (whole : reading.received = []) (prefaced : reading.prefaced = true)
+    (alive : reading.failed = false)
+    (isRaw : IsRawFrame octets raw) (small : raw.payload.length ≤ serverSettings.maxFrameSize)
+    (isFrame : IsFrame raw frame)
+    (assembled : assemble reading.receiving frame = .ok (receiving, some piece))
+    (receives : Receives hpack reading.state piece (.next state arrived)) :
+    reading.receive hpack octets = ({ reading with receiving, state }, arrived.toList) := by
+  obtain ⟨before, wasPrefaced, received, unfinished, failed, sent, sending, junk⟩ := reading
+  cases whole
+  cases prefaced
+  cases alive
+  have one := receiveRaw_of_receives unique
+    (reading := ⟨before, true, [], unfinished, false, sent, sending, junk⟩)
+    small isFrame assembled receives
+  simp [Reading.receive, Reading.afterPreface, rawFrames_of_isRawFrame isRaw, H2.receiveFrames,
+    one]
 
 end Wandler.H2
