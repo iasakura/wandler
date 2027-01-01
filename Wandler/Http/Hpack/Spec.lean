@@ -194,26 +194,24 @@ inductive IsFieldBlock (limit : Nat) : Table → Bytes → List Field → Table 
       IsFieldBlock limit (before.resize maxSize) rest fields after →
       IsFieldBlock limit before (first ++ rest) fields after
 
-/-! ## What Wandler's decoder accepts -/
+/-! ## What Wandler's decoder reads
 
-/-- The largest size of the dynamic table. It is what every connection starts with (RFC 9113,
-6.5.2), so a server that never sends `SETTINGS_HEADER_TABLE_SIZE` has this limit from the first
-block to the last. -/
-def maxTable : Nat := 4096
-
-/-- The largest size of the fields of one block, together. The length of the block is no limit for
-it: one octet can stand for an entry of the table with 4064 octets, so a block of 16 KB could have
-more than 60 MB of fields. The number is that of `Limits.default.head`, for HTTP/1.1. -/
-def maxList : Nat := 65536
-
-/-- What the decoder accepts: every block that the RFC allows, if its fields are not too large.
+It reads every block that the RFC allows, with the limit `maxTable` on the table.
 
 There is no limit for a single integer, although 5.1 and 7.4 speak of one. An index, a length or a
 maximum size that is too large is already an error by the rules above. An integer may also be longer
 than it has to be, with octets that add zero. The decoder reads each octet once and keeps none, so
 the only limit that this needs is one on the length of the block, which is up to the code that
-receives it. -/
-def Accepts (before : Table) (block : Bytes) (fields : List Field) (after : Table) : Prop :=
-  IsFieldBlock maxTable before block fields after ∧ listSize fields ≤ maxList
+receives it.
+
+The size of the fields (`listSize`) is not limited here, because a server must be able to go on after
+a block with too many (RFC 9113, 10.5.1). The length of the block is no limit for it: one octet can
+stand for an entry of the table with 4064 octets, so a block of 16 KB could have more than 60 MB of
+fields. -/
+
+/-- The largest size of the dynamic table. It is what every connection starts with (RFC 9113,
+6.5.2), so a server that never sends `SETTINGS_HEADER_TABLE_SIZE` has this limit from the first
+block to the last. -/
+def maxTable : Nat := 4096
 
 end Wandler.Hpack

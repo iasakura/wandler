@@ -3,6 +3,7 @@ package hpack
 import (
 	"bufio"
 	"encoding/hex"
+	"fmt"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -11,6 +12,9 @@ import (
 	"strings"
 	"testing"
 )
+
+// maxList is the limit of the tests that are not about it.
+const maxList = 65536
 
 func unhex(t *testing.T, s string) string {
 	b, err := hex.DecodeString(strings.ReplaceAll(s, " ", ""))
@@ -34,13 +38,13 @@ func TestRFCExamples(t *testing.T) {
 			d = NewDecoder()
 			if e.maxSize != MaxTable {
 				// The change of the size to 256 that the examples assume.
-				if _, ok := d.Decode("\x3f\xe1\x01"); !ok || d.maxSize != e.maxSize {
+				if _, _, ok := d.Decode("\x3f\xe1\x01", maxList); !ok || d.maxSize != e.maxSize {
 					t.Fatalf("%s: the maximum size is %d", e.section, d.maxSize)
 				}
 			}
 		}
-		fields, ok := d.Decode(unhex(t, e.block))
-		if !ok || !slices.Equal(fields, e.fields) {
+		fields, long, ok := d.Decode(unhex(t, e.block), maxList)
+		if !ok || long || !slices.Equal(fields, e.fields) {
 			t.Errorf("%s: %v, %t", e.section, fields, ok)
 		}
 		if !slices.Equal(newestFirst(d), e.table) || d.size != e.size {
@@ -57,7 +61,7 @@ func TestRefused(t *testing.T) {
 		// A length of 2^64, which is 0 in a uint64, and one of 2^63 + 127.
 		"007f 81ff ffff ffff ffff ff01", "007f 8080 8080 8080 8080 8001",
 	} {
-		if fields, ok := NewDecoder().Decode(unhex(t, block)); ok {
+		if fields, _, ok := NewDecoder().Decode(unhex(t, block), maxList); ok {
 			t.Errorf("%s: %v", block, fields)
 		}
 	}
@@ -75,8 +79,8 @@ func TestAccepted(t *testing.T) {
 		// The index 15 with octets that add zero.
 		{"0f80 8080 8080 8080 8080 8080 8000 0161", []Field{{"accept-charset", "a"}}},
 	} {
-		fields, ok := NewDecoder().Decode(unhex(t, c.block))
-		if !ok || !slices.Equal(fields, c.fields) {
+		fields, long, ok := NewDecoder().Decode(unhex(t, c.block), maxList)
+		if !ok || long || !slices.Equal(fields, c.fields) {
 			t.Errorf("%s: %v, %t", c.block, fields, ok)
 		}
 	}
@@ -86,30 +90,13 @@ func TestAccepted(t *testing.T) {
 func TestEvictedName(t *testing.T) {
 	d := NewDecoder()
 	name := strings.Repeat("n", 2000)
-	fields, ok := d.Decode("\x40" + literal(name) + literal("1") +
-		"\x7e" + literal(strings.Repeat("v", 2000)))
+	fields, _, ok := d.Decode("\x40"+literal(name)+literal("1")+
+		"\x7e"+literal(strings.Repeat("v", 2000)), maxList)
 	if !ok || len(fields) != 2 || fields[1].Name != name {
 		t.Fatal("the name is lost")
 	}
 	if len(d.entries) != 1 || d.entries[0] != fields[1] || d.size != 4032 {
 		t.Errorf("%d entries, with the size %d", len(d.entries), d.size)
-	}
-}
-
-func TestLimits(t *testing.T) {
-	// One octet for an entry of the table stands for 4096 octets, so 16 of them are allowed.
-	entry := "\x40" + literal("x") + literal(strings.Repeat("y", 4063))
-	if fields, ok := NewDecoder().Decode(entry + strings.Repeat("\xbe", 15)); !ok || len(fields) != 16 {
-		t.Errorf("%d fields, %t", len(fields), ok)
-	}
-	if _, ok := NewDecoder().Decode(entry + strings.Repeat("\xbe", 16)); ok {
-		t.Error("the fields are larger than MaxList")
-	}
-	if _, ok := NewDecoder().Decode("\x00" + literal("x") + literal(strings.Repeat("y", int(MaxList)-33))); !ok {
-		t.Error("a field of the size MaxList is refused")
-	}
-	if _, ok := NewDecoder().Decode("\x00" + literal("x") + literal(strings.Repeat("y", int(MaxList)-32))); ok {
-		t.Error("the field is larger than MaxList")
 	}
 }
 
@@ -124,7 +111,7 @@ func TestEncode(t *testing.T) {
 		for range rng.Intn(5) {
 			fields = append(fields, Field{randomString(rng), strings.Repeat("v", rng.Intn(600))})
 		}
-		got, ok := d.Decode(Encode(fields))
+		got, _, ok := d.Decode(Encode(fields), maxList)
 		if !ok || !slices.Equal(got, fields) || len(d.entries) != 0 || d.maxSize != 0 {
 			t.Fatalf("%v is read back as %v, %t", fields, got, ok)
 		}
@@ -272,15 +259,16 @@ func TestAgreesWithModel(t *testing.T) {
 	}
 	rng := rand.New(rand.NewSource(1))
 	var queries, answers []string
-	refused, evicted, large := 0, 0, 0
+	refused, evicted, large, longer := 0, 0, 0, 0
 	for range 5000 {
 		d := NewDecoder()
-		query, answer := []byte("hpack"), []byte{}
+		limit := uint64([]int{100, 1000, 65536}[rng.Intn(3)])
+		query, answer := fmt.Appendf(nil, "hpack %d", limit), []byte{}
 		for range 1 + rng.Intn(12) {
 			block := randomBlock(rng, len(d.entries))
 			query = hex.AppendEncode(append(query, ' '), []byte(block))
 			before := len(d.entries)
-			fields, ok := d.Decode(block)
+			fields, long, ok := d.Decode(block, limit)
 			if !ok {
 				answer = append(answer, "bad "...)
 				refused++
@@ -292,15 +280,19 @@ func TestAgreesWithModel(t *testing.T) {
 			if len(d.entries) > 5 {
 				large++
 			}
+			if long {
+				longer++
+				answer = append(answer, "long"...)
+			}
 			answer = append(appendFields(answer, fields), ';')
 			answer = append(appendFields(answer, newestFirst(d)), ';')
 			answer = append(strconv.AppendUint(answer, d.maxSize, 10), ' ')
 		}
 		queries, answers = append(queries, string(query)), append(answers, strings.TrimSpace(string(answer)))
 	}
-	t.Logf("%d connections end with a block that is refused; %d blocks evict entries; %d leave more than 5",
-		refused, evicted, large)
-	if refused < len(queries)/20 || refused > len(queries)*3/4 || evicted < 500 || large < 500 {
+	t.Logf("%d connections end with a block that is refused; %d blocks evict entries; %d leave more than 5; "+
+		"the fields of %d are too large", refused, evicted, large, longer)
+	if refused < len(queries)/20 || refused > len(queries)*3/4 || evicted < 500 || large < 500 || longer < 500 {
 		t.Error("the comparison says little")
 	}
 	cmd := exec.Command(path)
@@ -332,7 +324,7 @@ func BenchmarkDecode(b *testing.B) {
 	for b.Loop() {
 		d := NewDecoder()
 		for _, block := range blocks {
-			if _, ok := d.Decode(block); !ok {
+			if _, _, ok := d.Decode(block, maxList); !ok {
 				b.Fatal("refused")
 			}
 		}
