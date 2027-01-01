@@ -50,8 +50,6 @@ structure Supported (message : Bytes) (tree : Rfc9112.Request) : Prop where
   body : tree.body.data.length ≤ maxBody
   /-- The version is HTTP/1.1. -/
   http11 : tree.line.version = .http11
-  /-- Not `HEAD`: its response has the fields of a body and no body. -/
-  notHead : tree.line.method ≠ ascii "HEAD"
   /-- Not `CONNECT`: after its response the connection is a tunnel. -/
   notConnect : tree.line.method ≠ ascii "CONNECT"
   /-- No `Transfer-Encoding`, so no chunked body. -/

@@ -84,33 +84,33 @@ of these relations that Wandler supports.
 | What the invariant gives at any moment (`httpInv_good`), and an example application (`pure_good`) | proved |
 | Any application can give its handlers the fact that every earlier request of the connection has its response (`OrderedContract.withEarlierDone`) | proved |
 | The Go parser and printer compute the Lean ones, and the parser does so however the stream is cut into reads (`Wandler/Proof/Parse.lean`, `Wandler/Proof/Reader.lean`, `Wandler/Proof/Render.lean`) | proved |
-| **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`), and when it returns, no handler is running (`wp_Serve_returns`) | proved |
+| **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`), and when it returns, no handler is running (`wp_Serve_returns`). The invariant is about what clients see: what the handlers answer, with the responses to `HEAD` requests sent without their bodies (`OrderedContract.onWire` in `Wandler/Framework/Wire.lean`) | proved |
 | Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
 | Every target and every form has one reading or none (`Wandler/Http/Url.lean`), and whatever segments and parameters a client encodes, these are read (`read_encoded_target`, `read_encoded_form` in `Wandler/Http/UrlFacts.lean`) | proved |
 | `Header`, `PathSegments`, `Query`, `Form` and `Lookup` compute these readings (`Wandler/Proof/Url.lean`) | proved |
 | Where two routes of a `Mux` match a request, the more specific one gets it, and the order of the routes does not matter (`chosenRoute_eq_some`, `routing_perm` in `Wandler/Http/RoutesFacts.lean`) | proved |
 | **A `Mux` is a handler if the function of each route handles the requests that go to it** (`isMux_isHandler` in `Wandler/Proof/Mux.lean`). With a model, each route is proved on its own, without mention of the others (`App.mux_isHandler` in `Wandler/App/Mux.lean`) | proved |
-| Every history of a server with the contract of a model is one that the model produces (`ofApp_good`) | proved, from the framework's invariant |
+| Every history of a server with the contract of a model is one that the model produces (`ofApp_good`), as clients see it (`ofApp_wire_good`) | proved, from the framework's invariant |
 | The contract of a model, and what holds for every model, do not use the order of HTTP/1.1: they need `Wf` only, which also holds where responses leave in any order, as in HTTP/2 (`Contract.ofApp`, `Wandler/App/Facts.lean`) | proved |
 | Specifications of the database operations against the model (`Wandler/Kv/Specs.lean`), and the rule by which a transaction is one action of a model whose state is in the database (`App.wp_commitTxn` in `Wandler/Kv/App.lean`) | proved |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | The handlers of the same application with all its data in a database (`examples/docsdb/`) follow the same model, for any database and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
-| A program that is proved in Iris to serve a model behaves, in every execution, as the model (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` and `App.adequacy_snapshot` in `Wandler/SnapKv/Adequacy.lean` for a program that also uses a database, and `App.adequacy_clock` in `Wandler/App/ClockAdequacy.lean` for one that uses the clock) | proved |
-| The same for a server that crashes and starts again, if the state of its model is in the database: the history of all its runs together is one of the model (`App.adequacy_database_crash`, from `goose_crash_invariance` in `Wandler/App/CrashInvariance.lean`) | proved |
+| A program that is proved in Iris to serve a model behaves, in every execution, as the model, with the responses to `HEAD` requests sent without their bodies (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` and `App.adequacy_snapshot` in `Wandler/SnapKv/Adequacy.lean` for a program that also uses a database, and `App.adequacy_clock` in `Wandler/App/ClockAdequacy.lean` for one that uses the clock) | proved |
+| The same for a server that crashes and starts again, if the state of its model is in the database: the history of all its runs together is what clients see of one of the model (`App.adequacy_database_crash`, from `goose_crash_invariance` in `Wandler/App/CrashInvariance.lean`) | proved |
 | A model with smaller actions has only histories of a model whose actions they carry out (`produces_of_implements` in `Wandler/App/Layers.lean`) | proved |
 | A database with snapshot isolation as a model: transactions that write every key they read, tried again a limited number of times, are single actions that may fail (`Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`). Others need not be (write skew, `Wandler/Examples/WriteSkew.lean`). A commit whose outcome the database does not tell, and a read that fails, are in the model | proved |
 | The example application over such a database has only histories of its model, so the theorems about authentication, authorization and revocation hold for it (`Wandler/Examples/DocsSnapshot.lean`, and with the tables of `examples/docsdb` `Wandler/Examples/DocsSnap.lean`). A transaction that reads the token and does not write it back gives a history that the model does not have (`Wandler/Examples/DocsWriteSkew.lean`) | proved |
 | Specifications of the operations of a database with snapshot isolation against the model (`Wandler/SnapKv/Specs.lean`), and `Begin` and `Commit` as the actions of `Snapshot.Step` (`Snapshot.wp_begin`, `Snapshot.wp_commit` in `Wandler/SnapKv/App.lean`) | proved |
 | The handlers of the same application on that database (`examples/docssnap/`) run the transactions of the model, each tried up to four times (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsSnapProof.lean`) | proved |
-| **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is one of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
+| **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is what clients see of a history of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
 | **Every execution of the program `cmd/docsdb`, with any number of crashes and restarts**, whatever its database holds when it first starts: the same, for the model with the passwords, documents, readers and sessions that the database holds then (`Wandler/Examples/DocsDbServer.lean`) | proved |
 | **Every execution of the program `cmd/docssnap`**, whose database has snapshot isolation: the same, without crashes (`Wandler/Examples/DocsSnapServer.lean`) | proved |
 | What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
 | **Every execution of the program `cmd/expiry`**, which stops showing its document by itself: the same as for `cmd/docs`, and after a response that says that the document is gone, every request that arrives is told the same (`Wandler/Examples/ExpiryServer.lean`) | proved |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
 | Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved |
-| **Every execution of the program `cmd/tickets`**, whatever the computer's clocks do: the history is one of the model, it does not panic, and once a ticket that it gave out has been refused, that ticket is refused for ever (`Wandler/Examples/TicketsServer.lean`) | proved |
+| **Every execution of the program `cmd/tickets`**, whatever the computer's clocks do: the history is what clients see of a history of the model, it does not panic, and once a ticket that it gave out has been refused, that ticket is refused for ever (`Wandler/Examples/TicketsServer.lean`) | proved |
 
 So these programs are verified from `main` to the bytes on the network. The theorems about
 executions do not mention Iris. This is one of those about `cmd/docs`, where `Execution` is the
@@ -155,7 +155,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Kv/` | the model of the database, its Iris specifications, and the rule for applications that keep their state in it |
 | `Wandler/SnapKv/` | the model of the database with snapshot isolation, its Iris specifications, and its operations as actions of `Snapshot.app` |
-| `Wandler/Framework/` | `Contract`, the interface between the framework and an application, and the framework's invariant |
+| `Wandler/Framework/` | `Contract`, the interface between the framework and an application, the framework's invariant, and what clients see of what handlers answer (`Wire.lean`) |
 | `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, their contract, and what a proof in Iris says of executions; models in two layers, and a database with snapshot isolation as the lower one |
 | `Wandler/Examples/` | the models of these applications, the proofs that their handlers follow them, and the theorems about the programs; the model of `examples/docs` over a database with snapshot isolation, and write skew |
 | `Wandler/Spec/` | the specification of `Serve` |
@@ -163,7 +163,8 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
 
 To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl.lean`,
-`Wandler/Framework/Contract.lean` and `Wandler/Spec/Serve.lean`, in this order. For what a message
+`Wandler/Framework/Contract.lean`, the definitions of `wire` and `OrderedContract.onWire` in
+`Wandler/Framework/Wire.lean`, and `Wandler/Spec/Serve.lean`, in this order. For what a message
 is, put RFC 9112 beside `Wandler/Http/Rfc9112.lean` (and RFC 3986 and RFC 9110 beside the files with
 their numbers), then read `Wandler/Http/Supported.lean` and the statements of the theorems in
 `Wandler/Http/Agree.lean` and `Wandler/Http/Unique.lean`. The parsers in `Wandler/Http/Message.lean`
@@ -184,11 +185,12 @@ section of `Wandler/Examples/DocsSnapServer.lean`. For the clock, read `Wandler/
 
 ## Limits
 
-The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`, `HEAD`,
+The HTTP is a subset of HTTP/1.1: bodies have a `Content-Length`, and `Transfer-Encoding`,
 `CONNECT` and hosts in brackets (IPv6 addresses, in `Host` or in the target) get a 400. `Supported`
 in `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers cannot stream a
 response, and `Content-Length` and `Connection` are the server's to write. The names of the fields
-that a handler adds are kept and sent in lower case. The server disconnects a client that sends
+that a handler adds are kept and sent in lower case. A `Mux` answers 405 to a `HEAD` request where
+there is only a route for `GET`. The server disconnects a client that sends
 nothing for a minute, takes more than five minutes to send a request, or takes no data of a response
 for a minute. These limits are fixed (`tcp/internal/limit/`). There is no limit on the number of
 connections. All theorems are about safety: a server that never answers satisfies them.

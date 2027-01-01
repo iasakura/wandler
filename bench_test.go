@@ -56,9 +56,9 @@ func BenchmarkRenderResponse(b *testing.B) {
 		}
 		w.Write(body)
 		b.ReportAllocs()
-		b.SetBytes(int64(len(renderResponse(w.status, w.fields, w.body, false))))
+		b.SetBytes(int64(len(renderResponse(w.status, w.fields, w.body, false, false))))
 		for b.Loop() {
-			renderResponse(w.status, w.fields, w.body, false)
+			renderResponse(w.status, w.fields, w.body, false, false)
 		}
 	}
 	for _, fields := range []int{0, 10, 100, 1000} {
@@ -196,7 +196,7 @@ func TestAllocatedBytes(t *testing.T) {
 		run   func()
 	}{
 		{"requestReader", 2*size + size/10, func() { parseRequest(request) }},
-		{"renderResponse", size + size/10, func() { renderResponse(w.status, w.fields, w.body, false) }},
+		{"renderResponse", size + size/10, func() { renderResponse(w.status, w.fields, w.body, false, false) }},
 	} {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)

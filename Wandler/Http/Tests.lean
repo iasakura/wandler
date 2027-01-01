@@ -32,7 +32,7 @@ def refused (s : String) : Bool := parseRequest (ascii s) = .bad
 #guard refused "GET / HTTP/1.1\r\nHost: x\r\nhost: y\r\n\r\n"
 #guard refused "GET / HTTP/1.0\r\nHost: x\r\n\r\n"
 #guard refused "GET  HTTP/1.1\r\nHost: x\r\n\r\n"
-#guard refused "HEAD / HTTP/1.1\r\nHost: x\r\n\r\n"
+#guard refused "CONNECT x:443 HTTP/1.1\r\nHost: x\r\n\r\n"
 
 -- an invalid Host, and targets that are no targets (RFC 9112, 3.2)
 #guard refused "GET / HTTP/1.1\r\nHost: a b/c@@\r\n\r\n"
@@ -72,11 +72,12 @@ def cookie : Response where
 #guard cookie.Valid
 #guard cookie.render true = ascii ("HTTP/1.1 200 \r\nContent-Length: 2\r\nset-cookie: a=1\r\n" ++
   "set-cookie: b=2; Path=/\r\nConnection: close\r\n\r\nhi")
-#guard parseResponse (cookie.render true ++ ascii "rest") = .done cookie (ascii "rest")
+#guard parseResponse (ascii "GET") (cookie.render true ++ ascii "rest") =
+  .done cookie (ascii "rest")
 
 /-! Responses, as RFC 9112 delimits them. -/
 
-def response (s : String) : Parse Response := parseResponse (ascii s)
+def response (s : String) : Parse Response := parseResponse (ascii "GET") (ascii s)
 
 #guard response "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi" = .done ⟨200, [], ascii "hi"⟩ []
 -- 6.3, rule 1: a 204 has no body, whatever its fields say
@@ -94,10 +95,24 @@ def notModified : Response := { status := 304, fields := [⟨ascii "etag", ascii
 
 #guard notModified.Valid
 #guard notModified.render false = ascii "HTTP/1.1 304 \r\netag: \"1\"\r\n\r\n"
-#guard parseResponse (notModified.render true ++ ascii "rest") = .done notModified (ascii "rest")
+#guard parseResponse (ascii "GET") (notModified.render true ++ ascii "rest") =
+  .done notModified (ascii "rest")
 -- a handler may not give them a body
 #guard ¬ ({ status := 204, body := ascii "x" } : Response).Valid
 #guard ({ status := 204, body := [] } : Response).Valid
+
+/-! `HEAD`: the response is sent without its body, with the `Content-Length` of the body. -/
+
+def head : Bytes := ascii "HEAD /a HTTP/1.1\r\nHost: x\r\n\r\n"
+def headReq : Request := ⟨ascii "HEAD", ascii "/a", [⟨ascii "Host", ascii "x"⟩], []⟩
+
+#guard parseRequest head = .done headReq []
+#guard ok.render false true = ascii "HTTP/1.1 200 \r\nContent-Length: 2\r\n\r\n"
+#guard ok.onWire (ascii "HEAD") = { ok with body := [] }
+#guard ok.onWire (ascii "GET") = ok
+-- the same bytes are a whole response to HEAD, and the start of a response to GET
+#guard parseResponse (ascii "HEAD") (ok.render false true) = .done (ok.onWire (ascii "HEAD")) []
+#guard parseResponse (ascii "GET") (ok.render false true) = .more
 
 def addable (name value : String) : Bool := (⟨ascii name, ascii value⟩ : Field).Addable
 
@@ -163,6 +178,19 @@ def interleaved : List Event :=
 -- A response without a body is a response: the next one answers the next request.
 #guard httpOf [.accept 1, .recv 1 (get ++ get), .send 1 (notModified.render false ++ ok.render false)] =
   [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ notModified, .resp ⟨1, 1⟩ ok]
+
+-- The response to a HEAD request ends with its head, so the bytes after it answer the next request.
+#guard httpOf [.accept 1, .recv 1 (head ++ get), .send 1 (ok.render false true ++ ok.render false)] =
+  [.req ⟨1, 0⟩ headReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ (ok.onWire (ascii "HEAD")), .resp ⟨1, 1⟩ ok]
+-- Bytes that are sent when every request has its response are not a response.
+#guard ¬ Wf (httpOf [.accept 1, .recv 1 get, .send 1 (ok.render false ++ ascii "HTTP")])
+
+-- Nothing is read of what the server sends after it has sent what it may not send. So a response
+-- that it began before the request arrived is not read again as the answer to that request.
+#guard httpOf [.accept 1, .send 1 ((ok.render false).take 9), .recv 1 get,
+    .send 1 ((ok.render false).drop 9)] = [.junk ⟨1, 0⟩, .req ⟨1, 0⟩ getReq]
+#guard httpOf [.accept 1, .recv 1 (get ++ get), .send 1 (ascii "hello\r\n\r\n"),
+    .send 1 (ok.render false)] = [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .junk ⟨1, 0⟩]
 
 -- The order between connections is kept: the response on 1 precedes the request on 2.
 #guard httpOf [.accept 1, .accept 2, .recv 1 get, .send 1 (ok.render true), .recv 2 get] =

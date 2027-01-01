@@ -127,18 +127,18 @@ theorem dbStart {GF : BundledGFunctors} [G : GooseGlobalGS .hasLC GF]
   iframe Hh Hs
 
 /-- If `program` is proved with the resources of the application `A` and the database as it is
-when the program starts, then in each of its executions the HTTP history is one that `A` produces,
-no thread has panicked, and none is stuck. -/
+when the program starts, then in each of its executions the HTTP history is what clients see of a
+history that `A` produces (`App.ProducesOnWire`), no thread has panicked, and none is stuck. -/
 theorem App.adequacy_database (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
     (program : Expr) (store : KvStore)
     (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
       hG.goose_localGS.goose_go_local_context = lctx →
-      ⊢@{IProp serverGF} httpInv (Contract.ofApp A names).toOrdered -∗ A.isApp names -∗
+      ⊢@{IProp serverGF} httpInv (Contract.ofApp A names).toOrdered.onWire -∗ A.isApp names -∗
         A.modelState names A.initial -∗ kvDb { store := store } -∗
         ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
     {history : List NetEvent} {threads : List Expr} {machine : CfgState}
     (execution : DbExecution program store history threads machine) :
-    (Wf (httpOf history) ∧ A.Produces (httpOf history)) ∧
+    (Wf (httpOf history) ∧ A.ProducesOnWire (httpOf history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, start, steps, rfl⟩ := execution
   refine A.adequacy_on (GF := serverGF) program σ g ⟨trivial, trivial, trivial⟩
@@ -158,7 +158,8 @@ def App.invariants (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
     (Stores : KvStore → A.State → Prop) (names : AppNames) [G : GooseGlobalGS .hasLC serverGF]
     (L : GooseLocalGS serverGF) : IProp serverGF :=
   letI : HeapGS .hasLC serverGF := ⟨G, L⟩
-  iprop(httpInv (Contract.ofApp A names).toOrdered ∗ A.isApp names ∗ A.inDatabase names Stores)
+  iprop(httpInv (Contract.ofApp A names).toOrdered.onWire ∗ A.isApp names ∗
+    A.inDatabase names Stores)
 
 omit lctx in
 instance App.invariants_persistent (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
@@ -177,7 +178,7 @@ omit lctx in
 theorem App.invariants_iff (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
     (Stores : KvStore → A.State → Prop) (names : AppNames) [hG : HeapGS .hasLC serverGF] :
     A.invariants Stores names hG.goose_localGS ⊣⊢
-      iprop(httpInv (Contract.ofApp A names).toOrdered ∗ A.isApp names ∗
+      iprop(httpInv (Contract.ofApp A names).toOrdered.onWire ∗ A.isApp names ∗
         A.inDatabase names Stores) := .rfl
 
 /-- What every run of a server for `A` starts from: no package is initialized, and the invariants
@@ -189,19 +190,19 @@ def App.restart (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
 
 /-- If the state of the application `A` is in the database, and `program` is proved with what
 holds across crashes, the invariants of the framework, of `A` and of the database, then in each
-execution of `program` with crashes the HTTP history of all its runs is one that `A` produces, no
-thread has panicked, and none is stuck. -/
+execution of `program` with crashes the HTTP history of all its runs is what clients see of a
+history that `A` produces, no thread has panicked, and none is stuck. -/
 theorem App.adequacy_database_crash (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
     (program : Expr) (store : KvStore) (Stores : KvStore → A.State → Prop)
     (stores : Stores store A.initial)
     (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
       hG.goose_localGS.goose_go_local_context = lctx →
-      ⊢@{IProp serverGF} httpInv (Contract.ofApp A names).toOrdered -∗ A.isApp names -∗
+      ⊢@{IProp serverGF} httpInv (Contract.ofApp A names).toOrdered.onWire -∗ A.isApp names -∗
         A.inDatabase names Stores -∗
         ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
     {history : List NetEvent} {threads : List Expr} {machine : CfgState}
     (execution : DbCrashExecution program store history threads machine) :
-    (Wf (httpOf history) ∧ A.Produces (httpOf history)) ∧
+    (Wf (httpOf history) ∧ A.ProducesOnWire (httpOf history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, didCrash, start, steps, rfl⟩ := execution
   have below : RealCrashThreadsBelow program (n + 2) n ([program], ((σ, g) : CfgState)) :=
@@ -212,7 +213,8 @@ theorem App.adequacy_database_crash (A : App) [Pos.Countable A.State] [Pos.Count
         ownGoState σ.goState.packageState ={⊤}=∗
         A.restart Stores hG.goose_localGS ∗
         (∀ w, extsGlobalCtx (GF := serverGF) w ={⊤,∅}=∗
-          ⌜Wf (httpOf (extGlobal tcpExt w)) ∧ A.Produces (httpOf (extGlobal tcpExt w))⌝) := by
+          ⌜Wf (httpOf (extGlobal tcpExt w)) ∧
+            A.ProducesOnWire (httpOf (extGlobal tcpExt w))⌝) := by
     iintro Hg Hgs
     icases dbStart g.globalWorld $$ Hg with ⟨Hh, Hs⟩
     rw [show extGlobal tcpExt g.globalWorld = [] from start.history,
@@ -220,6 +222,7 @@ theorem App.adequacy_database_crash (A : App) [Pos.Countable A.State] [Pos.Count
       start.packageState]
     imod A.start with ⟨%names, Hstate, #Happ, Hinv⟩
     rw [← Contract.toOrdered_inv]
+    ihave Hinv := onWire_start (Contract.ofApp A names).toOrdered $$ Hinv
     imod httpInv_alloc $$ Hh Hinv with #Hhttp
     imod A.inDatabase_alloc names Stores store stores $$ Hs Hstate with #Hdb
     imodintro
@@ -231,7 +234,7 @@ theorem App.adequacy_database_crash (A : App) [Pos.Countable A.State] [Pos.Count
       iframe #
     · iintro %w Hw
       ihave Hw := tcpHalf_of_ctx w $$ Hw
-      iapply ofApp_good A names $$ Hhttp Happ Hw
+      iapply ofApp_wire_good A names $$ Hhttp Happ Hw
   -- every run: the program, and the invariants for the next run
   have run [hG : HeapGS .hasLC serverGF]
       (sameContext : hG.goose_localGS.goose_go_local_context = σ.goState.goLctx) :
@@ -253,7 +256,8 @@ theorem App.adequacy_database_crash (A : App) [Pos.Countable A.State] [Pos.Count
       iapply A.invariants_next Stores names hG.goose_localGS L' $$ Hinvs
   refine ⟨?_, ?_⟩
   · refine goose_crash_invariance (GF := serverGF) (n + 1) (n + 2) program σ g
-      (fun w => Wf (httpOf (extGlobal tcpExt w)) ∧ A.Produces (httpOf (extGlobal tcpExt w)))
+      (fun w => Wf (httpOf (extGlobal tcpExt w)) ∧
+        A.ProducesOnWire (httpOf (extGlobal tcpExt w)))
       ⟨trivial, trivial, trivial⟩ ⟨trivial, trivial, trivial⟩ (A.restart Stores) ?_ ?_ steps
       (by omega) start.threads below
     · intro hG _ _ _

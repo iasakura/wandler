@@ -59,7 +59,7 @@ theorem isVersion_http11_eq {bs : Bytes} (h : IsVersion bs .http11) : bs = ascii
 theorem readRequestLine_iff {line method target : Bytes} :
     readRequestLine line = some (method, target) ↔
       ∃ tree : Target, IsRequestLine line ⟨method, tree, .http11⟩ ∧ tree.bytes = target ∧
-        method ≠ ascii "HEAD" ∧ method ≠ ascii "CONNECT" ∧ (91 : Byte) ∉ target := by
+        method ≠ ascii "CONNECT" ∧ (91 : Byte) ∉ target := by
   have space : ascii " " = [32] := by decide
   constructor
   · intro h
@@ -79,15 +79,15 @@ theorem readRequestLine_iff {line method target : Bytes} :
         split at h
         · next hcond =>
           cases h
-          obtain ⟨⟨hne, htok, hhead, hconnect⟩, htarget, rfl⟩ := hcond
+          obtain ⟨⟨hne, htok, hconnect⟩, htarget, rfl⟩ := hcond
           obtain ⟨rfl, -⟩ := cutByte_eq_some.1 hc
           obtain ⟨rfl, -⟩ := cutByte_eq_some.1 hc'
           obtain ⟨⟨tree, hT⟩, hno⟩ := (isTarget_iff hconnect).1 htarget
-          refine ⟨tree, ?_, hT.bytes, hhead, hconnect, hno⟩
+          refine ⟨tree, ?_, hT.bytes, hconnect, hno⟩
           have := IsRequestLine.mk ((token_iff _).2 ⟨hne, htok⟩) hT isVersion_http11
           simpa [space] using this
         · cases h
-  · rintro ⟨tree, hline, hbytes, hhead, hconnect, hno⟩
+  · rintro ⟨tree, hline, hbytes, hconnect, hno⟩
     cases hline with
     | @mk m t v tree' version hm hT hV =>
       obtain rfl : t = target := by rw [← hT.bytes, hbytes]
@@ -103,12 +103,12 @@ theorem readRequestLine_iff {line method target : Bytes} :
       rw [show method ++ ascii " " ++ t ++ ascii " " ++ ascii "HTTP/1.1" =
         method ++ 32 :: (t ++ 32 :: ascii "HTTP/1.1") by simp [space], cutByte_append h32m]
       simp only [cutByte_append h32t]
-      rw [ite_eq_left ⟨⟨hne, htok, hhead, hconnect⟩, htarget, trivial⟩]
+      rw [ite_eq_left ⟨⟨hne, htok, hconnect⟩, htarget, trivial⟩]
 
 /-- A request line that is read has no CR and no LF. -/
 theorem readRequestLine_plain {line method target : Bytes}
     (h : readRequestLine line = some (method, target)) : Plain line := by
-  obtain ⟨tree, hline, hbytes, -, hconnect, hno⟩ := readRequestLine_iff.1 h
+  obtain ⟨tree, hline, hbytes, hconnect, hno⟩ := readRequestLine_iff.1 h
   cases hline with
   | @mk m t v tree' version hm hT hV =>
     obtain rfl : t = target := by rw [← hT.bytes, hbytes]
@@ -320,7 +320,7 @@ theorem readRequestHead_iff {head : Bytes} {r : Request} {n : Nat} :
       ∃ (start : Bytes) (lines : List Bytes) (target : Target) (framing : Framing),
         head = joinLines start lines ∧ FieldLines lines r.fields ∧
         IsRequestLine start ⟨r.method, target, .http11⟩ ∧ target.bytes = r.target ∧ r.body = [] ∧
-        r.method ≠ ascii "HEAD" ∧ r.method ≠ ascii "CONNECT" ∧ (91 : Byte) ∉ r.target ∧
+        r.method ≠ ascii "CONNECT" ∧ (91 : Byte) ∉ r.target ∧
         Fields.values r.fields (ascii "transfer-encoding") = [] ∧
         RequestFraming .http11 r.fields framing ∧ framing.length? = some n ∧ n ≤ maxBody ∧
         HostValid .http11 r.fields ∧
@@ -332,15 +332,15 @@ theorem readRequestHead_iff {head : Bytes} {r : Request} {n : Nat} :
     obtain ⟨⟨method, target⟩, hline, h⟩ := Option.bind_eq_some_iff.1 h
     obtain ⟨rfl, hb, hk, hhost⟩ := requestWith_iff.1 h
     obtain ⟨lines, rfl, -, hfl⟩ := readLines_iff.1 hlines
-    obtain ⟨tree, hrl, hbytes, hhead, hconnect, hno⟩ := readRequestLine_iff.1 hline
+    obtain ⟨tree, hrl, hbytes, hconnect, hno⟩ := readRequestLine_iff.1 hline
     obtain ⟨hte, framing, hframing, hlen⟩ := (bodyLength_iff (version := .http11)).1 hb
     obtain ⟨hhv, hnb⟩ := hostValid_iff.2 hhost
-    exact ⟨start, lines, tree, framing, rfl, hfl, hrl, hbytes, rfl, hhead, hconnect, hno, hte,
+    exact ⟨start, lines, tree, framing, rfl, hfl, hrl, hbytes, rfl, hconnect, hno, hte,
       hframing, hlen, hk, hhv, hnb⟩
-  · rintro ⟨start, lines, target, framing, rfl, hfl, hrl, hbytes, hbody, hhead, hconnect, hno, hte,
+  · rintro ⟨start, lines, target, framing, rfl, hfl, hrl, hbytes, hbody, hconnect, hno, hte,
       hframing, hlen, hk, hhv, hnb⟩
     have hline : readRequestLine start = some (r.method, r.target) :=
-      readRequestLine_iff.2 ⟨target, hrl, hbytes, hhead, hconnect, hno⟩
+      readRequestLine_iff.2 ⟨target, hrl, hbytes, hconnect, hno⟩
     have hlines : readLines (joinLines start lines) = some (start, r.fields) :=
       readLines_iff.2 ⟨lines, rfl, readRequestLine_plain hline, hfl⟩
     rw [hlines]
@@ -372,7 +372,7 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
       simp only [Parse.done.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       obtain ⟨head, hs, hlim, hf⟩ := parse_done_iff.1 hp
-      obtain ⟨start, lines, target, framing, rfl, hfl, hrl, hbytes, hbody, hhead, hconnect, hno,
+      obtain ⟨start, lines, target, framing, rfl, hfl, hrl, hbytes, hbody, hconnect, hno,
         hte, hframing, hlen, hk, hhv, hnb⟩ := readRequestHead_iff.1 hf
       refine ⟨joinLines start lines ++ crlf2 ++ body,
         ⟨⟨r0.method, target, .http11⟩, r0.fields, .plain body⟩, ?_, ?_, ?_, ?_⟩
@@ -380,7 +380,7 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
       · rw [← section_eq]
         exact IsRequest.mk hrl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩) hhv hframing
           ((isBody_iff hlen).2 ⟨rfl, rfl⟩)
-      · refine ⟨?_, hk, rfl, hhead, hconnect, hte, ?_, hnb⟩
+      · refine ⟨?_, hk, rfl, hconnect, hte, ?_, hnb⟩
         · simp only [Option.any_some, decide_eq_false_iff_not] at hlim
           simp only [List.length_append, show crlf2.length = 4 from rfl, Body.data]
           omega
@@ -396,9 +396,9 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
     | @mk startLine fieldLines bodyBytes line fields framing body hline hsection hhost hframing
         hbody =>
       obtain ⟨lines, rfl, hfl⟩ := isFieldSection_iff.1 hsection
-      obtain ⟨hhead, hbodylen, hv, hnh, hnc, hte, hnbt, hnbh⟩ := hsup
+      obtain ⟨hhead, hbodylen, hv, hnc, hte, hnbt, hnbh⟩ := hsup
       obtain ⟨method, target, version⟩ := line
-      dsimp only at hv hnh hnc hte hnbt hnbh hhost hframing hhead hbodylen
+      dsimp only at hv hnc hte hnbt hnbh hhost hframing hhead hbodylen
       subst hv
       obtain ⟨n, hlen⟩ : ∃ n, framing.length? = some n := by
         cases hframing with
@@ -409,10 +409,10 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
       have hno : (91 : Byte) ∉ target.bytes := (bracket_iff _).1 hnbt
       have hf : readRequestHead (joinLines startLine lines) =
           some (⟨method, target.bytes, fields, []⟩, bodyBytes.length) :=
-        readRequestHead_iff.2 ⟨startLine, lines, target, framing, rfl, hfl, hline, rfl, rfl, hnh,
+        readRequestHead_iff.2 ⟨startLine, lines, target, framing, rfl, hfl, hline, rfl, rfl,
           hnc, hno, hte, hframing, hlen, hbodylen, hhost, hnbh⟩
       have hstart : Plain startLine :=
-        readRequestLine_plain (readRequestLine_iff.2 ⟨target, hline, rfl, hnh, hnc, hno⟩)
+        readRequestLine_plain (readRequestLine_iff.2 ⟨target, hline, rfl, hnc, hno⟩)
       have hs : splitHead (startLine ++ crlf ++ lines.flatMap (· ++ crlf) ++ crlf ++ bodyBytes ++
           rest) = some (joinLines startLine lines, bodyBytes ++ rest) := by
         rw [section_eq, List.append_assoc]
@@ -530,18 +530,18 @@ theorem readStatusLine_plain {line : Bytes} {status : Nat}
     · exact Byte.isFieldValue_plain (List.all_eq_true.1 hr b hb)
 
 /-- The head of a response that the specification understands: its lines, by the rules of the
-RFC. With the status 204 or 304 there is no body; otherwise one `Content-Length` gives its
-length. -/
-theorem readResponseHead_iff {head : Bytes} {v : Response} {n : Nat} :
-    readResponseHead head = some (v, n) ↔
+RFC. In answer to `HEAD`, and with the status 204 or 304, there is no body; otherwise one
+`Content-Length` gives its length. -/
+theorem readResponseHead_iff {method head : Bytes} {v : Response} {n : Nat} :
+    readResponseHead method head = some (v, n) ↔
       ∃ (start : Bytes) (lines : List Bytes) (fields : List Field) (code reason : Bytes),
         head = joinLines start lines ∧ FieldLines lines fields ∧
         IsStatusLine start ⟨.http11, code, reason⟩ ∧
         v = ⟨decimal code, fields.filter (!·.isFraming), []⟩ ∧
         ¬ (100 ≤ decimal code ∧ decimal code ≤ 199) ∧
         Fields.values fields (ascii "transfer-encoding") = [] ∧
-        (((decimal code = 204 ∨ decimal code = 304) ∧ n = 0) ∨
-          (¬ (decimal code = 204 ∨ decimal code = 304) ∧
+        (((method = ascii "HEAD" ∨ decimal code = 204 ∨ decimal code = 304) ∧ n = 0) ∨
+          (¬ (method = ascii "HEAD" ∨ decimal code = 204 ∨ decimal code = 304) ∧
             ∃ value, Fields.values fields (ascii "content-length") = [value] ∧
               contentLength value ∧ decimal value = n)) := by
   constructor
@@ -596,19 +596,19 @@ theorem readResponseHead_iff {head : Bytes} {v : Response} {n : Nat} :
       simp only [toNat?_iff.2 ⟨hcv, rfl⟩, Option.map_some]
 
 /-- A response is read exactly where the bytes start with a response of RFC 9112 that the
-specification understands. It is the response that the tree of those bytes stands for, and `rest`
-is what follows them. The request that it answers is not a `HEAD` or `CONNECT` request: Wandler
-refuses those, so no response to one is ever read. -/
+specification understands, in answer to a request with the method `method`. It is the response that
+the tree of those bytes stands for, and `rest` is what follows them. The request is not a `CONNECT`
+request: Wandler refuses those, so no response to one is ever read. -/
 theorem parseResponse_done {method bs rest : Bytes} {v : Response}
-    (hasBody : method ≠ ascii "HEAD" ∧ method ≠ ascii "CONNECT") :
-    parseResponse bs = .done v rest ↔
+    (notConnect : method ≠ ascii "CONNECT") :
+    parseResponse method bs = .done v rest ↔
       ∃ (message : Bytes) (tree : Rfc9112.Response),
         bs = message ++ rest ∧ IsResponse method message tree ∧ Understood method tree ∧
           tree.toResponse = v := by
   constructor
   · intro h
     unfold parseResponse at h
-    cases hp : parse none readResponseHead bs with
+    cases hp : parse none (readResponseHead method) bs with
     | more => rw [hp] at h; cases h
     | bad => rw [hp] at h; cases h
     | done a rest' =>
@@ -619,19 +619,20 @@ theorem parseResponse_done {method bs rest : Bytes} {v : Response}
       obtain ⟨head, hs, -, hf⟩ := parse_done_iff.1 hp
       obtain ⟨start, lines, fields, code, reason, rfl, hfl, hsl, rfl, hfinal, hte, hcase⟩ :=
         readResponseHead_iff.1 hf
-      have hnt : ¬ Tunnel method (decimal code) := fun ht => hasBody.2 ht.1
+      have hnt : ¬ Tunnel method (decimal code) := fun ht => notConnect ht.1
       refine ⟨joinLines start lines ++ crlf2 ++ body,
         ⟨⟨.http11, code, reason⟩, fields, .plain body⟩, ?_, ?_, ⟨rfl, hfinal, hte, ?_⟩, rfl⟩
       · rw [splitHead_eq hs]; simp
       · rw [← section_eq]
-        rcases hcase with ⟨h204, hn⟩ | ⟨hn204, value, hcl, hcv, hn⟩
-        · exact IsResponse.mk hsl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩)
-            (.noBody (.inr (.inr h204))) ((isBody_iff (framing := .none) rfl).2 ⟨rfl, hn⟩)
+        rcases hcase with ⟨hno, hn⟩ | ⟨hbody, value, hcl, hcv, hn⟩
+        · have hnb : NoBody method (decimal code) := hno.imp id .inr
+          exact IsResponse.mk hsl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩)
+            (.noBody hnb) ((isBody_iff (framing := .none) rfl).2 ⟨rfl, hn⟩)
         · have hnb : ¬ NoBody method (decimal code) := by
             rintro (h | h | h)
-            · exact hasBody.1 h
+            · exact hbody (.inl h)
             · exact hfinal h
-            · exact hn204 h
+            · exact hbody (.inr h)
           exact IsResponse.mk hsl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩)
             (.length hnb hnt hte hcl hcv)
             ((isBody_iff (framing := .length (decimal value)) rfl).2 ⟨rfl, hn.symm⟩)
@@ -639,8 +640,8 @@ theorem parseResponse_done {method bs rest : Bytes} {v : Response}
         cases hclose with
         | coded _ _ hte' => exact hte' hte
         | close hnb _ _ hcl' =>
-          rcases hcase with ⟨h204, -⟩ | ⟨-, value, hcl, -, -⟩
-          · exact hnb (.inr (.inr h204))
+          rcases hcase with ⟨hno, -⟩ | ⟨-, value, hcl, -, -⟩
+          · exact hnb (hno.imp id .inr)
           · rw [hcl] at hcl'; cases hcl'
   · rintro ⟨message, tree, rfl, hresp, hund, rfl⟩
     cases hresp with
@@ -651,26 +652,29 @@ theorem parseResponse_done {method bs rest : Bytes} {v : Response}
       dsimp only at hv hfinal hte hdelim hframing
       subst hv
       have key : ∃ n, body = .plain bodyBytes ∧ bodyBytes.length = n ∧
-          (((decimal code = 204 ∨ decimal code = 304) ∧ n = 0) ∨
-            (¬ (decimal code = 204 ∨ decimal code = 304) ∧
+          (((method = ascii "HEAD" ∨ decimal code = 204 ∨ decimal code = 304) ∧ n = 0) ∨
+            (¬ (method = ascii "HEAD" ∨ decimal code = 204 ∨ decimal code = 304) ∧
               ∃ value, Fields.values fields (ascii "content-length") = [value] ∧
                 contentLength value ∧ decimal value = n)) := by
         cases hframing with
         | noBody hnb =>
+          obtain ⟨rfl, hn⟩ := (isBody_iff (framing := .none) rfl).1 hbody
           rcases hnb with h | h | h
-          · exact absurd h hasBody.1
+          · exact ⟨0, rfl, hn, .inl ⟨.inl h, rfl⟩⟩
           · exact absurd h hfinal
-          · obtain ⟨rfl, hn⟩ := (isBody_iff (framing := .none) rfl).1 hbody
-            exact ⟨0, rfl, hn, .inl ⟨h, rfl⟩⟩
-        | tunnel _ ht => exact absurd ht.1 hasBody.2
+          · exact ⟨0, rfl, hn, .inl ⟨.inr h, rfl⟩⟩
+        | tunnel _ ht => exact absurd ht.1 notConnect
         | chunked _ _ hte' => exact absurd hte hte'
         | coded _ _ hte' => exact absurd hte hte'
         | @length value hnb hnt _ hcl hcv =>
           obtain ⟨rfl, hn⟩ := (isBody_iff (framing := .length (decimal value)) rfl).1 hbody
-          refine ⟨decimal value, rfl, hn, .inr ⟨fun h => hnb (.inr (.inr h)), value, hcl, hcv, rfl⟩⟩
+          refine ⟨decimal value, rfl, hn, .inr ⟨?_, value, hcl, hcv, rfl⟩⟩
+          rintro (h | h)
+          · exact hnb (.inl h)
+          · exact hnb (.inr (.inr h))
         | close hnb hnt hte' hcl => exact absurd (.close hnb hnt hte' hcl) hdelim
       obtain ⟨n, rfl, rfl, hcase⟩ := key
-      have hf : readResponseHead (joinLines startLine lines) =
+      have hf : readResponseHead method (joinLines startLine lines) =
           some (⟨decimal code, fields.filter (!·.isFraming), []⟩, bodyBytes.length) :=
         readResponseHead_iff.2 ⟨startLine, lines, fields, code, reason, rfl, hfl, hline, rfl,
           hfinal, hte, hcase⟩
@@ -684,14 +688,17 @@ theorem parseResponse_done {method bs rest : Bytes} {v : Response}
       rw [parse_done_iff.2 ⟨_, hs, rfl, hf⟩]
       rfl
 
-/-- What the server writes for a response that a handler may give is that response, by the RFC. -/
+/-- What the server writes for a response that a handler may give, in answer to a request with the
+method `method`, is by the RFC a response to such a request, and it stands for what a client gets
+of the handler's response: for `HEAD`, the response without its body. -/
 theorem render_isResponse {method : Bytes} {v : Response} {closing : Bool} (valid : v.Valid)
-    (hasBody : method ≠ ascii "HEAD" ∧ method ≠ ascii "CONNECT") :
+    (notConnect : method ≠ ascii "CONNECT") :
     ∃ tree : Rfc9112.Response,
-      IsResponse method (v.render closing) tree ∧ Understood method tree ∧ tree.toResponse = v := by
-  have h := parseResponse_render closing valid []
+      IsResponse method (v.render closing (method = ascii "HEAD")) tree ∧
+        Understood method tree ∧ tree.toResponse = v.onWire method := by
+  have h := parseResponse_render method closing valid []
   rw [List.append_nil] at h
-  obtain ⟨message, tree, e, hresp, hund, htree⟩ := (parseResponse_done hasBody).1 h
+  obtain ⟨message, tree, e, hresp, hund, htree⟩ := (parseResponse_done notConnect).1 h
   rw [List.append_nil] at e
   exact ⟨tree, e ▸ hresp, hund, htree⟩
 

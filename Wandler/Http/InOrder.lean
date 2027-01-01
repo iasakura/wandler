@@ -191,10 +191,13 @@ theorem inOrder_httpOf (h : List NetEvent) : InOrder (httpOf h) := by
         change requestsOn c (h ++ [.recv c d]) = _
         rw [hl, hab, List.append_assoc]
     | send c d =>
-      obtain ⟨l, hl⟩ := responsesOn_append c h [.send c d]
-      simp only [eventsAt, newEvents, hl, List.drop_left]
-      rw [← answered_httpOf c h]
-      exact inOrderFrom_answers c l _
+      obtain ⟨l, hl⟩ := responsesOn_send c h d
+      rw [eventsAt_send hl]
+      split
+      · trivial
+      · next notJunk =>
+        rw [← answered_of_not_sentJunk c h notJunk]
+        exact inOrderFrom_answers c l _
 
 /-! ## Clients cannot break well-formedness -/
 
@@ -238,7 +241,7 @@ theorem wf_resp {h : List NetEvent} {c : Conn} {v : Response} (wf : Wf (httpOf h
   refine (wf_snoc _ _).2 ⟨wf, (arrived_iff order _).2 ?_, fun sent => ?_⟩
   · simpa [(asked_httpOf c h).1] using hlt
   · have := responded_lt order sent
-    simp only [answered_httpOf] at this
+    simp only [(answered_httpOf c h wf).1] at this
     omega
 
 /-! ## The two conditions together -/

@@ -18,8 +18,8 @@ module
 
 public import Perennial.Proof.sync.Link
 public import Wandler.App.Adequacy
-public import Wandler.Examples.DocsHistory
 public import Wandler.Examples.DocsProof
+public import Wandler.Examples.DocsWire
 public import Wandler.Proof.Init
 public import Wandler.Proof.Serve
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.docs
@@ -166,7 +166,7 @@ theorem wp_waitForSignal :
 
 theorem wp_main (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docs ∗
-        httpInv (Contract.ofApp docsApp names).toOrdered ∗ docsApp.isApp names ∗
+        httpInv (Contract.ofApp docsApp names).toOrdered.onWire ∗ docsApp.isApp names ∗
         docsApp.modelState names settings.initial }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -282,7 +282,7 @@ def program : Expr :=
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
 theorem wp_program (names : AppNames) :
-    ⊢@{IProp GF} httpInv (Contract.ofApp docsApp names).toOrdered -∗ docsApp.isApp names -∗
+    ⊢@{IProp GF} httpInv (Contract.ofApp docsApp names).toOrdered.onWire -∗ docsApp.isApp names -∗
       docsApp.modelState names settings.initial -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ Hstate Hgs
@@ -311,7 +311,7 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : Execution program history threads machine) :
-    (Wf (httpOf history) ∧ docsApp.Produces (httpOf history)) ∧
+    (Wf (httpOf history) ∧ docsApp.ProducesOnWire (httpOf history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   refine docsApp.adequacy program (fun {hG} names sameContext => ?_) execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
@@ -320,10 +320,11 @@ theorem program_adequate (execution : Execution program history threads machine)
   exact wp_program names
 
 /-- What clients see is what the framework promises to every application (`Wf`), the order of
-HTTP/1.1 (`InOrder`) and what the model allows. The model does not say how many responses a request
-gets, or in which order they leave. -/
+HTTP/1.1 (`InOrder`) and what the model allows: the history of what the model answers, with the
+responses to `HEAD` requests sent without their bodies (`App.ProducesOnWire`). The model does not
+say how many responses a request gets, or in which order they leave. -/
 theorem program_correct (execution : Execution program history threads machine) :
-    Wf (httpOf history) ∧ InOrder (httpOf history) ∧ docsApp.Produces (httpOf history) :=
+    Wf (httpOf history) ∧ InOrder (httpOf history) ∧ docsApp.ProducesOnWire (httpOf history) :=
   ⟨(program_adequate execution).1.1, inOrder_httpOf history, (program_adequate execution).1.2⟩
 
 theorem program_safe (execution : Execution program history threads machine) :
@@ -342,9 +343,10 @@ theorem plan_needs_alice (execution : Execution program history threads machine)
   obtain ⟨⟨_, produces⟩, -⟩ := program_adequate execution
   rw [sent] at produces
   obtain ⟨doc, content, i, login, user, password, reader, right, arrived, asks⟩ :=
-    Docs.document_needs_login rfl rfl (fun token user h => by
+    Docs.document_needs_login_onWire rfl rfl (fun token user h => by
         simp [settings, Docs.DocState.tokenStatus] at h) produces
       (by rw [shown]; decide) (fun h => absurd (shown.symm.trans (congrArg _ h)) (by decide))
+      (fun h => absurd (shown.symm.trans h) (by decide))
   obtain ⟨post, path, body⟩ := Docs.loginOf_some asks
   -- the only document with this content is "plan", and only Alice may read it
   obtain rfl : user = ascii "alice" := by
@@ -370,7 +372,7 @@ theorem logout_works (execution : Execution program history threads machine)
     response.status ≠ 200 := by
   obtain ⟨⟨wf, produces⟩, -⟩ := program_adequate execution
   rw [order] at wf produces
-  exact Docs.no_get_after_logout produces wf asked isLogout succeeded isGet sameToken
+  exact Docs.no_get_after_logout_onWire produces wf asked isLogout succeeded isGet sameToken
 
 end executions
 
