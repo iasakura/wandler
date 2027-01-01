@@ -64,3 +64,4 @@ import Wandler.Proof.SnapKv
 import Wandler.SnapKv.Adequacy
 import Wandler.Examples.DocsSnapProof
 import Wandler.Examples.DocsSnapServer
+import Wandler.Examples.DocsTlsServer
