@@ -146,6 +146,8 @@ of these relations that Wandler supports.
 | **Every execution of the program `cmd/guard`**, which asks another HTTP or HTTPS server about the `Authorization` of each request, on several nodes, each with any number of crashes and restarts: the same as for `cmd/gate`. The address of that server and its scheme are settings. The document is sent only after a connection to that address on which a node sent a request of RFC 9112 about these credentials, and on which a response of RFC 9112 with the status 200 came back (`Wandler/Examples/GuardServer.lean`) | proved |
 | A service: several servers that use one database and call other servers, each of which may crash and start again. Its machine has the network, the database of `kv/`, `tcp.Dial`, the clocks and the settings of each node (`ServiceExecution` in `Wandler/Service/Machine.lean`). The state of the application itself is in the database, and a transaction is one of its actions (`ownInDatabase`, `App.wp_commitOwnTxn` in `Wandler/Service/Database.lean`); the rules for calls are the same as without a database. For a program that is proved with these invariants, the HTTP history of all the servers and all their runs together, and the connections that all of them opened, come from one run of the model (`App.adequacy_service` in `Wandler/Service/Adequacy.lean`, and `App.adequacy_service_all` for programs that call `ServeAll`) | proved |
 | Settings, and servers that do not all run the same program. A program reads the settings that its process was started with, by name (`settings/`, `wp_Get` in `Wandler/Proof/Settings.lean`), and a theorem about it says for which settings it holds: the model may depend on them, such as on the address of a server that the program asks. The nodes of a service may run different programs, with different settings, if each of them is proved with the same invariants, which is what an update of one process at a time needs (`ServiceExecutionOf`, `App.adequacy_service_of`) | proved |
+| Jobs: what a server does without a request, such as sending what it has stored. In a model a job is a procedure, as the work of a request is, and the state has the jobs that were started (`App.withJobs` in `Wandler/App/Jobs.lean`). A step of a job is a change of the state without a request, so the runs and the histories of a model are what they were. If no request and no job starts a call that is not allowed, no such call is made (`App.Run.calls_allowed`). In proofs, a thread has what is left of its job, and the rules for the calls of requests have their like for jobs (`App.startJob`, `App.wp_startJobCall`, `App.commitOwnJob` in `Wandler/Service/Jobs.lean`). For a program that is proved with the invariant of the jobs, the theorem about services holds, for the threads and the connections of jobs too (`App.adequacy_service_jobs` in `Wandler/Service/JobsAdequacy.lean`). Where the application keeps its own state in the database, a transaction is an action of a request or of a job (`App.wp_commitTxnAs` in `Wandler/Service/JobsDatabase.lean`, `App.adequacy_service_jobs_database`) | proved |
+| **Every execution of the program `cmd/herald`**, which starts a thread that tells another server that it is up, on several nodes, each with any number of crashes and restarts: the history of all of them together is what clients see of a history of the model, no thread panics, also not that of the job, and on every connection that a node opened it has sent the line "up", or the start of it, to `localhost:8081` (`Wandler/Examples/HeraldServer.lean`) | proved |
 | **Every execution of several processes of `cmd/shop`**, which use one database and ask a payment provider, each with any number of crashes and restarts. The HTTP history of all of them together and the connections that they opened come from one run of the model of the shop, and no thread panics (`program_correct`, `program_safe` in `Wandler/Examples/ShopServer.lean`, from `App.adequacy_service`). For a shop without sessions and orders at first: nobody is told of an order without a login with the right password, or with a token after its logout; users are shown only the orders of their own tenant, and cannot tell that there are others; an order has one amount, is not both `paid` and `declined`, and once a user is told of it, it is not lost in a crash; the shop says `paid` only if the provider has said so; and the provider is asked only to charge orders that users have sent, with the same bytes for the same order (`Wandler/Examples/ShopGuarantees.lean`) | proved |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
 | Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved |
@@ -198,6 +200,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `cmd/first/` | a program that tells one request that it is the first, for clients that speak HTTP/1.1 or HTTP/2 |
 | `cmd/gate/` | a program that shows a document to those whom another server approves |
 | `cmd/guard/` | the same, where the other server is an HTTP or HTTPS server |
+| `cmd/herald/` | a program that says hello, and tells another server when it starts |
 | `clock/` | the time since a server started, for handlers |
 | `examples/tickets/`, `cmd/tickets/` | an application that issues tickets which expire, and a program that serves it; the model and the proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
@@ -255,6 +258,8 @@ services, read `Wandler/Settings/Impl.lean`, `ServiceExecutionOf` and `ServiceEx
 `Wandler/Service/Adequacy.lean`, and the last section of `Wandler/Examples/GateNodes.lean`.
 For a service as a whole, read `Wandler/Examples/Shop.lean`, the first section of
 `Wandler/Examples/ShopHistory.lean`, and `Wandler/Examples/ShopGuarantees.lean`. For
+jobs, read `Wandler/App/Jobs.lean` up to `App.withJobs`, `Wandler/Examples/Herald.lean`, and the
+last section of `Wandler/Examples/HeraldServer.lean`. For
 compressed header fields, read `Wandler/Http/Hpack/Spec.lean` next to RFC 7541, and the statements in
 `Wandler/Proof/Hpack.lean`.
 
@@ -412,6 +417,14 @@ For a program that connects to other servers, also: that `tcp/dial.go` does noth
 their `main.go`. Two functions of `tcp/dial.go` have a model that says nothing about the network:
 `LimitDialed` does nothing, and `EndedDialed` returns any Boolean
 (`Wandler/TrustedCode/github_com/iasakura/wandler/tcp.lean`).
+
+A server may work without a request, in threads that it starts: a job, in a model written with
+`App.withJobs`. A job may call other servers, and take a transaction of the database as one of its
+actions, as a request does (`App.wp_commitTxnAs` in `Wandler/Service/JobsDatabase.lean`). No
+program with a job that uses the database is verified yet.
+A job of a node that crashes takes no more actions, and the node that starts again starts its jobs
+again, so what a job does may be done more than once. For `cmd/herald`, the model of `fail` in its
+`main.go` is trusted.
 
 For a program that reads its settings, also: that `settings/` does nothing that
 `Wandler/Settings/Impl.lean` does not allow, which is that `Get` returns the same string for a name

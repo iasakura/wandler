@@ -18,5 +18,5 @@ for tool in goose:Code proofgen:GeneratedProof; do
     -out "Wandler/${tool##*:}" -configdir Wandler/Code . ./tcp ./clock ./hpack ./h2 ./kv ./snapkv \
     ./settings ./examples/docs ./examples/docsdb ./examples/docssnap ./examples/shop \
     ./examples/tickets ./cmd/docs ./cmd/docsdb ./cmd/docssnap ./cmd/docstls ./cmd/expiry ./cmd/first \
-    ./cmd/gate ./cmd/guard ./cmd/shop ./cmd/tickets
+    ./cmd/gate ./cmd/guard ./cmd/herald ./cmd/shop ./cmd/tickets
 done
