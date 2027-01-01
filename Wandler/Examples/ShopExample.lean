@@ -40,7 +40,7 @@ open Perennial
 /-! ## What clients and the provider see -/
 
 def exampleSettings : Settings where
-  passwordOf user := if user = ascii "ann" then some (ascii "secret") else none
+  accepts user password := user = ascii "ann" ∧ password = ascii "secret"
   tenantOf user := if user = ascii "ann" then some (ascii "acme") else none
   lifetime := 3600
 
@@ -172,7 +172,7 @@ theorem example_serves :
   replace run := run.actionHappens (requestId := numbered 0) (by next_is)
     (.own ⟨.clock (now := 1000), rfl⟩)
   replace run := run.actionHappens (requestId := numbered 0) (by next_is)
-    (.own (stateAfter := ⟨afterLogin, []⟩) ⟨.login (token := ascii "t1") (by rfl) rfl, rfl⟩)
+    (.own (stateAfter := ⟨afterLogin, []⟩) ⟨.login (token := ascii "t1") (show _ ∧ _ from ⟨by rfl, by rfl⟩) rfl, rfl⟩)
   replace run := run.responseLeaves (requestId := numbered 0) (by next_is)
   -- the first `PUT`: the database fails when the order is to be settled
   replace run := run.requestArrives (numbered 1) annPlaces
@@ -286,7 +286,7 @@ theorem job_example_serves :
   replace run := run.actionHappens (requestId := numbered 0) (by next_is)
     (.own ⟨.clock (now := 1000), rfl⟩)
   replace run := run.actionHappens (requestId := numbered 0) (by next_is)
-    (.own (stateAfter := ⟨afterLogin, []⟩) ⟨.login (token := ascii "t1") (by rfl) rfl, rfl⟩)
+    (.own (stateAfter := ⟨afterLogin, []⟩) ⟨.login (token := ascii "t1") (show _ ∧ _ from ⟨by rfl, by rfl⟩) rfl, rfl⟩)
   replace run := run.responseLeaves (requestId := numbered 0) (by next_is)
   -- the provider does not answer
   replace run := run.requestArrives (numbered 1) annPlaces

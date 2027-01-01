@@ -35,6 +35,7 @@ namespace github_com.iasakura.wandler.examples.shop
 
 section proof
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
+variable [HasExt secretExt]
 variable [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt]
 variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
@@ -44,6 +45,7 @@ variable [package_sem : github_com.iasakura.wandler.examples.shop.Assumptions]
 /-! ## The checks of a key and an amount -/
 
 omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
+  [HasExt secretExt]
   go_gctx hG sem package_sem in
 /-- The bytes of a key, as the comparisons in `isKeyByte`. -/
 theorem isKeyByte_iff (b : w8) : (Byte.isAlpha b ∨ Byte.isDigit b ∨ b ∈ ascii "-_") ↔

@@ -72,7 +72,7 @@ namespace github_com.iasakura.wandler.cmd.shop
 section executions
 attribute [local instance] serviceExts serviceExtsSemantics serviceExtsInterp serviceExts_hasTcp
   serviceExts_hasKv serviceExts_hasDial serviceExts_hasClock serviceExts_hasReflect
-  serviceExts_hasSettings serviceExtsCrashInterp
+  serviceExts_hasSettings serviceExts_hasSecret serviceExtsCrashInterp
 
 variable [GoGlobalContext] [lctx : GoLocalContext]
 
@@ -117,10 +117,10 @@ theorem nodes_start {provider : Bytes} {lifetime : Shop.Seconds} (store : KvStor
         nodes.map fun node => ([node.1], node.2) := by
   let first (number : Nat) (settings : Settings) : state :=
     { heap := ∅, goState := ⟨lctx, ∅⟩,
-      world := (⟨number, 0⟩, (⟨∅, ∅⟩, (⟨number, 0⟩, (default, (default, (settings, ⟨⟩)))))),
+      world := (⟨number, 0⟩, (⟨∅, ∅⟩, (⟨number, 0⟩, (default, (default, (settings, (default, ⟨⟩))))))),
       threads := 1 }
   let g : GlobalState :=
-    { globalWorld := ([], ({ store := store }, ([], (default, (default, ((), ⟨⟩)))))),
+    { globalWorld := ([], ({ store := store }, ([], (default, (default, ((), (default, ⟨⟩))))))),
       usedProphId := ∅ }
   let starts := nodes.mapIdx fun number node => (node.1, first number node.2)
   refine ⟨distInit starts g, ⟨starts, g, 0, [], ?_, ⟨rfl, rfl, rfl⟩, .refl _, rfl, rfl⟩, ?_⟩

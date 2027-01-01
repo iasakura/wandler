@@ -42,24 +42,28 @@ theorem orderStateOf_of_ne {text : Bytes} (notPlaced : text ≠ ascii "placed")
 
 variable {settings : Settings}
 
-/-- The transaction of a login that the password does not open. `expected` is the password that it
-has read. -/
+/-- The transaction of a login that the password does not open. `stored` is what it has read for the
+user. -/
 theorem commits_loginRefused {user : UserName} {password : Password}
-    {expected : Option (Option GoString)} (wrong : expected.join ≠ some password) (now : Seconds) :
+    {stored : Option (Option GoString)}
+    (wrong : ∀ text : Bytes, stored.join = some text → Secret.fits text password = false)
+    (now : Seconds) :
     CommitsOwn (Step settings) (Stores settings)
-      (({} : KvTxn).read (ascii "passwords", user) expected) (.login user password now)
+      (({} : KvTxn).read (ascii "passwords", user) stored) (.login user password now)
       .refused := by
   intro store state stores current
   simp only [KvTxn.current_read, KvTxn.current_empty, _root_.true_and] at current
   subst current
-  refine ⟨state, .refused fun right => wrong ?_, by simpa using stores⟩
-  rw [Option.join_some, stores.password]; exact right
+  refine ⟨state, .refused fun right => ?_, by simpa using stores⟩
+  obtain ⟨text, here, fits⟩ := (stores.password user password).1 right
+  exact absurd fits (by rw [wrong text here]; decide)
 
 theorem commits_login {user : UserName} {password : Password} {token : Token}
-    {expected used : Option (Option GoString)} (right : expected.join = some password)
+    {stored used : Option (Option GoString)} {text : Bytes} (here : stored.join = some text)
+    (fits : Secret.fits text password = true)
     (unused : used.join = none) {now : Seconds} (readable : now + settings.lifetime < 2 ^ 64) :
     CommitsOwn (Step settings) (Stores settings)
-      (((({} : KvTxn).read (ascii "passwords", user) expected).read (ascii "sessions", token)
+      (((({} : KvTxn).read (ascii "passwords", user) stored).read (ascii "sessions", token)
         used).write (ascii "sessions", token)
         (some (Bytes.ofNat (now + settings.lifetime) ++ Byte.space :: user)))
       (.login user password now) (.issued token) := by
@@ -67,8 +71,8 @@ theorem commits_login {user : UserName} {password : Password} {token : Token}
   simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty,
     _root_.true_and] at current
   obtain ⟨rfl, rfl⟩ := current
-  have isRight : settings.passwordOf user = some password := by
-    rw [← stores.password]; exact right
+  have isRight : settings.accepts user password :=
+    (stores.password user password).2 ⟨text, here, fits⟩
   have isUnused : state.sessions !! token = none := by
     have h := stores.session token
     rw [show store !! (ascii "sessions", token) = none from unused] at h

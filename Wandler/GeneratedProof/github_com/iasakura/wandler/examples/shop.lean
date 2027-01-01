@@ -7,6 +7,7 @@ public import Wandler.GeneratedProof.github_com.iasakura.wandler.clock
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv.retry
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.observe
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.secret
 public import Perennial.GeneratedProof.sync
 public import Perennial.Golang.Theory
 public import Wandler.Code.github_com.iasakura.wandler.examples.shop

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/iasakura/wandler/secret"
 )
 
 // A tenant with 100,000 orders in PostgreSQL. The test reads them all in pages, and then places orders while others
@@ -42,7 +44,8 @@ func TestPostgresList(t *testing.T) {
 	}
 	do("CREATE TABLE " + table + " (tab BYTEA NOT NULL, k BYTEA NOT NULL, v BYTEA NOT NULL, PRIMARY KEY (tab, k))")
 	defer db.Exec("DROP TABLE " + table)
-	do("INSERT INTO " + table + " VALUES ('passwords', 'alice', 'alice-secret'), ('tenants', 'alice', 'north')")
+	do("INSERT INTO "+table+" VALUES ('passwords', 'alice', $1), ('tenants', 'alice', 'north')",
+		[]byte(secret.Hash("alice-secret")))
 	for in, value := range map[string]string{"amounts": "n::text::bytea", "states": "'paid'::bytea"} {
 		do(fmt.Sprintf("INSERT INTO %s SELECT ('%s/' || tenant)::bytea, ('k' || lpad(n::text, 6, '0'))::bytea, %s "+
 			"FROM generate_series(1, %d) n, unnest(ARRAY['north', 'south']) tenant", table, in, value, orders))

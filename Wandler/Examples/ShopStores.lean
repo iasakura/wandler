@@ -19,6 +19,7 @@ public import Wandler.Dial.App
 public import Wandler.Examples.Shop
 public import Wandler.Http.Cut
 public import Wandler.Kv.Impl
+public import Wandler.Secret.Impl
 
 @[expose] public section
 
@@ -27,6 +28,12 @@ noncomputable section
 namespace Wandler.Shop
 
 open Perennial
+
+/-- `password` fits the text that the database `store` has for `user`. The text is not the password.
+`Secret.fits` says whether a password fits a text, and nothing is known of it but that it is a function
+(`Wandler/Secret/Impl.lean`). -/
+def FitsStored (store : KvStore) (user : UserName) (password : Password) : Prop :=
+  ∃ text : Bytes, store !! (ascii "passwords", user) = some text ∧ Secret.fits text password = true
 
 /-- What the table `sessions` has for a token. -/
 def Session.stored : Session → Bytes
@@ -40,7 +47,7 @@ abbrev unsettledRow (tenant : TenantName) (key : OrderKey) : KvKey :=
 
 /-- The database `store` holds the state `state`. The tables are:
 
-    passwords        USER     the password of the user
+    passwords        USER     a text that the password of the user fits
     tenants          USER     the tenant of the user
     sessions         TOKEN    the time when the session will be over, a space, and the name of the
                               user; or nothing, if the session has ended
@@ -49,7 +56,8 @@ abbrev unsettledRow (tenant : TenantName) (key : OrderKey) : KvKey :=
     unsettled        KEY TENANT   nothing; it is there if the order is placed and not settled. There
                               may be other rows, which do no harm. -/
 structure Stores (settings : Settings) (store : KvStore) (state : State) : Prop where
-  password (user : UserName) : store !! (ascii "passwords", user) = settings.passwordOf user
+  password (user : UserName) (password : Password) :
+    settings.accepts user password ↔ FitsStored store user password
   tenant (user : UserName) : store !! (ascii "tenants", user) = settings.tenantOf user
   session (token : Token) :
     store !! (ascii "sessions", token) = (state.sessions !! token).map Session.stored
@@ -69,10 +77,11 @@ structure Stores (settings : Settings) (store : KvStore) (state : State) : Prop 
 
 /-! ## At first -/
 
-/-- The passwords and the tenants in the database, and how long a session lasts. No transaction of the
-shop changes them. -/
+/-- What nobody changes: a password is right for a user if it fits what the database has for the user,
+the tenants are those in the database, and a session lasts for `lifetime` seconds. No transaction of the
+shop changes the two tables. -/
 def settingsOf (store : KvStore) (lifetime : Nat) : Settings where
-  passwordOf user := store !! (ascii "passwords", user)
+  accepts user password := FitsStored store user password
   tenantOf user := store !! (ascii "tenants", user)
   lifetime := lifetime
 
@@ -84,7 +93,7 @@ theorem stores_start (store : KvStore) (lifetime : Nat)
     (noStates : ∀ (tenant : TenantName) (key : OrderKey),
       store !! (ascii "states/" ++ tenant, key) = none) :
     Stores (settingsOf store lifetime) store {} where
-  password _ := rfl
+  password _ _ := .rfl
   tenant _ := rfl
   session token := noSessions token
   readable _ _ _ here := by cases here
@@ -130,7 +139,8 @@ theorem Stores.setSession (stores : Stores settings store state) (token : Token)
     (readable : ∀ (user : UserName) (ends : Seconds), session = .of user ends → ends < 2 ^ 64) :
     Stores settings (<[(ascii "sessions", token) := session.stored]> store)
       { state with sessions := <[token := session]> state.sessions } where
-  password user := by rw [lookup_other (by decide)]; exact stores.password user
+  password user password := by
+    unfold FitsStored; rw [lookup_other (by decide)]; exact stores.password user password
   tenant user := by rw [lookup_other (by decide)]; exact stores.tenant user
   amount tenant key := by
     rw [lookup_other (by simp [ascii])]; exact stores.amount tenant key
@@ -159,8 +169,10 @@ theorem Stores.setOrder (stores : Stores settings store state) (tenant : TenantN
       (<[(ascii "states/" ++ tenant, key) := order.state.text]>
         (<[(ascii "amounts/" ++ tenant, key) := order.amount]> store))
       { state with orders := <[(tenant, key) := order]> state.orders } where
-  password user := by
-    rw [lookup_other (by simp [ascii]), lookup_other (by simp [ascii])]; exact stores.password user
+  password user password := by
+    unfold FitsStored
+    rw [lookup_other (by simp [ascii]), lookup_other (by simp [ascii])]
+    exact stores.password user password
   tenant user := by
     rw [lookup_other (by simp [ascii]), lookup_other (by simp [ascii])]; exact stores.tenant user
   session token := by
@@ -201,7 +213,8 @@ theorem Stores.settleOrder (stores : Stores settings store state) {tenant : Tena
 /-- Adding a row to `unsettled`. -/
 theorem Stores.addRow (stores : Stores settings store state) (row value : Bytes) :
     Stores settings (<[(ascii "unsettled", row) := value]> store) state where
-  password user := by rw [lookup_other (by decide)]; exact stores.password user
+  password user password := by
+    unfold FitsStored; rw [lookup_other (by decide)]; exact stores.password user password
   tenant user := by rw [lookup_other (by decide)]; exact stores.tenant user
   session token := by rw [lookup_other (by decide)]; exact stores.session token
   readable := stores.readable
@@ -218,7 +231,8 @@ theorem Stores.deleteRow (stores : Stores settings store state) {tenant : Tenant
     {key : OrderKey} (noSpace : Byte.space ∉ key)
     (notPlaced : ∀ amount : Amount, state.orders !! (tenant, key) ≠ some ⟨amount, .placed⟩) :
     Stores settings (store.delete (unsettledRow tenant key)) state where
-  password user := by rw [lookup_otherDeleted (by decide)]; exact stores.password user
+  password user password := by
+    unfold FitsStored; rw [lookup_otherDeleted (by decide)]; exact stores.password user password
   tenant user := by rw [lookup_otherDeleted (by decide)]; exact stores.tenant user
   session token := by rw [lookup_otherDeleted (by decide)]; exact stores.session token
   readable := stores.readable

@@ -66,13 +66,15 @@ say "PostgreSQL: $("$PG_BIN/postgres" --version)"
   { cat "$dir/initdb.log"; exit 1; }
 "$PG_BIN/pg_ctl" -D "$dir/data" -w -l "$dir/postgres.log" \
   -o "-p $PG_PORT -c listen_addresses=127.0.0.1 -c unix_socket_directories=''" start > /dev/null
+go build -o "$dir/password" ./cmd/password
+stored() { printf %s "$1" | "$dir/password"; } # stored PASSWORD: what the database keeps for it
 sql() { "$PG_BIN/psql" -h 127.0.0.1 -p "$PG_PORT" -U postgres -v ON_ERROR_STOP=1 -qAt "$@"; }
-sql << 'SQL'
+sql << SQL
 CREATE TABLE kv (tab BYTEA NOT NULL, k BYTEA NOT NULL, v BYTEA NOT NULL, PRIMARY KEY (tab, k));
 INSERT INTO kv VALUES
-  ('passwords', 'alice', 'alice-secret'), ('tenants', 'alice', 'north'),
-  ('passwords', 'bob', 'bob-secret'), ('tenants', 'bob', 'north'),
-  ('passwords', 'carol', 'carol-secret'), ('tenants', 'carol', 'south');
+  ('passwords', 'alice', '$(stored alice-secret)'), ('tenants', 'alice', 'north'),
+  ('passwords', 'bob', '$(stored bob-secret)'), ('tenants', 'bob', 'north'),
+  ('passwords', 'carol', '$(stored carol-secret)'), ('tenants', 'carol', 'south');
 SQL
 
 say "the provider on :8081, and two servers: the first version on :8080, and this version on :8082"

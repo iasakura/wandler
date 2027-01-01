@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/iasakura/wandler/secret"
 )
 
 // This test runs two processes on one real PostgreSQL, which WANDLER_PG_DSN names, and cmd/provider on
@@ -205,7 +207,7 @@ func TestPostgres(t *testing.T) {
 		}
 	})
 	for user, tenant := range map[string]string{"alice": "north", "carol": "south", "erin": "east"} {
-		for in, value := range map[string]string{"passwords": user + "-secret", "tenants": tenant} {
+		for in, value := range map[string]string{"passwords": secret.Hash(user + "-secret"), "tenants": tenant} {
 			if _, err := db.Exec("INSERT INTO "+table+" VALUES ($1, $2, $3)",
 				[]byte(in), []byte(user), []byte(value)); err != nil {
 				t.Fatal(err)

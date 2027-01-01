@@ -64,12 +64,12 @@ say "PostgreSQL: $("$PG_BIN/postgres" --version)"
   { cat "$dir/initdb.log"; exit 1; }
 "$PG_BIN/pg_ctl" -D "$dir/data" -w -l "$dir/postgres.log" \
   -o "-p $PG_PORT -c listen_addresses=127.0.0.1 -c unix_socket_directories=''" start > /dev/null
-"$PG_BIN/psql" -h 127.0.0.1 -p "$PG_PORT" -U postgres -v ON_ERROR_STOP=1 -qAt << 'SQL'
+go build -o "$dir/" ./cmd/provider ./cmd/balance ./cmd/password
+"$PG_BIN/psql" -h 127.0.0.1 -p "$PG_PORT" -U postgres -v ON_ERROR_STOP=1 -qAt << SQL
 CREATE TABLE kv (tab BYTEA NOT NULL, k BYTEA NOT NULL, v BYTEA NOT NULL, PRIMARY KEY (tab, k));
-INSERT INTO kv VALUES ('passwords', 'alice', 'alice-secret'), ('tenants', 'alice', 'north');
+INSERT INTO kv VALUES ('passwords', 'alice', '$(printf %s alice-secret | "$dir/password")'), ('tenants', 'alice', 'north');
 SQL
 
-go build -o "$dir/" ./cmd/provider ./cmd/balance
 go build -tags pgx -o "$dir/shop" ./cmd/shop
 "$dir/provider" &
 pids+=($!)
