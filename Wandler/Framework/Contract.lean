@@ -138,25 +138,30 @@ change either. The goroutine that serves `c` owns it. -/
 def ownConn (γ : GName) (c : Conn) (rs ss : Bytes) : IProp GF := c ↪[γ] (rs, ss)
 
 /-- What the invariant holds: the history is well-formed, the application accepts it, and
-every connection has an owner. -/
-def httpState (γ : GName) (C : OrderedContract GF) : IProp GF :=
+every connection has an owner. The history is that of a server with the limits `limits`. -/
+def httpState (limits : Limits) (γ : GName) (C : OrderedContract GF) : IProp GF :=
   iprop(∃ (h : List NetEvent) (M : GMap Conn (Bytes × Bytes)),
-    tcpHist h ∗ ghostMapAuth γ 1 M ∗ ⌜Tracks M h⌝ ∗ ⌜Wf (httpOf h)⌝ ∗ C.inv (httpOf h))
+    tcpHist h ∗ ghostMapAuth γ 1 M ∗ ⌜Tracks M h⌝ ∗ ⌜Wf (httpOf limits h)⌝ ∗
+      C.inv (httpOf limits h))
 
-def httpInvAt (γ : GName) (C : OrderedContract GF) : IProp GF := inv httpN (httpState γ C)
+def httpInvAt (limits : Limits) (γ : GName) (C : OrderedContract GF) : IProp GF :=
+  inv httpN (httpState limits γ C)
 
-/-- The framework's invariant. -/
-def httpInv (C : OrderedContract GF) : IProp GF := iprop(∃ γ, httpInvAt γ C)
+/-- The framework's invariant, for a server with the limits `limits`. -/
+def httpInv (limits : Limits) (C : OrderedContract GF) : IProp GF :=
+  iprop(∃ γ, httpInvAt limits γ C)
 
-instance httpInvAt_persistent (γ : GName) (C : OrderedContract GF) : Persistent (httpInvAt γ C) := by
+instance httpInvAt_persistent (limits : Limits) (γ : GName) (C : OrderedContract GF) :
+    Persistent (httpInvAt limits γ C) := by
   unfold httpInvAt; infer_instance
 
-instance httpInv_persistent (C : OrderedContract GF) : Persistent (httpInv C) := by
+instance httpInv_persistent (limits : Limits) (C : OrderedContract GF) :
+    Persistent (httpInv limits C) := by
   unfold httpInv; infer_instance
 
 /-- A server starts from the empty history. -/
-theorem httpInv_alloc (C : OrderedContract GF) :
-    ⊢ tcpHist (GF := GF) [] -∗ C.inv [] ={⊤}=∗ httpInv C := by
+theorem httpInv_alloc (limits : Limits) (C : OrderedContract GF) :
+    ⊢ tcpHist (GF := GF) [] -∗ C.inv [] ={⊤}=∗ httpInv limits C := by
   iintro Hh HC
   imod ghost_map_alloc_empty (GF := GF) (K := Conn) (V := Bytes × Bytes) with ⟨%γ, HM⟩
   unfold httpInv
@@ -171,17 +176,18 @@ theorem httpInv_alloc (C : OrderedContract GF) :
     exact fun c => .inl ⟨by simp [Fresh], rfl⟩
   isplitr
   · ipureintro; exact wf_nil
-  · rw [show httpOf [] = [] from rfl]
+  · rw [show httpOf limits [] = [] from rfl]
     iexact HC
 
 /-- What the invariant is for. `tcpHalf (extGlobalGS tcpExt) h` on the left is the network's own
 record: at any moment of any run, the history `h` is well-formed and has every property `Good`
 that can be had from the application's `inv`, with the invariants of the application open if need
 be. This is the form that an adequacy theorem uses. -/
-theorem httpInv_good (C : OrderedContract GF) (Good : List Event → Prop) (E : CoPset)
-    (h : List NetEvent) :
-    ⊢ httpInv C -∗ (▷ C.inv (httpOf h) ={⊤ ∖ ↑httpN, E}=∗ ⌜Good (httpOf h)⌝) -∗
-      tcpHalf (extGlobalGS tcpExt) h ={⊤, E}=∗ ⌜Wf (httpOf h) ∧ Good (httpOf h)⌝ := by
+theorem httpInv_good (limits : Limits) (C : OrderedContract GF) (Good : List Event → Prop)
+    (E : CoPset) (h : List NetEvent) :
+    ⊢ httpInv limits C -∗
+      (▷ C.inv (httpOf limits h) ={⊤ ∖ ↑httpN, E}=∗ ⌜Good (httpOf limits h)⌝) -∗
+      tcpHalf (extGlobalGS tcpExt) h ={⊤, E}=∗ ⌜Wf (httpOf limits h) ∧ Good (httpOf limits h)⌝ := by
   unfold httpInv httpInvAt httpState
   iintro ⟨%γ, #Hinv⟩ Hgood Hnet
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
@@ -194,14 +200,14 @@ theorem httpInv_good (C : OrderedContract GF) (Good : List Event → Prop) (E : 
   exact ⟨Hwf, Hgood⟩
 
 /-- When `inv` alone implies the property. -/
-theorem httpInv_good_of_inv (C : OrderedContract GF) (Good : List Event → Prop)
+theorem httpInv_good_of_inv (limits : Limits) (C : OrderedContract GF) (Good : List Event → Prop)
     (hgood : ∀ H, C.inv H ⊢ ⌜Good H⌝) (h : List NetEvent) :
-    ⊢ httpInv C -∗ tcpHalf (extGlobalGS tcpExt) h ={⊤, ⊤ ∖ ↑httpN}=∗
-      ⌜Wf (httpOf h) ∧ Good (httpOf h)⌝ := by
+    ⊢ httpInv limits C -∗ tcpHalf (extGlobalGS tcpExt) h ={⊤, ⊤ ∖ ↑httpN}=∗
+      ⌜Wf (httpOf limits h) ∧ Good (httpOf limits h)⌝ := by
   iintro #Hinv Hnet
-  iapply httpInv_good C Good _ h $$ Hinv [] Hnet
+  iapply httpInv_good limits C Good _ h $$ Hinv [] Hnet
   iintro HC
-  ihave Hgood : iprop(▷ ⌜Good (httpOf h)⌝) $$ [HC]
+  ihave Hgood : iprop(▷ ⌜Good (httpOf limits h)⌝) $$ [HC]
   · inext
     iapply hgood $$ HC
   imod Hgood with %Hgood

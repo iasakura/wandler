@@ -69,10 +69,11 @@ def Contract.pure (f : Request → Response) : Contract GF where
     exact .inr ⟨hb, rfl⟩
 
 /-- Every history of a server for `f` answers requests with `f`. -/
-theorem pure_good (f : Request → Response) (h : List NetEvent) :
-    ⊢ httpInv (GF := GF) (Contract.pure f).toOrdered -∗ tcpHalf (extGlobalGS tcpExt) h ={⊤, ⊤ ∖ ↑httpN}=∗
-      ⌜Wf (httpOf h) ∧ Computes f (httpOf h)⌝ :=
-  httpInv_good_of_inv _ _ (fun _ => .rfl) h
+theorem pure_good (limits : Limits) (f : Request → Response) (h : List NetEvent) :
+    ⊢ httpInv (GF := GF) limits (Contract.pure f).toOrdered -∗
+      tcpHalf (extGlobalGS tcpExt) h ={⊤, ⊤ ∖ ↑httpN}=∗
+      ⌜Wf (httpOf limits h) ∧ Computes f (httpOf limits h)⌝ :=
+  httpInv_good_of_inv limits _ _ (fun _ => .rfl) h
 
 end pure
 

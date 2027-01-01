@@ -75,7 +75,7 @@ theorem wp_callHandler (R : Qp → IProp GF) (C : OrderedContract GF) (h : GoInt
 /-- It lends the handler the share of the connection. The connection has it again when it finishes. -/
 theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName) (γs : ServerNames)
     (s conn : Loc) (c : w64) (q : Qp) (h : GoInterfaceOk) :
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt γ C.onWire ∗
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt limits γ C.onWire ∗
         isHandlerUsing R C.pre C.post h ∗ isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
         ownConn γ (tcpConn GF c) [] [] }}
       (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveConn")) (Val #conn))
@@ -93,7 +93,7 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
   ihave HI : (∃ (buf rs ss : GoString) (n : Nat),
       "Hreader" ∷ ownReader p buf ∗
       "Hc" ∷ ownConn γ (tcpConn GF c) rs ss ∗ "Hpending" ∷ pending C.onWire (tcpConn GF c) buf n ∗
-      "%Hleft" ∷ ⌜Left rs buf n⌝ ∗ "%Hss" ∷ ⌜Sent (methodsOf rs) ss n⌝ : IProp GF)
+      "%Hleft" ∷ ⌜Left rs buf n⌝ ∗ "%Hss" ∷ ⌜Sent (methodsOf limits rs) ss n⌝ : IProp GF)
       $$ [Hreader Hc]
   · iexists [], [], [], 0
     iframe
@@ -155,7 +155,7 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     have Hmsg : (requests rs)[n]? = some (some r) := by
       rw [Hnext, show requests buf = some r :: requests rest from
         messages_done parseRequest_stable Hparse]; rfl
-    have Hmethod : (methodsOf rs)[n]? = some r.method := by
+    have Hmethod : (methodsOf limits rs)[n]? = some r.method := by
       rw [methodsOf, List.getElem?_map, Hmsg]; rfl
     wp_auto_lc 1
     wp_apply wp_wantsClose $$ [$Hr] as Hr

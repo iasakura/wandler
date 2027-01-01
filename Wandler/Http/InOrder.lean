@@ -17,6 +17,8 @@ public import Wandler.Http.Progress
 
 namespace Wandler
 
+variable {limits : Limits}
+
 /-! ## Names and numbers -/
 
 /-- The requests of a connection are numbered without gaps. -/
@@ -161,7 +163,7 @@ theorem inOrderFrom_answers (c : Conn) (l : List (Option Response)) (H : List Ev
 
 /-- What `httpOf` reads is in order, whatever the bytes: it numbers the messages of a connection by
 their position. -/
-theorem inOrder_httpOf (h : List NetEvent) : InOrder (httpOf h) := by
+theorem inOrder_httpOf (limits : Limits) (h : List NetEvent) : InOrder (httpOf limits h) := by
   induction h using snocInduction with
   | nil => trivial
   | snoc h e order =>
@@ -171,14 +173,14 @@ theorem inOrder_httpOf (h : List NetEvent) : InOrder (httpOf h) := by
     | accept c => trivial
     | close c => trivial
     | recv c d =>
-      obtain ⟨l, hl, hnone⟩ := requestsOn_append c h [.recv c d]
-      obtain ⟨ha, hb⟩ := asked_httpOf c h
+      obtain ⟨l, hl, hnone⟩ := requestsOn_append limits c h [.recv c d]
+      obtain ⟨ha, hb⟩ := asked_httpOf limits c h
       simp only [eventsAt, newEvents, hl, List.drop_left]
       rw [← ha]
       refine inOrderFrom_asks c l _ ?_ ?_
       · intro hne
         rw [hb]
-        cases hany : (requestsOn c h).any Option.isNone with
+        cases hany : (requestsOn limits c h).any Option.isNone with
         | false => rfl
         | true =>
           obtain ⟨m, hm, hm'⟩ := List.any_eq_true.1 hany
@@ -186,12 +188,13 @@ theorem inOrder_httpOf (h : List NetEvent) : InOrder (httpOf h) := by
           | none => exact absurd (hnone hm) hne
           | some _ => cases hm'
       · intro a b hab
-        refine messages_none_last parseRequest_stable (received c (h ++ [.recv c d]))
-          (requestsOn c h ++ a) b ?_
-        change requestsOn c (h ++ [.recv c d]) = _
+        refine messages_none_last (parseRequest_stable (limits := limits))
+          (received c (h ++ [.recv c d]))
+          (requestsOn limits c h ++ a) b ?_
+        change requestsOn limits c (h ++ [.recv c d]) = _
         rw [hl, hab, List.append_assoc]
     | send c d =>
-      obtain ⟨l, hl⟩ := responsesOn_send c h d
+      obtain ⟨l, hl⟩ := responsesOn_send limits c h d
       rw [eventsAt_send hl]
       split
       · trivial
@@ -223,9 +226,9 @@ theorem wfFrom_arrivals {H new : List Event} (order : InOrder (H ++ new))
     | junk i => cases isArrival
 
 /-- Whatever arrives, a well-formed history stays well-formed. -/
-theorem wf_recv {h : List NetEvent} (c : Conn) (d : Bytes) (wf : Wf (httpOf h)) :
-    Wf (httpOf (h ++ [.recv c d])) := by
-  have order := inOrder_httpOf (h ++ [.recv c d])
+theorem wf_recv {h : List NetEvent} (c : Conn) (d : Bytes) (wf : Wf (httpOf limits h)) :
+    Wf (httpOf limits (h ++ [.recv c d])) := by
+  have order := inOrder_httpOf limits (h ++ [.recv c d])
   rw [httpOf_snoc] at order ⊢
   refine (wf_append _ _).2 ⟨wf, wfFrom_arrivals order fun e he => ?_⟩
   simp only [eventsAt, newEvents, List.mem_mapIdx] at he
@@ -234,12 +237,12 @@ theorem wf_recv {h : List NetEvent} (c : Conn) (d : Bytes) (wf : Wf (httpOf h)) 
   cases m <;> rfl
 
 /-- When the server may answer: `c` has more requests than responses. -/
-theorem wf_resp {h : List NetEvent} {c : Conn} {v : Response} (wf : Wf (httpOf h))
-    (hlt : (responsesOn c h).length < (requestsOn c h).length) :
-    Wf (httpOf h ++ [.resp ⟨c, (responsesOn c h).length⟩ v]) := by
-  have order := inOrder_httpOf h
+theorem wf_resp {h : List NetEvent} {c : Conn} {v : Response} (wf : Wf (httpOf limits h))
+    (hlt : (responsesOn limits c h).length < (requestsOn limits c h).length) :
+    Wf (httpOf limits h ++ [.resp ⟨c, (responsesOn limits c h).length⟩ v]) := by
+  have order := inOrder_httpOf limits h
   refine (wf_snoc _ _).2 ⟨wf, (arrived_iff order _).2 ?_, fun sent => ?_⟩
-  · simpa [(asked_httpOf c h).1] using hlt
+  · simpa [(asked_httpOf limits c h).1] using hlt
   · have := responded_lt order sent
     simp only [(answered_httpOf c h wf).1] at this
     omega

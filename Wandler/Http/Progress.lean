@@ -17,6 +17,8 @@ public import Wandler.Http.Render
 
 namespace Wandler
 
+variable {limits : Limits}
+
 /-! ## Reading responses -/
 
 theorem parseResponse_nil (method : Bytes) : parseResponse method [] = .more := by
@@ -115,19 +117,20 @@ theorem countP_newEvents_zero {α : Type} {f : Nat → Option α → Event} {q :
 
 theorem responsesOn_other {c : Conn} {h : List NetEvent} {e : NetEvent}
     (hr : received c (h ++ [e]) = received c h) (hs : sent c (h ++ [e]) = sent c h) :
-    responsesOn c (h ++ [e]) = responsesOn c h := by
+    responsesOn limits c (h ++ [e]) = responsesOn limits c h := by
   simp [responsesOn, requestsOn, hr, hs]
 
-theorem responsesOn_nil (c : Conn) : responsesOn c [] = [] := by
+theorem responsesOn_nil (c : Conn) : responsesOn limits c [] = [] := by
   unfold responsesOn; exact responses_nil _
 
 /-- Bytes that are received do not change how the bytes sent so far are read, if all of those
 bytes are responses, or the start of one. -/
 theorem responsesOn_recv {c : Conn} {h : List NetEvent} (c' : Conn) (d : Bytes)
-    (all : none ∉ responsesOn c h) : responsesOn c (h ++ [.recv c' d]) = responsesOn c h := by
+    (all : none ∉ responsesOn limits c h) :
+    responsesOn limits c (h ++ [.recv c' d]) = responsesOn limits c h := by
   by_cases hc : c' = c
   · subst hc
-    obtain ⟨l, hl, -⟩ := requestsOn_append c' h [.recv c' d]
+    obtain ⟨l, hl, -⟩ := requestsOn_append limits c' h [.recv c' d]
     unfold responsesOn
     rw [hl, show sent c' (h ++ [.recv c' d]) = sent c' h by simp [sent_append, sent],
       List.map_append]
@@ -135,19 +138,20 @@ theorem responsesOn_recv {c : Conn} {h : List NetEvent} (c' : Conn) (d : Bytes)
   · exact responsesOn_other (by simp [received_append, received, hc]) (by simp [sent_append, sent])
 
 /-- Bytes that are sent add to the responses that are read. -/
-theorem responsesOn_send (c : Conn) (h : List NetEvent) (d : Bytes) :
-    ∃ l, responsesOn c (h ++ [.send c d]) = responsesOn c h ++ l := by
-  obtain ⟨l, hl, -⟩ := responses_append ((requestsOn c h).map methodOf) (sent c h) d
+theorem responsesOn_send (limits : Limits) (c : Conn) (h : List NetEvent) (d : Bytes) :
+    ∃ l, responsesOn limits c (h ++ [.send c d]) = responsesOn limits c h ++ l := by
+  obtain ⟨l, hl, -⟩ := responses_append ((requestsOn limits c h).map methodOf) (sent c h) d
   refine ⟨l, ?_⟩
   unfold responsesOn
-  rw [show requestsOn c (h ++ [.send c d]) = requestsOn c h by
+  rw [show requestsOn limits c (h ++ [.send c d]) = requestsOn limits c h by
       simp [requestsOn, received_append, received],
     show sent c (h ++ [.send c d]) = sent c h ++ d by simp [sent_append, sent], hl]
 
 /-! ## After what the server may not send -/
 
 theorem sentJunk_snoc (c : Conn) (h : List NetEvent) (e : NetEvent) :
-    SentJunk c (h ++ [e]) ↔ SentJunk c h ∨ none ∈ responsesOn c (h ++ [e]) := by
+    SentJunk limits c (h ++ [e]) ↔
+      SentJunk limits c h ∨ none ∈ responsesOn limits c (h ++ [e]) := by
   constructor
   · rintro ⟨n, hn, hm⟩
     by_cases hle : n ≤ h.length
@@ -158,33 +162,34 @@ theorem sentJunk_snoc (c : Conn) (h : List NetEvent) (e : NetEvent) :
     · exact ⟨(h ++ [e]).length, Nat.le_refl _, by rwa [List.take_length]⟩
 
 /-- Until then, all the bytes sent are responses, or the start of one. -/
-theorem SentJunk.all {c : Conn} {h : List NetEvent} (hj : ¬ SentJunk c h) :
-    none ∉ responsesOn c h :=
+theorem SentJunk.all {c : Conn} {h : List NetEvent} (hj : ¬ SentJunk limits c h) :
+    none ∉ responsesOn limits c h :=
   fun hm => hj ⟨h.length, Nat.le_refl _, by rwa [List.take_length]⟩
 
 /-- The events of bytes that the server sends on `c`: the responses that they complete, numbered by
 their position, and none after it has sent what it may not send. -/
 theorem eventsAt_send {c : Conn} {h : List NetEvent} {d : Bytes} {l : List (Option Response)}
-    (hl : responsesOn c (h ++ [.send c d]) = responsesOn c h ++ l) :
-    eventsAt h (.send c d) =
-      if SentJunk c h then []
-      else l.mapIdx fun k m => outEvent c ((responsesOn c h).length + k) m := by
+    (hl : responsesOn limits c (h ++ [.send c d]) = responsesOn limits c h ++ l) :
+    eventsAt limits h (.send c d) =
+      if SentJunk limits c h then []
+      else l.mapIdx fun k m => outEvent c ((responsesOn limits c h).length + k) m := by
   simp only [eventsAt, newEvents, hl, List.drop_left]
 
 /-- Until the server sends on `c` what it may not send, the responses in the HTTP history are those
 that are read off the bytes sent. This holds whatever the bytes, with or without `Wf`. -/
-theorem answered_of_not_sentJunk (c : Conn) (h : List NetEvent) (hj : ¬ SentJunk c h) :
-    answered c (httpOf h) = (responsesOn c h).length := by
+theorem answered_of_not_sentJunk (c : Conn) (h : List NetEvent)
+    (hj : ¬ SentJunk limits c h) :
+    answered c (httpOf limits h) = (responsesOn limits c h).length := by
   rw [answered_eq]
   induction h using snocInduction with
   | nil => simp [responsesOn_nil, httpOf, httpFrom]
   | snoc h e ih =>
-    have hjh : ¬ SentJunk c h := fun hh => hj ((sentJunk_snoc c h e).2 (.inl hh))
+    have hjh : ¬ SentJunk limits c h := fun hh => hj ((sentJunk_snoc c h e).2 (.inl hh))
     rw [httpOf_snoc, List.countP_append, ih hjh]
-    have other : responsesOn c (h ++ [e]) = responsesOn c h →
-        (eventsAt h e).countP (isAnswer c) = 0 →
-        (responsesOn c h).length + (eventsAt h e).countP (isAnswer c) =
-          (responsesOn c (h ++ [e])).length := by
+    have other : responsesOn limits c (h ++ [e]) = responsesOn limits c h →
+        (eventsAt limits h e).countP (isAnswer c) = 0 →
+        (responsesOn limits c h).length + (eventsAt limits h e).countP (isAnswer c) =
+          (responsesOn limits c (h ++ [e])).length := by
       intro hr h0
       rw [hr, h0]; rfl
     cases e with
@@ -200,7 +205,7 @@ theorem answered_of_not_sentJunk (c : Conn) (h : List NetEvent) (hj : ¬ SentJun
     | send c' d =>
       by_cases hc : c' = c
       · subst hc
-        obtain ⟨l, hl⟩ := responsesOn_send c' h d
+        obtain ⟨l, hl⟩ := responsesOn_send limits c' h d
         rw [eventsAt_send hl, ite_eq_right hjh, countP_answers, hl, List.length_append]
       · refine other (responsesOn_other (by simp [received_append, received])
           (by simp [sent_append, sent, hc])) ?_
@@ -212,8 +217,8 @@ theorem answered_of_not_sentJunk (c : Conn) (h : List NetEvent) (hj : ¬ SentJun
 
 /-- `SentJunk` says in terms of bytes that a `junk` has happened on the connection: the HTTP
 history has one. So `httpOf` reads nothing that the server sends on a connection after a `junk`. -/
-theorem sentJunk_iff (c : Conn) (h : List NetEvent) :
-    SentJunk c h ↔ ∃ i, i.conn = c ∧ .junk i ∈ httpOf h := by
+theorem sentJunk_iff (limits : Limits) (c : Conn) (h : List NetEvent) :
+    SentJunk limits c h ↔ ∃ i, i.conn = c ∧ .junk i ∈ httpOf limits h := by
   induction h using snocInduction with
   | nil =>
     constructor
@@ -224,16 +229,16 @@ theorem sentJunk_iff (c : Conn) (h : List NetEvent) :
       cases hm
   | snoc h e ih =>
     rw [sentJunk_snoc, httpOf_snoc]
-    by_cases hjh : SentJunk c h
+    by_cases hjh : SentJunk limits c h
     · obtain ⟨i, hi, hm⟩ := ih.1 hjh
       exact ⟨fun _ => ⟨i, hi, List.mem_append_left _ hm⟩, fun _ => .inl hjh⟩
     have all := SentJunk.all hjh
-    have old : ∀ i, i.conn = c → .junk i ∉ httpOf h := fun i hi hm => hjh (ih.2 ⟨i, hi, hm⟩)
+    have old : ∀ i, i.conn = c → .junk i ∉ httpOf limits h := fun i hi hm => hjh (ih.2 ⟨i, hi, hm⟩)
     -- an event that adds neither bytes that are not a response nor a `junk`
-    have other : responsesOn c (h ++ [e]) = responsesOn c h →
-        (∀ i, i.conn = c → .junk i ∉ eventsAt h e) →
-        (SentJunk c h ∨ none ∈ responsesOn c (h ++ [e]) ↔
-          ∃ i, i.conn = c ∧ .junk i ∈ httpOf h ++ eventsAt h e) := by
+    have other : responsesOn limits c (h ++ [e]) = responsesOn limits c h →
+        (∀ i, i.conn = c → .junk i ∉ eventsAt limits h e) →
+        (SentJunk limits c h ∨ none ∈ responsesOn limits c (h ++ [e]) ↔
+          ∃ i, i.conn = c ∧ .junk i ∈ httpOf limits h ++ eventsAt limits h e) := by
       intro hr hnew
       rw [hr]
       constructor
@@ -256,10 +261,10 @@ theorem sentJunk_iff (c : Conn) (h : List NetEvent) :
       simp only [eventsAt, newEvents, List.mem_mapIdx] at hm
       obtain ⟨k, hk, hev⟩ := hm
       revert hev
-      cases ((requestsOn c' (h ++ [.recv c' d])).drop (requestsOn c' h).length)[k] <;>
+      cases ((requestsOn limits c' (h ++ [.recv c' d])).drop (requestsOn limits c' h).length)[k] <;>
         simp [inEvent]
     | send c' d =>
-      obtain ⟨l, hl⟩ := responsesOn_send c' h d
+      obtain ⟨l, hl⟩ := responsesOn_send limits c' h d
       by_cases hc : c' = c
       · subst hc
         rw [hl, eventsAt_send hl, ite_eq_right hjh]
@@ -269,7 +274,7 @@ theorem sentJunk_iff (c : Conn) (h : List NetEvent) :
           · rcases List.mem_append.1 hm with hm | hm
             · exact absurd hm all
             · obtain ⟨k, hk, hget⟩ := List.mem_iff_getElem.1 hm
-              refine ⟨⟨c', (responsesOn c' h).length + k⟩, rfl, List.mem_append_right _ ?_⟩
+              refine ⟨⟨c', (responsesOn limits c' h).length + k⟩, rfl, List.mem_append_right _ ?_⟩
               rw [List.mem_mapIdx]
               exact ⟨k, hk, by rw [hget]; rfl⟩
         · rintro ⟨i, hi, hm⟩
@@ -294,31 +299,32 @@ theorem sentJunk_iff (c : Conn) (h : List NetEvent) :
           | some v => simp [outEvent]
 
 /-- In a well-formed history, the server has sent nothing that it may not send. -/
-theorem not_sentJunk_of_wf (c : Conn) (h : List NetEvent) (wf : Wf (httpOf h)) :
-    ¬ SentJunk c h := fun hj =>
-  let ⟨i, _, hm⟩ := (sentJunk_iff c h).1 hj
+theorem not_sentJunk_of_wf (c : Conn) (h : List NetEvent) (wf : Wf (httpOf limits h)) :
+    ¬ SentJunk limits c h := fun hj =>
+  let ⟨i, _, hm⟩ := (sentJunk_iff limits c h).1 hj
   wf_junk wf i hm
 
 /-- In a well-formed history, the responses in the HTTP history are those that are read off the
 bytes sent, and all of those bytes are responses, or the start of one. -/
-theorem answered_httpOf (c : Conn) (h : List NetEvent) (wf : Wf (httpOf h)) :
-    answered c (httpOf h) = (responsesOn c h).length ∧ none ∉ responsesOn c h :=
+theorem answered_httpOf (c : Conn) (h : List NetEvent) (wf : Wf (httpOf limits h)) :
+    answered c (httpOf limits h) = (responsesOn limits c h).length ∧
+      none ∉ responsesOn limits c h :=
   have hj := not_sentJunk_of_wf c h wf
   ⟨answered_of_not_sentJunk c h hj, SentJunk.all hj⟩
 
 /-! ## Finding a request in the history -/
 
-theorem inEvent_mem (c : Conn) (h : List NetEvent) (k : Nat) (m : Option Request)
-    (hk : (requestsOn c h)[k]? = some m) : inEvent c k m ∈ httpOf h := by
+theorem inEvent_mem (limits : Limits) (c : Conn) (h : List NetEvent) (k : Nat) (m : Option Request)
+    (hk : (requestsOn limits c h)[k]? = some m) : inEvent c k m ∈ httpOf limits h := by
   induction h using snocInduction with
   | nil =>
-    have : requestsOn c [] = [] := by
-      unfold requestsOn; exact messages_more parseRequest_stable (bs := []) (by decide)
+    have : requestsOn limits c [] = [] := by
+      unfold requestsOn; exact messages_more parseRequest_stable parseRequest_nil
     simp [this] at hk
   | snoc h e ih =>
     rw [httpOf_snoc, List.mem_append]
-    obtain ⟨l, hl, -⟩ := requestsOn_append c h [e]
-    rcases Nat.lt_or_ge k (requestsOn c h).length with hlt | hge
+    obtain ⟨l, hl, -⟩ := requestsOn_append limits c h [e]
+    rcases Nat.lt_or_ge k (requestsOn limits c h).length with hlt | hge
     · left; apply ih
       rwa [hl, List.getElem?_append_left hlt] at hk
     · right
@@ -326,7 +332,7 @@ theorem inEvent_mem (c : Conn) (h : List NetEvent) (k : Nat) (m : Option Request
       have hne : l ≠ [] := by rintro rfl; simp at hk
       have hsame : received c (h ++ [e]) ≠ received c h := by
         intro hr
-        have : requestsOn c (h ++ [e]) = requestsOn c h := by simp [requestsOn, hr]
+        have : requestsOn limits c (h ++ [e]) = requestsOn limits c h := by simp [requestsOn, hr]
         rw [this] at hl
         exact hne (by simpa using hl)
       cases e with
@@ -338,28 +344,28 @@ theorem inEvent_mem (c : Conn) (h : List NetEvent) (k : Nat) (m : Option Request
         · subst hc
           simp only [eventsAt, newEvents, hl, List.drop_left, List.mem_mapIdx]
           obtain ⟨hlt, hget⟩ := List.getElem?_eq_some_iff.1 hk
-          exact ⟨k - (requestsOn c' h).length, hlt, by rw [hget]; congr 1; omega⟩
+          exact ⟨k - (requestsOn limits c' h).length, hlt, by rw [hget]; congr 1; omega⟩
         · exact absurd (by simp [received_append, received, hc]) hsame
 
 /-! ## Receiving -/
 
 /-- The requests that `d` completes on `c`, after the bytes `rs`. -/
-def newRequests (rs d : Bytes) : List (Option Request) :=
-  (messages parseRequest parseRequest_stable.lt (rs ++ d)).drop
-    (messages parseRequest parseRequest_stable.lt rs).length
+def newRequests (limits : Limits) (rs d : Bytes) : List (Option Request) :=
+  (messages (parseRequest limits) parseRequest_stable.lt (rs ++ d)).drop
+    (messages (parseRequest limits) parseRequest_stable.lt rs).length
 
-theorem httpOf_recv (h : List NetEvent) (c : Conn) (d : Bytes) :
-    httpOf (h ++ [.recv c d]) = httpOf h ++
-      (newRequests (received c h) d).mapIdx fun k m =>
-        inEvent c ((messages parseRequest parseRequest_stable.lt (received c h)).length + k) m := by
+theorem httpOf_recv (limits : Limits) (h : List NetEvent) (c : Conn) (d : Bytes) :
+    httpOf limits (h ++ [.recv c d]) = httpOf limits h ++
+      (newRequests limits (received c h) d).mapIdx fun k m =>
+        inEvent c ((requestsOn limits c h).length + k) m := by
   rw [httpOf_snoc]
   simp [eventsAt, newEvents, newRequests, requestsOn, received_append, received]
 
 /-! ## Sending -/
 
 /-- The methods of the messages at the start of the bytes `rs`. -/
-abbrev methodsOf (rs : Bytes) : List Bytes :=
-  (messages parseRequest parseRequest_stable.lt rs).map methodOf
+abbrev methodsOf (limits : Limits) (rs : Bytes) : List Bytes :=
+  (messages (parseRequest limits) parseRequest_stable.lt rs).map methodOf
 
 /-- The bytes `bytes` are the response `v` to a request with the method `method`, whatever follows
 them. -/
@@ -408,8 +414,8 @@ theorem Sent.more {methods : List Bytes} {ss : Bytes} {n : Nat} (h : Sent method
     fun extra' x => by rw [List.append_assoc]; exact h _ x⟩
 
 /-- More bytes are received. -/
-theorem Sent.recv {rs ss : Bytes} {n : Nat} (h : Sent (methodsOf rs) ss n) (d : Bytes) :
-    Sent (methodsOf (rs ++ d)) ss n := by
+theorem Sent.recv {rs ss : Bytes} {n : Nat} (h : Sent (methodsOf limits rs) ss n) (d : Bytes) :
+    Sent (methodsOf limits (rs ++ d)) ss n := by
   obtain ⟨l, hl, -⟩ := messages_append parseRequest_stable rs d
   rw [methodsOf, hl, List.map_append]
   exact h.more _
@@ -468,16 +474,16 @@ section send
 variable {h : List NetEvent} {c : Conn} {ss a d : Bytes} {n : Nat} {method : Bytes} {v : Response}
 
 theorem responsesOn_sent (hs : sent c h = ss ++ a)
-    (hsent : Sent ((requestsOn c h).map methodOf) ss n)
-    (hm : ((requestsOn c h).map methodOf)[n]? = some method) :
+    (hsent : Sent ((requestsOn limits c h).map methodOf) ss n)
+    (hm : ((requestsOn limits c h).map methodOf)[n]? = some method) :
     ∃ read : List Response, read.length = n ∧
-      (parseResponse method a = .more → responsesOn c h = read.map some) ∧
+      (parseResponse method a = .more → responsesOn limits c h = read.map some) ∧
       (parseResponse method (a ++ d) = .more →
-        responsesOn c (h ++ [.send c d]) = read.map some) ∧
+        responsesOn limits c (h ++ [.send c d]) = read.map some) ∧
       ∀ v, parseResponse method (a ++ d) = .done v [] →
-        responsesOn c (h ++ [.send c d]) = read.map some ++ [some v] := by
+        responsesOn limits c (h ++ [.send c d]) = read.map some ++ [some v] := by
   obtain ⟨read, hn, hmore, hdone⟩ := hsent.after hm
-  have hreq : requestsOn c (h ++ [.send c d]) = requestsOn c h := by
+  have hreq : requestsOn limits c (h ++ [.send c d]) = requestsOn limits c h := by
     simp [requestsOn, received_append, received]
   have hs' : sent c (h ++ [.send c d]) = ss ++ (a ++ d) := by simp [sent_append, sent, hs]
   refine ⟨read, hn, fun ha => ?_, fun ha => ?_, fun v ha => ?_⟩
@@ -487,18 +493,18 @@ theorem responsesOn_sent (hs : sent c h = ss ++ a)
 
 /-- While a response is being sent, as many responses as before are read. -/
 theorem responsesOn_length (hs : sent c h = ss ++ a)
-    (hsent : Sent ((requestsOn c h).map methodOf) ss n)
-    (hm : ((requestsOn c h).map methodOf)[n]? = some method)
-    (ha : parseResponse method a = .more) : (responsesOn c h).length = n := by
+    (hsent : Sent ((requestsOn limits c h).map methodOf) ss n)
+    (hm : ((requestsOn limits c h).map methodOf)[n]? = some method)
+    (ha : parseResponse method a = .more) : (responsesOn limits c h).length = n := by
   obtain ⟨read, hn, h1, -, -⟩ := responsesOn_sent (d := []) hs hsent hm
   rw [h1 ha, List.length_map, hn]
 
 /-- A piece of a response that is not the last adds nothing to the HTTP history. -/
 theorem httpOf_send_part {b : Bytes} (hs : sent c h = ss ++ a)
-    (hsent : Sent ((requestsOn c h).map methodOf) ss n)
-    (hm : ((requestsOn c h).map methodOf)[n]? = some method)
+    (hsent : Sent ((requestsOn limits c h).map methodOf) ss n)
+    (hm : ((requestsOn limits c h).map methodOf)[n]? = some method)
     (hr : Renders method v (a ++ d ++ b)) (hne : b ≠ []) :
-    httpOf (h ++ [.send c d]) = httpOf h := by
+    httpOf limits (h ++ [.send c d]) = httpOf limits h := by
   obtain ⟨read, hn, h1, h2, -⟩ := responsesOn_sent (d := d) hs hsent hm
   have h1 := h1 (Renders.part (b := d ++ b) (by simpa using hr) (by simp [hne]))
   have h2 := h2 (hr.part hne)
@@ -507,10 +513,10 @@ theorem httpOf_send_part {b : Bytes} (hs : sent c h = ss ++ a)
 
 /-- The last piece adds the response. -/
 theorem httpOf_send_last (hs : sent c h = ss ++ a)
-    (hsent : Sent ((requestsOn c h).map methodOf) ss n)
-    (hm : ((requestsOn c h).map methodOf)[n]? = some method)
-    (hr : Renders method v (a ++ d)) (hd : d ≠ []) (wf : Wf (httpOf h)) :
-    httpOf (h ++ [.send c d]) = httpOf h ++ [.resp ⟨c, n⟩ v] := by
+    (hsent : Sent ((requestsOn limits c h).map methodOf) ss n)
+    (hm : ((requestsOn limits c h).map methodOf)[n]? = some method)
+    (hr : Renders method v (a ++ d)) (hd : d ≠ []) (wf : Wf (httpOf limits h)) :
+    httpOf limits (h ++ [.send c d]) = httpOf limits h ++ [.resp ⟨c, n⟩ v] := by
   obtain ⟨read, hn, h1, -, h2⟩ := responsesOn_sent (d := d) hs hsent hm
   have h1 := h1 (hr.part hd)
   have h2 := h2 v (by simpa using hr [])

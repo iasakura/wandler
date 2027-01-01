@@ -376,13 +376,13 @@ theorem App.start :
 
 /-- The main theorem: at any moment, the HTTP history computed from the network's record is
 well-formed, and the model `A` produces it. -/
-theorem ofApp_good (networkHistory : List NetEvent) :
-    ⊢ httpInv (GF := GF) (Contract.ofApp A names).toOrdered -∗
+theorem ofApp_good (limits : Limits) (networkHistory : List NetEvent) :
+    ⊢ httpInv (GF := GF) limits (Contract.ofApp A names).toOrdered -∗
       A.isApp names -∗
       tcpHalf (extGlobalGS tcpExt) networkHistory ={⊤, ∅}=∗
-      ⌜Wf (httpOf networkHistory) ∧ A.Produces (httpOf networkHistory)⌝ := by
+      ⌜Wf (httpOf limits networkHistory) ∧ A.Produces (httpOf limits networkHistory)⌝ := by
   iintro #Hinv #Happ Hnet
-  iapply httpInv_good _ A.Produces ∅ networkHistory $$ Hinv [] Hnet
+  iapply httpInv_good limits _ A.Produces ∅ networkHistory $$ Hinv [] Hnet
   rw [Contract.toOrdered_inv, ofApp_inv]
   iintro ⟨>Hh, -⟩
   unfold App.isApp

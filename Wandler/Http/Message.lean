@@ -21,10 +21,18 @@ public import Wandler.Http.Abnf
 
 namespace Wandler
 
-/-- The longest head (start line, fields and the blank line) a request may have. -/
-def maxHead : Nat := 65536
+/-- The limits that a server keeps on requests. A request that exceeds one of them is refused. The
+program chooses them (`wandler.Config`). The values here are those of a program that does not. -/
+structure Limits where
+  /-- The longest head, in bytes: the start line, the fields and the empty line after them. -/
+  head : Nat := 65536
+  /-- The longest body, in bytes, without its transfer coding. -/
+  body : Nat := 1048576
+deriving Repr, DecidableEq
 
-/-- The longest request body. -/
+/-- The limits of a program that does not choose any. -/
+def Limits.default : Limits := {}
+
 def maxBody : Nat := 1048576
 
 def crlf : Bytes := [13, 10]
@@ -52,7 +60,7 @@ start of the bytes after the head. -/
 def parse {α β : Type} (limit : Option Nat) (readHead : Bytes → Option (α × β))
     (readBody : β → Bytes → Parse Bytes) (bs : Bytes) : Parse (α × Bytes) :=
   match splitHead bs with
-  | none => if limit.any (· ≤ bs.length) then .bad else .more
+  | none => if limit.any (· < bs.length) then .bad else .more
   | some (h, r) =>
     if limit.any (· < h.length + 4) then .bad
     else match readHead h with
@@ -620,8 +628,9 @@ def readRequestHead (head : Bytes) : Option (Request × BodyKind) :=
       else none
     | _, _ => none
 
-def parseRequest (bs : Bytes) : Parse Request :=
-  match parse (some maxHead) readRequestHead readBody bs with
+/-- The request at the start of `bs`, for a server with the limits `limits`. -/
+def parseRequest (limits : Limits) (bs : Bytes) : Parse Request :=
+  match parse (some limits.head) readRequestHead readBody bs with
   | .more => .more
   | .bad => .bad
   | .done (r, body) rest => .done { r with body } rest

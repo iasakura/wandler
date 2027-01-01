@@ -6,8 +6,9 @@ Histories: what a server has done, first as bytes, then as HTTP.
   in one list for the whole server, so the order *between* connections is kept. Without it
   "this response came before that request" could not be said, nor linearizability.
 * `Event` is one step of HTTP: a request arrived, a response left.
-* `httpOf : List NetEvent → List Event` reads the second off the first. It is a function: an
-  HTTP history is computed from bytes, never declared by ghost code. A request happens when
+* `httpOf : Limits → List NetEvent → List Event` reads the second off the first. It is a function:
+  an HTTP history is computed from bytes, never declared by ghost code. What is too long to be a
+  request depends on the limits of the server. A request happens when
   its last byte is received, a response when its last byte is sent. Where a response ends
   depends on the method of the request that it answers (RFC 9112, 6.3), so a response is read
   with the requests that were received on its connection.
@@ -102,7 +103,7 @@ structure Stable {α : Type} (p : Bytes → Parse α) : Prop where
   bad : ∀ {bs} x, p bs = .bad → p (bs ++ x) = .bad
   done : ∀ {bs a rest} x, p bs = .done a rest → p (bs ++ x) = .done a (rest ++ x)
 
-theorem parseRequest_stable : Stable parseRequest where
+theorem parseRequest_stable {limits : Limits} : Stable (parseRequest limits) where
   lt {bs a rest} h := by
     unfold parseRequest at h
     split at h
@@ -121,6 +122,9 @@ theorem parseRequest_stable : Stable parseRequest where
     · cases h
     · cases h
     · next hp => cases h; rw [parse_append_done readBody_stable x hp]
+
+theorem parseRequest_nil {limits : Limits} : parseRequest limits [] = .more := by
+  simp [parseRequest, parse, splitHead]
 
 theorem parseResponse_stable (method : Bytes) : Stable (parseResponse method) where
   lt {bs a rest} h := by
@@ -194,9 +198,9 @@ theorem messages_none_last (bs : Bytes) (l l' : List (Option α))
 
 end messages
 
-/-- The requests received on `c`, in order. -/
-def requestsOn (c : Conn) (h : List NetEvent) : List (Option Request) :=
-  messages parseRequest parseRequest_stable.lt (received c h)
+/-- The requests received on `c`, in order, for a server with the limits `limits`. -/
+def requestsOn (limits : Limits) (c : Conn) (h : List NetEvent) : List (Option Request) :=
+  messages (parseRequest limits) parseRequest_stable.lt (received c h)
 
 /-- The method of a message that was received: that of a request, and none for bytes that are not
 a request. A response is read in the light of the method of the request that it answers. -/
@@ -217,8 +221,8 @@ def responses : List Bytes → Bytes → List (Option Response)
 
 /-- The responses sent on `c`, in order: the `n`-th is read as the answer to the `n`-th message
 received on `c`. -/
-def responsesOn (c : Conn) (h : List NetEvent) : List (Option Response) :=
-  responses ((requestsOn c h).map methodOf) (sent c h)
+def responsesOn (limits : Limits) (c : Conn) (h : List NetEvent) : List (Option Response) :=
+  responses ((requestsOn limits c h).map methodOf) (sent c h)
 
 /-! ## HTTP -/
 
@@ -260,39 +264,41 @@ def newEvents {α : Type} (f : Nat → Option α → Event) (old new : List (Opt
 
 /-- The server has sent on `c` what it may not send: at some time (`h.take n` is the history after
 its first `n` events), what it had sent was not responses to the requests that had arrived. -/
-def SentJunk (c : Conn) (h : List NetEvent) : Prop :=
-  ∃ n ≤ h.length, none ∈ responsesOn c (h.take n)
+def SentJunk (limits : Limits) (c : Conn) (h : List NetEvent) : Prop :=
+  ∃ n ≤ h.length, none ∈ responsesOn limits c (h.take n)
 
-instance (c : Conn) (h : List NetEvent) : Decidable (SentJunk c h) := by
+instance (limits : Limits) (c : Conn) (h : List NetEvent) : Decidable (SentJunk limits c h) := by
   unfold SentJunk; infer_instance
 
 /-- The HTTP events of the network event `e` after the history `h`: the messages it completes.
 Nothing is read of what the server sends on a connection after it has sent what it may not send.
 So bytes that it sent before the request that they would answer stay what they were, and are
 not read again as a response when that request arrives. -/
-def eventsAt (h : List NetEvent) (e : NetEvent) : List Event :=
+def eventsAt (limits : Limits) (h : List NetEvent) (e : NetEvent) : List Event :=
   match e with
-  | .recv c _ => newEvents (inEvent c) (requestsOn c h) (requestsOn c (h ++ [e]))
+  | .recv c _ => newEvents (inEvent c) (requestsOn limits c h) (requestsOn limits c (h ++ [e]))
   | .send c _ =>
-    if SentJunk c h then []
-    else newEvents (outEvent c) (responsesOn c h) (responsesOn c (h ++ [e]))
+    if SentJunk limits c h then []
+    else newEvents (outEvent c) (responsesOn limits c h) (responsesOn limits c (h ++ [e]))
   | .accept _ | .close _ => []
 
-def httpFrom (past : List NetEvent) : List NetEvent → List Event
+def httpFrom (limits : Limits) (past : List NetEvent) : List NetEvent → List Event
   | [] => []
-  | e :: h => eventsAt past e ++ httpFrom (past ++ [e]) h
+  | e :: h => eventsAt limits past e ++ httpFrom limits (past ++ [e]) h
 
-/-- The HTTP history of a history of bytes. -/
-def httpOf (h : List NetEvent) : List Event := httpFrom [] h
+/-- The HTTP history of a history of bytes, for a server with the limits `limits`. -/
+def httpOf (limits : Limits) (h : List NetEvent) : List Event := httpFrom limits [] h
+
+variable {limits : Limits}
 
 theorem httpFrom_append (past h h' : List NetEvent) :
-    httpFrom past (h ++ h') = httpFrom past h ++ httpFrom (past ++ h) h' := by
+    httpFrom limits past (h ++ h') = httpFrom limits past h ++ httpFrom limits (past ++ h) h' := by
   induction h generalizing past with
   | nil => simp [httpFrom]
   | cons e h ih => simp [httpFrom, ih, List.append_assoc]
 
 theorem httpOf_snoc (h : List NetEvent) (e : NetEvent) :
-    httpOf (h ++ [e]) = httpOf h ++ eventsAt h e := by
+    httpOf limits (h ++ [e]) = httpOf limits h ++ eventsAt limits h e := by
   simp [httpOf, httpFrom_append, httpFrom]
 
 /-! ## Well-formed histories
@@ -518,8 +524,9 @@ theorem sent_append (c : Conn) (h h' : List NetEvent) :
   | nil => rfl
   | cons e h ih => cases e <;> simp only [List.cons_append, sent, ih]; split <;> simp
 
-theorem requestsOn_append (c : Conn) (h h' : List NetEvent) :
-    ∃ l, requestsOn c (h ++ h') = requestsOn c h ++ l ∧ (none ∈ requestsOn c h → l = []) := by
+theorem requestsOn_append (limits : Limits) (c : Conn) (h h' : List NetEvent) :
+    ∃ l, requestsOn limits c (h ++ h') = requestsOn limits c h ++ l ∧
+      (none ∈ requestsOn limits c h → l = []) := by
   unfold requestsOn
   rw [received_append]
   exact messages_append parseRequest_stable _ _
@@ -575,24 +582,24 @@ theorem asks_none {c : Conn} {α : Type} {f : Nat → Option α → Event} (old 
     cases e <;> simp_all [isAsk, isBad]
 
 /-- The requests in the HTTP history are the messages received. -/
-theorem asked_httpOf (c : Conn) (h : List NetEvent) :
-    asked c (httpOf h) = (requestsOn c h).length ∧
-      broken c (httpOf h) = (requestsOn c h).any Option.isNone := by
+theorem asked_httpOf (limits : Limits) (c : Conn) (h : List NetEvent) :
+    asked c (httpOf limits h) = (requestsOn limits c h).length ∧
+      broken c (httpOf limits h) = (requestsOn limits c h).any Option.isNone := by
   rw [asked_eq, broken_eq]
   induction h using snocInduction with
   | nil =>
-    have : requestsOn c [] = [] := by
-      unfold requestsOn; exact messages_more parseRequest_stable (bs := []) (by decide)
+    have : requestsOn limits c [] = [] := by
+      unfold requestsOn; exact messages_more parseRequest_stable parseRequest_nil
     simp [this, httpOf, httpFrom]
   | snoc h e ih =>
     rw [httpOf_snoc, List.countP_append, List.any_append, ih.1, ih.2]
-    obtain ⟨l, hl, -⟩ := requestsOn_append c h [e]
+    obtain ⟨l, hl, -⟩ := requestsOn_append limits c h [e]
     have other : received c (h ++ [e]) = received c h →
-        (eventsAt h e).countP (isAsk c) = 0 ∧ (eventsAt h e).any (isBad c) = false →
-        (requestsOn c h).length + (eventsAt h e).countP (isAsk c) =
-          (requestsOn c (h ++ [e])).length ∧
-        ((requestsOn c h).any Option.isNone || (eventsAt h e).any (isBad c)) =
-          (requestsOn c (h ++ [e])).any Option.isNone := by
+        (eventsAt limits h e).countP (isAsk c) = 0 ∧ (eventsAt limits h e).any (isBad c) = false →
+        (requestsOn limits c h).length + (eventsAt limits h e).countP (isAsk c) =
+          (requestsOn limits c (h ++ [e])).length ∧
+        ((requestsOn limits c h).any Option.isNone || (eventsAt limits h e).any (isBad c)) =
+          (requestsOn limits c (h ++ [e])).any Option.isNone := by
       intro hr ⟨h1, h2⟩
       rw [h1, h2]; simp [requestsOn, hr]
     cases e with
@@ -612,14 +619,14 @@ theorem asked_httpOf (c : Conn) (h : List NetEvent) :
       · refine other (by simp [received_append, received, hc]) (asks_none _ _ ?_)
         intro k m; cases m <;> simp [inEvent, isAsk, hc]
 
-theorem wf_accept {h : List NetEvent} (c : Conn) (wf : Wf (httpOf h)) :
-    Wf (httpOf (h ++ [.accept c])) := by
+theorem wf_accept {h : List NetEvent} (c : Conn) (wf : Wf (httpOf limits h)) :
+    Wf (httpOf limits (h ++ [.accept c])) := by
   simpa [httpOf_snoc, eventsAt] using wf
 
-theorem wf_close {h : List NetEvent} (c : Conn) (wf : Wf (httpOf h)) :
-    Wf (httpOf (h ++ [.close c])) := by
+theorem wf_close {h : List NetEvent} (c : Conn) (wf : Wf (httpOf limits h)) :
+    Wf (httpOf limits (h ++ [.close c])) := by
   simpa [httpOf_snoc, eventsAt] using wf
 
-theorem wf_nil : Wf (httpOf []) := trivial
+theorem wf_nil : Wf (httpOf limits []) := trivial
 
 end Wandler
