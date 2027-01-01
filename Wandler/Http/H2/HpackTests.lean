@@ -311,6 +311,17 @@ def exact : Limits := { head := 215, body := 3 }
         (Frame.data 1 true (Response.refusal .bodyTooLong).body none).encode),
       .recv 7 (content true "e")] =
   [.bad ⟨7, 1⟩ .bodyTooLong, .resp ⟨7, 1⟩ (.refusal .bodyTooLong)]
+-- 8.1: "a server MAY request that the client abort transmission of a request without error by sending
+-- a RST_STREAM with an error code of NO_ERROR after sending a complete response". The client is free
+-- to send the rest all the same.
+#guard h2Run exact
+    [.recv 7 (connected (headers 1 false (upload 0) ++ content false "abcd")),
+      .send 7 (settingsOctets ++ headers 1 false (responseSection (.refusal .bodyTooLong)) ++
+        (Frame.data 1 true (Response.refusal .bodyTooLong).body none).encode ++
+        (Frame.rstStream 1 0).encode),
+      .recv 7 (content true "e" ++ headers 3 false (upload 10)),
+      .recv 7 (content true "abc")] =
+  [.bad ⟨7, 1⟩ .bodyTooLong, .resp ⟨7, 1⟩ (.refusal .bodyTooLong)]
 -- It may not before that is clear.
 #guard (h2Run exact
     [.recv 7 (connected (headers 1 false (upload 0) ++ content false "abc")),
