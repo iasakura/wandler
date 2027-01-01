@@ -75,22 +75,6 @@ func startNode(t *testing.T, name string, address string, command []string) *nod
 	return n
 }
 
-// freeAddress returns an address that nobody listens on. Its port is not one of those that the operating
-// system gives to outgoing connections: one of them could take it while the node is down.
-func freeAddress(t *testing.T) string {
-	t.Helper()
-	for range 100 {
-		address := fmt.Sprint("127.0.0.1:", 20000+rand.N(10000))
-		l, err := net.Listen("tcp", address)
-		if err == nil {
-			l.Close()
-			return address
-		}
-	}
-	t.Fatal("no free port")
-	return ""
-}
-
 // kill ends the process as kill -9 does.
 func (n *node) kill() {
 	n.mu.Lock()

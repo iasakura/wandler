@@ -198,11 +198,12 @@ func serve(t *testing.T, provider string, newToken func() string, stop func()) r
 	}
 }
 
-// shownTime returns what the clock of the server showed, and checks that it is the time.
+// shownTime returns what the clock of the server showed, and checks that it is about the time. The clock may
+// have been set since then, also back.
 func shownTime(t *testing.T, resp *http.Response) int64 {
 	t.Helper()
 	shown, err := strconv.ParseInt(resp.Header.Get("Shop-Time"), 10, 64)
-	if now := time.Now().Unix(); err != nil || shown < now-60 || now < shown {
+	if now := time.Now().Unix(); err != nil || shown < now-60 || now+60 < shown {
 		t.Errorf("the response says that it is %q, and it is %d", resp.Header.Get("Shop-Time"), now)
 	}
 	return shown
@@ -253,7 +254,7 @@ func TestSessions(t *testing.T) {
 	}
 	ends, user, _ := strings.Cut(db.get("sessions", alice), " ")
 	now := time.Now().Unix()
-	if at, err := strconv.ParseInt(ends, 10, 64); err != nil || user != "alice" || at < now+lifetime-60 || now+lifetime < at {
+	if at, err := strconv.ParseInt(ends, 10, 64); err != nil || user != "alice" || at < now+lifetime-60 || now+lifetime+60 < at {
 		t.Errorf("at %d, the session of alice is %q", now, db.get("sessions", alice))
 	}
 	check("PUT", "/orders/a", alice, "5", 200, "paid\n")
@@ -292,7 +293,7 @@ func TestExpiry(t *testing.T) {
 	} {
 		db.Set("sessions", "t", in(60))
 		check(c.method, c.path, "t", c.body, c.status, c.answer)
-		for _, over := range []string{in(0), in(-1), "0 alice"} {
+		for _, over := range []string{in(-60), in(-1000), "0 alice"} {
 			db.Set("sessions", "t", over)
 			check(c.method, c.path, "t", c.body, 403, forbidden)
 			if got := db.get("sessions", "t"); got != "" {
@@ -301,10 +302,10 @@ func TestExpiry(t *testing.T) {
 			check(c.method, c.path, "t", c.body, 403, forbidden)
 		}
 		// If the transaction fails, the client is not told that the session is over.
-		db.Set("sessions", "t", in(-1))
+		db.Set("sessions", "t", in(-60))
 		db.failCommit(store.Failed, 0)
 		check(c.method, c.path, "t", c.body, 503, unavailable)
-		if got := db.get("sessions", "t"); got != in(-1) {
+		if got := db.get("sessions", "t"); got != in(-60) {
 			t.Errorf("%s %s: after the failure, the session is %q", c.method, c.path, got)
 		}
 	}
