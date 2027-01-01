@@ -134,6 +134,32 @@ theorem wp_Write_continue_all1 (c : w64) (rs buf ss : Bytes) (n : Nat)
     simp only [Bool.false_eq_true, ↓reduceIte]
     itrivial
 
+/-- A server that keeps `httpInvAllAt limits hpack γ C` serves connections of HTTP/1.1. It gives the
+handler the same at the turn of a request as at its arrival. -/
+def Http1Conn.ofAll : Http1Conn limits C.toOrdered where
+  inv := httpInvAllAt limits hpack γ C
+  own c rs ss := ownHttp1 γ (tcpConn GF c) rs ss
+  persistent := inferInstance
+  read := wp_Read_all1 limits hpack C γ
+  write c rs buf ss n told m v bytes hss hr hm hbuf :=
+    wp_Write_all1 limits hpack C γ c rs buf ss n told m v bytes hss hr hm hbuf
+  writeContinue c rs buf ss n hss expects :=
+    wp_Write_continue_all1 limits hpack C γ c rs buf ss n hss expects
+  close := wp_Close_all limits hpack C γ
+  turn c rs buf ss n told r _ _ := by
+    iintro - Hc Hpre -
+    imodintro
+    isplitl [Hc]
+    · iexact Hc
+    · iapply (show C.toOrdered.queued ⟨tcpConn GF c, n⟩ r ⊢ C.toOrdered.pre ⟨tcpConn GF c, n⟩ r
+        from .rfl) $$ Hpre
+
+theorem Http1Conn.ofAll_inv :
+    (Http1Conn.ofAll limits hpack C γ).inv = httpInvAllAt limits hpack γ C := rfl
+
+theorem Http1Conn.ofAll_own (c : w64) (rs ss : Bytes) :
+    (Http1Conn.ofAll limits hpack C γ).own c rs ss = ownHttp1 γ (tcpConn GF c) rs ss := rfl
+
 end github_com.iasakura.wandler
 
 end proof
