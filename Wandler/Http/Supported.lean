@@ -66,10 +66,12 @@ structure Supported (message : Bytes) (tree : Rfc9112.Request) : Prop where
     ((∃ value, Fields.values tree.fields (ascii "transfer-encoding") = [value] ∧
         Bytes.toLower value = ascii "chunked") ∧
       Fields.values tree.fields (ascii "content-length") = [])
-  /-- In a chunked body: no chunk extensions, sizes of at most 16 digits, and no trailer fields. -/
-  chunks : ∀ chunks last trailers, tree.body = .chunked chunks last trailers →
-    (∀ chunk ∈ chunks, chunk.ext = [] ∧ chunk.size.length ≤ 16) ∧
-      last.ext = [] ∧ last.zeros.length ≤ 16 ∧ trailers = []
+  /-- A chunked body has at most `maxOverhead` bytes that are not its data: the sizes of the chunks,
+  their extensions, the trailer fields and the CRLFs. Any other body is its data, and has no such
+  bytes. The body is what follows the first empty line. Where there are more empty lines, the first
+  leaves the most bytes, so this is a condition on all of them. -/
+  overhead : ∀ head body : Bytes, message = head ++ crlf2 ++ body →
+    body.length ≤ tree.body.data.length + maxOverhead
 
 /-! ## Responses -/
 

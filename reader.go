@@ -1,22 +1,28 @@
 package wandler
 
-// A requestReader reads the requests that arrive on a connection. It reads a head once, and a chunk
-// of a chunked body once, and does not look at the data of a body or of a chunk before all of it has
-// arrived. So its time is proportional to the number of bytes, however they are cut into pieces.
+// A requestReader reads the requests that arrive on a connection. It reads a head once, and a line
+// and the data of a chunk once. It does not look at the data of a body or of a chunk before all of
+// it has arrived. So its time is proportional to the number of bytes, however they are cut into
+// pieces.
 type requestReader struct {
 	// buf holds the bytes that have arrived and are not read yet.
 	buf []byte
 	// If request is nil, buf starts with the head of the next request, and no empty line starts in
-	// its first searched bytes.
+	// its first searched bytes. If a line of a chunked body is next, no CRLF starts in them.
 	searched uint64
 	// If request is not nil, it is the next request, without its body. Unless chunked, the body has
 	// length bytes, and is at the start of buf.
 	request *Request
 	length  uint64
-	// If chunked, body is the data of the chunks that have been read, and buf starts with the next
-	// chunk.
+	// If chunked, body is the data of the chunks that have been read, and the rest of the chunked
+	// body may have left bytes that are not data.
 	chunked bool
 	body    []byte
+	left    uint64
+	// What buf starts with in a chunked body: the trailer fields if ended, else the data of a chunk
+	// if size is not 0, which is its length, else the first line of a chunk.
+	ended bool
+	size  uint64
 }
 
 // add adds data that has arrived.
@@ -70,6 +76,9 @@ func (in *requestReader) readHead() uint64 {
 	in.request = r
 	in.length = length
 	in.chunked = chunked
+	in.left = maxOverhead
+	in.ended = false
+	in.size = 0
 	return complete
 }
 
@@ -81,34 +90,92 @@ func (in *requestReader) readBody() (uint64, *Request) {
 	return complete, in.finish(string(in.buf[:in.length]), in.buf[in.length:])
 }
 
-// readChunks reads the chunks that have arrived. It returns request with its body if the verdict is
+// readChunks reads what has arrived of a chunked body (RFC 9112, section 7.1). Chunk extensions and
+// trailer fields are checked and dropped. It returns request with its body if the verdict is
 // complete.
 func (in *requestReader) readChunks() (uint64, *Request) {
-	for {
-		verdict, size, start := chunkSize(in.buf)
+	for !in.ended {
+		verdict := in.readChunk()
 		if verdict != complete {
 			return verdict, nil
 		}
-		rest := in.buf[start:]
-		if size == 0 {
-			verdict := chunkedEnd(rest)
-			if verdict != complete {
-				return verdict, nil
-			}
-			return complete, in.finish(string(in.body), rest[2:])
-		}
-		if size > maxBody-uint64(len(in.body)) {
-			return refused, nil
-		}
-		if uint64(len(rest)) < size+2 {
-			return needMore, nil
-		}
-		if rest[size] != '\r' || rest[size+1] != '\n' {
-			return refused, nil
-		}
-		in.body = append(in.body, rest[:size]...)
-		in.buf = rest[size+2:]
 	}
+	for {
+		verdict, line := in.readLine()
+		if verdict != complete {
+			return verdict, nil
+		}
+		if line == "" {
+			return complete, in.finish(string(in.body), in.buf)
+		}
+		_, ok := parseField(line)
+		if !ok {
+			return refused, nil
+		}
+	}
+}
+
+// readChunk reads the next part of a chunk: its first line, or its data.
+func (in *requestReader) readChunk() uint64 {
+	if in.size == 0 {
+		return in.readSize()
+	}
+	return in.readData()
+}
+
+// readSize reads the first line of a chunk, and sets ended and size.
+func (in *requestReader) readSize() uint64 {
+	verdict, line := in.readLine()
+	if verdict != complete {
+		return verdict
+	}
+	size, ok := chunkSize(line)
+	if !ok || size > maxBody-uint64(len(in.body)) {
+		return refused
+	}
+	in.ended = size == 0
+	in.size = size
+	return complete
+}
+
+// readData moves the data of a chunk from buf to body, and drops the CRLF after it.
+func (in *requestReader) readData() uint64 {
+	if uint64(len(in.buf)) < in.size+2 {
+		return needMore
+	}
+	if in.buf[in.size] != '\r' || in.buf[in.size+1] != '\n' || in.left < 2 {
+		return refused
+	}
+	in.left -= 2
+	in.body = append(in.body, in.buf[:in.size]...)
+	in.buf = in.buf[in.size+2:]
+	in.size = 0
+	return complete
+}
+
+// readLine takes a line of a chunked body from buf, and returns it without its CRLF. With the CRLF
+// it has at most left bytes: the verdict is refused for a longer one, and for bytes that can only
+// be the start of a longer one.
+func (in *requestReader) readLine() (uint64, string) {
+	n := uint64(len(in.buf))
+	end, found := lineEnd(in.buf, in.searched)
+	if !found {
+		if n >= in.left {
+			return refused, ""
+		}
+		if n > 1 {
+			in.searched = n - 1
+		}
+		return needMore, ""
+	}
+	if end+2 > in.left {
+		return refused, ""
+	}
+	line := string(in.buf[:end])
+	in.left -= end + 2
+	in.buf = in.buf[end+2:]
+	in.searched = 0
+	return complete, line
 }
 
 // finish returns request with this body. The bytes after the request are rest.
@@ -129,6 +196,17 @@ func headEnd(buf []byte, i uint64) (uint64, bool) {
 	n := uint64(len(buf))
 	for ; i+4 <= n; i++ {
 		if buf[i] == '\r' && buf[i+1] == '\n' && buf[i+2] == '\r' && buf[i+3] == '\n' {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// lineEnd finds the first CRLF of buf that starts at i or later.
+func lineEnd(buf []byte, i uint64) (uint64, bool) {
+	n := uint64(len(buf))
+	for ; i+2 <= n; i++ {
+		if buf[i] == '\r' && buf[i+1] == '\n' {
 			return i, true
 		}
 	}

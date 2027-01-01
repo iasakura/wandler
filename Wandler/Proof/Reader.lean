@@ -27,32 +27,58 @@ namespace github_com.iasakura.wandler
 /-- The reader at `p` has the bytes `bs`, which have arrived after the last request that it
 returned, and it has not found the end of a head in them. -/
 def beforeHead (p : Loc) (bs : Bytes) : IProp GF :=
-  iprop(∃ (s : GoSlice) (searched : Nat) (length : w64) (chunked : Bool),
-    p ↦ requestReader.mk s (W64 (searched : Int)) null length chunked slice.nil ∗
+  iprop(∃ (s : GoSlice) (searched : Nat) (length : w64) (chunked : Bool) (left : w64)
+      (ended : Bool) (size : w64),
+    p ↦ requestReader.mk s (W64 (searched : Int)) null length chunked slice.nil left ended size ∗
     s ↦* bs ∗ ownSliceCap w8 s (DFrac.own 1) ∗ ⌜Searched bs searched⌝)
 
 /-- The reader at `p` has the bytes `bs`. It has read the head at their start, which says that the
 body has `n` bytes, and `buf` is what follows the head. -/
 def afterHead (p : Loc) (bs : Bytes) : IProp GF :=
-  iprop(∃ (s : GoSlice) (buf : Bytes) (request : Loc) (r : Wandler.Request) (n : Nat),
-    p ↦ requestReader.mk s (W64 0) request (W64 (n : Int)) false slice.nil ∗
+  iprop(∃ (s : GoSlice) (buf : Bytes) (request : Loc) (r : Wandler.Request) (n : Nat) (left : w64)
+      (ended : Bool) (size : w64),
+    p ↦ requestReader.mk s (W64 0) request (W64 (n : Int)) false slice.nil left ended size ∗
     s ↦* buf ∗ ownSliceCap w8 s (DFrac.own 1) ∗ ownRequest request r ∗
     ⌜request ≠ null ∧ n ≤ Wandler.maxBody ∧ HeadRead bs r (.length n) buf⌝)
 
-/-- The reader at `p` has the bytes `bs`. It has read the head at their start, which says that the
-body is chunked, and chunks with the data `data`. `buf` is what follows them. -/
-def inChunks (p : Loc) (bs : Bytes) : IProp GF :=
-  iprop(∃ (s body : GoSlice) (buf data : Bytes) (request : Loc) (r : Wandler.Request)
-      (length : w64),
-    p ↦ requestReader.mk s (W64 0) request length true body ∗
+/-- The reader at `p` has read the chunked body of the request at `request` up to the state `c`.
+`buf` is what follows. If a line is next, no line ends in the first `searched` bytes of `buf`. -/
+def atChunks (p request : Loc) (searched : Nat) (c : ChunkState) (buf : Bytes) : IProp GF :=
+  iprop(∃ (s body : GoSlice) (length : w64),
+    p ↦ requestReader.mk s (W64 (searched : Int)) request length true body (W64 (c.left : Int))
+      c.ended (W64 (c.size : Int)) ∗
     s ↦* buf ∗ ownSliceCap w8 s (DFrac.own 1) ∗
-    body ↦* data ∗ ownSliceCap w8 body (DFrac.own 1) ∗ ownRequest request r ∗
-    ⌜request ≠ null ∧ ChunksRead bs r data buf⌝)
+    body ↦* c.data ∗ ownSliceCap w8 body (DFrac.own 1) ∗
+    ⌜LineSearched buf searched ∧ (c.size ≠ 0 → c.ended = false ∧ searched = 0) ∧
+      c.left ≤ Wandler.maxOverhead ∧ c.data.length + c.size ≤ Wandler.maxBody⌝)
+
+/-- The reader at `p` has the bytes `bs`. It has read the head at their start, which says that the
+body is chunked, and a part of the body. -/
+def inChunks (p : Loc) (bs : Bytes) : IProp GF :=
+  iprop(∃ (request : Loc) (searched : Nat) (c : ChunkState) (buf : Bytes) (r : Wandler.Request),
+    atChunks p request searched c buf ∗ ownRequest request r ∗
+    ⌜request ≠ null ∧ ChunksRead bs r c buf⌝)
 
 /-- The reader at `p` has the bytes `bs`, which have arrived after the last request that it
 returned. -/
 def ownReader (p : Loc) (bs : Bytes) : IProp GF :=
   iprop(beforeHead p bs ∨ afterHead p bs ∨ inChunks p bs)
+
+omit package_sem in
+/-- The fields of a reader in a chunked body. -/
+theorem atChunks_open (p request : Loc) (searched : Nat) (c : ChunkState) (buf : Bytes) :
+    (atChunks p request searched c buf : IProp GF) ⊢ ∃ s length body,
+      p ↦ requestReader.mk s (W64 (searched : Int)) request length true body (W64 (c.left : Int))
+        c.ended (W64 (c.size : Int)) ∗
+      (p ↦ requestReader.mk s (W64 (searched : Int)) request length true body (W64 (c.left : Int))
+        c.ended (W64 (c.size : Int)) -∗ atChunks p request searched c buf) := by
+  unfold atChunks
+  iintro ⟨%s, %body, %length, Hp, Hrest⟩
+  iexists s, length, body
+  iframe Hp
+  iintro Hp
+  iexists s, body, length
+  iframe
 
 /-! Slices of a slice `s`, which holds `before ++ after`. -/
 
@@ -217,36 +243,42 @@ theorem wp_requestReader_add (p : Loc) (bs : Bytes) (data : GoString) :
   wp_auto
   icases Hp with (Hp | Hp | Hp)
   · unfold beforeHead
-    icases Hp with ⟨%s, %searched, %length, %chunked, Hp, Hs, Hcap, %Hsearched⟩
+    icases Hp with ⟨%s, %searched, %length, %chunked, %left, %ended, %size, Hp, Hs, Hcap,
+      %Hsearched⟩
     wp_auto
     wp_apply wp_string_to_bytes as %bytes ⟨Hbytes, -⟩
     wp_apply wp_slice_append $$ [$Hs $Hcap $Hbytes] as %s' ⟨Hs, Hcap, -⟩
     iapply HΦ
     ileft
-    iexists s', searched, length, chunked
+    iexists s', searched, length, chunked, left, ended, size
     iframe
     ipureintro; exact Hsearched.append data
   · unfold afterHead
-    icases Hp with ⟨%s, %buf, %request, %r, %n, Hp, Hs, Hcap, Hr, ⟨%Hnull, %Hn, %Hread⟩⟩
+    icases Hp with ⟨%s, %buf, %request, %r, %n, %left, %ended, %size, Hp, Hs, Hcap, Hr,
+      ⟨%Hnull, %Hn, %Hread⟩⟩
     wp_auto
     wp_apply wp_string_to_bytes as %bytes ⟨Hbytes, -⟩
     wp_apply wp_slice_append $$ [$Hs $Hcap $Hbytes] as %s' ⟨Hs, Hcap, -⟩
     iapply HΦ
     iright; ileft
-    iexists s', buf ++ data, request, r, n
+    iexists s', buf ++ data, request, r, n, left, ended, size
     iframe
     ipureintro; exact ⟨Hnull, Hn, Hread.append data⟩
-  · unfold inChunks
-    icases Hp with ⟨%s, %body, %buf, %data', %request, %r, %length, Hp, Hs, Hcap, Hbody, Hbcap, Hr,
-      ⟨%Hnull, %Hread⟩⟩
+  · unfold inChunks atChunks
+    icases Hp with ⟨%request, %searched, %c, %buf, %r, ⟨%s, %body, %length, Hp, Hs, Hcap, Hbody,
+      Hbcap, ⟨%Hsearched, %Hc⟩⟩, Hr, ⟨%Hnull, %Hread⟩⟩
     wp_auto
     wp_apply wp_string_to_bytes as %bytes ⟨Hbytes, -⟩
     wp_apply wp_slice_append $$ [$Hs $Hcap $Hbytes] as %s' ⟨Hs, Hcap, -⟩
     iapply HΦ
     iright; iright
-    iexists s', body, buf ++ data, data', request, r, length
-    iframe
-    ipureintro; exact ⟨Hnull, Hread.append data⟩
+    iexists request, searched, c, buf ++ data, r
+    iframe Hr
+    isplitl
+    · iexists s', body, length
+      iframe
+      ipureintro; exact ⟨Hsearched.append data, Hc⟩
+    · ipureintro; exact ⟨Hnull, Hread.append data⟩
 
 theorem wp_requestReader_isEmpty (p : Loc) (bs : Bytes) :
     {{ (ownReader p bs : IProp GF) }}
@@ -257,7 +289,8 @@ theorem wp_requestReader_isEmpty (p : Loc) (bs : Bytes) :
   wp_auto
   icases Hp with (Hp | Hp | Hp)
   · iunfold beforeHead at Hp
-    icases Hp with ⟨%s, %searched, %length, %chunked, Hp, Hs, Hcap, %Hsearched⟩
+    icases Hp with ⟨%s, %searched, %length, %chunked, %left, %ended, %size, Hp, Hs, Hcap,
+      %Hsearched⟩
     icases ownSlice_len $$ Hs with %Hlen
     wp_auto
     rw [show decide (s.len = W64 0) = decide (bs = []) from decide_eq_decide.2 <| by
@@ -266,11 +299,12 @@ theorem wp_requestReader_isEmpty (p : Loc) (bs : Bytes) :
     iapply HΦ
     ileft
     unfold beforeHead
-    iexists s, searched, length, chunked
+    iexists s, searched, length, chunked, left, ended, size
     iframe
     ipureintro; exact Hsearched
   · iunfold afterHead at Hp
-    icases Hp with ⟨%s, %buf, %request, %r, %n, Hp, Hs, Hcap, Hr, ⟨%Hnull, %Hn, %Hread⟩⟩
+    icases Hp with ⟨%s, %buf, %request, %r, %n, %left, %ended, %size, Hp, Hs, Hcap, Hr,
+      ⟨%Hnull, %Hn, %Hread⟩⟩
     wp_auto
     rw [decide_false_of Hnull]
     wp_auto
@@ -278,12 +312,12 @@ theorem wp_requestReader_isEmpty (p : Loc) (bs : Bytes) :
     iapply HΦ
     iright; ileft
     unfold afterHead
-    iexists s, buf, request, r, n
+    iexists s, buf, request, r, n, left, ended, size
     iframe
     ipureintro; exact ⟨Hnull, Hn, Hread⟩
   · iunfold inChunks at Hp
-    icases Hp with ⟨%s, %body, %buf, %data, %request, %r, %length, Hp, Hs, Hcap, Hbody, Hbcap, Hr,
-      ⟨%Hnull, %Hread⟩⟩
+    icases Hp with ⟨%request, %searched, %c, %buf, %r, Hp, Hr, ⟨%Hnull, %Hread⟩⟩
+    icases atChunks_open $$ Hp with ⟨%s, %length, %body, Hp, Hback⟩
     wp_auto
     rw [decide_false_of Hnull]
     wp_auto
@@ -291,9 +325,11 @@ theorem wp_requestReader_isEmpty (p : Loc) (bs : Bytes) :
     iapply HΦ
     iright; iright
     unfold inChunks
-    iexists s, body, buf, data, request, r, length
-    iframe
-    ipureintro; exact ⟨Hnull, Hread⟩
+    iexists request, searched, c, buf, r
+    iframe Hr
+    isplitl
+    · iapply Hback $$ Hp
+    · ipureintro; exact ⟨Hnull, Hread⟩
 
 theorem wp_requestReader_readHead (p : Loc) (bs : Bytes) :
     {{ (beforeHead p bs : IProp GF) }}
@@ -304,9 +340,9 @@ theorem wp_requestReader_readHead (p : Loc) (bs : Bytes) :
         (⌜verdict = W64 2⌝ ∗ (afterHead p bs ∨ inChunks p bs)) }} := by
   wp_start as Hp
   iunfold beforeHead at Hp
-  icases Hp with ⟨%s, %searched, %length, %chunked, Hp, Hs, Hcap, %Hsearched⟩
+  icases Hp with ⟨%s, %searched, %length, %chunked, %left, %ended, %size, Hp, Hs, Hcap, %Hsearched⟩
   icases ownSlice_len $$ Hs with %Hlen
-  unfold refused needMore complete
+  unfold refused needMore complete github_com.iasakura.wandler.maxOverhead
   wp_auto
   wp_apply wp_headEnd s bs searched Hsearched $$ [$Hs] as %i %found ⟨Hs, %Hfound⟩
   cases found with
@@ -332,7 +368,7 @@ theorem wp_requestReader_readHead (p : Loc) (bs : Bytes) :
       isplitr
       · ipureintro; exact ⟨rfl, Hparse⟩
       unfold beforeHead
-      iexists s, bs.length - 3, length, chunked
+      iexists s, bs.length - 3, length, chunked, left, ended, size
       rw [show s.len - W64 3 = W64 ((bs.length - 3 : Nat) : Int) by word]
       iframe
       ipureintro; exact searched_all Hfound
@@ -343,7 +379,7 @@ theorem wp_requestReader_readHead (p : Loc) (bs : Bytes) :
       isplitr
       · ipureintro; exact ⟨rfl, Hparse⟩
       unfold beforeHead
-      iexists s, searched, length, chunked
+      iexists s, searched, length, chunked, left, ended, size
       iframe
       ipureintro; exact Hsearched
   | true =>
@@ -391,7 +427,7 @@ theorem wp_requestReader_readHead (p : Loc) (bs : Bytes) :
   | false =>
     ileft
     unfold afterHead
-    iexists _, rest, request, r, n
+    iexists _, rest, request, r, n, _, _, _
     iframe
     ipureintro
     refine ⟨Hnull, Hn rfl, head, ?_, by omega, Hread⟩
@@ -400,20 +436,28 @@ theorem wp_requestReader_readHead (p : Loc) (bs : Bytes) :
     have Hhead : HeadRead (head ++ crlf2 ++ rest) r .chunked rest :=
       ⟨head, by rw [List.append_assoc, ← Hbs]; exact Hsplit, by omega, Hread⟩
     iright
-    unfold inChunks
-    iexists _, slice.nil, rest, [], request, r, W64 (n : Int)
-    iframe
-    isplitl []
-    · iapply ownSlice_nil
-    isplitl []
-    · iapply ownSliceCap_nil
-    ipureintro; exact ⟨Hnull, Hhead.chunksRead⟩
+    unfold inChunks atChunks
+    iexists request, 0, .start, rest, r
+    iframe Hr
+    isplitl
+    · iexists _, slice.nil, W64 (n : Int)
+      rw [show W64 ((ChunkState.start.left : Nat) : Int) = W64 1048576 from rfl,
+        show W64 ((ChunkState.start.size : Nat) : Int) = W64 0 from rfl,
+        show ChunkState.start.ended = false from rfl, show ChunkState.start.data = [] from rfl]
+      iframe
+      isplitl []
+      · iapply ownSlice_nil
+      isplitl []
+      · iapply ownSliceCap_nil
+      ipureintro
+      exact ⟨lineSearched_zero _, fun _ => ⟨rfl, rfl⟩, Nat.le_refl _, Nat.zero_le _⟩
+    · ipureintro; exact ⟨Hnull, Hhead.chunksRead⟩
 
 /-- `finish` gives the request its body. The reader goes on with what follows it. -/
-theorem wp_requestReader_finish (p request : Loc) (s sbody srest : GoSlice) (length : w64)
-    (chunked : Bool) (r : Wandler.Request) (body : GoString) (rest : Bytes) :
-    {{ (p ↦ requestReader.mk s (W64 0) request length chunked sbody ∗ ownRequest request r ∗
-        srest ↦* rest ∗ ownSliceCap w8 srest (DFrac.own 1) : IProp GF) }}
+theorem wp_requestReader_finish (p request : Loc) (s sbody srest : GoSlice) (length left size : w64)
+    (chunked ended : Bool) (r : Wandler.Request) (body : GoString) (rest : Bytes) :
+    {{ (p ↦ requestReader.mk s (W64 0) request length chunked sbody left ended size ∗
+        ownRequest request r ∗ srest ↦* rest ∗ ownSliceCap w8 srest (DFrac.own 1) : IProp GF) }}
       (App (App (Val (p @!! go.GoType.PointerType requestReader.ty @!! go!"finish")) (Val #body))
         (Val #srest))
     {{ RET #request; ownRequest request { r with body } ∗ beforeHead p rest }} := by
@@ -430,7 +474,7 @@ theorem wp_requestReader_finish (p request : Loc) (s sbody srest : GoSlice) (len
     isplitl [Hr Hfields]
     · iexists fields, addr; iframe
     unfold beforeHead
-    iexists slice.nil, 0, length, chunked
+    iexists slice.nil, 0, length, chunked, left, ended, size
     iframe
     isplitl []
     · iapply ownSlice_nil
@@ -444,7 +488,7 @@ theorem wp_requestReader_finish (p request : Loc) (s sbody srest : GoSlice) (len
     isplitl [Hr Hfields]
     · iexists fields, addr; iframe
     unfold beforeHead
-    iexists srest, 0, length, chunked
+    iexists srest, 0, length, chunked, left, ended, size
     iframe
     ipureintro; exact searched_zero _
 
@@ -459,7 +503,8 @@ theorem wp_requestReader_readBody (p : Loc) (bs : Bytes) :
         | .done r rest => ⌜verdict = W64 2⌝ ∗ ownRequest request r ∗ ownReader p rest }} := by
   wp_start as Hp
   iunfold afterHead at Hp
-  icases Hp with ⟨%s, %buf, %request, %r, %n, Hp, Hs, Hcap, Hr, ⟨%Hnull, %Hn, %Hread⟩⟩
+  icases Hp with ⟨%s, %buf, %request, %r, %n, %left, %ended, %size, Hp, Hs, Hcap, Hr,
+    ⟨%Hnull, %Hn, %Hread⟩⟩
   icases ownSlice_len $$ Hs with %Hlen
   icases ownSliceCap_wf $$ Hcap with %Hwf
   have Hn' := Hn
@@ -494,12 +539,415 @@ theorem wp_requestReader_readBody (p : Loc) (bs : Bytes) :
     · ipureintro; rfl
     iright; ileft
     unfold afterHead
-    iexists s, buf, request, r, n
+    iexists s, buf, request, r, n, left, ended, size
     iframe
     ipureintro; exact ⟨Hnull, Hn, Hread⟩
 
-/-- `readChunks` gives the verdict of `parseRequest`: the head and some chunks have been read, and
-it reads the others that have arrived. -/
+/-! ### A chunked body -/
+
+theorem wp_lineEnd (s : GoSlice) (buf : Bytes) (n : Nat) (h : LineSearched buf n) :
+    {{ (s ↦* buf : IProp GF) }}
+      (App (App (Val (@! lineEnd)) (Val #s)) (Val #(W64 (n : Int))))
+    {{ (i : Nat) (found : Bool), RET (PairV #(W64 (i : Int)) #found);
+        s ↦* buf ∗ ⌜if found then
+          ∃ line rest, cutCrlf buf = some (line, rest) ∧ i = line.length ∧
+            buf = line ++ (crlf ++ rest)
+          else cutCrlf buf = none⌝ }} := by
+  wp_start as Hs
+  icases ownSlice_len $$ Hs with %Hlen
+  wp_auto
+  ihave HI : (∃ i : Nat, "i" ∷ i_ptr ↦ W64 (i : Int) ∗ "Hs" ∷ s ↦* buf ∗
+      "%Hi" ∷ ⌜LineSearched buf i⌝ : IProp GF) $$ [i Hs]
+  · iexists n
+    iframe
+    ipureintro; exact h
+  wp_for HI
+  have Hle := Hi.le
+  by_cases h2 : i + 2 ≤ buf.length
+  · obtain ⟨before, b, c, after, rfl, rfl⟩ :
+        ∃ before b c after, buf = before ++ b :: c :: after ∧ i = before.length := by
+      have : 2 ≤ (buf.drop i).length := by simp; omega
+      match hd : buf.drop i, this with
+      | b :: c :: after, _ =>
+        exact ⟨buf.take i, b, c, after, by rw [← hd, List.take_append_drop], by simp; omega⟩
+    have Hat (k : Nat) :
+        (before ++ b :: c :: after)[before.length + k]? = (b :: c :: after)[k]? := by
+      rw [List.getElem?_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left]
+    rw [loop_on (by word)]
+    wp_auto
+    wp_join (v := #(decide ([b, c] = crlf))) at (if: _ then _ else #false) with [buf i Hs]
+    · rw [ite_eq_left (by word)]
+      wp_apply wp_load_slice_index s _ _ _ b (by word) $$ [$Hs] as Hs
+      · ipureintro
+        rw [show (sint.Z (W64 (before.length : Int))).toNat = before.length + 0 by word, Hat]; rfl
+      by_cases hb : b = W8 13
+      case neg =>
+        rw [decide_false_of hb]; wp_auto
+        iframe; ipureintro
+        exact congrArg _ (decide_false_of fun h => hb (List.cons.inj h).1).symm
+      rw [decide_true_of hb]; wp_auto
+      rw [ite_eq_left (by word)]
+      wp_apply wp_load_slice_index s _ _ _ c (by word) $$ [$Hs] as Hs
+      · ipureintro
+        rw [show (sint.Z (W64 (before.length : Int) + W64 1)).toNat = before.length + 1 by word,
+          Hat]
+        rfl
+      iframe; ipureintro
+      exact congrArg _ (decide_eq_decide.2 (by rw [hb]; simp [crlf]))
+    by_cases hc : [b, c] = crlf
+    · rw [decide_true_of hc]
+      wp_auto
+      wp_for_post
+      iapply HΦ
+      iframe
+      ipureintro
+      have Hbuf : before ++ b :: c :: after = before ++ (crlf ++ after) := by rw [← hc]; rfl
+      rw [Hbuf] at Hi ⊢
+      exact ⟨before, after, Hi.found, rfl, rfl⟩
+    · rw [decide_false_of hc]
+      wp_auto
+      wp_for_post
+      iframe
+      iexists before.length + 1
+      rw [show W64 (before.length : Int) + W64 1 = W64 ((before.length + 1 : Nat) : Int) by word]
+      iframe
+      ipureintro; exact Hi.step hc
+  · rw [loop_off (by word)]
+    wp_auto
+    iapply HΦ
+    iframe
+    ipureintro; exact Hi.none (by omega)
+
+/-- `readLine` gives the verdict of the Lean one on what follows the state `c`. It takes the line,
+and counts it. -/
+theorem wp_requestReader_readLine (p request : Loc) (searched : Nat) (c : ChunkState) (buf : Bytes)
+    (hsize : c.size = 0) :
+    {{ (atChunks p request searched c buf : IProp GF) }}
+      (App (Val (p @!! go.GoType.PointerType requestReader.ty @!! go!"readLine")) (Val #()))
+    {{ (verdict : w64) (line : GoString), RET (PairV #verdict #line);
+        match Wandler.readLine c.left buf with
+        | .more => ⌜verdict = W64 0⌝ ∗ ∃ searched, atChunks p request searched c buf
+        | .bad => ⌜verdict = W64 1⌝
+        | .done line' rest => ⌜verdict = W64 2 ∧ line = line'⌝ ∗
+            atChunks p request 0 (c.afterLine line.length) rest }} := by
+  wp_start as Hp
+  unfold atChunks
+  icases Hp with ⟨%s, %body, %length, Hp, Hs, Hcap, Hbody, Hbcap,
+    ⟨%Hsearched, %Hzero, %Hleft, %Hdata⟩⟩
+  icases ownSlice_len $$ Hs with %Hlen
+  icases ownSliceCap_wf $$ Hcap with %Hwf
+  have Hleft' := Hleft
+  unfold Wandler.maxOverhead at Hleft'
+  unfold refused needMore complete Wandler.readLine
+  wp_auto
+  wp_apply wp_lineEnd s buf searched Hsearched $$ [$Hs] as %i %found ⟨Hs, %Hfound⟩
+  cases found with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at Hfound
+    rw [Hfound]
+    wp_auto
+    by_cases Hlong : c.left ≤ buf.length
+    · rw [ite_eq_left Hlong, decide_true_of (by word)]
+      wp_auto
+      iapply HΦ
+      ipureintro; rfl
+    rw [ite_eq_right Hlong, decide_false_of (by word)]
+    wp_auto
+    by_cases Hshort : 1 < buf.length
+    · rw [decide_true_of (by word)]
+      wp_auto
+      iapply HΦ
+      isplitr
+      · ipureintro; rfl
+      iexists buf.length - 1, s, body, length
+      rw [show s.len - W64 1 = W64 ((buf.length - 1 : Nat) : Int) by word]
+      iframe
+      ipureintro
+      exact ⟨lineSearched_all Hfound, fun h => absurd hsize h, Hleft, Hdata⟩
+    · rw [decide_false_of (by word)]
+      wp_auto
+      iapply HΦ
+      isplitr
+      · ipureintro; rfl
+      iexists searched, s, body, length
+      iframe
+      ipureintro; exact ⟨Hsearched, Hzero, Hleft, Hdata⟩
+  | true =>
+  simp only [↓reduceIte] at Hfound
+  obtain ⟨line, rest, Hcut, rfl, rfl⟩ := Hfound
+  rw [Hcut]
+  have Hlen' := Hlen
+  simp only [List.length_append, show crlf.length = 2 from rfl] at Hlen'
+  dsimp only
+  wp_auto
+  by_cases Hlong : c.left < line.length + 2
+  · rw [ite_eq_right (by omega), decide_true_of (by word)]
+    wp_auto
+    iapply HΦ
+    ipureintro; rfl
+  rw [ite_eq_left (by omega), decide_false_of (by word)]
+  wp_auto
+  rw [ite_eq_left (by word)]
+  wp_apply wp_string_before s line _ (W64 (line.length : Int)) (by word) $$ [$Hs] as Hs
+  rw [ite_eq_left (by word)]
+  wp_auto
+  rw [← List.append_assoc]
+  icases ownSlice_after s (line ++ crlf) rest (W64 (line.length : Int) + W64 2)
+    (by simp only [List.length_append, show crlf.length = 2 from rfl]; word) $$ [$Hs $Hcap]
+    with ⟨Hs, Hcap⟩
+  iapply HΦ
+  isplitr
+  · ipureintro; exact ⟨rfl, rfl⟩
+  iexists _, body, length
+  rw [show W64 (c.left : Int) - (W64 (line.length : Int) + W64 2) =
+    W64 ((c.left - (line.length + 2) : Nat) : Int) by word]
+  dsimp only [ChunkState.afterLine]
+  iframe
+  ipureintro
+  exact ⟨lineSearched_zero _, fun h => absurd hsize h, Nat.le_trans (Nat.sub_le _ _) Hleft, Hdata⟩
+
+/-- What a method leaves that reads the next part of a chunked body, from the state `c` at `buf`,
+and returns `verdict`. -/
+def partRead (p request : Loc) (c : ChunkState) (buf : Bytes) (verdict : w64) : IProp GF :=
+  iprop((⌜verdict = W64 0 ∧ c.read buf = .more⌝ ∗ ∃ searched, atChunks p request searched c buf) ∨
+    ⌜verdict = W64 1 ∧ c.read buf = .bad⌝ ∨
+    ∃ (next : ChunkState) (rest : Bytes), ⌜verdict = W64 2 ∧ c.Step buf next rest⌝ ∗
+      atChunks p request 0 next rest)
+
+theorem wp_requestReader_readSize (p request : Loc) (searched left : Nat) (data buf : Bytes) :
+    {{ (atChunks p request searched ⟨false, 0, left, data⟩ buf : IProp GF) }}
+      (App (Val (p @!! go.GoType.PointerType requestReader.ty @!! go!"readSize")) (Val #()))
+    {{ (verdict : w64), RET #verdict;
+        partRead p request ⟨false, 0, left, data⟩ buf verdict }} := by
+  wp_start as Hp
+  have Hread : ChunkState.read ⟨false, 0, left, data⟩ buf = Wandler.readChunks left data buf := rfl
+  rw [readChunks_eq] at Hread
+  unfold partRead refused complete github_com.iasakura.wandler.maxBody
+  wp_auto
+  wp_apply wp_requestReader_readLine _ _ _ _ _ rfl $$ Hp as %verdict %line Hline
+  cases Hl : Wandler.readLine left buf with
+  | more =>
+    rw [Hl] at Hread
+    dsimp only
+    icases Hline with ⟨%Hverdict, Hp⟩
+    subst Hverdict
+    wp_auto
+    iapply HΦ
+    ileft
+    iframe Hp
+    ipureintro; exact ⟨rfl, Hread⟩
+  | bad =>
+    rw [Hl] at Hread
+    dsimp only
+    icases Hline with %Hverdict
+    subst Hverdict
+    wp_auto
+    iapply HΦ
+    iright; ileft
+    ipureintro; exact ⟨rfl, Hread⟩
+  | done line' rest =>
+  rw [Hl] at Hread
+  dsimp only at Hread ⊢
+  icases Hline with ⟨⟨%Hverdict, %Hsame⟩, Hp⟩
+  subst Hverdict Hsame
+  wp_auto
+  wp_apply wp_chunkSize as %n %ok %Hsize
+  unfold atChunks
+  icases Hp with ⟨%s, %body, %length, Hp, Hs, Hcap, Hbody, Hbcap,
+    ⟨%Hsearched, %Hzero, %Hleft, %Hdata⟩⟩
+  icases ownSlice_len $$ Hbody with %Hblen
+  unfold Wandler.maxBody at Hsize Hread Hdata
+  dsimp only [ChunkState.afterLine] at Hdata Hleft Hblen ⊢
+  cases ok with
+  | false =>
+    wp_auto
+    iapply HΦ
+    iright; ileft
+    ipureintro
+    refine ⟨rfl, Hread.trans ?_⟩
+    cases Hs : readChunkSize line with
+    | none => rfl
+    | some size =>
+      have Hbig : 1048576 < size := Hsize size Hs
+      dsimp only
+      rw [ite_eq_right (by omega), ite_eq_left (by omega)]
+  | true =>
+  obtain ⟨size, Hsize, rfl, Hbound⟩ : ∃ size, readChunkSize line = some size ∧
+    n = W64 (size : Int) ∧ size ≤ 1048576 := Hsize
+  rw [Hsize] at Hread
+  dsimp only at Hread
+  wp_auto
+  by_cases Hmax : 1048576 < data.length + size
+  · rw [decide_true_of (by word)]
+    wp_auto
+    iapply HΦ
+    iright; ileft
+    ipureintro
+    exact ⟨rfl, Hread.trans (by rw [ite_eq_right (by omega), ite_eq_left Hmax])⟩
+  rw [decide_false_of (by word)]
+  wp_auto
+  iapply HΦ
+  iright; iright
+  iexists ⟨decide (size = 0), size, left - (line.length + 2), data⟩, rest
+  isplitr
+  · ipureintro
+    exact ⟨rfl, ChunkState.step_size Hl Hsize (by unfold Wandler.maxBody; omega)⟩
+  iexists s, body, length
+  rw [show decide (W64 (size : Int) = W64 0) = decide (size = 0) from
+    decide_eq_decide.2 (by constructor <;> intro h <;> word)]
+  iframe Hp
+  iframe
+  ipureintro
+  exact ⟨Hsearched, fun h => ⟨decide_false_of h, rfl⟩, Hleft,
+    by unfold Wandler.maxBody; dsimp only; omega⟩
+
+theorem wp_requestReader_readData (p request : Loc) (searched size left : Nat) (data buf : Bytes)
+    (hsize : size ≠ 0) :
+    {{ (atChunks p request searched ⟨false, size, left, data⟩ buf : IProp GF) }}
+      (App (Val (p @!! go.GoType.PointerType requestReader.ty @!! go!"readData")) (Val #()))
+    {{ (verdict : w64), RET #verdict;
+        partRead p request ⟨false, size, left, data⟩ buf verdict }} := by
+  wp_start as Hp
+  have Hread : ChunkState.read ⟨false, size, left, data⟩ buf = readData size left data buf := by
+    simp only [ChunkState.read, Bool.false_eq_true, ↓reduceIte, hsize]
+  unfold readData at Hread
+  unfold partRead refused needMore complete atChunks
+  icases Hp with ⟨%s, %body, %length, Hp, Hs, Hcap, Hbody, Hbcap,
+    ⟨%Hsearched, %Hzero, %Hleft, %Hdata⟩⟩
+  obtain rfl : searched = 0 := (Hzero hsize).2
+  icases ownSlice_len $$ Hs with %Hlen
+  icases ownSliceCap_wf $$ Hcap with %Hwf
+  have Hdata' := Hdata
+  have Hleft' := Hleft
+  unfold Wandler.maxBody at Hdata'
+  unfold Wandler.maxOverhead at Hleft'
+  dsimp only at Hdata Hdata' Hleft Hleft' ⊢
+  wp_auto
+  by_cases Hshort : buf.length < size + 2
+  · rw [decide_true_of (by word)]
+    wp_auto
+    iapply HΦ
+    ileft
+    isplitr
+    · ipureintro; exact ⟨rfl, Hread.trans (ite_eq_left Hshort)⟩
+    iexists 0, s, body, length
+    iframe
+    ipureintro; exact ⟨Hsearched, Hzero, Hleft, Hdata⟩
+  rw [ite_eq_right Hshort] at Hread
+  rw [decide_false_of (by word)]
+  wp_auto
+  obtain ⟨chunk, b, b', after, rfl, rfl⟩ := chunk_split (Nat.le_of_not_lt Hshort)
+  simp only [List.length_append, List.length_cons] at Hlen
+  rw [show ((chunk ++ b :: b' :: after).drop chunk.length).take 2 = [b, b'] by simp] at Hread
+  have Hat (k : Nat) :
+      (chunk ++ b :: b' :: after)[chunk.length + k]? = (b :: b' :: after)[k]? := by
+    rw [List.getElem?_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left]
+  rw [ite_eq_left (by word)]
+  wp_apply wp_load_slice_index s _ _ _ b (by word) $$ [$Hs] as Hs
+  · ipureintro
+    rw [show (sint.Z (W64 (chunk.length : Int))).toNat = chunk.length + 0 by word, Hat]; rfl
+  by_cases Hb : b = W8 13
+  case neg =>
+    rw [decide_false_of Hb]
+    wp_auto
+    iapply HΦ
+    iright; ileft
+    ipureintro; exact ⟨rfl, Hread.trans (ite_eq_right fun h => Hb (List.cons.inj h).1)⟩
+  rw [decide_true_of Hb]
+  wp_auto
+  rw [ite_eq_left (by word)]
+  wp_apply wp_load_slice_index s _ _ _ b' (by word) $$ [$Hs] as Hs
+  · ipureintro
+    rw [show (sint.Z (W64 (chunk.length : Int) + W64 1)).toNat = chunk.length + 1 by word, Hat]
+    rfl
+  by_cases Hb' : b' = W8 10
+  case neg =>
+    rw [decide_false_of Hb']
+    wp_auto
+    iapply HΦ
+    iright; ileft
+    ipureintro
+    exact ⟨rfl, Hread.trans (ite_eq_right fun h => Hb' (List.cons.inj (List.cons.inj h).2).1)⟩
+  rw [decide_true_of Hb']
+  wp_auto
+  subst Hb Hb'
+  rw [ite_eq_left (show [W8 13, W8 10] = crlf from rfl)] at Hread
+  by_cases Hover : left < 2
+  · rw [decide_true_of (by word)]
+    wp_auto
+    iapply HΦ
+    iright; ileft
+    ipureintro
+    refine ⟨rfl, Hread.trans ?_⟩
+    rw [show left - 2 = 0 by omega, readChunks_eq, readLine_zero]
+  rw [decide_false_of (by word)]
+  wp_auto
+  icases ownSlice_wf $$ Hs with %Hswf
+  have hsplit := ownSlice_split_all (GF := GF) (W64 (chunk.length : Int)) s (DFrac.own 1)
+    (chunk ++ (crlf ++ after)) (by word)
+  rw [show sint.nat (W64 (chunk.length : Int)) = chunk.length by word, List.take_left,
+    List.drop_left] at hsplit
+  rw [ite_eq_left (by word),
+    show chunk ++ W8 13 :: W8 10 :: after = chunk ++ (crlf ++ after) from rfl]
+  icases hsplit.1 $$ Hs with ⟨Hchunk, Hrest⟩
+  wp_auto
+  wp_apply wp_slice_append $$ [$Hbody $Hbcap $Hchunk] as %body' ⟨Hbody, Hbcap, Hchunk⟩
+  ihave Hs := hsplit.2 $$ [$Hchunk $Hrest]
+  rw [ite_eq_left (by word)]
+  wp_auto
+  rw [← List.append_assoc]
+  icases ownSlice_after s (chunk ++ crlf) after (W64 (chunk.length : Int) + W64 2)
+    (by rw [List.length_append, show crlf.length = 2 from rfl]; word) $$ [$Hs $Hcap]
+    with ⟨Hs, Hcap⟩
+  iapply HΦ
+  iright; iright
+  iexists ⟨false, 0, left - 2, data ++ chunk⟩, after
+  isplitr
+  · ipureintro
+    rw [List.append_assoc]
+    exact ⟨rfl, ChunkState.step_data hsize⟩
+  iexists _, body', length
+  rw [show W64 (left : Int) - W64 2 = W64 ((left - 2 : Nat) : Int) by word]
+  iframe Hp
+  iframe
+  ipureintro
+  refine ⟨lineSearched_zero _, fun h => absurd rfl h, ?_, ?_⟩
+  · dsimp only; omega
+  · simp only [List.length_append]; omega
+
+theorem wp_requestReader_readChunk (p request : Loc) (searched : Nat) (c : ChunkState)
+    (buf : Bytes) (hended : c.ended = false) :
+    {{ (atChunks p request searched c buf : IProp GF) }}
+      (App (Val (p @!! go.GoType.PointerType requestReader.ty @!! go!"readChunk")) (Val #()))
+    {{ (verdict : w64), RET #verdict; partRead p request c buf verdict }} := by
+  wp_start as Hp
+  obtain ⟨ended, size, left, data⟩ := c
+  obtain rfl : ended = false := hended
+  ihave %Hsize : (⌜size < 2 ^ 32⌝ : IProp GF) $$ [Hp]
+  · unfold atChunks
+    icases Hp with ⟨%s, %body, %length, -, -, -, -, -, ⟨-, -, -, %Hdata⟩⟩
+    ipureintro
+    unfold Wandler.maxBody at Hdata
+    dsimp only at Hdata
+    omega
+  icases atChunks_open $$ Hp with ⟨%s, %length, %body, Hp, Hback⟩
+  wp_auto
+  ihave Hp := Hback $$ Hp
+  by_cases Hzero : size = 0
+  · subst Hzero
+    rw [decide_true_of (show W64 ((0 : Nat) : Int) = W64 0 from rfl)]
+    wp_auto
+    wp_apply wp_requestReader_readSize $$ Hp as %verdict H
+    iapply HΦ
+    iexact H
+  · rw [decide_false_of (by word)]
+    wp_auto
+    wp_apply wp_requestReader_readData _ _ _ _ _ _ _ Hzero $$ Hp as %verdict H
+    iapply HΦ
+    iexact H
+
+/-- `readChunks` gives the verdict of `parseRequest`: the head and a part of the body have been
+read, and it reads the other parts that have arrived. -/
 theorem wp_requestReader_readChunks (p : Loc) (bs : Bytes) :
     {{ (inChunks p bs : IProp GF) }}
       (App (Val (p @!! go.GoType.PointerType requestReader.ty @!! go!"readChunks")) (Val #()))
@@ -509,23 +957,82 @@ theorem wp_requestReader_readChunks (p : Loc) (bs : Bytes) :
         | .bad => ⌜verdict = W64 1⌝
         | .done r rest => ⌜verdict = W64 2⌝ ∗ ownRequest request r ∗ ownReader p rest }} := by
   wp_start as Hp
-  unfold needMore refused complete ownReader
+  unfold refused complete ownReader
   wp_auto
   irename «in» => Hin
   wp_for Hp
-  icases Hp with ⟨Hp, Hs, Hcap, Hbody, Hbcap, Hr, ⟨%Hnull, %Hread⟩⟩
-  icases ownSlice_len $$ Hs with %Hlen
-  icases ownSliceCap_wf $$ Hcap with %Hwf
-  icases ownSlice_len $$ Hbody with %Hblen
-  have Hparse := Hread.parse
-  rw [readChunks_eq] at Hparse
+  icases Hp with ⟨Hp, Hr, ⟨%Hnull, %Hread⟩⟩
+  icases atChunks_open $$ Hp with ⟨%s, %length, %body, Hp, Hback⟩
+  cases Hended : c.ended with
+  | false =>
+    wp_auto
+    rw [loop_true]
+    wp_auto
+    ihave Hp := Hback $$ Hp
+    wp_apply wp_requestReader_readChunk _ _ _ _ _ Hended $$ Hp as %verdict Hpart
+    unfold partRead
+    icases Hpart with (⟨⟨%Hverdict, %Hmore⟩, ⟨%searched', Hp⟩⟩ | ⟨%Hverdict, %Hbad⟩ |
+      ⟨%next, %rest, ⟨%Hverdict, %Hstep⟩, Hp⟩)
+    · subst Hverdict
+      wp_auto
+      wp_for_post
+      iapply HΦ
+      rw [Hread.parse, Hmore]
+      dsimp only [Parse.asBodyOf]
+      isplitr
+      · ipureintro; rfl
+      iright; iright
+      unfold inChunks
+      iexists request, searched', c, buf, r
+      iframe
+      ipureintro; exact ⟨Hnull, Hread⟩
+    · subst Hverdict
+      wp_auto
+      wp_for_post
+      iapply HΦ
+      rw [Hread.parse, Hbad]
+      dsimp only [Parse.asBodyOf]
+      ipureintro; rfl
+    · subst Hverdict
+      wp_auto
+      wp_for_post
+      iframe
+      unfold inChunks
+      iexists request, 0, next, rest, r
+      iframe
+      ipureintro; exact ⟨Hnull, Hread.next Hstep⟩
+  | true =>
   wp_auto
-  wp_apply wp_chunkSize $$ [$Hs] as %verdict %n %start ⟨Hs, %Hsize⟩
-  cases Hline : Wandler.readChunkSize buf with
+  rw [loop_false]
+  wp_auto
+  ihave Hp := Hback $$ Hp
+  ihave %Hsize : (⌜c.size = 0⌝ : IProp GF) $$ [Hp]
+  · unfold atChunks
+    icases Hp with ⟨%s, %body, %length, -, -, -, -, -, ⟨-, %Hzero, -, -⟩⟩
+    ipureintro
+    refine Decidable.byContradiction fun h => ?_
+    have := (Hzero h).1
+    rw [Hended] at this; cases this
+  ihave HI : (∃ (searched : Nat) (c : ChunkState) (buf : Bytes),
+      "Hin" ∷ in_ptr ↦ p ∗ "Hp" ∷ atChunks p request searched c buf ∗
+      "%Hc" ∷ ⌜c.ended = true ∧ c.size = 0 ∧ ChunksRead bs r c buf⌝ : IProp GF) $$ [Hin Hp]
+  · iexists searched, c, buf
+    iframe
+    ipureintro; exact ⟨Hended, Hsize, Hread⟩
+  clear Hended Hsize Hread
+  clear searched c buf
+  wp_for HI
+  obtain ⟨Hended, Hsize, Hread⟩ := Hc
+  have Hparse := Hread.parse
+  rw [show c.read buf = Wandler.readTrailers c.left c.data buf by
+    simp only [ChunkState.read, Hended, ↓reduceIte], readTrailers_eq] at Hparse
+  wp_apply wp_requestReader_readLine _ _ _ _ _ Hsize $$ Hp as %verdict %line Hline
+  cases Hl : Wandler.readLine c.left buf with
   | more =>
-    rw [Hline] at Hsize Hparse
-    dsimp only [Parse.asBodyOf] at Hparse
-    obtain rfl : verdict = W64 0 := Hsize
+    rw [Hl] at Hparse
+    dsimp only [Parse.asBodyOf] at Hparse ⊢
+    icases Hline with ⟨%Hverdict, ⟨%searched', Hp⟩⟩
+    subst Hverdict
     wp_auto
     wp_for_post
     iapply HΦ
@@ -534,226 +1041,109 @@ theorem wp_requestReader_readChunks (p : Loc) (bs : Bytes) :
     · ipureintro; rfl
     iright; iright
     unfold inChunks
-    iexists s, body, buf, data, request, r, length
+    iexists request, searched', c, buf, r
     iframe
     ipureintro; exact ⟨Hnull, Hread⟩
   | bad =>
-    rw [Hline] at Hsize Hparse
-    dsimp only [Parse.asBodyOf] at Hparse
-    obtain rfl : verdict = W64 1 := Hsize
+    rw [Hl] at Hparse
+    dsimp only [Parse.asBodyOf] at Hparse ⊢
+    icases Hline with %Hverdict
+    subst Hverdict
     wp_auto
     wp_for_post
     iapply HΦ
     rw [Hparse]
     ipureintro; rfl
-  | done size rest =>
-    rw [Hline] at Hsize Hparse
-    obtain ⟨rfl, rfl, Hlt, line, rfl, rfl⟩ := Hsize
-    dsimp only at Hparse
-    rw [List.length_append] at Hlen
-    have Hstart : sint.Z (W64 (line.length : Int)) = (line.length : Int) := by word
+  | done line' rest =>
+  rw [Hl] at Hparse
+  dsimp only at Hparse ⊢
+  icases Hline with ⟨⟨%Hverdict, %Hsame⟩, Hp⟩
+  subst Hverdict Hsame
+  wp_auto
+  by_cases Hempty : line = []
+  · rw [ite_eq_left Hempty] at Hparse
+    dsimp only [Parse.asBodyOf] at Hparse
+    erw [decide_true_of Hempty]
+    unfold atChunks
+    dsimp only [ChunkState.afterLine]
+    icases Hp with ⟨%s, %body, %length, Hp, Hs, Hcap, Hbody, Hbcap, -⟩
     wp_auto
-    rw [ite_eq_left (by word)]
+    wp_apply wp_bytes_to_string body c.data _ $$ [$Hbody] as Hbody
+    wp_apply wp_requestReader_finish $$ [$Hp $Hr $Hs $Hcap] as ⟨Hr, Hp⟩
+    wp_for_post
+    iapply HΦ
+    rw [Hparse]
+    isplitr
+    · ipureintro; rfl
+    isplitl [Hr]
+    · iexact Hr
+    ileft; iexact Hp
+  rw [ite_eq_right Hempty] at Hparse
+  erw [decide_false_of Hempty]
+  wp_auto
+  wp_apply wp_parseField as %field %ok %Hfield
+  cases ok with
+  | false =>
+    have Hfield : readField line = none := Hfield
+    rw [Hfield] at Hparse
+    simp only [Option.isSome, Bool.false_eq_true, ↓reduceIte, Parse.asBodyOf] at Hparse
     wp_auto
-    by_cases Hzero : size = 0
-    · -- the last chunk
-      subst Hzero
-      rw [ite_eq_left rfl] at Hparse
-      rw [decide_true_of (show W64 ((0 : Nat) : Int) = W64 0 from rfl)]
-      have hsplit := ownSlice_split_all (GF := GF) (W64 (line.length : Int)) s (DFrac.own 1)
-        (line ++ rest) (by word)
-      rw [show sint.nat (W64 (line.length : Int)) = line.length by word, List.take_left,
-        List.drop_left] at hsplit
-      icases hsplit.1 $$ Hs with ⟨Hfirst, Hrest⟩
-      wp_auto
-      wp_apply wp_chunkedEnd _ data rest $$ [$Hrest] as %verdict ⟨Hrest, %Hend⟩
-      ihave Hs := hsplit.2 $$ [$Hfirst $Hrest]
-      cases Hlast : Wandler.readEnd data rest with
-      | more =>
-        rw [Hlast] at Hend Hparse
-        dsimp only [Parse.asBodyOf] at Hparse
-        obtain rfl : verdict = W64 0 := Hend
-        wp_auto
-        wp_for_post
-        iapply HΦ
-        rw [Hparse]
-        isplitr
-        · ipureintro; rfl
-        iright; iright
-        unfold inChunks
-        iexists s, body, line ++ rest, data, request, r, length
-        iframe
-        ipureintro; exact ⟨Hnull, Hread⟩
-      | bad =>
-        rw [Hlast] at Hend Hparse
-        dsimp only [Parse.asBodyOf] at Hparse
-        obtain rfl : verdict = W64 1 := Hend
-        wp_auto
-        wp_for_post
-        iapply HΦ
-        rw [Hparse]
-        ipureintro; rfl
-      | done data' after =>
-        rw [Hlast] at Hend Hparse
-        dsimp only [Parse.asBodyOf] at Hparse
-        obtain ⟨rfl, rfl, rfl⟩ := Hend
-        rw [List.length_append, show crlf.length = 2 from rfl] at Hlen
-        wp_auto
-        wp_apply wp_bytes_to_string body data' _ $$ [$Hbody] as Hbody
-        icases ownSlice_after s line (crlf ++ after) _ Hstart $$ [$Hs $Hcap] with ⟨Hs, Hcap⟩
-        rw [ite_eq_left (by word)]
-        wp_auto
-        icases ownSlice_after _ crlf after (W64 2) rfl $$ [$Hs $Hcap] with ⟨Hs, Hcap⟩
-        rw [show (slice.slice s w8 (W64 (line.length : Int)) s.len).len =
-          s.len - W64 (line.length : Int) from rfl]
-        wp_apply wp_requestReader_finish $$ [$Hp $Hr $Hs $Hcap] as ⟨Hr, Hp⟩
-        wp_for_post
-        iapply HΦ
-        rw [Hparse]
-        isplitr
-        · ipureintro; rfl
-        isplitl [Hr]
-        · iexact Hr
-        ileft; iexact Hp
-    · have Hdata := Hread.2.1
-      unfold Wandler.maxBody at Hdata Hparse
-      rw [ite_eq_right Hzero] at Hparse
-      rw [decide_false_of (by word)]
-      wp_auto
-      by_cases Hmax : 1048576 < data.length + size
-      · rw [ite_eq_left Hmax] at Hparse
-        dsimp only [Parse.asBodyOf] at Hparse
-        rw [decide_true_of (by word)]
-        wp_auto
-        wp_for_post
-        iapply HΦ
-        rw [Hparse]
-        ipureintro; rfl
-      rw [ite_eq_right Hmax] at Hparse
-      rw [decide_false_of (by word)]
-      wp_auto
-      by_cases Hshort : rest.length < size + 2
-      · rw [ite_eq_left Hshort] at Hparse
-        dsimp only [Parse.asBodyOf] at Hparse
-        rw [decide_true_of (by word)]
-        wp_auto
-        wp_for_post
-        iapply HΦ
-        rw [Hparse]
-        isplitr
-        · ipureintro; rfl
-        iright; iright
-        unfold inChunks
-        iexists s, body, line ++ rest, data, request, r, length
-        iframe
-        ipureintro; exact ⟨Hnull, Hread⟩
-      rw [ite_eq_right Hshort] at Hparse
-      rw [decide_false_of (by word)]
-      wp_auto
-      obtain ⟨chunk, c, c', after, rfl, rfl⟩ := chunk_split (Nat.le_of_not_lt Hshort)
-      simp only [List.length_append, List.length_cons] at Hlen
-      rw [show ((chunk ++ c :: c' :: after).drop chunk.length).take 2 = [c, c'] by simp] at Hparse
-      icases ownSlice_after s line (chunk ++ c :: c' :: after) _ Hstart $$ [$Hs $Hcap]
-        with ⟨Hs, Hcap⟩
-      generalize Hrs : slice.slice s w8 (W64 (line.length : Int)) s.len = rs
-      have Hrlen : sint.Z rs.len = (chunk.length + (after.length + 1 + 1) : Nat) := by
-        rw [← Hrs]; simp only [slice.slice]; word
-      have Hat (k : Nat) :
-          (chunk ++ c :: c' :: after)[chunk.length + k]? = (c :: c' :: after)[k]? := by
-        rw [List.getElem?_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left]
-      have Hrefused : ¬ [c, c'] = crlf → Wandler.parseRequest bs = .bad := by
-        intro h; rw [Hparse, ite_eq_right h]; rfl
-      rw [ite_eq_left (by word)]
-      wp_apply wp_load_slice_index rs _ _ _ c (by word) $$ [$Hs] as Hs
-      · ipureintro
-        rw [show (sint.Z (W64 (chunk.length : Int))).toNat = chunk.length + 0 by word, Hat]; rfl
-      by_cases Hc : c = W8 13
-      case neg =>
-        rw [decide_false_of Hc]
-        wp_auto
-        wp_for_post
-        iapply HΦ
-        rw [Hrefused fun h => Hc (List.cons.inj h).1]
-        ipureintro; rfl
-      rw [decide_true_of Hc]
-      wp_auto
-      rw [ite_eq_left (by word)]
-      wp_apply wp_load_slice_index rs _ _ _ c' (by word) $$ [$Hs] as Hs
-      · ipureintro
-        rw [show (sint.Z (W64 (chunk.length : Int) + W64 1)).toNat = chunk.length + 1 by word, Hat]
-        rfl
-      by_cases Hc' : c' = W8 10
-      case neg =>
-        rw [decide_false_of Hc']
-        wp_auto
-        wp_for_post
-        iapply HΦ
-        rw [Hrefused fun h => Hc' (List.cons.inj (List.cons.inj h).2).1]
-        ipureintro; rfl
-      rw [decide_true_of Hc']
-      wp_auto
-      subst Hc Hc'
-      change readChunkSize _ = .done chunk.length (chunk ++ (crlf ++ after)) at Hline
-      icases ownSlice_wf $$ Hs with %Hrwf
-      have Hchunk : sint.Z (W64 (chunk.length : Int)) = (chunk.length : Int) := by word
-      have hsplit := ownSlice_split_all (GF := GF) (W64 (chunk.length : Int)) rs (DFrac.own 1)
-        (chunk ++ (crlf ++ after)) (by word)
-      rw [show sint.nat (W64 (chunk.length : Int)) = chunk.length by word, List.take_left,
-        List.drop_left] at hsplit
-      rw [ite_eq_left (by word),
-        show chunk ++ W8 13 :: W8 10 :: after = chunk ++ (crlf ++ after) from rfl]
-      icases hsplit.1 $$ Hs with ⟨Hchunk, Hrest⟩
-      wp_auto
-      wp_apply wp_slice_append $$ [$Hbody $Hbcap $Hchunk] as %body' ⟨Hbody, Hbcap, Hchunk⟩
-      ihave Hs := hsplit.2 $$ [$Hchunk $Hrest]
-      rw [ite_eq_left (by word)]
-      wp_auto
-      rw [← List.append_assoc]
-      icases ownSlice_after rs (chunk ++ crlf) after (W64 (chunk.length : Int) + W64 2)
-        (by rw [List.length_append, show crlf.length = 2 from rfl]; word) $$ [$Hs $Hcap]
-        with ⟨Hs, Hcap⟩
-      wp_for_post
-      iframe
-      unfold inChunks
-      iexists _, body', after, data ++ chunk, request, r, length
-      iframe
-      ipureintro
-      exact ⟨Hnull, Hread.next Hline Hzero (by unfold Wandler.maxBody; omega)⟩
+    wp_for_post
+    iapply HΦ
+    rw [Hparse]
+    ipureintro; rfl
+  | true =>
+    obtain ⟨field', Hfield, -⟩ : ∃ field', readField line = some field' ∧ _ := Hfield
+    wp_auto
+    wp_for_post
+    iframe
+    iexists 0, c.afterLine line.length, rest
+    iframe
+    ipureintro
+    exact ⟨Hended, Hsize,
+      Hread.next (ChunkState.step_trailer Hended Hl Hempty (by rw [Hfield]; rfl))⟩
 
 omit package_sem in
 /-- The fields of a reader that has read a head. -/
 theorem afterHead_open (p : Loc) (bs : Bytes) :
-    (afterHead p bs : IProp GF) ⊢ ∃ s request length, ⌜request ≠ null⌝ ∗
-      p ↦ requestReader.mk s (W64 0) request length false slice.nil ∗
-      (p ↦ requestReader.mk s (W64 0) request length false slice.nil -∗ afterHead p bs) := by
+    (afterHead p bs : IProp GF) ⊢ ∃ s request length left ended size, ⌜request ≠ null⌝ ∗
+      p ↦ requestReader.mk s (W64 0) request length false slice.nil left ended size ∗
+      (p ↦ requestReader.mk s (W64 0) request length false slice.nil left ended size -∗
+        afterHead p bs) := by
   unfold afterHead
-  iintro ⟨%s, %buf, %request, %r, %n, Hp, Hs, Hcap, Hr, ⟨%Hnull, %Hn, %Hread⟩⟩
-  iexists s, request, W64 (n : Int)
+  iintro ⟨%s, %buf, %request, %r, %n, %left, %ended, %size, Hp, Hs, Hcap, Hr,
+    ⟨%Hnull, %Hn, %Hread⟩⟩
+  iexists s, request, W64 (n : Int), left, ended, size
   iframe Hp
   isplitr
   · ipureintro; exact Hnull
   iintro Hp
-  iexists s, buf, request, r, n
+  iexists s, buf, request, r, n, left, ended, size
   iframe
   ipureintro; exact ⟨Hnull, Hn, Hread⟩
 
 omit package_sem in
-/-- The fields of a reader that has read some chunks. -/
+/-- The fields of a reader that has read a part of a chunked body. -/
 theorem inChunks_open (p : Loc) (bs : Bytes) :
-    (inChunks p bs : IProp GF) ⊢ ∃ s request length body, ⌜request ≠ null⌝ ∗
-      p ↦ requestReader.mk s (W64 0) request length true body ∗
-      (p ↦ requestReader.mk s (W64 0) request length true body -∗ inChunks p bs) := by
+    (inChunks p bs : IProp GF) ⊢ ∃ s searched request length body left ended size,
+      ⌜request ≠ null⌝ ∗
+      p ↦ requestReader.mk s searched request length true body left ended size ∗
+      (p ↦ requestReader.mk s searched request length true body left ended size -∗
+        inChunks p bs) := by
   unfold inChunks
-  iintro ⟨%s, %body, %buf, %data, %request, %r, %length, Hp, Hs, Hcap, Hbody, Hbcap, Hr,
-    ⟨%Hnull, %Hread⟩⟩
-  iexists s, request, length, body
+  iintro ⟨%request, %searched, %c, %buf, %r, Hp, Hr, ⟨%Hnull, %Hread⟩⟩
+  icases atChunks_open $$ Hp with ⟨%s, %length, %body, Hp, Hback⟩
+  iexists s, W64 (searched : Int), request, length, body, W64 (c.left : Int), c.ended,
+    W64 (c.size : Int)
   iframe Hp
   isplitr
   · ipureintro; exact Hnull
   iintro Hp
-  iexists s, body, buf, data, request, r, length
-  iframe
-  ipureintro; exact ⟨Hnull, Hread⟩
+  iexists request, searched, c, buf, r
+  iframe Hr
+  isplitl
+  · iapply Hback $$ Hp
+  · ipureintro; exact ⟨Hnull, Hread⟩
 
 /-- `next` computes `parseRequest`. -/
 theorem wp_requestReader_next (p : Loc) (bs : Bytes) :
@@ -767,18 +1157,18 @@ theorem wp_requestReader_next (p : Loc) (bs : Bytes) :
   wp_start as Hp
   iunfold ownReader at Hp
   icases Hp with (Hp | Hp | Hp)
-  · ihave Hp : (∃ s searched length chunked,
-        p ↦ requestReader.mk s searched null length chunked slice.nil ∗
-        (p ↦ requestReader.mk s searched null length chunked slice.nil -∗ beforeHead p bs) :
-        IProp GF) $$ [Hp]
+  · ihave Hp : (∃ s searched length chunked left ended size,
+        p ↦ requestReader.mk s searched null length chunked slice.nil left ended size ∗
+        (p ↦ requestReader.mk s searched null length chunked slice.nil left ended size -∗
+          beforeHead p bs) : IProp GF) $$ [Hp]
     · unfold beforeHead
-      icases Hp with ⟨%s, %searched, %length, %chunked, Hp, Hrest⟩
-      iexists s, W64 (searched : Int), length, chunked
+      icases Hp with ⟨%s, %searched, %length, %chunked, %left, %ended, %size, Hp, Hrest⟩
+      iexists s, W64 (searched : Int), length, chunked, left, ended, size
       iframe Hp
       iintro Hp
-      iexists s, searched, length, chunked
+      iexists s, searched, length, chunked, left, ended, size
       iframe
-    icases Hp with ⟨%s, %searched, %length, %chunked, Hp, Hback⟩
+    icases Hp with ⟨%s, %searched, %length, %chunked, %left, %ended, %size, Hp, Hback⟩
     wp_auto
     ihave Hp := Hback $$ Hp
     wp_apply wp_requestReader_readHead $$ Hp as %verdict Hhead
@@ -796,7 +1186,7 @@ theorem wp_requestReader_next (p : Loc) (bs : Bytes) :
       iapply HΦ
       ipureintro; rfl
     · subst Hverdict
-      icases afterHead_open $$ Hp with ⟨%s, %request, %length, -, Hp, Hback⟩
+      icases afterHead_open $$ Hp with ⟨%s, %request, %length, %left, %ended, %size, -, Hp, Hback⟩
       rw [decide_true_of rfl]
       wp_auto
       ihave Hp := Hback $$ Hp
@@ -807,14 +1197,16 @@ theorem wp_requestReader_next (p : Loc) (bs : Bytes) :
       | bad => iexfalso; iexact H
       | done r rest => iexact H
     · subst Hverdict
-      icases inChunks_open $$ Hp with ⟨%s, %request, %length, %body, -, Hp, Hback⟩
+      icases inChunks_open $$ Hp with ⟨%s, %searched, %request, %length, %body, %left, %ended,
+        %size, -, Hp, Hback⟩
       rw [decide_true_of rfl]
       wp_auto
       ihave Hp := Hback $$ Hp
       wp_apply wp_requestReader_readChunks $$ Hp as %verdict %request H
       iapply HΦ
       iexact H
-  · icases afterHead_open $$ Hp with ⟨%s, %request, %length, %Hnull, Hp, Hback⟩
+  · icases afterHead_open $$ Hp with ⟨%s, %request, %length, %left, %ended, %size, %Hnull, Hp,
+      Hback⟩
     wp_auto
     rw [decide_false_of Hnull]
     wp_auto
@@ -825,7 +1217,8 @@ theorem wp_requestReader_next (p : Loc) (bs : Bytes) :
     | more => iexact H
     | bad => iexfalso; iexact H
     | done r rest => iexact H
-  · icases inChunks_open $$ Hp with ⟨%s, %request, %length, %body, %Hnull, Hp, Hback⟩
+  · icases inChunks_open $$ Hp with ⟨%s, %searched, %request, %length, %body, %left, %ended, %size,
+      %Hnull, Hp, Hback⟩
     wp_auto
     rw [decide_false_of Hnull]
     wp_auto
@@ -839,11 +1232,11 @@ omit package_sem in
 theorem ownReader_new (p : Loc) :
     (p ↦ (zero_val requestReader) : IProp GF) ⊢ ownReader p [] := by
   rw [show (zero_val requestReader) =
-    requestReader.mk slice.nil (W64 0) null (W64 0) false slice.nil from rfl]
+    requestReader.mk slice.nil (W64 0) null (W64 0) false slice.nil (W64 0) false (W64 0) from rfl]
   unfold ownReader beforeHead
   iintro Hp
   ileft
-  iexists slice.nil, 0, W64 0, false
+  iexists slice.nil, 0, W64 0, false, W64 0, false, W64 0
   iframe
   isplitl []
   · iapply ownSlice_nil
