@@ -206,6 +206,17 @@ func allCookies(fields []Field) string {
 	return string(value)
 }
 
+// h2ExpectsContinue says whether the client may wait for 100 Continue before it sends the content of the
+// request with these fields, as expectsContinue does for HTTP/1.1.
+func h2ExpectsContinue(fields []hpack.Field) bool {
+	for _, f := range fields {
+		if equalLower(f.Name, "expect") && equalLower(f.Value, "100-continue") {
+			return true
+		}
+	}
+	return false
+}
+
 // isH2Trailer says whether fields are a trailer section (section 8.1): none of them is a pseudo-header
 // field. The server drops them.
 func isH2Trailer(fields []hpack.Field) bool {

@@ -30,27 +30,6 @@ variable [package_sem : github_com.iasakura.wandler.h2.Assumptions]
 
 namespace github_com.iasakura.wandler.h2
 
-instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.h2 :=
-  define_is_pkg_init iprop(True)
-instance get_isPkgInit_wf_inst :
-    GetIsPkgInitWf (IProp GF) pkg_id.github_com.iasakura.wandler.h2 :=
-  build_get_is_pkg_init_wf
-
-omit package_sem in
-theorem wp_initialize' (get_is_pkg_init : GoString → IProp GF)
-    (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.h2 get_is_pkg_init) :
-    {{ ownInitializing get_is_pkg_init }}
-      (App (Val initialize') (Val #()))
-    {{ RET #(); ownInitializing get_is_pkg_init ∗
-        isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.h2 }} := by
-  wp_start as Hown
-  iapply wp_package_init (heq := Hinit.1) $$ [Hown] HΦ
-  iframe Hown
-  iintro Hown
-  wp_auto
-  iframe Hown
-  is_pkg_init_finish
-
 /-- `r` is the reader of a connection, with the limit `maxBlock` on a field block. Of what it has
 received, `octets` are not read, and before them it has read the part `receiving` of a field block. -/
 def ownReader (r : Loc) (maxBlock : Nat) (receiving : Option H2.Unfinished) (octets : Bytes) :

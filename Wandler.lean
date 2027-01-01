@@ -12,6 +12,7 @@ import Wandler.Http.H2.ConnectionFacts
 import Wandler.Http.H2.HistoryFacts
 import Wandler.Http.H2.Stable
 import Wandler.Http.H2.Why
+import Wandler.Http.H2.SerialSend
 import Wandler.Http.H2.HpackTests
 import Wandler.Http.VersionsTests
 import Wandler.Framework.Order
@@ -47,10 +48,12 @@ import Wandler.Proof.Mux
 import Wandler.Proof.Serve
 import Wandler.Proof.H2
 import Wandler.Proof.H2Message
+import Wandler.Proof.H2Message.Expect
 import Wandler.Proof.Hpack
 import Wandler.Proof.Kv
 import Wandler.Proof.Url
 import Wandler.Proof.ServeAll
+import Wandler.Proof.TcpH2
 import Wandler.Proof.SnapKv
 import Wandler.SnapKv.Adequacy
 import Wandler.Examples.DocsSnapProof
