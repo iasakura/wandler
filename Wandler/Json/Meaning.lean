@@ -2,7 +2,7 @@
 What Wandler makes of the JSON texts of RFC 8259 (`Wandler/Json/Rfc8259.lean`).
 
 * `Rfc8259.Value.toJson`: the value that a syntax tree stands for.
-* `Supported`: the trees of the texts that Wandler accepts. Each condition is one kind of text that the
+* `Json.Supported`: the trees of the texts that Wandler accepts. Each condition is one kind of text that the
   grammar allows and that is refused.
 * `Json.IsText`: both together, as a relation between a text and a value.
 
@@ -11,9 +11,9 @@ of them is said:
 
 | | RFC 8259 | here |
 |---|---|---|
-| A name twice in an object | 4: "unpredictable. Many implementations report the last name/value pair only. Other implementations report an error" | refused (`Supported.object`). Otherwise two programs could read different values in one text, and one of them may be the check of what the other does. RFC 7493, 2.3, does not allow it either. Names are compared after escapes are replaced |
+| A name twice in an object | 4: "unpredictable. Many implementations report the last name/value pair only. Other implementations report an error" | refused (`Json.Supported.object`). Otherwise two programs could read different values in one text, and one of them may be the check of what the other does. RFC 7493, 2.3, does not allow it either. Names are compared after escapes are replaced |
 | Half of a surrogate pair, `"\ud800"` | 8.2: "unpredictable" | refused (`characters`). It is not a character, and has no encoding in UTF-8. RFC 7493, 2.1, does not allow it either |
-| Depth of nesting | 9: "An implementation may set limits" | the reader has a limit (`Supported.array`, `Supported.object`) |
+| Depth of nesting | 9: "An implementation may set limits" | the reader has a limit (`Json.Supported.array`, `Json.Supported.object`) |
 | Size of a text | 9: the same | no limit here: the server limits the bodies of requests |
 | Range and precision of numbers | 6, 9: the same | no limit: a number stays as it is written (`Json.number`). `Json.int?` reads the integers among them |
 | Byte order mark at the start | 8.1: a program may ignore it | refused, as in the grammar |
@@ -102,27 +102,27 @@ open Rfc8259
 
 /-- A reader with the limit `depth` accepts the text with this tree. `depth` is how deep arrays and
 objects may be nested: the limit for `[[1]]` is at least 2. -/
-inductive Supported : (depth : Nat) → (tree : Value) → Prop
-  | false {depth : Nat} : Supported depth .false
-  | null {depth : Nat} : Supported depth .null
-  | true {depth : Nat} : Supported depth .true
-  | number {depth : Nat} {text : Bytes} : Supported depth (.number text)
+inductive Json.Supported : (depth : Nat) → (tree : Value) → Prop
+  | false {depth : Nat} : Json.Supported depth .false
+  | null {depth : Nat} : Json.Supported depth .null
+  | true {depth : Nat} : Json.Supported depth .true
+  | number {depth : Nat} {text : Bytes} : Json.Supported depth (.number text)
   /-- Both halves of each surrogate pair are there. -/
   | string {depth : Nat} {chars : List Rfc8259.Char} :
-      characters chars ≠ none → Supported depth (.string chars)
+      characters chars ≠ none → Json.Supported depth (.string chars)
   | array {depth : Nat} {elements : List Value} :
-      (∀ element ∈ elements, Supported depth element) →
-      Supported (depth + 1) (.array elements)
+      (∀ element ∈ elements, Json.Supported depth element) →
+      Json.Supported (depth + 1) (.array elements)
   /-- The names differ, and are strings as above. -/
   | object {depth : Nat} {members : List Member} :
-      (∀ member ∈ members, Supported depth member.2) →
+      (∀ member ∈ members, Json.Supported depth member.2) →
       (∀ member ∈ members, characters member.1 ≠ none) →
       (members.map fun member => stringText member.1).Nodup →
-      Supported (depth + 1) (.object members)
+      Json.Supported (depth + 1) (.object members)
 
 /-- `text` is a JSON text that stands for the value `json`, and arrays and objects are nested at most
 `depth` deep in it. -/
 def Json.IsText (depth : Nat) (text : Bytes) (json : Json) : Prop :=
-  ∃ tree : Value, Rfc8259.IsText text tree ∧ Supported depth tree ∧ tree.toJson = json
+  ∃ tree : Value, Rfc8259.IsText text tree ∧ Json.Supported depth tree ∧ tree.toJson = json
 
 end Wandler

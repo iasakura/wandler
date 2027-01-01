@@ -148,7 +148,7 @@ end Wandler.Rfc8259
 
 namespace Wandler
 
-/-- The value of the JSON text `text`, for a reader with the limit `depth` (`Supported`). -/
+/-- The value of the JSON text `text`, for a reader with the limit `depth` (`Json.Supported`). -/
 def Json.parse (depth : Nat) (text : Bytes) : Option Json :=
   (Rfc8259.readText true depth text).map Rfc8259.Value.toJson
 

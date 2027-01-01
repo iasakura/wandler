@@ -446,8 +446,8 @@ theorem wp_Value_Get (v : Value) (json : Json) (name : GoString) :
   iapply HΦ
   rw [Json.get]
   cases json.lookup name with
-  | none => icases Hmember with ⟨-, H⟩; iexact H
-  | some value => icases Hmember with ⟨-, H⟩; iexact H
+  | none => icases Hmember with ⟨-, H⟩; rw [Option.getD_none]; iexact H
+  | some value => icases Hmember with ⟨-, H⟩; rw [Option.getD_some]; iexact H
 
 end github_com.iasakura.wandler.json
 

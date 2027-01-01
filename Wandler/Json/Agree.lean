@@ -175,7 +175,7 @@ end lists
 
 /-! ## Values -/
 
-/-- What `readValue` accepts. With `strict`, this is `Supported`. -/
+/-- What `readValue` accepts. With `strict`, this is `Json.Supported`. -/
 inductive Readable (strict : Bool) : (depth : Nat) → (tree : Value) → Prop
   | false {depth : Nat} : Readable strict depth .false
   | null {depth : Nat} : Readable strict depth .null
@@ -192,7 +192,7 @@ inductive Readable (strict : Bool) : (depth : Nat) → (tree : Value) → Prop
       (strict = .true → (members.map fun member => stringText member.1).Nodup) →
       Readable strict (depth + 1) (.object members)
 
-theorem readable_true {depth : Nat} {tree : Value} : Readable true depth tree ↔ Supported depth tree := by
+theorem readable_true {depth : Nat} {tree : Value} : Readable true depth tree ↔ Json.Supported depth tree := by
   constructor
   · intro h
     induction h with
@@ -590,7 +590,7 @@ end Rfc8259
 
 /-! ## The theorems -/
 
-/-- `Json.parse` accepts exactly the texts of RFC 8259 that are `Supported`, and its result is what they
+/-- `Json.parse` accepts exactly the texts of RFC 8259 that are `Json.Supported`, and its result is what they
 stand for. -/
 theorem Json.parse_eq_some {depth : Nat} {text : Bytes} {json : Json} :
     Json.parse depth text = some json ↔ Json.IsText depth text json := by

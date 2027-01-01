@@ -295,7 +295,7 @@ theorem names_eq {trees : List Member} {members : List (Bytes × Json)}
   | cons h _ ih => rw [List.map_cons, List.map_cons, ih, hP _ _ h]
 
 theorem encode_isValue {depth : Nat} {json : Json} (h : json.WellFormed depth) :
-    ∃ tree, IsValue json.encode tree ∧ Supported depth tree ∧ tree.toJson = json := by
+    ∃ tree, IsValue json.encode tree ∧ Json.Supported depth tree ∧ tree.toJson = json := by
   induction h with
   | null => exact ⟨.null, .null, .null, rfl⟩
   | @bool depth b =>
@@ -321,7 +321,7 @@ theorem encode_isValue {depth : Nat} {json : Json} (h : json.WellFormed depth) :
         (bracket 0x7D (by decide))), .object (by simp) (by simp) (by simp), rfl⟩
     obtain ⟨trees, htrees, hall⟩ := encodeMembers_grammar
       (P := fun tree member => (characters tree.1 ≠ none ∧ stringText tree.1 = member.1) ∧
-        Supported depth tree.2 ∧ tree.2.toJson = member.2) members hne fun member hmember => by
+        Json.Supported depth tree.2 ∧ tree.2.toJson = member.2) members hne fun member hmember => by
       obtain ⟨tree, htree, hsupported⟩ := ih member hmember
       obtain ⟨chars, hstring, hname⟩ := quote_isString (hnames member hmember)
       exact ⟨chars, tree, hstring, htree, hname, hsupported⟩
@@ -431,7 +431,7 @@ theorem membersToJson_map (members : List Member) :
   | cons member _ ih => cases member; rw [membersToJson, ih]; rfl
 
 /-- There is a text for a value that a text stands for. -/
-theorem toJson_wellFormed {depth : Nat} {tree : Value} (h : Supported depth tree) :
+theorem toJson_wellFormed {depth : Nat} {tree : Value} (h : Json.Supported depth tree) :
     (∃ text, IsValue text tree) → tree.toJson.WellFormed depth := by
   induction h with
   | false => exact fun _ => .bool
