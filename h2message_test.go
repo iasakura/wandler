@@ -202,10 +202,14 @@ func TestH2ResponseFields(t *testing.T) {
 		// A server without a clock sends no date.
 		{204, nil, 0, dateLine(endOfDates), h2Fields(":status", "204")},
 	} {
-		if got := h2ResponseFields(c.status, c.fields, c.length, c.date); !slices.Equal(got, c.want) {
+		if got := h2ResponseFields(c.status, c.fields, c.length, true, c.date); !slices.Equal(got, c.want) {
 			t.Errorf("h2ResponseFields(%d, %v, %d, %q)\n got: %v\nwant: %v", c.status, c.fields, c.length, c.date,
 				got, c.want)
 		}
+	}
+	want := h2Fields(":status", "200", "date", date, "content-type", "text/plain; charset=utf-8")
+	if got := h2ResponseFields(200, nil, 0, false, line); !slices.Equal(got, want) {
+		t.Errorf("without the length\n got: %v\nwant: %v", got, want)
 	}
 }
 
@@ -398,6 +402,7 @@ func TestH2ResponsesAgreeWithModel(t *testing.T) {
 		}
 		status := []uint64{200, 204, 304, 404, 599}[rng.Intn(5)]
 		body := strings.Repeat("b", rng.Intn(20))
+		sized := rng.Intn(4) != 0
 		var fields []Field
 		for range rng.Intn(4) {
 			name := []string{"x", "Set-Cookie", "content-type", "Content-Type"}[rng.Intn(4)]
@@ -408,8 +413,9 @@ func TestH2ResponsesAgreeWithModel(t *testing.T) {
 			words = append(words, hx(f.Name)+":"+hx(f.Value))
 		}
 		queries = append(queries,
-			fmt.Sprintf("h2-response %d %d %s %s", now, status, strings.Join(words, ","), hx(body)))
-		answers = append(answers, hpackText(h2ResponseFields(status, fields, uint64(len(body)), dateLine(now))))
+			fmt.Sprintf("h2-response %d %d %s %s %t", now, status, strings.Join(words, ","), hx(body), sized))
+		answers = append(answers,
+			hpackText(h2ResponseFields(status, fields, uint64(len(body)), sized, dateLine(now))))
 	}
 	for i, want := range askModel(t, queries) {
 		if answers[i] != want {
@@ -508,7 +514,7 @@ func TestH2ResponseTime(t *testing.T) {
 	} {
 		write := func(fields []Field) func() {
 			return func() {
-				if got := h2ResponseFields(200, fields, 1<<40, ""); len(got) != len(fields)+3 {
+				if got := h2ResponseFields(200, fields, 1<<40, true, ""); len(got) != len(fields)+3 {
 					t.Fatalf("%s: %d fields", c.name, len(got))
 				}
 			}

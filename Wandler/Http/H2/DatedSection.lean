@@ -21,10 +21,10 @@ def dateFields (now : Nat) : List Field :=
 
 /-- The header section that Wandler writes for a response at the time `now`: `responseSection` with
 the date before the fields of the handler, which is the order of HTTP/1.1. -/
-def datedSection (now : Nat) (response : Response) : List Field :=
+def datedSection (now : Nat) (response : Response) (sized : Bool := true) : List Field :=
   ⟨ascii ":status", Bytes.ofNat response.status⟩ ::
-    ((if response.noBody then []
-        else [⟨ascii "content-length", Bytes.ofNat response.body.length⟩]) ++ dateFields now ++
+    ((if sized && !response.noBody then
+          [⟨ascii "content-length", Bytes.ofNat response.body.length⟩] else []) ++ dateFields now ++
       response.sentFields.map fun field => ⟨Bytes.toLower field.name, field.value⟩)
 
 theorem dateFields_valid {now : Nat} {field : Field} (mem : field ∈ dateFields now) :
@@ -91,8 +91,9 @@ theorem IsResponse.insert_dates {method content : Bytes} {status : Field}
 
 /-- A client reads the response of `datedSection` as it reads that of `responseSection`
 (`isResponse_responseSection`). -/
-theorem isResponse_datedSection {method : Bytes} {v : Response} (now : Nat) (valid : v.Valid) :
-    IsResponse method (datedSection now v) (v.onWire method).body (v.onWire method) :=
-  (isResponse_responseSection valid).insert_dates fun _ mem => dateFields_valid mem
+theorem isResponse_datedSection {method : Bytes} {v : Response} (now : Nat) (valid : v.Valid)
+    (sized : Bool := true) :
+    IsResponse method (datedSection now v sized) (v.onWire method).body (v.onWire method) :=
+  (isResponse_responseSection valid sized).insert_dates fun _ mem => dateFields_valid mem
 
 end Wandler.H2

@@ -740,9 +740,11 @@ func (p *h2Conn) refuse(st *h2Stream, verdict uint64) bool {
 	return p.respond(st, verdict, nil, []byte(refusal(verdict)), false)
 }
 
-// respond sends the response on st, as much of it as the windows allow.
+// respond sends the response on st, as much of it as the windows allow. If the handler has written no
+// body for a HEAD request, the response does not say its length, as in renderResponse.
 func (p *h2Conn) respond(st *h2Stream, status uint64, fields []Field, body []byte, headOnly bool) bool {
-	block := hpack.Encode(h2ResponseFields(status, fields, uint64(len(body)), p.dates.at(unixTime())))
+	sized := !headOnly || len(body) != 0
+	block := hpack.Encode(h2ResponseFields(status, fields, uint64(len(body)), sized, p.dates.at(unixTime())))
 	content := ""
 	if !headOnly && !noBody(status) {
 		content = string(body)

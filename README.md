@@ -366,8 +366,8 @@ connection (`Progress.handling`).
 A response has the type `text/plain; charset=utf-8` if the handler adds no `Content-Type`, and is
 not a 204 or a 304: the server does not guess the type from the body. A handler that writes HTML has
 to say so. In answer to a `HEAD` request, the server counts what the handler writes for
-`Content-Length`, and does not send it. If the handler writes nothing, there is no `Content-Length`
-in HTTP/1.1. `Date` is the time that the computer's clock shows. Nothing is proved or assumed about
+`Content-Length`, and does not send it. If the handler writes nothing, there is no `Content-Length`.
+`Date` is the time that the computer's clock shows. Nothing is proved or assumed about
 whether that is right (`unixTime` in `date.go` returns any number in the model), and the histories
 of the theorems do not have the date. A clock that shows a time before 1970 or after 9999 gives no
 `Date`.

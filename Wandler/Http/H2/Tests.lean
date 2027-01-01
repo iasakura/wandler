@@ -273,6 +273,10 @@ def asks (method path : String) (authority : Option String) (regular : List Fiel
 -- What Wandler writes for a response with the status 204 or 304 has no `content-length`.
 #guard responseSection ⟨204, [], []⟩ = [field ":status" "204"]
 #guard responseSection ⟨304, [field "ETag" "x"], []⟩ = [field ":status" "304", field "etag" "x"]
+-- Nor has the answer to HEAD if the handler gave no content, and the client reads the same.
+#guard responseSection ⟨200, [], []⟩ false = [field ":status" "200", defaultType]
+#guard readResponse (ascii "HEAD") (responseSection ⟨200, [], []⟩ false) [] =
+  some ⟨200, [defaultType], []⟩
 -- What Wandler writes is read as what a client gets of the response
 -- (`isResponse_responseSection`): with its type, and for HEAD without its content.
 #guard readResponse (ascii "HEAD") (responseSection ⟨200, [field "etag" "x"], ascii "hello"⟩) [] =
