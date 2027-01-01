@@ -8,7 +8,6 @@ import (
 
 	"github.com/iasakura/wandler/tcp/internal/client"
 	"github.com/iasakura/wandler/tcp/internal/dial"
-	"github.com/iasakura/wandler/tcp/internal/text"
 )
 
 // This file is for connections inside TLS. In the model ListenTLS is Listen and DialTLS is Dial: the data
@@ -61,5 +60,5 @@ func DialTLS(addr string) (uint64, bool) {
 		}
 		return 0, false
 	}
-	return dialed.Add(text.NewConn(conn)), true
+	return AddDialed(conn), true
 }

@@ -31,7 +31,13 @@ func Dial(addr string) (uint64, bool) {
 	if err != nil {
 		return 0, false
 	}
-	return dialed.Add(text.NewConn(conn)), true
+	return AddDialed(conn), true
+}
+
+// AddDialed gives conn a number, as Dial does. It is for callers that already have a connection (tests),
+// and is not part of the model.
+func AddDialed(conn net.Conn) uint64 {
+	return dialed.Add(text.NewConn(conn))
 }
 
 // LimitDialed gives everything that is still to happen on c this many seconds from now: after that,

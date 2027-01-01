@@ -26,6 +26,9 @@ opaque patience [GooseExts] [GoGlobalContext] : val
 noncomputable def Dial [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Dial"
 
+noncomputable def AddDialed [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.AddDialed"
+
 noncomputable def LimitDialed [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.LimitDialed"
 
