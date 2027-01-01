@@ -123,16 +123,24 @@ func readMember(s string, depth uint64) (Member, string, bool) {
 // distinct says whether the names of members differ. Comparing each name with each other one is fast for
 // a few names, and takes too long for many.
 func distinct(members []Member) bool {
-	if uint64(len(members)) <= 8 {
-		for i, m := range members {
-			for _, other := range members[:i] {
-				if m.Name == other.Name {
-					return false
-				}
+	n := uint64(len(members))
+	if n > 8 {
+		return distinctMany(members)
+	}
+	for i := uint64(0); i < n; i++ {
+		m := members[i]
+		for j := uint64(0); j < i; j++ {
+			other := members[j]
+			if m.Name == other.Name {
+				return false
 			}
 		}
-		return true
 	}
+	return true
+}
+
+// distinctMany is distinct, with a map of the names.
+func distinctMany(members []Member) bool {
 	seen := make(map[string]bool)
 	for _, m := range members {
 		if seen[m.Name] {

@@ -117,6 +117,9 @@ noncomputable def readMember [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def distinct [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/json.distinct"
 
+noncomputable def distinctMany [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/json.distinctMany"
+
 noncomputable def readNumber [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/json.readNumber"
 
@@ -1662,7 +1665,79 @@ noncomputable def distinct.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "members" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Member.ty)))) (Var "members"))
+  (Let "$r0" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Member.ty)))) (Var "members"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType Member.ty)]))) (Val #())) (Var "$a0"))))
+  (Let "n" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (Let "$r0" (Val #(W64 0))
+  (Let "i" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (App (Val doFor) (Lam BAnon
+  (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")))))) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad Member.ty))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType Member.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Member.ty)))) (Var "members")) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i"))))))
+  (Let "m" (App (Val (GoInstruction (GoAlloc Member.ty))) (App (Val (GoInstruction (GoZeroVal Member.ty))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #(W64 0))
+  (Let "j" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (App (Val doFor) (Lam BAnon
+  (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "j")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")))))) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad Member.ty))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType Member.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Member.ty)))) (Var "members")) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "j"))))))
+  (Let "other" (App (Val (GoInstruction (GoAlloc Member.ty))) (App (Val (GoInstruction (GoZeroVal Member.ty))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Member.ty go!"Name"))) (Var "m"))) (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Member.ty go!"Name"))) (Var "other"))))))
+  (Let "$r0" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #())))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore Member.ty))) (Pair (Var "other") (Var "$r0")))))))))
+  (Lam BAnon
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "j") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "j")) (Val #(W64 1)))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "j") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore Member.ty))) (Pair (Var "m") (Var "$r0")))))))))
+  (Lam BAnon
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (Val #(W64 1)))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoGt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")) (Val #(W64 8)))))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Member.ty)))) (Var "members"))
+  (App (App (Val (GoInstruction (FuncResolve distinctMany []))) (Val #())) (Var "$a0")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
+
+/-- distinctMany is distinct, with a map of the names.
+
+    go: read.go:143:6 -/
+noncomputable def distinctMany.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "members"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "members" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Member.ty)))) (Var "members"))
   (Let "$r0" (App (App (Val (GoInstruction (FuncResolve go.make1 [(go.GoType.MapType go.string go.bool)]))) (Val #())) (Val #()))
   (Let "seen" (App (Val (GoInstruction (GoAlloc (go.GoType.MapType go.string go.bool)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.MapType go.string go.bool)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -1699,55 +1774,11 @@ noncomputable def distinct.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore Member.ty))) (Pair (Var "m") (Var "$value")))))))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.MapType go.string go.bool)))) (Pair (Var "seen") (Var "$r0")))))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoLe go.uint64))) (Pair (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Member.ty)))) (Var "members"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType Member.ty)]))) (Val #())) (Var "$a0")))) (Val #(W64 8)))))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Val #true)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (Let "$range" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Member.ty)))) (Var "members"))
-  (Let "m" (App (Val (GoInstruction (GoAlloc Member.ty))) (App (Val (GoInstruction (GoZeroVal Member.ty))) (Val #())))
-  (Let "i" (App (Val (GoInstruction (GoAlloc go.int))) (App (Val (GoInstruction (GoZeroVal go.int))) (Val #())))
-  (App (App (Val (slice.forRange Member.ty)) (Var "$range"))
-  (Lam "$key"
-  (Lam "$value"
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$range" (Let "$s" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Member.ty)))) (Var "members"))
-  (App (Val (GoInstruction (Slice (go.GoType.SliceType Member.ty)))) (Pair (Pair (Var "$s") (Val #(W64 0))) (App (Val (GoInstruction (GoLoad go.int))) (Var "i")))))
-  (Let "other" (App (Val (GoInstruction (GoAlloc Member.ty))) (App (Val (GoInstruction (GoZeroVal Member.ty))) (Val #())))
-  (App (App (Val (slice.forRange Member.ty)) (Var "$range"))
-  (Lam "$key"
-  (Lam "$value"
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Member.ty go!"Name"))) (Var "m"))) (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Member.ty go!"Name"))) (Var "other"))))))
-  (Let "$r0" (Val #false)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
-  (App (Val doExecute)
-  (Val #())))))
-  (App (Val doExecute)
-  (Var "$key")))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore Member.ty))) (Pair (Var "other") (Var "$value"))))))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.int))) (Pair (Var "i") (Var "$key")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore Member.ty))) (Pair (Var "m") (Var "$value"))))))))))))
-  (App (Val doExecute)
-  (Val #()))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
 /-- readNumber reads a number, and returns it as it is written.
 
-    go: read.go:147:6 -/
+    go: read.go:155:6 -/
 noncomputable def readNumber.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1884,7 +1915,7 @@ noncomputable def readNumber.impl [GooseExts] [GoGlobalContext] : val :=
 /-- skipInt returns what is after the integer part of a number: a zero, or digits that do not start with
     one.
 
-    go: read.go:169:6 -/
+    go: read.go:177:6 -/
 noncomputable def skipInt.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1926,7 +1957,7 @@ noncomputable def skipInt.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- skipFrac returns what is after the fraction of a number, if it has one.
 
-    go: read.go:177:6 -/
+    go: read.go:185:6 -/
 noncomputable def skipFrac.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1968,7 +1999,7 @@ noncomputable def skipFrac.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- skipExp returns what is after the exponent of a number, if it has one.
 
-    go: read.go:185:6 -/
+    go: read.go:193:6 -/
 noncomputable def skipExp.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -2028,7 +2059,7 @@ noncomputable def skipExp.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- skipDigits returns what is after the digits at the start of s. It returns false if there are none.
 
-    go: read.go:197:6 -/
+    go: read.go:205:6 -/
 noncomputable def skipDigits.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -2070,7 +2101,7 @@ noncomputable def skipDigits.impl [GooseExts] [GoGlobalContext] : val :=
 /-- readString reads the characters of a string and the quotation mark after them. Where the string has no
     escapes, the result is a part of s.
 
-    go: read.go:208:6 -/
+    go: read.go:216:6 -/
 noncomputable def readString.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -2212,7 +2243,7 @@ noncomputable def readString.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readEscaped reads the rest of a string with escapes, whose first characters are start.
 
-    go: read.go:236:6 -/
+    go: read.go:244:6 -/
 noncomputable def readEscaped.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "start"
   (Lam "s"
@@ -2360,7 +2391,7 @@ noncomputable def readEscaped.impl [GooseExts] [GoGlobalContext] : val :=
 /-- readEscape reads an escape without its reverse solidus, or the escapes of a surrogate pair. It returns
     the number of the character, and what is after it.
 
-    go: read.go:264:6 -/
+    go: read.go:272:6 -/
 noncomputable def readEscape.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -2532,7 +2563,7 @@ noncomputable def readEscape.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- escapedCharacter returns the character that a letter after a reverse solidus stands for.
 
-    go: read.go:287:6 -/
+    go: read.go:295:6 -/
 noncomputable def escapedCharacter.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "letter"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -2637,7 +2668,7 @@ noncomputable def escapedCharacter.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readUnit reads four hexadecimal digits.
 
-    go: read.go:310:6 -/
+    go: read.go:318:6 -/
 noncomputable def readUnit.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -2734,7 +2765,7 @@ noncomputable def readUnit.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- hexDigit returns the value of a hexadecimal digit.
 
-    go: read.go:326:6 -/
+    go: read.go:334:6 -/
 noncomputable def hexDigit.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -2795,7 +2826,7 @@ noncomputable def hexDigit.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))
 
-/-- go: read.go:339:6 -/
+/-- go: read.go:347:6 -/
 noncomputable def startsWith.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "b"
@@ -2813,7 +2844,7 @@ noncomputable def startsWith.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- cutPrefix returns what is after prefix in s. It returns false if s does not start with it.
 
-    go: read.go:344:6 -/
+    go: read.go:352:6 -/
 noncomputable def cutPrefix.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "prefix"
@@ -2859,7 +2890,7 @@ noncomputable def cutPrefix.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- skipSpace returns s without the white space at its start.
 
-    go: read.go:353:6 -/
+    go: read.go:361:6 -/
 noncomputable def skipSpace.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -2883,7 +2914,7 @@ noncomputable def skipSpace.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- go: read.go:360:6 -/
+/-- go: read.go:368:6 -/
 noncomputable def isSpace.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -2897,7 +2928,7 @@ noncomputable def isSpace.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: read.go:364:6 -/
+/-- go: read.go:372:6 -/
 noncomputable def isDigit.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3759,6 +3790,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   readObject_unfold : FuncUnfold readObject [] readObject.impl
   readMember_unfold : FuncUnfold readMember [] readMember.impl
   distinct_unfold : FuncUnfold distinct [] distinct.impl
+  distinctMany_unfold : FuncUnfold distinctMany [] distinctMany.impl
   readNumber_unfold : FuncUnfold readNumber [] readNumber.impl
   skipInt_unfold : FuncUnfold skipInt [] skipInt.impl
   skipFrac_unfold : FuncUnfold skipFrac [] skipFrac.impl
@@ -3807,6 +3839,7 @@ attribute [instance] Assumptions.Value_instance
   Assumptions.readObject_unfold
   Assumptions.readMember_unfold
   Assumptions.distinct_unfold
+  Assumptions.distinctMany_unfold
   Assumptions.readNumber_unfold
   Assumptions.skipInt_unfold
   Assumptions.skipFrac_unfold

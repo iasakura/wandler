@@ -4,6 +4,7 @@ The Go function `json.Parse` computes `Json.parse` (`Wandler/Json/Read.lean`).
 module
 
 public import Wandler.Json.ValueSteps
+public import Wandler.Proof.Json.Distinct
 public import Wandler.Proof.Json.Read
 
 @[expose] public section
@@ -491,6 +492,211 @@ theorem wp_readArray {depth : Nat} (ih : ReadsValue GF depth) (s : GoString) :
   iframe Hvs'
   ipureintro
   rw [Hread, Rfc8259.itemsAt_comma (Rfc8259.valueAt_shrinks depth) (by decide) Hv, Option.map_map]
+  congr 1
+  funext ⟨items, rest⟩
+  simp
+
+theorem wp_readMember {depth : Nat} (ih : ReadsValue GF depth) (s : GoString) :
+    {{ (True : IProp GF) }}
+      (App (App (Val (@! readMember)) (Val #s)) (Val #(W64 (depth : Int))))
+    {{ (member : Member) (rest : GoString) (ok : Bool), RET (PairV (PairV #member #rest) #ok);
+        if ok then ∃ (name : Bytes) (v : Value) (value : Json), ⌜member = Member.mk name v ∧
+          Rfc8259.memberAt depth s = some ((name, value), rest)⌝ ∗ isValue v value
+        else ⌜Rfc8259.memberAt depth s = none⌝ }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_startsWith
+  by_cases h : s.head? = some (W8 34)
+  rotate_left
+  · rw [decide_false_of h]
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    rw [ite_eq_right (by decide)]
+    ipureintro; exact Rfc8259.memberAt_other h
+  rw [decide_true_of h]
+  obtain ⟨s, rfl⟩ := List.head?_eq_some_iff.1 h
+  wp_auto
+  wp_apply wp_string_len as %Hl
+  rw [slice_tail Hl]
+  wp_auto
+  wp_apply wp_readString as %name %rest %ok %Hname
+  cases ok with
+  | false =>
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    rw [ite_eq_right (by decide)]
+    ipureintro; exact Rfc8259.memberAt_none Hname
+  | true =>
+  wp_auto
+  wp_apply wp_startsWith
+  by_cases hcolon : rest.head? = some (W8 58)
+  rotate_left
+  · rw [decide_false_of hcolon]
+    wp_auto
+    iapply HΦ $$ %_ %_ %false
+    rw [ite_eq_right (by decide)]
+    ipureintro; exact Rfc8259.memberAt_no_colon Hname hcolon
+  rw [decide_true_of hcolon]
+  obtain ⟨rest, rfl⟩ := List.head?_eq_some_iff.1 hcolon
+  wp_auto
+  wp_apply wp_string_len as %Hl
+  rw [slice_tail Hl]
+  wp_auto
+  wp_apply wp_skipSpace
+  wp_apply ih (Rfc8259.skipSpace rest) as %v %rest' %ok Hv
+  have Hmember : Rfc8259.memberAt depth (W8 34 :: s) = _ := Rfc8259.memberAt_colon Hname
+  cases ok with
+  | false =>
+    rw [ite_eq_right (by decide)]
+    icases Hv with %Hv
+    iapply HΦ $$ %_ %_ %false
+    rw [ite_eq_right (by decide)]
+    ipureintro
+    rw [Hmember, Hv]; rfl
+  | true =>
+    rw [ite_eq_left rfl]
+    icases Hv with ⟨%value, %Hv, #Hv⟩
+    iapply HΦ $$ %_ %_ %true
+    rw [ite_eq_left rfl]
+    iexists name, v, value
+    iframe Hv
+    ipureintro
+    exact ⟨rfl, by rw [Hmember, Hv]; rfl⟩
+
+theorem wp_readObject {depth : Nat} (ih : ReadsValue GF depth) (s : GoString) :
+    {{ (True : IProp GF) }}
+      (App (App (Val (@! readObject)) (Val #s)) (Val #(W64 (depth : Int))))
+    {{ (v : Value) (rest : GoString) (ok : Bool), RET (PairV (PairV #v #rest) #ok);
+        if ok then ∃ members, ⌜Rfc8259.readList (Rfc8259.memberAt depth) (W8 125) s =
+          some (members, rest) ∧ (members.map (·.1)).Nodup⌝ ∗ isValue v (.object members)
+        else ⌜(Rfc8259.readList (Rfc8259.memberAt depth) (W8 125) s).filter
+          (fun (members, _) => decide (members.map (·.1)).Nodup) = none⌝ }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_startsWith
+  by_cases h : s.head? = some (W8 125)
+  · obtain ⟨s, rfl⟩ := List.head?_eq_some_iff.1 h
+    rw [decide_true_of h]
+    wp_auto
+    ihave Hnil : (slice.nil ↦* ([] : List Member) : IProp GF) $$ []
+    · iapply ownSlice_nil
+    wp_apply wp_Object _ _ [] [] $$ [Hnil] as %v #Hv
+    · iframe
+      rw [areMembers]
+      ipureintro; rfl
+    wp_apply wp_string_len as %Hl
+    rw [slice_tail Hl]
+    wp_auto
+    wp_apply wp_skipSpace
+    iapply HΦ $$ %_ %_ %true
+    rw [ite_eq_left rfl]
+    iexists []
+    iframe Hv
+    ipureintro
+    refine ⟨?_, List.nodup_nil⟩
+    rw [Rfc8259.readList]; exact ite_eq_left h
+  rw [decide_false_of h]
+  wp_auto
+  ihave Hnil : (slice.nil ↦* ([] : List Member) : IProp GF) $$ []
+  · iapply ownSlice_nil
+  ihave Hcap : (ownSliceCap Member slice.nil (DFrac.own 1) : IProp GF) $$ []
+  · iapply ownSliceCap_empty _ rfl (by decide)
+  ihave HI : (∃ (cur : GoString) (sl : GoSlice) (vs : List Member) (done : List (Bytes × Json)),
+      "s" ∷ s_ptr ↦ cur ∗ "members" ∷ members_ptr ↦ sl ∗ "Hsl" ∷ sl ↦* vs ∗
+      "Hcap" ∷ ownSliceCap Member sl (DFrac.own 1) ∗ "#Hvs" ∷ areMembers vs done ∗
+      "%Hread" ∷ ⌜Rfc8259.readList (Rfc8259.memberAt depth) (W8 125) s =
+        (Rfc8259.itemsAt (Rfc8259.memberAt depth) (W8 125) cur).map fun (items, rest) =>
+          (done ++ items, rest)⌝ : IProp GF) $$ [s members Hnil Hcap]
+  · iexists s, slice.nil, [], []
+    iframe
+    rw [areMembers]
+    isplitr
+    · ipureintro; rfl
+    ipureintro
+    exact Rfc8259.readList_items h
+  wp_for HI
+  wp_apply wp_readMember ih cur as %m %rest %ok Hm
+  cases ok with
+  | false =>
+    rw [ite_eq_right (by decide)]
+    icases Hm with %Hm
+    wp_auto
+    wp_for_post
+    iapply HΦ $$ %_ %_ %false
+    rw [ite_eq_right (by decide)]
+    ipureintro
+    rw [Hread, Rfc8259.itemsAt_none Hm]; rfl
+  | true =>
+  rw [ite_eq_left rfl]
+  icases Hm with ⟨%name, %v, %value, %Hm, #Hv⟩
+  obtain ⟨rfl, Hm⟩ := Hm
+  wp_auto
+  cases rest with
+  | nil =>
+    rw [decide_true_of rfl]
+    wp_auto
+    wp_for_post
+    iapply HΦ $$ %_ %_ %false
+    rw [ite_eq_right (by decide)]
+    ipureintro
+    rw [Hread, Rfc8259.itemsAt_end Hm]; rfl
+  | cons b rest =>
+  rw [decide_false_of (List.cons_ne_nil b rest)]
+  wp_auto
+  wp_apply wp_slice_literal
+  isplitr
+  · ipureintro; rfl
+  iintro %one ⟨Hone, -⟩
+  wp_auto
+  wp_apply wp_slice_append $$ [$Hsl $Hcap $Hone] as %sl' ⟨Hsl, Hcap, -⟩
+  wp_apply wp_string_len as %Hl
+  rw [slice_tail Hl]
+  wp_auto
+  wp_apply wp_skipSpace
+  ihave #Hvs' := areMembers_snoc name v value $$ [$Hvs $Hv]
+  by_cases hclose : b = W8 125
+  · subst hclose
+    rw [decide_true_of rfl]
+    wp_auto
+    ipersist Hsl
+    wp_apply wp_Object _ _ _ _ $$ [$Hsl $Hvs'] as %v' #Hv'
+    wp_apply wp_distinct $$ Hsl
+    ihave %Hnames := areMembers_names $$ Hvs'
+    rw [Hnames]
+    wp_for_post
+    have Hresult := Hread.trans (congrArg (Option.map _) (Rfc8259.itemsAt_close Hm))
+    iapply HΦ $$ %_ %_ %_
+    by_cases hnodup : ((done ++ [(name, value)]).map (·.1)).Nodup
+    · rw [ite_eq_left (_root_.decide_eq_true hnodup)]
+      iexists done ++ [(name, value)]
+      iframe Hv'
+      ipureintro
+      exact ⟨Hresult, hnodup⟩
+    · rw [ite_eq_right (by rw [_root_.decide_eq_false hnodup]; decide)]
+      ipureintro
+      rw [Hresult]
+      exact ite_eq_right (by simpa using hnodup)
+  rw [decide_false_of hclose]
+  wp_auto
+  by_cases hcomma : b = W8 44
+  rotate_left
+  · rw [decide_false_of hcomma]
+    wp_auto
+    wp_for_post
+    iapply HΦ $$ %_ %_ %false
+    rw [ite_eq_right (by decide)]
+    ipureintro
+    rw [Hread, Rfc8259.itemsAt_other Hm hclose hcomma]; rfl
+  subst hcomma
+  rw [decide_true_of rfl]
+  wp_auto
+  wp_for_post
+  iframe
+  iexists Rfc8259.skipSpace rest, sl', vs ++ [Member.mk name v], done ++ [(name, value)]
+  iframe
+  iframe Hvs'
+  ipureintro
+  rw [Hread, Rfc8259.itemsAt_comma (Rfc8259.memberAt_shrinks depth) (by decide) Hm, Option.map_map]
   congr 1
   funext ⟨items, rest⟩
   simp

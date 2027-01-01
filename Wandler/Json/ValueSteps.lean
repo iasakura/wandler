@@ -182,6 +182,27 @@ theorem memberAt_eq (depth : Nat) (s : Bytes) :
       · rfl
   · rfl
 
+theorem memberAt_other {depth : Nat} {s : Bytes} (h : s.head? ≠ some quotationMark) :
+    memberAt depth s = none := ite_eq_right h
+
+theorem memberAt_none {depth : Nat} {s : Bytes} (h : stringAt s = none) :
+    memberAt depth (quotationMark :: s) = none := by
+  rw [memberAt, List.head?_cons, ite_eq_left rfl, List.tail_cons, h]
+
+theorem memberAt_no_colon {depth : Nat} {s name rest : Bytes} (h : stringAt s = some (name, rest))
+    (hcolon : rest.head? ≠ some 0x3A) : memberAt depth (quotationMark :: s) = none := by
+  rw [memberAt, List.head?_cons, ite_eq_left rfl, List.tail_cons, h]
+  cases rest with
+  | nil => rfl
+  | cons b rest => exact ite_eq_right fun e => hcolon (by rw [e]; rfl)
+
+theorem memberAt_colon {depth : Nat} {s name rest : Bytes}
+    (h : stringAt s = some (name, 0x3A :: rest)) :
+    memberAt depth (quotationMark :: s) = (valueAt depth (skipSpace rest)).map fun (value, rest) =>
+      ((name, value), rest) := by
+  rw [memberAt, List.head?_cons, ite_eq_left rfl, List.tail_cons, h]
+  exact ite_eq_left rfl
+
 theorem valueAt_nil (depth : Nat) : valueAt depth [] = none := by
   rw [valueAt, readValue.eq_def]; rfl
 
