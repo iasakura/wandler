@@ -3,18 +3,21 @@ Trusted Go model of `github.com/iasakura/wandler/tcp`: each function is the oper
 extension (`Wandler/Net/Impl.lean`) with its name, except `CloseListener`, `SetReadDeadline` and
 `SetIdleTimeout`.
 `tcp/tcp.go` must do nothing that this model does not allow; its header says what that leaves it.
+The last four functions, of `tcp/dial.go`, are the operations of another extension
+(`Wandler/Dial/Impl.lean`).
 -/
 module
 
 public import Perennial.Golang.Defn
 public import Wandler.Net.Impl
+public import Wandler.Dial.Impl
 
 @[expose] public section
 
 set_option linter.iris.style.nameCheck false
 
 namespace Perennial
-open Wandler (tcpExt)
+open Wandler (tcpExt dialExt)
 
 namespace github_com.iasakura.wandler.tcp
 section tcp
@@ -50,6 +53,18 @@ def RemoteAddr.impl : val := λ: "c", ExternalOp tcpExt.name "RemoteAddr" "c"
 
 /-- Type: func(uint64) -/
 def Close.impl : val := λ: "c", ExternalOp tcpExt.name "Close" "c"
+
+/-- Type: func(string) (uint64, bool) -/
+def Dial.impl : val := λ: "addr", ExternalOp dialExt.name "Dial" "addr"
+
+/-- Type: func(uint64, uint64) (string, bool) -/
+def ReadDialed.impl : val := λ: "c" "max", ExternalOp dialExt.name "Read" ("c", "max")
+
+/-- Type: func(uint64, string) bool -/
+def WriteDialed.impl : val := λ: "c" "data", ExternalOp dialExt.name "Write" ("c", "data")
+
+/-- Type: func(uint64) -/
+def CloseDialed.impl : val := λ: "c", ExternalOp dialExt.name "Close" "c"
 
 end tcp
 end github_com.iasakura.wandler.tcp
