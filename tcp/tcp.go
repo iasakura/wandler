@@ -178,6 +178,15 @@ func RemoteAddr(c uint64) string {
 }
 
 // Close closes c. Closing it again does nothing.
+//
+// If the client may not have read yet what was written last, Close first ends only what the server
+// sends, and drops what the client still sends, until the client closes too or half a second is over.
+// Otherwise a client that is still sending may not get the end of the last response (RFC 9112, 9.6).
+// Until Close returns, c counts for Accept.
+//
+// Close does not wait if nothing was written since the last Read that failed, or if another goroutine
+// waits in Read on c. To end a connection on which another goroutine reads, it is better to call
+// SetReadDeadline(c, 0): then Read fails, and that goroutine can close c.
 func Close(c uint64) {
 	mu.Lock()
 	conn := conns[c]

@@ -1,6 +1,7 @@
 package limit
 
 import (
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -100,6 +101,35 @@ func TestReadDeadlineWhileReading(t *testing.T) {
 	returns(t, func() {
 		if n, err := server.Read(make([]byte, 100)); n != 0 || !isTimeout(err) {
 			t.Errorf("Read = %d, %v", n, err)
+		}
+	})
+}
+
+// While Close waits for the client, nothing else gets what the client sends, and no other deadline
+// makes Close wait longer.
+func TestCloseIsLast(t *testing.T) {
+	t.Parallel()
+	client, server := connect(t, time.Hour, time.Hour)
+	go trickle(client, time.Millisecond)
+	returns(t, func() {
+		server.Write([]byte("answer"))
+		start := time.Now()
+		closed := make(chan struct{})
+		go func() { server.Close(); close(closed) }()
+		if got, err := io.ReadAll(client); string(got) != "answer" || err != nil {
+			t.Errorf("the client received %q, %v", got, err)
+		}
+		server.SetReadDeadline(start.Add(time.Hour))
+		server.SetIdleTimeout(time.Hour)
+		if n, err := server.Read(make([]byte, 100)); n != 0 || !errors.Is(err, net.ErrClosed) {
+			t.Errorf("Read = %d, %v", n, err)
+		}
+		if _, err := server.Write([]byte("more")); err == nil {
+			t.Error("Write succeeded")
+		}
+		<-closed
+		if d := time.Since(start); d < Close {
+			t.Errorf("Close returned after %v", d)
 		}
 	})
 }
