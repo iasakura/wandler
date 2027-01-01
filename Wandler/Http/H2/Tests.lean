@@ -283,25 +283,26 @@ def plain : Compression where
   IsFieldBlock _ _ octets fields _ := octets = block fields
 
 /-- The client's SETTINGS frame, the request of 8.8.1 in one HEADERS frame on stream 1, the
-server's SETTINGS frame, and a response in one HEADERS frame: the request arrives, the response
-leaves, and the stream is closed. -/
+server's SETTINGS frame, and a response in one HEADERS frame: the request arrives, and the response
+leaves. A piece of the client gives the next client's side, and a piece of the server the next
+server's side. -/
 example :
     ∃ started, Receives plain (State.initial plain) (.frame (.settings [])) (.next started none) ∧
-    ∃ asked, Receives plain started (.block 1 true (block requestFields))
-      (.next asked (some (1, some request))) ∧
-    ∃ served, Sends plain asked (.frame (.settings [])) served none ∧
-    ∃ closed, Sends plain served (.block 1 true (block responseFields)) closed
-      (some (1, ⟨200, [], []⟩)) ∧
-    closed.Closed 1 := by
-  refine ⟨_, Receives.settings (client := {}) rfl (fun _ _ h => nomatch h), ?_⟩
+    ∃ asked, Receives plain ⟨started, (State.initial plain).server⟩
+      (.block 1 true (block requestFields)) (.next asked (some (1, some request))) ∧
+    ∃ served, Sends plain ⟨asked, (State.initial plain).server⟩ (.frame (.settings [])) served [] ∧
+    ∃ answered, Sends plain ⟨asked, served⟩ (.block 1 true (block responseFields)) answered
+      [(1, .head 200 []), (1, .ended ⟨200, [], []⟩)] ∧
+    answered.responses 1 = .ended := by
+  refine ⟨_, Receives.settings (next := {}) rfl, ?_⟩
   refine ⟨_, Receives.opensAndEnds (fields := requestFields) (decoder := ())
-    (request := some request) rfl rfl (by decide) (by decide) (fun _ h => nomatch h)
+    (request := some request) rfl rfl (by decide) (by decide)
     ⟨requestFields_isRequest, request_supported⟩, ?_⟩
-  refine ⟨_, Sends.settings, ?_⟩
-  refine ⟨_, Sends.responseWithoutContent (fields := responseFields) (encoder := ())
-    (stream := ⟨.ended (ascii "GET"), .none, 65535⟩) rfl rfl rfl trivial rfl
+  refine ⟨_, Sends.settings (fun _ h => nomatch h), ?_⟩
+  refine ⟨_, Sends.responseWithoutContent (method := ascii "GET") (fields := responseFields)
+    (encoder := ()) rfl ⟨by decide, ⟨.ended (ascii "GET"), rfl, trivial, rfl⟩, by decide⟩ rfl rfl
     responseFields_isResponse, ?_⟩
-  exact ⟨by decide, rfl⟩
+  rfl
 
 /-! ## Octets as a history -/
 
@@ -339,10 +340,10 @@ example :
     ∃ started, receiveRaw toy (Reading.initial toy) ⟨4, 0x00, false, 0, []⟩ = (started, none) ∧
     ∃ asked, receiveRaw toy started ⟨1, 0x05, false, 1, [1]⟩ = (asked, some (1, some request)) ∧
     ∃ served,
-      sendRaw toy asked ⟨4, 0x00, false, 0, []⟩ (Frame.settings []).encode = (served, none) ∧
+      sendRaw toy asked ⟨4, 0x00, false, 0, []⟩ (Frame.settings []).encode = (served, []) ∧
     ∃ answered,
       sendRaw toy served ⟨1, 0x05, false, 1, [2]⟩ (Frame.headers 1 true true none [2] none).encode =
-        (answered, some (1, ⟨200, [], []⟩)) := by
+        (answered, [(1, .head 200 []), (1, .ended ⟨200, [], []⟩)]) := by
   have settingsFrame : IsFrame ⟨4, 0x00, false, 0, []⟩ (.settings []) :=
     isFrame_iff.2 (by decide)
   have requestFrame : IsFrame ⟨1, 0x05, false, 1, [1]⟩ (.headers 1 true true none [1] none) :=
@@ -350,18 +351,18 @@ example :
   have responseFrame : IsFrame ⟨1, 0x05, false, 1, [2]⟩ (.headers 1 true true none [2] none) :=
     isFrame_iff.2 (by decide)
   refine ⟨_, receiveRaw_of_receives toy_unique (reading := Reading.initial toy)
-    (receiving := none) (by decide) settingsFrame rfl
-    (Receives.settings (client := {}) rfl (fun _ _ h => nomatch h)), ?_⟩
+    (receiving := none) (by decide) settingsFrame rfl (Receives.settings (next := {}) rfl), ?_⟩
   refine ⟨_, receiveRaw_of_receives toy_unique (receiving := none) (by decide) requestFrame rfl
     (Receives.opensAndEnds (fields := requestFields) (decoder := ()) (request := some request)
-      rfl (.inl ⟨rfl, rfl⟩) (by decide) (by decide) (fun _ h => nomatch h)
+      rfl (.inl ⟨rfl, rfl⟩) (by decide) (by decide)
       ⟨requestFields_isRequest, request_supported⟩), ?_⟩
   refine ⟨_, sendRaw_of_sends toy_unique (sending := none) settingsFrame
-    ⟨(fun _ h => nomatch h), by decide⟩ rfl Sends.settings, ?_⟩
+    ⟨(fun _ h => nomatch h), by decide⟩ rfl (Sends.settings (fun _ h => nomatch h)), ?_⟩
   exact ⟨_, sendRaw_of_sends toy_unique (sending := none) responseFrame
     ⟨⟨by decide, by decide, trivial, fun _ h => nomatch h⟩, by decide⟩ rfl
-    (Sends.responseWithoutContent (fields := responseFields) (encoder := ())
-      (stream := ⟨.ended (ascii "GET"), .none, 65535⟩) rfl rfl rfl trivial (.inr ⟨rfl, rfl⟩)
+    (Sends.responseWithoutContent (hpack := toy) (method := ascii "GET")
+      (fields := responseFields) (encoder := ()) rfl
+      ⟨by decide, ⟨.ended (ascii "GET"), rfl, trivial, rfl⟩, by decide⟩ rfl (.inr ⟨rfl, rfl⟩)
       responseFields_isResponse)⟩
 
 end Wandler.H2.Tests

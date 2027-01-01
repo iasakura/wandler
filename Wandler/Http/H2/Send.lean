@@ -14,235 +14,255 @@ public import Wandler.Http.H2.ReadMessage
 
 namespace Wandler.H2
 
-/-- `Sends.responseHead`: "with some content the fields are a response", as a function. The content
-is empty, or it has the length that `content-length` says. -/
-def startsResponse (method : Bytes) (fields : List Field) : Bool :=
-  (readResponse method fields []).isSome ||
+variable {Table : Type}
+
+/-- `Sends.responseHead`: "with some content the fields are a response", as a function: that
+response. The content is empty, or it has the length that `content-length` says. -/
+def readHead (method : Bytes) (fields : List Field) : Option Response :=
+  match readResponse method fields [] with
+  | some response => some response
+  | none =>
     match Fields.values fields.tail (ascii "content-length") with
     | value :: _ =>
       match Bytes.toNat? value with
-      | some length => (readResponse method fields (List.replicate length 0)).isSome
-      | none => false
-    | [] => false
+      | some length => readResponse method fields (List.replicate length 0)
+      | none => none
+    | [] => none
+
+/-- `State.Answers`, as a function: the method of the request that the server may answer on the
+stream. -/
+def answerable (state : State Table) (stream : Nat) : Option Bytes :=
+  if state.client.Idle stream ∨ state.server.Ignores stream then none
+  else
+    match state.client.requests stream with
+    | some request => if request.Arrived then some request.method else none
+    | none => none
 
 /-- What a piece of the server does, if the server may send it. -/
 def sendPiece (state : State hpack.Table) :
-    Piece → Option (State hpack.Table × Option (Nat × Response))
-  | .block identifier endStream block =>
-    if state.serverStarted = true then
-      match state.streams identifier with
-      | none => none
-      | some stream =>
-        if stream.response = .none ∧ stream.request.Arrived then
-          match Hpack.decode state.encoderLimit state.encoder block with
-          | none => none
-          | some (fields, encoder) =>
-            if endStream = true then
-              (readResponse stream.request.method fields []).map fun response =>
-                ({ state with encoder }.setStream identifier
-                  { stream with response := .ended }.closedIfEnded, some (identifier, response))
-            else if startsResponse stream.request.method fields = true then
-              some ({ state with encoder }.setStream identifier
-                (some { stream with response := .started fields [] }), none)
-            else none
-        else none
+    Piece → Option (ServerSide hpack.Table × List (Nat × Part))
+  | .block stream endStream block =>
+    if state.server.started = true ∧ state.server.responses stream = .none then
+      match answerable state stream,
+          Hpack.decode state.peer.headerTableSize state.server.encoder block with
+      | some method, some (fields, encoder) =>
+        if endStream = true then
+          (readResponse method fields []).map fun response =>
+            ({ state.server with encoder }.setResponse stream .ended,
+              [(stream, .head response.status response.fields), (stream, .ended response)])
+        else
+          (readHead method fields).map fun response =>
+            ({ state.server with encoder }.setResponse stream (.started fields []),
+              [(stream, .head response.status response.fields)])
+      | _, _ => none
     else none
   | .frame (.settings settings) =>
-    if settings = [] then some ({ state with serverStarted := true }, none) else none
-  | .frame .settingsAck =>
-    if state.serverStarted = true then
-      match state.unacknowledged with
-      | size :: rest => some ({ state with unacknowledged := rest, encoderLimit := size }, none)
-      | [] => none
+    if ∀ setting ∈ settings, setting.1 = 0x03 ∨ setting.1 = 0x06 then
+      some ({ state.server with started := true }, [])
     else none
-  | .frame (.data identifier endStream data padding) =>
-    if state.serverStarted = true then
-      match state.streams identifier with
-      | none => none
-      | some stream =>
-        match stream.response with
-        | .started fields content =>
-          if stream.request.Arrived then
-            if endStream = true then
-              if ((dataLength data padding : Int) ≤ stream.window ∧
-                  (dataLength data padding : Int) ≤ state.window) ∨
-                  dataLength data padding = 0 then
-                (readResponse stream.request.method fields (content ++ data)).map fun response =>
-                  ({ state with window := state.window - dataLength data padding }.setStream
-                    identifier
-                    { stream with
-                      response := .ended,
-                      window := stream.window - dataLength data padding }.closedIfEnded,
-                    some (identifier, response))
-              else none
-            else if (dataLength data padding : Int) ≤ stream.window ∧
-                (dataLength data padding : Int) ≤ state.window then
-              some ({ state with window := state.window - dataLength data padding }.setStream
-                identifier
-                (some { stream with
-                  response := .started fields (content ++ data),
-                  window := stream.window - dataLength data padding }), none)
-            else none
+  | .frame .settingsAck =>
+    if state.server.started = true ∧
+        state.server.acknowledged < state.client.settings.length then
+      some ({ state.server with acknowledged := state.server.acknowledged + 1 }, [])
+    else none
+  | .frame (.data stream endStream data padding) =>
+    if state.server.started = true then
+      match answerable state stream, state.server.responses stream with
+      | some method, .started fields content =>
+        if endStream = true then
+          if ((dataLength data padding : Int) ≤ state.streamWindow stream ∧
+              (dataLength data padding : Int) ≤ state.window) ∨
+              dataLength data padding = 0 then
+            (readResponse method fields (content ++ data)).map fun response =>
+              ({ state.server with
+                  sent := state.server.sent + dataLength data padding
+                  streamSent := fun other =>
+                    if other = stream then state.server.streamSent other + dataLength data padding
+                    else state.server.streamSent other }.setResponse stream .ended,
+                dataPart stream data ++ [(stream, .ended response)])
           else none
-        | _ => none
+        else if (dataLength data padding : Int) ≤ state.streamWindow stream ∧
+            (dataLength data padding : Int) ≤ state.window then
+          some
+            ({ state.server with
+                sent := state.server.sent + dataLength data padding
+                streamSent := fun other =>
+                  if other = stream then state.server.streamSent other + dataLength data padding
+                  else state.server.streamSent other }.setResponse stream
+              (.started fields (content ++ data)),
+              dataPart stream data)
+        else none
+      | _, _ => none
     else none
   | .frame (.rstStream stream _) =>
-    if state.serverStarted = true ∧ ¬ state.Idle stream then
-      some ({ state with reset := stream :: state.reset }.setStream stream none, none)
+    if state.server.started = true ∧ ¬ state.client.Idle stream then
+      some ({ state.server with reset := stream :: state.server.reset }, [])
     else none
   | .frame (.ping ack data) =>
-    if ack = true ∧ state.serverStarted = true ∧ data ∈ state.pings then
-      some ({ state with pings := state.pings.erase data }, none)
+    if ack = true ∧ state.server.started = true ∧
+        state.server.answered.count data < state.client.pings.count data then
+      some ({ state.server with answered := data :: state.server.answered }, [])
     else none
   | .frame (.goaway lastStream _ _) =>
-    if state.serverStarted = true ∧ ∀ before ∈ state.goaway, lastStream ≤ before then
-      some ({ state with
-        goaway := some lastStream
-        streams := fun stream => if lastStream < stream then none else state.streams stream },
-        none)
+    if state.server.started = true ∧ ∀ before ∈ state.server.goaway, lastStream ≤ before then
+      some ({ state.server with goaway := some lastStream }, [])
     else none
   | .frame (.windowUpdate stream _) =>
-    if state.serverStarted = true ∧ (stream = 0 ∨ ¬ state.Idle stream) then some (state, none)
+    if state.server.started = true ∧ (stream = 0 ∨ ¬ state.client.Idle stream) then
+      some (state.server, [])
     else none
   | .frame _ => none
 
 /-! ## The function computes the rules -/
 
-theorem startsResponse_iff {method : Bytes} {fields : List Field} :
-    startsResponse method fields = true ↔
-      ∃ content response, IsResponse method fields content response := by
-  unfold startsResponse
-  rw [Bool.or_eq_true]
+theorem answerable_iff {state : State Table} {stream : Nat} {method : Bytes} :
+    answerable state stream = some method ↔ state.Answers stream method := by
+  unfold answerable
   constructor
-  · rintro (empty | sized)
-    · obtain ⟨response, read⟩ := Option.isSome_iff_exists.1 empty
-      exact ⟨[], response, readResponse_iff.1 read⟩
-    · split at sized
-      · split at sized
-        · obtain ⟨response, read⟩ := Option.isSome_iff_exists.1 sized
-          exact ⟨_, response, readResponse_iff.1 read⟩
-        · cases sized
-      · cases sized
-  · rintro ⟨content, response, isResponse⟩
-    cases isResponse with
+  · intro h
+    split at h
+    · cases h
+    · next allowed =>
+      have opened : ¬ state.client.Idle stream := fun idle => allowed (.inl idle)
+      have heard : ¬ state.server.Ignores stream := fun ignored => allowed (.inr ignored)
+      split at h
+      · next request isRequest =>
+        split at h
+        · next arrived => exact ⟨opened, ⟨request, isRequest, arrived, Option.some.inj h⟩, heard⟩
+        · cases h
+      · cases h
+  · rintro ⟨opened, ⟨request, isRequest, arrived, rfl⟩, heard⟩
+    rw [ite_eq_right fun either => either.elim opened heard]
+    simp only [isRequest]
+    rw [ite_eq_left arrived]
+
+theorem isResponse_of_readHead {method : Bytes} {fields : List Field} {response : Response}
+    (h : readHead method fields = some response) :
+    ∃ content, IsResponse method fields content response := by
+  unfold readHead at h
+  split at h
+  · next found isFound =>
+    cases h
+    exact ⟨[], readResponse_iff.1 isFound⟩
+  · split at h
+    · split at h
+      · exact ⟨_, readResponse_iff.1 h⟩
+      · cases h
+    · cases h
+
+theorem readHead_of_isResponse {method : Bytes} {fields : List Field} {content : Bytes}
+    {response : Response} (h : IsResponse method fields content response) :
+    ∃ found, readHead method fields = some found := by
+  unfold readHead
+  cases isEmpty : readResponse method fields [] with
+  | some found => exact ⟨found, rfl⟩
+  | none =>
+    cases h with
     | @response regular status _ isSection final valid noConnection noTe length noLength => ?_
     obtain ⟨code, rfl, three, isStatus, plain⟩ := isSection
     rw [List.tail_cons]
     by_cases without : WithoutContent method status
     · rw [ite_eq_left without] at length
       cases length
-      exact .inl (Option.isSome_iff_exists.2 ⟨_, readResponse_iff.2
-        (.response ⟨code, rfl, three, isStatus, plain⟩ final valid noConnection noTe
-          (by rw [ite_eq_left without]) noLength)⟩)
+      rw [readResponse_iff.2 (.response ⟨code, rfl, three, isStatus, plain⟩ final valid
+        noConnection noTe (by rw [ite_eq_left without]) noLength)] at isEmpty
+      cases isEmpty
     · rw [ite_eq_right without] at length
-      split
-      · next value rest isValues =>
-        rw [length value (by rw [isValues]; exact List.mem_cons_self)]
+      cases isValues : Fields.values regular (ascii "content-length") with
+      | nil =>
+        rw [readResponse_iff.2 (.response ⟨code, rfl, three, isStatus, plain⟩ final valid
+          noConnection noTe
+          (by
+            rw [ite_eq_right without]
+            intro value mem
+            rw [isValues] at mem
+            cases mem) noLength)] at isEmpty
+        cases isEmpty
+      | cons value rest =>
         dsimp only
-        exact .inr (Option.isSome_iff_exists.2 ⟨_, readResponse_iff.2
-          (.response ⟨code, rfl, three, isStatus, plain⟩ final valid noConnection noTe
-            (by rw [ite_eq_right without, List.length_replicate]; exact length) noLength)⟩)
-      · next none =>
-        exact .inl (Option.isSome_iff_exists.2 ⟨_, readResponse_iff.2
-          (.response ⟨code, rfl, three, isStatus, plain⟩ final valid noConnection noTe
-            (by
-              rw [ite_eq_right without]
-              intro value mem
-              rw [none] at mem
-              cases mem) noLength)⟩)
+        rw [length value (by rw [isValues]; exact List.mem_cons_self)]
+        exact ⟨_, readResponse_iff.2 (.response ⟨code, rfl, three, isStatus, plain⟩ final valid
+          noConnection noTe (by rw [ite_eq_right without, List.length_replicate]; exact length)
+          noLength)⟩
 
 /-- `sendPiece` gives exactly what `Sends` allows. -/
-theorem sendPiece_iff {state next : State hpack.Table} {piece : Piece}
-    {response : Option (Nat × Response)} :
-    sendPiece state piece = some (next, response) ↔ Sends hpack state piece next response := by
+theorem sendPiece_iff {state : State hpack.Table} {piece : Piece}
+    {server : ServerSide hpack.Table} {parts : List (Nat × Part)} :
+    sendPiece state piece = some (server, parts) ↔ Sends hpack state piece server parts := by
   constructor
   · intro h
     cases piece with
-    | block identifier endStream block =>
+    | block stream endStream block =>
       simp only [sendPiece] at h
       split at h
-      · next started =>
+      · next ok =>
+        obtain ⟨started, isNone⟩ := ok
         split at h
-        · cases h
-        · next stream isStream =>
+        · next method fields encoder isMethod decoded =>
+          have answers := answerable_iff.1 isMethod
+          have isBlock := Hpack.decode_iff.1 decoded
           split at h
-          · next ok =>
-            obtain ⟨isNone, arrived⟩ := ok
-            split at h
-            · cases h
-            · next fields encoder decoded =>
-              have isBlock := Hpack.decode_iff.1 decoded
-              split at h
-              · next ends =>
-                cases ends
-                cases read : readResponse stream.request.method fields [] with
-                | none => rw [read] at h; cases h
-                | some found =>
-                  rw [read] at h
-                  cases h
-                  exact .responseWithoutContent started isStream isNone arrived isBlock
-                    (readResponse_iff.1 read)
-              · next goesOn =>
-                split at h
-                · next starts =>
-                  cases h
-                  cases endStream with
-                  | true => exact absurd rfl goesOn
-                  | false =>
-                    exact .responseHead started isStream isNone arrived isBlock
-                      (startsResponse_iff.1 starts)
-                · cases h
-          · cases h
+          · next ends =>
+            cases ends
+            cases read : readResponse method fields [] with
+            | none => rw [read] at h; cases h
+            | some found =>
+              rw [read] at h
+              cases h
+              exact .responseWithoutContent started answers isNone isBlock
+                (readResponse_iff.1 read)
+          · next goesOn =>
+            cases read : readHead method fields with
+            | none => rw [read] at h; cases h
+            | some found =>
+              rw [read] at h
+              cases h
+              obtain ⟨content, isResponse⟩ := isResponse_of_readHead read
+              cases endStream with
+              | true => exact absurd rfl goesOn
+              | false => exact .responseHead started answers isNone isBlock isResponse
+        · cases h
       · cases h
     | frame frame =>
       cases frame with
       | settings settings =>
         simp only [sendPiece] at h
         split at h
-        · next empty => cases h; cases empty; exact .settings
+        · next allowed => cases h; exact .settings allowed
         · cases h
       | settingsAck =>
         simp only [sendPiece] at h
         split at h
-        · next started =>
-          split at h
-          · next size rest isOldest => cases h; exact .settingsAck started isOldest
-          · cases h
+        · next ok => cases h; exact .settingsAck ok.1 ok.2
         · cases h
-      | data identifier endStream data padding =>
+      | data stream endStream data padding =>
         simp only [sendPiece] at h
         split at h
         · next started =>
           split at h
-          · cases h
-          · next stream isStream =>
+          · next method fields content isMethod isOpen =>
+            have answers := answerable_iff.1 isMethod
             split at h
-            · next fields content isOpen =>
+            · next ends =>
+              cases ends
               split at h
-              · next arrived =>
-                split at h
-                · next ends =>
-                  cases ends
-                  split at h
-                  · next fits =>
-                    cases read : readResponse stream.request.method fields (content ++ data) with
-                    | none => rw [read] at h; cases h
-                    | some found =>
-                      rw [read] at h
-                      cases h
-                      exact .lastContent started isStream isOpen arrived fits
-                        (readResponse_iff.1 read)
-                  · cases h
-                · next goesOn =>
-                  split at h
-                  · next fits =>
-                    cases h
-                    cases endStream with
-                    | true => exact absurd rfl goesOn
-                    | false => exact .content started isStream isOpen arrived fits.1 fits.2
-                  · cases h
+              · next fits =>
+                cases read : readResponse method fields (content ++ data) with
+                | none => rw [read] at h; cases h
+                | some found =>
+                  rw [read] at h
+                  cases h
+                  exact .lastContent started answers isOpen fits (readResponse_iff.1 read)
               · cases h
-            · cases h
+            · next goesOn =>
+              split at h
+              · next fits =>
+                cases h
+                cases endStream with
+                | true => exact absurd rfl goesOn
+                | false => exact .content started answers isOpen fits.1 fits.2
+              · cases h
+          · cases h
         · cases h
       | rstStream stream code =>
         simp only [sendPiece] at h
@@ -271,24 +291,42 @@ theorem sendPiece_iff {state next : State hpack.Table} {piece : Piece}
       | unknown => simp [sendPiece] at h
   · intro sends
     cases sends with
-    | settings => simp [sendPiece]
-    | settingsAck started isOldest => simp [sendPiece, started, isOldest]
-    | responseHead started isStream isNone arrived isBlock isResponse =>
-      simp [sendPiece, started, isStream, isNone, arrived, Hpack.decode_iff.2 isBlock,
-        startsResponse_iff.2 isResponse]
-    | responseWithoutContent started isStream isNone arrived isBlock isResponse =>
-      simp [sendPiece, started, isStream, isNone, arrived, Hpack.decode_iff.2 isBlock,
+    | settings allowed =>
+      simp only [sendPiece]
+      rw [ite_eq_left allowed]
+    | settingsAck started pending =>
+      simp only [sendPiece]
+      rw [ite_eq_left ⟨started, pending⟩]
+    | responseHead started answers isNone isBlock isResponse =>
+      obtain ⟨found, read⟩ := readHead_of_isResponse isResponse
+      obtain ⟨content, isFound⟩ := isResponse_of_readHead read
+      obtain ⟨sameStatus, sameFields⟩ := isFound.head_unique isResponse
+      simp only [sendPiece]
+      rw [ite_eq_left ⟨started, isNone⟩]
+      simp [answerable_iff.2 answers, Hpack.decode_iff.2 isBlock, read, sameStatus, sameFields]
+      rfl
+    | responseWithoutContent started answers isNone isBlock isResponse =>
+      simp only [sendPiece]
+      rw [ite_eq_left ⟨started, isNone⟩]
+      simp [answerable_iff.2 answers, Hpack.decode_iff.2 isBlock, readResponse_iff.2 isResponse]
+      rfl
+    | content started answers isOpen fitsStream fits =>
+      simp [sendPiece, started, answerable_iff.2 answers, isOpen, fitsStream, fits]
+    | lastContent started answers isOpen fits isResponse =>
+      simp [sendPiece, started, answerable_iff.2 answers, isOpen, fits,
         readResponse_iff.2 isResponse]
-    | content started isStream isOpen arrived fitsStream fits =>
-      simp [sendPiece, started, isStream, isOpen, arrived, fitsStream, fits]
-    | lastContent started isStream isOpen arrived fits isResponse =>
-      simp [sendPiece, started, isStream, isOpen, arrived, fits, readResponse_iff.2 isResponse]
-    | reset started notIdle => simp [sendPiece, started, notIdle]
-    | pingAck started isPing => simp [sendPiece, started, isPing]
+    | reset started notIdle =>
+      simp only [sendPiece]
+      rw [ite_eq_left ⟨started, notIdle⟩]
+    | pingAck started owed =>
+      simp only [sendPiece]
+      rw [ite_eq_left ⟨trivial, started, owed⟩]
     | goaway started notHigher =>
       simp only [sendPiece]
       rw [ite_eq_left ⟨started, notHigher⟩]
-    | windowUpdate started allowed => simp [sendPiece, started, allowed]
+    | windowUpdate started allowed =>
+      simp only [sendPiece]
+      rw [ite_eq_left ⟨started, allowed⟩]
 
 /-- `send`, which takes what a piece does from `Sends`, is the function `sendPiece`. -/
 theorem send_eq_sendPiece (state : State hpack.Table) (piece : Piece) :
