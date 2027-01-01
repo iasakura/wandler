@@ -691,7 +691,7 @@ theorem left_procedure {request : Request}
       exact (keeps_token fun user isLogin => by
         have := path.symm.trans isLogin.2; simp at this).symm
     | read token key =>
-      obtain ⟨-, path, rfl⟩ := asks
+      obtain ⟨-, path, rfl, -⟩ := asks
       exact (keeps_token fun user isLogin => by
         have := path.symm.trans isLogin.2; simp [ascii] at this).symm
     | place token key amount => exact absurd rfl (notPlace token key amount)

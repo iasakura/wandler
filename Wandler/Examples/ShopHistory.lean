@@ -746,20 +746,27 @@ end orders
 
 /-- Every connection that the shop opens is to the provider and for an order: a `PUT` of the order
 has arrived. What the shop sends there is the line for the order, or the start of it. An order has
-one amount, so there is one line for it, however often it is sent. That no other order has the same
-line is `charge_lines_differ`. -/
+one amount, the one that the users of its tenant are told, so there is one line for it, however often
+it is sent. That no other order has the same line is `charge_lines_differ`. -/
 theorem charges_are_for_orders (serves : Serves settings history exchanges) :
-    ∃ amountOf : TenantName → OrderKey → Amount, ∀ exchange ∈ exchanges,
-      exchange.address = ascii "localhost:8081" ∧
-      ∃ (tenant : TenantName) (key : OrderKey) (placeId : ReqId) (place : Request),
-        exchange.sent <+: (chargeCall tenant key (amountOf tenant key)).message ∧
-        .req placeId place ∈ history ∧ IsPlace place key ∧ place.body = amountOf tenant key ∧
-        IsKey key ∧ IsAmount place.body ∧
-        LoggedIn settings history history (tokenOf place) tenant := by
+    ∃ amountOf : TenantName → OrderKey → Amount,
+      (∀ exchange ∈ exchanges, exchange.address = ascii "localhost:8081" ∧
+        ∃ (tenant : TenantName) (key : OrderKey) (placeId : ReqId) (place : Request),
+          exchange.sent <+: (chargeCall tenant key (amountOf tenant key)).message ∧
+          .req placeId place ∈ history ∧ IsPlace place key ∧ place.body = amountOf tenant key ∧
+          IsKey key ∧ IsAmount place.body ∧
+          LoggedIn settings history history (tokenOf place) tenant) ∧
+      ∀ (tenant : TenantName) (key : OrderKey) (amount : Amount) (requestId : ReqId)
+        (request : Request) (response : Response),
+        Answered settings history tenant requestId request response →
+          SaysPlaced key amount request response → amountOf tenant key = amount := by
   obtain ⟨wf, trace, state, pending, run, rfl, carried⟩ := serves
   have wf := (wf_wire _).1 wf
   refine ⟨fun tenant key => ((state.value.orders !! (tenant, key)).map Order.amount).getD [],
-    fun exchange opened => ?_⟩
+    fun exchange opened => ?_, fun tenant key amount requestId request response answered says => ?_⟩
+  rotate_left
+  · obtain ⟨_, here⟩ := (answered.placed run wf says).now (hasAmount_lasts _ _) run
+    simp only [here, Option.map_some, Option.getD_some]
   obtain ⟨called, made, carries⟩ := forall₂_left carried opened
   obtain ⟨placeId, place, tenant, key, _, arrived, asks, placed, asked⟩ := call_from_place run made
   obtain ⟨acts, learned⟩ := placed.charge_learns run
