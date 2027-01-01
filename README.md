@@ -212,6 +212,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `examples/docssnap/`, `cmd/docssnap/` | the same application on a database with snapshot isolation, and a program that serves it |
 | `examples/shop/`, `cmd/shop/` | an application where users of several tenants place orders that another server charges, with all its data in the database, and a program that serves it. The model and the proofs are `Wandler/Examples/Shop*.lean`; what users and the payment provider can rely on is in `Wandler/Examples/ShopGuarantees.lean`. `scripts/demo-shop.sh` runs two of these servers on one PostgreSQL, kills one, and updates one. `scripts/update-shop.sh` replaces them one after the other under load |
 | `cmd/shopv1/` | the first version of `cmd/shop`, kept as an example of an update: both versions may run together |
+| `docs/operations.md` | how to run a service so that the assumptions of its theorems hold |
 | `cmd/provider/` | a stand-in for the payment provider of `cmd/shop`, for tests and demonstrations |
 | `cmd/balance/` | sends orders to several servers of `cmd/shop` as a load balancer does, and counts those without a response |
 | `cmd/expiry/` | a program that shows a document for an hour |
@@ -288,6 +289,13 @@ statements of `App.Run.at_action_by` and `App.Run.asked_by` in `Wandler/App/JobF
 last section of `Wandler/Examples/HeraldServer.lean`. For
 compressed header fields, read `Wandler/Http/Hpack/Spec.lean` next to RFC 7541, and the statements in
 `Wandler/Proof/Hpack.lean`.
+
+## Running a service
+
+[docs/operations.md](docs/operations.md) says how to run a service as several processes on one PostgreSQL
+behind a proxy, with the shop as the example: a first start, the settings of PostgreSQL, what a failover does
+to the theorems, how to replace the processes one at a time, and what to watch. For each assumption of the
+theorems it says who has to make it true, and what is lost if it does not hold.
 
 ## Limits
 
