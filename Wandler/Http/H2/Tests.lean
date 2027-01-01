@@ -146,7 +146,6 @@ theorem requestFields_isRequest : IsRequest requestFields [] request := by
 
 theorem request_supported : Supported request where
   host := ⟨ascii "example.org", by decide, (isHostPort_iff _).1 (by decide)⟩
-  noBracket := by decide
   body := by decide
 
 -- With a field of HTTP/1.1, with a name in upper case, with a wrong length, or with a `host` that
@@ -215,9 +214,12 @@ def asks (method path : String) (authority : Option String) (regular : List Fiel
 -- 8.1.1: a wrong `content-length`.
 #guard readRequest (asks "POST" "/" (some "example.org") [field "content-length" "3"])
   (ascii "hi") = none
--- What HTTP/2 allows and Wandler refuses (`Supported`): no host, and a host in brackets.
+-- What HTTP/2 allows and Wandler refuses (`Supported`): no host, and one that is no host.
 #guard readRequest (asks "GET" "/" none []) [] = none
-#guard readRequest (asks "GET" "/" (some "[::1]") []) [] = none
+#guard readRequest (asks "GET" "/" (some "[::1") []) [] = none
+-- A host in brackets is a host as any other.
+#guard readRequest (asks "GET" "/" (some "[::1]:8080") []) [] =
+  some ⟨ascii "GET", ascii "/", [field "host" "[::1]:8080"], [], ascii "HTTP/2.0"⟩
 -- HEAD is a request as any other.
 #guard readRequest (asks "HEAD" "/" (some "example.org") []) [] =
   some ⟨ascii "HEAD", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩

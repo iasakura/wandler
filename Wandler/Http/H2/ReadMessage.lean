@@ -27,11 +27,10 @@ def isPath (method path : Bytes) : Bool :=
   (method ≠ ascii "CONNECT" && isOriginForm path) ||
     (method = ascii "OPTIONS" && path = ascii "*")
 
-/-- `Supported.host` and `Supported.noBracket`, as a function: exactly one `host`, which is a host
-without brackets. -/
+/-- `Supported.host`, as a function: exactly one `host`, which is a host. -/
 def hostSupported (fields : List Field) : Bool :=
   match Fields.values fields (ascii "host") with
-  | [value] => isHostPort value && !value.contains 91
+  | [value] => isHostPort value
   | _ => false
 
 /-- The request that a header section and content are, if Wandler serves it. -/
@@ -219,26 +218,16 @@ theorem isAuthority_of_host {scheme value : Bytes} (h : Rfc9110.host value) :
 
 theorem hostSupported_iff {fields : List Field} :
     hostSupported fields = true ↔
-      (∃ value, Fields.values fields (ascii "host") = [value] ∧ Rfc9110.host value) ∧
-        ∀ value ∈ Fields.values fields (ascii "host"), ¬ ascii "[" ⊆ value := by
+      ∃ value, Fields.values fields (ascii "host") = [value] ∧ Rfc9110.host value := by
   unfold hostSupported
   constructor
   · intro h
     split at h
-    · next value isValue =>
-      obtain ⟨isHost, noBracket⟩ := Bool.and_eq_true_iff.1 h
-      rw [isValue]
-      exact ⟨⟨value, rfl, (isHostPort_iff value).1 isHost⟩, fun other mem => by
-        cases List.mem_singleton.1 mem
-        have absent : (91 : Byte) ∉ value := by simpa using noBracket
-        exact fun bracket => absent (bracket (List.mem_singleton.2 rfl))⟩
+    · next value isValue => exact ⟨value, isValue, (isHostPort_iff value).1 h⟩
     · cases h
-  · rintro ⟨⟨value, isValue, isHost⟩, noBracket⟩
+  · rintro ⟨value, isValue, isHost⟩
     rw [isValue]
-    have absent : (91 : Byte) ∉ value := fun mem =>
-      noBracket value (by rw [isValue]; exact List.mem_singleton.2 rfl)
-        fun b isBracket => by rwa [List.mem_singleton.1 isBracket]
-    exact Bool.and_eq_true_iff.2 ⟨(isHostPort_iff value).2 isHost, by simpa using absent⟩
+    exact (isHostPort_iff value).2 isHost
 
 /-! ## The `host` of the fields that a handler sees -/
 
@@ -322,12 +311,12 @@ theorem readRequest_iff {fields : List Field} {content : Bytes} {request : Reque
         obtain ⟨perm, plain, token, schemeOk, pathOk, valid, noConnection, agrees, length, host,
           small⟩ := ok
         cases read
-        obtain ⟨isHost, noBracket⟩ := hostSupported_iff.1 host
+        have isHost := hostSupported_iff.1 host
         refine ⟨.request ⟨fields.takeWhile isPseudo, scheme,
             List.takeWhile_append_dropWhile.symm, plain, List.isPerm_iff.1 perm,
             (token_iff method).2 token, (scheme_iff scheme).2 schemeOk, isPath_iff.1 pathOk,
             fun value isValue => ?_⟩ valid noConnection agrees length,
-          ⟨isHost, noBracket, small⟩⟩
+          ⟨isHost, small⟩⟩
         obtain ⟨found, isFound, foundHost⟩ := isHost
         rw [Option.mem_def.1 isValue, hostValues_handlerFields valid] at isFound
         cases isFound
@@ -335,7 +324,7 @@ theorem readRequest_iff {fields : List Field} {content : Bytes} {request : Reque
       · cases read
     · cases read
   · rintro ⟨⟨⟨pseudo, scheme, split, plain, perm, token, schemeOk, pathOk, -⟩, valid,
-      noConnection, agrees, length⟩, ⟨isHost, noBracket, small⟩⟩
+      noConnection, agrees, length⟩, ⟨isHost, small⟩⟩
     have isPseudo : ∀ field ∈ pseudo, isPseudo field = true := fun field mem =>
       controlData_isPseudo field (perm.subset mem)
     obtain ⟨taken, dropped⟩ := takeWhile_split H2.isPseudo isPseudo plain
@@ -346,7 +335,7 @@ theorem readRequest_iff {fields : List Field} {content : Bytes} {request : Reque
     dsimp only
     rw [ite_eq_left ⟨List.isPerm_iff.2 perm, plain, (token_iff _).1 token,
       (scheme_iff _).1 schemeOk, isPath_iff.2 pathOk, valid, noConnection, agrees, length,
-      hostSupported_iff.2 ⟨isHost, noBracket⟩, small⟩]
+      hostSupported_iff.2 isHost, small⟩]
 
 /-- `arrival`, which `receive` reads a request with, is the function `readRequest`. -/
 theorem arrival_eq_readRequest (fields : List Field) (content : Bytes) :
