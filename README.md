@@ -190,6 +190,8 @@ token tells nothing about the document (`login_may_return_content`).
 | Path | |
 |---|---|
 | `wandler.go`, `stream.go`, `server.go`, `reader.go`, `message.go`, `chunked.go`, `address.go` | the server and the HTTP/1.1 parser |
+| `log.go` | what `Config.Log` hears of each response |
+| `observe/` | functions for it, which write a line for each response and count them for Prometheus, trusted |
 | `health.go` | what a server says to a load balancer that asks whether to send it requests |
 | `versions.go`, `h2conn.go` | the server for clients that speak HTTP/1.1 or HTTP/2, and the connections of HTTP/2 |
 | `h2message.go` | the requests and responses of HTTP/2, as header fields |
@@ -313,6 +315,26 @@ with 413, and bytes that are not a request with 400, and then the connection is 
 not see them. Which bytes are a request that is served depends on these three limits, so they are an
 argument of `httpOf` (`Limits` in `Wandler/Http/Message.lean`), and the theorems about a program name
 its limits.
+
+The server calls the function `Log` of the `Config`, if there is one, for each response when nothing
+more of it is sent: with the method, the path, the version, the status, how many bytes of the body
+were sent, how long it took, whether the server refused the request, and whether the client did not
+get the whole response (`LogEntry` in `log.go`). It is called for both versions of HTTP, and also if a
+handler called `Flush` or panicked. It hears nothing where there is no response: of a connection that
+ends before a request has arrived, or that the server of HTTP/2 ends because of an error. What it gets
+has nothing that is there to be secret: no header fields, no bodies, and of the target only what is
+before the first `?`, as queries often carry tokens. It does not get the address of the client either.
+What clients put into a path is in it, so an application should not put secrets there.
+`observe.Count` and `observe.Print` are such functions, and `observe.Serve` shows the counters to
+Prometheus, on a port of its own (`cmd/docs`).
+
+The specifications of `Serve` and `ServeAll` have one assumption about this function: that it returns
+if it is called, whatever it gets, and that what the caller knows still holds then (`isLog` in
+`Wandler/Spec/Serve.lean`). It is for the proof of the program to show this, and it is immediate for a
+program without the function (`isLog_nil`). The theorems about the executions of a program do not
+mention it: those of `cmd/docs`, which has such a function, are the same as before it had one. Nothing
+is proved about what the function gets. A call and the two readings of the clock take about 50 ns, and
+without the function no clock is read.
 
 A client of HTTP/1.1 that sends `Expect: 100-continue` may wait before it sends the body. The server
 tells it to go on, with `100 Continue`, when it has read the head and the body has not arrived. This
@@ -455,6 +477,12 @@ received when `tcp.Read` returns it (in the model `tcp.Wait` does nothing), and 
 `random`, `waitForSignal` and `fail` in `cmd/docs/main.go` and `cmd/docstls/main.go`, of
 `waitAnHour` and `fail` in `cmd/expiry/main.go`, of `fail` in `cmd/first/main.go`, and of
 `waitAWhile` and `fail` in `cmd/news/main.go`. That tokens are hard to guess is not in the model.
+For a program that uses `observe`, also that its functions do nothing that the program or its clients
+see: in the model they only return (`Wandler/TrustedCode/github_com/iasakura/wandler/observe.lean`).
+In fact they write to standard error, and `observe.Serve` opens another port and answers on it with
+Go's `net/http`; these connections are in no history. The function `ticks` in `log.go`, which reads
+the clock for `Config.Log`, returns any number in the model, so a proof about a server needs no model
+of the clock for it.
 `logPanic` in `wandler.go` is not translated either, but nothing is trusted about it: the proofs
 show that a handler that follows a contract never leads to a call.
 

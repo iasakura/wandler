@@ -81,6 +81,7 @@ import Wandler.Proof.Dial
 import Wandler.Proof.HttpClient
 import Wandler.Proof.AskLine
 import Wandler.Proof.Mux
+import Wandler.Proof.Observe
 import Wandler.Proof.Number
 import Wandler.Proof.Serve
 import Wandler.Proof.StreamApp
