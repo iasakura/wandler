@@ -35,10 +35,8 @@ def Day.next (d : Day) : Day :=
   else if d.month < 12 then ⟨d.year, d.month + 1, 1⟩
   else ⟨d.year + 1, 1, 1⟩
 
-/-- The day that is `n` days after 1 January 1970. -/
-def dayAfter : Nat → Day
-  | 0 => ⟨1970, 1, 1⟩
-  | n + 1 => (dayAfter n).next
+/-- The day that is `days` days after 1 January 1970. -/
+def dayAfter (days : Nat) : Day := Nat.repeat Day.next days ⟨1970, 1, 1⟩
 
 /-! ## Dates -/
 

@@ -81,7 +81,7 @@ structure Supported (message : Bytes) (tree : RequestTree) : Prop where
 connection are dropped: a handler does not choose them. So are the version and the reason phrase. -/
 def Rfc9112.ResponseTree.toResponse (tree : ResponseTree) : Response where
   status := decimal tree.line.status
-  fields := tree.fields.filter (!·.isFraming)
+  fields := tree.fields.filter (!·.isReserved)
   body := tree.body.data
 
 /-- The specification reads the response with the tree `tree`, sent in answer to a request with the

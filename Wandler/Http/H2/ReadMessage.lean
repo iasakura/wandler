@@ -67,7 +67,7 @@ def readResponse (fields : List Field) (content : Bytes) : Option Response :=
           (∀ field ∈ regular, ValidField field) ∧ NoConnectionFields regular ∧
           (∀ field ∈ regular, field.name ≠ ascii "te") ∧
           ContentLengthIs regular content.length then
-        some ⟨status, regular.filter (!·.isFraming), content⟩
+        some ⟨status, regular.filter (!·.isReserved), content⟩
       else none
 
 /-! ## The header section of a request -/

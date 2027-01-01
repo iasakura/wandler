@@ -379,15 +379,16 @@ theorem Renders.part {method : Bytes} {v : Response} {a b : Bytes}
     simp only [Parse.done.injEq, List.append_eq_nil_iff] at hr
     exact absurd hr.2.2 hne
 
-/-- A response to anything but a `HEAD` request is sent as it is. -/
+/-- A response to anything but a `HEAD` request is sent with its body. -/
 theorem Response.onWire_of_ne {method : Bytes} (h : method ≠ ascii "HEAD") (v : Response) :
-    v.onWire method = v := by
+    v.onWire method = { v with fields := v.sentFields } := by
   simp [Response.onWire, h]
 
 /-- What the server writes for a response that a handler may give is what a client gets of it. -/
-theorem renders_render (method : Bytes) (closing : Bool) {v : Response} (hv : v.Valid) :
-    Renders method (v.onWire method) (v.render closing (method = ascii "HEAD")) :=
-  parseResponse_render method closing hv
+theorem renders_render (method : Bytes) (now : Nat) (closing : Bool) {v : Response}
+    (hv : v.Valid) :
+    Renders method (v.onWire method) (v.render now closing (method = ascii "HEAD")) :=
+  parseResponse_render method now closing hv
 
 /-- `ss` is `n` whole responses, to the first `n` of the messages with the methods `methods`. What
 follows `ss` is read afresh, as the answers to the messages after these, whichever messages arrive
@@ -458,11 +459,11 @@ theorem Sent.next {methods : List Bytes} {ss : Bytes} {n : Nat} {method : Bytes}
   simp [responses, hr x]
 
 /-- The answer to bytes that are not a request. -/
-theorem renders_badRequest :
-    Renders (methodOf none) .badRequest (Response.badRequest.render true) := by
-  have := renders_render [] true (v := .badRequest) (by decide)
-  rwa [Response.onWire_of_ne (by decide), show decide (([] : Bytes) = ascii "HEAD") = false
-    from by decide] at this
+theorem renders_badRequest (now : Nat) :
+    Renders (methodOf none) .badRequest (Response.badRequest.render now true) := by
+  have := renders_render [] now true (v := .badRequest) (by decide)
+  rwa [show Response.badRequest.onWire [] = .badRequest by decide,
+    show decide (([] : Bytes) = ascii "HEAD") = false from by decide] at this
 
 section send
 variable {h : List NetEvent} {c : Conn} {ss a d : Bytes} {n : Nat} {method : Bytes} {v : Response}

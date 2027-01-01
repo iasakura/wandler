@@ -379,6 +379,15 @@ theorem values_addable {fields : List Field} (hf : ∀ f ∈ fields, f.Addable) 
   rw [Field.isReserved, of_decide_eq_true heq, List.contains_iff_mem.2 hn] at this
   cases this
 
+/-- A response that may have a body is sent with its type. -/
+theorem Response.sentFields_typed {v : Response} (h : v.noBody = false) :
+    Fields.values v.sentFields (ascii "content-type") ≠ [] := by
+  unfold Response.sentFields
+  split
+  · next said => simpa [h] using said
+  · rw [values_append]
+    simp [show Fields.values [defaultType] (ascii "content-type") = [defaultType.value] by decide]
+
 theorem defaultType_addable : defaultType.Addable := by decide
 
 theorem sentFields_addable {v : Response} (hv : v.Valid) : ∀ f ∈ v.sentFields, f.Addable := by

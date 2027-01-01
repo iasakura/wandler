@@ -142,8 +142,13 @@ theorem twoDigits_digits {n : Nat} (h : n < 100) : times 2 DIGIT (twoDigits n) :
   unfold twoDigits
   split
   · next low =>
-    have one : ∀ n : Fin 10, (Bytes.ofNat n).length = 1 := by decide
-    refine times_digits (by rw [List.length_append, one ⟨n, low⟩]; rfl) fun b hb => ?_
+    have one : (Bytes.ofNat n).length = 1 := by
+      have a := (Nat.length_toDigits_le_iff (n := n) (k := 1) (b := 10) (by decide)
+        (by omega)).2 (by omega)
+      have b := Nat.length_toDigits_pos (b := 10) (n := n)
+      rw [Bytes.ofNat, List.length_map]
+      omega
+    refine times_digits (by rw [List.length_append, one]; rfl) fun b hb => ?_
     rcases List.mem_append.1 hb with hb | hb
     · rw [List.mem_singleton.1 hb]; decide
     · exact Bytes.ofNat_digit hb
@@ -153,26 +158,32 @@ theorem twoDigits_digits {n : Nat} (h : n < 100) : times 2 DIGIT (twoDigits n) :
 open Rule Rfc5234 Rfc9110 in
 /-- The value of `Date` is an `IMF-fixdate`. -/
 theorem httpDate_imfFixdate {now : Nat} (h : now < endOfDates) : imfFixdate (httpDate now) := by
-  have hday : ∀ n : Fin 7, dayNames.getD n [] ∈ dayNames := by decide
-  have hmonth : ∀ n : Fin 12, monthNames.getD n [] ∈ monthNames := by decide
-  have hday := hday ⟨now / 86400 % 7, Nat.mod_lt _ (by decide)⟩
+  have mem {names : List Bytes} {n : Nat} (hn : n < names.length) : names.getD n [] ∈ names := by
+    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hn]
+    exact List.getElem_mem hn
+  have hday : dayNames.getD (now / 86400 % 7) [] ∈ dayNames :=
+    mem (show _ < 7 from Nat.mod_lt _ (by decide))
   obtain ⟨y, m0, m, d0, d⟩ := dayAfter_valid (now / 86400)
-  have hmonth := hmonth ⟨(dayAfter (now / 86400)).month - 1, by omega⟩
   have hyear := year_lt h
   unfold httpDate
+  dsimp only
   generalize dayAfter (now / 86400) = date at *
-  simp only [dayNames, monthNames, List.mem_cons, List.not_mem_nil, or_false] at hday hmonth
+  have hmonth : monthNames.getD (date.month - 1) [] ∈ monthNames :=
+    mem (show _ < 12 by omega)
   have cat {a b : Rule} {x y : Bytes} (hx : a x) (hy : b y) : (a ++ b) (x ++ y) :=
     ⟨x, y, rfl, hx, hy⟩
   have space : SP (ascii " ") := ⟨32, by decide, by decide, by decide⟩
   have name : dayName (dayNames.getD (now / 86400 % 7) []) := by
+    generalize dayNames.getD _ _ = name at hday
+    simp only [dayNames, List.mem_cons, List.not_mem_nil, or_false] at hday
     simp only [dayName, alt_apply, exact]
-    simp only [dayNames]
-    grind
+    rcases hday with h | h | h | h | h | h | h <;> simp only [h, true_or, or_true]
   have month : Rfc9110.month (monthNames.getD (date.month - 1) []) := by
+    generalize monthNames.getD _ _ = name at hmonth
+    simp only [monthNames, List.mem_cons, List.not_mem_nil, or_false] at hmonth
     simp only [Rfc9110.month, alt_apply, exact]
-    simp only [monthNames]
-    grind
+    rcases hmonth with h | h | h | h | h | h | h | h | h | h | h | h <;>
+      simp only [h, true_or, or_true]
   have year : times 4 DIGIT (Bytes.ofNat date.year) :=
     times_digits (ofNat_length (by decide) (by omega) (by omega)) fun _ => Bytes.ofNat_digit
   have date1 : Rfc9110.date1 _ :=

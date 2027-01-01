@@ -203,7 +203,7 @@ inductive IsResponse : (fields : List Field) → (content : Bytes) → Response 
       (∀ field ∈ regular, ValidField field) →
       NoConnectionFields regular → (∀ field ∈ regular, field.name ≠ ascii "te") →
       ContentLengthIs regular content.length →
-      IsResponse fields content ⟨status, regular.filter (!·.isFraming), content⟩
+      IsResponse fields content ⟨status, regular.filter (!·.isReserved), content⟩
 
 /-- The header section that Wandler writes for a response: the status, the length of the content,
 and the fields of the handler with their names in lower case. -/

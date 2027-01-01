@@ -1,9 +1,10 @@
 /-
 What clients see of a server for a model.
 
-The model of an application says what its handlers answer. The server sends the response to a
-`HEAD` request without its body, so what clients see is the history on the wire (`wire`,
-`Wandler/Framework/Wire.lean`) of a history that the model produces: `App.ProducesOnWire`.
+The model of an application says what its handlers answer. The server adds the type of the body where
+a handler has not said one, and sends the response to a `HEAD` request without its body. So what
+clients see is the history on the wire (`wire`, `Wandler/Framework/Wire.lean`) of a history that the
+model produces: `App.ProducesOnWire`.
 `ofApp_wire_good` is the main theorem about models, for the invariant that `Serve` keeps.
 -/
 module
@@ -31,12 +32,26 @@ theorem App.ProducesOnWire.mono {A B : App}
   let ⟨answers, produced, onWire⟩ := produces
   ⟨answers, allows answers produced, onWire⟩
 
-/-- Without `HEAD` requests, clients see a history that the model produces. -/
+/-- Without `HEAD` requests, clients see a history that the model produces, with the default type
+where the model's response has none (`typedEvent`). -/
 theorem App.ProducesOnWire.produces {A : App} {history : List Event}
     (produces : A.ProducesOnWire history)
-    (noHead : ∀ i r, .req i r ∈ history → r.method ≠ ascii "HEAD") : A.Produces history := by
+    (noHead : ∀ i r, .req i r ∈ history → r.method ≠ ascii "HEAD") :
+    ∃ answers, A.Produces answers ∧ history = answers.map typedEvent := by
   obtain ⟨answers, produced, rfl⟩ := produces
-  rwa [wire_eq_self fun i r arrived => noHead i r (mem_wire_req.2 arrived)]
+  exact ⟨answers, produced,
+    wire_of_no_head fun i r arrived => noHead i r (mem_wire_req.2 arrived)⟩
+
+/-- A client is told the type of every body: each response has a `Content-Type`, except those with the
+status 204 or 304, which have no body. It is what the handler said, or else `defaultType`. So no
+browser has to guess. -/
+theorem App.ProducesOnWire.typed {A : App} {history : List Event}
+    (produces : A.ProducesOnWire history) {i : ReqId} {v : Response} (sent : .resp i v ∈ history)
+    (mayHaveBody : v.noBody = false) : Fields.values v.fields (ascii "content-type") ≠ [] := by
+  obtain ⟨answers, -, onWire⟩ := produces
+  obtain ⟨before, after, rfl⟩ := List.append_of_mem sent
+  obtain ⟨_, answer, _, -, -, rfl, -⟩ := wire_split onWire
+  exact Response.sentFields_typed mayHaveBody
 
 section app
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]

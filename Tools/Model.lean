@@ -109,9 +109,10 @@ def answer (line : String) : String :=
     | .done r rest =>
       let fields := ",".intercalate (r.fields.map fun f => s!"{toHex f.name}:{toHex f.value}")
       s!"done {toHex r.method} {toHex r.target} {fields} {toHex r.body} {toHex rest} {r.wantsClose} {toHex r.proto}"
-  | [_, status, fields, body, closing, head] =>
+  | [_, now, status, fields, body, closing, head] =>
     let v : Response := ⟨(String.ofList status).toNat?.getD 0, readFields fields, ofHex body⟩
-    if v.Valid then toHex (v.render (closing == "true".toList) (head == "true".toList))
+    let now := (String.ofList now).toNat?.getD 0
+    if v.Valid then toHex (v.render now (closing == "true".toList) (head == "true".toList))
     else "invalid"
   | _ => "?"
 
