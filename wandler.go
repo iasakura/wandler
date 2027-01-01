@@ -15,7 +15,8 @@ import (
 // A Handler answers requests. ServeHTTP is called once for each request: on the goroutine of its
 // connection, or, for a request of a connection of HTTP/2, on a goroutine of its own. So it is called
 // for several requests at the same time, with ServeAll also for those of one connection. The response
-// is sent after it returns. The handler may keep and change r, but not use w after it returns.
+// is sent after it returns, except what it sends before with Flush. The handler may keep and change r,
+// but not use w after it returns.
 //
 // If ServeHTTP panics, the server logs the panic, answers 500 instead of what w holds, and closes
 // the connection, unless it is one of HTTP/2, which goes on. Other connections go on. A mutex that
@@ -63,17 +64,22 @@ func (r *Request) Cookie(name string) string {
 
 // A ResponseWriter collects the response to one request.
 type ResponseWriter struct {
-	status uint64
-	fields []Field
-	body   []byte
+	status  uint64
+	fields  []Field
+	body    []byte          // what was written and not sent
+	flushed bool            // the handler has called Flush
+	stream  *responseStream // where Flush sends parts of the response, or nil if it cannot
 }
 
 // WriteHeader sets the status. It is 200 if the handler does not call WriteHeader. The status
 // must be final: from 200 to 599. A response with the status 204 or 304 has no body: what the
-// handler writes with Write is not sent.
+// handler writes with Write is not sent. WriteHeader panics after Flush.
 func (w *ResponseWriter) WriteHeader(status uint64) {
 	if status < 200 || status > 599 {
 		panic("wandler: invalid status")
+	}
+	if w.flushed {
+		panic("wandler: WriteHeader after Flush")
 	}
 	w.status = status
 }
@@ -83,7 +89,8 @@ func (w *ResponseWriter) WriteHeader(status uint64) {
 // Connection or Date, which the server writes itself, nor Keep-Alive, Proxy-Connection, TE or
 // Upgrade, which are about the connection too and not allowed in HTTP/2 (RFC 9113, 8.2.2). The value
 // must have no control characters and no blanks at its ends. AddHeader panics on any other field, so
-// a handler that takes a name or a value from the client must ask ValidHeader first.
+// a handler that takes a name or a value from the client must ask ValidHeader first. It also panics
+// after Flush.
 //
 // If the handler adds no Content-Type, the server sends "text/plain; charset=utf-8", unless the
 // status is 204 or 304. So a handler that writes HTML has to say so.
@@ -94,6 +101,9 @@ func (w *ResponseWriter) AddHeader(name string, value string) {
 	f := Field{Name: lower(name), Value: value}
 	if !isAddable(f) {
 		panic("wandler: invalid header field")
+	}
+	if w.flushed {
+		panic("wandler: AddHeader after Flush")
 	}
 	w.fields = append(w.fields, f)
 }
@@ -150,6 +160,7 @@ func (s *server) serveConn(c *conn, h Handler, config Config) {
 func (s *server) serveRequests(c *conn, h Handler, config Config, reader *requestReader) {
 	addr := tcp.RemoteAddr(c.number)
 	var dates dateCache
+	stream := &responseStream{conn: c.number, dates: &dates}
 	// checked says that the server has seen the head of the next request, and has sent
 	// continueResponse if the client expects it.
 	checked := false
@@ -181,7 +192,20 @@ func (s *server) serveRequests(c *conn, h Handler, config Config, reader *reques
 		r.RemoteAddr = addr
 		headOnly := r.Method == "HEAD"
 		w := &ResponseWriter{status: 200}
-		if !callHandler(h, w, r) {
+		stream.start(closing)
+		if !headOnly && r.Proto == "HTTP/1.1" {
+			w.stream = stream
+		}
+		returned := callHandler(h, w, r)
+		if stream.started {
+			if !returned || !stream.finish(w) || closing || s.isStopping() {
+				break
+			}
+			checked = false
+			tcp.SetReadDeadline(c.number, config.RequestSeconds)
+			continue
+		}
+		if !returned {
 			tcp.Write(c.number, renderResponse(500, nil, []byte("Internal Server Error\n"), true, headOnly,
 				dates.at(unixTime())))
 			break

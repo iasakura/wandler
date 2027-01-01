@@ -1,0 +1,91 @@
+package wandler
+
+import "github.com/iasakura/wandler/tcp"
+
+// Flush sends what the handler has written so far, and the handler goes on. The first call sends the
+// status and the header fields, so WriteHeader and AddHeader panic after it. A response of which
+// Flush has sent a part has no Content-Length: its body is sent in chunks (RFC 9112, section 7.1).
+//
+// Flush returns false if the client is gone. Then nothing more is sent, whatever the handler writes, and
+// the handler should return.
+//
+// Some responses cannot be sent in parts: one to a client that speaks HTTP/1.0, which does not know
+// chunks, one to a HEAD request, and one with the status 204 or 304. Over HTTP/2 the server does not send
+// parts yet. For these Flush sends nothing and returns true, and the whole response is sent when the
+// handler returns.
+//
+// If ServeHTTP panics after a part was sent, the server cannot answer 500 any more. It closes the
+// connection, and the client sees that the response is not complete.
+func (w *ResponseWriter) Flush() bool {
+	w.flushed = true
+	if w.stream == nil || noBody(w.status) {
+		return true
+	}
+	return w.stream.sendPart(w)
+}
+
+// A responseStream sends the parts of the responses on one connection of HTTP/1.1, for one request
+// after the other.
+type responseStream struct {
+	conn    uint64
+	dates   *dateCache
+	closing bool // the connection is closed after the response
+	started bool // the head has left, and the body follows in chunks
+	lost    bool // not all of a part was sent, so nothing may follow it
+}
+
+// start makes st ready for the response to the next request.
+func (st *responseStream) start(closing bool) {
+	st.closing = closing
+	st.started = false
+	st.lost = false
+}
+
+// sendPart sends what w has, and takes the body out of it. It returns false if the client is gone.
+func (st *responseStream) sendPart(w *ResponseWriter) bool {
+	if st.lost {
+		return false
+	}
+	part := ""
+	if !st.started {
+		part = renderHead(w.status, w.fields, "\r\nTransfer-Encoding: chunked", st.closing,
+			st.dates.at(unixTime())) + "\r\n\r\n"
+		st.started = true
+	}
+	if len(w.body) != 0 {
+		part = part + hexDigits(uint64(len(w.body))) + "\r\n" + string(w.body) + "\r\n"
+		w.body = nil
+	}
+	if part == "" {
+		return true
+	}
+	if !tcp.Write(st.conn, part) {
+		st.lost = true
+		return false
+	}
+	return true
+}
+
+// finish sends the rest of a response that has started. It returns false if the client is gone.
+func (st *responseStream) finish(w *ResponseWriter) bool {
+	if st.lost {
+		return false
+	}
+	rest := lastChunk
+	if len(w.body) != 0 {
+		rest = hexDigits(uint64(len(w.body))) + "\r\n" + string(w.body) + "\r\n" + lastChunk
+	}
+	return tcp.Write(st.conn, rest)
+}
+
+// lastChunk ends a chunked body: a chunk without content, and no trailer fields.
+const lastChunk = "0\r\n\r\n"
+
+// hexDigits writes n in hexadecimal.
+func hexDigits(n uint64) string {
+	digits := "0123456789abcdef"
+	if n < 16 {
+		return digits[n : n+1]
+	}
+	return hexDigits(n/16) + digits[n%16:n%16+1]
+}

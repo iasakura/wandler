@@ -76,6 +76,7 @@ of these relations that Wandler supports.
 | A request that a server with larger limits would serve is refused with 431 or 413, and only if one of the limits that the answer names is in its way (`parseRequest_why` in `Wandler/Http/Agree.lean`) | proved |
 | A message of RFC 9112 is read in one way: its bytes have one syntax tree, and a message that says where it ends is not the start of another (`isRequest_unique`, `isRequest_prefix`, `isResponse_unique`, `isResponse_prefix` in `Wandler/Http/Unique.lean`) | proved |
 | A response the framework writes, with the header fields the handler added, reads back as itself, with a `Content-Type` where the handler chose none (`parseResponse_render`) | proved |
+| The same for a response whose body it sends in chunks, however the body is cut into them (`renders_chunks` in `Wandler/Http/Chunks.lean`) | proved |
 | A response has one `Date` field, the time that the clock showed, in the format of RFC 9110 (`render_date` in `Wandler/Http/DateAgree.lean`, `httpDate_imfFixdate` in `Wandler/Http/DateFacts.lean`) | proved |
 | Clients cannot make a history ill-formed (`wf_recv`) | proved |
 | What is read from any bytes is in the order of HTTP/1.1 (`inOrder_httpOf`). With `Wf`, this says that a response goes to the oldest unanswered request of its connection (`wf_inOrder_iff`) | proved |
@@ -107,6 +108,7 @@ of these relations that Wandler supports.
 | Any application can give its handlers the fact that every earlier request of the connection has its response (`OrderedContract.withEarlierDone`) | proved |
 | The Go parser and printer compute the Lean ones, and the parser does so however the stream is cut into reads (`Wandler/Proof/Parse.lean`, `Wandler/Proof/Reader.lean`, `Wandler/Proof/Render.lean`) | proved |
 | **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`), and when it returns, no handler is running (`wp_Serve_returns`). The invariant is about what clients see: what the handlers answer, with a `Content-Type` where they chose none, and the responses to `HEAD` requests sent without their bodies (`OrderedContract.onWire` in `Wandler/Framework/Wire.lean`) | proved |
+| **A handler may send its response in parts** with `ResponseWriter.Flush`. `Serve` also meets a specification for such handlers (`Serve.stream_spec` in `Wandler/Spec/Serve.lean`, `wp_Serve_stream`): for every application, it keeps an invariant about the history with the parts of responses, so the application can say at any moment what clients may have of a response whose handler is still running (`StreamContract` and `streamInv_good` in `Wandler/Framework/Contract.lean`). `Serve` for handlers that do not call `Flush` is a case of it. There is no model of such an application yet | proved |
 | **`ServeAll` meets its specification** (`Wandler/Spec/ServeAll.lean`). It is `Serve` for clients that speak HTTP/1.1 or HTTP/2: for every application whose contract does not use the order of HTTP/1.1, it keeps the invariant about the history of both versions (`httpInvAll` in `Wandler/Framework/All.lean`) and does not panic (`wp_ServeAll`), and when it returns, no handler is running (`wp_ServeAll_returns`). On a connection of HTTP/2 it reads the frames, and starts a goroutine for each request, which calls the handler and sends the response: the handlers of a connection run at the same time, and share it under a lock (`h2conn.go`, `wp_serveHTTP2` in `Wandler/Proof/H2Conn.lean`, `linkInv` in `Wandler/Proof/H2Conn/Link.lean`) | proved |
 | Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
 | Every target and every form has one reading or none (`Wandler/Http/Url.lean`), and whatever segments and parameters a client encodes, these are read (`read_encoded_target`, `read_encoded_form` in `Wandler/Http/UrlFacts.lean`) | proved |
@@ -188,7 +190,7 @@ token tells nothing about the document (`login_may_return_content`).
 
 | Path | |
 |---|---|
-| `wandler.go`, `server.go`, `reader.go`, `message.go`, `chunked.go`, `address.go` | the server and the HTTP/1.1 parser |
+| `wandler.go`, `stream.go`, `server.go`, `reader.go`, `message.go`, `chunked.go`, `address.go` | the server and the HTTP/1.1 parser |
 | `health.go` | what a server says to a load balancer that asks whether to send it requests |
 | `versions.go`, `h2conn.go` | the server for clients that speak HTTP/1.1 or HTTP/2, and the connections of HTTP/2 |
 | `h2message.go` | the requests and responses of HTTP/2, as header fields |
@@ -244,7 +246,9 @@ their numbers), then read `Wandler/Http/Supported.lean` and the statements of th
 and their proofs need no review. For the date and the type of a response, read
 `Wandler/Http/Date.lean`, `render_date` in `Wandler/Http/DateAgree.lean`, and `Response.onWire`.
 For the responses of which a client has
-only a part, read the definitions in `Wandler/Http/Stream.lean` and `Wandler/Http/Parts.lean`.
+only a part, read the definitions in `Wandler/Http/Stream.lean` and `Wandler/Http/Parts.lean`. For
+handlers that send their response in parts, read `StreamContract`, `canFlush` and `isStreamHandler` in
+`Wandler/Framework/Contract.lean`, and `Serve.stream_spec` in `Wandler/Spec/Serve.lean`.
 For applications, read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
 `Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`, and
 for which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
@@ -292,8 +296,10 @@ request with a URI as its target, such as `GET http://host/path HTTP/1.1`, a han
 the target and the host of the URI as the field `host`, whatever the client sent in `Host`. A URI with
 another scheme than `http` and `https`, with user information or without a host gets a 400. So does such a
 request in HTTP/2, where the scheme and the host are `:scheme` and `:authority`.
-`Supported` in `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers
-cannot stream a response, and `Content-Length`, `Connection` and `Date` are the server's to write. A
+`Supported` in `Wandler/Http/Supported.lean` lists every valid request that is refused. A handler
+can send its response in parts with `Flush` to a client that speaks HTTP/1.1, and only with `Serve` is
+there a proof about it. Over HTTP/1.0 and HTTP/2 the response is sent when the handler returns.
+`Content-Length`, `Transfer-Encoding`, `Connection` and `Date` are the server's to write. A
 handler cannot add `Keep-Alive`, `Proxy-Connection`, `TE` or `Upgrade` either, which HTTP/2 does not
 allow in a response: so there is no change to another protocol, and no complete 426. The names of the
 fields that a handler adds are kept and sent in lower case. A `Mux` answers 405 to a `HEAD` request

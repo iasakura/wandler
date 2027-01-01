@@ -748,6 +748,43 @@ attribute [instance] conn.TypeAssumptions.type_repr
   conn.TypeAssumptions.method_set
   conn.TypeAssumptions.ptr_method_set
 
+class responseStream.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying responseStream.underlying responseStream
+  underlying : go.UnderlyingDirectedEq responseStream.ty responseStream.underlying
+  get_conn : ∀ (x : responseStream), go.IsGoStepPureDetTagged under (StructFieldGet responseStream.underlying go!"conn") #x (Val #(x.conn'))
+  set_conn : ∀ (x : responseStream) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet responseStream.underlying go!"conn") (PairV #x #y) (Val #(({ x with conn' := y } : responseStream)))
+  get_dates : ∀ (x : responseStream), go.IsGoStepPureDetTagged under (StructFieldGet responseStream.underlying go!"dates") #x (Val #(x.dates'))
+  set_dates : ∀ (x : responseStream) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet responseStream.underlying go!"dates") (PairV #x #y) (Val #(({ x with dates' := y } : responseStream)))
+  get_closing : ∀ (x : responseStream), go.IsGoStepPureDetTagged under (StructFieldGet responseStream.underlying go!"closing") #x (Val #(x.closing'))
+  set_closing : ∀ (x : responseStream) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet responseStream.underlying go!"closing") (PairV #x #y) (Val #(({ x with closing' := y } : responseStream)))
+  get_started : ∀ (x : responseStream), go.IsGoStepPureDetTagged under (StructFieldGet responseStream.underlying go!"started") #x (Val #(x.started'))
+  set_started : ∀ (x : responseStream) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet responseStream.underlying go!"started") (PairV #x #y) (Val #(({ x with started' := y } : responseStream)))
+  get_lost : ∀ (x : responseStream), go.IsGoStepPureDetTagged under (StructFieldGet responseStream.underlying go!"lost") #x (Val #(x.lost'))
+  set_lost : ∀ (x : responseStream) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet responseStream.underlying go!"lost") (PairV #x #y) (Val #(({ x with lost' := y } : responseStream)))
+  method_set : go.MethodSetIs responseStream.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType responseStream.ty) [(go!"github.com/iasakura/wandler.finish", (some (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.sendPart", (some (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.start", (some (go.signature.Signature [go.bool] false [])))]
+  ptr_finish_unfold : MethodUnfold (go.GoType.PointerType responseStream.ty) go!"finish" responseStream.finish.impl
+  ptr_sendPart_unfold : MethodUnfold (go.GoType.PointerType responseStream.ty) go!"sendPart" responseStream.sendPart.impl
+  ptr_start_unfold : MethodUnfold (go.GoType.PointerType responseStream.ty) go!"start" responseStream.start.impl
+
+attribute [instance] responseStream.TypeAssumptions.type_repr
+  responseStream.TypeAssumptions.underlying
+  responseStream.TypeAssumptions.get_conn
+  responseStream.TypeAssumptions.set_conn
+  responseStream.TypeAssumptions.get_dates
+  responseStream.TypeAssumptions.set_dates
+  responseStream.TypeAssumptions.get_closing
+  responseStream.TypeAssumptions.set_closing
+  responseStream.TypeAssumptions.get_started
+  responseStream.TypeAssumptions.set_started
+  responseStream.TypeAssumptions.get_lost
+  responseStream.TypeAssumptions.set_lost
+  responseStream.TypeAssumptions.method_set
+  responseStream.TypeAssumptions.ptr_method_set
+  responseStream.TypeAssumptions.ptr_finish_unfold
+  responseStream.TypeAssumptions.ptr_sendPart_unfold
+  responseStream.TypeAssumptions.ptr_start_unfold
+
 class Param.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   type_repr : go.TypeReprUnderlying Param.underlying Param
   underlying : go.UnderlyingDirectedEq Param.ty Param.underlying
@@ -799,9 +836,14 @@ class ResponseWriter.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalConte
   set_fields : ∀ (x : ResponseWriter) (y : GoSlice), go.IsGoStepPureDetTagged under (StructFieldSet ResponseWriter.underlying go!"fields") (PairV #x #y) (Val #(({ x with fields' := y } : ResponseWriter)))
   get_body : ∀ (x : ResponseWriter), go.IsGoStepPureDetTagged under (StructFieldGet ResponseWriter.underlying go!"body") #x (Val #(x.body'))
   set_body : ∀ (x : ResponseWriter) (y : GoSlice), go.IsGoStepPureDetTagged under (StructFieldSet ResponseWriter.underlying go!"body") (PairV #x #y) (Val #(({ x with body' := y } : ResponseWriter)))
+  get_flushed : ∀ (x : ResponseWriter), go.IsGoStepPureDetTagged under (StructFieldGet ResponseWriter.underlying go!"flushed") #x (Val #(x.flushed'))
+  set_flushed : ∀ (x : ResponseWriter) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet ResponseWriter.underlying go!"flushed") (PairV #x #y) (Val #(({ x with flushed' := y } : ResponseWriter)))
+  get_stream : ∀ (x : ResponseWriter), go.IsGoStepPureDetTagged under (StructFieldGet ResponseWriter.underlying go!"stream") #x (Val #(x.stream'))
+  set_stream : ∀ (x : ResponseWriter) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet ResponseWriter.underlying go!"stream") (PairV #x #y) (Val #(({ x with stream' := y } : ResponseWriter)))
   method_set : go.MethodSetIs ResponseWriter.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType ResponseWriter.ty) [(go!"AddHeader", (some (go.signature.Signature [go.string, go.string] false []))), (go!"Write", (some (go.signature.Signature [go.string] false []))), (go!"WriteHeader", (some (go.signature.Signature [go.uint64] false [])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType ResponseWriter.ty) [(go!"AddHeader", (some (go.signature.Signature [go.string, go.string] false []))), (go!"Flush", (some (go.signature.Signature [] false [go.bool]))), (go!"Write", (some (go.signature.Signature [go.string] false []))), (go!"WriteHeader", (some (go.signature.Signature [go.uint64] false [])))]
   ptr_AddHeader_unfold : MethodUnfold (go.GoType.PointerType ResponseWriter.ty) go!"AddHeader" ResponseWriter.AddHeader.impl
+  ptr_Flush_unfold : MethodUnfold (go.GoType.PointerType ResponseWriter.ty) go!"Flush" ResponseWriter.Flush.impl
   ptr_Write_unfold : MethodUnfold (go.GoType.PointerType ResponseWriter.ty) go!"Write" ResponseWriter.Write.impl
   ptr_WriteHeader_unfold : MethodUnfold (go.GoType.PointerType ResponseWriter.ty) go!"WriteHeader" ResponseWriter.WriteHeader.impl
 
@@ -813,9 +855,14 @@ attribute [instance] ResponseWriter.TypeAssumptions.type_repr
   ResponseWriter.TypeAssumptions.set_fields
   ResponseWriter.TypeAssumptions.get_body
   ResponseWriter.TypeAssumptions.set_body
+  ResponseWriter.TypeAssumptions.get_flushed
+  ResponseWriter.TypeAssumptions.set_flushed
+  ResponseWriter.TypeAssumptions.get_stream
+  ResponseWriter.TypeAssumptions.set_stream
   ResponseWriter.TypeAssumptions.method_set
   ResponseWriter.TypeAssumptions.ptr_method_set
   ResponseWriter.TypeAssumptions.ptr_AddHeader_unfold
+  ResponseWriter.TypeAssumptions.ptr_Flush_unfold
   ResponseWriter.TypeAssumptions.ptr_Write_unfold
   ResponseWriter.TypeAssumptions.ptr_WriteHeader_unfold
 
@@ -838,6 +885,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   requestReader_instance : requestReader.TypeAssumptions
   server_instance : server.TypeAssumptions
   conn_instance : conn.TypeAssumptions
+  responseStream_instance : responseStream.TypeAssumptions
   Param_instance : Param.TypeAssumptions
   Handler_instance : Handler.TypeAssumptions
   HandlerFunc_instance : HandlerFunc.TypeAssumptions
@@ -942,6 +990,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   isAddable_unfold : FuncUnfold isAddable [] isAddable.impl
   noBody_unfold : FuncUnfold noBody [] noBody.impl
   renderResponse_unfold : FuncUnfold renderResponse [] renderResponse.impl
+  renderHead_unfold : FuncUnfold renderHead [] renderHead.impl
   decimal_unfold : FuncUnfold decimal [] decimal.impl
   NewMux_unfold : FuncUnfold NewMux [] NewMux.impl
   parsePattern_unfold : FuncUnfold parsePattern [] parsePattern.impl
@@ -963,6 +1012,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   headEnd_unfold : FuncUnfold headEnd [] headEnd.impl
   lineEnd_unfold : FuncUnfold lineEnd [] lineEnd.impl
   newServer_unfold : FuncUnfold newServer [] newServer.impl
+  hexDigits_unfold : FuncUnfold hexDigits [] hexDigits.impl
   Lookup_unfold : FuncUnfold Lookup [] Lookup.impl
   splitTarget_unfold : FuncUnfold splitTarget [] splitTarget.impl
   cutAuthority_unfold : FuncUnfold cutAuthority [] cutAuthority.impl
@@ -1006,6 +1056,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.requestReader_instance
   Assumptions.server_instance
   Assumptions.conn_instance
+  Assumptions.responseStream_instance
   Assumptions.Param_instance
   Assumptions.Handler_instance
   Assumptions.HandlerFunc_instance
@@ -1110,6 +1161,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.isAddable_unfold
   Assumptions.noBody_unfold
   Assumptions.renderResponse_unfold
+  Assumptions.renderHead_unfold
   Assumptions.decimal_unfold
   Assumptions.NewMux_unfold
   Assumptions.parsePattern_unfold
@@ -1131,6 +1183,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.headEnd_unfold
   Assumptions.lineEnd_unfold
   Assumptions.newServer_unfold
+  Assumptions.hexDigits_unfold
   Assumptions.Lookup_unfold
   Assumptions.splitTarget_unfold
   Assumptions.cutAuthority_unfold

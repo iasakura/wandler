@@ -7,9 +7,10 @@ it. `PartsFit Allowed stream` does: whatever a client has of a response in the h
 `stream` (`streamOf`, `Wandler/Http/Stream.lean`) is the beginning of a response that could have
 been sent whole at that moment, by the standard `Allowed` for histories of whole messages.
 
-`partsFit_send` is the step that a server needs: if the bytes that it sends are those of a response
-that is allowed now, the parts that the next piece adds are right, wherever the network cuts the
-bytes.
+`NextPart` says what may leave next of a response of which a handler has given the beginning.
+`streamOf_send` is the step that a server needs: if the bytes that it sends are those of a response,
+the events that the next piece adds are parts of that response, in order, wherever the network cuts
+the bytes.
 -/
 module
 
@@ -36,6 +37,19 @@ def PartFits (Allowed : List Event → Prop) (before : List StreamEvent) : Strea
 /-- Every part in `stream` was right when it happened. -/
 def PartsFit (Allowed : List Event → Prop) (stream : List StreamEvent) : Prop :=
   ∀ before part after, stream = before ++ part :: after → PartFits Allowed before part
+
+/-- `part` may leave next of the response to `i`, of which `response` is the beginning that the
+handler has given so far: the head first, and then the content in order. `stream` is the history
+before it. -/
+inductive NextPart (stream : List StreamEvent) (i : ReqId) (response : Response) :
+    StreamEvent → Prop
+  | head : headOf stream i = none → NextPart stream i response (.head i response.head)
+  | data (content : Bytes) : content ≠ [] → headOf stream i = some response.head →
+      shownOf stream i ++ content <+: response.body → NextPart stream i response (.data i content)
+
+/-- All parts of the response to `i` have left. -/
+def AllLeft (stream : List StreamEvent) (i : ReqId) (response : Response) : Prop :=
+  headOf stream i = some response.head ∧ shownOf stream i = response.body
 
 variable {Allowed Allowed' : List Event → Prop}
 
@@ -81,58 +95,19 @@ theorem PartsFit.whole {stream : List StreamEvent} (fits : PartsFit Allowed stre
     rw [List.map_append, ← List.append_assoc]
     exact (partsFit_snoc _ _).2 ⟨ih, trivial⟩
 
-/-! ## One response -/
+/-- A part of a response that is allowed is right. -/
+theorem NextPart.fits {stream : List StreamEvent} {i : ReqId} {response : Response}
+    {part : StreamEvent} (next : NextPart stream i response part)
+    (allowed : Allowed (wholeOf stream ++ [.resp i response])) : PartFits Allowed stream part := by
+  cases next with
+  | head _ => exact ⟨response, allowed, rfl⟩
+  | data content _ head begins => exact ⟨response, allowed, head, begins⟩
 
-/-- The events of the response to `i` are right, as what is read of it grows from `old` to `new`, if
-`new` is a beginning of a response that is allowed. -/
-theorem PartsFit.partsOf {stream : List StreamEvent} (fits : PartsFit Allowed stream) {i : ReqId}
-    {old : Option Seen} {new : Seen} {response : Response}
-    (head : headOf stream i = old.map Seen.head)
-    (shown : shownOf stream i = (old.map Seen.content).getD [])
-    (grows : ∀ seen, old = some seen → new.head = seen.head ∧ seen.content <+: new.content)
-    (allowed : Allowed (wholeOf stream ++ [.resp i response]))
-    (sameHead : new.head = response.head) (begins : new.content <+: response.body) :
-    PartsFit Allowed (stream ++ Wandler.partsOf i old new) := by
-  have grown : shownOf stream i ++ new.content.drop ((old.map Seen.content).getD []).length =
-      new.content := by
-    rw [shown]
-    cases old with
-    | none => rfl
-    | some seen => exact List.prefix_iff_eq_append.1 (grows seen rfl).2
-  -- the head, if it is new
-  have afterHead : ∃ more, more = (if old.isNone then [StreamEvent.head i new.head] else []) ∧
-      PartsFit Allowed (stream ++ more) ∧ headOf (stream ++ more) i = some new.head ∧
-      shownOf (stream ++ more) i = shownOf stream i ∧
-      wholeOf (stream ++ more) = wholeOf stream := by
-    refine ⟨_, rfl, ?_⟩
-    cases old with
-    | none =>
-      refine ⟨(partsFit_snoc _ _).2 ⟨fits, response, allowed, sameHead⟩, ?_, ?_, ?_⟩
-      · rw [headOf_append, head]; simp [headOf]
-      · simp [shownOf]
-      · simp [wholeOf]
-    | some seen =>
-      simp only [Option.isNone_some, Bool.false_eq_true, ↓reduceIte, List.append_nil, and_true]
-      exact ⟨fits, by rw [head, (grows seen rfl).1]; rfl⟩
-  obtain ⟨more, hmore, fits, head', shown', whole'⟩ := afterHead
-  unfold Wandler.partsOf
-  rw [← hmore]
-  simp only [← List.append_assoc]
-  -- the new content
-  have afterData : PartsFit Allowed (stream ++ more ++
-      if ((old.map Seen.content).getD []).length < new.content.length then
-        [StreamEvent.data i (new.content.drop ((old.map Seen.content).getD []).length)]
-      else []) := by
-    split
-    · refine (partsFit_snoc _ _).2 ⟨fits, response, by rw [whole']; exact allowed, ?_, ?_⟩
-      · rw [head', sameHead]
-      · rw [shown', grown]; exact begins
-    · simpa using fits
-  -- the whole response, if it is complete
-  generalize stream ++ more ++ _ = shown at afterData ⊢
-  split
-  · exact (partsFit_snoc _ _).2 ⟨afterData, trivial⟩
-  · simpa using afterData
+/-- A part adds no whole message. -/
+theorem NextPart.wholeOf_snoc {stream : List StreamEvent} {i : ReqId} {response : Response}
+    {part : StreamEvent} (next : NextPart stream i response part) :
+    wholeOf (stream ++ [part]) = wholeOf stream := by
+  cases next <;> simp [wholeOf]
 
 /-! ## One event of the network -/
 
@@ -181,16 +156,25 @@ theorem seenAll_part {rs : Bytes} (hsent : Sent limits rs buf ss n told)
   exact ⟨fun ha => by rw [this, seenAll, ha],
     fun v ha => by rw [this, seenAll, ha]; simp [seenAll_nil]⟩
 
-/-- The piece `d` of a response of which `a` was sent and `b` is still to be sent: the parts that
-it adds are right, if the response `v` is allowed now. The hypotheses are those of
-`httpOf_send_part` and `httpOf_send_last`. -/
-theorem partsFit_send {b : Bytes} (hs : sent c h = ss ++ a)
+/-- The piece `d` of a response of which `a` was sent and `b` is still to be sent. What is read of
+the response grows from `old` to `new`, and the history gets the events of that. `new` has the head
+of `v` and a beginning of its content, and all of `v` after the last piece. The hypotheses are those
+of `httpOf_send_part` and `httpOf_send_last`. -/
+theorem streamOf_send {b : Bytes} (hs : sent c h = ss ++ a)
     (hsent : Sent limits (received c h) buf ss n told)
     (hm : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m)
-    (hr : Renders (questionOf m) v (a ++ d ++ b)) (hd : d ≠ []) (wf : Wf (httpOf limits h))
-    (allowed : Allowed (httpOf limits h ++ [.resp ⟨c, n⟩ v]))
-    (fits : PartsFit Allowed (streamOf limits h)) :
-    PartsFit Allowed (streamOf limits (h ++ [.send c d])) := by
+    (hr : Renders (questionOf m) v (a ++ d ++ b)) (hd : d ≠ []) (wf : Wf (httpOf limits h)) :
+    ∃ old new : Option Seen,
+      streamOf limits (h ++ [.send c d]) =
+        streamOf limits h ++ (new.map (partsOf ⟨c, n⟩ old)).getD [] ∧
+      headOf (streamOf limits h) ⟨c, n⟩ = old.map Seen.head ∧
+      shownOf (streamOf limits h) ⟨c, n⟩ = (old.map Seen.content).getD [] ∧
+      (∀ seen, old = some seen → seen.ended = false) ∧
+      (∀ seen, new = some seen → seen.head = v.head ∧ seen.content <+: v.body ∧
+        (∀ earlier, old = some earlier →
+          seen.head = earlier.head ∧ earlier.content <+: seen.content) ∧
+        (b ≠ [] → seen.ended = false)) ∧
+      (b = [] → new = some (.complete v)) := by
   have noJunk := not_sentJunk_of_wf c h wf
   obtain ⟨read, hn, parts⟩ := seenAll_part hsent hm
   -- what is read before the piece
@@ -205,7 +189,8 @@ theorem partsFit_send {b : Bytes} (hs : sent c h = ss ++ a)
   -- what is read after it
   have after : ∃ new : Option Seen,
       seenOn limits c (h ++ [.send c d]) = read.map .complete ++ new.toList ∧
-      (∀ seen, new = some seen → seen.head = v.head ∧ seen.content <+: v.body) ∧
+      (∀ seen, new = some seen → seen.head = v.head ∧ seen.content <+: v.body ∧
+        (b ≠ [] → seen.ended = false)) ∧ (b = [] → new = some (.complete v)) ∧
       (eventsAt limits h (.send c d)).filter Event.isJunk = [] := by
     have here : seenOn limits c (h ++ [.send c d]) =
         seenAll (turns limits (received c h)) (ss ++ (a ++ d)) := by
@@ -213,43 +198,42 @@ theorem partsFit_send {b : Bytes} (hs : sent c h = ss ++ a)
     by_cases hb : b = []
     · subst hb
       rw [List.append_nil] at hr readAll
-      refine ⟨some (.complete v), by rw [here, (parts _).2 v readAll]; rfl, ?_, ?_⟩
-      · rintro seen ⟨⟩; exact ⟨rfl, List.prefix_refl _⟩
+      refine ⟨some (.complete v), by rw [here, (parts _).2 v readAll]; rfl, ?_, fun _ => rfl, ?_⟩
+      · rintro seen ⟨⟩; exact ⟨rfl, List.prefix_refl _, fun more => absurd rfl more⟩
       · have := httpOf_send_last hs hsent hm hr hd wf
         rw [httpOf_snoc] at this
         rw [List.append_cancel_left this]; rfl
     · have more := hr.part hb hsent.may
-      refine ⟨_, by rw [here, (parts _).1 more], fun seen found => ?_, ?_⟩
-      · exact seenOf_done_answer (more := b) (rest := []) found
+      refine ⟨_, by rw [here, (parts _).1 more], fun seen found => ?_, fun last => absurd last hb,
+        ?_⟩
+      · obtain ⟨sameHead, begins⟩ := seenOf_done_answer (more := b) (rest := []) found
           (by rw [List.append_assoc]; exact readAll)
-          |>.imp Eq.symm id
+        exact ⟨sameHead.symm, begins, fun _ => seenOf_ended found⟩
       · have := httpOf_send_part hs hsent hm hr hb
         rw [httpOf_snoc] at this
         rw [List.append_right_eq_self.1 this]; rfl
-  obtain ⟨new, after, begins, silent⟩ := after
+  obtain ⟨new, after, begins, last, silent⟩ := after
   -- what the history shows of the response before the piece
   have place : (seenOn limits c h)[n]? = old := by
     rw [before, List.getElem?_append_right (by simp [hn])]
     cases old <;> simp [hn]
   obtain ⟨head, shown⟩ := seen_streamOf c h noJunk n
   rw [place] at head shown
-  rw [streamOf_snoc]
-  simp only [streamAt]
-  rw [ite_eq_right noJunk, silent, List.map_nil, List.append_nil, newParts_eq, before, after,
-    newPartsFrom_same, Nat.zero_add, List.length_map, hn]
-  cases new with
-  | none => simpa [newPartsFrom] using fits
-  | some seen =>
-    have only : newPartsFrom c n old.toList (some seen).toList = partsOf ⟨c, n⟩ old seen := by
-      cases old <;> simp [newPartsFrom]
-    rw [only]
-    obtain ⟨sameHead, content⟩ := begins seen rfl
-    refine fits.partsOf head shown (fun earlier found => ?_)
-      (by rw [wholeOf_streamOf]; exact allowed) sameHead content
+  refine ⟨old, new, ?_, head, shown, fun seen found => seenOf_ended (hold.trans found),
+    fun seen found => ?_, last⟩
+  · rw [streamOf_snoc]
+    simp only [streamAt]
+    rw [ite_eq_right noJunk, silent, List.map_nil, List.append_nil, newParts_eq, before, after,
+      newPartsFrom_same, Nat.zero_add, List.length_map, hn]
+    cases new with
+    | none => simp [newPartsFrom]
+    | some seen => cases old <;> simp [newPartsFrom]
+  · obtain ⟨sameHead, content, ended⟩ := begins seen found
+    refine ⟨sameHead, content, fun earlier foundEarlier => ?_, ended⟩
     have h1 : (seenAll (turns limits (received c h)) (sent c h))[n]? = some earlier := by
-      rw [← found]; exact place
+      rw [← foundEarlier]; exact place
     have h2 : (seenAll (turns limits (received c h)) (sent c h ++ d))[n]? = some seen := by
-      rw [← seenOn_send, after, List.getElem?_append_right (by simp [hn])]
+      rw [← seenOn_send, after, found, List.getElem?_append_right (by simp [hn])]
       simp [hn]
     exact seenAll_agree _ _ d n h1 h2
 

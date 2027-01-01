@@ -536,18 +536,27 @@ func noBody(status uint64) bool {
 // guesses, and may take text from a user for a page, and run a script in it.
 const defaultType = "text/plain; charset=utf-8"
 
-// renderResponse is the bytes of a response. closing announces that the server closes the
-// connection after it. A response that has no body has no Content-Length either. With headOnly,
-// the bytes answer a HEAD request: the body is not sent, and Content-Length is its length. date is
-// the line of Date, as dateLine gives it.
+// renderResponse is the bytes of a response. A response that has no body has no Content-Length
+// either. With headOnly, the bytes answer a HEAD request: the body is not sent, and Content-Length is
+// its length. The other arguments are those of renderHead.
+func renderResponse(status uint64, fields []Field, body []byte, closing bool, headOnly bool, date string) string {
+	if noBody(status) {
+		return renderHead(status, fields, "", closing, date) + "\r\n\r\n"
+	}
+	head := renderHead(status, fields, "\r\nContent-Length: "+decimal(uint64(len(body))), closing, date)
+	if headOnly {
+		return head + "\r\n\r\n"
+	}
+	return head + "\r\n\r\n" + string(body)
+}
+
+// renderHead is the head of a response, without the empty line after it. delimiter is the line that
+// says where the body ends, after the line before it, or "" if there is no body. closing announces that
+// the server closes the connection after the response. date is the line of Date, as dateLine gives it.
 //
 // If the handler has not added a Content-Type, a response that has a body gets defaultType.
-func renderResponse(status uint64, fields []Field, body []byte, closing bool, headOnly bool, date string) string {
-	head := []byte("HTTP/1.1 " + decimal(status) + " ")
-	if !noBody(status) {
-		head = append(head, "\r\nContent-Length: "+decimal(uint64(len(body)))...)
-	}
-	head = append(head, date...)
+func renderHead(status uint64, fields []Field, delimiter string, closing bool, date string) string {
+	head := []byte("HTTP/1.1 " + decimal(status) + " " + delimiter + date)
 	for _, f := range fields {
 		head = append(head, "\r\n"+f.Name+": "+f.Value...)
 	}
@@ -558,10 +567,7 @@ func renderResponse(status uint64, fields []Field, body []byte, closing bool, he
 	if closing {
 		head = append(head, "\r\nConnection: close"...)
 	}
-	if noBody(status) || headOnly {
-		return string(head) + "\r\n\r\n"
-	}
-	return string(head) + "\r\n\r\n" + string(body)
+	return string(head)
 }
 
 // decimal writes n in decimal.

@@ -3,6 +3,7 @@ import Wandler.Http.AnswerTests
 import Wandler.Http.Hpack.Tests
 import Wandler.Http.RoutesFacts
 import Wandler.Http.Parts
+import Wandler.Http.Chunks
 import Wandler.Http.StreamTests
 import Wandler.Http.RoutesTests
 import Wandler.Http.DateAgree

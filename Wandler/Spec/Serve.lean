@@ -92,6 +92,27 @@ abbrev github_com.iasakura.wandler.Serve.returns_spec : Prop :=
       (App (App (App (Val (@! Serve)) (Val #l)) (Val #(interface.ok h))) (Val #config))
     {{ RET #(); R 1 }}
 
+/-! ## Handlers that send their response in parts -/
+
+/-- What a handler must have to give `response` to the request `i`. `C` is about what clients get of
+it (`Response.onWire`): the server adds the type `text/plain` to a response without one, and sends
+the response to a `HEAD` request without its body. -/
+def _root_.Wandler.StreamContract.mayGive (C : StreamContract GF) (i : ReqId) (r : Wandler.Request)
+    (response : Response) (ended : Bool) : IProp GF :=
+  C.progress i r (response.onWire r.method) ended
+
+/-- `Serve` for handlers that may call `Flush` (`isStreamHandler`). It keeps `C.inv` for the history
+with the parts of responses (`streamOf`). So by `streamInv_good`, whatever a client has of a
+response at any moment is something that `C` accepted when it left, also if the handler is still
+running, or the connection was lost. -/
+abbrev github_com.iasakura.wandler.Serve.stream_spec : Prop :=
+  ∀ (R : Qp → IProp GF) [Fractional R] (C : StreamContract GF) (l : w64) (h : GoInterfaceOk)
+      (config : Config),
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
+        isStreamHandler R C.pre C.mayGive h ∗ streamInv (limitsOf config) C ∗ R 1 }}
+      (App (App (App (Val (@! Serve)) (Val #l)) (Val #(interface.ok h))) (Val #config))
+    {{ RET #(); R 1 }}
+
 end spec
 
 end Perennial

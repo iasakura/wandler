@@ -317,8 +317,7 @@ theorem arrivals_given (c : Conn) (l : List (Except Refusal Request)) (n : Nat) 
       iapply BigSepL.bigSepL_mono (fun {k m'} _ => by
         rw [show n + 1 + k = n + (k + 1) by omega]) $$ Hl
 
-/-- The response `v` to the message `m` leaves: `inv_response`, for a contract that does not rely
-on the order of HTTP/1.1. -/
+/-- The response `v` to the message `m` leaves. -/
 theorem inv_response_any {H : List Event} {c : Conn} {n : Nat} {v : Response}
     (m : Except Refusal Request) (wf : Wf (H ++ [.resp ⟨c, n⟩ v])) (hm : inEvent c n m ∈ H) :
     ⊢ C.inv H -∗ C.toOrdered.owed ⟨c, n⟩ v m ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [.resp ⟨c, n⟩ v]) := by
@@ -372,16 +371,18 @@ theorem all1_recv (c : Conn) (rs ss : Bytes) :
         versionOf_http1 d version⟩
     · iapply arrivals_given C c _ _ $$ Hgiven
 
-/-- Sending the piece `d` of a response on a connection of HTTP/1.1: `http_send`. -/
+/-- Sending the piece `d` of a response on a connection of HTTP/1.1: `http_send`. The history of
+this invariant has no parts of responses, so only the last piece needs something. `P` is what the
+caller has, and it gets it back with every other piece. -/
 theorem all1_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
-    (m : Except Refusal Request) (v : Response)
+    (m : Except Refusal Request) (v : Response) (P : IProp GF)
+    (owes : b = [] → P ⊢ C.toOrdered.owed ⟨c, n⟩ v m)
     (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v (a ++ d ++ b)) (hd : d ≠ [])
     (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
     (hbuf : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m) :
-    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ c rs (ss ++ a) -∗
-      C.toOrdered.owed ⟨c, n⟩ v m -∗ £ 1 ={⊤,∅}=∗
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ c rs (ss ++ a) -∗ P -∗ £ 1 ={⊤,∅}=∗
       ∃ h, tcpHist h ∗ (tcpHist (h ++ [.send c d]) ={∅,⊤}=∗
-        ownHttp1 γ c rs (ss ++ a ++ d) ∗ (⌜b = []⌝ ∨ C.toOrdered.owed ⟨c, n⟩ v m)) := by
+        ownHttp1 γ c rs (ss ++ a ++ d) ∗ (⌜b = []⌝ ∨ P)) := by
   unfold httpInvAllAt httpStateAll ownHttp1 ownOctets
   iintro #Hinv ⟨%own, Hc, %known⟩ Howed Hlc
   obtain ⟨hrs, hsent, version⟩ := known
@@ -431,6 +432,7 @@ theorem all1_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
         (by rw [hown]; exact inEvent_mem limits c own n m (by rw [hreq]; exact hm))
     rw [heq] at Hwf'
     imod lc_fupd_elim_later $$ Hlc HC with HC
+    ihave Howed := owes rfl $$ Howed
     imod inv_response_any C m Hwf' hmem $$ HC Howed with HC
     imod Hclose $$ [Hh HM HC] with -
     · inext
@@ -638,51 +640,50 @@ theorem wp_all1Read (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
     icases HΦ with ⟨-, HΦ⟩
     iapply HΦ $$ %d Hc Hgiven
 
-/-- Sending a whole response on a connection of HTTP/1.1: `wp_httpRespond`. -/
-theorem wp_all1Respond (c : w64) (rs buf ss : Bytes) (n : Nat) (told : Bool)
-    (m : Except Refusal Request) (v : Response) (bytes : Bytes)
-    (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v bytes)
+/-- Sending the bytes `d` of a response on a connection of HTTP/1.1: `wp_httpSend`. -/
+theorem wp_all1Send (c : w64) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
+    (m : Except Refusal Request) (v : Response) (P : IProp GF)
+    (owes : b = [] → P ⊢ C.toOrdered.owed ⟨tcpConn GF c, n⟩ v m)
+    (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v (a ++ d ++ b))
     (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
     (hbuf : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m)
     (Φ : val → IProp GF) :
-    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ (tcpConn GF c) rs ss -∗
-      C.toOrdered.owed ⟨tcpConn GF c, n⟩ v m -∗
-      ((ownHttp1 γ (tcpConn GF c) rs (ss ++ bytes) -∗ Φ #true) ∧ Φ #false) -∗
-      WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(bytes : GoString))))
-        {{ Φ }} := by
-  iintro #Hinv Hc Howed HΦ
-  iapply wp_tcpWrite c (bytes) (fun rest => iprop(∃ a, ⌜bytes = a ++ rest⌝ ∗
-    ownHttp1 γ (tcpConn GF c) rs (ss ++ a) ∗
-      (⌜rest = []⌝ ∨ C.toOrdered.owed ⟨tcpConn GF c, n⟩ v m))) Φ
-    $$ [] [Hc Howed] [HΦ]
-  · iintro !> %d₁ %d₂ %Hd ⟨%a, %Ha, Hc, Howed⟩ Hlc
-    icases Howed with (%Hnil | Howed)
-    · exact absurd (List.append_eq_nil_iff.1 Hnil).1 Hd
-    imod all1_send limits hpack C γ (tcpConn GF c) rs buf ss a d₁ d₂ n told m v hss
-      (by rw [List.append_assoc, ← Ha]; exact hr) Hd hm hbuf $$ Hinv Hc Howed Hlc
-      with ⟨%h, Hh, Hdone⟩
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ (tcpConn GF c) rs (ss ++ a) -∗ P -∗
+      ((ownHttp1 γ (tcpConn GF c) rs (ss ++ a ++ d) -∗ (⌜b = []⌝ ∨ P) -∗ Φ #true) ∧ Φ #false) -∗
+      WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(d : GoString)))) {{ Φ }} := by
+  iintro #Hinv Hc HP HΦ
+  iapply wp_tcpWrite c d (fun rest => iprop(∃ before, ⌜d = before ++ rest⌝ ∗
+    ownHttp1 γ (tcpConn GF c) rs (ss ++ (a ++ before)) ∗ (⌜rest ++ b = []⌝ ∨ P))) Φ
+    $$ [] [Hc HP] [HΦ]
+  · iintro !> %d₁ %d₂ %Hd ⟨%before, %Hbefore, Hc, HP⟩ Hlc
+    icases HP with (%Hnil | HP)
+    · exact absurd (List.append_eq_nil_iff.1 (List.append_eq_nil_iff.1 Hnil).1).1 Hd
+    imod all1_send limits hpack C γ (tcpConn GF c) rs buf ss (a ++ before) d₁ (d₂ ++ b) n told m v P
+      (fun none => owes (List.append_eq_nil_iff.1 none).2) hss
+      (by rw [Hbefore] at hr; simpa using hr) Hd hm hbuf $$ Hinv Hc HP Hlc with ⟨%h, Hh, Hdone⟩
     imodintro
     iexists h
     iframe Hh
     iintro - Hh
-    imod Hdone $$ Hh with ⟨Hc, Howed⟩
+    imod Hdone $$ Hh with ⟨Hc, HP⟩
     imodintro
-    iexists a ++ d₁
-    rw [← List.append_assoc]
-    iframe Hc Howed
-    ipureintro; simpa using Ha
+    iexists before ++ d₁
+    rw [show ss ++ (a ++ (before ++ d₁)) = ss ++ (a ++ before) ++ d₁ by simp]
+    iframe Hc HP
+    ipureintro; simpa using Hbefore
   · iexists []
     rw [List.append_nil]
     iframe Hc
     isplitr
     · ipureintro; rfl
-    · iright; iexact Howed
+    · iright; iexact HP
   · isplit
-    · iintro ⟨%a, %Ha, Hc, -⟩
+    · iintro ⟨%before, %Hbefore, Hc, HP⟩
       icases HΦ with ⟨HΦ, -⟩
-      rw [List.append_nil] at Ha
-      rw [Ha]
-      iapply HΦ $$ Hc
+      rw [List.append_nil] at Hbefore
+      subst Hbefore
+      rw [List.nil_append, ← List.append_assoc]
+      iapply HΦ $$ Hc HP
     · iintro %rest -
       icases HΦ with ⟨-, HΦ⟩
       iexact HΦ
