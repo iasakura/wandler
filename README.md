@@ -139,7 +139,7 @@ token tells nothing about the document (`login_may_return_content`).
 
 | Path | |
 |---|---|
-| `wandler.go`, `server.go`, `reader.go`, `message.go` | the server and the HTTP/1.1 parser |
+| `wandler.go`, `server.go`, `reader.go`, `message.go`, `address.go` | the server and the HTTP/1.1 parser |
 | `url.go` | what handlers read of a request: header fields, path, query and forms |
 | `mux.go` | a router |
 | `tcp/` | the network, trusted |
@@ -191,8 +191,8 @@ section of `Wandler/Examples/DocsSnapServer.lean`. For the clock, read `Wandler/
 
 The HTTP is a subset of HTTP/1.1, and of HTTP/1.0 without `Connection: keep-alive`: the body of a
 request has a `Content-Length` or is chunked, and chunk extensions, trailer fields, any other
-`Transfer-Encoding`, `CONNECT` and hosts in brackets (IPv6 addresses, in `Host` or in the target)
-get a 400. `Supported` in `Wandler/Http/Supported.lean` lists every valid request that is refused.
+`Transfer-Encoding` and `CONNECT` get a 400. `Supported` in `Wandler/Http/Supported.lean` lists
+every valid request that is refused.
 Handlers cannot stream a response, and `Content-Length` and `Connection` are the server's to write.
 The names of the fields that a handler adds are kept and sent in lower case. A `Mux` answers 405 to
 a `HEAD` request where there is only a route for `GET`. The server disconnects a client that sends
