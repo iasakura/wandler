@@ -39,7 +39,7 @@ type Write struct {
 // return, so the database must be strict serializable for them: there is an order of all the
 // calls that explains every result, in which a call that returned before another began comes
 // first. It must also keep what it has committed. SQL says which settings of which databases
-// do so.
+// do so, and Postgres how it does so itself.
 type Store interface {
 	// Get returns the value of key in table, and whether it has one.
 	Get(table string, key string) (value string, found bool, err error)

@@ -244,11 +244,11 @@ func TestPostgres(t *testing.T) {
 
 	old := func(address string) []string {
 		return []string{filepath.Join(dir, "shopv1"), "-listen", address,
-			"-driver", "pgx", "-dsn", dsn, "-table", table, "-numbered"}
+			"-driver", "pgx", "-dsn", dsn, "-table", table, "-postgres"}
 	}
 	current := func(address string) []string {
 		return []string{filepath.Join(dir, "shop"), "-listen=" + address, "-provider=localhost:8081",
-			"-driver=pgx", "-dsn=" + dsn, "-table=" + table, "-numbered=true", "-drain=500ms"}
+			"-driver=pgx", "-dsn=" + dsn, "-table=" + table, "-postgres=true", "-drain=500ms"}
 	}
 	// The names of the connections to the database are those of the nodes.
 	address, address2 := freeAddress(t), freeAddress(t)
