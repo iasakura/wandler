@@ -118,70 +118,193 @@ theorem responsesOn_other {c : Conn} {h : List NetEvent} {e : NetEvent}
     responsesOn c (h ++ [e]) = responsesOn c h := by
   simp [responsesOn, requestsOn, hr, hs]
 
-/-- In a well-formed history, the responses in the HTTP history are those that are read off the
-bytes sent, and all of those bytes are responses, or the start of one. -/
-theorem answered_httpOf (c : Conn) (h : List NetEvent) (wf : Wf (httpOf h)) :
-    answered c (httpOf h) = (responsesOn c h).length ∧ none ∉ responsesOn c h := by
+theorem responsesOn_nil (c : Conn) : responsesOn c [] = [] := by
+  unfold responsesOn; exact responses_nil _
+
+/-- Bytes that are received do not change how the bytes sent so far are read, if all of those
+bytes are responses, or the start of one. -/
+theorem responsesOn_recv {c : Conn} {h : List NetEvent} (c' : Conn) (d : Bytes)
+    (all : none ∉ responsesOn c h) : responsesOn c (h ++ [.recv c' d]) = responsesOn c h := by
+  by_cases hc : c' = c
+  · subst hc
+    obtain ⟨l, hl, -⟩ := requestsOn_append c' h [.recv c' d]
+    unfold responsesOn
+    rw [hl, show sent c' (h ++ [.recv c' d]) = sent c' h by simp [sent_append, sent],
+      List.map_append]
+    exact responses_more _ all
+  · exact responsesOn_other (by simp [received_append, received, hc]) (by simp [sent_append, sent])
+
+/-- Bytes that are sent add to the responses that are read. -/
+theorem responsesOn_send (c : Conn) (h : List NetEvent) (d : Bytes) :
+    ∃ l, responsesOn c (h ++ [.send c d]) = responsesOn c h ++ l := by
+  obtain ⟨l, hl, -⟩ := responses_append ((requestsOn c h).map methodOf) (sent c h) d
+  refine ⟨l, ?_⟩
+  unfold responsesOn
+  rw [show requestsOn c (h ++ [.send c d]) = requestsOn c h by
+      simp [requestsOn, received_append, received],
+    show sent c (h ++ [.send c d]) = sent c h ++ d by simp [sent_append, sent], hl]
+
+/-! ## After what the server may not send -/
+
+theorem sentJunk_snoc (c : Conn) (h : List NetEvent) (e : NetEvent) :
+    SentJunk c (h ++ [e]) ↔ SentJunk c h ∨ none ∈ responsesOn c (h ++ [e]) := by
+  constructor
+  · rintro ⟨n, hn, hm⟩
+    by_cases hle : n ≤ h.length
+    · exact .inl ⟨n, hle, by rwa [List.take_append_of_le_length hle] at hm⟩
+    · exact .inr (by rwa [List.take_of_length_le (by simp; omega)] at hm)
+  · rintro (⟨n, hn, hm⟩ | hm)
+    · exact ⟨n, by simp; omega, by rwa [List.take_append_of_le_length hn]⟩
+    · exact ⟨(h ++ [e]).length, Nat.le_refl _, by rwa [List.take_length]⟩
+
+/-- Until then, all the bytes sent are responses, or the start of one. -/
+theorem SentJunk.all {c : Conn} {h : List NetEvent} (hj : ¬ SentJunk c h) :
+    none ∉ responsesOn c h :=
+  fun hm => hj ⟨h.length, Nat.le_refl _, by rwa [List.take_length]⟩
+
+/-- The events of bytes that the server sends on `c`: the responses that they complete, numbered by
+their position, and none after it has sent what it may not send. -/
+theorem eventsAt_send {c : Conn} {h : List NetEvent} {d : Bytes} {l : List (Option Response)}
+    (hl : responsesOn c (h ++ [.send c d]) = responsesOn c h ++ l) :
+    eventsAt h (.send c d) =
+      if SentJunk c h then []
+      else l.mapIdx fun k m => outEvent c ((responsesOn c h).length + k) m := by
+  simp only [eventsAt, newEvents, hl, List.drop_left]
+
+/-- Until the server sends on `c` what it may not send, the responses in the HTTP history are those
+that are read off the bytes sent. This holds whatever the bytes, with or without `Wf`. -/
+theorem answered_of_not_sentJunk (c : Conn) (h : List NetEvent) (hj : ¬ SentJunk c h) :
+    answered c (httpOf h) = (responsesOn c h).length := by
   rw [answered_eq]
   induction h using snocInduction with
-  | nil =>
-    have : responsesOn c [] = [] := by
-      unfold responsesOn; exact responses_nil _
-    simp [this, httpOf, httpFrom]
+  | nil => simp [responsesOn_nil, httpOf, httpFrom]
   | snoc h e ih =>
-    rw [httpOf_snoc] at wf ⊢
-    obtain ⟨ih1, ih2⟩ := ih ((wf_append _ _).1 wf).1
-    rw [List.countP_append, ih1]
-    have other : received c (h ++ [e]) = received c h → sent c (h ++ [e]) = sent c h →
+    have hjh : ¬ SentJunk c h := fun hh => hj ((sentJunk_snoc c h e).2 (.inl hh))
+    rw [httpOf_snoc, List.countP_append, ih hjh]
+    have other : responsesOn c (h ++ [e]) = responsesOn c h →
         (eventsAt h e).countP (isAnswer c) = 0 →
         (responsesOn c h).length + (eventsAt h e).countP (isAnswer c) =
-          (responsesOn c (h ++ [e])).length ∧ none ∉ responsesOn c (h ++ [e]) := by
-      intro hr hs h0
-      rw [responsesOn_other hr hs, h0]
-      exact ⟨rfl, ih2⟩
+          (responsesOn c (h ++ [e])).length := by
+      intro hr h0
+      rw [hr, h0]; rfl
     cases e with
     | accept c' =>
-      exact other (by simp [received_append, received]) (by simp [sent_append, sent])
-        (by simp [eventsAt])
+      exact other (responsesOn_other (by simp [received_append, received])
+        (by simp [sent_append, sent])) (by simp [eventsAt])
     | close c' =>
-      exact other (by simp [received_append, received]) (by simp [sent_append, sent])
-        (by simp [eventsAt])
+      exact other (responsesOn_other (by simp [received_append, received])
+        (by simp [sent_append, sent])) (by simp [eventsAt])
     | recv c' d =>
-      have h0 : (eventsAt h (.recv c' d)).countP (isAnswer c) = 0 :=
-        countP_newEvents_zero _ _ fun k m => by cases m <;> rfl
-      by_cases hc : c' = c
-      · subst hc
-        obtain ⟨l, hl, -⟩ := requestsOn_append c' h [.recv c' d]
-        have hres : responsesOn c' (h ++ [.recv c' d]) = responsesOn c' h := by
-          unfold responsesOn
-          rw [hl, show sent c' (h ++ [.recv c' d]) = sent c' h by simp [sent_append, sent],
-            List.map_append, responses_more _ ih2]
-        rw [hres, h0]
-        exact ⟨rfl, ih2⟩
-      · exact other (by simp [received_append, received, hc]) (by simp [sent_append, sent]) h0
+      exact other (responsesOn_recv c' d (SentJunk.all hjh))
+        (countP_newEvents_zero _ _ fun k m => by cases m <;> rfl)
     | send c' d =>
       by_cases hc : c' = c
       · subst hc
-        obtain ⟨l, hl, -⟩ := responses_append ((requestsOn c' h).map methodOf) (sent c' h) d
-        have hres : responsesOn c' (h ++ [.send c' d]) = responsesOn c' h ++ l := by
-          unfold responsesOn
-          rw [show requestsOn c' (h ++ [.send c' d]) = requestsOn c' h by
-              simp [requestsOn, received_append, received],
-            show sent c' (h ++ [.send c' d]) = sent c' h ++ d by simp [sent_append, sent], hl]
-        have hev : eventsAt h (.send c' d) =
-            l.mapIdx fun k m => outEvent c' ((responsesOn c' h).length + k) m := by
-          simp [eventsAt, newEvents, hres]
-        rw [hres, hev, countP_answers]
-        refine ⟨by simp, fun hm => ?_⟩
+        obtain ⟨l, hl⟩ := responsesOn_send c' h d
+        rw [eventsAt_send hl, ite_eq_right hjh, countP_answers, hl, List.length_append]
+      · refine other (responsesOn_other (by simp [received_append, received])
+          (by simp [sent_append, sent, hc])) ?_
+        simp only [eventsAt]
+        split
+        · rfl
+        · exact countP_newEvents_zero _ _ fun k m => by
+            cases m <;> simp [outEvent, isAnswer, hc]
+
+/-- `SentJunk` says in terms of bytes that a `junk` has happened on the connection: the HTTP
+history has one. So `httpOf` reads nothing that the server sends on a connection after a `junk`. -/
+theorem sentJunk_iff (c : Conn) (h : List NetEvent) :
+    SentJunk c h ↔ ∃ i, i.conn = c ∧ .junk i ∈ httpOf h := by
+  induction h using snocInduction with
+  | nil =>
+    constructor
+    · rintro ⟨n, -, hm⟩
+      rw [List.take_nil, responsesOn_nil] at hm
+      cases hm
+    · rintro ⟨i, -, hm⟩
+      cases hm
+  | snoc h e ih =>
+    rw [sentJunk_snoc, httpOf_snoc]
+    by_cases hjh : SentJunk c h
+    · obtain ⟨i, hi, hm⟩ := ih.1 hjh
+      exact ⟨fun _ => ⟨i, hi, List.mem_append_left _ hm⟩, fun _ => .inl hjh⟩
+    have all := SentJunk.all hjh
+    have old : ∀ i, i.conn = c → .junk i ∉ httpOf h := fun i hi hm => hjh (ih.2 ⟨i, hi, hm⟩)
+    -- an event that adds neither bytes that are not a response nor a `junk`
+    have other : responsesOn c (h ++ [e]) = responsesOn c h →
+        (∀ i, i.conn = c → .junk i ∉ eventsAt h e) →
+        (SentJunk c h ∨ none ∈ responsesOn c (h ++ [e]) ↔
+          ∃ i, i.conn = c ∧ .junk i ∈ httpOf h ++ eventsAt h e) := by
+      intro hr hnew
+      rw [hr]
+      constructor
+      · rintro (hj | hm)
+        · exact absurd hj hjh
+        · exact absurd hm all
+      · rintro ⟨i, hi, hm⟩
         rcases List.mem_append.1 hm with hm | hm
-        · exact ih2 hm
-        · obtain ⟨k, hk, hget⟩ := List.mem_iff_getElem.1 hm
-          refine wf_junk wf ⟨c', (responsesOn c' h).length + k⟩ (List.mem_append_right _ ?_)
-          rw [hev, List.mem_mapIdx]
-          exact ⟨k, hk, by rw [hget]; rfl⟩
-      · refine other (by simp [received_append, received]) (by simp [sent_append, sent, hc])
-          (countP_newEvents_zero _ _ ?_)
-        intro k m; cases m <;> simp [outEvent, isAnswer, hc]
+        · exact absurd hm (old i hi)
+        · exact absurd hm (hnew i hi)
+    cases e with
+    | accept c' =>
+      exact other (responsesOn_other (by simp [received_append, received])
+        (by simp [sent_append, sent])) (by simp [eventsAt])
+    | close c' =>
+      exact other (responsesOn_other (by simp [received_append, received])
+        (by simp [sent_append, sent])) (by simp [eventsAt])
+    | recv c' d =>
+      refine other (responsesOn_recv c' d all) fun i _ hm => ?_
+      simp only [eventsAt, newEvents, List.mem_mapIdx] at hm
+      obtain ⟨k, hk, hev⟩ := hm
+      revert hev
+      cases ((requestsOn c' (h ++ [.recv c' d])).drop (requestsOn c' h).length)[k] <;>
+        simp [inEvent]
+    | send c' d =>
+      obtain ⟨l, hl⟩ := responsesOn_send c' h d
+      by_cases hc : c' = c
+      · subst hc
+        rw [hl, eventsAt_send hl, ite_eq_right hjh]
+        constructor
+        · rintro (hj | hm)
+          · exact absurd hj hjh
+          · rcases List.mem_append.1 hm with hm | hm
+            · exact absurd hm all
+            · obtain ⟨k, hk, hget⟩ := List.mem_iff_getElem.1 hm
+              refine ⟨⟨c', (responsesOn c' h).length + k⟩, rfl, List.mem_append_right _ ?_⟩
+              rw [List.mem_mapIdx]
+              exact ⟨k, hk, by rw [hget]; rfl⟩
+        · rintro ⟨i, hi, hm⟩
+          rcases List.mem_append.1 hm with hm | hm
+          · exact absurd hm (old i hi)
+          · rw [List.mem_mapIdx] at hm
+            obtain ⟨k, hk, hev⟩ := hm
+            right
+            refine List.mem_append_right _ (List.mem_iff_getElem.2 ⟨k, hk, ?_⟩)
+            revert hev
+            cases l[k] <;> simp [outEvent]
+      · refine other (responsesOn_other (by simp [received_append, received])
+          (by simp [sent_append, sent, hc])) fun i hi hm => ?_
+        rw [eventsAt_send hl] at hm
+        split at hm
+        · cases hm
+        · rw [List.mem_mapIdx] at hm
+          obtain ⟨k, hk, hev⟩ := hm
+          revert hev
+          cases l[k] with
+          | none => simp only [outEvent, Event.junk.injEq]; rintro rfl; exact hc hi
+          | some v => simp [outEvent]
+
+/-- In a well-formed history, the server has sent nothing that it may not send. -/
+theorem not_sentJunk_of_wf (c : Conn) (h : List NetEvent) (wf : Wf (httpOf h)) :
+    ¬ SentJunk c h := fun hj =>
+  let ⟨i, _, hm⟩ := (sentJunk_iff c h).1 hj
+  wf_junk wf i hm
+
+/-- In a well-formed history, the responses in the HTTP history are those that are read off the
+bytes sent, and all of those bytes are responses, or the start of one. -/
+theorem answered_httpOf (c : Conn) (h : List NetEvent) (wf : Wf (httpOf h)) :
+    answered c (httpOf h) = (responsesOn c h).length ∧ none ∉ responsesOn c h :=
+  have hj := not_sentJunk_of_wf c h wf
+  ⟨answered_of_not_sentJunk c h hj, SentJunk.all hj⟩
 
 /-! ## Finding a request in the history -/
 
@@ -386,13 +509,13 @@ theorem httpOf_send_part {b : Bytes} (hs : sent c h = ss ++ a)
 theorem httpOf_send_last (hs : sent c h = ss ++ a)
     (hsent : Sent ((requestsOn c h).map methodOf) ss n)
     (hm : ((requestsOn c h).map methodOf)[n]? = some method)
-    (hr : Renders method v (a ++ d)) (hd : d ≠ []) :
+    (hr : Renders method v (a ++ d)) (hd : d ≠ []) (wf : Wf (httpOf h)) :
     httpOf (h ++ [.send c d]) = httpOf h ++ [.resp ⟨c, n⟩ v] := by
   obtain ⟨read, hn, h1, -, h2⟩ := responsesOn_sent (d := d) hs hsent hm
   have h1 := h1 (hr.part hd)
   have h2 := h2 v (by simpa using hr [])
   rw [httpOf_snoc]
-  simp [eventsAt, newEvents, h1, h2, outEvent, hn]
+  simp [eventsAt, newEvents, h1, h2, outEvent, hn, not_sentJunk_of_wf c h wf]
 
 end send
 
