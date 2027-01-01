@@ -225,6 +225,7 @@ noncomputable instance h2Stream_typed_pointsto :
     "rest" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Stream go!"rest" l) v.rest' dq ∗
     "job" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Stream go!"job" l) v.job' dq ∗
     "large" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Stream go!"large" l) v.large' dq ∗
+    "malformed" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Stream go!"malformed" l) v.malformed' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
   typedPointstoDef_timeless := by solve_typed_pointsto_timeless
@@ -407,6 +408,22 @@ noncomputable instance h2Stream_access_store_large (l : Loc) (v : github_com.ias
       (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Stream go!"large" l) v.large' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Stream go!"large" l) large' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with large' := large' } : github_com.iasakura.wandler.h2Stream) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance h2Stream_access_load_malformed (l : Loc) (v : github_com.iasakura.wandler.h2Stream) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Stream go!"malformed" l) v.malformed' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Stream go!"malformed" l) v.malformed' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance h2Stream_access_store_malformed (l : Loc) (v : github_com.iasakura.wandler.h2Stream) (malformed' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Stream go!"malformed" l) v.malformed' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Stream go!"malformed" l) malformed' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with malformed' := malformed' } : github_com.iasakura.wandler.h2Stream) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

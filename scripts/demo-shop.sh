@@ -7,8 +7,8 @@
 #
 # It needs go, curl, and the programs of PostgreSQL (initdb, pg_ctl, psql), which it looks for in
 # $PG_BIN, on the PATH and in /usr/lib/postgresql. It starts a database of its own in a new directory,
-# and uses the ports 8080, 8081, 8082 and $PG_PORT (5433) of localhost. At the end it stops all that it
-# has started and removes the directory.
+# and uses the ports 8080, 8081, 8082, 9464, 9465 and $PG_PORT (5433) of localhost. At the end it stops all
+# that it has started and removes the directory.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,7 +21,7 @@ if [ -z "${PG_BIN:-}" ]; then
   fi
 fi
 [ -x "$PG_BIN/initdb" ] || { echo "no initdb: set PG_BIN to the directory with PostgreSQL's programs"; exit 1; }
-for port in 8080 8081 8082 "$PG_PORT"; do
+for port in 8080 8081 8082 9464 9465 "$PG_PORT"; do
   if (exec 3<> "/dev/tcp/127.0.0.1/$port") 2> /dev/null; then
     echo "port $port is in use"
     exit 1
@@ -99,10 +99,12 @@ start() { # start PORT PROGRAM ARGUMENTS...: sets $server to the process
   await curl -s "localhost:$1"
 }
 start_current() { # start_current PORT [ARGUMENTS...]: starts cmd/shop
-  start "$1" shop "-listen=localhost:$1" -provider=localhost:8081 -driver=pgx -postgres=true "-dsn=$dsn" "${@:2}"
+  start "$1" shop "-listen=localhost:$1" -provider=localhost:8081 -driver=pgx -postgres=true "-dsn=$dsn" \
+    "-metrics=localhost:${metrics[$1]}" "${@:2}"
 }
+declare -A metrics=([8080]=9464 [8082]=9465) # where a server shows its metrics
 by_requests_only=-asking=0 # orders wait until the client sends the PUT again
-start 8080 shopv1 -listen localhost:8080 -driver pgx -postgres -dsn "$dsn"
+start 8080 shopv1 -listen localhost:8080 -driver pgx -postgres -dsn "$dsn" -metrics "localhost:${metrics[8080]}"
 first=$server
 start_current 8082 $by_requests_only
 second=$server
@@ -123,6 +125,16 @@ list() {
   curl -s -w '%{http_code}' -b "token=$3" -o "$dir/body" "localhost:$1/orders$2" || true
   echo " $(tr '\n' ' ' < "$dir/body" | sed 's/ $//')"
 }
+
+# counted PORT SAMPLE: prints the number that the server has counted for it since it started.
+counted() {
+  curl -s "localhost:${metrics[$1]}/metrics" > "$dir/metrics"
+  grep -F "$2 " "$dir/metrics" | cut -d ' ' -f 2 || echo 0
+}
+# event PORT NAME: the same for an event of the shop.
+event() { counted "$1" "wandler_events_total{event=\"$2\"}"; }
+# has_counted PORT NAME: the server has counted the event.
+has_counted() { [ "$(event "$1" "$2")" -gt 0 ]; }
 
 say "alice logs in at the first server and orders at the second"
 alice=$(login 8080 alice)
@@ -148,6 +160,13 @@ check "202 pending" request PUT 8080 k3 "$alice" 102
 check "200 placed 102" request GET 8082 k3 "$alice"
 check "200 paid" request PUT 8082 k3 "$alice" 102
 check "1" grep -c "^charged north k3 " "$record"
+
+say "the metrics of the first server: it has asked the provider about k2 and k3, and once got no answer"
+check "2" event 8080 provider_asked
+check "1" event 8080 provider_failed
+check "1" counted 8080 'wandler_responses_total{code="202"}'
+check "1" counted 8080 'wandler_responses_total{code="409"}'
+check "0" counted 8080 'wandler_responses_total{code="503"}'
 
 say "kill -9 of the second server, after the provider has charged and before it has answered"
 request PUT 8082 k4 "$alice" 104 > "$dir/lost" &
@@ -204,6 +223,13 @@ is_paid() { [ "$(request GET 8080 k7 "$alice")" = "200 paid 100" ]; }
 await is_paid
 check "200 paid 100" request GET 8082 k7 "$alice"
 check "1" grep -c "^charged north k7 " "$record"
+
+say "the metrics say that the servers search for orders, and that an order has waited"
+for port in 8080 8082; do
+  await has_counted "$port" search_finished
+  echo "   :$port: $(event "$port" search_finished) searches, $(event "$port" order_resumed) times an order that waited"
+done
+has_counted 8080 order_resumed || has_counted 8082 order_resumed || { echo "FAILED: no order has waited"; exit 1; }
 
 say "after a logout at one server the token is good at neither"
 curl -s -X POST -b "token=$alice" localhost:8082/logout | sed 's/^/   /'

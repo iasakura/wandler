@@ -98,6 +98,7 @@ of these relations that Wandler supports.
 | The Go code for the messages of HTTP/2 (`h2message.go`). `readH2Request` makes a request from decoded header fields and content, or returns the status that refuses them, as `readRequest` does (`wp_readH2Request` in `Wandler/Proof/H2Message.lean`). `isH2Trailer` says whether fields are a trailer section (`wp_isH2Trailer`), and `h2ExpectsContinue` whether the client may wait for 100 Continue (`wp_h2ExpectsContinue`). `h2ResponseFields` writes the header section of a response, with `date` (`wp_h2ResponseFields`), and a client reads the same response of it as without (`isResponse_datedSection` in `Wandler/Http/H2/DatedSection.lean`) | proved |
 | The HTTP history of HTTP/2 connections can be run on octets: `h2Run` is `h2Of` with HPACK, as a program (`h2Run_eq` in `Wandler/Http/H2/Run.lean`). What the server may send is a function too (`sendPiece_iff` in `Wandler/Http/H2/Send.lean`) | proved |
 | The definitions of HTTP/2 and HPACK agree with an implementation that has nothing to do with Wandler. A client and the server of Go's `net/http` speak HTTP/2, and `h2Run` reads from their octets the requests that the handler got and the responses that the client got (`h2interop_test.go`). Of octets that a client may not send, `h2Run` says what that server does with them, and the test lists where the two differ and what the RFC asks for (`h2malformed_test.go`). Of frames that `h2Run` lets a server send, the client reads the same responses as `h2Run`. The test also lists the frames of which it is known that `h2Run` allows them and the RFC does not (`h2sends_test.go`) | tested, with `model` |
+| The server passes 129 of the 147 cases of [h2spec](https://github.com/summerwind/h2spec) 2.6.0, a conformance test for RFC 7540 that has nothing to do with Wandler. `scripts/h2spec.txt` lists the other 18, and says for each why RFC 9113 allows what the server does: in 15 of them it answers a malformed request with a 400 before the stream closes, where h2spec waits for a reset. `scripts/h2spec.sh` fails if other cases pass or fail | tested |
 | The HTTP history of a server whose connections speak HTTP/1.1 or HTTP/2, each as its client chooses with its first octets (`versionOf`, `historyOf` in `Wandler/Http/Versions.lean`) | defined, for review |
 | The same history with the parts of responses that are not complete (`streamAllOf` in `Wandler/Http/VersionsStream.lean`). Over HTTP/2 a part is what a HEADERS frame or a DATA frame shows by the rules of the connection (`H2.partEvent` in `Wandler/Http/H2/Stream.lean`) | defined, for review |
 | Without the parts, it is the history of whole messages (`wholeOf_streamAllOf` in `Wandler/Http/VersionsStreamFacts.lean`). On octets it can be run (`streamAllRun_eq` in `Wandler/Http/VersionsStreamRun.lean`), and the checked examples are in `Wandler/Http/VersionsStreamTests.lean` | proved |
@@ -127,6 +128,7 @@ of these relations that Wandler supports.
 | The contract of a model, and what holds for every model, do not use the order of HTTP/1.1: they need `Wf` only, which also holds where responses leave in any order, as in HTTP/2 (`Contract.ofApp`, `Wandler/App/Facts.lean`) | proved |
 | Specifications of the database operations against the model (`Wandler/Kv/Specs.lean`), and the rule by which a transaction is one action of a model whose state is in the database (`App.wp_commitTxn` in `Wandler/Kv/App.lean`) | proved |
 | A transaction can read a table page by page (`kv.List`, `kv.wp_List` in `Wandler/Proof/Kv.lean`). It commits only if the pages it has read are still the same, so also if nobody has added a key to them (`KvTxn.Current` in `Wandler/Kv/Impl.lean`). Every range of a table has exactly one page (`Wandler/Kv/Pages.lean`) | proved |
+| A transaction that only reads (`kv.BeginView`) sees the database as it was at one moment, never fails because of others, and is one action of a model whose state is in the database (`kv.wp_BeginView` in `Wandler/Proof/KvView.lean`, `kv.wp_BeginViewAs` in `Wandler/Service/JobsView.lean`) | proved, from the model of the database |
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | What clients of a shop with several tenants can rely on, in the model of the example `shop`, which uses a database and asks a payment provider (`Wandler/Examples/Shop.lean`): orders only after a login and not after a logout, one amount and one outcome for each order, `paid` only if the provider said so, and no call of the provider that is not for an order (`Wandler/Examples/ShopHistory.lean`); and that a tenant cannot tell from the answers that there are others (`Wandler/Examples/ShopTenants.lean`) | proved, for the model |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
@@ -206,7 +208,7 @@ token tells nothing about the document (`login_may_return_content`).
 |---|---|
 | `wandler.go`, `stream.go`, `server.go`, `reader.go`, `message.go`, `chunked.go`, `address.go` | the server and the HTTP/1.1 parser |
 | `log.go` | what `Config.Log` hears of each response |
-| `observe/` | functions for it, which write a line for each response and count them for Prometheus, trusted |
+| `observe/` | functions for it, which write a line for each response and count them for Prometheus, and one that counts what else happens in a program, trusted |
 | `health.go` | what a server says to a load balancer that asks whether to send it requests |
 | `versions.go`, `h2conn.go`, `h2flush.go`, `pause.go` | the server for clients that speak HTTP/1.1 or HTTP/2, and the connections of HTTP/2 |
 | `h2message.go` | the requests and responses of HTTP/2, as header fields |
@@ -221,7 +223,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `json/` | reading and writing JSON, and helpers for handlers that speak it |
 | `settings/` | the settings that a process was started with, from its arguments and its environment, trusted |
 | `secret/`, `cmd/password/` | whether a password is right, without the password itself, and the digests of tokens, trusted, and a program that makes the text which is kept instead of a password |
-| `kv/` | a database of keys and values with transactions, trusted. `kv/store` has the interface to a database, and implementations in memory, on PostgreSQL and on `database/sql` |
+| `kv/` | a database of keys and values with transactions, and with views, which only read, trusted. `kv/store` has the interface to a database, and implementations in memory, on PostgreSQL and on `database/sql` |
 | `kv/retry/` | transactions that are done again if they fail |
 | `snapkv/` | the same for a database with snapshot isolation, trusted. `snapkv/store` has the interface to a database, and an implementation in memory |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
@@ -363,13 +365,16 @@ has nothing that is there to be secret: no header fields, no bodies, and of the 
 before the first `?`, as queries often carry tokens. It does not get the address of the client either.
 What clients put into a path is in it, so an application should not put secrets there.
 `observe.Count` and `observe.Print` are such functions, and `observe.Serve` shows the counters to
-Prometheus, on a port of its own (`cmd/docs`).
+Prometheus, on a port of its own (`cmd/docs`, `cmd/shop`). A handler can count what else happens with
+`observe.Event`: the shop counts the transactions that it tries again and those that are refused, its
+questions to the payment provider and those without an answer, and the orders that wait.
+[docs/operations.md](docs/operations.md#what-to-watch) says what to look for.
 
 The specifications of `Serve` and `ServeAll` have one assumption about this function: that it returns
 if it is called, whatever it gets, and that what the caller knows still holds then (`isLog` in
 `Wandler/Spec/Serve.lean`). It is for the proof of the program to show this, and it is immediate for a
 program without the function (`isLog_nil`). The theorems about the executions of a program do not
-mention it: those of `cmd/docs`, which has such a function, are the same as before it had one. Nothing
+mention it: those of `cmd/docs` and `cmd/shop`, which have such functions, are the same as before. Nothing
 is proved about what the function gets. A call and the two readings of the clock take about 50 ns, and
 without the function no clock is read.
 
@@ -615,7 +620,14 @@ There are two ways to get that from a real database, and what is trusted differs
   A transaction that has listed a table (`kv.List`) and writes takes a lock of the whole table at its commit,
   which the transactions that write to the table share. One that only reads takes no lock.
 
-The two must not use one table at the same time. Each connection to PostgreSQL holds a lock that names its kind,
+The model has views, which are transactions that only read (`kv.BeginView`, `KvViewStep` in
+`Wandler/Kv/Impl.lean`). `store.Postgres` trusts that a transaction of PostgreSQL at `REPEATABLE READ`
+reads from one snapshot, taken at its first statement, and that it has what has become visible by then.
+`store.SQL` on PostgreSQL trusts that a `SERIALIZABLE, READ ONLY, DEFERRABLE` transaction has a snapshot that
+is a state of the order of the others. `kv/store/view_sql.go` says what it trusts of SQLite. On MySQL and
+MariaDB a view always fails. A view has a connection to the database until it ends.
+
+`store.SQL` and `store.Postgres` must not use one table at the same time. Each connection to PostgreSQL holds a lock that names its kind,
 and a server does not start while another one uses the table in the other way (`kv/store/kinds.go`, which says
 what that asks for). To change from one to the other, stop all servers of the table first.
 
@@ -658,7 +670,7 @@ The theorems about `cmd/shop` do not say that a request is answered, that the pa
 an order once, or that tokens are hard to guess. They say that the provider gets the same bytes for the
 same order, so that it can tell that it has had it before. Nor do they say that an order that waits for
 the provider is settled at some time. Each such order is in the table `unsettled`, which every process
-reads again and again. A list of orders gets 503 if orders of its page keep changing while it is read.
+reads again and again. A list of orders gets 503 if the database fails while it is read, or if it is MySQL or MariaDB.
 The theorems are about a database that has no
 sessions and no orders when the first node starts; `nodes_correct` is about any database that holds a
 state of the model. The theorems about a mix of versions are for versions that use the same code of the
@@ -674,7 +686,8 @@ of the same keys. `snapkv/store` has only a database in memory: one on `database
 
 When the database fails, or refuses a transaction because another one has changed what it has read,
 `cmd/docsdb` does the transaction up to three times, and `cmd/docssnap` and `cmd/shop` up to four times.
-If each try fails, the first two answer 403, and `cmd/shop` 503. No theorem says how often that
+If each try fails, the first two answer 403, and `cmd/shop` 503. A list of orders, which others cannot make fail, is
+read once. No theorem says how often that
 is. All three stop when the database cannot say whether it committed a transaction: the models have no
 response for a request whose action may or may not have happened.
 
@@ -686,6 +699,7 @@ scripts/translate.sh          # after changing Go code: regenerate the Lean tran
 lake build model              # the Lean definitions as a program, for the Go tests
 WANDLER_MODEL=$PWD/.lake/build/bin/model go test .
 go test -run '^$' -bench . .   # benchmarks, with net/http for comparison
+scripts/h2spec.sh             # the cases of h2spec; it downloads h2spec on Linux
 ```
 
 [perennial]: https://github.com/mit-pdos/perennial

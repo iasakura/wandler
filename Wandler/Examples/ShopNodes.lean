@@ -117,7 +117,7 @@ theorem nodes_start {provider : Bytes} {lifetime : Shop.Seconds} (store : KvStor
         nodes.map fun node => ([node.1], node.2) := by
   let first (number : Nat) (settings : Settings) : state :=
     { heap := ∅, goState := ⟨lctx, ∅⟩,
-      world := (⟨number, 0⟩, (∅, (⟨number, 0⟩, (default, (default, (settings, (default, ⟨⟩))))))),
+      world := (⟨number, 0⟩, (⟨∅, ∅⟩, (⟨number, 0⟩, (default, (default, (settings, (default, ⟨⟩))))))),
       threads := 1 }
   let g : GlobalState :=
     { globalWorld := ([], ({ store := store }, ([], (default, (default, ((), (default, ⟨⟩))))))),

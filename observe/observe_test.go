@@ -5,7 +5,9 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,6 +62,12 @@ func TestMetrics(t *testing.T) {
 	}
 	resp.Body.Close()
 
+	Event("asked")
+	Event("asked")
+	Event("a \"b\" \\\n")
+	if !Serve("") {
+		t.Error("Serve fails without an address")
+	}
 	free, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -86,6 +94,7 @@ func TestMetrics(t *testing.T) {
 			`wandler_responses_total{code="413"} 1`, `wandler_refused_total 1`, `wandler_cut_total 0`,
 			`wandler_body_bytes_total 33`, `wandler_response_seconds_bucket{le="+Inf"} 4`,
 			`wandler_response_seconds_count 4`, `wandler_open_connections 1`,
+			`wandler_events_total{event="asked"} 2`, `wandler_events_total{event="a \"b\" \\\n"} 1`,
 		} {
 			if !strings.Contains(string(text), "\n"+want+"\n") {
 				missing += want + "\n"
@@ -93,7 +102,7 @@ func TestMetrics(t *testing.T) {
 		}
 		if missing == "" {
 			// The format: comments, and samples with a name, labels and a number.
-			valid := regexp.MustCompile(`^(# (HELP|TYPE) wandler_\w+ .+|wandler_\w+(\{\w+="[^"]+"\})? [0-9.e+-]+)$`)
+			valid := regexp.MustCompile(`^(# (HELP|TYPE) wandler_\w+ .+|wandler_\w+(\{\w+="([^"\\]|\\["\\n])+"\})? [0-9.e+-]+)$`)
 			for _, line := range strings.Split(strings.TrimSuffix(string(text), "\n"), "\n") {
 				if !valid.MatchString(line) {
 					t.Errorf("the line %q", line)
@@ -105,5 +114,34 @@ func TestMetrics(t *testing.T) {
 			t.Fatalf("not there:\n%s\nin\n%s", missing, text)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Many different names do not make many counters.
+func TestEventNames(t *testing.T) {
+	eventsMu.Lock()
+	before := events
+	events = map[string]uint64{}
+	eventsMu.Unlock()
+	defer func() {
+		eventsMu.Lock()
+		events = before
+		eventsMu.Unlock()
+	}()
+	var calls sync.WaitGroup
+	for range 4 {
+		calls.Go(func() {
+			for i := range 200 {
+				Event(strconv.Itoa(i))
+			}
+		})
+	}
+	calls.Wait()
+	total := uint64(0)
+	for _, n := range events {
+		total += n
+	}
+	if len(events) != 101 || total != 800 || events["other"] != 400 {
+		t.Errorf("%d names, %d events, %d of them other", len(events), total, events["other"])
 	}
 }

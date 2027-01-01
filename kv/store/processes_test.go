@@ -89,6 +89,24 @@ func (d diary) Get(table string, key string) (string, bool, error) {
 	return d.get(d.Store.Get, table, key)
 }
 
+// View writes the view to the file when it ends. If the process is killed before, there was no answer.
+func (d diary) View() (View, error) {
+	*d.calls++
+	n := noted{ID: *d.calls, Kind: didView, Start: clock()}
+	view, err := d.Store.View()
+	n.Finish = clock()
+	if err != nil {
+		return nil, err
+	}
+	return &notedView{View: view, note: func(c call) {
+		for _, r := range c.reads {
+			n.Reads = append(n.Reads, Write{Table: r.table, Key: r.key, Value: r.value, Delete: !r.found})
+		}
+		n.Pages = c.pages
+		d.note(n)
+	}}, nil
+}
+
 func (d diary) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 	return d.commit(d.Store.Commit, reads, pages, writes)
 }
@@ -179,6 +197,14 @@ func (s wrong) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 	return s.postgres.commit(s.change(s.postgres.transaction(reads, pages, writes), pages))
 }
 
+// A wrongView is a Store with an error in View.
+type wrongView struct {
+	Store
+	view func() (View, error)
+}
+
+func (s wrongView) View() (View, error) { return s.view() }
+
 var (
 	aLock = regexp.MustCompile(`SELECT pg_advisory_xact_lock.*\n`)
 	level = "ISOLATION LEVEL READ COMMITTED"
@@ -208,6 +234,16 @@ func storeNamed(name string, db *sql.DB, table string) Store {
 		return wrong{struct{ Store }{locking}, locking, func(text string, _ []Page) string {
 			return strings.Replace(text, level, "ISOLATION LEVEL REPEATABLE READ", 1)
 		}}
+	case "view of many moments":
+		return wrongView{struct{ Store }{locking}, func() (View, error) {
+			return locking.viewAfter(strings.Replace(beginView, "REPEATABLE READ", "READ COMMITTED", 1))
+		}}
+	case "view that begins late":
+		return wrongView{struct{ Store }{locking}, func() (View, error) {
+			return locking.viewAfter(strings.TrimSuffix(beginView, ";\nSELECT 1"))
+		}}
+	case "SQL with the view of Postgres":
+		return wrongView{&SQL{DB: db, Table: table, Numbered: true}, locking.View}
 	default:
 		panic("no Store " + name)
 	}
@@ -408,10 +444,11 @@ func TestPostgresHistories(t *testing.T) {
 	}
 }
 
-// The check finds the errors that the comment of Postgres says its rules are for, and those of SQL and Postgres on
-// one table, for which the guard is.
+// The check finds the errors that the comments of Postgres and of the two View say their rules are for, and those of
+// SQL and Postgres on one table, for which the guard is.
 func TestPostgresHistoriesFindErrors(t *testing.T) {
-	for _, name := range []string{"no locks", "no lock of a table", "old snapshot", "both"} {
+	for _, name := range []string{"no locks", "no lock of a table", "old snapshot", "both",
+		"view of many moments", "view that begins late", "SQL with the view of Postgres"} {
 		t.Run(name, func(t *testing.T) {
 			// Some errors are rare on a computer with few processors: then one history in a hundred has one, or none.
 			for range 10 {

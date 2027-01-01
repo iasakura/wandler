@@ -66,7 +66,7 @@ func benchmarkLog(b *testing.B, log func(wandler.LogEntry)) {
 	})
 }
 
-// BenchmarkOne calls a function for one response.
+// BenchmarkOne calls a function for one response, or Event for one event in many goroutines.
 func BenchmarkOne(b *testing.B) {
 	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	if err != nil {
@@ -84,6 +84,14 @@ func BenchmarkOne(b *testing.B) {
 		for b.Loop() {
 			Count(e)
 		}
+	})
+	b.Run("Event", func(b *testing.B) {
+		b.ReportAllocs()
+		b.RunParallel(func(pb *testing.PB) {
+			for pb.Next() {
+				Event("benchmark")
+			}
+		})
 	})
 	b.Run("Print", func(b *testing.B) {
 		b.ReportAllocs()

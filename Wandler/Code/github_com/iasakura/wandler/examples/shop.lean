@@ -6,6 +6,7 @@ public import Wandler.Code.github_com.iasakura.wandler
 public import Wandler.Code.github_com.iasakura.wandler.clock
 public import Wandler.Code.github_com.iasakura.wandler.kv
 public import Wandler.Code.github_com.iasakura.wandler.kv.retry
+public import Wandler.Code.github_com.iasakura.wandler.observe
 public import Wandler.Code.github_com.iasakura.wandler.secret
 public import Perennial.Golang.Defn
 
@@ -73,6 +74,9 @@ noncomputable def tenantOf [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def writeState [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/examples/shop.writeState"
 
+noncomputable def tenantIn [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/examples/shop.tenantIn"
+
 noncomputable def orderLines [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/examples/shop.orderLines"
 
@@ -89,7 +93,7 @@ noncomputable def orderLines [GooseExts] [GoGlobalContext] : GoString :=
 
     health answers GET /healthz. The program calls its Stop before it ends. Then ResumeAll begins no more orders.
 
-    go: shop.go:98:6 -/
+    go: shop.go:108:6 -/
 noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "provider"
   (Lam "lifetime"
@@ -165,7 +169,7 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- ServeHTTP answers r.
 
-    go: shop.go:111:18 -/
+    go: shop.go:121:18 -/
 noncomputable def Server.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -180,7 +184,7 @@ noncomputable def Server.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty) go!"ServeHTTP"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (App (Val (GoInstruction (StructFieldRef Server.ty go!"mux"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))))) (Var "$a0")) (Var "$a1")))))))))
   (Val #())))))
 
-/-- go: shop.go:115:18 -/
+/-- go: shop.go:125:18 -/
 noncomputable def Server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -214,7 +218,7 @@ noncomputable def Server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "user") (Var "$r0"))))))))))))))))
   (Val #()))))))
 
-/-- go: shop.go:120:18 -/
+/-- go: shop.go:130:18 -/
 noncomputable def Server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -251,7 +255,7 @@ noncomputable def Server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: shop.go:127:18 -/
+/-- go: shop.go:137:18 -/
 noncomputable def Server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -317,7 +321,7 @@ noncomputable def Server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: shop.go:140:18 -/
+/-- go: shop.go:150:18 -/
 noncomputable def Server.serveList.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -392,7 +396,7 @@ noncomputable def Server.serveList.impl [GooseExts] [GoGlobalContext] : val :=
 /-- serveOrder places the order, has it charged and settles it, each in a step of its own. The server
     may stop between two steps. Then the order stays placed, and the next PUT, or ResumeAll, goes on from there.
 
-    go: shop.go:155:18 -/
+    go: shop.go:165:18 -/
 noncomputable def Server.serveOrder.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -497,13 +501,14 @@ noncomputable def Server.serveOrder.impl [GooseExts] [GoGlobalContext] : val :=
     other servers may ask about the same orders meanwhile, because the provider charges an order once. If the process
     ends, the orders that it was asking about stay placed or are settled, as if a request had been cut off.
 
-    go: shop.go:180:18 -/
+    go: shop.go:190:18 -/
 noncomputable def Server.ResumeAll.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "atOnce"
   (Seq (App (Val exceptionDo)
   (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Server.ty)))) (Var "s"))
   (Let "atOnce" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "atOnce"))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val #(go!""))
   (Let "after" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -556,8 +561,12 @@ noncomputable def Server.ResumeAll.impl [GooseExts] [GoGlobalContext] : val :=
   (Var "$key"))))))))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows"))
   (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)]))) (Val #())) (Var "$a0"))) (Val #(W64 0)))))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
-  (Val #()))
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"search_finished"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.observe.Event []))) (Val #())) (Var "$a0")))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
@@ -570,12 +579,17 @@ noncomputable def Server.ResumeAll.impl [GooseExts] [GoGlobalContext] : val :=
   (Lam BAnon
   (Val #())))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "after") (Var "$r0"))))))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "after") (Var "$r0")))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "atOnce")) (Val #(W64 0)))))
+  (App (Val doReturn)
+  (Val #()))
+  (App (Val doExecute)
+  (Val #())))))))
   (Val #()))))
 
 /-- resume goes on with the order that a row of the table unsettled names, if it still waits for the provider.
 
-    go: shop.go:205:18 -/
+    go: shop.go:219:18 -/
 noncomputable def Server.resume.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "row"
@@ -610,11 +624,15 @@ noncomputable def Server.resume.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "waits"))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "tenant"))
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "key"))
   (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "amount"))
-  (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Server.ty) go!"charge"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))
+  (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Server.ty) go!"charge"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"order_resumed"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.observe.Event []))) (Val #())) (Var "$a0")))))
   (App (Val doExecute)
   (Val #())))))
   (App (Val doExecute)
@@ -636,7 +654,7 @@ noncomputable def Server.resume.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- serveHealth tells a load balancer whether to send requests here. It does not ask the database.
 
-    go: shop.go:217:18 -/
+    go: shop.go:232:18 -/
 noncomputable def Server.serveHealth.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -668,7 +686,7 @@ noncomputable def Server.serveHealth.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- look reads the clock, and says in the response what it showed. In the model the clock shows anything.
 
-    go: shop.go:227:6 -/
+    go: shop.go:242:6 -/
 noncomputable def look.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -695,7 +713,7 @@ noncomputable def look.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- requireToken returns the token of r. A request without one gets a 403.
 
-    go: shop.go:234:6 -/
+    go: shop.go:249:6 -/
 noncomputable def requireToken.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "r"
@@ -743,7 +761,7 @@ noncomputable def requireToken.impl [GooseExts] [GoGlobalContext] : val :=
 /-- pageOf returns the "after" and the "limit" in the query of r. It returns false if the limit is not a number from 1
     to 1000, if one of the two was sent twice, or if the query cannot be decoded. Other names are ignored.
 
-    go: shop.go:245:6 -/
+    go: shop.go:260:6 -/
 noncomputable def pageOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -888,7 +906,7 @@ noncomputable def pageOf.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isKey says whether key may be the key of an order.
 
-    go: shop.go:266:6 -/
+    go: shop.go:281:6 -/
 noncomputable def isKey.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "key"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -925,7 +943,7 @@ noncomputable def isKey.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: shop.go:275:6 -/
+/-- go: shop.go:290:6 -/
 noncomputable def isKeyByte.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -941,7 +959,7 @@ noncomputable def isKeyByte.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isAmount says whether amount may be the amount of an order.
 
-    go: shop.go:280:6 -/
+    go: shop.go:295:6 -/
 noncomputable def isAmount.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "amount"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -977,7 +995,7 @@ noncomputable def isAmount.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: shop.go:289:6 -/
+/-- go: shop.go:304:6 -/
 noncomputable def forbid.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -991,7 +1009,7 @@ noncomputable def forbid.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))))
   (Val #())))
 
-/-- go: shop.go:294:6 -/
+/-- go: shop.go:309:6 -/
 noncomputable def reject.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -1005,7 +1023,7 @@ noncomputable def reject.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))))
   (Val #())))
 
-/-- go: shop.go:299:6 -/
+/-- go: shop.go:314:6 -/
 noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -1026,7 +1044,7 @@ noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
     shows. So a session that is over by another clock in the meantime may still be used, as if the first try
     had been slow.
 
-    go: shop.go:318:18 -/
+    go: shop.go:333:18 -/
 noncomputable def Server.transact.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "f"
@@ -1034,10 +1052,36 @@ noncomputable def Server.transact.impl [GooseExts] [GoGlobalContext] : val :=
   (Seq (App (Val exceptionDo)
   (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Server.ty)))) (Var "s"))
   (Let "f" (App (Val (GoInstruction (GoAlloc (go.GoType.FunctionType (go.signature.Signature [go.uint64] false [go.bool]))))) (Var "f"))
+  (Let "$r0" (Val #false)
+  (Let "isRetry" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (Val tries)
-  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [go.uint64] false [go.bool]))))) (Var "f"))
+  (Let "$a1" (Lam "t"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "t" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "t"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
+  (App (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [go.uint64] false [go.bool]))))) (Var "f")) (Var "$a0")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "isRetry") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "isRetry"))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"transaction_retried"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.observe.Event []))) (Val #())) (Var "$a0"))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.retry.Do []))) (Val #())) (Var "$a0")) (Var "$a1"))))
   (Let "outcome" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "outcome")) (Val #(W64 1))))
@@ -1051,11 +1095,19 @@ noncomputable def Server.transact.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [] false []))))) (App (Val (GoInstruction (StructFieldRef Server.ty go!"stop"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s")))) (Val #())))
   (App (Val doExecute)
   (Val #()))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "outcome")) (Val #(W64 0)))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "outcome") (Var "$r0"))))))))))
+  (Let "$a0" (Val #(go!"transaction_refused"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.observe.Event []))) (Val #())) (Var "$a0"))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "outcome") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "isRetry") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
-/-- go: shop.go:329:18 -/
+/-- go: shop.go:354:18 -/
 noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1195,7 +1247,7 @@ noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))
   (Val #())))))))
 
-/-- go: shop.go:359:18 -/
+/-- go: shop.go:384:18 -/
 noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1280,7 +1332,7 @@ noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
 /-- userOf reads, in the transaction t, who has the session token at the time now. If the session is over,
     userOf ends it: from the commit of t on it is over for every server, whatever their clocks show.
 
-    go: shop.go:381:6 -/
+    go: shop.go:406:6 -/
 noncomputable def userOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -1397,7 +1449,7 @@ noncomputable def userOf.impl [GooseExts] [GoGlobalContext] : val :=
 /-- tenantOf reads, in the transaction t, the tenant of the user who has the session token at the time
     now. It ends a session that is over, as userOf does.
 
-    go: shop.go:398:6 -/
+    go: shop.go:423:6 -/
 noncomputable def tenantOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -1469,7 +1521,7 @@ noncomputable def tenantOf.impl [GooseExts] [GoGlobalContext] : val :=
 /-- place places the order unless it is there, in one transaction. If the order then waits for the
     provider, place returns its tenant. Otherwise it answers the request and returns false.
 
-    go: shop.go:409:18 -/
+    go: shop.go:434:18 -/
 noncomputable def Server.place.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1717,7 +1769,7 @@ noncomputable def Server.place.impl [GooseExts] [GoGlobalContext] : val :=
     removes it from the table. That is only needed for orders that were settled by a program of before there was this
     table: settle removes them too.
 
-    go: shop.go:456:18 -/
+    go: shop.go:481:18 -/
 noncomputable def Server.find.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "tenant"
@@ -1820,7 +1872,7 @@ noncomputable def Server.find.impl [GooseExts] [GoGlobalContext] : val :=
 /-- charge has the provider charge an order that is placed, and settles the order if the provider answers. It returns
     the state of the order after that, or "" if the transaction failed.
 
-    go: shop.go:475:18 -/
+    go: shop.go:500:18 -/
 noncomputable def Server.charge.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "tenant"
@@ -1832,6 +1884,7 @@ noncomputable def Server.charge.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "amount" (App (Val (GoInstruction (GoAlloc go.string))) (Var "amount"))
   (Let "key" (App (Val (GoInstruction (GoAlloc go.string))) (Var "key"))
   (Let "tenant" (App (Val (GoInstruction (GoAlloc go.string))) (Var "tenant"))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Server.ty go!"provider"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))))
   (Let "$a1" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"charge ")) (App (Val (GoInstruction (GoLoad go.string))) (Var "tenant")))) (Val #(go!" ")))) (App (Val (GoInstruction (GoLoad go.string))) (Var "key")))) (Val #(go!" ")))) (App (Val (GoInstruction (GoLoad go.string))) (Var "amount")))) (Val #(go!"\n"))))
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.AskLine []))) (Val #())) (Var "$a0")) (Var "$a1"))))
@@ -1844,12 +1897,16 @@ noncomputable def Server.charge.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val #(go!"placed"))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"provider_failed"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.observe.Event []))) (Val #())) (Var "$a0")))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "answer")) (Val #(go!"declined\n")))))
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "tenant"))
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "key"))
@@ -1877,13 +1934,16 @@ noncomputable def Server.charge.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Var "$r1")))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "answer") (Var "$r0"))))))))))))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "answer") (Var "$r0")))))))))))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"provider_asked"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.observe.Event []))) (Val #())) (Var "$a0"))))))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0"))))))))
 
 /-- settle notes the outcome of the order, unless it has one, in one transaction. It returns the outcome that is then
     in the database, or "" if the transaction failed.
 
-    go: shop.go:488:18 -/
+    go: shop.go:515:18 -/
 noncomputable def Server.settle.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "tenant"
@@ -1970,7 +2030,7 @@ noncomputable def Server.settle.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- writeState answers a PUT with the state of its order, or with a 503 if state is "".
 
-    go: shop.go:506:6 -/
+    go: shop.go:533:6 -/
 noncomputable def writeState.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "state"
@@ -2020,7 +2080,7 @@ noncomputable def writeState.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))))
   (Val #()))))
 
-/-- go: shop.go:524:18 -/
+/-- go: shop.go:551:18 -/
 noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -2176,11 +2236,128 @@ noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "found") (Var "$r0")))))))))))))
   (Val #())))))))
 
-/-- list answers with a page of the orders of the user's tenant. Its transaction writes nothing, unless it ends a
-    session that is over, so nobody waits for it. It is tried again if an order of the page is placed or settled in
-    the meantime.
+/-- tenantIn is tenantOf in a View. So it cannot end a session that is over.
 
-    go: shop.go:562:18 -/
+    go: shop.go:587:6 -/
+noncomputable def tenantIn.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "v"
+  (Lam "token"
+  (Lam "now"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "now" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "now"))
+  (Let "token" (App (Val (GoInstruction (GoAlloc go.string))) (Var "token"))
+  (Let "v" (App (Val (GoInstruction (GoAlloc _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Var "v"))
+  (Let "__p" (Let "$a0" (Val #(go!"sessions"))
+  (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.secret.Digest []))) (Val #())) (Var "$a0")))
+  (App (App (App (Val (GoInstruction (MethodResolve _root_.Perennial.github_com.iasakura.wandler.kv.View.ty go!"Get"))) (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Var "v"))) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "session" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "session"))
+  (Let "$a1" (Val #(W8 32))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Cut []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Fst (Var "__p")))
+  (Let "$ret1" (Snd (Fst (Var "__p")))
+  (Let "$ret2" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "$r2" (Var "$ret2")
+  (Let "isOpen" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "user" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "digits" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "digits"))
+  (Let "$a1" (Val #(W64 18446744073709551615))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.ParseUint []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "ends" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (Val #(go!"tenants"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "user"))
+  (App (App (App (Val (GoInstruction (MethodResolve _root_.Perennial.github_com.iasakura.wandler.kv.View.ty go!"Get"))) (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Var "v"))) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "hasTenant" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "tenant" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "tenant"))
+  (Let "$r1" (App (Val (GoInstruction (GoLoad go.bool))) (Var "hasTenant"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "hasTenant") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "tenant") (Var "$r0"))))))))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoLe go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "ends")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now")))))
+  (Let "$r0" (Val #(go!""))
+  (Let "$r1" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (Var "$r1")))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "ends") (Var "$r0")))))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "isOpen")))
+  (Let "$r0" (Val #(go!""))
+  (Let "$r1" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "isOpen") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "user") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "digits") (Var "$r0")))))))))))))))))
+  (App (Val doExecute)
+  (Var "$r1")))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "session") (Var "$r0")))))))))))))))
+  (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))))
+
+/-- list answers with a page of the orders of the user's tenant. It reads in a View, so it does not fail if orders of
+    the page are placed or settled in the meantime, and nobody waits for it.
+
+    go: shop.go:603:18 -/
 noncomputable def Server.list.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -2195,71 +2372,33 @@ noncomputable def Server.list.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "after" (App (Val (GoInstruction (GoAlloc go.string))) (Var "after"))
   (Let "token" (App (Val (GoInstruction (GoAlloc go.string))) (Var "token"))
   (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (Let "$r0" (Val #false)
-  (Let "found" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "$r0" (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.BeginView []))) (Val #())) (Val #()))
+  (Let "v" (App (Val (GoInstruction (GoAlloc _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (App (Val (GoInstruction (GoZeroVal _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "amounts" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Val #())))
-  (Let "states" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Val #())))
-  (Let "$r0" (Let "$a0" (Lam "t"
-  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (Seq (App (Val exceptionDo)
-  (Let "t" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "t"))
-  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Var "v"))
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
   (Let "$a2" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now"))
-  (App (App (App (App (Val (GoInstruction (FuncResolve tenantOf []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
+  (App (App (App (App (Val (GoInstruction (FuncResolve tenantIn []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
   (Let "$ret0" (Fst (Var "__p"))
   (Let "$ret1" (Snd (Var "__p"))
   (Let "$r0" (Var "$ret0")
   (Let "$r1" (Var "$ret1")
-  (Let "isUser" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "found" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (Let "tenant" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad go.bool))) (Var "isUser"))
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"amounts/")) (App (Val (GoInstruction (GoLoad go.string))) (Var "tenant"))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "after"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "limit"))
+  (App (App (App (App (Val (GoInstruction (MethodResolve _root_.Perennial.github_com.iasakura.wandler.kv.View.ty go!"List"))) (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Var "v"))) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
+  (Let "amounts" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
-  (Let "$a1" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"amounts/")) (App (Val (GoInstruction (GoLoad go.string))) (Var "tenant"))))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "after"))
-  (Let "$a3" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "limit"))
-  (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.List' []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
-  (Let "$a1" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"states/")) (App (Val (GoInstruction (GoLoad go.string))) (Var "tenant"))))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "after"))
-  (Let "$a3" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "limit"))
-  (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.List' []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Val #true)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Pair (Var "states") (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Pair (Var "amounts") (Var "$r0"))))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "found")))
-  (Let "$r0" (Val #true)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "found") (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "isUser") (Var "$r1")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "tenant") (Var "$r0"))))))))))))))
-  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Server.ty) go!"transact"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))) (Var "$a0")))
-  (Let "committed" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"states/")) (App (Val (GoInstruction (GoLoad go.string))) (Var "tenant"))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "after"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "limit"))
+  (App (App (App (App (Val (GoInstruction (MethodResolve _root_.Perennial.github_com.iasakura.wandler.kv.View.ty go!"List"))) (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Var "v"))) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
+  (Let "states" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "amounts"))
@@ -2290,15 +2429,88 @@ noncomputable def Server.list.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "fit") (Var "$r1")))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "lines") (Var "$r0"))))))))))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "found")))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (App (Val (GoInstruction (MethodResolve _root_.Perennial.github_com.iasakura.wandler.kv.View.ty go!"End"))) (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Var "v"))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (App (App (Val (GoInstruction (FuncResolve forbid []))) (Val #())) (Var "$a0")))))
+  (App (App (Val (GoInstruction (FuncResolve unavailable []))) (Val #())) (Var "$a0")))))
   (App (Val doExecute)
   (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Pair (Var "states") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Pair (Var "amounts") (Var "$r0")))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "found")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now"))
+  (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Server.ty) go!"refuse"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve _root_.Perennial.github_com.iasakura.wandler.kv.View.ty go!"End"))) (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Var "v"))) (Val #()))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "found") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "tenant") (Var "$r0"))))))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Pair (Var "v") (Var "$r0"))))))))))))))
+  (Val #()))))))))
+
+/-- refuse answers a request for which a View has found no tenant, and it may be wrong, for the View may have failed. So
+    a transaction looks again. It also ends a session that is over, as for the other requests.
+
+    go: shop.go:627:18 -/
+noncomputable def Server.refuse.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "s"
+  (Lam "w"
+  (Lam "token"
+  (Lam "now"
+  (Seq (App (Val exceptionDo)
+  (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Server.ty)))) (Var "s"))
+  (Let "now" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "now"))
+  (Let "token" (App (Val (GoInstruction (GoAlloc go.string))) (Var "token"))
+  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (Let "$r0" (Let "$a0" (Lam "t"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "t" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "t"))
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now"))
+  (App (App (App (App (Val (GoInstruction (FuncResolve tenantOf []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "found" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "found")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "found") (Var "$r1")))))))
+  (App (Val doExecute)
+  (Var "$r0")))))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Server.ty) go!"transact"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))) (Var "$a0")))
+  (Let "committed" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (App (App (Val (GoInstruction (FuncResolve forbid []))) (Val #())) (Var "$a0"))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "committed")))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -2309,15 +2521,13 @@ noncomputable def Server.list.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "committed") (Var "$r0")))))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "found") (Var "$r0"))))))))))))))
-  (Val #()))))))))
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "committed") (Var "$r0"))))))))))))
+  (Val #()))))))
 
 /-- orderLines makes the lines of a list from a page of the amounts and the same page of the states. It returns false
     if they do not fit together: if their keys differ, or a state is none of the three.
 
-    go: shop.go:594:6 -/
+    go: shop.go:641:6 -/
 noncomputable def orderLines.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "amounts"
   (Lam "states"
@@ -2393,12 +2603,13 @@ noncomputable def orderLines.impl [GooseExts] [GoGlobalContext] : val :=
   (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))))))))
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.examples.shop where
-  pkgImportedPkgs := [pkg_id.sync, pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.clock, pkg_id.github_com.iasakura.wandler.kv, pkg_id.github_com.iasakura.wandler.kv.retry, pkg_id.github_com.iasakura.wandler.secret]
+  pkgImportedPkgs := [pkg_id.sync, pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.clock, pkg_id.github_com.iasakura.wandler.kv, pkg_id.github_com.iasakura.wandler.kv.retry, pkg_id.github_com.iasakura.wandler.observe, pkg_id.github_com.iasakura.wandler.secret]
 
 noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (App (Val (package.init pkg_id.github_com.iasakura.wandler.examples.shop)) (Lam BAnon
   (App (Val exceptionDo)
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -2414,6 +2625,8 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (App (Val _root_.Perennial.github_com.iasakura.wandler.kv.initialize') (Val #()))))))
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.kv.retry.initialize') (Val #()))))))
+  (App (Val doExecute)
+  (App (Val _root_.Perennial.github_com.iasakura.wandler.observe.initialize') (Val #()))))))
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.secret.initialize') (Val #()))))))))
 
@@ -2463,7 +2676,7 @@ class Server.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   get_health : ∀ (x : Server), go.IsGoStepPureDetTagged under (StructFieldGet Server.underlying go!"health") #x (Val #(x.health'))
   set_health : ∀ (x : Server) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet Server.underlying go!"health") (PairV #x #y) (Val #(({ x with health' := y } : Server)))
   method_set : go.MethodSetIs Server.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Server.ty) [(go!"ResumeAll", (some (go.signature.Signature [go.uint64] false []))), (go!"ServeHTTP", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.charge", (some (go.signature.Signature [go.string, go.string, go.string] false [go.string]))), (go!"github.com/iasakura/wandler/examples/shop.find", (some (go.signature.Signature [go.string, go.string] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler/examples/shop.list", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string, go.uint64, go.uint64] false []))), (go!"github.com/iasakura/wandler/examples/shop.login", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string, go.uint64] false []))), (go!"github.com/iasakura/wandler/examples/shop.logout", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.uint64] false []))), (go!"github.com/iasakura/wandler/examples/shop.place", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string, go.string, go.uint64] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler/examples/shop.read", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string, go.uint64] false []))), (go!"github.com/iasakura/wandler/examples/shop.resume", (some (go.signature.Signature [go.string] false []))), (go!"github.com/iasakura/wandler/examples/shop.serveHealth", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.serveList", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.serveLogin", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.serveLogout", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.serveOrder", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.serveRead", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.settle", (some (go.signature.Signature [go.string, go.string, go.string] false [go.string]))), (go!"github.com/iasakura/wandler/examples/shop.transact", (some (go.signature.Signature [(go.GoType.FunctionType (go.signature.Signature [go.uint64] false [go.bool]))] false [go.bool])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Server.ty) [(go!"ResumeAll", (some (go.signature.Signature [go.uint64] false []))), (go!"ServeHTTP", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.charge", (some (go.signature.Signature [go.string, go.string, go.string] false [go.string]))), (go!"github.com/iasakura/wandler/examples/shop.find", (some (go.signature.Signature [go.string, go.string] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler/examples/shop.list", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string, go.uint64, go.uint64] false []))), (go!"github.com/iasakura/wandler/examples/shop.login", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string, go.uint64] false []))), (go!"github.com/iasakura/wandler/examples/shop.logout", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.uint64] false []))), (go!"github.com/iasakura/wandler/examples/shop.place", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string, go.string, go.uint64] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler/examples/shop.read", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string, go.uint64] false []))), (go!"github.com/iasakura/wandler/examples/shop.refuse", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.uint64] false []))), (go!"github.com/iasakura/wandler/examples/shop.resume", (some (go.signature.Signature [go.string] false []))), (go!"github.com/iasakura/wandler/examples/shop.serveHealth", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.serveList", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.serveLogin", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.serveLogout", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.serveOrder", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.serveRead", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/shop.settle", (some (go.signature.Signature [go.string, go.string, go.string] false [go.string]))), (go!"github.com/iasakura/wandler/examples/shop.transact", (some (go.signature.Signature [(go.GoType.FunctionType (go.signature.Signature [go.uint64] false [go.bool]))] false [go.bool])))]
   ptr_ResumeAll_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"ResumeAll" Server.ResumeAll.impl
   ptr_ServeHTTP_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"ServeHTTP" Server.ServeHTTP.impl
   ptr_charge_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"charge" Server.charge.impl
@@ -2473,6 +2686,7 @@ class Server.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   ptr_logout_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"logout" Server.logout.impl
   ptr_place_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"place" Server.place.impl
   ptr_read_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"read" Server.read.impl
+  ptr_refuse_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"refuse" Server.refuse.impl
   ptr_resume_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"resume" Server.resume.impl
   ptr_serveHealth_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"serveHealth" Server.serveHealth.impl
   ptr_serveList_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"serveList" Server.serveList.impl
@@ -2508,6 +2722,7 @@ attribute [instance] Server.TypeAssumptions.type_repr
   Server.TypeAssumptions.ptr_logout_unfold
   Server.TypeAssumptions.ptr_place_unfold
   Server.TypeAssumptions.ptr_read_unfold
+  Server.TypeAssumptions.ptr_refuse_unfold
   Server.TypeAssumptions.ptr_resume_unfold
   Server.TypeAssumptions.ptr_serveHealth_unfold
   Server.TypeAssumptions.ptr_serveList_unfold
@@ -2533,12 +2748,14 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   userOf_unfold : FuncUnfold userOf [] userOf.impl
   tenantOf_unfold : FuncUnfold tenantOf [] tenantOf.impl
   writeState_unfold : FuncUnfold writeState [] writeState.impl
+  tenantIn_unfold : FuncUnfold tenantIn [] tenantIn.impl
   orderLines_unfold : FuncUnfold orderLines [] orderLines.impl
   import_sync_Assumption : _root_.Perennial.sync.Assumptions
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
   import_clock_Assumption : _root_.Perennial.github_com.iasakura.wandler.clock.Assumptions
   import_kv_Assumption : _root_.Perennial.github_com.iasakura.wandler.kv.Assumptions
   import_retry_Assumption : _root_.Perennial.github_com.iasakura.wandler.kv.retry.Assumptions
+  import_observe_Assumption : _root_.Perennial.github_com.iasakura.wandler.observe.Assumptions
   import_secret_Assumption : _root_.Perennial.github_com.iasakura.wandler.secret.Assumptions
 
 attribute [instance] Assumptions.Server_instance
@@ -2555,12 +2772,14 @@ attribute [instance] Assumptions.Server_instance
   Assumptions.userOf_unfold
   Assumptions.tenantOf_unfold
   Assumptions.writeState_unfold
+  Assumptions.tenantIn_unfold
   Assumptions.orderLines_unfold
   Assumptions.import_sync_Assumption
   Assumptions.import_wandler_Assumption
   Assumptions.import_clock_Assumption
   Assumptions.import_kv_Assumption
   Assumptions.import_retry_Assumption
+  Assumptions.import_observe_Assumption
   Assumptions.import_secret_Assumption
 
 end github_com.iasakura.wandler.examples.shop

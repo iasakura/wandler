@@ -29,6 +29,10 @@
 //	               is not set
 //	asking         how many of these orders to ask the provider about at the same time; 8 if it is not set, and with
 //	               0 they wait until the client sends the PUT again
+//	metrics        the address to answer GET /metrics on, for Prometheus, such as localhost:9464; without it the
+//	               program opens no such port. Clients should not be able to reach it
+//	requests       true to write a line to standard error for each response. It has the path, which for a login
+//	               has the name of the user, and no tokens and no passwords
 //
 // With a driver the data are in a table of a database/sql database, which must exist and be filled
 // (kv/store says how, and what the database has to be). The driver has to be linked in: for PostgreSQL
@@ -71,6 +75,7 @@ import (
 	"github.com/iasakura/wandler/examples/shop"
 	"github.com/iasakura/wandler/kv"
 	"github.com/iasakura/wandler/kv/store"
+	"github.com/iasakura/wandler/observe"
 	"github.com/iasakura/wandler/secret"
 	"github.com/iasakura/wandler/settings"
 	"github.com/iasakura/wandler/tcp"
@@ -95,6 +100,11 @@ func main() {
 		fail("asking is not a number of orders, 1000 at most")
 		return
 	}
+	metrics := setting("metrics", "")
+	if !observe.Serve(metrics) {
+		fail("cannot listen on " + metrics)
+		return
+	}
 	health := wandler.NewHealth()
 	s := shop.New(provider, lifetime, newToken, halt, health)
 	go func() {
@@ -109,7 +119,20 @@ func main() {
 		waitForBalancers()
 		tcp.CloseListener(l)
 	}()
-	wandler.Serve(l, s, wandler.Config{})
+	wandler.Serve(l, s, wandler.Config{Log: recorder()})
+}
+
+// recorder returns the function that hears of each response.
+func recorder() func(wandler.LogEntry) {
+	if setting("requests", "false") == "true" {
+		return record
+	}
+	return observe.Count
+}
+
+func record(e wandler.LogEntry) {
+	observe.Count(e)
+	observe.Print(e)
 }
 
 // setting returns the setting name, or otherwise if it is not set.
@@ -183,7 +206,7 @@ func halt() {
 // the model has one database, which holds anything when the program starts.
 func connect() {
 	names := []string{"listen", "provider", "lifetime", "driver", "dsn", "table", "numbered", "postgres",
-		"connections", "drain", "interval", "asking"}
+		"connections", "drain", "interval", "asking", "metrics", "requests"}
 	if argument, found := unknown(os.Args[1:], names); found {
 		log.Fatalf("%q is not an argument of this program: write -name=value, with a name of %q", argument, names)
 	}
@@ -198,6 +221,9 @@ func connect() {
 	}
 	if interval <= 0 {
 		log.Fatal("interval: it must be more than 0")
+	}
+	if requests := setting("requests", "false"); requests != "true" && requests != "false" {
+		log.Fatalf("requests: %q is neither true nor false", requests)
 	}
 	driver := settings.Get("driver")
 	if driver == "" {

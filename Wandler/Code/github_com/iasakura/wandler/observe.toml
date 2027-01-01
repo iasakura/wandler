@@ -2,11 +2,12 @@
 # (Wandler/TrustedCode/github_com/iasakura/wandler/observe.lean), and nothing of them is translated.
 translate = ["!*"]
 imports = ["!*", "github.com/iasakura/wandler"]
-trusted = ["Count", "Print", "Serve"]
+trusted = ["Count", "Event", "Print", "Serve"]
 
 [[skip]]
-names = ["bounds", "responses", "refused", "cut", "sent", "times", "total"]
+names = ["bounds", "responses", "refused", "cut", "sent", "times", "total", "eventsMu",
+  "events", "label"]
 reason = """
-The counters, used only by this package's trusted functions. They start as zero, and the bounds are
-constants, so initializing them terminates, cannot panic, and nothing else can observe it.
+The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and
+label never change, so initializing them terminates, cannot panic, and nothing else can observe it.
 """

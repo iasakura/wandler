@@ -3,6 +3,7 @@ module
 
 public import Wandler.Code.github_com.iasakura.wandler
 public import Wandler.Code.github_com.iasakura.wandler.examples.shop
+public import Wandler.Code.github_com.iasakura.wandler.observe
 public import Wandler.Code.github_com.iasakura.wandler.settings
 public import Wandler.Code.github_com.iasakura.wandler.tcp
 public import Perennial.Golang.Defn
@@ -33,6 +34,12 @@ noncomputable def interval [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def main [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/shop.main"
+
+noncomputable def recorder [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/cmd/shop.recorder"
+
+noncomputable def record [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/cmd/shop.record"
 
 noncomputable def setting [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/shop.setting"
@@ -67,7 +74,7 @@ noncomputable def connect [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def unknown [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/shop.unknown"
 
-/-- go: main.go:79:6 -/
+/-- go: main.go:84:6 -/
 noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Seq (App (Val exceptionDo)
@@ -120,6 +127,12 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (Val #(go!"metrics"))
+  (Let "$a1" (Val #(go!""))
+  (App (App (App (Val (GoInstruction (FuncResolve setting []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "metrics" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.NewHealth []))) (Val #())) (Val #()))
   (Let "health" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -164,7 +177,8 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "l"))
   (Let "$a1" (App (Val (GoInstruction (Convert (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.examples.shop.Server.ty) _root_.Perennial.github_com.iasakura.wandler.Handler.ty))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.examples.shop.Server.ty)))) (Var "s")))
-  (Let "$a2" (App (Val (GoInstruction (CompositeLiteral _root_.Perennial.github_com.iasakura.wandler.Config.ty))) (LiteralValue []))
+  (Let "$a2" (Let "$v0" (App (App (Val (GoInstruction (FuncResolve recorder []))) (Val #())) (Val #()))
+  (App (Val (GoInstruction (CompositeLiteral _root_.Perennial.github_com.iasakura.wandler.Config.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"Log")) (ElementExpression (go.GoType.FunctionType (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.LogEntry.ty] false [])) (Var "$v0")))])))
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Serve []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
   (App (Val doExecute)
   (Fork
@@ -176,6 +190,18 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.examples.shop.Server.ty)))) (Pair (Var "s") (Var "$r0")))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (Pair (Var "health") (Var "$r0")))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "metrics"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.observe.Serve []))) (Val #())) (Var "$a0"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"cannot listen on ")) (App (Val (GoInstruction (GoLoad go.string))) (Var "metrics"))))
+  (App (App (Val (GoInstruction (FuncResolve fail []))) (Val #())) (Var "$a0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "metrics") (Var "$r0")))))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "isNumber")))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -223,9 +249,50 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (FuncResolve connect []))) (Val #())) (Val #())))))
   (Val #())))
 
+/-- recorder returns the function that hears of each response.
+
+    go: main.go:126:6 -/
+noncomputable def recorder.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV BAnon
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.FunctionType (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.LogEntry.ty] false []))))) (App (Val (GoInstruction (GoZeroVal (go.GoType.FunctionType (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.LogEntry.ty] false []))))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.observe.Count []))) (Val #()))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.FunctionType (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.LogEntry.ty] false []))))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (Let "$a0" (Val #(go!"requests"))
+  (Let "$a1" (Val #(go!"false"))
+  (App (App (App (Val (GoInstruction (FuncResolve setting []))) (Val #())) (Var "$a0")) (Var "$a1")))) (Val #(go!"true")))))
+  (Let "$r0" (App (Val (GoInstruction (FuncResolve record []))) (Val #()))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.FunctionType (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.LogEntry.ty] false []))))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #())))))
+  (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.LogEntry.ty] false []))))) (Var "$res0")))))
+
+/-- go: main.go:133:6 -/
+noncomputable def record.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "e"
+  (Seq (App (Val exceptionDo)
+  (Let "e" (App (Val (GoInstruction (GoAlloc _root_.Perennial.github_com.iasakura.wandler.LogEntry.ty))) (Var "e"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.LogEntry.ty))) (Var "e"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.observe.Print []))) (Val #())) (Var "$a0"))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.LogEntry.ty))) (Var "e"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.observe.Count []))) (Val #())) (Var "$a0")))))))
+  (Val #())))
+
 /-- setting returns the setting name, or otherwise if it is not set.
 
-    go: main.go:116:6 -/
+    go: main.go:139:6 -/
 noncomputable def setting.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "otherwise"
@@ -259,7 +326,7 @@ noncomputable def setting.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- newToken returns 128 random bits in hexadecimal.
 
-    go: main.go:125:6 -/
+    go: main.go:148:6 -/
 noncomputable def newToken.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -274,7 +341,7 @@ noncomputable def newToken.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- go: main.go:129:6 -/
+/-- go: main.go:152:6 -/
 noncomputable def hex.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -314,7 +381,7 @@ noncomputable def hex.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.cmd.shop where
-  pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.examples.shop, pkg_id.github_com.iasakura.wandler.settings, pkg_id.github_com.iasakura.wandler.tcp]
+  pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.examples.shop, pkg_id.github_com.iasakura.wandler.observe, pkg_id.github_com.iasakura.wandler.settings, pkg_id.github_com.iasakura.wandler.tcp]
 
 opaque «_».init [GooseExts] [GoGlobalContext] : val
 
@@ -325,10 +392,13 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.initialize') (Val #())))))
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.examples.shop.initialize') (Val #()))))))
+  (App (Val doExecute)
+  (App (Val _root_.Perennial.github_com.iasakura.wandler.observe.initialize') (Val #()))))))
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.settings.initialize') (Val #()))))))
   (App (Val doExecute)
@@ -336,6 +406,8 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
 
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   main_unfold : FuncUnfold main [] main.impl
+  recorder_unfold : FuncUnfold recorder [] recorder.impl
+  record_unfold : FuncUnfold record [] record.impl
   setting_unfold : FuncUnfold setting [] setting.impl
   newToken_unfold : FuncUnfold newToken [] newToken.impl
   hex_unfold : FuncUnfold hex [] hex.impl
@@ -348,10 +420,13 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   connect_unfold : FuncUnfold connect [] connect.impl
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
   import_shop_Assumption : _root_.Perennial.github_com.iasakura.wandler.examples.shop.Assumptions
+  import_observe_Assumption : _root_.Perennial.github_com.iasakura.wandler.observe.Assumptions
   import_settings_Assumption : _root_.Perennial.github_com.iasakura.wandler.settings.Assumptions
   import_tcp_Assumption : _root_.Perennial.github_com.iasakura.wandler.tcp.Assumptions
 
 attribute [instance] Assumptions.main_unfold
+  Assumptions.recorder_unfold
+  Assumptions.record_unfold
   Assumptions.setting_unfold
   Assumptions.newToken_unfold
   Assumptions.hex_unfold
@@ -364,6 +439,7 @@ attribute [instance] Assumptions.main_unfold
   Assumptions.connect_unfold
   Assumptions.import_wandler_Assumption
   Assumptions.import_shop_Assumption
+  Assumptions.import_observe_Assumption
   Assumptions.import_settings_Assumption
   Assumptions.import_tcp_Assumption
 

@@ -165,6 +165,7 @@ theorem wp_resume (s : Loc) (row : GoString) :
   | true =>
     simp only [↓reduceIte]
     wp_auto
+    wp_apply observe.wp_Event
     wp_apply wp_charge settings provider initial names s (.job number) tenant key amount noSpace _
       $$ [$Hpkg $Hserver $Hleft] as %state -
     iapply HΦ; itrivial
@@ -181,6 +182,8 @@ theorem wp_ResumeAll (s : Loc) (atOnce : w64) (small : uint.nat atOnce < 2 ^ 31 
   icases isServer_health settings provider initial names s $$ Hserver with ⟨%server, #Hs, #Hhealth⟩
   iStructNamed Hs
   wp_auto
+  wp_if_destruct
+  · iapply HΦ; itrivial
   ipersist s
   ipersist atOnce
   ihave HI : (∃ after : GoString, "after" ∷ after_ptr ↦ after : IProp GF) $$ [after]
@@ -206,7 +209,8 @@ theorem wp_ResumeAll (s : Loc) (atOnce : w64) (small : uint.nat atOnce < 2 ^ 31 
   have few : found.length < 2 ^ 31 - 1 := Nat.lt_of_le_of_lt fits small
   clear fits
   wp_if_destruct
-  · wp_for_post
+  · wp_apply observe.wp_Event
+    wp_for_post
     iapply HΦ; itrivial
   have isSome : found ≠ [] := fun h => by
     subst h

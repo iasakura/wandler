@@ -55,6 +55,9 @@ jobs:
         env:
           WANDLER_MODEL: ${{ github.workspace }}/.lake/build/bin/model
           WANDLER_PG_DSN: postgres://postgres@localhost:5432/postgres
+      # HTTP/2 as a program of others sees it. scripts/h2spec.txt has the cases that do not pass, and why.
+      - name: h2spec
+        run: scripts/h2spec.sh
       # Once each: this checks that they run, not how fast.
       - name: Benchmarks
         run: go test -run '^$' -bench . -benchtime 1x .

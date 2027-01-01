@@ -2,9 +2,9 @@
 How a server of the shop reads a list of orders.
 
 The database has the amounts of a tenant's orders in one table and their states in another
-(`Stores`, `Wandler/Examples/ShopStores.lean`). The transaction reads a page of each. If it commits,
-both pages are from one moment, and then they have the same keys and together are a page of the
-orders of the shop (`FindsTenant.commits_list`).
+(`Stores`, `Wandler/Examples/ShopStores.lean`). The server reads a page of each in one view. So both
+are from one moment, and then they have the same keys and together are a page of the orders of the
+shop (`step_listIn`).
 -/
 module
 
@@ -32,7 +32,7 @@ def ordersOf : List KvRow → List KvRow → Option (List (OrderKey × Order))
     return row :: rows
   | _, _ => none
 
-/-- The result of the action `list`, from the two pages that its transaction has read. -/
+/-- The result of the action `list`, from the two pages that were read. -/
 def listResult (amounts states : List KvRow) : Result :=
   match ordersOf amounts states with
   | some rows => .page rows
@@ -103,7 +103,7 @@ theorem ordersOf_rows (rows : List (OrderKey × Order)) :
     simp only [List.map_cons, ordersOf, orderOf, ↓reduceIte, orderStateOf_text, Option.map_some, ih]
     rfl
 
-/-! ## What a transaction reads -/
+/-! ## The two tables -/
 
 section stores
 variable {settings : Settings} {store : KvStore} {state : State} {tenant : TenantName} {page : Page}
@@ -169,22 +169,59 @@ theorem isPage_of_table {table : Bytes} {part : Order → Bytes}
 
 end stores
 
-theorem FindsTenant.commits_list {settings : Settings} {txn : KvTxn} {token : Token} {now : Seconds}
-    {tenant : TenantName} (finds : FindsTenant settings txn token now (some tenant)) (page : Page)
-    (amounts states : Option (List KvRow)) :
-    CommitsOwn (Step settings) (Stores settings)
-      ((txn.list ⟨ascii "amounts/" ++ tenant, page.after, page.limit⟩ amounts).list
-        ⟨ascii "states/" ++ tenant, page.after, page.limit⟩ states)
-      (.list token page now) (listResult (amounts.getD []) (states.getD [])) := by
-  intro store state stores current
-  simp only [KvTxn.current_list] at current
-  obtain ⟨⟨current, _, rfl, amountsPage⟩, _, rfl, statesPage⟩ := current
-  refine ⟨state, ?_, by
-    rw [KvTxn.apply_list, KvTxn.apply_list, KvTxn.apply_of_writes_nil finds.1]; exact stores⟩
-  obtain ⟨rows, isPage, rfl⟩ := isPage_of_table (part := (·.state.text)) (stores.state tenant)
-    statesPage
-  cases amountsPage.unique (isPage.table (part := Order.amount) (stores.amount tenant))
-  rw [Option.getD_some, Option.getD_some, listResult, ordersOf_rows]
-  exact .list (finds.2 store state stores current) isPage
+/-! ## What a view reads -/
+
+/-- The tenant of the user who has the session `token`, if there is one that is not over at the time
+`now`, as the Go function `tenantIn` finds it. -/
+def tenantIn (store : KvStore) (token : Token) (now : Seconds) : Option TenantName := do
+  let (digits, user) ←
+    cutByte Byte.space ((store !! (ascii "sessions", Secret.digest token)).getD [])
+  let ends ← Bytes.toNat? digits
+  if ends ≤ now then none else store !! (ascii "tenants", user)
+
+theorem Stores.tenantIn {settings : Settings} {store : KvStore} {state : State}
+    (stores : Stores settings store state) (token : Token) (now : Seconds) :
+    tenantIn store token now = state.tenantOf settings token now := by
+  unfold Shop.tenantIn State.tenantOf
+  rw [stores.digests]
+  cases cut : cutByte Byte.space ((store !! (ascii "sessions", Secret.digest token)).getD []) with
+  | none =>
+    have closed := stores.no_session cut
+    cases here : state.sessions !! Secret.digest token with
+    | none => rfl
+    | some session =>
+      cases session with
+      | ended => rfl
+      | of user ends => exact absurd here (closed user ends)
+  | some found =>
+    obtain ⟨digits, user⟩ := found
+    obtain ⟨row, stored, cut⟩ :=
+      row_of_cut (row := some (store !! (ascii "sessions", Secret.digest token))) cut
+    obtain ⟨ends, here, rfl, -⟩ := stores.open_session stored cut
+    rw [here]
+    simp only [Option.bind_eq_bind, Option.bind_some, Bytes.toNat?_ofNat, stores.tenant]
+    by_cases over : ends ≤ now
+    · rw [ite_eq_left over, ite_eq_right (Nat.not_lt.2 over)]
+    · rw [ite_eq_right over, ite_eq_left (Nat.lt_of_not_le over)]
+
+/-- The result of the action `list` if the database holds `store`, when the session has a tenant. -/
+noncomputable def listIn (token : Token) (page : Page) (now : Seconds) (store : KvStore) :
+    Option Result :=
+  (tenantIn store token now).map fun tenant => listResult
+    (store.page ⟨ascii "amounts/" ++ tenant, page.after, page.limit⟩)
+    (store.page ⟨ascii "states/" ++ tenant, page.after, page.limit⟩)
+
+/-- It is the one of the model. -/
+theorem step_listIn {settings : Settings} {token : Token} {page : Page} {now : Seconds}
+    (store : KvStore) (state : State) (result : Result) (stores : Stores settings store state)
+    (isResult : listIn token page now store = some result) :
+    Step settings state (.list token page now) result state := by
+  obtain ⟨tenant, isTenant, rfl⟩ := Option.map_eq_some_iff.1 isResult
+  rw [stores.tenantIn] at isTenant
+  obtain ⟨rows, isPage, states⟩ := isPage_of_table (part := (·.state.text)) (stores.state tenant)
+    (store.isPage_page ⟨ascii "states/" ++ tenant, page.after, page.limit⟩)
+  rw [states, (store.isPage_page _).unique (isPage.table (part := Order.amount)
+    (stores.amount tenant)), listResult, ordersOf_rows]
+  exact .list isTenant isPage
 
 end Wandler.Shop

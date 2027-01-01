@@ -203,6 +203,34 @@ theorem wp_setting (name otherwise : GoString) :
     wp_auto
     iapply HΦ; itrivial
 
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] [ExtSemantics clockExt]
+  [ClockSemOk] [HasExt clockExt] [HasExt reflectExt] in
+theorem record_isLog : ⊢ isLog (GF := GF) (functions record []) := by
+  unfold isLog
+  iright
+  iintro !> %e %Φ !> - HΦ
+  wp_func_call
+  wp_call
+  wp_auto
+  wp_apply observe.wp_Count
+  wp_apply observe.wp_Print
+  iapply HΦ; itrivial
+
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
+  [HasExt clockExt] [HasExt reflectExt] in
+theorem wp_recorder :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.shop }}
+      (App (Val (@! recorder)) (Val #()))
+    {{ (log : GoFunc), RET #log; isLog log }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_setting
+  wp_if_destruct
+  · iapply HΦ
+    iapply record_isLog
+  · iapply HΦ
+    iapply observe.Count_isLog
+
 /-! ## The program -/
 
 theorem wp_main (asks : providerOf (nodeSettings GF) = provider)
@@ -255,6 +283,13 @@ theorem wp_main (asks : providerOf (nodeSettings GF) = provider)
     have limit : uint.nat (W64 1000) < 2 ^ 31 - 1 := by decide
     exact Nat.lt_of_le_of_lt fits limit
   wp_auto
+  wp_apply wp_setting
+  wp_apply observe.wp_Serve as %shown -
+  cases shown
+  · wp_auto
+    wp_apply wp_fail
+    iapply HΦ; itrivial
+  wp_auto
   ipersist l
   ipersist asking
   wp_apply wandler.wp_NewHealth as %health #Hhealth
@@ -291,11 +326,11 @@ theorem wp_main (asks : providerOf (nodeSettings GF) = provider)
     wp_apply wp_waitForBalancers
     wp_apply wandler.wp_CloseListener
     ipureintro; simp
+  wp_apply wp_recorder as %log #Hlog
   wp_apply wandler.wp_Serve
     (Contract.ofApp (Shop.app settings provider initial) names.calls.app).toOrdered l
     (interface.mk (go.PointerType examples.shop.Server.ty) #s) _ $$ []
-  · rw [limitsOf_zero]
-    ihave #Hlog := isLog_nil
+  · rw [show limitsOf _ = Limits.default from rfl]
     iframe #
     rw [Contract.toOrdered_pre, Contract.toOrdered_post]
     iapply examples.shop.isServer_isHandler settings provider initial names s $$ [] Hserver
@@ -317,7 +352,8 @@ theorem examples_shop_initialize' [github_com.iasakura.wandler.examples.shop.Ass
   iframe Hown
   iintro Hown
   wp_auto
-  wp_apply secret.wp_initialize' _ Hinit.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hsecret⟩
+  wp_apply secret.wp_initialize' _ Hinit.2.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hsecret⟩
+  wp_apply wandler.observe.wp_initialize' _ Hinit.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hobserve⟩
   wp_apply kv.retry.wp_initialize' _ Hinit.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hretry⟩
   wp_apply kv.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Hkv⟩
   wp_apply clock.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hclock⟩
@@ -338,8 +374,9 @@ theorem wp_initialize' (table : GoString → IProp GF)
   iframe Hown
   iintro Hown
   wp_auto
-  wp_apply wandler.tcp.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
-  wp_apply wandler.settings.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hsettings⟩
+  wp_apply wandler.tcp.wp_initialize' _ Hinit.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
+  wp_apply wandler.settings.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Hsettings⟩
+  wp_apply wandler.observe.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hobserve⟩
   wp_apply examples_shop_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hshop⟩
   wp_apply wandler.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
   iframe Hown
@@ -353,6 +390,8 @@ def table (package : GoString) : IProp GF :=
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop
   else if package = pkg_id.github_com.iasakura.wandler then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler
+  else if package = pkg_id.github_com.iasakura.wandler.observe then
+    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.observe
   else if package = pkg_id.github_com.iasakura.wandler.settings then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.settings
   else if package = pkg_id.github_com.iasakura.wandler.tcp then
@@ -396,6 +435,7 @@ theorem table_ok :
     rfl
   have h3 : table (GF := GF) pkg_id.github_com.iasakura.wandler = isPkgInit _ := rfl
   have settings : table (GF := GF) pkg_id.github_com.iasakura.wandler.settings = isPkgInit _ := rfl
+  have observe : table (GF := GF) pkg_id.github_com.iasakura.wandler.observe = isPkgInit _ := rfl
   have h4 : table (GF := GF) pkg_id.github_com.iasakura.wandler.tcp = isPkgInit _ := rfl
   have hpack : table (GF := GF) pkg_id.github_com.iasakura.wandler.hpack = isPkgInit _ := rfl
   have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.h2 = isPkgInit _ := rfl

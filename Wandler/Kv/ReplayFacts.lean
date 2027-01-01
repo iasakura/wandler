@@ -25,6 +25,19 @@ def Txn.toKv (txn : Txn) : KvTxn :=
 section steps
 variable [GooseExts] [GoGlobalContext]
 
+/-- In the view `t`, which sees `store`, the model gives the answers that are in `seen`, whatever the
+database is by then, and the view ends well. -/
+def Txn.SeenIn (seen : Txn) (t : w64) (store : KvStore) : Prop :=
+  ∀ (db : KvDb) (lastRows : List KvRow),
+    let views (rows : List KvRow) : KvViews := <[t := { sees := some store, lastRows := rows }]> ∅
+    (∀ key value, (key, value) ∈ seen.reads →
+      KvViewStep "getIn" (PairV (PairV #t #key.1) #key.2) (views lastRows) db
+        (Val (PairV #(value.getD []) #value.isSome)) (views lastRows) db) ∧
+    (∀ range rows, (range, rows) ∈ seen.lists → ∃ limit : w64, limit.toNat = range.limit ∧
+      KvViewStep "listIn" (PairV (PairV (PairV #t #range.table) #range.after) #limit)
+        (views lastRows) db (Val #(W64 rows.length)) (views rows) db) ∧
+    KvViewStep "endView" #t (views lastRows) db (Val #true) ∅ db
+
 /-- The model has a step in which `call` takes effect and gives its answer, and which changes the
 database from `db` to `db'`. The client has one transaction open, with a number `t`, and for a `Get`
 or `list` the transaction is new. -/
@@ -47,6 +60,8 @@ def Call.Takes (call : Call) (db db' : KvDb) : Prop :=
     | .committed txn => KvStep "Commit" #t (opened txn.toKv) db (Val #kvCommitted) ∅ db'
     | .failed txn => KvStep "Commit" #t (opened txn.toKv) db (Val #kvFailed) ∅ db'
     | .unknown txn => KvStep "Commit" #t (opened txn.toKv) db (Val #kvUnknown) ∅ db'
+    | .view seen => ∃ store : KvStore, seen.SeenIn t store ∧
+      KvViewStep "beginView" #() ∅ db (Val #t) (<[t := { sees := some store }]> ∅) db'
 
 /-- The calls take effect one after another, and change the database from `db` to `db'`. -/
 inductive Runs : (db : KvDb) → (calls : List Call) → (db' : KvDb) → Prop
@@ -191,6 +206,51 @@ theorem delete_self (t : w64) (txn : KvTxn) : (<[t := txn]> ∅ : KvOpen).delete
   rw [GMap.lookup_delete_iff, GMap.lookup_insert_eq_iff]
   split <;> rfl
 
+omit [GooseExts] [GoGlobalContext] in
+theorem sees_self (t : w64) (view : KvView) :
+    KvViews.sees (<[t := view]> ∅) t = view.sees := by
+  unfold KvViews.sees; rw [GMap.lookup_insert_eq]; rfl
+
+omit [GooseExts] [GoGlobalContext] in
+theorem insert_self (t : w64) (view view' : KvView) :
+    (<[t := view']> (<[t := view]> ∅) : KvViews) = <[t := view']> ∅ := by
+  apply GMap.ext
+  intro key
+  simp only [GMap.lookup_insert_eq_iff]
+  split <;> rfl
+
+omit [GooseExts] [GoGlobalContext] in
+theorem delete_view (t : w64) (view : KvView) : (<[t := view]> ∅ : KvViews).delete t = ∅ := by
+  apply GMap.ext
+  intro key
+  rw [GMap.lookup_delete_iff, GMap.lookup_insert_eq_iff]
+  split <;> rfl
+
+theorem seenIn {list : List (Key × Bytes)} {store : KvStore} (holds : Holds list store) {seen : Txn}
+    (current : seen.current list = true) (fits : ∀ list ∈ seen.lists, list.1.limit < 2 ^ 64)
+    (t : w64) : seen.SeenIn t store := by
+  have current := holds.current current
+  intro db lastRows
+  refine ⟨fun key value mem => ?_, fun range rows mem => ?_, ?_⟩
+  · refine .inr ⟨t, key.1, key.2, value, rfl, rfl, rfl, fun store' same => ?_, rfl⟩
+    rw [sees_self] at same
+    cases same
+    exact Option.some.inj (current.1 key (some value)
+      (List.mem_map.2 ⟨(key, value), mem, rfl⟩))
+  · have limit : (BitVec.ofNat 64 range.limit).toNat = range.limit := by
+      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (fits _ mem)]
+    obtain ⟨_, same, isPage⟩ := current.2 range.toKv (some rows) (List.mem_map.2 ⟨_, mem, rfl⟩)
+    cases same
+    refine ⟨_, limit, .inr ⟨t, range.table, range.after, _, rows, rfl, ?_, rfl, ?_,
+      fun store' same => ?_, rfl⟩⟩
+    · rw [sees_self, insert_self]
+    · rw [limit]; exact isPage.atMost
+    · rw [sees_self] at same
+      cases same
+      rw [limit]; exact isPage
+  · refine .inr ⟨t, rfl, (delete_view _ _).symm, rfl, ?_⟩
+    rw [sees_self]; rfl
+
 theorem take_takes {state state' : State} {call : Call} (h : state.take call = some state')
     {db : KvDb} (reached : Reached state db) :
     state'.time = state.time ∧ ∃ db' : KvDb, call.Takes db db' ∧ Reached state' db' := by
@@ -259,6 +319,14 @@ theorem take_takes {state state' : State} {call : Call} (h : state.take call = s
         GMap.lookup_insert_eq _ _ _, settles, .inr ⟨?_, rfl, rfl⟩⟩⟩⟩, store, holds, ?_⟩
       · intro empty; exact writes (by rw [show txn.writes = [] from empty]; rfl)
       · rw [List.map_append]; exact .none _
+  | view seen =>
+    simp only [State.take] at h
+    split at h
+    · next good =>
+      cases h
+      exact ⟨rfl, _, ⟨W64 0, store, seenIn holds good.2.2 good.2.1 _,
+        .inr ⟨rfl, W64 0, some store, .inr ⟨settles, rfl⟩, rfl, rfl, rfl⟩⟩, store, holds, .none _⟩
+    · cases h
 
 theorem run_explained (steps : List Step) :
     ∀ {state final : State} {db : KvDb}, run state steps = .ok final → Reached state db →

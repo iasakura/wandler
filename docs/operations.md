@@ -84,9 +84,9 @@ Start the nodes. `cmd/provider` stands in for the provider, and charges nobody.
 
 ```sh
 bin/provider &
-bin/shop -driver=pgx -postgres=true -provider=localhost:8081 -listen=localhost:8080 -drain=5s &
+bin/shop -driver=pgx -postgres=true -provider=localhost:8081 -listen=localhost:8080 -drain=5s -metrics=localhost:9464 &
 node1=$!
-bin/shop -driver=pgx -postgres=true -provider=localhost:8081 -listen=localhost:8082 -drain=5s &
+bin/shop -driver=pgx -postgres=true -provider=localhost:8081 -listen=localhost:8082 -drain=5s -metrics=localhost:9465 &
 node2=$!
 until curl -sf localhost:8080/healthz && curl -sf localhost:8082/healthz; do sleep 1; done
 ```
@@ -117,6 +117,8 @@ A setting is an argument `-name=value`, or a variable `NAME` of the environment.
 | `drain` | `0s` | on SIGTERM, how long to go on before the listener closes | no |
 | `interval` | `10s` | how long a node waits between two searches for [orders that stay `placed`](#orders-that-stay-placed) | no |
 | `asking` | `8` | how many of these orders a node asks the provider about at the same time, 1000 at most. With `0` it does not search | no |
+| `metrics` | none: no such port | the address to answer `GET /metrics` on, for [Prometheus](#what-to-watch) | no |
+| `requests` | `false` | `true`: write a line to the standard error for each response | no |
 
 * Give all settings but `dsn` as arguments. The program does not start if an argument has a name
   that it does not know. It does not notice a variable with a wrong name. Without `driver` a node
@@ -137,7 +139,7 @@ StartLimitIntervalSec=0
 [Service]
 User=shop
 EnvironmentFile=/etc/shop.env
-ExecStart=/usr/local/bin/shop -driver=pgx -postgres=true -provider=10.0.0.9:8081 -listen=10.0.0.1:8080 -drain=5s
+ExecStart=/usr/local/bin/shop -driver=pgx -postgres=true -provider=10.0.0.9:8081 -listen=10.0.0.1:8080 -drain=5s -metrics=10.0.0.1:9464
 Restart=always
 RestartSec=1
 TimeoutStopSec=300
@@ -442,7 +444,7 @@ For each node:
 ```sh
 kill -TERM $node1
 wait $node1
-bin/shop -driver=pgx -postgres=true -provider=localhost:8081 -listen=localhost:8080 -drain=5s &
+bin/shop -driver=pgx -postgres=true -provider=localhost:8081 -listen=localhost:8080 -drain=5s -metrics=localhost:9464 &
 node1=$!
 until curl -sf localhost:8080/healthz; do sleep 1; done
 sleep 4
@@ -477,11 +479,10 @@ Its theorems ask that the database then holds a state of its model.
 
 ### From a version without the table `unsettled`
 
-`cmd/shop` once did not go on with orders by itself, and did not write the rows in `unsettled`. Nodes
-of that version may run while they are replaced by newer ones, as the data that both use are the same.
-But no theorem is about this mixture, and the newer nodes do not find the orders that an older one has
-placed. These orders wait for a `PUT`, as before. So add the rows once, after the last of the older
-nodes has ended:
+`cmd/shop` once did not go on with orders by itself, and did not write the rows in `unsettled`. That
+version also keeps passwords and tokens as they are, so none of its nodes may run together with those of this
+version: see [the next section](#from-a-version-that-keeps-passwords-and-tokens-as-they-are). While all nodes
+are stopped, replace both as it says, and also add the rows for the orders that wait:
 
 ```sh
 psql "$DSN" <<'SQL'
@@ -492,9 +493,8 @@ INSERT INTO kv (tab, k, v)
 SQL
 ```
 
-The newer nodes may run meanwhile: a row for an order that is settled does no harm, and they delete
-it. `nodes_correct` is for a database in which every order that waits has its row, so it holds for the
-nodes that start after this.
+Without the rows the new nodes do not find these orders, and each waits for a `PUT`. `nodes_correct` is for
+a database in which every order that waits has its row.
 
 ### From a version that keeps passwords and tokens as they are
 
@@ -580,11 +580,54 @@ done
 
 ## What to watch
 
-**The share of answers with the status 503, at the proxy.** A 503 of the shop says that the database
-refused the transaction four times, and that it changed nothing. In one run with 55938 requests
-through the proxy, in which both nodes were replaced, there was none. If there are many, the reason
-is one of these: PostgreSQL is away, or has too few connections; transactions wait longer than
-`lock_timeout`; or many clients change the same key. The log of a node does not say which one it is.
+**The metrics of the nodes.** With the setting `metrics` a node answers `GET /metrics` on an address
+of its own, in the text format of Prometheus. The nodes above do so on the ports 9464 and 9465:
+
+```sh
+curl -s localhost:9464/metrics
+```
+
+This port has no TLS and asks for no password: let nobody reach it but those who collect the
+metrics. For Prometheus, in `prometheus.yml`:
+
+```yaml
+scrape_configs:
+  - job_name: shop
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['localhost:9464', 'localhost:9465']
+```
+
+| question | query | what to expect |
+| --- | --- | --- |
+| Do the nodes run? | `up{job="shop"}` | 1 for each node. A node that is being replaced is away for some seconds |
+| How often do they start again? | `resets(wandler_response_seconds_count[1h])` | 0 but for updates. A node that ends again and again is seen here, and not at the proxy, as the others take over |
+| How many requests come, and how are they answered? | `sum by (code) (rate(wandler_responses_total[5m]))` | With `/healthz`: one or more each second for each node |
+| Does the database refuse transactions? | `sum(rate(wandler_events_total{event="transaction_refused"}[5m]))` | no result, or 0. See below |
+| Do transactions disturb each other? | `sum(rate(wandler_events_total{event="transaction_retried"}[5m]))` | few for each request. A client notices none of them but a little time |
+| Does the provider answer? | `sum(rate(wandler_events_total{event="provider_failed"}[5m])) / sum(rate(wandler_events_total{event="provider_asked"}[5m]))` | no result, or 0. More says which share of the questions got no answer, or one that the shop does not know |
+| How many orders wait for the provider? | `rate(wandler_events_total{event="order_resumed"}[5m]) / ignoring(event) rate(wandler_events_total{event="search_finished"}[5m])` | about 0. It is how many orders that wait a node finds in one search. [See above](#orders-that-stay-placed) |
+| Do the nodes search for them? | `increase(wandler_events_total{event="search_finished"}[5m])` | 300 s divided by `interval`, so 30 by default, and less while the provider is slow. 0 for a long time says that a node asks about so many orders, or so slowly, that it does not get to the end. With `asking=0` there is no result |
+| How long do requests take? | `histogram_quantile(0.99, sum by (le) (rate(wandler_response_seconds_bucket[5m])))` | A `PUT` has the time of the provider in it |
+| How near is a node to its limit of 1000 connections? | `wandler_open_connections` | less than `maxconn` at the proxy |
+| Do clients get all of each response? | `sum(rate(wandler_cut_total[5m]))` | about 0: some clients go away |
+| Does something come that is no request? | `sum(rate(wandler_refused_total[5m]))` | about 0, as the proxy refuses most of it |
+
+All counters are of one process, and begin with 0 when it starts. A counter with a `code` or an
+`event` is there from the first time on that the node counts it. So "no result" says that it has not
+happened since the nodes started, and the first time is not in a `rate`. The numbers are for you,
+and no theorem is about them.
+
+**The share of answers with the status 503, at the proxy.** The nodes count only what they answer.
+The proxy also answers 503 itself, if it reaches no node. A 503 of a node says one of two things. At
+`/healthz`, the node is about to end. At any other path, the database has refused the transaction
+four times, and the request has changed nothing in it: this is `transaction_refused`, which also
+counts the transactions of orders that a node goes on with by itself. Only `GET /orders` reads in a
+transaction of another kind, which others cannot make fail and which is tried once: if the database
+fails then, the 503 is not in `transaction_refused`. In one run with 55938 requests through the proxy, in
+which both nodes were replaced, there was no 503. If there are many, the reason is one of these:
+PostgreSQL is away, or has too few connections; transactions wait longer than `lock_timeout`; or many
+clients change the same key. The metrics do not say which one it is.
 The log of PostgreSQL does, except for a connection that did not reach it.
 
 **Whether the database works for a node.** A login with a user that does not exist changes nothing,
@@ -594,7 +637,8 @@ and gets a 403 if the database answers, and a 503 if not:
 curl -s -o /dev/null -w '%{http_code}\n' -d x localhost:8080/login/nobody     # 403
 ```
 
-**The log of the nodes**, which is their standard error. In normal operation it is empty.
+**The log of the nodes**, which is their standard error. In normal operation it is empty, if
+`requests` is not set.
 
 | text | what happened | what to do |
 | --- | --- | --- |
@@ -606,18 +650,19 @@ curl -s -o /dev/null -w '%{http_code}\n' -d x localhost:8080/login/nobody     # 
 | `tcp: accept` ... `; trying again in` ... | The process has too many files open, for example | Raise the limit of open files. A node may need two for each client, and those for the database |
 | `tcp: cannot use the certificate:` ... | The new files for TLS do not fit together (`tcp.ListenTLS`). The old certificate is still in use | Replace both files |
 
-**How often nodes start.** A node that ends again and again is seen here, and not at the proxy, as
-the others take over.
-
 **In PostgreSQL:** the lag of the standby (`pg_stat_replication`), the connections in use, the waits
 that `log_lock_waits` writes, and the size of the table.
 
-**Orders that stay `placed`**, [see above](#orders-that-stay-placed). If there are more and more of
-them, the provider does not answer.
+**A record of the requests.** With `-requests=true` a node writes a line to its standard error for
+each response:
 
-`cmd/shop` keeps no record of requests and has no metrics. The proxy can write such a record. The path of
-a login has the name of a user, and the cookie has the token: do not write the cookie. A service of your
-own can keep a record itself: see [`Config.Log`](#services-that-use-more-than-the-shop).
+```text
+2027-01-02T03:04:05.678Z method="PUT" path="/orders/k1" proto="HTTP/1.1" status=200 bytes=5 ms=4.153
+```
+
+The path of a login has the name of a user. Tokens, passwords, amounts and what follows a `?` are
+not in the line, and the address of the client is not either: behind a proxy the node sees only that
+of the proxy. The proxy can write a record too. There, do not write the cookie, as it has the token.
 
 ## Who makes the assumptions true
 
@@ -672,11 +717,13 @@ does not hold it back. For such a service, the limits of time of the proxy are a
 between two parts. Over HTTP/2, a node gives up a response of which the client, or the proxy, has
 let nothing leave for more than a minute. Clients of HTTP/1.0 get the whole response at the end.
 
-**A record of responses and metrics (`Config.Log`, `observe`).** The server calls the function `Log` for
-each response. `observe.Print` writes a line to the standard error, so the log is not empty any more.
-The line has the path without what follows a `?`, and no header fields, bodies or addresses of
-clients. `observe.Serve("localhost:9464")` answers `GET /metrics` for Prometheus, on a port of its own and
-without TLS: let nobody reach it but those who collect the metrics. `cmd/docs` uses both.
+**A record of responses and metrics (`Config.Log`, `observe`).** The server calls the function `Log`
+for each response. `observe.Print` writes a line to the standard error, so the log is not empty any
+more. The line has the path without what follows a `?`, and no header fields, bodies or addresses of
+clients. `observe.Count` counts the response. `observe.Event("provider_asked")` counts that
+something has happened in the program, under a name that it chooses.
+`observe.Serve("localhost:9464")` answers `GET /metrics` for Prometheus, on a port of its own and
+without TLS: let nobody reach it but those who collect the metrics.
 
 **Calls to servers with TLS (`tcp.DialTLS`, `Ask`).** The computer of the node has to trust the
 authority of the other server. `SSL_CERT_FILE` names a file with others. A server that is not
@@ -685,10 +732,12 @@ trusted is in the log: `tcp: ADDRESS:` and the reason.
 ## How this was checked
 
 All blocks of commands above were taken from this file and run in their order, with PostgreSQL
-17.12, HAProxy 2.8.30 and Go 1.27.4 on Linux. The unit was checked with `systemd-analyze verify`,
-and not run: where this document says what happens when nodes are started again, a loop in a shell
-did that. The limit on logins was tried with HAProxy, and the change of passwords and tokens on a table that a
-node of the older version had used. The advice about PgBouncer, and about a standby on another computer, was not tried.
+17.12, HAProxy 2.8.30 and Go 1.27.4 on Linux. The queries for the metrics were sent to Prometheus
+3.17.0, which collected from two nodes, with and without a provider. The unit was checked with
+`systemd-analyze verify`, and not run: where this document says what happens when nodes are started
+again, a loop in a shell did that. The limit on logins was tried with HAProxy, and the change of
+passwords and tokens on a table that a node of the older version had used. The advice about PgBouncer, and
+about a standby on another computer, was not tried.
 
 `scripts/demo-shop.sh` and `scripts/update-shop.sh` start PostgreSQL, a provider and two nodes, and
 check what clients see when a node is killed and while the nodes are replaced. Run them to see most
