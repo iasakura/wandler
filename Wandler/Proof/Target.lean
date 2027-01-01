@@ -179,6 +179,55 @@ theorem wp_cutURL (url : GoString) :
     rw [Wandler.cutUrl, Hscheme]
     simp only [↓reduceIte, Option.map_some, Hcut.1, Hcut.2]
 
+theorem wp_isHTTPScheme (s : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! isHTTPScheme)) (Val #s))
+    {{ RET #(Wandler.isHttpScheme s); True }} := by
+  wp_start
+  generalize Hr : Wandler.isHttpScheme s = r
+  rw [Wandler.isHttpScheme, show ascii "http" = go!"http" by decide,
+    show ascii "https" = go!"https" by decide] at Hr
+  wp_auto
+  wp_apply wp_equalLower
+  cases Hhttp : decide (Bytes.toLower s = go!"http") with
+  | true =>
+    wp_auto
+    obtain rfl : true = r := by rw [← Hr, Hhttp, Bool.true_or]
+    iapply HΦ; itrivial
+  | false =>
+    wp_auto
+    wp_apply wp_equalLower
+    obtain rfl : decide (Bytes.toLower s = go!"https") = r := by rw [← Hr, Hhttp, Bool.false_or]
+    iapply HΦ; itrivial
+
+theorem wp_hasHost (s : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! hasHost)) (Val #s))
+    {{ RET #(Wandler.hasHost s); True }} := by
+  wp_start
+  generalize Hr : Wandler.hasHost s = r
+  rw [Wandler.hasHost] at Hr
+  wp_auto
+  cases s with
+  | nil =>
+    wp_auto
+    obtain rfl : false = r := Hr
+    iapply HΦ; itrivial
+  | cons b s =>
+  rw [decide_false_of (List.cons_ne_nil b s)]
+  wp_auto
+  by_cases Hcolon : b = W8 58
+  · rw [decide_true_of Hcolon]
+    wp_auto
+    obtain rfl : false = r := by rw [← Hr, Hcolon]; rfl
+    iapply HΦ; itrivial
+  rw [decide_false_of Hcolon]
+  wp_auto
+  wp_apply wp_isHostPort
+  obtain rfl : Wandler.isHostPort (b :: s) = r := by
+    have Hhead : decide ((b :: s).head? ≠ some (58 : Wandler.Byte)) = true :=
+      _root_.decide_eq_true fun h => Hcolon (Option.some.inj h)
+    rw [← Hr, Hhead, decide_true_of (List.cons_ne_nil b s)]; rfl
+  iapply HΦ; itrivial
+
 /-! ## The fields and the target that a handler gets -/
 
 theorem wp_withHost (authority : GoString) (s : GoSlice) (fields : List Wandler.Field)
@@ -312,38 +361,16 @@ theorem wp_resolveTarget (method target : GoString) (s : GoSlice) (fields : List
   | true =>
   simp only [↓reduceIte]
   wp_auto
-  cases authority with
-  | nil =>
-    wp_auto
-    iapply HΦ $$ %_ %_ %false
-    simp only [Bool.false_eq_true, ↓reduceIte, true_or]
-    ipureintro; trivial
-  | cons b authority =>
-  rw [decide_false_of (List.cons_ne_nil b authority)]
-  wp_auto
-  by_cases Hcolon : b = W8 58
-  · rw [decide_true_of Hcolon]
-    wp_auto
-    iapply HΦ $$ %_ %_ %false
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    ipureintro
-    rw [ite_eq_left (.inr (.inl (congrArg some Hcolon)))]
-  rw [decide_false_of Hcolon]
-  wp_auto
-  wp_apply wp_isHostPort
-  cases Hhost : Wandler.isHostPort (b :: authority) with
+  wp_apply wp_hasHost
+  cases Hhost : Wandler.hasHost authority with
   | false =>
     wp_auto
     iapply HΦ $$ %_ %_ %false
-    simp only [Bool.false_eq_true, ↓reduceIte, or_true]
+    simp only [Bool.false_eq_true, ↓reduceIte]
     ipureintro; trivial
   | true =>
   wp_auto
-  rw [ite_eq_right (by
-    rintro (h | h | h)
-    · cases h
-    · exact Hcolon (Option.some.inj h)
-    · cases h)]
+  rw [ite_eq_right (by decide)]
   -- the path
   generalize Hresult : (if resource = [] ∧ method = ascii "OPTIONS" then ascii "*"
     else if resource.head? = some 47 then resource else 47 :: resource) = result

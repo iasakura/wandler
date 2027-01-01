@@ -91,7 +91,7 @@ func resolveTarget(method string, target string, fields []Field) (string, []Fiel
 		return target, fields, true
 	}
 	authority, resource, ok := cutURL(target)
-	if !ok || authority == "" || authority[0] == ':' || !isHostPort(authority) {
+	if !ok || !hasHost(authority) {
 		return "", nil, false
 	}
 	if resource == "" && method == "OPTIONS" {

@@ -51,8 +51,8 @@ theorem parseRequest_forHandler {limits : Limits} {bs rest : Bytes} {r : Request
         | _ :: _ :: _ => rw [h] at once; simp at once
       cases target with
       | absolute scheme authority path query =>
-        obtain ⟨-, host, port, rfl, hhost, -, hport⟩ := served _ _ _ _ rfl
-        exact ⟨host ++ port, withHost_host _ _, host, port, rfl, hhost, hport⟩
+        obtain ⟨-, name, rfl, isHost⟩ := served _ _ _ _ rfl
+        exact ⟨name, withHost_host _ _, isHost.host⟩
       | origin => exact sent
       | authority => exact sent
       | asterisk => exact sent
@@ -66,6 +66,8 @@ theorem H2.forHandler {limits : Limits} {fields : List Field} {content : Bytes} 
     | request isSection =>
       obtain ⟨_, _, _, _, _, _, _, path, _⟩ := isSection
       exact path
-  host := supported.host
+  host :=
+    let ⟨value, isValue, isHost⟩ := supported.host
+    ⟨value, isValue, isHost.host⟩
 
 end Wandler

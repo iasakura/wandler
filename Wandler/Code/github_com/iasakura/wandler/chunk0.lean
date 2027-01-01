@@ -517,6 +517,12 @@ noncomputable def cutAuthority [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def cutURL [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.cutURL"
 
+noncomputable def isHTTPScheme [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.isHTTPScheme"
+
+noncomputable def hasHost [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.hasHost"
+
 noncomputable def cutPrefixLower [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.cutPrefixLower"
 

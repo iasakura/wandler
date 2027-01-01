@@ -41,7 +41,9 @@ theorem c31_isRequest : IsRequest c31Fields [] get := by
 
 theorem get_supported : Supported .default c31Fields get where
   head := by decide
-  host := ⟨ascii "www.example.com", by decide, (isHostPort_iff _).1 (by decide)⟩
+  scheme := fun scheme sent => (isHttpScheme_iff scheme).1 <|
+    (by decide : ∀ f ∈ c31Fields, f.name = ascii ":scheme" → isHttpScheme f.value = true) _ sent rfl
+  host := ⟨ascii "www.example.com", by decide, (hasHost_iff _).1 (by decide)⟩
   length := by decide
   body := by decide
 

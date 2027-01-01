@@ -2252,9 +2252,48 @@ noncomputable def cutURL.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "rest") (Var "$r0"))))))))))))))
   (Pair (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.string))) (Var "$res1"))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res2"))))))))
 
+/-- isHTTPScheme says whether s is the scheme of a URL that this server serves. The case of the letters
+    does not matter.
+
+    go: url.go:124:6 -/
+noncomputable def isHTTPScheme.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "s"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "s" (App (Val (GoInstruction (GoAlloc go.string))) (Var "s"))
+  (Let "$r0" (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "s"))
+  (Let "$a1" (Val #(go!"http"))
+  (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1")))) (Val #true) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "s"))
+  (Let "$a1" (Val #(go!"https"))
+  (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1")))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
+
+/-- hasHost says whether s is a host with or without a port. An empty host is none: a server must refuse
+    a URL with one (RFC 9110, section 4.2.1).
+
+    go: url.go:130:6 -/
+noncomputable def hasHost.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "s"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "s" (App (Val (GoInstruction (GoAlloc go.string))) (Var "s"))
+  (Let "$r0" (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "s")) (Val #(go!""))))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.byte))) (Pair (App (Val (GoInstruction (Index go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "s")) (Val #(W64 0)))) (Val #(W8 58))))) (Val #false)) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "s"))
+  (App (App (Val (GoInstruction (FuncResolve isHostPort []))) (Val #())) (Var "$a0"))) (Val #false))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
+
 /-- cutPrefixLower returns what follows prefix in s, if s in lower case starts with prefix.
 
-    go: url.go:123:6 -/
+    go: url.go:135:6 -/
 noncomputable def cutPrefixLower.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "prefix"
@@ -2302,7 +2341,7 @@ noncomputable def cutPrefixLower.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- decodePath returns the decoded segments of path, which starts with a slash.
 
-    go: url.go:132:6 -/
+    go: url.go:144:6 -/
 noncomputable def decodePath.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "path"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType go.string)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType go.string)))) (Val #())))
@@ -2405,7 +2444,7 @@ noncomputable def decodePath.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- decodeForm returns the parameters in s, which has the form a=1&b=2.
 
-    go: url.go:153:6 -/
+    go: url.go:165:6 -/
 noncomputable def decodeForm.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Param.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Param.ty)))) (Val #())))
@@ -2507,7 +2546,7 @@ noncomputable def decodeForm.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "rest") (Var "$r0"))))))))))
   (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Param.ty)))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))
 
-/-- go: url.go:175:6 -/
+/-- go: url.go:187:6 -/
 noncomputable def decodeParam.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "pair"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc Param.ty))) (App (Val (GoInstruction (GoZeroVal Param.ty))) (Val #())))
@@ -2618,7 +2657,7 @@ noncomputable def decodeParam.impl [GooseExts] [GoGlobalContext] : val :=
 /-- percentDecode replaces each "%XX" in s by the byte that it stands for, and each "+" by a space if
     plusIsSpace. It returns false if a "%" does not have two hexadecimal digits after it.
 
-    go: url.go:194:6 -/
+    go: url.go:206:6 -/
 noncomputable def percentDecode.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "plusIsSpace"
@@ -2746,7 +2785,7 @@ noncomputable def percentDecode.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- hexDigit returns the value of a hexadecimal digit.
 
-    go: url.go:221:6 -/
+    go: url.go:233:6 -/
 noncomputable def hexDigit.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.byte))) (App (Val (GoInstruction (GoZeroVal go.byte))) (Val #())))
@@ -2809,7 +2848,7 @@ noncomputable def hexDigit.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isFormType says whether contentType is that of a form, whatever its parameters are.
 
-    go: url.go:235:6 -/
+    go: url.go:247:6 -/
 noncomputable def isFormType.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "contentType"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -2855,7 +2894,7 @@ noncomputable def isFormType.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- lowerCase returns s in lower case.
 
-    go: url.go:244:6 -/
+    go: url.go:256:6 -/
 noncomputable def lowerCase.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))

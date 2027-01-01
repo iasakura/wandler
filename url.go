@@ -119,6 +119,18 @@ func cutURL(url string) (string, string, bool) {
 	return rest[:i], rest[i:], true
 }
 
+// isHTTPScheme says whether s is the scheme of a URL that this server serves. The case of the letters
+// does not matter.
+func isHTTPScheme(s string) bool {
+	return equalLower(s, "http") || equalLower(s, "https")
+}
+
+// hasHost says whether s is a host with or without a port. An empty host is none: a server must refuse
+// a URL with one (RFC 9110, section 4.2.1).
+func hasHost(s string) bool {
+	return s != "" && s[0] != ':' && isHostPort(s)
+}
+
 // cutPrefixLower returns what follows prefix in s, if s in lower case starts with prefix.
 func cutPrefixLower(s string, prefix string) (string, bool) {
 	n := uint64(len(prefix))
