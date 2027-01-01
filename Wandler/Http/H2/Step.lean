@@ -163,6 +163,30 @@ theorem readFrame_fits {raw : RawFrame} {frame : Frame} {longest : Nat} (isType 
   | continuation _ stream => exact ⟨stream, isStream, small⟩
   | unknown other => exact ⟨other, isType, isStream⟩
 
+/-- 5.4.2: an error of a stream is of the stream of the frame, and that is not 0. -/
+theorem readFrame_streamError {raw : RawFrame} {stream : Nat} {code : ErrorCode}
+    (read : readFrame raw = .error (.stream stream code)) :
+    stream = raw.stream ∧ raw.stream ≠ 0 := by
+  unfold readFrame at read
+  repeat' split at read
+  all_goals
+    first
+      | unfold readData at read
+      | unfold readHeaders at read
+      | unfold readPriorityFrame at read
+      | unfold readRstStream at read
+      | unfold readSettingsFrame at read
+      | unfold readPushPromise at read
+      | unfold readPing at read
+      | unfold readGoaway at read
+      | unfold readWindowUpdate at read
+      | unfold readContinuation at read
+      | skip
+    repeat' split at read
+    all_goals
+      cases read
+      try exact ⟨rfl, by assumption⟩
+
 /-- A frame that fits, after a part that fits, makes a part or a piece that fits. -/
 theorem assemble_fits {maxBlock : Nat} {receiving after : Option Unfinished} {frame : Frame}
     {piece : Option Piece} (isFrame : frame.Fits serverSettings.maxFrameSize)

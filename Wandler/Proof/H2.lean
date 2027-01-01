@@ -110,6 +110,19 @@ theorem wp_Reader_Add (r : Loc) (maxBlock : Nat) (receiving : Option H2.Unfinish
   · ipureintro; exact limit
   cases receiving <;> (unfold ownBlock; iframe)
 
+omit package_sem in
+theorem ownBlock_fits (maxBlock : Nat) (v : Reader) (receiving : Option H2.Unfinished) :
+    (ownBlock maxBlock v receiving : IProp GF) ⊢ ⌜∀ block ∈ receiving, block.Fits maxBlock⌝ := by
+  cases receiving with
+  | none => exact BI.pure_intro (by simp)
+  | some block =>
+    unfold ownBlock
+    iintro ⟨-, -, %isIn⟩
+    ipureintro
+    intro _ mem
+    cases mem
+    exact isIn.2.2.2
+
 /-- `Next` is `H2.nextStep`. -/
 theorem wp_Reader_Next (r : Loc) (maxBlock : Nat) (receiving : Option H2.Unfinished)
     (octets : Bytes) :
@@ -146,8 +159,6 @@ theorem wp_Reader_Next (r : Loc) (maxBlock : Nat) (receiving : Option H2.Unfinis
     icases Hcut with %isLong
     rw [isLong, decide_false_of (by decide)]
     wp_auto
-    rw [isLong, decide_true_of rfl]
-    wp_auto
     iapply HΦ
     rw [ite_eq_left (show H2.serverSettings.maxFrameSize < length from long)]
     unfold stepped
@@ -176,10 +187,138 @@ theorem wp_Reader_Next (r : Loc) (maxBlock : Nat) (receiving : Option H2.Unfinis
   obtain ⟨isVerdict, isRaw, rawFits⟩ := isRaw
   rw [isVerdict, decide_false_of (by decide)]
   wp_auto
-  rw [isVerdict, decide_false_of (by decide)]
-  wp_auto
   rw [isRaw]
   wp_apply wp_parse read rawFits as %f %error %ok Hparsed
-  trace_state
-  sorry
+  unfold ownBuffer
+  icases Hbuffer with ⟨Hr, Hbuf, Hcap⟩
+  cases parsing : H2.readFrame read with
+  | error why =>
+    unfold parsed
+    dsimp only
+    icases Hparsed with %isParsed
+    obtain ⟨-, isError, notOk⟩ := isParsed
+    rw [notOk]
+    unfold H2.frameStep
+    rw [parsing]
+    cases receiving with
+    | none =>
+      rw [ownBlock]
+      icases Hblock with %notIn
+      rw [notIn]
+      wp_auto
+      iapply HΦ
+      rw [isError]
+      cases why with
+      | connection code =>
+        unfold stepped
+        ipureintro
+        exact ⟨rfl, rfl⟩
+      | stream id code =>
+        have isStream := H2.readFrame_streamError parsing
+        have small : id < 2 ^ 31 := by rw [isStream.1]; exact rawFits.2
+        have positive : id ≠ 0 := by rw [isStream.1]; exact isStream.2
+        rw [ite_eq_right (by decide)]
+        unfold stepped ownReader ownBuffer ownBlock
+        dsimp only
+        isplitr
+        · ipureintro; exact ⟨rfl, rfl, positive, small⟩
+        iexists _
+        iframe Hr
+        dsimp only
+        iframe
+        ipureintro
+        exact ⟨limit, notIn⟩
+    | some block =>
+      rw [ownBlock]
+      icases Hblock with ⟨Hblock, Hblockcap, %isIn⟩
+      have isIn := isIn.1
+      rw [isIn, isError]
+      wp_auto
+      cases why with
+      | connection code =>
+        rw [show (H2.Error.connection code).toGo.Stream' = W64 0 from rfl, decide_true_of rfl]
+        wp_auto
+        iapply HΦ
+        unfold stepped
+        ipureintro
+        exact ⟨rfl, rfl⟩
+      | stream id code =>
+        have isStream := H2.readFrame_streamError parsing
+        have small : id < 2 ^ 31 := by rw [isStream.1]; exact rawFits.2
+        have positive : id ≠ 0 := by rw [isStream.1]; exact isStream.2
+        rw [show (H2.Error.stream id code).toGo.Stream' = W64 (id : Int) from rfl,
+          decide_false_of (by word)]
+        wp_auto
+        iapply HΦ
+        rw [ite_eq_left (by rfl)]
+        unfold stepped
+        ipureintro
+        exact ⟨rfl, rfl⟩
+  | ok frame =>
+    unfold parsed
+    dsimp only
+    icases Hparsed with ⟨Hframe, %isParsed⟩
+    have fits : frame.Fits H2.serverSettings.maxFrameSize := H2.readFrame_fits rawFits.1 rawFits.2
+      (by
+        have := H2.announced_of_readRaw cutOff
+        rw [says] at this
+        cases this
+        exact Nat.not_lt.1 long) parsing
+    rw [isParsed.2]
+    wp_auto
+    ihave %isPart := ownBlock_fits maxBlock v receiving $$ Hblock
+    wp_apply wp_Reader_assemble r { v with buf' := buf } maxBlock receiving f frame limit fits
+      $$ [Hr Hblock Hframe] as %verdict₂ %result %error₂ Hassembled
+    · iframe Hr Hframe
+      cases receiving <;> (unfold ownBlock; iframe)
+    iapply HΦ
+    unfold H2.frameStep
+    rw [parsing]
+    dsimp only
+    cases putTogether : H2.assemble receiving frame with
+    | error code =>
+      unfold assembled stepped
+      iexact Hassembled
+    | ok result₂ =>
+    obtain ⟨after, piece⟩ := result₂
+    dsimp only
+    unfold assembled
+    dsimp only
+    by_cases long : maxBlock < H2.blockLength after piece
+    · rw [ite_eq_left long, ite_eq_left long]
+      unfold stepped
+      iexact Hassembled
+    rw [ite_eq_right long, ite_eq_right long]
+    have found := H2.assemble_fits fits isPart putTogether long
+    cases piece with
+    | some piece =>
+      dsimp only
+      unfold stepped ownReader ownBuffer assembledReader
+      dsimp only
+      icases Hassembled with ⟨%isPiece, Hresult, %v', %same, Hr, Hblock⟩
+      isplitr
+      · ipureintro; exact ⟨isPiece, found.2 piece rfl⟩
+      iframe Hresult
+      iexists v'
+      rw [same.2]
+      iframe
+      ipureintro
+      exact ⟨same.1.trans limit.1, limit.2⟩
+    | none =>
+      dsimp only
+      unfold stepped ownReader ownBuffer assembledReader
+      dsimp only
+      icases Hassembled with ⟨%isPart, %v', %same, Hr, Hblock⟩
+      isplitr
+      · ipureintro; exact isPart
+      iexists v'
+      rw [same.2]
+      iframe
+      ipureintro
+      exact ⟨same.1.trans limit.1, limit.2⟩
 
+end github_com.iasakura.wandler.h2
+
+end proof
+
+end Perennial

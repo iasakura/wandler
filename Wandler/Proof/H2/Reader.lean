@@ -71,8 +71,7 @@ theorem ownSlice_after (s : GoSlice) (before after : Bytes) (k : w64)
 
 /-- The fields `v` of the reader at `r`, whose buffer holds `octets`. -/
 def ownBuffer (r : Loc) (v : Reader) (octets : Bytes) : IProp GF :=
-  iprop("Hr" ∷ r ↦ v ∗ "Hbuf" ∷ v.buf' ↦* octets ∗
-    "Hcap" ∷ ownSliceCap w8 v.buf' (DFrac.own 1))
+  iprop(r ↦ v ∗ v.buf' ↦* octets ∗ ownSliceCap w8 v.buf' (DFrac.own 1))
 
 /-- What `cut` does, in terms of `H2.readRaw`. -/
 theorem wp_Reader_cut (r : Loc) (v : Reader) (octets : Bytes) :
