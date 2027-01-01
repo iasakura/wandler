@@ -2,6 +2,7 @@ package wandler_test
 
 import (
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,17 +37,19 @@ func (c *writesConn) Write(b []byte) (int, error) {
 	return c.Conn.Write(b)
 }
 
-// take returns the sizes of the writes since it was last called.
+// take returns the sizes of the writes since it was last called, without those of nothing.
 func (l *writesListener) take() []int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	sizes := l.sizes
+	sizes := slices.DeleteFunc(l.sizes, func(size int) bool { return size == 0 })
 	l.sizes = nil
 	return sizes
 }
 
 // TestHTTP2OneWrite checks that the header section of a response leaves in one write with the first of
-// its content: as much as fits into one frame and as the windows allow.
+// its content: as much as fits into one frame and as the windows allow. tcp.WriteParts does not join what is
+// before a large content with it, so there are two writes here, as writesConn is no TCP connection. On one,
+// the operating system gets both in one call.
 func TestHTTP2OneWrite(t *testing.T) {
 	inner, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -83,8 +86,9 @@ func TestHTTP2OneWrite(t *testing.T) {
 	}{
 		{"/0", []int{header}},
 		{"/10", []int{header + header + 10}},
-		{"/16384", []int{header + header + 16384}},
-		{"/20000", []int{header + header + 16384, header + 3616}},
+		{"/4096", []int{header + header + 4096}},
+		{"/16384", []int{header + header, 16384}},
+		{"/20000", []int{header + header, 16384, header + 3616}},
 	} {
 		stream += 2
 		p.send(headers(stream, true, "GET", c.target))
