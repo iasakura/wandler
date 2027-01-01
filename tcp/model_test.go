@@ -1,0 +1,101 @@
+package tcp_test
+
+import (
+	"io"
+	"math/rand"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/iasakura/wandler/tcp"
+)
+
+// randomText is size bytes, which depend on seed.
+func randomText(seed int, size int) string {
+	b := make([]byte, size)
+	rand.New(rand.NewSource(int64(seed))).Read(b)
+	return string(b)
+}
+
+// startsWith says whether text starts with the strings of a and b, in some order that keeps the order of
+// a and that of b.
+func startsWith(text string, a, b []string) bool {
+	return len(a)+len(b) == 0 ||
+		len(a) > 0 && strings.HasPrefix(text, a[0]) && startsWith(text[len(a[0]):], a[1:], b) ||
+		len(b) > 0 && strings.HasPrefix(text, b[0]) && startsWith(text[len(b[0]):], a, b[1:])
+}
+
+// Goroutines read, write and close each connection at the same time. Whenever it is closed, the strings
+// that Read has returned are the start of what the client has sent, and stay so, and what the client
+// receives is the start of what was written. When Close has returned, nothing is received or sent.
+func TestReadWriteClose(t *testing.T) {
+	l := listen(t)
+	n := tcp.AddListener(l)
+	defer tcp.CloseListener(n)
+	const connections, size = 64, 300_000
+	var all sync.WaitGroup
+	for i := range connections {
+		client, err := net.Dial("tcp", l.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, ok := tcp.Accept(n, connections)
+		if !ok {
+			t.Fatal("Accept failed")
+		}
+		sent, written := randomText(2*i, size), randomText(2*i+1, size)
+		var received []byte
+		all.Go(func() { io.WriteString(client, sent) })
+		var calls sync.WaitGroup
+		calls.Go(func() {
+			received, _ = io.ReadAll(client)
+			client.Close()
+		})
+		var read [2][]string // what each of two goroutines has read
+		for k := range read {
+			calls.Go(func() {
+				for {
+					data, ok := tcp.Read(c, 20_000)
+					if !ok {
+						return
+					}
+					read[k] = append(read[k], data)
+				}
+			})
+		}
+		calls.Go(func() {
+			for rest := written; rest != ""; rest = rest[10_000:] {
+				if !tcp.Write(c, rest[:10_000]) {
+					return
+				}
+			}
+		})
+		for range 2 {
+			calls.Go(func() {
+				time.Sleep(time.Duration(i) * 100 * time.Microsecond)
+				tcp.Close(c)
+				if data, ok := tcp.Read(c, 100); ok {
+					t.Errorf("Read = %q after Close", data)
+				}
+				if tcp.Write(c, "x") {
+					t.Error("Write succeeded after Close")
+				}
+			})
+		}
+		all.Go(func() {
+			calls.Wait()
+			if !startsWith(sent, read[0], read[1]) {
+				t.Error("Read returned what the client has not sent")
+			}
+			if !strings.HasPrefix(written, string(received)) {
+				t.Error("the client received what was not written")
+			}
+			if written != randomText(2*i+1, size) {
+				t.Error("Write changed its data")
+			}
+		})
+	}
+	all.Wait()
+}
