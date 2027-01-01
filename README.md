@@ -228,8 +228,8 @@ section of `Wandler/Examples/DocsSnapServer.lean`. For the clock, read `Wandler/
 `Wandler/Examples/TicketsServer.lean`. For connections to other servers, read
 `Wandler/Dial/History.lean`, `Wandler/Dial/Impl.lean`, and `DialExecution` in
 `Wandler/Dial/Adequacy.lean`. For models that call other servers, read the first two sections of
-`Wandler/App/Calls.lean`, `App.ProducesWithCalls` in `Wandler/Dial/App.lean`,
-`Wandler/Examples/Gate.lean`, and the last section of `Wandler/Examples/GateServer.lean`. For
+`Wandler/App/Calls.lean`, `App.ProducesWithCalls` in `Wandler/Dial/App.lean`, and
+`Wandler/Examples/Gate.lean`. For
 services, read `Wandler/Settings/Impl.lean`, `ServiceExecutionOf` and `ServiceExecution` in
 `Wandler/Service/Machine.lean`, `CommitsOwn` and the statement of `App.wp_commitOwnTxn` in
 `Wandler/Service/Database.lean`, the statement of `App.adequacy_service` in
