@@ -5,8 +5,8 @@ Facts about the runs of the shop (`Wandler/Examples/Shop.lean`), for the theorem
 There is one idea in them. What an action learns about a token or an order stays true: a token
 belongs to one user for ever (`same_user`), and an order keeps its amount and its outcome
 (`HasAmount`, `IsSettled`). So two requests that learn something about the same order learn the same,
-whichever of them acts first, and a request that arrives after the response to another one finds
-what that one has learned (`learns_apart`).
+whichever of them acts first (`Learned.now`), and a later one finds what the earlier one has learned
+(`Learned.later`).
 -/
 module
 
@@ -91,13 +91,17 @@ def Asks (request : Request) : Action → Prop
   | .login user password =>
     request.method = ascii "POST" ∧ request.pathSegments = some [ascii "login", user] ∧
       request.body = password
-  | .logout token => tokenOf request = token
+  | .logout token =>
+    request.method = ascii "POST" ∧ request.pathSegments = some [ascii "logout"] ∧
+      tokenOf request = token
   | .place token key amount =>
     request.method = ascii "PUT" ∧ request.pathSegments = some [ascii "orders", key] ∧ key ≠ [] ∧
       tokenOf request = token ∧ request.body = amount ∧ IsKey key ∧ IsAmount amount
   | .settle _ key _ =>
     request.method = ascii "PUT" ∧ request.pathSegments = some [ascii "orders", key] ∧ key ≠ []
-  | .read token _ => tokenOf request = token
+  | .read token key =>
+    request.method = ascii "GET" ∧ request.pathSegments = some [ascii "orders", key] ∧
+      tokenOf request = token
 
 /-- The cases of what a request does. -/
 inductive ShopRequest (request : Request) : ShopProcedure → Prop
@@ -123,7 +127,7 @@ theorem procedure_cases (request : Request) :
     · dsimp only [withToken]
       split
       · exact .respond
-      · exact .once rfl (by simp) (by simp)
+      · exact .once ⟨method, by rw [path, Pattern.matches_constant hmatch], rfl⟩ (by simp) (by simp)
     all_goals
       obtain ⟨key, rfl, nonempty, value⟩ := Pattern.matches_constant_named hmatch
       dsimp only [withToken]; rw [value]
@@ -132,7 +136,7 @@ theorem procedure_cases (request : Request) :
       split
     · next valid => exact .place ⟨method, path, nonempty, rfl, rfl, valid.1, valid.2⟩
     · exact .respond
-    · exact .once rfl (by simp) (by simp)
+    · exact .once ⟨method, path, rfl⟩ (by simp) (by simp)
     · exact .respond
   · rw [does]; exact .respond
 
@@ -490,6 +494,37 @@ theorem same_user (run : (app settings initial).Run trace state pending)
       (session_lasts token other) run ⟨_, late⟩
     rw [unused step] at this
     rcases this with h | h <;> cases h
+
+/-- A token that was issued is not issued again. -/
+theorem not_issued_again {past rest : List (TraceItem (app settings initial))}
+    (run : (app settings initial).Run (past ++ rest) state pending) {loginId loginId' : ReqId}
+    {user user' : UserName} {password password' : Password} {token : Token}
+    {stateBefore stateBefore' : State}
+    (issued : Did past loginId (.login user password) (.issued token) stateBefore)
+    (issued' : Did rest loginId' (.login user' password') (.issued token) stateBefore') : False := by
+  have used := issued.login_learns.later (session_lasts token user) run issued'
+  obtain ⟨_, step⟩ := Did.step run (let ⟨calls, here⟩ := issued'
+    ⟨calls, List.mem_append_right _ here⟩)
+  cases step with
+  | login _ fresh => rw [fresh] at used; rcases used with h | h <;> cases h
+
+/-- So a token is issued to one user. -/
+theorem issued_once (run : (app settings initial).Run trace state pending) {loginId loginId' : ReqId}
+    {user user' : UserName} {password password' : Password} {token : Token}
+    {stateBefore stateBefore' : State}
+    (issued : Did trace loginId (.login user password) (.issued token) stateBefore)
+    (issued' : Did trace loginId' (.login user' password') (.issued token) stateBefore') :
+    user = user' := by
+  obtain ⟨calls, here⟩ := issued
+  obtain ⟨calls', here'⟩ := issued'
+  obtain ⟨past, rest, rfl⟩ := List.append_of_mem here
+  rcases List.mem_append.1 here' with early | late
+  · exact (not_issued_again run ⟨_, early⟩ ⟨_, List.mem_cons_self⟩).elim
+  rcases List.mem_cons.1 late with same | late
+  · cases same; rfl
+  · rw [List.append_cons] at run
+    exact (not_issued_again run ⟨_, List.mem_append_right _ (List.mem_singleton.2 rfl)⟩
+      ⟨_, late⟩).elim
 
 /-- The run before an action. -/
 theorem Did.before (run : (app settings initial).Run trace state pending) {requestId : ReqId}
@@ -970,41 +1005,6 @@ theorem place_answered (run : (app settings initial).Run trace state pending)
       | _ => exact .refused (by decide)
 
 end answers
-
-/-! ### One request after another -/
-
-/-- The request `laterId` arrived after the response to `firstId` had left. -/
-def ArrivesAfter (history : List Event) (laterId firstId : ReqId) : Prop :=
-  ∃ (past middle rest : List Event) (first : Response) (later : Request),
-    history = past ++ .resp firstId first :: (middle ++ .req laterId later :: rest)
-
-/-- Then all that the first one did came before all that the later one did. -/
-theorem acts_apart (run : (app settings initial).Run trace state pending)
-    (wf : Wf (httpEvents trace)) {laterId firstId : ReqId}
-    (after : ArrivesAfter (httpEvents trace) laterId firstId) :
-    ∃ past rest : List (TraceItem (app settings initial)), trace = past ++ rest ∧
-      (∀ fact : State → Prop, Learned trace firstId fact → Learned past firstId fact) ∧
-      ∀ (action : Action) (result : Result) (stateBefore : State),
-        Did trace laterId action result stateBefore → Did rest laterId action result stateBefore := by
-  obtain ⟨past, middle, rest, first, later, order⟩ := after
-  obtain ⟨t1, rest', rfl, -, order'⟩ := httpEvents_split order
-  obtain ⟨t2, t3, rfl, -, -⟩ := httpEvents_split order'
-  refine ⟨t1 ++ .http (.resp firstId first) :: t2, .http (.req laterId later) :: t3, by simp, ?_, ?_⟩
-  · rintro fact ⟨action, result, stateBefore, ⟨calls, here⟩, known⟩
-    refine ⟨action, result, stateBefore, ⟨calls, ?_⟩, known⟩
-    rcases List.mem_append.1 here with here | here
-    · exact List.mem_append_left _ here
-    · rcases List.mem_cons.1 here with here | here
-      · cases here
-      · exact absurd here (run.no_action_after_response wf _ _ _)
-  · rintro action result stateBefore ⟨calls, here⟩
-    refine ⟨calls, ?_⟩
-    rw [show t1 ++ .http (.resp firstId first) :: (t2 ++ .http (.req laterId later) :: t3) =
-      (t1 ++ .http (.resp firstId first) :: t2) ++ .http (.req laterId later) :: t3 by simp]
-      at run wf here
-    rcases List.mem_append.1 here with here | here
-    · exact absurd here (run.no_action_before_request wf _ _ _)
-    · exact here
 
 end runs
 

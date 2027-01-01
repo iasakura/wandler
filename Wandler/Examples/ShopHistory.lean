@@ -7,14 +7,15 @@ that serves the shop, `history` and `exchanges` are those of all its nodes toget
 crashes and restarts, if it is proved that they are of one run of the model (`Serves`).
 
 * Who may see and place orders: `orders_need_login`, `no_order_after_logout`.
-* Tenants are apart: `shown_order_was_placed`. That other tenants change nothing for a tenant is in
-  `Wandler/Examples/ShopTenants.lean`.
-* One key is one order: `one_amount`, `one_outcome`, `shown_amount`, `accepted_order_stays`,
-  `settled_order_stays`, `settled_put_stays`.
-* The provider: `charges_are_for_orders`, `settled_by_provider`, `shown_outcome_by_provider`.
+* Tenants are apart: `shown_order_was_placed`. That a tenant cannot tell that there are others is
+  `other_tenants_change_nothing` in `Wandler/Examples/ShopTenants.lean`.
+* One key is one order: `one_amount`, `one_outcome`, `placed_order_stays`, `settled_order_stays`,
+  `settled_put_stays`.
+* The provider: `charges_are_for_orders`, `charge_lines_differ`, `settled_by_provider`.
 
 All are about safety: a shop that answers nobody satisfies them. To read them, read
-`Wandler/Examples/Shop.lean`, the first section here, and the statements.
+`Wandler/Examples/Shop.lean`, the first section here, and the statements. A run that shows that they
+are about something, and what they do not say, is in `Wandler/Examples/ShopExample.lean`.
 -/
 module
 
@@ -56,11 +57,15 @@ def GotToken (history : List Event) (user : UserName) (token : Token) : Prop :=
     .req loginId login ∈ history ∧ IsLogin login user ∧
     .resp loginId answer ∈ history ∧ sessionCookie token ∈ answer.fields
 
-/-- Nobody got `token` but users of `tenant`. So whoever sends it is a user of `tenant`, or has it
-from one, or has guessed it. -/
-def OnlyFor (settings : Settings) (history : List Event) (token : Token) (tenant : TenantName) :
-    Prop :=
-  ∀ user : UserName, GotToken history user token → settings.tenantOf user = some tenant
+/-- `token` is from a login of a user of `tenant`, with the right password. The login arrived in
+`past`, which is a beginning of `history` or all of it, and nobody else got `token`. That the user
+got it is not said: the answer may be lost. -/
+def LoggedIn (settings : Settings) (history past : List Event) (token : Token)
+    (tenant : TenantName) : Prop :=
+  ∃ (loginId : ReqId) (login : Request) (user : UserName),
+    .req loginId login ∈ past ∧ IsLogin login user ∧
+    settings.passwordOf user = some login.body ∧ settings.tenantOf user = some tenant ∧
+    ∀ other : UserName, GotToken history other token → other = user
 
 /-- The request `requestId` is `request`, with a token that a user of `tenant` got, and `response` is
 the answer. -/
@@ -70,6 +75,24 @@ structure Answered (settings : Settings) (history : List Event) (tenant : Tenant
   session : ∃ user : UserName,
     GotToken history user (tokenOf request) ∧ settings.tenantOf user = some tenant
   answered : .resp requestId response ∈ history
+
+/-- The answer `response` to `request` says that there is the order `key` with `amount`. For a `PUT`
+that is 200, 202 or 402: the order of the request is placed. -/
+def SaysPlaced (key : OrderKey) (amount : Amount) (request : Request) (response : Response) : Prop :=
+  (IsPlace request key ∧ request.body = amount ∧ response.status ∈ [200, 202, 402]) ∨
+    (IsRead request key ∧ ∃ state : OrderState, response.body = Order.line ⟨amount, state⟩)
+
+/-- The answer `response` to `request` says that the order `key` with `amount` is `outcome`, which is
+`paid` or `declined`. -/
+def SaysSettled (key : OrderKey) (amount : Amount) (outcome : Outcome) (request : Request)
+    (response : Response) : Prop :=
+  (IsPlace request key ∧ request.body = amount ∧ response.body = outcome.line) ∨
+    (IsRead request key ∧ response.body = Order.line ⟨amount, .settled outcome⟩)
+
+/-- The request `laterId` arrived after the answer to `firstId` had left. -/
+def ArrivesAfter (history : List Event) (laterId firstId : ReqId) : Prop :=
+  ∃ (past middle rest : List Event) (first : Response) (later : Request),
+    history = past ++ .resp firstId first :: (middle ++ .req laterId later :: rest)
 
 /-! ## From what clients see to the run -/
 
@@ -128,17 +151,37 @@ theorem GotToken.issued (run : (app settings).Run trace state pending) (wf : Wf 
     login_answered run wf arrived isLogin.1 isLogin.2 sent' (cookie_of_sent cookie)
   exact ⟨loginId, _, stateBefore, did⟩
 
-/-- A token with which a request has acted for `tenant` is one of `tenant`. -/
-theorem onlyFor (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+/-- A token with which a request has acted for `tenant` is from a login of a user of `tenant`. -/
+theorem loggedIn {later : List (TraceItem (app settings))}
+    (run : (app settings).Run (trace ++ later) state pending) (wf : Wf (httpEvents (trace ++ later)))
+    {past : List Event}
+    (inPast : ∀ (requestId : ReqId) (request : Request),
+      .req requestId request ∈ httpEvents trace → .req requestId request ∈ past)
     {requestId : ReqId} {action : Action} {result : Result} {stateBefore : State}
     (did : Did trace requestId action result stateBefore) {token : Token} {tenant : TenantName}
     (acts : stateBefore.tenantOf settings token = some tenant) :
-    OnlyFor settings (wire (httpEvents trace)) token tenant := by
-  intro user got
-  obtain ⟨loginId, password, stateAtLogin, issued⟩ := got.issued run wf
-  obtain ⟨user', session, ofTenant⟩ := State.tenantOf_eq.1 acts
-  cases same_user run issued did session
-  exact ofTenant
+    LoggedIn settings (wire (httpEvents (trace ++ later))) past token tenant := by
+  obtain ⟨_, _, runBefore⟩ := run.prefix
+  obtain ⟨user, session, ofTenant⟩ := State.tenantOf_eq.1 acts
+  obtain ⟨earlier, rest, _, _, _, rfl, runAt, -⟩ := did.before runBefore
+  obtain ⟨loginId, _, _, right, login⟩ := session_from_login (fun _ => rfl) runAt session
+  obtain ⟨request, arrived, method, path, rfl⟩ := login.asked runAt
+  refine ⟨loginId, request, user, inPast _ _ ?_, ⟨method, path⟩, right, ofTenant,
+    fun other got => ?_⟩
+  · rw [httpEvents_append]; exact List.mem_append_left _ arrived
+  · obtain ⟨_, _, _, issued⟩ := got.issued run wf
+    exact (same_user run issued (did.append later) session).symm
+
+/-- The same for the whole run. -/
+theorem loggedIn_now (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+    {requestId : ReqId} {action : Action} {result : Result} {stateBefore : State}
+    (did : Did trace requestId action result stateBefore) {token : Token} {tenant : TenantName}
+    (acts : stateBefore.tenantOf settings token = some tenant) :
+    LoggedIn settings (wire (httpEvents trace)) (wire (httpEvents trace)) token tenant := by
+  have same := List.append_nil trace
+  rw [← same] at run wf
+  have := loggedIn run wf (past := wire (httpEvents trace)) (fun _ _ => mem_wire_req.2) did acts
+  rwa [same] at this
 
 /-- A user of `tenant` acts for `tenant`. -/
 theorem Answered.acts {tenant : TenantName} {requestId : ReqId} {request : Request}
@@ -149,15 +192,140 @@ theorem Answered.acts {tenant : TenantName} {requestId : ReqId} {request : Reque
     (did : Did trace actorId action result stateBefore) {tenant' : TenantName}
     (acts : stateBefore.tenantOf settings (tokenOf request) = some tenant') : tenant' = tenant := by
   obtain ⟨user, got, ofTenant⟩ := answered.session
-  have := onlyFor run wf did acts user got
-  rw [ofTenant] at this
-  cases this
-  rfl
+  obtain ⟨_, _, user', _, _, _, ofTenant', only⟩ := loggedIn_now run wf did acts
+  cases only user got
+  rw [ofTenant] at ofTenant'
+  exact (Option.some.inj ofTenant').symm
+
+theorem line_injective {outcome outcome' : Outcome} (same : outcome.line = outcome'.line) :
+    outcome = outcome' := by
+  cases outcome <;> cases outcome' <;> first | rfl | exact absurd same (by decide)
+
+theorem order_line_injective {order order' : Order} (same : order.line = order'.line) :
+    order = order' := by
+  obtain ⟨amount, orderState⟩ := order
+  obtain ⟨amount', orderState'⟩ := order'
+  have same := List.append_cancel_right same
+  rcases orderState with _ | _ | _ <;> rcases orderState' with _ | _ | _ <;>
+    simp [OrderState.text, Outcome.text, ascii] at same <;> rw [same]
+
+theorem SaysPlaced.notHead {key : OrderKey} {amount : Amount} {request : Request}
+    {response : Response} (says : SaysPlaced key amount request response) :
+    request.method ≠ ascii "HEAD" :=
+  says.elim (fun says => says.1.notHead) (fun says => says.1.notHead)
+
+theorem SaysSettled.notHead {key : OrderKey} {amount : Amount} {outcome : Outcome}
+    {request : Request} {response : Response}
+    (says : SaysSettled key amount outcome request response) : request.method ≠ ascii "HEAD" :=
+  says.elim (fun says => says.1.notHead) (fun says => says.1.notHead)
+
+/-- The request has acted with `token` when it was of a user of `tenant`. -/
+def ActedFor (settings : Settings) (trace : List (TraceItem (app settings))) (requestId : ReqId)
+    (token : Token) (tenant : TenantName) : Prop :=
+  ∃ (action : Action) (result : Result) (stateBefore : State),
+    Did trace requestId action result stateBefore ∧
+    stateBefore.tenantOf settings token = some tenant
+
+section says
+variable {requestId : ReqId} {request : Request} {response : Response} {key : OrderKey}
+  {amount : Amount}
+
+/-- A request whose answer says that there is an order has learned that there is. -/
+theorem SaysPlaced.learned (says : SaysPlaced key amount request response)
+    (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+    (arrived : .req requestId request ∈ httpEvents trace)
+    (sent : .resp requestId response ∈ httpEvents trace) :
+    ∃ tenant : TenantName, ActedFor settings trace requestId (tokenOf request) tenant ∧
+      Learned trace requestId (HasAmount (tenant, key) amount) := by
+  rcases says with ⟨⟨method, path, nonempty⟩, rfl, accepted⟩ |
+    ⟨⟨method, path, nonempty⟩, orderState, shows⟩
+  · cases place_answered run wf arrived method path nonempty sent with
+    | refused refused =>
+      have := refused.status
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at this accepted
+      omega
+    | conflict _ _ => exact absurd accepted (by decide)
+    | settled did acts here =>
+      exact ⟨_, ⟨_, _, _, did, acts⟩, _, _, _, did, fun _ step => by cases step; exact ⟨_, here⟩⟩
+    | pending did | settles did _ =>
+      obtain ⟨acts, learned⟩ := did.charge_learns run
+      exact ⟨_, ⟨_, _, _, did, acts⟩, learned⟩
+  · cases read_answered run wf arrived method path nonempty sent with
+    | refused refused =>
+      simp only [Refused, List.mem_cons, List.not_mem_nil, or_false] at refused
+      rcases refused with rfl | rfl | rfl <;> rcases orderState with _ | _ | _ <;> cases shows
+    | missing _ _ _ => rcases orderState with _ | _ | _ <;> cases shows
+    | shown did acts here =>
+      cases order_line_injective shows
+      exact ⟨_, ⟨_, _, _, did, acts⟩, _, _, _, did, fun _ step => by cases step; exact ⟨_, here⟩⟩
+
+/-- A request whose answer says that an order is settled has learned that it is. -/
+theorem SaysSettled.learned {outcome : Outcome} (says : SaysSettled key amount outcome request response)
+    (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+    (arrived : .req requestId request ∈ httpEvents trace)
+    (sent : .resp requestId response ∈ httpEvents trace) :
+    ∃ tenant : TenantName, ActedFor settings trace requestId (tokenOf request) tenant ∧
+      Learned trace requestId (HasAmount (tenant, key) amount) ∧
+      Learned trace requestId (IsSettled (tenant, key) outcome) := by
+  have isLine {outcome' : Outcome} (says : (Result.settled outcome').response.body = outcome.line) :
+      outcome' = outcome := line_injective (by rw [← says]; cases outcome' <;> rfl)
+  rcases says with ⟨⟨method, path, nonempty⟩, rfl, says⟩ | ⟨⟨method, path, nonempty⟩, shows⟩
+  · cases place_answered run wf arrived method path nonempty sent with
+    | refused refused =>
+      simp only [Refused, List.mem_cons, List.not_mem_nil, or_false] at refused
+      rcases refused with rfl | rfl | rfl <;> cases outcome <;> cases says
+    | conflict _ _ => cases outcome <;> cases says
+    | pending _ => cases outcome <;> cases says
+    | settled did acts here =>
+      cases isLine says
+      exact ⟨_, ⟨_, _, _, did, acts⟩,
+        ⟨_, _, _, did, fun _ step => by cases step; exact ⟨_, here⟩⟩,
+        ⟨_, _, _, did, fun _ step => by cases step; exact ⟨_, here⟩⟩⟩
+    | settles did settled =>
+      cases isLine says
+      obtain ⟨acts, learned⟩ := did.charge_learns run
+      exact ⟨_, ⟨_, _, _, did, acts⟩, learned, settled⟩
+  · cases read_answered run wf arrived method path nonempty sent with
+    | refused refused =>
+      simp only [Refused, List.mem_cons, List.not_mem_nil, or_false] at refused
+      rcases refused with rfl | rfl | rfl <;> cases outcome <;> cases shows
+    | missing _ _ _ => cases outcome <;> cases shows
+    | shown did acts here =>
+      cases order_line_injective shows
+      exact ⟨_, ⟨_, _, _, did, acts⟩,
+        ⟨_, _, _, did, fun _ step => by cases step; exact ⟨_, here⟩⟩,
+        ⟨_, _, _, did, fun _ step => by cases step; exact ⟨_, here⟩⟩⟩
+
+variable {tenant : TenantName}
+
+theorem Answered.placed
+    (answered : Answered settings (wire (httpEvents trace)) tenant requestId request response)
+    (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+    (says : SaysPlaced key amount request response) :
+    Learned trace requestId (HasAmount (tenant, key) amount) := by
+  have arrived := mem_wire_req.1 answered.arrived
+  obtain ⟨answer, sent, rfl⟩ := answer_of_sent wf arrived says.notHead answered.answered
+  have says : SaysPlaced key amount request answer := says
+  obtain ⟨_, ⟨_, _, _, did, acts⟩, learned⟩ := says.learned run wf arrived sent
+  cases answered.acts run wf did acts
+  exact learned
+
+theorem Answered.settled {outcome : Outcome}
+    (answered : Answered settings (wire (httpEvents trace)) tenant requestId request response)
+    (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+    (says : SaysSettled key amount outcome request response) :
+    Learned trace requestId (HasAmount (tenant, key) amount) ∧
+      Learned trace requestId (IsSettled (tenant, key) outcome) := by
+  have arrived := mem_wire_req.1 answered.arrived
+  obtain ⟨answer, sent, rfl⟩ := answer_of_sent wf arrived says.notHead answered.answered
+  have says : SaysSettled key amount outcome request answer := says
+  obtain ⟨_, ⟨_, _, _, did, acts⟩, learned⟩ := says.learned run wf arrived sent
+  cases answered.acts run wf did acts
+  exact learned
 
 theorem Answered.place (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
-    {tenant : TenantName} {requestId : ReqId} {request : Request} {response : Response}
     (answered : Answered settings (wire (httpEvents trace)) tenant requestId request response)
-    {key : OrderKey} (isPlace : IsPlace request key) :
+    (isPlace : IsPlace request key) :
     ∃ answer : Response, response.status = answer.status ∧ response.body = answer.body ∧
       PlaceAnswer settings trace requestId (tokenOf request) key request.body answer := by
   have arrived := mem_wire_req.1 answered.arrived
@@ -165,59 +333,15 @@ theorem Answered.place (run : (app settings).Run trace state pending) (wf : Wf (
   exact ⟨answer, rfl, rfl, place_answered run wf arrived isPlace.1 isPlace.2.1 isPlace.2.2 sent⟩
 
 theorem Answered.read (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
-    {tenant : TenantName} {requestId : ReqId} {request : Request} {response : Response}
     (answered : Answered settings (wire (httpEvents trace)) tenant requestId request response)
-    {key : OrderKey} (isRead : IsRead request key) :
+    (isRead : IsRead request key) :
     ∃ answer : Response, response.status = answer.status ∧ response.body = answer.body ∧
       ReadAnswer settings trace requestId (tokenOf request) key answer := by
   have arrived := mem_wire_req.1 answered.arrived
   obtain ⟨answer, sent, rfl⟩ := answer_of_sent wf arrived isRead.notHead answered.answered
   exact ⟨answer, rfl, rfl, read_answered run wf arrived isRead.1 isRead.2.1 isRead.2.2 sent⟩
 
-theorem line_injective {outcome outcome' : Outcome} (same : outcome.line = outcome'.line) :
-    outcome = outcome' := by
-  cases outcome <;> cases outcome' <;> first | rfl | exact absurd same (by decide)
-
-/-- What a `PUT` that was accepted has learned. -/
-theorem Answered.learned (run : (app settings).Run trace state pending)
-    (wf : Wf (httpEvents trace)) {tenant : TenantName} {requestId : ReqId} {request : Request}
-    {response : Response}
-    (answered : Answered settings (wire (httpEvents trace)) tenant requestId request response)
-    {key : OrderKey} (isPlace : IsPlace request key) :
-    (response.status ∈ [200, 202, 402] →
-      Learned trace requestId (HasAmount (tenant, key) request.body)) ∧
-    ∀ outcome : Outcome, response.body = outcome.line → response.status ∈ [200, 202, 402] ∧
-      Learned trace requestId (IsSettled (tenant, key) outcome) := by
-  obtain ⟨answer, status, body, says⟩ := answered.place run wf isPlace
-  rw [status, body]
-  cases says with
-  | refused refused =>
-    simp only [Refused, List.mem_cons, List.not_mem_nil, or_false] at refused
-    rcases refused with rfl | rfl | rfl <;>
-      exact ⟨fun h => absurd h (by decide), fun outcome h => by cases outcome <;> cases h⟩
-  | conflict _ _ =>
-    exact ⟨fun h => absurd h (by decide), fun outcome h => by cases outcome <;> cases h⟩
-  | @settled _ stateBefore settledAs did session here =>
-    cases answered.acts run wf did session
-    have learned {fact : State → Prop} (known : fact stateBefore) :
-        Learned trace requestId fact :=
-      ⟨_, _, _, did, fun _ step => by cases step; exact known⟩
-    refine ⟨fun _ => learned ⟨_, here⟩, fun outcome same =>
-      ⟨by cases settledAs <;> decide, learned ?_⟩⟩
-    have same : settledAs.line = outcome.line := by rw [← same]; cases settledAs <;> rfl
-    cases line_injective same
-    exact ⟨_, here⟩
-  | pending did =>
-    obtain ⟨session, learned⟩ := did.charge_learns run
-    cases answered.acts run wf did session
-    exact ⟨fun _ => learned, fun outcome h => by cases outcome <;> cases h⟩
-  | @settles _ _ settledAs did settled =>
-    obtain ⟨session, learned⟩ := did.charge_learns run
-    cases answered.acts run wf did session
-    refine ⟨fun _ => learned, fun outcome same => ⟨by cases settledAs <;> decide, ?_⟩⟩
-    have same : settledAs.line = outcome.line := by rw [← same]; cases settledAs <;> rfl
-    cases line_injective same
-    exact settled
+end says
 
 /-- The run until a response has left. -/
 theorem run_until (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
@@ -252,6 +376,35 @@ theorem run_until (run : (app settings).Run trace state pending) (wf : Wf (httpE
     · exact mem_wire_req.2 here
     · cases List.mem_singleton.1 here
 
+/-- If one request arrives after the answer to another has left, all that the first one did came
+before all that the later one did. -/
+theorem acts_apart (run : (app settings).Run trace state pending)
+    (wf : Wf (httpEvents trace)) {laterId firstId : ReqId}
+    (after : ArrivesAfter (httpEvents trace) laterId firstId) :
+    ∃ past rest : List (TraceItem (app settings)), trace = past ++ rest ∧
+      (∀ fact : State → Prop, Learned trace firstId fact → Learned past firstId fact) ∧
+      ∀ (action : Action) (result : Result) (stateBefore : State),
+        Did trace laterId action result stateBefore → Did rest laterId action result stateBefore := by
+  obtain ⟨past, middle, rest, first, later, order⟩ := after
+  obtain ⟨t1, rest', rfl, -, order'⟩ := httpEvents_split order
+  obtain ⟨t2, t3, rfl, -, -⟩ := httpEvents_split order'
+  refine ⟨t1 ++ .http (.resp firstId first) :: t2, .http (.req laterId later) :: t3, by simp, ?_, ?_⟩
+  · rintro fact ⟨action, result, stateBefore, ⟨calls, here⟩, known⟩
+    refine ⟨action, result, stateBefore, ⟨calls, ?_⟩, known⟩
+    rcases List.mem_append.1 here with here | here
+    · exact List.mem_append_left _ here
+    · rcases List.mem_cons.1 here with here | here
+      · cases here
+      · exact absurd here (run.no_action_after_response wf _ _ _)
+  · rintro action result stateBefore ⟨calls, here⟩
+    refine ⟨calls, ?_⟩
+    rw [show t1 ++ .http (.resp firstId first) :: (t2 ++ .http (.req laterId later) :: t3) =
+      (t1 ++ .http (.resp firstId first) :: t2) ++ .http (.req laterId later) :: t3 by simp]
+      at run wf here
+    rcases List.mem_append.1 here with here | here
+    · exact absurd here (run.no_action_before_request wf _ _ _)
+    · exact here
+
 theorem arrivesAfter_of_sent {answers : List Event} {laterId firstId : ReqId}
     (after : ArrivesAfter (wire answers) laterId firstId) : ArrivesAfter answers laterId firstId := by
   obtain ⟨past, middle, rest, first, later, order⟩ := after
@@ -273,14 +426,6 @@ theorem exchange_of_called {called : List Called} {exchanges : List Exchange}
   rw [← sameAddress, ← sameMessage, ← sameAnswer]
   exact List.mem_of_getElem? here'
 
-theorem order_line_injective {order order' : Order} (same : order.line = order'.line) :
-    order = order' := by
-  obtain ⟨amount, orderState⟩ := order
-  obtain ⟨amount', orderState'⟩ := order'
-  have same := List.append_cancel_right same
-  rcases orderState with _ | _ | _ <;> rcases orderState' with _ | _ | _ <;>
-    simp [OrderState.text, Outcome.text, ascii] at same <;> rw [same]
-
 /-- A settled order was settled by the provider. -/
 theorem settled_exchange (run : (app settings).Run trace state pending) {tenant : TenantName}
     {key : OrderKey} {amount : Amount} {outcome : Outcome}
@@ -301,52 +446,38 @@ variable {settings : Settings} {history : List Event} {exchanges : List Exchange
 /-! ## Who may see and place orders -/
 
 /-- Before an answer that says anything about an order, a user with a tenant has logged in with the
-right password. Nobody else got the token that the request has. The answers 400, 403 and 503 say
+right password, and nobody else got the token that the request has. The answers 400, 403 and 503 say
 nothing about an order. -/
 theorem orders_need_login (serves : Serves settings history exchanges) {past rest : List Event}
     {requestId : ReqId} {request : Request} {key : OrderKey} {response : Response}
     (answered : history = past ++ .resp requestId response :: rest)
     (arrived : .req requestId request ∈ past) (asks : IsPlace request key ∨ IsRead request key)
     (notRefused : response.status ∉ [400, 403, 503]) :
-    ∃ (loginId : ReqId) (login : Request) (user : UserName) (tenant : TenantName),
-      .req loginId login ∈ past ∧ IsLogin login user ∧
-      settings.passwordOf user = some login.body ∧ settings.tenantOf user = some tenant ∧
-      ∀ other : UserName, GotToken history other (tokenOf request) → other = user := by
+    ∃ tenant : TenantName, LoggedIn settings history past (tokenOf request) tenant := by
   obtain ⟨wf, trace, state, pending, run, rfl, -⟩ := serves
   have wf := (wf_wire _).1 wf
   obtain ⟨earlier, later, answer, _, _, rfl, runBefore, wfBefore, arrived', sent, status, -, inPast⟩ :=
     run_until run wf answered arrived (asks.elim IsPlace.notHead IsRead.notHead)
-  have notRefused : ¬ Refused answer := fun refused => notRefused (by
-    simp only [Refused, List.mem_cons, List.not_mem_nil, or_false] at refused
-    rw [status]
-    rcases refused with rfl | rfl | rfl <;> decide)
-  obtain ⟨action, result, stateBefore, tenant, did, acts⟩ :
-      ∃ (action : Action) (result : Result) (stateBefore : State) (tenant : TenantName),
-        Did earlier requestId action result stateBefore ∧
-        stateBefore.tenantOf settings (tokenOf request) = some tenant := by
-    rcases asks with ⟨method, path, nonempty⟩ | ⟨method, path, nonempty⟩
-    · cases place_answered runBefore wfBefore arrived' method path nonempty sent with
-      | refused refused => exact absurd refused notRefused
-      | conflict did acts => exact ⟨_, _, _, _, did, acts⟩
-      | settled did acts _ => exact ⟨_, _, _, _, did, acts⟩
-      | pending did => exact ⟨_, _, _, _, did, (did.charge_learns runBefore).1⟩
-      | settles did _ => exact ⟨_, _, _, _, did, (did.charge_learns runBefore).1⟩
-    · cases read_answered runBefore wfBefore arrived' method path nonempty sent with
-      | refused refused => exact absurd refused notRefused
-      | missing did acts _ => exact ⟨_, _, _, _, did, acts⟩
-      | shown did acts _ => exact ⟨_, _, _, _, did, acts⟩
-  obtain ⟨user, session, ofTenant⟩ := State.tenantOf_eq.1 acts
-  obtain ⟨past', rest', _, _, _, rfl, runAt, -⟩ := did.before runBefore
-  obtain ⟨loginId, password, _, right, login⟩ := session_from_login (fun _ => rfl) runAt session
-  obtain ⟨request', arrivedLogin, method, path, rfl⟩ := login.asked runAt
-  refine ⟨loginId, request', user, tenant, inPast _ _ ?_, ⟨method, path⟩, right, ofTenant, ?_⟩
-  · rw [httpEvents_append]; exact List.mem_append_left _ arrivedLogin
-  · intro other got
-    obtain ⟨_, _, _, issued⟩ := got.issued run wf
-    exact (same_user run issued (did.append later) session).symm
+  have notRefused : ¬ Refused answer := fun refused => notRefused (status ▸ refused.status)
+  have loggedIn {action : Action} {result : Result} {stateBefore : State} {tenant : TenantName}
+      (did : Did earlier requestId action result stateBefore)
+      (acts : stateBefore.tenantOf settings (tokenOf request) = some tenant) :
+      ∃ tenant : TenantName, LoggedIn settings (wire (httpEvents (earlier ++ later))) past
+        (tokenOf request) tenant := ⟨tenant, loggedIn run wf inPast did acts⟩
+  rcases asks with ⟨method, path, nonempty⟩ | ⟨method, path, nonempty⟩
+  · cases place_answered runBefore wfBefore arrived' method path nonempty sent with
+    | refused refused => exact absurd refused notRefused
+    | conflict did acts => exact loggedIn did acts
+    | settled did acts _ => exact loggedIn did acts
+    | pending did => exact loggedIn did (did.charge_learns runBefore).1
+    | settles did _ => exact loggedIn did (did.charge_learns runBefore).1
+  · cases read_answered runBefore wfBefore arrived' method path nonempty sent with
+    | refused refused => exact absurd refused notRefused
+    | missing did acts _ => exact loggedIn did acts
+    | shown did acts _ => exact loggedIn did acts
 
-/-- After the answer to a logout has left, a request with the same token gets nothing and places
-nothing. -/
+/-- After the answer to a logout has left, a request with the same token is told nothing. That it
+places nothing either is `nothing_placed_after_logout`. -/
 theorem no_order_after_logout (serves : Serves settings history exchanges)
     {logoutId laterId : ReqId} {logout later : Request} {loggedOut response : Response}
     {key : OrderKey} (logoutArrived : .req logoutId logout ∈ history) (isLogout : IsLogout logout)
@@ -385,18 +516,44 @@ theorem no_order_after_logout (serves : Serves settings history exchanges)
   simp only [Refused, List.mem_cons, List.not_mem_nil, or_false] at refused
   rcases refused with rfl | rfl | rfl <;> decide
 
+/-- Nor does it place an order. This is about the actions in the run (`Did`), since a client that is
+told 503 cannot know: the action has one of the two results that leave the state as it was. -/
+theorem nothing_placed_after_logout {trace : List (TraceItem (app settings))}
+    {state : WithCalls State} {pending : (app settings).Pending}
+    (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+    {logoutId laterId : ReqId} {token : Token} {key : OrderKey} {amount : Amount} {result : Result}
+    {stateAtLogout stateBefore : State}
+    (loggedOut : Did trace logoutId (.logout token) .loggedOut stateAtLogout)
+    (after : ArrivesAfter (httpEvents trace) laterId logoutId)
+    (places : Did trace laterId (.place token key amount) result stateBefore) :
+    result = .refused ∨ result = .unavailable := by
+  obtain ⟨past, rest, rfl, before, afterwards⟩ := acts_apart run wf after
+  have ended := (before _ loggedOut.logout_learns).later (ended_lasts _) run
+    (afterwards _ _ _ places)
+  have noTenant {tenant : TenantName} : stateBefore.tenantOf settings token ≠ some tenant := by
+    intro acts
+    obtain ⟨user, session, -⟩ := State.tenantOf_eq.1 acts
+    rw [ended] at session
+    cases session
+  obtain ⟨_, step⟩ := places.step run
+  cases step with
+  | place acts _ | placeAgain acts _ | placeSettled acts _ | placeConflict acts _ _ =>
+    exact absurd acts noTenant
+  | refused _ => exact .inl rfl
+  | unavailable => exact .inr rfl
+
 /-! ## Tenants are apart -/
 
-/-- A `GET` shows an order of the tenant of its own token: before the answer, a `PUT` with this key
-and the amount that is shown has arrived, with a token of the same tenant. -/
+/-- A `GET` shows only what the own tenant has placed: before the answer, a `PUT` with this key and
+the amount that is shown has arrived, and both tokens are from logins of users of one tenant. -/
 theorem shown_order_was_placed (serves : Serves settings history exchanges) {past rest : List Event}
     {readId : ReqId} {read : Request} {key : OrderKey} {response : Response}
     (answered : history = past ++ .resp readId response :: rest)
     (arrived : .req readId read ∈ past) (isRead : IsRead read key) (ok : response.status = 200) :
     ∃ (tenant : TenantName) (order : Order) (placeId : ReqId) (place : Request),
-      OnlyFor settings history (tokenOf read) tenant ∧ response.body = order.line ∧
+      LoggedIn settings history past (tokenOf read) tenant ∧ response.body = order.line ∧
       .req placeId place ∈ past ∧ IsPlace place key ∧ place.body = order.amount ∧
-      OnlyFor settings history (tokenOf place) tenant := by
+      LoggedIn settings history past (tokenOf place) tenant := by
   obtain ⟨wf, trace, state, pending, run, rfl, -⟩ := serves
   have wf := (wf_wire _).1 wf
   obtain ⟨earlier, later, answer, _, _, rfl, runBefore, wfBefore, arrived', sent, status, body,
@@ -411,172 +568,148 @@ theorem shown_order_was_placed (serves : Serves settings history exchanges) {pas
     obtain ⟨past', rest', calls, _, _, rfl, runAt, -⟩ := did.before runBefore
     obtain ⟨placeId, token, _, placed, acts'⟩ := order_from_place (fun _ => rfl) runAt here
     obtain ⟨place, placeArrived, method, path, nonempty, rfl, amount, -, -⟩ := placed.asked runAt
-    refine ⟨tenant, order, placeId, place, onlyFor run wf (did.append _) acts, body,
+    refine ⟨tenant, order, placeId, place, loggedIn run wf inPast did acts, body,
       inPast _ _ ?_, ⟨method, path, nonempty⟩, amount, ?_⟩
     · rw [httpEvents_append]; exact List.mem_append_left _ placeArrived
-    · exact onlyFor run wf ((placed.append _).append _) acts'
+    · exact loggedIn run wf inPast (placed.append _) acts'
 
 /-! ## One key is one order
 
-A `PUT` is accepted if the answer is 200, 202 or 402. `202 pending` says that the order is placed,
-and that the shop does not know yet how it is settled. -/
+`first` and `second` are two requests with tokens of the same tenant. Each may be a `PUT` or a
+`GET`. -/
 
 section orders
 variable {tenant : TenantName} {key : OrderKey} {firstId secondId : ReqId} {first second : Request}
-  {firstResponse secondResponse : Response}
+  {firstResponse secondResponse : Response} {amount amount' : Amount} {outcome outcome' : Outcome}
 
-/-- All the `PUT`s with one key that a tenant is told are accepted have the same amount. -/
+/-- There is one amount for a key: that of the `PUT`s that are accepted, and the one that a `GET`
+shows. -/
 theorem one_amount (serves : Serves settings history exchanges)
     (firstAnswered : Answered settings history tenant firstId first firstResponse)
-    (firstPlaces : IsPlace first key) (firstAccepted : firstResponse.status ∈ [200, 202, 402])
+    (firstSays : SaysPlaced key amount first firstResponse)
     (secondAnswered : Answered settings history tenant secondId second secondResponse)
-    (secondPlaces : IsPlace second key) (secondAccepted : secondResponse.status ∈ [200, 202, 402]) :
-    first.body = second.body := by
+    (secondSays : SaysPlaced key amount' second secondResponse) : amount = amount' := by
   obtain ⟨wf, trace, state, pending, run, rfl, -⟩ := serves
   have wf := (wf_wire _).1 wf
-  obtain ⟨_, here⟩ := ((firstAnswered.learned run wf firstPlaces).1 firstAccepted).now
-    (hasAmount_lasts _ _) run
-  obtain ⟨_, here'⟩ := ((secondAnswered.learned run wf secondPlaces).1 secondAccepted).now
-    (hasAmount_lasts _ _) run
+  obtain ⟨_, here⟩ := (firstAnswered.placed run wf firstSays).now (hasAmount_lasts _ _) run
+  obtain ⟨_, here'⟩ := (secondAnswered.placed run wf secondSays).now (hasAmount_lasts _ _) run
   rw [here] at here'
   exact congrArg Order.amount (Option.some.inj here')
 
-/-- No order is both `paid` and `declined`: all answers that say one of the two say the same. -/
-theorem one_outcome (serves : Serves settings history exchanges) {outcome outcome' : Outcome}
+/-- No order is both `paid` and `declined`. -/
+theorem one_outcome (serves : Serves settings history exchanges)
     (firstAnswered : Answered settings history tenant firstId first firstResponse)
-    (firstPlaces : IsPlace first key) (firstSays : firstResponse.body = outcome.line)
+    (firstSays : SaysSettled key amount outcome first firstResponse)
     (secondAnswered : Answered settings history tenant secondId second secondResponse)
-    (secondPlaces : IsPlace second key) (secondSays : secondResponse.body = outcome'.line) :
-    outcome = outcome' := by
+    (secondSays : SaysSettled key amount' outcome' second secondResponse) :
+    amount = amount' ∧ outcome = outcome' := by
   obtain ⟨wf, trace, state, pending, run, rfl, -⟩ := serves
   have wf := (wf_wire _).1 wf
-  obtain ⟨_, here⟩ := ((firstAnswered.learned run wf firstPlaces).2 _ firstSays).2.now
-    (isSettled_lasts _ _) run
-  obtain ⟨_, here'⟩ := ((secondAnswered.learned run wf secondPlaces).2 _ secondSays).2.now
-    (isSettled_lasts _ _) run
-  rw [here] at here'
-  cases here'
-  rfl
+  obtain ⟨hasAmount, isSettled⟩ := firstAnswered.settled run wf firstSays
+  obtain ⟨hasAmount', isSettled'⟩ := secondAnswered.settled run wf secondSays
+  have here := order_known (hasAmount.now (hasAmount_lasts _ _) run)
+    (isSettled.now (isSettled_lasts _ _) run)
+  rw [order_known (hasAmount'.now (hasAmount_lasts _ _) run)
+    (isSettled'.now (isSettled_lasts _ _) run)] at here
+  cases here
+  exact ⟨rfl, rfl⟩
 
-/-- A `GET` shows the amount of the `PUT` that was accepted, whichever of the two came first. -/
-theorem shown_amount (serves : Serves settings history exchanges)
+/-- An order is not lost: a `GET` that arrives after an answer that says that there is one shows it,
+with the same amount, or is refused. -/
+theorem placed_order_stays (serves : Serves settings history exchanges)
     (firstAnswered : Answered settings history tenant firstId first firstResponse)
-    (places : IsPlace first key) (accepted : firstResponse.status ∈ [200, 202, 402])
-    (secondAnswered : Answered settings history tenant secondId second secondResponse)
-    (reads : IsRead second key) (shown : secondResponse.status = 200) :
-    ∃ orderState : OrderState, secondResponse.body = Order.line ⟨first.body, orderState⟩ := by
-  obtain ⟨wf, trace, state, pending, run, rfl, -⟩ := serves
-  have wf := (wf_wire _).1 wf
-  obtain ⟨_, here⟩ := ((firstAnswered.learned run wf places).1 accepted).now
-    (hasAmount_lasts _ _) run
-  obtain ⟨answer, status, body, says⟩ := secondAnswered.read run wf reads
-  rw [status] at shown
-  rw [body]
-  cases says with
-  | refused refused => exact absurd shown (refused.status_ne (by decide))
-  | missing _ _ _ => cases shown
-  | @shown _ _ order did acts here' =>
-    cases secondAnswered.acts run wf did acts
-    obtain ⟨amount, orderState⟩ := order
-    obtain ⟨_, here''⟩ := Learned.now (fact := HasAmount (tenant, key) amount)
-      ⟨_, _, _, did, fun _ step => by cases step; exact ⟨_, here'⟩⟩ (hasAmount_lasts _ _) run
-    rw [here] at here''
-    cases congrArg Order.amount (Option.some.inj here'')
-    exact ⟨orderState, rfl⟩
-
-/-- An order that was accepted is not lost: a `GET` that arrives later shows it, or is refused. -/
-theorem accepted_order_stays (serves : Serves settings history exchanges)
-    (firstAnswered : Answered settings history tenant firstId first firstResponse)
-    (places : IsPlace first key) (accepted : firstResponse.status ∈ [200, 202, 402])
+    (firstSays : SaysPlaced key amount first firstResponse)
     (after : ArrivesAfter history secondId firstId)
     (secondAnswered : Answered settings history tenant secondId second secondResponse)
     (reads : IsRead second key) :
-    (∃ orderState : OrderState, secondResponse.body = Order.line ⟨first.body, orderState⟩) ∨
-      secondResponse.status ∈ [400, 403, 503] := by
-  by_cases shown : secondResponse.status = 200
-  · exact .inl (shown_amount serves firstAnswered places accepted secondAnswered reads shown)
-  refine .inr ?_
+    SaysPlaced key amount second secondResponse ∨ secondResponse.status ∈ [400, 403, 503] := by
   obtain ⟨wf, trace, state, pending, run, rfl, -⟩ := serves
   have wf := (wf_wire _).1 wf
-  have learned := (firstAnswered.learned run wf places).1 accepted
-  obtain ⟨answer, status, -, says⟩ := secondAnswered.read run wf reads
-  rw [status] at shown ⊢
-  cases says with
-  | refused refused => exact refused.status
-  | shown _ _ _ => exact absurd rfl shown
-  | missing did acts none =>
-    cases secondAnswered.acts run wf did acts
-    obtain ⟨past, rest, rfl, before, afterwards⟩ := acts_apart run wf (arrivesAfter_of_sent after)
-    obtain ⟨_, here⟩ :=
-      (before _ learned).later (hasAmount_lasts _ _) run (afterwards _ _ _ did)
-    rw [none] at here
-    cases here
-
-/-- Once an answer has said `paid` or `declined`, a `GET` that arrives later says the same, or is
-refused. -/
-theorem settled_order_stays (serves : Serves settings history exchanges) {outcome : Outcome}
-    (firstAnswered : Answered settings history tenant firstId first firstResponse)
-    (places : IsPlace first key) (says : firstResponse.body = outcome.line)
-    (after : ArrivesAfter history secondId firstId)
-    (secondAnswered : Answered settings history tenant secondId second secondResponse)
-    (reads : IsRead second key) :
-    secondResponse.body = Order.line ⟨first.body, .settled outcome⟩ ∨
-      secondResponse.status ∈ [400, 403, 503] := by
-  obtain ⟨wf, trace, state, pending, run, rfl, -⟩ := serves
-  have wf := (wf_wire _).1 wf
-  have learned := firstAnswered.learned run wf places
-  obtain ⟨accepted, settled⟩ := learned.2 _ says
-  have amount := learned.1 accepted
+  have learned := firstAnswered.placed run wf firstSays
   obtain ⟨answer, status, body, says⟩ := secondAnswered.read run wf reads
+  unfold SaysPlaced
   rw [status, body]
   obtain ⟨past, rest, rfl, before, afterwards⟩ := acts_apart run wf (arrivesAfter_of_sent after)
-  have here {action : Action} {result : Result} {stateBefore : State}
-      (did : Did (past ++ rest) secondId action result stateBefore) :
-      stateBefore.orders !! (tenant, key) = some ⟨first.body, .settled outcome⟩ :=
-    order_known ((before _ amount).later (hasAmount_lasts _ _) run (afterwards _ _ _ did))
-      ((before _ settled).later (isSettled_lasts _ _) run (afterwards _ _ _ did))
   cases says with
   | refused refused => exact .inr refused.status
   | missing did acts none =>
     cases secondAnswered.acts run wf did acts
-    rw [here did] at none
-    cases none
+    obtain ⟨_, here⟩ :=
+      (before _ learned).later (hasAmount_lasts _ _) run (afterwards _ _ _ did)
+    rw [none] at here
+    cases here
   | shown did acts here' =>
     cases secondAnswered.acts run wf did acts
-    rw [here did] at here'
+    obtain ⟨orderState, here⟩ :=
+      (before _ learned).later (hasAmount_lasts _ _) run (afterwards _ _ _ did)
+    rw [here] at here'
     cases here'
-    exact .inl rfl
+    exact .inl (.inr ⟨reads, orderState, rfl⟩)
 
-/-- And so does a `PUT` that arrives later, if it has the same amount. With another amount it gets
-409, or 400 if it is no amount at all. -/
-theorem settled_put_stays (serves : Serves settings history exchanges) {outcome : Outcome}
+/-- What a request finds that arrives after an answer that says that the order is settled. -/
+theorem settled_before {trace : List (TraceItem (app settings))} {state : WithCalls State}
+    {pending : (app settings).Pending} (run : (app settings).Run trace state pending)
+    (wf : Wf (httpEvents trace))
+    (firstAnswered : Answered settings (wire (httpEvents trace)) tenant firstId first firstResponse)
+    (firstSays : SaysSettled key amount outcome first firstResponse)
+    (after : ArrivesAfter (wire (httpEvents trace)) secondId firstId)
+    {action : Action} {result : Result} {stateBefore : State}
+    (did : Did trace secondId action result stateBefore) :
+    stateBefore.orders !! (tenant, key) = some ⟨amount, .settled outcome⟩ := by
+  obtain ⟨hasAmount, isSettled⟩ := firstAnswered.settled run wf firstSays
+  obtain ⟨past, rest, rfl, before, afterwards⟩ := acts_apart run wf (arrivesAfter_of_sent after)
+  exact order_known
+    ((before _ hasAmount).later (hasAmount_lasts _ _) run (afterwards _ _ _ did))
+    ((before _ isSettled).later (isSettled_lasts _ _) run (afterwards _ _ _ did))
+
+/-- A `GET` that arrives after an answer that says that the order is settled says the same, or is
+refused. -/
+theorem settled_order_stays (serves : Serves settings history exchanges)
     (firstAnswered : Answered settings history tenant firstId first firstResponse)
-    (firstPlaces : IsPlace first key) (says : firstResponse.body = outcome.line)
+    (firstSays : SaysSettled key amount outcome first firstResponse)
     (after : ArrivesAfter history secondId firstId)
     (secondAnswered : Answered settings history tenant secondId second secondResponse)
-    (secondPlaces : IsPlace second key) :
-    (secondResponse.body = outcome.line ∧ second.body = first.body) ∨
-      (secondResponse.status = 409 ∧ second.body ≠ first.body) ∨
+    (reads : IsRead second key) :
+    SaysSettled key amount outcome second secondResponse ∨
       secondResponse.status ∈ [400, 403, 503] := by
   obtain ⟨wf, trace, state, pending, run, rfl, -⟩ := serves
   have wf := (wf_wire _).1 wf
-  have learned := firstAnswered.learned run wf firstPlaces
-  obtain ⟨accepted, settled⟩ := learned.2 _ says
-  have amount := learned.1 accepted
-  obtain ⟨answer, status, body, says⟩ := secondAnswered.place run wf secondPlaces
+  obtain ⟨answer, status, body, says⟩ := secondAnswered.read run wf reads
+  unfold SaysSettled
   rw [status, body]
-  obtain ⟨past, rest, rfl, before, afterwards⟩ := acts_apart run wf (arrivesAfter_of_sent after)
-  have here {action : Action} {result : Result} {stateBefore : State}
-      (did : Did (past ++ rest) secondId action result stateBefore) :
-      stateBefore.orders !! (tenant, key) = some ⟨first.body, .settled outcome⟩ :=
-    order_known ((before _ amount).later (hasAmount_lasts _ _) run (afterwards _ _ _ did))
-      ((before _ settled).later (isSettled_lasts _ _) run (afterwards _ _ _ did))
-  have notCharged {tenant' : TenantName} {stateBefore : State}
-      (did : Did (past ++ rest) secondId (.place (tokenOf second) key second.body) (.charge tenant')
-        stateBefore) : False := by
-    have acts := (did.charge_learns run).1
+  cases says with
+  | refused refused => exact .inr refused.status
+  | missing did acts none =>
     cases secondAnswered.acts run wf did acts
-    have here := here did
+    rw [settled_before run wf firstAnswered firstSays after did] at none
+    cases none
+  | shown did acts here =>
+    cases secondAnswered.acts run wf did acts
+    rw [settled_before run wf firstAnswered firstSays after did] at here
+    cases here
+    exact .inl (.inr ⟨reads, rfl⟩)
+
+/-- So does a `PUT` that arrives after it, if it has the amount of the order. With another amount, it
+gets 409. Both may be refused. -/
+theorem settled_put_stays (serves : Serves settings history exchanges)
+    (firstAnswered : Answered settings history tenant firstId first firstResponse)
+    (firstSays : SaysSettled key amount outcome first firstResponse)
+    (after : ArrivesAfter history secondId firstId)
+    (secondAnswered : Answered settings history tenant secondId second secondResponse)
+    (places : IsPlace second key) :
+    SaysSettled key amount outcome second secondResponse ∨
+      (second.body ≠ amount ∧ secondResponse.status = 409) ∨
+      secondResponse.status ∈ [400, 403, 503] := by
+  obtain ⟨wf, trace, state, pending, run, rfl, -⟩ := serves
+  have wf := (wf_wire _).1 wf
+  obtain ⟨answer, status, body, says⟩ := secondAnswered.place run wf places
+  unfold SaysSettled
+  rw [status, body]
+  have notCharged {tenant' : TenantName} {stateBefore : State}
+      (did : Did trace secondId (.place (tokenOf second) key second.body) (.charge tenant')
+        stateBefore) : False := by
+    cases secondAnswered.acts run wf did (did.charge_learns run).1
+    have here := settled_before run wf firstAnswered firstSays after did
     obtain ⟨_, step⟩ := did.step run
     cases step with
     | place _ none => rw [here] at none; cases none
@@ -587,18 +720,17 @@ theorem settled_put_stays (serves : Serves settings history exchanges) {outcome 
   | refused refused => exact .inr (.inr refused.status)
   | pending did => exact (notCharged did).elim
   | settles did _ => exact (notCharged did).elim
-  | settled did acts here' =>
+  | settled did acts here =>
     cases secondAnswered.acts run wf did acts
-    rw [here did] at here'
-    have same := Option.some.inj here'
-    have sameAmount : first.body = second.body := congrArg Order.amount same
+    rw [settled_before run wf firstAnswered firstSays after did] at here
+    have same := Option.some.inj here
     have sameOutcome := OrderState.settled.inj (congrArg Order.state same)
-    refine .inl ⟨?_, sameAmount.symm⟩
+    refine .inl (.inl ⟨places, (congrArg Order.amount same).symm, ?_⟩)
     rw [← sameOutcome]
     cases outcome <;> rfl
   | conflict did acts =>
     cases secondAnswered.acts run wf did acts
-    have here := here did
+    have here := settled_before run wf firstAnswered firstSays after did
     obtain ⟨_, step⟩ := did.step run
     cases step with
     | placeConflict acts' here' differs =>
@@ -606,7 +738,7 @@ theorem settled_put_stays (serves : Serves settings history exchanges) {outcome 
       cases acts'
       rw [here] at here'
       cases Option.some.inj here'
-      exact .inr (.inl ⟨rfl, fun same => differs same.symm⟩)
+      exact .inr (.inl ⟨fun same => differs same.symm, rfl⟩)
 
 end orders
 
@@ -614,15 +746,16 @@ end orders
 
 /-- Every connection that the shop opens is to the provider and for an order: a `PUT` of the order
 has arrived. What the shop sends there is the line for the order, or the start of it. An order has
-one amount, so all that is ever sent for it is one line, and the provider can tell that it is the
-same order. -/
+one amount, so there is one line for it, however often it is sent. That no other order has the same
+line is `charge_lines_differ`. -/
 theorem charges_are_for_orders (serves : Serves settings history exchanges) :
     ∃ amountOf : TenantName → OrderKey → Amount, ∀ exchange ∈ exchanges,
       exchange.address = ascii "localhost:8081" ∧
       ∃ (tenant : TenantName) (key : OrderKey) (placeId : ReqId) (place : Request),
         exchange.sent <+: (chargeCall tenant key (amountOf tenant key)).message ∧
         .req placeId place ∈ history ∧ IsPlace place key ∧ place.body = amountOf tenant key ∧
-        IsKey key ∧ IsAmount place.body ∧ OnlyFor settings history (tokenOf place) tenant := by
+        IsKey key ∧ IsAmount place.body ∧
+        LoggedIn settings history history (tokenOf place) tenant := by
   obtain ⟨wf, trace, state, pending, run, rfl, carried⟩ := serves
   have wf := (wf_wire _).1 wf
   refine ⟨fun tenant key => ((state.value.orders !! (tenant, key)).map Order.amount).getD [],
@@ -636,78 +769,61 @@ theorem charges_are_for_orders (serves : Serves settings history exchanges) :
   rw [asked] at address message
   obtain ⟨method, path, nonempty, -, -, isKey, isAmount⟩ := asks
   refine ⟨address, tenant, key, placeId, place, ?_, mem_wire_req.2 arrived,
-    ⟨method, path, nonempty⟩, ?_, isKey, isAmount, onlyFor run wf placed acts⟩
+    ⟨method, path, nonempty⟩, ?_, isKey, isAmount, loggedIn_now run wf placed acts⟩
   · simpa only [here, Option.map_some, Option.getD_some] using message
   · simp only [here, Option.map_some, Option.getD_some]
 
-/-- If a `PUT` is answered `paid`, or `declined`, the provider has said so about the order with this
-amount. -/
-theorem settled_by_provider (serves : Serves settings history exchanges) {placeId : ReqId}
-    {place : Request} {key : OrderKey} {response : Response} {outcome : Outcome}
-    (arrived : .req placeId place ∈ history) (isPlace : IsPlace place key)
-    (answered : .resp placeId response ∈ history) (says : response.body = outcome.line) :
-    ∃ tenant : TenantName, OnlyFor settings history (tokenOf place) tenant ∧
-      (⟨ascii "localhost:8081", (chargeCall tenant key place.body).message, outcome.line⟩ : Exchange)
-        ∈ exchanges := by
-  obtain ⟨wf, trace, state, pending, run, rfl, carried⟩ := serves
-  have wf := (wf_wire _).1 wf
-  have arrived := mem_wire_req.1 arrived
-  obtain ⟨answer, sent, rfl⟩ := answer_of_sent wf arrived isPlace.notHead answered
-  replace says : answer.body = outcome.line := says
-  have settled {tenant : TenantName} (amount : HasAmount (tenant, key) place.body state.value)
-      (settled : IsSettled (tenant, key) outcome state.value) :
-      (⟨ascii "localhost:8081", (chargeCall tenant key place.body).message, outcome.line⟩ :
-        Exchange) ∈ exchanges :=
-    exchange_of_called carried (settled_exchange run (order_known amount settled))
-  cases place_answered run wf arrived isPlace.1 isPlace.2.1 isPlace.2.2 sent with
-  | refused refused =>
-    simp only [Refused, List.mem_cons, List.not_mem_nil, or_false] at refused
-    rcases refused with rfl | rfl | rfl <;> cases outcome <;> cases says
-  | conflict _ _ => cases outcome <;> cases says
-  | pending _ => cases outcome <;> cases says
-  | @settled tenant _ settledAs did acts here =>
-    have same : settledAs.line = outcome.line := by rw [← says]; cases settledAs <;> rfl
-    cases line_injective same
-    refine ⟨tenant, onlyFor run wf did acts, settled ?_ ?_⟩
-    · exact Learned.now ⟨_, _, _, did, fun _ step => by cases step; exact ⟨_, here⟩⟩
-        (hasAmount_lasts _ _) run
-    · exact Learned.now ⟨_, _, _, did, fun _ step => by cases step; exact ⟨_, here⟩⟩
-        (isSettled_lasts _ _) run
-  | @settles tenant _ settledAs did learned =>
-    have same : settledAs.line = outcome.line := by rw [← says]; cases settledAs <;> rfl
-    cases line_injective same
-    obtain ⟨acts, amount⟩ := did.charge_learns run
-    exact ⟨tenant, onlyFor run wf did acts,
-      settled (amount.now (hasAmount_lasts _ _) run) (learned.now (isSettled_lasts _ _) run)⟩
+theorem last_word {byte : Byte} {before before' word word' : Bytes} (isWord : byte ∉ word)
+    (isWord' : byte ∉ word') (same : before ++ byte :: word = before' ++ byte :: word') :
+    before = before' ∧ word = word' := by
+  rcases List.append_eq_append_iff.1 same with ⟨more, rfl, rest⟩ | ⟨more, rfl, rest⟩ <;>
+    cases more with
+    | nil => simp_all
+    | cons first more =>
+      simp only [List.cons_append, List.cons.injEq] at rest
+      simp_all
 
-/-- If a `GET` shows that an order is `paid`, or `declined`, the provider has said so about the order
-with the amount that is shown. -/
-theorem shown_outcome_by_provider (serves : Serves settings history exchanges) {readId : ReqId}
-    {read : Request} {key : OrderKey} {response : Response} {amount : Amount} {outcome : Outcome}
-    (arrived : .req readId read ∈ history) (isRead : IsRead read key)
-    (answered : .resp readId response ∈ history)
-    (shows : response.body = Order.line ⟨amount, .settled outcome⟩) :
-    ∃ tenant : TenantName, OnlyFor settings history (tokenOf read) tenant ∧
-      (⟨ascii "localhost:8081", (chargeCall tenant key amount).message, outcome.line⟩ : Exchange)
-        ∈ exchanges := by
+/-- The lines for two orders differ, whatever the tenants are called. So the provider can tell which
+order a line is for, and that it has had it before. -/
+theorem charge_lines_differ {tenant tenant' : TenantName} {key key' : OrderKey}
+    {amount amount' : Amount} (isKey : IsKey key) (isKey' : IsKey key') (isAmount : IsAmount amount)
+    (isAmount' : IsAmount amount')
+    (same : (chargeCall tenant key amount).message = (chargeCall tenant' key' amount').message) :
+    tenant = tenant' ∧ key = key' ∧ amount = amount' := by
+  have noSpace {key : OrderKey} (isKey : IsKey key) : (32 : Byte) ∉ key := fun space => by
+    have := isKey.2.2 _ space; revert this; decide
+  have noSpace' {amount : Amount} (isAmount : IsAmount amount) : (32 : Byte) ∉ amount :=
+    fun space => by have := isAmount.2.2 _ space; revert this; decide
+  have same := List.append_cancel_right same
+  have words (tenant key amount : Bytes) :
+      ascii "charge " ++ tenant ++ ascii " " ++ key ++ ascii " " ++ amount =
+        (ascii "charge " ++ tenant ++ 32 :: key) ++ 32 :: amount := by
+    rw [show ascii " " = [32] by decide]; simp only [List.append_assoc, List.cons_append,
+      List.nil_append]
+  rw [words, words] at same
+  obtain ⟨before, sameAmount⟩ := last_word (noSpace' isAmount) (noSpace' isAmount') same
+  obtain ⟨sameTenant, sameKey⟩ := last_word (noSpace isKey) (noSpace isKey') before
+  exact ⟨List.append_cancel_left sameTenant, sameKey, sameAmount⟩
+
+/-- If an answer says that an order is `paid`, or `declined`, the provider has said so about the order
+with this key and this amount, for the tenant of the token. `history` and `exchanges` may end at any
+moment, so this holds when the answer leaves: the provider has said so before. -/
+theorem settled_by_provider (serves : Serves settings history exchanges) {requestId : ReqId}
+    {request : Request} {key : OrderKey} {amount : Amount} {outcome : Outcome} {response : Response}
+    (arrived : .req requestId request ∈ history) (answered : .resp requestId response ∈ history)
+    (says : SaysSettled key amount outcome request response) :
+    ∃ tenant : TenantName, LoggedIn settings history history (tokenOf request) tenant ∧
+      { address := ascii "localhost:8081", sent := (chargeCall tenant key amount).message,
+        received := outcome.line } ∈ exchanges := by
   obtain ⟨wf, trace, state, pending, run, rfl, carried⟩ := serves
   have wf := (wf_wire _).1 wf
   have arrived := mem_wire_req.1 arrived
-  obtain ⟨answer, sent, rfl⟩ := answer_of_sent wf arrived isRead.notHead answered
-  replace shows : answer.body = Order.line ⟨amount, .settled outcome⟩ := shows
-  cases read_answered run wf arrived isRead.1 isRead.2.1 isRead.2.2 sent with
-  | refused refused =>
-    simp only [Refused, List.mem_cons, List.not_mem_nil, or_false] at refused
-    rcases refused with rfl | rfl | rfl <;> cases outcome <;> cases shows
-  | missing _ _ _ => cases outcome <;> cases shows
-  | @shown tenant _ order did acts here =>
-    cases order_line_injective shows
-    have learned {fact : State → Prop} (known : fact _) : Learned trace readId fact :=
-      ⟨_, _, _, did, fun _ step => by cases step; exact known⟩
-    have now := order_known
-      ((learned (fact := HasAmount (tenant, key) amount) ⟨_, here⟩).now (hasAmount_lasts _ _) run)
-      ((learned (fact := IsSettled (tenant, key) outcome) ⟨_, here⟩).now (isSettled_lasts _ _) run)
-    exact ⟨tenant, onlyFor run wf did acts, exchange_of_called carried (settled_exchange run now)⟩
+  obtain ⟨answer, sent, rfl⟩ := answer_of_sent wf arrived says.notHead answered
+  have says : SaysSettled key amount outcome request answer := says
+  obtain ⟨tenant, ⟨_, _, _, did, acts⟩, hasAmount, isSettled⟩ := says.learned run wf arrived sent
+  have here := order_known (hasAmount.now (hasAmount_lasts _ _) run)
+    (isSettled.now (isSettled_lasts _ _) run)
+  exact ⟨tenant, loggedIn_now run wf did acts, exchange_of_called carried (settled_exchange run here)⟩
 
 end theorems
 
