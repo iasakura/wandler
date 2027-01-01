@@ -231,4 +231,44 @@ theorem httpOf_of_no_send {c : Conn} (own : List NetEvent)
       rw [httpOf_recv, before, drop, grown, List.mapIdx_append]
       simp only [Nat.add_comm]
 
+/-- Nothing was sent on a connection without a `.send`. -/
+theorem sent_of_no_send {c : Conn} {own : List NetEvent} (silent : ∀ data, .send c data ∉ own) :
+    sent c own = [] := by
+  induction own with
+  | nil => rfl
+  | cons e own ih =>
+    have rest := ih fun data mem => silent data (List.mem_cons_of_mem _ mem)
+    cases e with
+    | send other data =>
+      have other_ne : other ≠ c := fun same => silent data (same ▸ List.mem_cons_self ..)
+      simp [sent, other_ne, rest]
+    | accept other => exact rest
+    | close other => exact rest
+    | recv other data => exact rest
+
+/-- The bytes that decide that the client speaks HTTP/1.1 bring all the messages received so far:
+nothing was read of the connection before. -/
+theorem versionEventsAt_decided_http1 {c : Conn} {own : List NetEvent} {data : Bytes}
+    (single : ∀ e ∈ own, e.carries c = true) (silent : ∀ sent, .send c sent ∉ own)
+    (before : versionOf (received c own) = .undecided)
+    (after : versionOf (received c own ++ data) = .http1) :
+    versionEventsAt limits hpack own (.recv c data) =
+      (messages (parseRequest limits) parseRequest_stable.lt (received c own ++ data)).mapIdx
+        (inEvent c) := by
+  have grown : received c (own ++ [.recv c data]) = received c own ++ data := by
+    simp [received_append, received]
+  have all : ∀ e ∈ own ++ [.recv c data], e.carries c = true := fun e mem => by
+    rcases List.mem_append.1 mem with old | new
+    · exact single e old
+    · rw [List.mem_singleton.1 new]; simp [NetEvent.carries]
+  have none : ∀ sent, .send c sent ∉ own ++ [.recv c data] := fun sent mem => by
+    rcases List.mem_append.1 mem with old | new
+    · exact silent sent old
+    · cases List.mem_singleton.1 new
+  unfold versionEventsAt
+  dsimp only [NetEvent.conn]
+  rw [before, grown, after]
+  dsimp only
+  rw [httpOf_of_no_send _ all none, requestsOn, grown]
+
 end Wandler
