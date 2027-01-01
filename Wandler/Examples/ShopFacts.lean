@@ -109,8 +109,12 @@ def Asks (request : Request) : Action → Prop
     request.method = ascii "PUT" ∧ request.pathSegments = some [ascii "orders", key] ∧ key ≠ []
   | .read token key =>
     request.method = ascii "GET" ∧ request.pathSegments = some [ascii "orders", key] ∧
-      tokenOf request = token
+      tokenOf request = token ∧ IsKey key
   | .health => request.method = ascii "GET" ∧ request.pathSegments = some [ascii "healthz"]
+
+/-- The responses to a request that takes no action. -/
+def TakesNoAction (response : Response) : Prop :=
+  response = Result.refused.response ∨ response = badRequest ∨ IsMuxResponse response
 
 /-- The cases of what a request does. -/
 inductive ShopRequest (request : Request) : ShopProcedure → Prop
@@ -121,12 +125,13 @@ inductive ShopRequest (request : Request) : ShopProcedure → Prop
       ShopRequest request (actOnce action)
   | place {key : OrderKey} : Asks request (.place (tokenOf request) key request.body) →
       ShopRequest request (placeProcedure (tokenOf request) key request.body)
-  | respond {response : Response} : ShopRequest request (.respond response)
+  | respond {response : Response} : TakesNoAction response →
+      ShopRequest request (.respond response)
 
 theorem procedure_cases (request : Request) :
     ShopRequest request (routedProcedure routes request) := by
   rcases routedProcedure_cases routes request with
-    ⟨route, mem, values, ⟨method, segments, path, hmatch, rfl⟩, does⟩ | ⟨response, _, does⟩
+    ⟨route, mem, values, ⟨method, segments, path, hmatch, rfl⟩, does⟩ | ⟨response, isMux, does⟩
   · rw [does]
     simp only [routes, List.mem_cons, List.not_mem_nil, or_false] at mem
     rcases mem with rfl | rfl | rfl | rfl | rfl
@@ -135,7 +140,7 @@ theorem procedure_cases (request : Request) :
       exact .once ⟨method, path, rfl⟩ (by simp) (by simp)
     · dsimp only [withToken]
       split
-      · exact .respond
+      · exact .respond (.inl rfl)
       · exact .once ⟨method, by rw [path, Pattern.matches_constant hmatch], rfl⟩ (by simp) (by simp)
     rotate_left 2
     · exact .once ⟨method, by rw [path, Pattern.matches_constant hmatch]⟩ (by simp) (by simp)
@@ -143,13 +148,13 @@ theorem procedure_cases (request : Request) :
       obtain ⟨key, rfl, nonempty, value⟩ := Pattern.matches_constant_named hmatch
       dsimp only [withToken]; rw [value]
       split
-      · exact .respond
+      · exact .respond (.inl rfl)
       split
     · next valid => exact .place ⟨method, path, nonempty, rfl, rfl, valid.1, valid.2⟩
-    · exact .respond
-    · exact .once ⟨method, path, rfl⟩ (by simp) (by simp)
-    · exact .respond
-  · rw [does]; exact .respond
+    · exact .respond (.inr (.inl rfl))
+    · next isKey => exact .once ⟨method, path, rfl, isKey⟩ (by simp) (by simp)
+    · exact .respond (.inr (.inl rfl))
+  · rw [does]; exact .respond (.inr (.inr isMux))
 
 end requests
 
@@ -742,7 +747,7 @@ theorem settle_from_provider (run : (app settings initial).Run trace state pendi
       cases isSettle
       exact absurd rfl (notSettle tenant key outcome)
     | _ => cases isSettle
-  | respond => rw [Procedure.Follows.of_respond follows] at isSettle; cases isSettle
+  | respond _ => rw [Procedure.Follows.of_respond follows] at isSettle; cases isSettle
   | @place key' asks =>
     cases placeAt follows with
     | start => unfold placeProcedure act at isSettle; cases isSettle
@@ -787,7 +792,7 @@ theorem call_from_place (run : (app settings initial).Run trace state pending) {
     cases onceAt follows with
     | start => unfold actOnce act at isStart; cases isStart
     | _ => cases isStart
-  | respond => rw [Procedure.Follows.of_respond follows] at isStart; cases isStart
+  | respond _ => rw [Procedure.Follows.of_respond follows] at isStart; cases isStart
   | @place key asks =>
     cases placeAt follows with
     | start => unfold placeProcedure act at isStart; cases isStart
