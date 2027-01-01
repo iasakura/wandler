@@ -197,7 +197,8 @@ theorem Answered.acts {tenant : TenantName} {requestId : ReqId} {request : Reque
     (run : (app settings provider).Run trace state pending) (wf : Wf (httpEvents trace))
     {actorId : ReqId} {action : Action} {result : Result} {stateBefore : State}
     (did : Did trace actorId action result stateBefore) {now : Seconds} {tenant' : TenantName}
-    (acts : stateBefore.tenantOf settings (tokenOf request) now = some tenant') : tenant' = tenant := by
+    (acts : stateBefore.tenantOf settings (tokenOf request) now = some tenant') :
+    tenant' = tenant := by
   obtain ⟨user, got, ofTenant⟩ := answered.session
   obtain ⟨_, _, user', _, _, _, ofTenant', only⟩ := loggedIn_now run wf did acts
   cases only user got

@@ -597,7 +597,8 @@ theorem serveLogin_does (s : Loc) :
   unfold Shop.actOnce
   wp_apply wp_look settings provider initial names w requestId _
     $$ [$Hpkg $Hdb $Hcalls $Happ $Hw $Hleft] as %now ⟨%Hnow, Hw, Hleft⟩
-  wp_apply wp_login settings provider initial names s w _ _ now Hnow $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
+  wp_apply wp_login settings provider initial names s w _ _ now Hnow
+    $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
   iapply HΦ $$ Hanswer
 
 theorem serveLogout_does (s : Loc) :

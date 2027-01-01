@@ -16,7 +16,7 @@ So it is false that no answer after `paid` is `pending`. `settled_put_stays` and
 4. `ann` asks for the order with a `GET`. The session lasts an hour, and the clock of the node that
    handles this request shows that the hour is over: 403.
 5. `ann` asks again. The clock of another node is behind, and shows a time at which the session was
-   good. But it has ended for all nodes: 403 again. This is what `no_order_after_expiry` in
+   good. But it has ended for all nodes: 403 again. This is what `no_order_after_refusal` in
    `Wandler/Examples/ShopExpiry.lean` says.
 -/
 module
@@ -127,8 +127,8 @@ theorem annLogsIn_procedure : (app exampleSettings exampleProvider).procedure an
 theorem annReads_procedure : (app exampleSettings exampleProvider).procedure annReads =
     actOnce (.read (ascii "t1") (ascii "o1") ·) := by
   have token : tokenOf annReads = ascii "t1" := by decide
-  refine (procedure_read (provider := exampleProvider) (request := annReads) (key := ascii "o1") (by rfl) (by decide)
-    (by decide)).trans ?_
+  refine (procedure_read (provider := exampleProvider) (request := annReads) (key := ascii "o1")
+    (by rfl) (by decide) (by decide)).trans ?_
   unfold withToken
   rw [token, ite_eq_right (by decide)]
   exact ite_eq_left (by decide)

@@ -1,7 +1,7 @@
 /-
 The program `cmd/shopv1/main.go`, the first version of `cmd/shop`. It asks the payment provider at
-`localhost:8081`, and a session lasts 12 hours, whatever its settings are. This file has the proof about it (`wp_program`), with
-the same model and the same invariants as the one about `cmd/shop`
+`localhost:8081`, and a session lasts 12 hours, whatever its settings are. This file has the proof
+about it (`wp_program`), with the same model and the same invariants as the one about `cmd/shop`
 (`Wandler/Examples/ShopServer.lean`). What follows for services that run both versions at a time is
 in `Wandler/Examples/ShopNodes.lean`.
 -/

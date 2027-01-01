@@ -5,8 +5,9 @@ The theorems are about all executions of the shop (`ShopExecution`,
 Wandler/Examples/ShopNodes.lean): any number of processes, the nodes, run on one database, and each
 of them may crash and start again at any time. Each node runs `cmd/shop` or its first version,
 `cmd/shopv1`. So the theorems also hold while the shop is updated one process at a time and both
-versions run. Every node asks the same payment provider, which is at `provider`. The nodes may
-differ in their other settings, such as the address that they listen on.
+versions run. Every node asks the same payment provider, which is at `provider`, and lets a session
+last for `lifetime` seconds. The nodes may differ in their other settings, such as the address that
+they listen on.
 
 `history` has the bytes that went over the clients' connections, and `dialed` those on the
 connections that the nodes opened, over all nodes and all their runs. The shop is new: the database
@@ -15,6 +16,9 @@ Wandler/Examples/ShopNodes.lean).
 
 * A login is needed: `order_needs_login`, `refused_without_login`. It is over after a logout:
   `no_order_after_logout`.
+* A login is also over after a time, at all nodes: `accepted_in_time`, `no_order_after_refusal`.
+  Their clocks may show anything. If one assumes that the clocks are right but for some seconds,
+  it is over in real time: `no_order_after_lifetime`.
 * Tenants are apart: `order_of_own_tenant`, `other_tenants_change_nothing`.
 * One key is one order, whatever crashes: `one_amount`, `one_outcome`, `order_stays`,
   `outcome_stays`.
@@ -25,10 +29,10 @@ An execution may end at any moment, and then `history` and `dialed` have what ha
 So the theorems hold at every moment. If an answer has just left and the theorem says that something
 is in `history` or in `dialed`, it had happened before the answer left.
 
-To read the theorems, read the first section, the words that it takes from the first section of
-`Wandler/Examples/ShopHistory.lean`, which nodes there may be (`Version` in
-`Wandler/Examples/ShopNodes.lean`), and the statements. The proofs apply the theorems of
-`ShopHistory.lean`, which are about the model, to the nodes (`nodes_serve`).
+To read the theorems, read the first section, the words that it takes from the first sections of
+`Wandler/Examples/ShopHistory.lean` and `Wandler/Examples/ShopExpiry.lean`, which nodes there may be
+(`Version` in `Wandler/Examples/ShopNodes.lean`), and the statements. The proofs apply the theorems
+of these files, which are about the model, to the nodes (`nodes_serve`).
 
 What the theorems do not say:
 
@@ -36,6 +40,7 @@ What the theorems do not say:
 * They say what the provider has sent, not that it has charged anybody.
 * A token is a number that the model lets be any, and nothing says that it is hard to guess.
   Somebody who guesses the token of a user is that user for the shop.
+* They do not say that a session lasts for its time. A node whose clock is ahead ends it early.
 * That a request places no order after a logout is `nothing_placed_after_logout` in
   `Wandler/Examples/ShopHistory.lean`. It is about the run of the model, since a client that gets
   503 is not told what its request did.
@@ -43,6 +48,7 @@ What the theorems do not say:
 module
 
 public import Wandler.Examples.ShopAnswers
+public import Wandler.Examples.ShopExpiry
 public import Wandler.Examples.ShopNodes
 public import Wandler.Examples.ShopTenants
 
@@ -126,7 +132,7 @@ variable [GoGlobalContext] [GoLocalContext] [go.Semantics] [shop.Assumptions]
   {lifetime : Seconds} {store : KvStore} {history : List NetEvent} {dialed : List DialEvent}
   {system : DistCfg}
   {before after : List Event} {tenant : TenantName} {key : OrderKey} {amount amount' : Amount}
-  {outcome : Outcome} {requestId firstId laterId logoutId : ReqId}
+  {outcome : Outcome} {requestId firstId laterId loginId logoutId refusedId : ReqId}
   {request first later : Wandler.Request} {response firstResponse : Response}
 
 /-! ## Who is told of orders -/
@@ -184,6 +190,63 @@ theorem no_order_after_logout (new : OnlyUsers store)
   obtain ⟨notRefused, request, key, arrived', asks⟩ := request_of_telling serves sent tells
   cases req_unique serves.1 arrived (by rw [sent]; exact List.mem_append_left _ arrived')
   exact notRefused (refused key asks)
+
+/-! ## A session ends with time -/
+
+/-- A session is used only before its end. A user got the token with the login `loginId`, whose answer
+shows the time `start`. A request that needs a session comes with the token, and the answer is not
+400, 403 or 503. Then the answer shows a time `now` that is less than `lifetime` seconds after
+`start`. The times are what the clocks of the two nodes showed to the two requests. -/
+theorem accepted_in_time {start : Seconds} (new : OnlyUsers store)
+    (execution : ShopExecution provider lifetime store history dialed system)
+    (loggedIn : LoggedInAt (seen history) loginId (tokenOf request) start)
+    (arrived : .req requestId request ∈ seen history) (needs : NeedsSession request)
+    (answered : .resp requestId response ∈ seen history)
+    (accepted : response.status ∉ [400, 403, 503]) :
+    ∃ now : Seconds, timeField now ∈ response.fields ∧ now < start + lifetime :=
+  Shop.accepted_in_time (nodes_serve new execution) loggedIn arrived needs answered accepted
+
+/-- Once a token has been refused, it is of no use at any node, also at one whose clock is behind. A
+user got the token with the login `loginId`. After the answer to the login had left, the request
+`refusedId` arrived with the token and got 403, for example as the session was over by the clock of
+its node. Once the 403 has left, a request that arrives later with the token is not told of an order.
+If it is a `PUT` or a `GET` of an order, the answer is 400, 403 or 503. -/
+theorem no_order_after_refusal {start : Seconds} (new : OnlyUsers store)
+    (execution : ShopExecution provider lifetime store history dialed system)
+    (loggedIn : LoggedInAt (seen history) loginId (tokenOf later) start)
+    (afterLogin : ArrivesAfter (seen history) refusedId loginId)
+    (refused : TurnedAway (seen history) refusedId (tokenOf later))
+    (isLater : ArrivesAfter (seen history) laterId refusedId)
+    (arrived : .req laterId later ∈ seen history)
+    (answered : .resp laterId response ∈ seen history) :
+    ¬ TellsOfOrder response ∧ ∀ key : OrderKey, IsPlace later key ∨ IsRead later key →
+      response.status ∈ [400, 403, 503] := by
+  have serves : Serves (settingsOf store lifetime) provider (seen history) _ :=
+    nodes_serve new execution
+  have refusedLater (key : OrderKey) (asks : IsPlace later key ∨ IsRead later key) :
+      response.status ∈ [400, 403, 503] :=
+    Shop.no_order_after_refusal serves loggedIn afterLogin refused isLater arrived asks answered
+  refine ⟨fun tells => ?_, refusedLater⟩
+  obtain ⟨before, after, sent⟩ := List.append_of_mem answered
+  obtain ⟨notRefused, request, key, arrived', asks⟩ := request_of_telling serves sent tells
+  cases req_unique serves.1 arrived (by rw [sent]; exact List.mem_append_left _ arrived')
+  exact notRefused (refusedLater key asks)
+
+/-- A session ends in real time, if the clocks are right but for `skew` seconds. `timeOf` is the real
+time at which each request has read the clock of its node. If a request with the token has done that
+`lifetime + 2 * skew` seconds after the login, or later, the answer is 400, 403 or 503, if the
+request needs a session. The `skew` counts twice, since the clock of the node of the login may be
+ahead, and that of the other node behind. -/
+theorem no_order_after_lifetime {start skew : Seconds} {timeOf : ReqId → Seconds}
+    (new : OnlyUsers store)
+    (execution : ShopExecution provider lifetime store history dialed system)
+    (clocks : ClocksWithin skew timeOf (seen history))
+    (loggedIn : LoggedInAt (seen history) loginId (tokenOf request) start)
+    (late : timeOf loginId + lifetime + 2 * skew ≤ timeOf requestId)
+    (arrived : .req requestId request ∈ seen history) (needs : NeedsSession request)
+    (answered : .resp requestId response ∈ seen history) :
+    response.status ∈ [400, 403, 503] :=
+  Shop.no_order_after_lifetime (nodes_serve new execution) clocks loggedIn late arrived needs answered
 
 /-! ## Tenants are apart -/
 

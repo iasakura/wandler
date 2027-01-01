@@ -145,14 +145,15 @@ theorem nodes_may_differ (store : KvStore) (address address' : Bytes) :
 /-! ## What is proved of a version -/
 
 /-- `program`, started with `settings`, is proved to do what the model of the shop says, with the
-payment provider at `provider` and sessions that last for `lifetime` seconds. The proof uses only what all nodes share, whatever programs they
-run: the connections of clients are served as the model says (`httpInv`, `isApp`), connections to
-others are opened for calls of the model (`callsInv`), and the database holds the state of the model
-(`inDatabase`). It is for any users and any state at first. -/
+payment provider at `provider` and sessions that last for `lifetime` seconds. The proof uses only
+what all nodes share, whatever programs they run: the connections of clients are served as the model
+says (`httpInv`, `isApp`), connections to others are opened for calls of the model (`callsInv`), and
+the database holds the state of the model (`inDatabase`). It is for any users and any state at
+first. -/
 def Implements (provider : Bytes) (lifetime : Shop.Seconds) (program : Expr)
     (settings : Settings) : Prop :=
-  ∀ (users : Shop.Settings), users.lifetime = lifetime → ∀ (initial : Shop.State) [hG : HeapGS .hasLC serverGF]
-    (names : CallNames),
+  ∀ users : Shop.Settings, users.lifetime = lifetime →
+    ∀ (initial : Shop.State) [hG : HeapGS .hasLC serverGF] (names : CallNames),
     hG.goose_localGS.goose_go_local_context = lctx → nodeSettings serverGF = settings →
     ⊢@{IProp serverGF} httpInv Limits.default
         (Contract.ofApp (Shop.app users provider initial) names.app).toOrdered.onWire -∗
@@ -179,9 +180,9 @@ theorem Version.implements [go.Semantics] [shop.Assumptions] [shopv1.Assumptions
 /-! ## Every execution -/
 
 section any
-variable {provider : Bytes} {lifetime : Shop.Seconds} {versions : Expr → Settings → Prop} {users : Shop.Settings}
-  {initial : Shop.State} {store : KvStore} {history : List NetEvent} {dialed : List DialEvent}
-  {system : DistCfg}
+variable {provider : Bytes} {lifetime : Shop.Seconds} {versions : Expr → Settings → Prop}
+  {users : Shop.Settings} {initial : Shop.State} {store : KvStore} {history : List NetEvent}
+  {dialed : List DialEvent} {system : DistCfg}
 
 /-- What follows from the proofs of the versions, for any users and any state at first: one run of
 the model has what clients of all the nodes see, and no thread panics or gets stuck. -/

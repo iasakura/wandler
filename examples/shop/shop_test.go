@@ -298,6 +298,7 @@ func TestExpiry(t *testing.T) {
 			if got := db.get("sessions", "t"); got != "" {
 				t.Errorf("%s %s: the session that is over is %q", c.method, c.path, got)
 			}
+			check(c.method, c.path, "t", c.body, 403, forbidden)
 		}
 		// If the transaction fails, the client is not told that the session is over.
 		db.Set("sessions", "t", in(-1))

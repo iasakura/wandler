@@ -279,8 +279,8 @@ theorem placeResult_placed {tenant : TenantName} {amount : Bytes} :
 
 /-- A `PUT` of an order that is there. -/
 theorem FindsTenant.commits_placeAgain {txn : KvTxn} {token : Token} {now : Seconds}
-    {tenant : TenantName} (finds : FindsTenant settings txn token now (some tenant)) (key : OrderKey) (amount : Amount)
-    {seen text : Option (Option GoString)} {placedAmount : Bytes}
+    {tenant : TenantName} (finds : FindsTenant settings txn token now (some tenant)) (key : OrderKey)
+    (amount : Amount) {seen text : Option (Option GoString)} {placedAmount : Bytes}
     (isThere : seen.join = some placedAmount) :
     CommitsOwn (Step settings) (Stores settings)
       ((txn.read (ascii "amounts/" ++ tenant, key) seen).read (ascii "states/" ++ tenant, key)

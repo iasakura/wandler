@@ -600,7 +600,8 @@ theorem not_issued_again {past rest : List (TraceItem (app settings provider ini
     {user user' : UserName} {password password' : Password} {token : Token}
     {start start' : Seconds} {stateBefore stateBefore' : State}
     (issued : Did past loginId (.login user password start) (.issued token) stateBefore)
-    (issued' : Did rest loginId' (.login user' password' start') (.issued token) stateBefore') : False := by
+    (issued' : Did rest loginId' (.login user' password' start') (.issued token) stateBefore') :
+    False := by
   have used := issued.login_learns.later (session_lasts token user _) run issued'
   obtain ⟨_, step⟩ := Did.step run (let ⟨calls, here⟩ := issued'
     ⟨calls, List.mem_append_right _ here⟩)

@@ -2,10 +2,11 @@
 The handlers of examples/shop/shop.go follow the model of `Wandler/Examples/Shop.lean`: the
 invariant of the server, and the routes that only use the database.
 
-A route reads the clock first (`wp_look`): the model allows any time. The server keeps nothing in memory. Nobody owns the state of the model: it is in an invariant with
-what the database holds (`ownInDatabase`), and `Shop.Stores` says how the two agree. Each handler
-takes its action at the step at which its transaction commits (`wp_commit`). If the transaction
-fails, the action has the result `unavailable`.
+The server keeps nothing in memory. Nobody owns the state of the model: it is in an invariant with
+what the database holds (`ownInDatabase`), and `Shop.Stores` says how the two agree. A handler first
+reads the clock (`wp_look`), which the model lets show any time. It takes its action at the step at
+which its transaction commits (`wp_commit`). If the transaction fails, the action has the result
+`unavailable`.
 
 The route `PUT /orders/{key}`, and the server as a whole, are in
 `Wandler/Examples/ShopOrderProof.lean`.
@@ -440,7 +441,8 @@ theorem wp_login (s w : Loc) (user password : GoString) (now : w64) (Hnow : uint
   | none =>
     simp only [Option.isSome_none, Option.getD_none]
     wp_auto
-    wp_apply wp_refuse settings provider initial names s w requestId _ (.login user password (uint.nat now)) _ t _
+    wp_apply wp_refuse settings provider initial names s w requestId _
+      (.login user password (uint.nat now)) _ t _
       (Shop.commits_loginRefused (by rw [Hexpected]; exact fun h => nomatch h) _) rfl rfl
       $$ [$Hpkg $Hserver $Hw $Ht $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
@@ -451,7 +453,8 @@ theorem wp_login (s w : Loc) (user password : GoString) (now : w64) (Hnow : uint
     case neg =>
       rw [decide_false_of Hpassword]
       wp_auto
-      wp_apply wp_refuse settings provider initial names s w requestId _ (.login user password (uint.nat now)) _ t _
+      wp_apply wp_refuse settings provider initial names s w requestId _
+        (.login user password (uint.nat now)) _ t _
         (Shop.commits_loginRefused
           (by rw [Hexpected]; exact fun h => Hpassword (Option.some.inj h).symm) _) rfl rfl
         $$ [$Hpkg $Hserver $Hw $Ht $Hleft] as %response Hanswer
@@ -504,7 +507,8 @@ theorem wp_login (s w : Loc) (user password : GoString) (now : w64) (Hnow : uint
         wp_apply wp_ResponseWriter_AddHeader w (timed (uint.nat now)) ⟨go!"Set-Cookie",
           go!"token=" ++ token ++ go!"; Path=/; HttpOnly; SameSite=Strict"⟩
           ((Wandler.Field.addable_lower _).1 (by
-            rw [Hname]; exact (Hvalid.2 _ (List.mem_cons_of_mem _ (List.mem_singleton.2 rfl))).1)) $$ [$Hw] as Hw
+            rw [Hname]; exact (Hvalid.2 _ (List.mem_cons_of_mem _ (List.mem_singleton.2 rfl))).1))
+          $$ [$Hw] as Hw
         rw [Hname]
         wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
         iapply HΦ $$ %((Shop.Result.issued token).responseAt (uint.nat now))
@@ -625,7 +629,8 @@ theorem wp_read (s w : Loc) (token key : GoString) (now : w64) :
       wp_if_destruct
       · rw [Hif, isOrder (.settled .declined) Hif]
         wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-        iapply HΦ $$ %((Shop.Result.order ⟨placedAmount, (.settled .declined)⟩).responseAt (uint.nat now))
+        iapply HΦ $$
+          %((Shop.Result.order ⟨placedAmount, (.settled .declined)⟩).responseAt (uint.nat now))
         iframe
         ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
       · rename_i notPlaced notPaid
