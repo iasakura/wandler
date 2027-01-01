@@ -28,7 +28,7 @@ theorem hpack_unique : hpack.Unique := fun h h' => Hpack.IsFieldBlock.unique h h
 
 /-- What `receive` reads a block of the client with is the decoder of
 `Wandler/Http/Hpack/Decode.lean`. -/
-theorem decode_hpack (table : Hpack.Table) (block : Bytes) :
+theorem decode_hpack (table : hpack.Table) (block : Bytes) :
     decode hpack table block = Hpack.decode serverSettings.headerTableSize table block := by
   cases read : Hpack.decode serverSettings.headerTableSize table block with
   | none =>
