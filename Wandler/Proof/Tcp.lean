@@ -1,0 +1,106 @@
+/-
+The functions of package tcp, as the proofs of the server use them: what they do with the framework's
+invariant.
+-/
+module
+
+public import Wandler.Framework.Steps
+public import Wandler.Http.Loop
+public import Wandler.Proof.Base
+
+@[expose] public section
+
+noncomputable section
+
+namespace Perennial
+
+open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
+
+section proof
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
+variable [go_gctx : GoGlobalContext]
+variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
+variable [sem : go.Semantics]
+variable [package_sem : github_com.iasakura.wandler.Assumptions]
+
+namespace github_com.iasakura.wandler
+
+theorem wp_Listen (addr : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! tcp.Listen)) (Val #addr))
+    {{ (l : w64) (ok : Bool), RET (PairV #l #ok); True }} := by
+  wp_start
+  iapply wp_tcpListen
+  iintro %l %ok
+  iapply HΦ
+  itrivial
+
+theorem wp_CloseListener (l : w64) :
+    {{ (True : IProp GF) }} (App (Val (@! tcp.CloseListener)) (Val #l)) {{ RET #(); True }} := by
+  wp_start
+  iapply HΦ
+  itrivial
+
+theorem wp_Accept (C : Contract GF) (γ : GName) (l : w64) :
+    {{ httpInvAt γ C }} (App (Val (@! tcp.Accept)) (Val #l))
+    {{ (c : w64) (ok : Bool), RET (PairV #c #ok); if ok then ownConn γ c [] [] else True }} := by
+  wp_start as #Hinv
+  iapply wp_httpAccept C γ l Φ $$ Hinv
+  isplit
+  · iapply HΦ $$ %(W64 0) %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    itrivial
+  · iintro %c Hc
+    iapply HΦ $$ %c %true
+    simp only [↓reduceIte]
+    iexact Hc
+
+theorem wp_Read (C : Contract GF) (γ : GName) (c max : w64) (rs ss : Bytes) :
+    {{ httpInvAt γ C ∗ ownConn γ c rs ss }}
+      (App (App (Val (@! tcp.Read)) (Val #c)) (Val #max))
+    {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
+        if ok then ownConn γ c (rs ++ d) ss ∗
+          [∗list] k ↦ m ∈ newRequests rs d, C.given ⟨c, (requests rs).length + k⟩ m
+        else ownConn γ c rs ss }} := by
+  wp_start as ⟨#Hinv, Hc⟩
+  iapply wp_httpRead C γ c max rs ss Φ $$ Hinv Hc
+  isplit
+  · iintro Hc
+    iapply HΦ $$ %(go!"") %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    iexact Hc
+  · iintro %d - Hc Hgiven
+    iapply HΦ $$ %d %true
+    simp only [↓reduceIte]
+    iframe
+
+theorem wp_Write (C : Contract GF) (γ : GName) (c : w64) (rs ss : Bytes) (n : Nat)
+    (m : Option Wandler.Request) (v : Response) (closing : Bool) (hv : v.Valid) (hss : Settled ss)
+    (hn : (messages Wandler.parseResponse parseResponse_stable.lt ss).length = n)
+    (hm : (requests rs)[n]? = some m) :
+    {{ httpInvAt γ C ∗ ownConn γ c rs ss ∗ C.owed ⟨c, n⟩ v m }}
+      (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(v.render closing : GoString)))
+    {{ (ok : Bool), RET #ok;
+        if ok then ownConn γ c rs (ss ++ v.render closing) else True }} := by
+  wp_start as ⟨#Hinv, Hc, Howed⟩
+  iapply wp_httpRespond C γ c rs ss n m v closing hv hss hn hm Φ $$ Hinv Hc Howed
+  isplit
+  · iintro Hc
+    iapply HΦ $$ %true
+    simp only [↓reduceIte]
+    iexact Hc
+  · iapply HΦ $$ %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    itrivial
+
+theorem wp_Close (C : Contract GF) (γ : GName) (c : w64) :
+    {{ httpInvAt γ C }} (App (Val (@! tcp.Close)) (Val #c)) {{ RET #(); (True : IProp GF) }} := by
+  wp_start as #Hinv
+  iapply wp_httpClose C γ c Φ $$ Hinv
+  iapply HΦ
+  itrivial
+
+end github_com.iasakura.wandler
+
+end proof
+
+end Perennial

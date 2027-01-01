@@ -27,6 +27,9 @@ noncomputable def Listen [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def AddListener [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.AddListener"
 
+noncomputable def CloseListener [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.CloseListener"
+
 noncomputable def Accept [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Accept"
 
@@ -80,12 +83,14 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
 
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   Listen_unfold : FuncUnfold Listen [] Listen.impl
+  CloseListener_unfold : FuncUnfold CloseListener [] CloseListener.impl
   Accept_unfold : FuncUnfold Accept [] Accept.impl
   Read_unfold : FuncUnfold Read [] Read.impl
   Write_unfold : FuncUnfold Write [] Write.impl
   Close_unfold : FuncUnfold Close [] Close.impl
 
 attribute [instance] Assumptions.Listen_unfold
+  Assumptions.CloseListener_unfold
   Assumptions.Accept_unfold
   Assumptions.Read_unfold
   Assumptions.Write_unfold

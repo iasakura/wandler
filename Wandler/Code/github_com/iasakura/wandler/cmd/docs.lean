@@ -36,10 +36,13 @@ noncomputable def hex [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def random [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/docs.random"
 
+noncomputable def waitForSignal [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/cmd/docs.waitForSignal"
+
 noncomputable def fail [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/docs.fail"
 
-/-- go: main.go:20:6 -/
+/-- go: main.go:25:6 -/
 noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Seq (App (Val exceptionDo)
@@ -72,6 +75,16 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (CompositeLiteral (go.GoType.MapType _root_.Perennial.github_com.iasakura.wandler.examples.docs.Access.ty go.bool)))) (LiteralValue [(KeyedElement (some (KeyLiteralValue [(KeyedElement (some (KeyField go!"Doc")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"User")) (ElementExpression go.string (Var "$v1")))])) (ElementExpression go.bool (Var "$v2")))])))))
   (Let "readers" (App (Val (GoInstruction (GoAlloc (go.GoType.MapType _root_.Perennial.github_com.iasakura.wandler.examples.docs.Access.ty go.bool)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.MapType _root_.Perennial.github_com.iasakura.wandler.examples.docs.Access.ty go.bool)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$go" (Lam BAnon
+  (Seq (App (Val exceptionDo)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "l"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.CloseListener []))) (Val #())) (Var "$a0"))))))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (FuncResolve waitForSignal []))) (Val #())) (Val #())))))
+  (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "l"))
   (Let "$a1" (App (Val (GoInstruction (Convert (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.examples.docs.Server.ty) _root_.Perennial.github_com.iasakura.wandler.Handler.ty))) (Let "$a0" (App (Val (GoInstruction (FuncResolve newToken []))) (Val #()))
@@ -80,6 +93,9 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a3" (App (Val (GoInstruction (GoLoad (go.GoType.MapType _root_.Perennial.github_com.iasakura.wandler.examples.docs.Access.ty go.bool)))) (Var "readers"))
   (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.examples.docs.New []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")))))))
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Serve []))) (Val #())) (Var "$a0")) (Var "$a1")))))))
+  (App (Val doExecute)
+  (Fork
+  (App (Var "$go") (Val #()))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.MapType _root_.Perennial.github_com.iasakura.wandler.examples.docs.Access.ty go.bool)))) (Pair (Var "readers") (Var "$r0")))))))))
   (App (Val doExecute)
@@ -103,7 +119,7 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- newToken returns 128 random bits in hexadecimal.
 
-    go: main.go:33:6 -/
+    go: main.go:42:6 -/
 noncomputable def newToken.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -118,7 +134,7 @@ noncomputable def newToken.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- go: main.go:37:6 -/
+/-- go: main.go:46:6 -/
 noncomputable def hex.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -180,6 +196,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   newToken_unfold : FuncUnfold newToken [] newToken.impl
   hex_unfold : FuncUnfold hex [] hex.impl
   random_unfold : FuncUnfold random [] random.impl
+  waitForSignal_unfold : FuncUnfold waitForSignal [] waitForSignal.impl
   fail_unfold : FuncUnfold fail [] fail.impl
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
   import_docs_Assumption : _root_.Perennial.github_com.iasakura.wandler.examples.docs.Assumptions
@@ -189,6 +206,7 @@ attribute [instance] Assumptions.main_unfold
   Assumptions.newToken_unfold
   Assumptions.hex_unfold
   Assumptions.random_unfold
+  Assumptions.waitForSignal_unfold
   Assumptions.fail_unfold
   Assumptions.import_wandler_Assumption
   Assumptions.import_docs_Assumption

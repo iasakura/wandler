@@ -4,6 +4,7 @@ module
 public import Perennial.Proof.ProofPrelude
 public import Wandler.ManualProof.github_com.iasakura.wandler
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.tcp
+public import Perennial.GeneratedProof.sync
 public import Perennial.Golang.Theory
 public import Wandler.Code.github_com.iasakura.wandler
 
@@ -165,6 +166,137 @@ noncomputable instance Request_access_store_Body (l : Loc) (v : github_com.iasak
 
 end def_
 end Request
+
+namespace server
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.Assumptions]
+
+noncomputable instance server_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.server where
+  typedPointstoDef l v dq := iprop(
+    "mu" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"mu" l) v.mu' dq ∗
+    "stopping" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"stopping" l) v.stopping' dq ∗
+    "conns" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"conns" l) v.conns' dq ∗
+    "ended" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"ended" l) v.ended' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance server_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.server github_com.iasakura.wandler.server.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance server_access_load_mu (l : Loc) (v : github_com.iasakura.wandler.server) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"mu" l) v.mu' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"mu" l) v.mu' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance server_access_store_mu (l : Loc) (v : github_com.iasakura.wandler.server) (mu' : _root_.Perennial.sync.Mutex) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"mu" l) v.mu' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"mu" l) mu' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with mu' := mu' } : github_com.iasakura.wandler.server) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance server_access_load_stopping (l : Loc) (v : github_com.iasakura.wandler.server) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"stopping" l) v.stopping' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"stopping" l) v.stopping' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance server_access_store_stopping (l : Loc) (v : github_com.iasakura.wandler.server) (stopping' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"stopping" l) v.stopping' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"stopping" l) stopping' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with stopping' := stopping' } : github_com.iasakura.wandler.server) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance server_access_load_conns (l : Loc) (v : github_com.iasakura.wandler.server) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"conns" l) v.conns' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"conns" l) v.conns' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance server_access_store_conns (l : Loc) (v : github_com.iasakura.wandler.server) (conns' : GoMap) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"conns" l) v.conns' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"conns" l) conns' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with conns' := conns' } : github_com.iasakura.wandler.server) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance server_access_load_ended (l : Loc) (v : github_com.iasakura.wandler.server) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"ended" l) v.ended' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"ended" l) v.ended' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance server_access_store_ended (l : Loc) (v : github_com.iasakura.wandler.server) (ended' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"ended" l) v.ended' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.server go!"ended" l) ended' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with ended' := ended' } : github_com.iasakura.wandler.server) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end server
+
+namespace conn
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.Assumptions]
+
+noncomputable instance conn_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.conn where
+  typedPointstoDef l v dq := iprop(
+    "number" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.conn go!"number" l) v.number' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance conn_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.conn github_com.iasakura.wandler.conn.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance conn_access_load_number (l : Loc) (v : github_com.iasakura.wandler.conn) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.conn go!"number" l) v.number' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.conn go!"number" l) v.number' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance conn_access_store_number (l : Loc) (v : github_com.iasakura.wandler.conn) (number' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.conn go!"number" l) v.number' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.conn go!"number" l) number' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with number' := number' } : github_com.iasakura.wandler.conn) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end conn
 
 namespace ResponseWriter
 section def_

@@ -115,10 +115,12 @@ theorem inv_response {H : List Event} {c : Conn} {n : Nat} {v : Response} (m : O
 
 variable (γ : GName)
 
-/-- Accepting a connection: whoever accepts it owns it. -/
+/-- Accepting a connection: whoever accepts it owns it. If it fails, nothing happens. -/
 theorem http_accept :
     ⊢ httpInvAt γ C ={⊤,∅}=∗ ∃ h, tcpHist h ∗
-      ∀ c, ⌜Fresh h c⌝ -∗ tcpHist (h ++ [.accept c]) ={∅,⊤}=∗ ownConn (GF := GF) γ c [] [] := by
+      ((tcpHist h ={∅,⊤}=∗ True) ∧
+       (∀ c, ⌜Fresh h c⌝ -∗ tcpHist (h ++ [.accept c]) ={∅,⊤}=∗
+         ownConn (GF := GF) γ c [] [])) := by
   unfold httpInvAt httpState
   iintro #Hinv
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
@@ -127,6 +129,16 @@ theorem http_accept :
   iintro Hmask
   iexists h
   iframe Hh
+  isplit
+  · iintro Hh
+    imod Hmask
+    imod Hclose $$ [Hh HM HC] with -
+    · inext
+      iexists h, M
+      iframe Hh HM HC
+      ipureintro; exact ⟨Ht, Hwf⟩
+    imodintro
+    itrivial
   iintro %c %Hc Hh
   have hM : M.lookup c = none := by
     rcases Ht c with ⟨-, h1⟩ | ⟨h1, -⟩
@@ -361,7 +373,8 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable (C : Contract GF) (γ : GName)
 
 theorem wp_httpAccept (l : w64) (Φ : val → IProp GF) :
-    ⊢ httpInvAt γ C -∗ (∀ c : w64, ownConn γ c [] [] -∗ Φ #c) -∗
+    ⊢ httpInvAt γ C -∗
+      (Φ (PairV #(W64 0) #false) ∧ (∀ c : w64, ownConn γ c [] [] -∗ Φ (PairV #c #true))) -∗
       WP (ExternalOp tcpExt.name "Accept" (Val #l)) {{ Φ }} := by
   iintro #Hinv HΦ
   iapply wp_tcpAccept
@@ -370,10 +383,19 @@ theorem wp_httpAccept (l : w64) (Φ : val → IProp GF) :
   imodintro
   iexists h
   iframe Hh
-  iintro %c %Hc Hh
-  imod Hdone $$ %c %Hc Hh with Hc
-  imodintro
-  iapply HΦ $$ Hc
+  isplit
+  · iintro Hh
+    icases Hdone with ⟨Hdone, -⟩
+    imod Hdone $$ Hh with -
+    imodintro
+    icases HΦ with ⟨HΦ, -⟩
+    iexact HΦ
+  · iintro %c %Hc Hh
+    icases Hdone with ⟨-, Hdone⟩
+    imod Hdone $$ %c %Hc Hh with Hc
+    imodintro
+    icases HΦ with ⟨-, HΦ⟩
+    iapply HΦ $$ Hc
 
 theorem wp_httpRead (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
     ⊢ httpInvAt γ C -∗ ownConn γ c rs ss -∗
