@@ -93,8 +93,8 @@ def oldReq : Request :=
 #guard refused "GET /a HTTP/1.0\r\nHost: x\r\nHost: x\r\n\r\n"
 #guard refused "GET /a HTTP/1.0\r\nHost: a b\r\n\r\n"
 
-/-! Chunked bodies (RFC 9112, 7.1): the body is the data of the chunks. Chunk extensions, trailer
-fields, other transfer codings and HTTP/1.0 with a transfer coding are refused. -/
+/-! Chunked bodies (RFC 9112, 7.1): the body is the data of the chunks. Chunk extensions and trailer
+fields are dropped. Other transfer codings and HTTP/1.0 with a transfer coding are refused. -/
 
 def chunked : String := "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: Chunked\r\n\r\n"
 
@@ -110,8 +110,20 @@ def bodyOf (s : String) : Option (Bytes × Bytes) :=
 #guard parseRequest (ascii (chunked ++ "3\r\nabc\r\n0\r\n")) = .more
 #guard parseRequest (ascii (chunked ++ "3\r\nab")) = .more
 #guard refused (chunked ++ "3\r\nabcd\r\n0\r\n\r\n")
-#guard refused (chunked ++ "3;a=b\r\nabc\r\n0\r\n\r\n")
-#guard refused (chunked ++ "0\r\nX: y\r\n\r\n")
+#guard bodyOf (chunked ++ "3;a=b\r\nabc\r\n0\r\n\r\n") = some (ascii "abc", [])
+#guard bodyOf (chunked ++ "3 ;\ta = \"b;\\\"\" ;c\r\nabc\r\n0;d\r\n\r\nrest") = some (ascii "abc", ascii "rest")
+#guard refused (chunked ++ "3;\r\nabc\r\n0\r\n\r\n")
+#guard refused (chunked ++ "3 \r\nabc\r\n0\r\n\r\n")
+#guard refused (chunked ++ "3;a=\"b\r\nabc\r\n0\r\n\r\n")
+#guard parseRequest (ascii (chunked ++ "3;a=b")) = .more
+#guard bodyOf (chunked ++ "00000000000000003\r\nabc\r\n0\r\n\r\n") = some (ascii "abc", [])
+#guard bodyOf (chunked ++ "0\r\nX: y\r\nContent-Length: 9\r\n\r\nrest") = some ([], ascii "rest")
+#guard parseRequest (ascii (chunked ++ "0\r\nX: y\r\n")) = .more
+#guard refused (chunked ++ "0\r\nX y\r\n\r\n")
+-- a trailer field is not a field of the request
+#guard match parseRequest (ascii (chunked ++ "0\r\nX: y\r\n\r\n")) with
+  | .done r _ => r.fields.map (·.name) = [ascii "Host", ascii "Transfer-Encoding"]
+  | _ => false
 #guard refused "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n"
 #guard refused "POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
 

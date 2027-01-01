@@ -1,10 +1,11 @@
 package wandler
 
-// Limits on a request; larger ones are refused. They are maxHead and maxBody in
+// Limits on a request; larger ones are refused. They are maxHead, maxBody and maxOverhead in
 // Wandler/Http/Message.lean.
 const (
-	maxHead uint64 = 65536
-	maxBody uint64 = 1048576
+	maxHead     uint64 = 65536
+	maxBody     uint64 = 1048576
+	maxOverhead uint64 = 1048576 // the bytes of a chunked body that are not its data
 )
 
 // A Field is a header field.
@@ -227,17 +228,24 @@ func bodyLength(fields []Field) (uint64, bool, bool) {
 
 // readChunked reads a chunked body at the start of s (RFC 9112, section 7.1). When the verdict
 // is complete it returns the data of the chunks and the bytes after the body. Chunk extensions
-// and trailer fields are refused, and so is data of more than maxBody bytes. The data is
-// collected in a byte slice: joining strings would copy the data once for every chunk.
+// and trailer fields are checked and dropped. Data of more than maxBody bytes is refused, and so
+// are more than maxOverhead bytes that are not data: left is how many more there may be. The data
+// is collected in a byte slice: joining strings would copy the data once for every chunk.
 func readChunked(s string) (uint64, string, string) {
 	var body []byte
+	left := maxOverhead
 	for {
-		verdict, n, rest := chunkSize(s)
+		verdict, line, rest := nextLine(s, left)
 		if verdict != complete {
 			return verdict, "", ""
 		}
+		left -= uint64(len(line)) + 2
+		n, ok := chunkSize(line)
+		if !ok {
+			return refused, "", ""
+		}
 		if n == 0 {
-			return chunkedEnd(string(body), rest)
+			return chunkedEnd(string(body), rest, left)
 		}
 		if n > maxBody-uint64(len(body)) {
 			return refused, "", ""
@@ -245,57 +253,53 @@ func readChunked(s string) (uint64, string, string) {
 		if uint64(len(rest)) < n+2 {
 			return needMore, "", ""
 		}
-		if rest[n] != '\r' || rest[n+1] != '\n' {
+		if rest[n] != '\r' || rest[n+1] != '\n' || left < 2 {
 			return refused, "", ""
 		}
+		left -= 2
 		body = append(body, []byte(rest[:n])...)
 		s = rest[n+2:]
 	}
 }
 
-// chunkSize reads the first line of a chunk: at most 16 hexadecimal digits, then CRLF. It
-// returns the value of the digits and what follows the line.
-func chunkSize(s string) (uint64, uint64, string) {
-	end := uint64(len(s))
+// chunkSize returns the size in the first line of a chunk: hexadecimal digits, possibly with chunk
+// extensions after them. It returns false if the line is not valid, or the size is more than
+// maxBody.
+func chunkSize(line string) (uint64, bool) {
+	end := uint64(len(line))
 	n := uint64(0)
 	i := uint64(0)
-	for i < end && isHex(s[i]) {
-		if i == 16 {
-			return refused, 0, ""
+	for i < end && isHex(line[i]) {
+		n = n*16 + hexValue(line[i])
+		if n > maxBody {
+			return 0, false
 		}
-		n = n*16 + hexValue(s[i])
 		i++
 	}
-	if i == end {
-		return needMore, 0, ""
+	if i == 0 || !isChunkExt(line[i:]) {
+		return 0, false
 	}
-	if s[i] != '\r' {
-		return refused, 0, ""
-	}
-	if i+1 == end {
-		return needMore, 0, ""
-	}
-	if s[i+1] != '\n' || i == 0 {
-		return refused, 0, ""
-	}
-	return complete, n, s[i+2:]
+	return n, true
 }
 
-// chunkedEnd reads what follows the last chunk: an empty line, as trailer fields are refused.
-func chunkedEnd(body string, s string) (uint64, string, string) {
-	if s == "" {
-		return needMore, "", ""
+// chunkedEnd reads what follows the last chunk: trailer fields, which are dropped, and an empty
+// line. left is how many bytes they may have. body is the data of the chunks.
+func chunkedEnd(body string, s string, left uint64) (uint64, string, string) {
+	for {
+		verdict, line, rest := nextLine(s, left)
+		if verdict != complete {
+			return verdict, "", ""
+		}
+		if line == "" {
+			return complete, body, rest
+		}
+		_, ok := parseField(line)
+		if !ok {
+			return refused, "", ""
+		}
+		left -= uint64(len(line)) + 2
+		s = rest
 	}
-	if s[0] != '\r' {
-		return refused, "", ""
-	}
-	if uint64(len(s)) == 1 {
-		return needMore, "", ""
-	}
-	if s[1] != '\n' {
-		return refused, "", ""
-	}
-	return complete, body, s[2:]
 }
 
 // hexValue is the value of a hexadecimal digit.
