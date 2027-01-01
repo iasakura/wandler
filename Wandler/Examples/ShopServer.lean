@@ -200,7 +200,6 @@ theorem examples_shop_initialize' [github_com.iasakura.wandler.examples.shop.Ass
   iframe Hown
   iintro Hown
   wp_auto
-  wp_apply wandler.tcp.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
   wp_apply kv.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hkv⟩
   wp_apply wandler.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
   iframe Hown

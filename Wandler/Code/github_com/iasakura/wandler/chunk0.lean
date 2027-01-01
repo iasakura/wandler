@@ -316,6 +316,12 @@ noncomputable def isH2Trailer [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def h2ResponseFields [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.h2ResponseFields"
 
+noncomputable def AskLine [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.AskLine"
+
+noncomputable def readAnswerLine [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.readAnswerLine"
+
 noncomputable def refusal [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.refusal"
 

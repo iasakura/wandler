@@ -2,9 +2,10 @@
 The handlers of examples/shop/shop.go follow the model of `Wandler/Examples/Shop.lean`: the route
 `PUT /orders/{key}`, and the server as a whole.
 
-A `PUT` is up to three steps, as in the model. `wp_place` places the order in a transaction.
-`wp_ask` is a whole call of the payment provider, from `Dial` to `CloseDialed`. `wp_settle` settles
-the order in a second transaction, which may find that another request has settled it before.
+A `PUT` is up to three steps, as in the model. `wp_place` places the order in a transaction. Then
+the handler asks the payment provider with `wandler.AskLine`, whose rule is `wp_AskLine`
+(`Wandler/Proof/AskLine.lean`). `wp_settle` settles the order in a second transaction, which may find
+that another request has settled it before.
 
 `isServer_isHandler` says that the server is a handler for the contract of the model, and `wp_New`
 that `New` makes such a server.
@@ -12,7 +13,7 @@ that `New` makes such a server.
 module
 
 public import Wandler.Examples.ShopProof
-public import Wandler.Proof.Dial
+public import Wandler.Proof.AskLine
 public import Wandler.Proof.Url
 
 @[expose] public section
@@ -191,134 +192,6 @@ theorem wp_isAmount (amount : GoString) :
         rcases List.mem_append.1 mem with mem | mem
         · exact Hpre byte mem
         · rw [List.mem_singleton.1 mem]; exact isDigit_iff.2 ⟨notBelow, Hif⟩
-
-/-! ## The call of the provider -/
-
-section call
-variable {State Action Result : Type} [Pos.Countable State] [Pos.Countable Result]
-variable {initial : State} {step : State → Action → Result → State → Prop}
-  {procedure : Wandler.Request → Procedure (CallAction Action) (CallResult Result)}
-variable (names : CallNames)
-
-theorem wp_readLine (c : w64) (call : Call) (number : Nat) (sent : Bytes) :
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
-        callsInv State names ∗ onCall names c call number sent [] }}
-      (App (Val (@! readLine)) (Val #c))
-    {{ (line : GoString) (ok : Bool), RET (PairV #line #ok);
-        ∃ received : Bytes, ⌜line = if ok then received else []⌝ ∗
-          onCall names c call number sent received }} := by
-  wp_start as ⟨#Hcalls, Hcall⟩
-  wp_auto
-  ihave HI : (∃ line : GoString, "line" ∷ line_ptr ↦ line ∗
-      "Hcall" ∷ onCall names c call number sent line : IProp GF) $$ [line Hcall]
-  · iexists []
-    iframe
-  wp_for HI
-  wp_apply wp_string_len as %Hl
-  by_cases short : line.length < 100
-  · rw [decide_true_of (P := uint.Z (W64 (line.length : Int)) < uint.Z (W64 100)) (by word),
-      loop_true]
-    wp_auto
-    wp_apply tcp.wp_ReadDialed names c (W64 100) call number sent line $$ [$Hcalls $Hcall]
-      as %data %ok Hread
-    cases ok with
-    | false =>
-      wp_auto
-      wp_for_post
-      iapply HΦ $$ %(go!"") %false
-      iexists line
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      iframe Hread
-    | true =>
-    simp only [↓reduceIte]
-    icases Hread with ⟨%got, Hcall⟩
-    wp_auto
-    wp_apply wp_string_len as %Hdata
-    obtain ⟨before, last, rfl⟩ : ∃ before last, data = before ++ [last] :=
-      ⟨data.dropLast, data.getLast got.1, (List.dropLast_concat_getLast got.1).symm⟩
-    have Hlength : before.length + 1 ≤ 100 := by simpa using got.2
-    rw [byte_at_word (k := before.length) (b := last)
-      (by simp only [List.length_append, List.length_cons, List.length_nil]; word) (by simp)]
-    wp_auto
-    wp_if_destruct
-    · wp_for_post
-      iapply HΦ $$ %(line ++ (before ++ [W8 10])) %true
-      iexists line ++ (before ++ [W8 10])
-      iframe Hcall
-      ipureintro; rfl
-    · wp_for_post
-      iframe
-      iexists line ++ (before ++ [last])
-      iframe
-  · rw [decide_false_of (P := uint.Z (W64 (line.length : Int)) < uint.Z (W64 100)) (by word),
-      loop_false]
-    wp_auto
-    iapply HΦ $$ %(go!"") %false
-    iexists line
-    iframe Hcall
-    ipureintro; rfl
-
-/-- A whole call: what is left to do after it is what the model does with the answer. Without an
-answer, `ask` returns the empty string. -/
-theorem wp_ask (requestId : ReqId) (address message : GoString)
-    (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
-        callsInv State names ∗ (App.withCalls initial step procedure).isApp names.app ∗
-        (App.withCalls initial step procedure).remaining names.app requestId
-          (.ask ⟨address, message⟩ next) }}
-      (App (App (Val (@! ask)) (Val #address)) (Val #message))
-    {{ (answer : Option Bytes), RET (PairV #(answer.getD []) #answer.isSome);
-        (App.withCalls initial step procedure).remaining names.app requestId (next answer) }} := by
-  wp_start as ⟨#Hcalls, #Happ, Hleft⟩
-  have noAnswer : (PairV #(go!"") #false : val) =
-      PairV #((none : Option Bytes).getD []) #(none : Option Bytes).isSome := rfl
-  wp_auto
-  wp_apply tcp.wp_Dial names requestId ⟨address, message⟩ next $$ [$Hcalls $Happ $Hleft]
-    as %c %ok Hleft
-  cases ok with
-  | false =>
-    wp_auto
-    rw [noAnswer]
-    iapply HΦ $$ %none
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    iexact Hleft
-  | true =>
-  simp only [↓reduceIte]
-  icases Hleft with ⟨%number, Hcall, Hleft⟩
-  wp_auto
-  wp_apply tcp.wp_WriteDialed names c message ⟨address, message⟩ number [] [] (by simp)
-    $$ [$Hcalls $Hcall] as %ok ⟨%sent, %whole, Hcall⟩
-  cases ok with
-  | false =>
-    wp_auto
-    imod App.failCall names requestId c _ number _ _ next $$ Hcalls Happ Hcall Hleft with Hleft
-    wp_apply tcp.wp_CloseDialed names c $$ [$Hcalls]
-    rw [noAnswer]
-    iapply HΦ $$ %none
-    iexact Hleft
-  | true =>
-  rw [show sent = message from whole rfl]
-  wp_auto
-  wp_apply wp_readLine names c ⟨address, message⟩ number _ $$ [$Hcalls $Hcall]
-    as %line %ok ⟨%received, %same, Hcall⟩
-  subst same
-  cases ok with
-  | false =>
-    imod App.failCall names requestId c _ number _ _ next $$ Hcalls Happ Hcall Hleft with Hleft
-    wp_apply tcp.wp_CloseDialed names c $$ [$Hcalls]
-    rw [noAnswer]
-    iapply HΦ $$ %none
-    iexact Hleft
-  | true =>
-    imod App.answerCall names requestId c ⟨address, message⟩ number _ next
-      $$ Hcalls Happ Hcall Hleft with Hleft
-    wp_apply tcp.wp_CloseDialed names c $$ [$Hcalls]
-    rw [show (PairV #received #true : val) =
-      PairV #((some received).getD []) #(some received).isSome from rfl]
-    iapply HΦ $$ %(some received)
-    iexact Hleft
-
-end call
 
 /-! ## The transactions -/
 
@@ -733,10 +606,9 @@ theorem serveOrder_does (s : Loc) :
   rw [Hprovider, show Shop.chargeCall provider tenant key request.body = ⟨provider,
     go!"charge " ++ tenant ++ go!" " ++ key ++ go!" " ++ request.body ++ go!"\n"⟩ from rfl]
   icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
-  wp_apply wp_ask (initial := initial) (step := Shop.Step settings)
-    (procedure := routedProcedure (Shop.routes provider)) names requestId provider _
-    (Shop.settleProcedure tenant key)
-    $$ [$Hpkg $Hcalls $Happ $Hleft] as %answer Hleft
+  ihave #Hasks := App.mayAsk_request names requestId $$ Hcalls Happ
+  wp_apply wandler.wp_AskLine (State := Shop.State) names _ provider _
+    (Shop.settleProcedure tenant key) $$ [$Hasks $Hleft] as %answer Hleft
   rw [settleProcedure_eq]
   generalize answer.getD [] = answer
   by_cases isPaid : answer = ascii "paid\n"

@@ -654,6 +654,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   h2ExpectsContinue_unfold : FuncUnfold h2ExpectsContinue [] h2ExpectsContinue.impl
   isH2Trailer_unfold : FuncUnfold isH2Trailer [] isH2Trailer.impl
   h2ResponseFields_unfold : FuncUnfold h2ResponseFields [] h2ResponseFields.impl
+  AskLine_unfold : FuncUnfold AskLine [] AskLine.impl
+  readAnswerLine_unfold : FuncUnfold readAnswerLine [] readAnswerLine.impl
   refusal_unfold : FuncUnfold refusal [] refusal.impl
   parseHead_unfold : FuncUnfold parseHead [] parseHead.impl
   resolveTarget_unfold : FuncUnfold resolveTarget [] resolveTarget.impl
@@ -799,6 +801,8 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.h2ExpectsContinue_unfold
   Assumptions.isH2Trailer_unfold
   Assumptions.h2ResponseFields_unfold
+  Assumptions.AskLine_unfold
+  Assumptions.readAnswerLine_unfold
   Assumptions.refusal_unfold
   Assumptions.parseHead_unfold
   Assumptions.resolveTarget_unfold
