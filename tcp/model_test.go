@@ -31,13 +31,25 @@ func startsWith(text string, a, b []string) bool {
 // that Read has returned are the start of what the client has sent, and stay so, and what the client
 // receives is the start of what was written. When Close has returned, nothing is received or sent.
 func TestReadWriteClose(t *testing.T) {
-	l := listen(t)
-	n := tcp.AddListener(l)
+	t.Run("TCP", func(t *testing.T) {
+		l := listen(t)
+		testReadWriteClose(t, tcp.AddListener(l), func() (net.Conn, error) {
+			return net.Dial("tcp", l.Addr().String())
+		})
+	})
+	t.Run("TLS", func(t *testing.T) {
+		n, addr, config := listenTLS(t)
+		testReadWriteClose(t, n, func() (net.Conn, error) { return dialRaw(addr, config) })
+	})
+}
+
+// testReadWriteClose is TestReadWriteClose for the clients that dial makes of the listener n.
+func testReadWriteClose(t *testing.T, n uint64, dial func() (net.Conn, error)) {
 	defer tcp.CloseListener(n)
 	const connections, size = 64, 300_000
 	var all sync.WaitGroup
 	for i := range connections {
-		client, err := net.Dial("tcp", l.Addr().String())
+		client, err := dial()
 		if err != nil {
 			t.Fatal(err)
 		}

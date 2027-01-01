@@ -14,10 +14,12 @@
 // In the model the steps of all goroutines come one after the other. Here calls for one connection may
 // run at the same time. The steps are these, each at a moment between the start and the end of its call:
 //   - Accept gives out a number when the table has the connection. Nobody knows the number before.
-//   - Read and Write receive and send when the operating system does.
-//   - Close closes when the operating system has closed the connection. It waits for the calls of Read and
-//     Write that are using the connection, and lets them fail. So what they receive or send comes before
-//     that moment, and a call that starts after Close has returned fails: it finds no connection.
+//   - Read receives at a moment when the data has arrived, and Write sends when the operating system takes
+//     the data.
+//   - Close closes when the operating system has closed the connection. After that nothing arrives, and
+//     nothing is taken. A Read or a Write that has not returned then has found the connection before Close
+//     took it out of the table, so what it receives or sends has its moment before. A call that starts
+//     after Close has returned finds no connection and fails.
 //
 // What Read returns is a copy that nothing writes to, and nothing writes to the data of Write.
 package tcp
