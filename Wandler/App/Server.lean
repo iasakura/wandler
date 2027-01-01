@@ -2,9 +2,9 @@
 What the theorems about executions use of the framework.
 
 `Serve` keeps `httpInv`, which is about the history `httpOf`, and `ServeAll` keeps `httpInvAll`,
-which is about `historyOf`. The theorems about the executions of a program are the same for both, and
-so are their proofs. `HttpServer` has what these proofs use of either: how the HTTP history is read
-off the octets, and four facts about the invariant. `HttpServer.http1` is the one of `Serve`, and
+which is about `historyOf`. The theorems about the executions of a program are the same for both,
+and so are their proofs. `HttpServer` has what these proofs use of either: how the HTTP history is
+read off the octets, and four facts about the invariant. `HttpServer.http1` is the one of `Serve`, and
 `HttpServer.all` in `Wandler/App/ServerAll.lean` that of `ServeAll`.
 -/
 module
