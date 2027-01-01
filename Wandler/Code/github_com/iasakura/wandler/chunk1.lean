@@ -2051,7 +2051,7 @@ noncomputable def joinCookies.impl [GooseExts] [GoGlobalContext] : val :=
   (Seq (App (Val exceptionDo)
   (Let "fields" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Field.ty)))) (Var "fields"))
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "fields"))
-  (App (App (Val (GoInstruction (FuncResolve cookieValue []))) (Val #())) (Var "$a0")))
+  (App (App (Val (GoInstruction (FuncResolve allCookies []))) (Val #())) (Var "$a0")))
   (Let "cookies" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "out" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Field.ty)))) (Val #())))
@@ -2104,10 +2104,10 @@ noncomputable def joinCookies.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "cookies") (Var "$r0")))))))))
   (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "$res0")))))
 
-/-- cookieValue is the values of the fields called cookie, with "; " between them.
+/-- allCookies is the values of the fields called cookie, with "; " between them.
 
     go: h2message.go:193:6 -/
-noncomputable def cookieValue.impl [GooseExts] [GoGlobalContext] : val :=
+noncomputable def allCookies.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "fields"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (Seq (App (Val exceptionDo)

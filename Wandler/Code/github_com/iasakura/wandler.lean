@@ -463,7 +463,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   agreesWithHost_unfold : FuncUnfold agreesWithHost [] agreesWithHost.impl
   withHost_unfold : FuncUnfold withHost [] withHost.impl
   joinCookies_unfold : FuncUnfold joinCookies [] joinCookies.impl
-  cookieValue_unfold : FuncUnfold cookieValue [] cookieValue.impl
+  allCookies_unfold : FuncUnfold allCookies [] allCookies.impl
   isH2Trailer_unfold : FuncUnfold isH2Trailer [] isH2Trailer.impl
   h2ResponseFields_unfold : FuncUnfold h2ResponseFields [] h2ResponseFields.impl
   refusal_unfold : FuncUnfold refusal [] refusal.impl
@@ -597,7 +597,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.agreesWithHost_unfold
   Assumptions.withHost_unfold
   Assumptions.joinCookies_unfold
-  Assumptions.cookieValue_unfold
+  Assumptions.allCookies_unfold
   Assumptions.isH2Trailer_unfold
   Assumptions.h2ResponseFields_unfold
   Assumptions.refusal_unfold

@@ -175,7 +175,7 @@ func withHost(authority string, fields []Field) []Field {
 // joinCookies puts all cookies into the first field of them (section 8.2.3): a client may send them in
 // several fields, which HTTP/1.1 does not allow.
 func joinCookies(fields []Field) []Field {
-	cookies := cookieValue(fields)
+	cookies := allCookies(fields)
 	var out []Field
 	found := false
 	for _, f := range fields {
@@ -189,8 +189,8 @@ func joinCookies(fields []Field) []Field {
 	return out
 }
 
-// cookieValue is the values of the fields called cookie, with "; " between them.
-func cookieValue(fields []Field) string {
+// allCookies is the values of the fields called cookie, with "; " between them.
+func allCookies(fields []Field) string {
 	var value []byte
 	found := false
 	for _, f := range fields {

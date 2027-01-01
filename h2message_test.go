@@ -396,32 +396,62 @@ func repeated(n int, name string, value string) []hpack.Field {
 	return fields
 }
 
-// TestH2RequestTime checks that the time is proportional to the size of the fields: one large request
-// takes about as long as many small ones with the same size together.
+// checkTime checks that the time is proportional to the size: one large input takes about as long as
+// factor small ones, of which each has 1/factor of its size.
+func checkTime(t *testing.T, name string, factor int, small func(), large func()) {
+	const most = 20
+	measure := func(f func(), times int) time.Duration {
+		start := cpuTime(t)
+		for range times {
+			f()
+		}
+		return cpuTime(t) - start
+	}
+	var shorts, one time.Duration
+	for range 3 { // again if it is too long: a virtual machine may count a pause as CPU time
+		shorts, one = measure(small, factor), measure(large, 1)
+		if one <= most*shorts {
+			break
+		}
+	}
+	t.Logf("%s: %v for %d small ones, %v for a large one", name, shorts, factor, one)
+	if one > most*shorts {
+		t.Errorf("%s: a large one takes more than %d times as long as %d small ones", name, most, factor)
+	}
+}
+
 func TestH2RequestTime(t *testing.T) {
-	const factor, most = 128, 20
+	const factor = 128
 	for _, c := range largeSections {
-		read := func(fields []hpack.Field, times int) time.Duration {
-			start := cpuTime(t)
-			for range times {
+		read := func(fields []hpack.Field) func() {
+			return func() {
 				if verdict, _ := readH2Request(fields, false, "", 0); verdict != complete {
 					t.Fatalf("%s: verdict %d", c.name, verdict)
 				}
 			}
-			return cpuTime(t) - start
 		}
-		small, large := c.fields(256), c.fields(factor*256)
-		var shorts, one time.Duration
-		for range 3 { // again if it is too long: a virtual machine may count a pause as CPU time
-			shorts, one = read(small, factor), read(large, 1)
-			if one <= most*shorts {
-				break
+		checkTime(t, c.name, factor, read(c.fields(256)), read(c.fields(factor*256)))
+	}
+}
+
+func TestH2ResponseTime(t *testing.T) {
+	const factor = 128
+	for _, c := range []struct {
+		name   string
+		fields func(n int) []Field
+	}{
+		{"fields", func(n int) []Field { return slices.Repeat([]Field{{"Set-Cookie", "a=1"}}, n) }},
+		{"a long name", func(n int) []Field { return []Field{{strings.Repeat("N", 64*n), ""}} }},
+		{"a long value", func(n int) []Field { return []Field{{"x", strings.Repeat("v", 64*n)}} }},
+	} {
+		write := func(fields []Field) func() {
+			return func() {
+				if got := h2ResponseFields(200, fields, 1<<40, ""); len(got) != len(fields)+3 {
+					t.Fatalf("%s: %d fields", c.name, len(got))
+				}
 			}
 		}
-		t.Logf("%s: %v for %d small requests, %v for a large one", c.name, shorts, factor, one)
-		if one > most*shorts {
-			t.Errorf("%s: a large request takes more than %d times as long as %d small ones", c.name, most, factor)
-		}
+		checkTime(t, c.name, factor, write(c.fields(256)), write(c.fields(factor*256)))
 	}
 }
 

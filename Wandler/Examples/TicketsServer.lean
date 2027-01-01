@@ -219,6 +219,8 @@ def table (package : GoString) : IProp GF :=
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler
   else if package = pkg_id.github_com.iasakura.wandler.tcp then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.tcp
+  else if package = pkg_id.github_com.iasakura.wandler.hpack then
+    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.hpack
   else if package = pkg_id.time then isPkgInit (PROP := IProp GF) pkg_id.time
   else if package = pkg_id.errors then isPkgInit (PROP := IProp GF) pkg_id.errors
   else if package = pkg_id.internal.reflectlite then
@@ -245,6 +247,7 @@ theorem table_ok :
   have h3 : table (GF := GF) pkg_id.github_com.iasakura.wandler.clock = isPkgInit _ := rfl
   have h4 : table (GF := GF) pkg_id.github_com.iasakura.wandler = isPkgInit _ := rfl
   have h5 : table (GF := GF) pkg_id.github_com.iasakura.wandler.tcp = isPkgInit _ := rfl
+  have hpack : table (GF := GF) pkg_id.github_com.iasakura.wandler.hpack = isPkgInit _ := rfl
   have h6 : table (GF := GF) pkg_id.time = isPkgInit _ := rfl
   have h7 : table (GF := GF) pkg_id.errors = isPkgInit _ := rfl
   have h8 : table (GF := GF) pkg_id.internal.reflectlite = isPkgInit _ := rfl

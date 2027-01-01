@@ -346,9 +346,9 @@ theorem wp_withHost (authority : GoString) (s : GoSlice) (fields : List Wandler.
 
 /-! ## Cookies -/
 
-theorem wp_cookieValue (s : GoSlice) (fields : List Wandler.Field) (dq : DFrac) :
+theorem wp_allCookies (s : GoSlice) (fields : List Wandler.Field) (dq : DFrac) :
     {{ (s ↦*{dq} fields.map Wandler.Field.toGo : IProp GF) }}
-      (App (Val (@! cookieValue)) (Val #s))
+      (App (Val (@! allCookies)) (Val #s))
     {{ RET #(H2.cookieRest false fields); s ↦*{dq} fields.map Wandler.Field.toGo }} := by
   wp_start as Hs
   wp_auto
@@ -440,7 +440,7 @@ theorem wp_joinCookies (s : GoSlice) (fields : List Wandler.Field) (dq : DFrac) 
           Wandler.Field.toGo }} := by
   wp_start as Hs
   wp_auto
-  wp_apply wp_cookieValue $$ Hs as Hs
+  wp_apply wp_allCookies $$ Hs as Hs
   generalize H2.cookieRest false fields = cookies
   ihave Hnil : (slice.nil ↦* ([] : List Wandler.Field).map Wandler.Field.toGo : IProp GF) $$ []
   · rw [List.map_nil]; iapply ownSlice_nil

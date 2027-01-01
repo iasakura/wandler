@@ -248,8 +248,8 @@ noncomputable def withHost [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def joinCookies [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.joinCookies"
 
-noncomputable def cookieValue [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler.cookieValue"
+noncomputable def allCookies [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.allCookies"
 
 noncomputable def isH2Trailer [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.isH2Trailer"
