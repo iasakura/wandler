@@ -839,7 +839,7 @@ theorem session_from_login (noSessions : ∀ token : Token, initial.sessions !! 
     {user : UserName} {ends : Seconds}
     (session : state.value.value.sessions !! token = some (.of user ends)) :
     ∃ (loginId : ReqId) (password : Password) (start : Seconds) (stateBefore : State),
-      settings.passwordOf user = some password ∧
+      settings.accepts user password ∧
       Did trace loginId (.login user password start) (.issued token) stateBefore := by
   induction trace using snocInduction generalizing state pending with
   | nil => rw [run_nil run, noSessions] at session; cases session

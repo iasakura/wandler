@@ -29,6 +29,7 @@ def lifetime : Shop.Seconds := 43200
 
 section proof
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
+variable [HasExt secretExt]
 variable [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt]
 variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
@@ -45,7 +46,7 @@ instance get_isPkgInit_wf_inst :
 /-! ## Tokens -/
 
 omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
-  [HasExt clockExt] [HasExt reflectExt] in
+  [HasExt secretExt] [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_random :
     {{ (True : IProp GF) }} (App (Val (@! random)) (Val #()))
     {{ (n : w64), RET #n; True }} := by
@@ -54,7 +55,7 @@ theorem wp_random :
   iapply HΦ
 
 omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
-  [HasExt clockExt] [HasExt reflectExt] in
+  [HasExt secretExt] [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_hex (n : w64) :
     {{ (True : IProp GF) }} (App (Val (@! hex)) (Val #n))
     {{ (s : GoString), RET #s; ⌜s.all Byte.isToken⌝ }} := by
@@ -81,7 +82,7 @@ theorem wp_hex (n : w64) :
     ipureintro; exact Hs
 
 omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
-  [HasExt clockExt] [HasExt reflectExt] in
+  [HasExt secretExt] [HasExt clockExt] [HasExt reflectExt] in
 theorem newToken_isTokenSource :
     ⊢ examples.docs.isTokenSource (GF := GF) (functions newToken []) := by
   unfold examples.docs.isTokenSource
@@ -98,28 +99,28 @@ theorem newToken_isTokenSource :
   rw [List.all_append, Hs, Hs']
 
 omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
-  [HasExt clockExt] [HasExt reflectExt] in
+  [HasExt secretExt] [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_fail (message : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! fail)) (Val #message)) {{ RET #(); True }} := by
   wp_start
   iapply HΦ; itrivial
 
 omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
-  [HasExt clockExt] [HasExt reflectExt] in
+  [HasExt secretExt] [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_waitForSignal :
     {{ (True : IProp GF) }} (App (Val (@! waitForSignal)) (Val #())) {{ RET #(); True }} := by
   wp_start
   iapply HΦ; itrivial
 
 omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
-  [HasExt clockExt] [HasExt reflectExt] in
+  [HasExt secretExt] [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_waitForBalancers :
     {{ (True : IProp GF) }} (App (Val (@! waitForBalancers)) (Val #())) {{ RET #(); True }} := by
   wp_start
   iapply HΦ; itrivial
 
 omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
-  [HasExt clockExt] [HasExt reflectExt] in
+  [HasExt secretExt] [HasExt clockExt] [HasExt reflectExt] in
 /-- `halt` does not return. -/
 theorem halt_isStop : ⊢ examples.shop.isStop (GF := GF) (functions halt []) := by
   unfold examples.shop.isStop
@@ -130,7 +131,7 @@ theorem halt_isStop : ⊢ examples.shop.isStop (GF := GF) (functions halt []) :=
   iapply IH $$ HΦ
 
 omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
-  [HasExt clockExt] [HasExt reflectExt] in
+  [HasExt secretExt] [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_connect :
     {{ (True : IProp GF) }} (App (Val (@! connect)) (Val #()))
     {{ (address : GoString), RET #address; True }} := by
@@ -185,7 +186,7 @@ theorem wp_main (lasts : lifetime = settings.lifetime) :
 
 /-! ## The whole program: the packages, then `main` -/
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] in
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt secretExt] in
 theorem wp_initialize' (table : GoString → IProp GF)
     (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.cmd.shopv1 table) :
     {{ ownInitializing table }}
@@ -221,6 +222,8 @@ def table (package : GoString) : IProp GF :=
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv
   else if package = pkg_id.github_com.iasakura.wandler.kv.retry then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv.retry
+  else if package = pkg_id.github_com.iasakura.wandler.secret then
+    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.secret
   else if package = pkg_id.github_com.iasakura.wandler.clock then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.clock
   else if package = pkg_id.time then isPkgInit (PROP := IProp GF) pkg_id.time
@@ -242,7 +245,7 @@ def table (package : GoString) : IProp GF :=
   else iprop(True)
 
 omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
-  [HasExt clockExt] [HasExt reflectExt] package_sem in
+  [HasExt secretExt] [HasExt clockExt] [HasExt reflectExt] package_sem in
 theorem table_ok :
     GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.cmd.shopv1 (table (GF := GF)) := by
   have h1 : table (GF := GF) pkg_id.github_com.iasakura.wandler.cmd.shopv1 = isPkgInit _ := rfl
@@ -254,6 +257,7 @@ theorem table_ok :
   have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.h2 = isPkgInit _ := rfl
   have h5 : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv = isPkgInit _ := rfl
   have retry : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv.retry = isPkgInit _ := rfl
+  have secret : table (GF := GF) pkg_id.github_com.iasakura.wandler.secret = isPkgInit _ := rfl
   have clock : table (GF := GF) pkg_id.github_com.iasakura.wandler.clock = isPkgInit _ := rfl
   have time : table (GF := GF) pkg_id.time = isPkgInit _ := rfl
   have errors : table (GF := GF) pkg_id.errors = isPkgInit _ := rfl

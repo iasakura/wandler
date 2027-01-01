@@ -20,6 +20,7 @@ public import Wandler.Proof.Clock
 public import Wandler.Proof.Health
 public import Wandler.Proof.Number
 public import Wandler.Proof.Retry
+public import Wandler.Proof.Secret
 public import Wandler.Service.JobsKv
 public import Wandler.Service.JobsRetry
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.shop
@@ -38,6 +39,7 @@ namespace github_com.iasakura.wandler.examples.shop
 
 section proof
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
+variable [HasExt secretExt]
 variable [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt]
 variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
@@ -455,27 +457,30 @@ theorem wp_login (s w : Loc) (user password : GoString) (now : w64) (Hnow : uint
     wp_auto
     rw [show (go!"passwords" : GoString) = ascii "passwords" from rfl,
       show (go!"sessions" : GoString) = ascii "sessions" from rfl]
-    wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %expected Ht
-    cases Hexpected : expected.join with
+    wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %stored Ht
+    cases Hstored : stored.join with
     | none =>
       simp only [Option.isSome_none, Option.getD_none]
-      wp_auto
-      iapply HΨ $$ %true %_
-      iframe Ht
-      simp only [↓reduceIte]
-      iexists _
-      isplitr
-      · ipureintro
-        exact Shop.commits_loginRefused (by rw [Hexpected]; exact fun h => nomatch h) _
-      iexists _
-      iframe isRight
-      ipureintro; rfl
-    | some right =>
+      wp_apply secret.wp_Fits
+      -- whatever the answer is, nobody has the name
+      cases Secret.fits _ password
+      all_goals
+        wp_auto
+        iapply HΨ $$ %true %_
+        iframe Ht
+        simp only [↓reduceIte]
+        iexists _
+        isplitr
+        · ipureintro
+          exact Shop.commits_loginRefused (fun _ here => nomatch Hstored.symm.trans here) _
+        iexists _
+        iframe isRight
+        ipureintro; rfl
+    | some text =>
       simp only [Option.isSome_some, Option.getD_some]
-      wp_auto
-      by_cases Hpassword : password = right
-      case neg =>
-        rw [decide_false_of Hpassword]
+      wp_apply secret.wp_Fits
+      cases Hfits : Secret.fits text password with
+      | false =>
         wp_auto
         iapply HΨ $$ %true %_
         iframe Ht
@@ -484,45 +489,44 @@ theorem wp_login (s w : Loc) (user password : GoString) (now : w64) (Hnow : uint
         isplitr
         · ipureintro
           exact Shop.commits_loginRefused
-            (by rw [Hexpected]; exact fun h => Hpassword (Option.some.inj h).symm) _
+            (fun _ here => by cases Hstored.symm.trans here; exact Hfits) _
         iexists _
         iframe isRight
         ipureintro; rfl
-      rw [decide_true_of Hpassword]
-      subst Hpassword
-      wp_auto
-      wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %used Ht
-      cases Hused : used.join.isSome with
       | true =>
         wp_auto
-        iapply HΨ $$ %false %_
-        iframe Ht
-        simp only [Bool.false_eq_true, ↓reduceIte]
-        iexists _
-        iframe isRight
-      | false =>
-        wp_auto
-        wp_apply wp_FormatUint
-        have ends : uint.nat (now + server.lifetime') = uint.nat now + settings.lifetime := by
-          rw [← Hlifetime.1]
-          have := Hlifetime.2
-          have := Hlifetime.1
-          word
-        rw [ends, show Bytes.ofNat (uint.nat now + settings.lifetime) ++ go!" " ++ user =
-          Bytes.ofNat (uint.nat now + settings.lifetime) ++ Byte.space :: user by
-            rw [List.append_assoc]; rfl]
-        wp_apply kv.wp_Put $$ [$Ht] as Ht
-        iapply HΨ $$ %true %_
-        iframe Ht
-        simp only [↓reduceIte]
-        iexists _
-        isplitr
-        · ipureintro
-          exact Shop.commits_login Hexpected (by simpa using Hused)
-            (Nat.lt_of_lt_of_le (Nat.add_lt_add Hnow Hlifetime.2) (by decide))
-        iexists _
-        iframe isRight
-        ipureintro; rfl
+        wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %used Ht
+        cases Hused : used.join.isSome with
+        | true =>
+          wp_auto
+          iapply HΨ $$ %false %_
+          iframe Ht
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          iexists _
+          iframe isRight
+        | false =>
+          wp_auto
+          wp_apply wp_FormatUint
+          have ends : uint.nat (now + server.lifetime') = uint.nat now + settings.lifetime := by
+            rw [← Hlifetime.1]
+            have := Hlifetime.2
+            have := Hlifetime.1
+            word
+          rw [ends, show Bytes.ofNat (uint.nat now + settings.lifetime) ++ go!" " ++ user =
+            Bytes.ofNat (uint.nat now + settings.lifetime) ++ Byte.space :: user by
+              rw [List.append_assoc]; rfl]
+          wp_apply kv.wp_Put $$ [$Ht] as Ht
+          iapply HΨ $$ %true %_
+          iframe Ht
+          simp only [↓reduceIte]
+          iexists _
+          isplitr
+          · ipureintro
+            exact Shop.commits_login Hstored Hfits (by simpa using Hused)
+              (Nat.lt_of_lt_of_le (Nat.add_lt_add Hnow Hlifetime.2) (by decide))
+          iexists _
+          iframe isRight
+          ipureintro; rfl
   cases committed with
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
