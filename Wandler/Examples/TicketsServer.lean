@@ -261,7 +261,8 @@ def program : Expr :=
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
 theorem wp_program (names : AppNames) :
-    ⊢@{IProp GF} httpInv Limits.default (Contract.ofApp app names).toOrdered.onWire -∗ app.isApp names -∗
+    ⊢@{IProp GF} httpInv Limits.default (Contract.ofApp app names).toOrdered.onWire -∗
+      app.isApp names -∗
       app.modelState names app.initial -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ Hstate Hgs
@@ -291,9 +292,11 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : ClockExecution program history threads machine) :
-    (Wf (httpOf Limits.default history) ∧ ticketsApp.ProducesOnWire (httpOf Limits.default history)) ∧
+    (Wf (httpOf Limits.default history) ∧
+      ticketsApp.ProducesOnWire (httpOf Limits.default history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
-  refine ticketsApp.adequacy_clock Limits.default program (fun {hG} names sameContext => ?_) execution
+  refine ticketsApp.adequacy_clock Limits.default program (fun {hG} names sameContext => ?_)
+    execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
   cases sameContext
   letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
@@ -302,8 +305,10 @@ theorem program_adequate (execution : ClockExecution program history threads mac
 /-- What clients see is what the framework promises to every application (`Wf`), the order of
 HTTP/1.1 (`InOrder`) and what the model allows (`App.ProducesOnWire`). -/
 theorem program_correct (execution : ClockExecution program history threads machine) :
-    Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧ ticketsApp.ProducesOnWire (httpOf Limits.default history) :=
-  ⟨(program_adequate execution).1.1, inOrder_httpOf Limits.default history, (program_adequate execution).1.2⟩
+    Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧
+      ticketsApp.ProducesOnWire (httpOf Limits.default history) :=
+  ⟨(program_adequate execution).1.1, inOrder_httpOf Limits.default history,
+    (program_adequate execution).1.2⟩
 
 theorem program_safe (execution : ClockExecution program history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=

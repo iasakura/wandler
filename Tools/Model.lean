@@ -95,9 +95,10 @@ def answerHpack (table : Hpack.Table) : List String → List String
       else ["bad"]
 
 /-- The limits of a `Config` with these fields, as `limitsOf` in `Wandler/Spec/Serve.lean`. -/
-def readLimits (head body : List Char) : Limits where
+def readLimits (head body overhead : List Char) : Limits where
   head := orDefault head Limits.default.head
   body := orDefault body Limits.default.body
+  overhead := orDefault overhead Limits.default.overhead
 where
   orDefault (digits : List Char) (byDefault : Nat) : Nat :=
     match (String.ofList digits).toNat? with
@@ -112,8 +113,8 @@ def answer (line : String) : String :=
   else if let "hpack" :: blocks := words then
     " ".intercalate (answerHpack ⟨[], Hpack.maxTable⟩ blocks)
   else match words.map String.toList with
-  | [_, head, body, bs] =>
-    match parseRequest (readLimits head body) (ofHex bs) with
+  | [_, head, body, overhead, bs] =>
+    match parseRequest (readLimits head body overhead) (ofHex bs) with
     | .more => "more"
     | .bad => "bad"
     | .done r rest =>

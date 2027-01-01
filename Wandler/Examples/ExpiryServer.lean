@@ -189,7 +189,8 @@ theorem wp_waitAnHour :
 
 theorem wp_main :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.expiry ∗
-        httpInv Limits.default (Contract.ofApp documentApp names).toOrdered.onWire ∗ documentApp.isApp names ∗
+        httpInv Limits.default (Contract.ofApp documentApp names).toOrdered.onWire ∗
+        documentApp.isApp names ∗
         documentApp.modelState names .shown }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -321,7 +322,8 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : Execution program history threads machine) :
-    (Wf (httpOf Limits.default history) ∧ documentApp.ProducesOnWire (httpOf Limits.default history)) ∧
+    (Wf (httpOf Limits.default history) ∧
+      documentApp.ProducesOnWire (httpOf Limits.default history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   refine documentApp.adequacy Limits.default program (fun {hG} names sameContext => ?_) execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
@@ -332,8 +334,10 @@ theorem program_adequate (execution : Execution program history threads machine)
 /-- What clients see is what the framework promises to every application (`Wf`), the order of
 HTTP/1.1 (`InOrder`) and what the model allows (`App.ProducesOnWire`). -/
 theorem program_correct (execution : Execution program history threads machine) :
-    Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧ documentApp.ProducesOnWire (httpOf Limits.default history) :=
-  ⟨(program_adequate execution).1.1, inOrder_httpOf Limits.default history, (program_adequate execution).1.2⟩
+    Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧
+      documentApp.ProducesOnWire (httpOf Limits.default history) :=
+  ⟨(program_adequate execution).1.1, inOrder_httpOf Limits.default history,
+    (program_adequate execution).1.2⟩
 
 theorem program_safe (execution : Execution program history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=

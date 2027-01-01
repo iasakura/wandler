@@ -32,6 +32,9 @@ noncomputable instance Config_typed_pointsto :
   typedPointstoDef l v dq := iprop(
     "MaxHead" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxHead" l) v.MaxHead' dq ∗
     "MaxBody" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxBody" l) v.MaxBody' dq ∗
+    "MaxOverhead" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxOverhead" l) v.MaxOverhead' dq ∗
+    "MaxConns" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxConns" l) v.MaxConns' dq ∗
+    "RequestSeconds" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"RequestSeconds" l) v.RequestSeconds' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
   typedPointstoDef_timeless := by solve_typed_pointsto_timeless
@@ -70,6 +73,54 @@ noncomputable instance Config_access_store_MaxBody (l : Loc) (v : github_com.ias
       (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxBody" l) v.MaxBody' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxBody" l) MaxBody' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with MaxBody' := MaxBody' } : github_com.iasakura.wandler.Config) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Config_access_load_MaxOverhead (l : Loc) (v : github_com.iasakura.wandler.Config) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxOverhead" l) v.MaxOverhead' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxOverhead" l) v.MaxOverhead' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Config_access_store_MaxOverhead (l : Loc) (v : github_com.iasakura.wandler.Config) (MaxOverhead' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxOverhead" l) v.MaxOverhead' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxOverhead" l) MaxOverhead' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with MaxOverhead' := MaxOverhead' } : github_com.iasakura.wandler.Config) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Config_access_load_MaxConns (l : Loc) (v : github_com.iasakura.wandler.Config) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxConns" l) v.MaxConns' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxConns" l) v.MaxConns' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Config_access_store_MaxConns (l : Loc) (v : github_com.iasakura.wandler.Config) (MaxConns' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxConns" l) v.MaxConns' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxConns" l) MaxConns' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with MaxConns' := MaxConns' } : github_com.iasakura.wandler.Config) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Config_access_load_RequestSeconds (l : Loc) (v : github_com.iasakura.wandler.Config) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"RequestSeconds" l) v.RequestSeconds' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"RequestSeconds" l) v.RequestSeconds' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Config_access_store_RequestSeconds (l : Loc) (v : github_com.iasakura.wandler.Config) (RequestSeconds' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"RequestSeconds" l) v.RequestSeconds' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"RequestSeconds" l) RequestSeconds' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with RequestSeconds' := RequestSeconds' } : github_com.iasakura.wandler.Config) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 
@@ -442,12 +493,16 @@ noncomputable instance requestReader_typed_pointsto :
   typedPointstoDef l v dq := iprop(
     "maxHead" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"maxHead" l) v.maxHead' dq ∗
     "maxBody" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"maxBody" l) v.maxBody' dq ∗
+    "maxOverhead" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"maxOverhead" l) v.maxOverhead' dq ∗
     "buf" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"buf" l) v.buf' dq ∗
     "searched" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"searched" l) v.searched' dq ∗
     "request" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"request" l) v.request' dq ∗
     "length" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"length" l) v.length' dq ∗
     "chunked" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"chunked" l) v.chunked' dq ∗
     "body" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"body" l) v.body' dq ∗
+    "left" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"left" l) v.left' dq ∗
+    "ended" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"ended" l) v.ended' dq ∗
+    "size" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"size" l) v.size' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
   typedPointstoDef_timeless := by solve_typed_pointsto_timeless
@@ -486,6 +541,22 @@ noncomputable instance requestReader_access_store_maxBody (l : Loc) (v : github_
       (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"maxBody" l) v.maxBody' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"maxBody" l) maxBody' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with maxBody' := maxBody' } : github_com.iasakura.wandler.requestReader) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_load_maxOverhead (l : Loc) (v : github_com.iasakura.wandler.requestReader) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"maxOverhead" l) v.maxOverhead' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"maxOverhead" l) v.maxOverhead' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_store_maxOverhead (l : Loc) (v : github_com.iasakura.wandler.requestReader) (maxOverhead' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"maxOverhead" l) v.maxOverhead' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"maxOverhead" l) maxOverhead' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with maxOverhead' := maxOverhead' } : github_com.iasakura.wandler.requestReader) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 
@@ -582,6 +653,54 @@ noncomputable instance requestReader_access_store_body (l : Loc) (v : github_com
       (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"body" l) v.body' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"body" l) body' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with body' := body' } : github_com.iasakura.wandler.requestReader) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_load_left (l : Loc) (v : github_com.iasakura.wandler.requestReader) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"left" l) v.left' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"left" l) v.left' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_store_left (l : Loc) (v : github_com.iasakura.wandler.requestReader) (left' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"left" l) v.left' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"left" l) left' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with left' := left' } : github_com.iasakura.wandler.requestReader) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_load_ended (l : Loc) (v : github_com.iasakura.wandler.requestReader) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"ended" l) v.ended' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"ended" l) v.ended' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_store_ended (l : Loc) (v : github_com.iasakura.wandler.requestReader) (ended' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"ended" l) v.ended' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"ended" l) ended' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with ended' := ended' } : github_com.iasakura.wandler.requestReader) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_load_size (l : Loc) (v : github_com.iasakura.wandler.requestReader) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"size" l) v.size' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"size" l) v.size' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance requestReader_access_store_size (l : Loc) (v : github_com.iasakura.wandler.requestReader) (size' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"size" l) v.size' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.requestReader go!"size" l) size' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with size' := size' } : github_com.iasakura.wandler.requestReader) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

@@ -166,7 +166,8 @@ theorem wp_waitForSignal :
 
 theorem wp_main (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docs ∗
-        httpInv Limits.default (Contract.ofApp docsApp names).toOrdered.onWire ∗ docsApp.isApp names ∗
+        httpInv Limits.default (Contract.ofApp docsApp names).toOrdered.onWire ∗
+        docsApp.isApp names ∗
         docsApp.modelState names settings.initial }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -283,7 +284,8 @@ def program : Expr :=
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
 theorem wp_program (names : AppNames) :
-    ⊢@{IProp GF} httpInv Limits.default (Contract.ofApp docsApp names).toOrdered.onWire -∗ docsApp.isApp names -∗
+    ⊢@{IProp GF} httpInv Limits.default (Contract.ofApp docsApp names).toOrdered.onWire -∗
+      docsApp.isApp names -∗
       docsApp.modelState names settings.initial -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ Hstate Hgs
@@ -325,8 +327,10 @@ HTTP/1.1 (`InOrder`) and what the model allows: the history of what the model an
 responses to `HEAD` requests sent without their bodies (`App.ProducesOnWire`). The model does not
 say how many responses a request gets, or in which order they leave. -/
 theorem program_correct (execution : Execution program history threads machine) :
-    Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧ docsApp.ProducesOnWire (httpOf Limits.default history) :=
-  ⟨(program_adequate execution).1.1, inOrder_httpOf Limits.default history, (program_adequate execution).1.2⟩
+    Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧
+      docsApp.ProducesOnWire (httpOf Limits.default history) :=
+  ⟨(program_adequate execution).1.1, inOrder_httpOf Limits.default history,
+    (program_adequate execution).1.2⟩
 
 theorem program_safe (execution : Execution program history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
@@ -363,7 +367,8 @@ does not succeed. -/
 theorem logout_works (execution : Execution program history threads machine)
     {beforeResponse between afterArrival later : List Event}
     {logoutId getId : ReqId} {logout get : Wandler.Request} {loggedOut response : Response}
-    (order : httpOf Limits.default history = beforeResponse ++ .resp logoutId loggedOut :: (between ++
+    (order : httpOf Limits.default history = beforeResponse ++ .resp logoutId loggedOut ::
+      (between ++
       .req getId get :: (afterArrival ++ .resp getId response :: later)))
     (asked : .req logoutId logout ∈ beforeResponse)
     (isLogout : logout.method = ascii "POST" ∧ logout.pathSegments = some [ascii "logout"])

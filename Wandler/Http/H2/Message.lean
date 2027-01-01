@@ -168,8 +168,8 @@ structure Supported (request : Request) : Prop where
   host : ∃ value, Fields.values request.fields (ascii "host") = [value] ∧ Rfc9110.host value
   /-- No host in brackets (`IP-literal`, RFC 3986, 3.2.2: an IPv6 address), as in HTTP/1.1. -/
   noBracket : ∀ value ∈ Fields.values request.fields (ascii "host"), ¬ ascii "[" ⊆ value
-  /-- The content has at most `maxBody` octets. -/
-  body : request.body.length ≤ maxBody
+  /-- The content has at most `Limits.default.body` octets. -/
+  body : request.body.length ≤ Limits.default.body
   /-- Not `HEAD`: its response has the fields of a body and no body. -/
   notHead : request.method ≠ ascii "HEAD"
 

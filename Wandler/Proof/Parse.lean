@@ -178,37 +178,6 @@ theorem wp_parseRequestLine (line : GoString) :
   wp_auto
   iapply HΦ; ipureintro; grind
 
-theorem wp_parseField (line : GoString) :
-    {{ (True : IProp GF) }} (App (Val (@! parseField)) (Val #line))
-    {{ (f : Field) (ok : Bool), RET (PairV #f #ok);
-        ⌜if ok then ∃ field, readField line = some field ∧ f = field.toGo
-          else readField line = none⌝ }} := by
-  wp_start
-  generalize Hr : readField line = r
-  rw [readField_eq] at Hr
-  wp_auto
-  wp_apply wp_cutByte as %name %value %ok %Hcut
-  rw [show Wandler.cutByte 58 line = _ from Hcut] at Hr
-  cases ok with
-  | false => wp_auto; iapply HΦ; ipureintro; exact Hr.symm
-  | true =>
-  simp only [↓reduceIte] at Hr
-  wp_auto
-  wp_apply wp_isToken
-  cases Htoken : decide (name ≠ []) && name.all Byte.isToken with
-  | false => wp_auto; iapply HΦ; ipureintro; simp only [Bool.false_eq_true, ↓reduceIte]; grind
-  | true =>
-  wp_auto
-  wp_apply wp_trim
-  wp_apply wp_isFieldValue
-  cases Hvalue : (Bytes.trim value).all Byte.isFieldValue with
-  | false => wp_auto; iapply HΦ; ipureintro; simp only [Bool.false_eq_true, ↓reduceIte]; grind
-  | true =>
-  wp_auto
-  iapply HΦ; ipureintro
-  simp only [↓reduceIte]
-  exact ⟨⟨name, Bytes.trim value⟩, by grind, rfl⟩
-
 /-! ## Fields -/
 
 theorem wp_lookup (s : GoSlice) (fields : List Wandler.Field) (name : GoString) (dq : DFrac) :

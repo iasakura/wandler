@@ -297,9 +297,11 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {store : SnapStore} {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : SnapExecution program store history threads machine) :
-    (Wf (httpOf Limits.default history) ∧ (serverApp store).ProducesOnWire (httpOf Limits.default history)) ∧
+    (Wf (httpOf Limits.default history) ∧
+      (serverApp store).ProducesOnWire (httpOf Limits.default history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
-  refine (serverApp store).adequacy_snapshot Limits.default program store (fun {hG} names sameContext => ?_)
+  refine (serverApp store).adequacy_snapshot Limits.default program store
+    (fun {hG} names sameContext => ?_)
     execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
   cases sameContext
@@ -311,7 +313,8 @@ of the server that runs the transactions of `Wandler/Examples/DocsSnap.lean` on 
 snapshot isolation (`App.ProducesOnWire`). -/
 theorem program_runs_transactions
     (execution : SnapExecution program store history threads machine) :
-    Wf (httpOf Limits.default history) ∧ (serverApp store).ProducesOnWire (httpOf Limits.default history) :=
+    Wf (httpOf Limits.default history) ∧
+      (serverApp store).ProducesOnWire (httpOf Limits.default history) :=
   (program_adequate execution).1
 
 /-- What clients see is what the framework promises to every application (`Wf`), the order of
@@ -386,7 +389,8 @@ does not succeed. -/
 theorem logout_works (execution : SnapExecution program store history threads machine)
     {beforeResponse between afterArrival later : List Event}
     {logoutId getId : ReqId} {logout get : Wandler.Request} {loggedOut response : Response}
-    (order : httpOf Limits.default history = beforeResponse ++ .resp logoutId loggedOut :: (between ++
+    (order : httpOf Limits.default history = beforeResponse ++ .resp logoutId loggedOut ::
+      (between ++
       .req getId get :: (afterArrival ++ .resp getId response :: later)))
     (asked : .req logoutId logout ∈ beforeResponse)
     (isLogout : logout.method = ascii "POST" ∧ logout.pathSegments = some [ascii "logout"])

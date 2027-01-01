@@ -139,7 +139,7 @@ token tells nothing about the document (`login_may_return_content`).
 
 | Path | |
 |---|---|
-| `wandler.go`, `server.go`, `reader.go`, `message.go`, `address.go` | the server and the HTTP/1.1 parser |
+| `wandler.go`, `server.go`, `reader.go`, `message.go`, `chunked.go`, `address.go` | the server and the HTTP/1.1 parser |
 | `url.go` | what handlers read of a request: header fields, path, query and forms |
 | `mux.go` | a router |
 | `tcp/` | the network, trusted |
@@ -190,15 +190,26 @@ section of `Wandler/Examples/DocsSnapServer.lean`. For the clock, read `Wandler/
 ## Limits
 
 The HTTP is a subset of HTTP/1.1, and of HTTP/1.0 without `Connection: keep-alive`: the body of a
-request has a `Content-Length` or is chunked, and chunk extensions, trailer fields, any other
-`Transfer-Encoding` and `CONNECT` get a 400. `Supported` in `Wandler/Http/Supported.lean` lists
-every valid request that is refused.
-Handlers cannot stream a response, and `Content-Length` and `Connection` are the server's to write.
-The names of the fields that a handler adds are kept and sent in lower case. A `Mux` answers 405 to
-a `HEAD` request where there is only a route for `GET`. The server disconnects a client that sends
-nothing for a minute, takes more than five minutes to send a request, or takes no data of a response
-for a minute. These limits are fixed (`tcp/internal/limit/`). There is no limit on the number of
-connections. All theorems are about safety: a server that never answers satisfies them.
+request has a `Content-Length` or is chunked, and any other `Transfer-Encoding` and `CONNECT` get a
+400. Chunk extensions and trailer fields are checked and dropped: a handler does not see them.
+`Supported` in `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers
+cannot stream a response, and `Content-Length` and `Connection` are the server's to write. The names
+of the fields that a handler adds are kept and sent in lower case. A `Mux` answers 405 to a `HEAD`
+request where there is only a route for `GET`.
+
+The third argument of `Serve` is a `wandler.Config` (`config.go`), in which a program may choose
+limits. `wandler.Config{}` has the defaults: a head of at most 64 KiB, a body of at most 1 MiB, and at
+most 1 MiB of a chunked body that is not its data. Longer requests are refused. Which bytes are a
+request that is served depends on these three limits, so they are an argument of `httpOf`
+(`Limits` in `Wandler/Http/Message.lean`), and the theorems about a program name its limits.
+
+The server disconnects a client that sends nothing for a minute, or takes no data of a response for
+a minute, or has not sent a whole request five minutes after it connected or after the response
+before. It serves 1000 connections at once, and other clients wait until one of them ends, so 1000
+clients that send nothing can keep others waiting for a minute. The five minutes and the 1000
+connections are defaults, and a `Config` may have others. The limits of a minute are constants
+(`tcp/internal/limit/`). All theorems are about safety: a server that never answers satisfies them.
+So they hold whatever these limits are, and none says that the server keeps them; tests do.
 
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
 request, answers the requests that have begun to arrive, and returns. The limits above hold for the

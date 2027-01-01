@@ -289,7 +289,8 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {store : KvStore} {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : DbCrashExecution program store history threads machine) :
-    (Wf (httpOf Limits.default history) ∧ (docsApp store).ProducesOnWire (httpOf Limits.default history)) ∧
+    (Wf (httpOf Limits.default history) ∧
+      (docsApp store).ProducesOnWire (httpOf Limits.default history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   refine (docsApp store).adequacy_database_crash Limits.default program store
     (Docs.Stores (Docs.settingsOf store)) (Docs.stores_stateOf store)
@@ -306,7 +307,8 @@ when the program first starts. -/
 theorem program_correct (execution : DbCrashExecution program store history threads machine) :
     Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧
       (docsApp store).ProducesOnWire (httpOf Limits.default history) :=
-  ⟨(program_adequate execution).1.1, inOrder_httpOf Limits.default history, (program_adequate execution).1.2⟩
+  ⟨(program_adequate execution).1.1, inOrder_httpOf Limits.default history,
+    (program_adequate execution).1.2⟩
 
 theorem program_safe (execution : DbCrashExecution program store history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
@@ -371,7 +373,8 @@ does not succeed, in the same run of the server or in a later one. -/
 theorem logout_works (execution : DbCrashExecution program store history threads machine)
     {beforeResponse between afterArrival later : List Event}
     {logoutId getId : ReqId} {logout get : Wandler.Request} {loggedOut response : Response}
-    (order : httpOf Limits.default history = beforeResponse ++ .resp logoutId loggedOut :: (between ++
+    (order : httpOf Limits.default history = beforeResponse ++ .resp logoutId loggedOut ::
+      (between ++
       .req getId get :: (afterArrival ++ .resp getId response :: later)))
     (asked : .req logoutId logout ∈ beforeResponse)
     (isLogout : logout.method = ascii "POST" ∧ logout.pathSegments = some [ascii "logout"])

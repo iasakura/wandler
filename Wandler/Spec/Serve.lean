@@ -27,17 +27,22 @@ default. So `Config{}` gives `Limits.default` (`limitsOf_zero`), and no program 
 def limitsOf (config : github_com.iasakura.wandler.Config) : Limits where
   head := if config.MaxHead' = W64 0 then Limits.default.head else config.MaxHead'.toNat
   body := if config.MaxBody' = W64 0 then Limits.default.body else config.MaxBody'.toNat
+  overhead :=
+    if config.MaxOverhead' = W64 0 then Limits.default.overhead else config.MaxOverhead'.toNat
 
 theorem limitsOf_zero :
     limitsOf (zero_val github_com.iasakura.wandler.Config) = Limits.default := rfl
 
 /-- `Serve(l, h, config)`, for any application `C` that `h` implements, keeps
-`httpInv (limitsOf config) C.onWire`: at every step while it runs, and also after it has returned, as
-`httpInv` is an invariant. `limitsOf config` says which requests the server refuses because they are
-too long. `C` is about what the handlers answer, and `C.onWire` is `C` for the history that clients
-see: the server sends the response to a `HEAD` request without its body
-(`Wandler/Framework/Wire.lean`). By `httpInv_good`, every history of the server is then well-formed
-and is the history on the wire of one that `C.inv` accepts.
+`httpInv (limitsOf config) C.onWire`: at every step while it runs, and also after it has returned,
+as `httpInv` is an invariant. `limitsOf config` says which requests the server refuses because they
+are too long. The other fields of `config` say how many connections and how much time there are, and
+nothing here is about them.
+
+`C` is about what the handlers answer, and `C.onWire` is `C` for the history that clients see: the
+server sends the response to a `HEAD` request without its body (`Wandler/Framework/Wire.lean`). By
+`httpInv_good`, every history of the server is then well-formed and is the history on the wire of
+one that `C.inv` accepts.
 
 `Serve` speaks only HTTP/1.1, so `C` may rely on its order (`OrderedContract`). An application
 with a `Contract`, which does not, is served as `C.toOrdered`.

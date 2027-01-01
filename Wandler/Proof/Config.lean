@@ -29,6 +29,7 @@ omit [GooseSemantics] [GooseInterp] in
 def Config.words (config : Config) : Limits where
   head := config.MaxHead'.toNat
   body := config.MaxBody'.toNat
+  overhead := config.MaxOverhead'.toNat
 
 theorem wp_orDefault (value byDefault : w64) :
     {{ (True : IProp GF) }} (App (App (Val (@! orDefault)) (Val #value)) (Val #byDefault))
@@ -48,6 +49,9 @@ omit [GooseSemantics] [GooseInterp] in
 def Config.full (config : Config) : Config where
   MaxHead' := if config.MaxHead' = W64 0 then W64 65536 else config.MaxHead'
   MaxBody' := if config.MaxBody' = W64 0 then W64 1048576 else config.MaxBody'
+  MaxOverhead' := if config.MaxOverhead' = W64 0 then W64 1048576 else config.MaxOverhead'
+  MaxConns' := if config.MaxConns' = W64 0 then W64 1000 else config.MaxConns'
+  RequestSeconds' := if config.RequestSeconds' = W64 0 then W64 300 else config.RequestSeconds'
 
 theorem wp_withDefaults (config : Config) :
     {{ (True : IProp GF) }} (App (Val (config @!! Config.ty @!! go!"withDefaults")) (Val #()))
@@ -56,7 +60,10 @@ theorem wp_withDefaults (config : Config) :
   wp_auto
   wp_apply wp_orDefault
   wp_apply wp_orDefault
-  rw [show Config.mk _ _ = config.full from rfl]
+  wp_apply wp_orDefault
+  wp_apply wp_orDefault
+  wp_apply wp_orDefault
+  rw [show Config.mk _ _ _ _ _ = config.full from rfl]
   iapply HΦ
   itrivial
 

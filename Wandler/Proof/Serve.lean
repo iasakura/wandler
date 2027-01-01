@@ -34,7 +34,8 @@ namespace github_com.iasakura.wandler
 /-! ## Serving a connection -/
 
 /-- What the contract gives for the messages of `buf`, the first of which is number `n`. -/
-def pending (limits : Limits) (C : OrderedContract GF) (c : Conn) (buf : Bytes) (n : Nat) : IProp GF :=
+def pending (limits : Limits) (C : OrderedContract GF) (c : Conn) (buf : Bytes) (n : Nat) :
+    IProp GF :=
   iprop([∗list] k ↦ m ∈ requests limits buf, C.given ⟨c, n + k⟩ m)
 
 omit [HasExt tcpExt] sem package_sem in
@@ -49,7 +50,8 @@ theorem pending_done (limits : Limits) (C : OrderedContract GF) (c : Conn) {buf 
     {r : Wandler.Request} (n : Nat)
     (h : Wandler.parseRequest limits buf = .done r rest) :
     pending limits C c buf n ⊢ C.queued ⟨c, n⟩ r ∗ pending limits C c rest (n + 1) := by
-  rw [pending, show requests limits buf = some r :: requests limits rest from messages_done parseRequest_stable h]
+  rw [pending, show requests limits buf = some r :: requests limits rest from
+      messages_done parseRequest_stable h]
   iintro H
   icases BigSepL.bigSepL_cons.1 $$ H with ⟨Hr, Hrest⟩
   isplitl [Hr]
@@ -76,7 +78,8 @@ theorem wp_callHandler (R : Qp → IProp GF) (C : OrderedContract GF) (h : GoInt
 /-- It lends the handler the share of the connection. The connection has it again when it finishes. -/
 theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName) (γs : ServerNames)
     (s conn : Loc) (c : w64) (q : Qp) (h : GoInterfaceOk) (config : Config) :
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt config.words γ C.onWire ∗
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
+      httpInvAt config.words γ C.onWire ∗
         isHandlerUsing R C.pre C.post h ∗ isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
         ownConn γ (tcpConn GF c) [] [] }}
       (App (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveConn")) (Val #conn))
@@ -90,10 +93,13 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
   wp_apply wp_with_defer as %defer defer
   wp_apply wp_RemoteAddr as %addr -
   wp_apply wp_newReader as %p Hreader
+  wp_apply wp_SetReadDeadline
   ihave HI : (∃ (buf rs ss : GoString) (n : Nat),
       "Hreader" ∷ ownReader config p buf ∗
-      "Hc" ∷ ownConn γ (tcpConn GF c) rs ss ∗ "Hpending" ∷ pending config.words C.onWire (tcpConn GF c) buf n ∗
-      "%Hleft" ∷ ⌜Left config.words rs buf n⌝ ∗ "%Hss" ∷ ⌜Sent (methodsOf config.words rs) ss n⌝ : IProp GF)
+      "Hc" ∷ ownConn γ (tcpConn GF c) rs ss ∗
+      "Hpending" ∷ pending config.words C.onWire (tcpConn GF c) buf n ∗
+      "%Hleft" ∷ ⌜Left config.words rs buf n⌝ ∗
+      "%Hss" ∷ ⌜Sent (methodsOf config.words rs) ss n⌝ : IProp GF)
       $$ [Hreader Hc]
   · iexists [], [], [], 0
     iframe
@@ -110,13 +116,15 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     subst Hverdict
     wp_auto
     wp_apply wp_requestReader_isEmpty config $$ Hreader as Hreader
-    wp_apply wp_server_read γs R config.words C.onWire γ s conn c q _ rs ss $$ [$Hinv $Hserver $Hstarted $Hc]
+    wp_apply wp_server_read γs R config.words C.onWire γ s conn c q _ rs ss
+      $$ [$Hinv $Hserver $Hstarted $Hc]
       as %d %ok ⟨Hstarted, Hread⟩
     cases ok with
     | false =>
       wp_auto
       wp_for_post
-      wp_apply wp_server_finish γs R config.words C.onWire γ s conn c q $$ [$Hinv $Hserver $Hstarted $HR]
+      wp_apply wp_server_finish γs R config.words C.onWire γ s conn c q
+        $$ [$Hinv $Hserver $Hstarted $HR]
       iapply HΦ; itrivial
     | true =>
       simp only [↓reduceIte]
@@ -143,11 +151,13 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     wp_apply wp_renderResponse Response.badRequest slice.nil body _ _ true false (by decide)
       $$ [$Hnil $Hbody] as -
     wp_apply wp_Write config.words C.onWire γ c rs ss n none .badRequest _ Hss renders_badRequest
-      (by rw [Hnext, show requests config.words buf = [none] from messages_bad parseRequest_stable Hparse]; rfl)
+      (by rw [Hnext, show requests config.words buf = [none] from
+        messages_bad parseRequest_stable Hparse]; rfl)
       $$ [$Hinv $Hc] as %ok -
     · unfold OrderedContract.owed; ipureintro; rfl
     wp_for_post
-    wp_apply wp_server_finish γs R config.words C.onWire γ s conn c q $$ [$Hinv $Hserver $Hstarted $HR]
+    wp_apply wp_server_finish γs R config.words C.onWire γ s conn c q
+      $$ [$Hinv $Hserver $Hstarted $HR]
     iapply HΦ; itrivial
   | done r rest =>
     icases Hparsed with ⟨%Hverdict, Hr, Hreader⟩
@@ -162,7 +172,8 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     unfold ownRequest
     icases Hr with ⟨%reqFields, %-, Hr, HreqFields⟩
     wp_auto
-    icases pending_done config.words C.onWire (tcpConn GF c) n Hparse $$ Hpending with ⟨Hqueued, Hpending⟩
+    icases pending_done config.words C.onWire (tcpConn GF c) n Hparse
+      $$ Hpending with ⟨Hqueued, Hpending⟩
     imod http_turn config.words C.onWire γ (tcpConn GF c) rs ss n r Hss Hmsg $$ Hinv Hc Hqueued Hlc1
       with ⟨Hc, Hpre⟩
     rw [onWire_pre]
@@ -203,7 +214,8 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
       $$ [$Hfields $Hbody] as -
     have Hrenders := renders_render r.method closing Hvalid
     rw [show ascii "HEAD" = go!"HEAD" by decide] at Hrenders
-    wp_apply wp_Write config.words C.onWire γ c rs ss n (some r) (v.onWire r.method) _ Hss Hrenders Hmsg
+    wp_apply wp_Write config.words C.onWire γ c rs ss n (some r) (v.onWire r.method)
+      _ Hss Hrenders Hmsg
       $$ [$Hinv $Hc Hpost] as %ok Hc
     · unfold OrderedContract.owed
       iapply onWire_post C ⟨tcpConn GF c, n⟩ r v $$ Hpost
@@ -211,7 +223,8 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     | false =>
       wp_auto
       wp_for_post
-      wp_apply wp_server_finish γs R config.words C.onWire γ s conn c q $$ [$Hinv $Hserver $Hstarted $HR]
+      wp_apply wp_server_finish γs R config.words C.onWire γ s conn c q
+        $$ [$Hinv $Hserver $Hstarted $HR]
       iapply HΦ; itrivial
     | true =>
     simp only [↓reduceIte]
@@ -219,10 +232,12 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     | true =>
       wp_auto
       wp_for_post
-      wp_apply wp_server_finish γs R config.words C.onWire γ s conn c q $$ [$Hinv $Hserver $Hstarted $HR]
+      wp_apply wp_server_finish γs R config.words C.onWire γ s conn c q
+        $$ [$Hinv $Hserver $Hstarted $HR]
       iapply HΦ; itrivial
     | false =>
     wp_auto
+    wp_apply wp_SetReadDeadline
     wp_for_post
     iframe
     iexists rest, rs, ss ++ v.render false (decide (r.method = go!"HEAD")), n + 1
@@ -249,7 +264,7 @@ theorem wp_Serve_returns : Serve.returns_spec (GF := GF) := by
   ihave HI : ("Hserving" ∷ ownServing γs : IProp GF) $$ [Hserving]
   · iexact Hserving
   wp_for HI
-  wp_apply wp_Accept config.full.words C.onWire γ l $$ Hinv as %c %ok Hc
+  wp_apply wp_Accept config.full.words C.onWire γ l _ $$ Hinv as %c %ok Hc
   cases ok with
   | false =>
     wp_auto
@@ -261,7 +276,8 @@ theorem wp_Serve_returns : Serve.returns_spec (GF := GF) := by
     wp_auto
     wp_apply wp_server_start γs R s c $$ [$Hserver $Hserving] as %conn %q ⟨Hserving, Hstarted, HR⟩
     wp_apply wp_fork $$ [Hc Hstarted HR]
-    · wp_apply wp_serveConn R C γ γs s conn c q h config.full $$ [$Hinv $Hh $Hserver $Hstarted $HR $Hc]
+    · wp_apply wp_serveConn R C γ γs s conn c q h config.full
+        $$ [$Hinv $Hh $Hserver $Hstarted $HR $Hc]
       ipureintro; simp
     wp_for_post
     iframe

@@ -7,11 +7,11 @@ Histories: what a server has done, first as bytes, then as HTTP.
   "this response came before that request" could not be said, nor linearizability.
 * `Event` is one step of HTTP: a request arrived, a response left.
 * `httpOf : Limits → List NetEvent → List Event` reads the second off the first. It is a function:
-  an HTTP history is computed from bytes, never declared by ghost code. What is too long to be a
-  request depends on the limits of the server. A request happens when
-  its last byte is received, a response when its last byte is sent. Where a response ends
-  depends on the method of the request that it answers (RFC 9112, 6.3), so a response is read
-  with the requests that were received on its connection.
+  an HTTP history is computed from bytes, never declared by ghost code. A request happens when its
+  last byte is received, a response when its last byte is sent. Which bytes are too long to be a
+  request depends on the limits of the server. Where a response ends depends on the method of the
+  request that it answers (RFC 9112, 6.3), so a response is read with the requests that were
+  received on its connection.
 * `Wf` is what every HTTP history of a correct server satisfies, whatever the application and
   whatever the version of HTTP. `InOrder` is what HTTP/1.1 adds: the name of a message is its
   position. `wf_recv` in `Wandler/Http/InOrder.lean` says the clients cannot break `Wf`: only what

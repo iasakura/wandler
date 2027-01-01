@@ -1,7 +1,7 @@
 /-
 Trusted Go model of `github.com/iasakura/wandler/tcp`: each function is the operation of the TCP
-extension (`Wandler/Net/Impl.lean`) with its name, except `CloseListener`. `tcp/tcp.go` must do nothing
-that this model does not allow; its header says what that leaves it.
+extension (`Wandler/Net/Impl.lean`) with its name, except `CloseListener` and `SetReadDeadline`.
+`tcp/tcp.go` must do nothing that this model does not allow; its header says what that leaves it.
 -/
 module
 
@@ -26,11 +26,16 @@ def Listen.impl : val := λ: "addr", ExternalOp tcpExt.name "Listen" "addr"
 closed or not. Type: func(uint64) -/
 def CloseListener.impl : val := λ: "l", #()
 
-/-- Type: func(uint64) (uint64, bool) -/
-def Accept.impl : val := λ: "l", ExternalOp tcpExt.name "Accept" "l"
+/-- The second argument limits how many connections are open. The model does not show when `Accept` waits
+for that: it may wait at any time, and as long as it likes. Type: func(uint64, uint64) (uint64, bool) -/
+def Accept.impl : val := λ: "l" "max", ExternalOp tcpExt.name "Accept" "l"
 
 /-- Type: func(uint64, uint64) (string, bool) -/
 def Read.impl : val := λ: "c" "max", ExternalOp tcpExt.name "Read" ("c", "max")
+
+/-- It does nothing that the model could show: `Read` may fail at any time, with a deadline or without.
+Type: func(uint64, uint64) -/
+def SetReadDeadline.impl : val := λ: "c" "seconds", #()
 
 /-- Type: func(uint64, string) bool -/
 def Write.impl : val := λ: "c" "data", ExternalOp tcpExt.name "Write" ("c", "data")

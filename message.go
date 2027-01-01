@@ -181,52 +181,31 @@ func parseLength(digits string, limit uint64) (uint64, bool) {
 	return n, true
 }
 
-// chunkSize reads the first line of a chunk at the start of buf (RFC 9112, section 7.1): at most 16
-// hexadecimal digits, then CRLF, as chunk extensions are refused. It returns the value of the
-// digits, and where the data of the chunk starts.
-func chunkSize(buf []byte) (uint64, uint64, uint64) {
-	end := uint64(len(buf))
-	n := uint64(0)
+// chunkSize returns the size in the first line of a chunk (RFC 9112, section 7.1), in hexadecimal
+// digits. Chunk extensions may follow it. It returns false if the line is not valid.
+func chunkSize(line string) (string, bool) {
+	end := uint64(len(line))
 	i := uint64(0)
-	for i < end && isHex(buf[i]) {
-		if i == 16 {
-			return refused, 0, 0
-		}
-		n = n*16 + hexValue(buf[i])
+	for i < end && isHex(line[i]) {
 		i++
 	}
-	if i == end {
-		return needMore, 0, 0
+	if i == 0 || !isChunkExt(line[i:]) {
+		return "", false
 	}
-	if buf[i] != '\r' {
-		return refused, 0, 0
-	}
-	if i+1 == end {
-		return needMore, 0, 0
-	}
-	if buf[i+1] != '\n' || i == 0 {
-		return refused, 0, 0
-	}
-	return complete, n, i + 2
+	return line[:i], true
 }
 
-// chunkedEnd reads what follows the last chunk, at the start of buf: an empty line, as trailer
-// fields are refused.
-func chunkedEnd(buf []byte) uint64 {
-	n := uint64(len(buf))
-	if n == 0 {
-		return needMore
+// parseSize returns the number with these hexadecimal digits, or false if it is more than limit.
+func parseSize(digits string, limit uint64) (uint64, bool) {
+	n := uint64(0)
+	for i := uint64(0); i < uint64(len(digits)); i++ {
+		digit := hexValue(digits[i])
+		if digit > limit || n > (limit-digit)/16 {
+			return 0, false // as in parseLength
+		}
+		n = n*16 + digit
 	}
-	if buf[0] != '\r' {
-		return refused
-	}
-	if n == 1 {
-		return needMore
-	}
-	if buf[1] != '\n' {
-		return refused
-	}
-	return complete
+	return n, true
 }
 
 // hexValue is the value of a hexadecimal digit.
