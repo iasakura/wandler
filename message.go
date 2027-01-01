@@ -19,12 +19,26 @@ type Request struct {
 	RemoteAddr string
 }
 
-// Verdicts of requestReader.
+// Verdicts of requestReader. Those that refuse what has arrived, whatever follows it, are the status
+// of the response.
 const (
-	needMore uint64 = 0 // undecided: a prefix of a request
-	refused  uint64 = 1 // not a request, whatever follows
-	complete uint64 = 2
+	needMore    uint64 = 0 // undecided: a prefix of a request
+	complete    uint64 = 2
+	malformed   uint64 = 400 // not a request
+	bodyTooLong uint64 = 413 // the body exceeds MaxBody or MaxOverhead
+	headTooLong uint64 = 431 // the head exceeds MaxHead
 )
+
+// refusal is the body of the response with this verdict as its status.
+func refusal(verdict uint64) string {
+	if verdict == headTooLong {
+		return "Request Header Fields Too Large\n"
+	}
+	if verdict == bodyTooLong {
+		return "Content Too Large\n"
+	}
+	return "Bad Request\n"
+}
 
 // parseHead reads the start line and the fields. It returns a request without a body, and how
 // the body is delimited, as bodyLength does.

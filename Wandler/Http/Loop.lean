@@ -11,12 +11,12 @@ public import Wandler.Http.Progress
 namespace Wandler
 
 /-- The requests at the start of a stream. -/
-abbrev requests (limits : Limits) (bs : Bytes) : List (Option Request) :=
+abbrev requests (limits : Limits) (bs : Bytes) : List (Except Refusal Request) :=
   messages (parseRequest limits) parseRequest_stable.lt bs
 
 /-- `buf` is what follows the first `n` messages of `rs`, whatever arrives later. -/
 def Left (limits : Limits) (rs buf : Bytes) (n : Nat) : Prop :=
-  ∃ read : List (Option Request), read.length = n ∧
+  ∃ read : List (Except Refusal Request), read.length = n ∧
     ∀ x, requests limits (rs ++ x) = read ++ requests limits (buf ++ x)
 
 theorem left_nil {limits : Limits} : Left limits [] [] 0 := ⟨[], rfl, fun _ => rfl⟩
@@ -59,7 +59,7 @@ theorem newRequests (h : Left limits rs buf n) (hbuf : parseRequest limits buf =
 theorem done (h : Left limits rs buf n) {r : Request} {rest : Bytes}
     (hbuf : parseRequest limits buf = .done r rest) : Left limits rs rest (n + 1) := by
   obtain ⟨read, hn, h⟩ := h
-  refine ⟨read ++ [some r], by simp [hn], fun x => ?_⟩
+  refine ⟨read ++ [.ok r], by simp [hn], fun x => ?_⟩
   rw [h, Wandler.requests, messages_done parseRequest_stable (parseRequest_stable.done x hbuf)]
   simp
 

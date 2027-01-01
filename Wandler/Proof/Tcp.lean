@@ -85,7 +85,7 @@ theorem wp_SetReadDeadline (c seconds : w64) :
   itrivial
 
 theorem wp_Write (limits : Limits) (C : OrderedContract GF) (γ : GName) (c : w64) (rs ss : Bytes)
-    (n : Nat) (m : Option Wandler.Request) (v : Response) (bytes : Bytes)
+    (n : Nat) (m : Except Refusal Wandler.Request) (v : Response) (bytes : Bytes)
     (hss : Sent (methodsOf limits rs) ss n)
     (hr : Renders (methodOf m) v bytes) (hm : (requests limits rs)[n]? = some m) :
     {{ httpInvAt limits γ C ∗ ownConn γ (tcpConn GF c) rs ss ∗ C.owed ⟨tcpConn GF c, n⟩ v m }}

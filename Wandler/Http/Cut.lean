@@ -378,7 +378,7 @@ theorem readRequestHead_eq (head : Bytes) :
 
 What the functions of `Wandler/Http/ChunkExt.lean` return, given the bytes that a loop passed. -/
 
-theorem readLine_zero (bs : Bytes) : readLine 0 bs = .bad := by
+theorem readLine_zero (bs : Bytes) : readLine 0 bs = .bad .bodyTooLong := by
   unfold readLine
   cases cutCrlf bs with
   | none => exact ite_eq_left (Nat.zero_le _)
@@ -405,12 +405,12 @@ theorem afterQuoted_byte {b : Byte} (rest : Bytes) (h34 : b ≠ 34) (h92 : b ≠
 theorem readTrailersFuel_step {fuel left : Nat} {body bs : Bytes} (hf : bs.length < fuel) :
     readTrailersFuel fuel left body bs = match readLine left bs with
       | .more => .more
-      | .bad => .bad
+      | .bad why => .bad why
       | .done line rest =>
         if line = [] then .done body rest
         else if (readField line).isSome then
           readTrailersFuel (fuel - 1) (left - (line.length + 2)) body rest
-        else .bad := by
+        else .bad .malformed := by
   cases fuel with
   | zero => omega
   | succ fuel => rfl
@@ -419,18 +419,18 @@ theorem readTrailersFuel_step {fuel left : Nat} {body bs : Bytes} (hf : bs.lengt
 theorem readChunksFuel_step {maxBody fuel left : Nat} {body bs : Bytes} (hf : bs.length < fuel) :
     readChunksFuel maxBody fuel left body bs = match readLine left bs with
       | .more => .more
-      | .bad => .bad
+      | .bad why => .bad why
       | .done line rest =>
         match readChunkSize line with
-        | none => .bad
+        | none => .bad .malformed
         | some n =>
           if n = 0 then readTrailers (left - (line.length + 2)) body rest
-          else if maxBody < body.length + n then .bad
+          else if maxBody < body.length + n then .bad .bodyTooLong
           else if rest.length < n + 2 then .more
           else if (rest.drop n).take 2 = crlf then
             readChunksFuel maxBody (fuel - 1) (left - (line.length + 4)) (body ++ rest.take n)
               (rest.drop (n + 2))
-          else .bad := by
+          else .bad .malformed := by
   cases fuel with
   | zero => omega
   | succ fuel => rfl

@@ -35,11 +35,16 @@ instance response_countable : Pos.Countable Response :=
     have h := Pos.encode_inj h
     cases v; cases w; cases h; rfl
 
+instance refusal_countable : Pos.Countable Refusal :=
+  .ofInjective (fun why => Pos.Countable.encode why.ctorIdx) fun why why' h => by
+    have h := Pos.encode_inj h
+    cases why <;> cases why' <;> first | rfl | cases h
+
 /-- An event as its request id and what happened, in types that are known to be countable. -/
-def Event.code : Event → ReqId × Option (Option (Request ⊕ Response))
-  | .req i r => (i, some (some (.inl r)))
-  | .resp i v => (i, some (some (.inr v)))
-  | .bad i => (i, some none)
+def Event.code : Event → ReqId × Option (Refusal ⊕ (Request ⊕ Response))
+  | .req i r => (i, some (.inr (.inl r)))
+  | .resp i v => (i, some (.inr (.inr v)))
+  | .bad i why => (i, some (.inl why))
   | .junk i => (i, none)
 
 instance event_countable : Pos.Countable Event :=

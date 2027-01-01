@@ -350,7 +350,8 @@ theorem plan_needs_alice (execution : Execution program history threads machine)
   obtain ⟨doc, content, i, login, user, password, reader, right, arrived, asks⟩ :=
     Docs.document_needs_login_onWire rfl rfl (fun token user h => by
         simp [settings, Docs.DocState.tokenStatus] at h) produces
-      (by rw [shown]; decide) (fun h => absurd (shown.symm.trans (congrArg _ h)) (by decide))
+      (by rw [shown]; decide)
+      (fun why h => absurd (shown.symm.trans (congrArg _ h)) (by cases why <;> decide))
       (fun h => absurd (shown.symm.trans h) (by decide))
   obtain ⟨post, path, body⟩ := Docs.loginOf_some asks
   -- the only document with this content is "plan", and only Alice may read it

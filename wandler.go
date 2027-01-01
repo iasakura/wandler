@@ -114,8 +114,9 @@ const readSize uint64 = 16384
 // Serve waits as long as a handler runs. A program that does not want that can end before Serve
 // returns.
 //
-// config has the limits on the requests and on the clients. A request that exceeds them is refused, and
-// h does not get it.
+// config has the limits on the requests and on the clients. What is not a request is answered with 400,
+// a request with a head that is too long with 431, and one with a body that is too long with 413. Then
+// the connection is closed. h does not see them.
 func Serve(l uint64, h Handler, config Config) {
 	limits := config.withDefaults()
 	s := newServer()
@@ -147,8 +148,8 @@ func (s *server) serveConn(c *conn, h Handler, config Config) {
 			reader.add(data)
 			continue
 		}
-		if verdict == refused {
-			tcp.Write(c.number, renderResponse(400, nil, []byte("Bad Request\n"), true, false))
+		if verdict != complete {
+			tcp.Write(c.number, renderResponse(verdict, nil, []byte(refusal(verdict)), true, false))
 			break
 		}
 		// The request belongs to the handler from its call on. A HEAD request is answered as any

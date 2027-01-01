@@ -66,7 +66,7 @@ func (in *requestReader) readHead() uint64 {
 	end, found := headEnd(in.buf, in.searched)
 	if !found {
 		if n > in.maxHead {
-			return refused
+			return headTooLong
 		}
 		if n > 3 {
 			in.searched = n - 3
@@ -74,15 +74,15 @@ func (in *requestReader) readHead() uint64 {
 		return needMore
 	}
 	if end+4 > in.maxHead {
-		return refused
+		return headTooLong
 	}
 	r, digits, chunked, ok := parseHead(string(in.buf[:end]))
 	if !ok {
-		return refused
+		return malformed
 	}
 	length, ok := parseLength(digits, in.maxBody)
 	if !ok {
-		return refused
+		return bodyTooLong
 	}
 	in.buf = in.buf[end+4:]
 	in.searched = 0
@@ -123,7 +123,7 @@ func (in *requestReader) readChunks() (uint64, *Request) {
 		}
 		_, ok := parseField(line)
 		if !ok {
-			return refused, nil
+			return malformed, nil
 		}
 	}
 }
@@ -144,11 +144,11 @@ func (in *requestReader) readSize() uint64 {
 	}
 	digits, ok := chunkSize(line)
 	if !ok {
-		return refused
+		return malformed
 	}
 	size, ok := parseSize(digits, in.maxBody-uint64(len(in.body)))
 	if !ok {
-		return refused
+		return bodyTooLong
 	}
 	in.ended = size == 0
 	in.size = size
@@ -161,8 +161,11 @@ func (in *requestReader) readData() uint64 {
 	if n < in.size || n-in.size < 2 {
 		return needMore
 	}
-	if in.buf[in.size] != '\r' || in.buf[in.size+1] != '\n' || in.left < 2 {
-		return refused
+	if in.buf[in.size] != '\r' || in.buf[in.size+1] != '\n' {
+		return malformed
+	}
+	if in.left < 2 {
+		return bodyTooLong
 	}
 	in.left -= 2
 	in.body = append(in.body, in.buf[:in.size]...)
@@ -172,14 +175,14 @@ func (in *requestReader) readData() uint64 {
 }
 
 // readLine takes a line of a chunked body from buf, and returns it without its CRLF. With the CRLF
-// it has at most left bytes: the verdict is refused for a longer one, and for bytes that can only
+// it has at most left bytes: the verdict is bodyTooLong for a longer one, and for bytes that can only
 // be the start of a longer one.
 func (in *requestReader) readLine() (uint64, string) {
 	n := uint64(len(in.buf))
 	end, found := lineEnd(in.buf, in.searched)
 	if !found {
 		if n >= in.left {
-			return refused, ""
+			return bodyTooLong, ""
 		}
 		if n > 1 {
 			in.searched = n - 1
@@ -187,7 +190,7 @@ func (in *requestReader) readLine() (uint64, string) {
 		return needMore, ""
 	}
 	if end+2 > in.left {
-		return refused, ""
+		return bodyTooLong, ""
 	}
 	line := string(in.buf[:end])
 	in.left -= end + 2

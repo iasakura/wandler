@@ -44,53 +44,53 @@ func TestParseRequest(t *testing.T) {
 		{"GET /a HTTP/1.1\r\nHost: x\r\n", needMore, ""},
 		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nab", needMore, ""},
 		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nabcd", complete, "d"},
-		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\n", refused, ""},
-		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n", refused, ""},
+		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\n", malformed, ""},
+		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n", malformed, ""},
 		{chunked + "3\r\nabc\r\n0\r\n\r\nrest", complete, "rest"},
 		{chunked + "3\r\nabc\r\nA\r\n0123456789\r\n000\r\n\r\n", complete, ""},
 		{chunked + "0\r\n\r\n", complete, ""},
 		{chunked + "3\r\nabc\r\n0\r\n", needMore, ""},
 		{chunked + "3\r\nab", needMore, ""},
 		{chunked + "3", needMore, ""},
-		{chunked + "3\r\nabcd\r\n0\r\n\r\n", refused, ""},
+		{chunked + "3\r\nabcd\r\n0\r\n\r\n", malformed, ""},
 		{chunked + "3;a=b\r\nabc\r\n0\r\n\r\n", complete, ""},
 		{chunked + "3 ;\ta = \"b;\\\"\" ;c\r\nabc\r\n0;d\r\n\r\nrest", complete, "rest"},
-		{chunked + "3;\r\nabc\r\n0\r\n\r\n", refused, ""},
-		{chunked + "3 \r\nabc\r\n0\r\n\r\n", refused, ""},
-		{chunked + "3;a=\"b\r\nabc\r\n0\r\n\r\n", refused, ""},
+		{chunked + "3;\r\nabc\r\n0\r\n\r\n", malformed, ""},
+		{chunked + "3 \r\nabc\r\n0\r\n\r\n", malformed, ""},
+		{chunked + "3;a=\"b\r\nabc\r\n0\r\n\r\n", malformed, ""},
 		{chunked + "3;a=b", needMore, ""},
 		{chunked + "0\r\nX: y\r\n\r\n", complete, ""},
 		{chunked + "0\r\nX: y\r\nContent-Length: 9\r\n\r\nrest", complete, "rest"},
 		{chunked + "0\r\nX: y\r\n", needMore, ""},
-		{chunked + "0\r\nX y\r\n\r\n", refused, ""},
-		{chunked + "g\r\n", refused, ""},
-		{chunked + "\r\n", refused, ""},
+		{chunked + "0\r\nX y\r\n\r\n", malformed, ""},
+		{chunked + "g\r\n", malformed, ""},
+		{chunked + "\r\n", malformed, ""},
 		{chunked + "00000000000000003\r\nabc\r\n0\r\n\r\n", complete, ""},
-		{"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n", refused, ""},
-		{"POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", refused, ""},
-		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +3\r\n\r\n", refused, ""},
-		{"GET / HTTP/1.1\r\nHost: x\nX: y\r\n\r\n", refused, ""},
-		{"GET / HTTP/1.1\r\nHost : x\r\n\r\n", refused, ""},
-		{"GET / HTTP/1.1\r\n\r\n", refused, ""},
-		{"GET / HTTP/1.1\r\nHost: x\r\nhost: y\r\n\r\n", refused, ""},
+		{"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n", malformed, ""},
+		{"POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", malformed, ""},
+		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +3\r\n\r\n", malformed, ""},
+		{"GET / HTTP/1.1\r\nHost: x\nX: y\r\n\r\n", malformed, ""},
+		{"GET / HTTP/1.1\r\nHost : x\r\n\r\n", malformed, ""},
+		{"GET / HTTP/1.1\r\n\r\n", malformed, ""},
+		{"GET / HTTP/1.1\r\nHost: x\r\nhost: y\r\n\r\n", malformed, ""},
 		{"GET / HTTP/1.0\r\nHost: x\r\n\r\n", complete, ""},
 		{"GET / HTTP/1.0\r\n\r\n", complete, ""},
-		{"GET / HTTP/1.0\r\nHost: x\r\nHost: x\r\n\r\n", refused, ""},
-		{"GET / HTTP/1.2\r\nHost: x\r\n\r\n", refused, ""},
-		{"GET  HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
+		{"GET / HTTP/1.0\r\nHost: x\r\nHost: x\r\n\r\n", malformed, ""},
+		{"GET / HTTP/1.2\r\nHost: x\r\n\r\n", malformed, ""},
+		{"GET  HTTP/1.1\r\nHost: x\r\n\r\n", malformed, ""},
 		{"HEAD / HTTP/1.1\r\nHost: x\r\n\r\n", complete, ""},
-		{"CONNECT x:443 HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
-		{"GET / HTTP/1.1\r\nHost: a b/c@@\r\n\r\n", refused, ""},
-		{"GET / HTTP/1.1\r\nHost: x:port\r\n\r\n", refused, ""},
-		{"GET foo HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
-		{"GET /%zz HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
-		{"GET * HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
+		{"CONNECT x:443 HTTP/1.1\r\nHost: x\r\n\r\n", malformed, ""},
+		{"GET / HTTP/1.1\r\nHost: a b/c@@\r\n\r\n", malformed, ""},
+		{"GET / HTTP/1.1\r\nHost: x:port\r\n\r\n", malformed, ""},
+		{"GET foo HTTP/1.1\r\nHost: x\r\n\r\n", malformed, ""},
+		{"GET /%zz HTTP/1.1\r\nHost: x\r\n\r\n", malformed, ""},
+		{"GET * HTTP/1.1\r\nHost: x\r\n\r\n", malformed, ""},
 		{"GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n", complete, ""},
 		{"GET http://u@[2001:db8::1]:80/a HTTP/1.1\r\nHost: [2001:db8::1]:80\r\n\r\n", complete, ""},
-		{"GET / HTTP/1.1\r\nHost: [::1\r\n\r\n", refused, ""},
-		{"GET / HTTP/1.1\r\nHost: [1::2::3]\r\n\r\n", refused, ""},
-		{"GET http://[::1]x/ HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
-		{"GET /[::1] HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
+		{"GET / HTTP/1.1\r\nHost: [::1\r\n\r\n", malformed, ""},
+		{"GET / HTTP/1.1\r\nHost: [1::2::3]\r\n\r\n", malformed, ""},
+		{"GET http://[::1]x/ HTTP/1.1\r\nHost: x\r\n\r\n", malformed, ""},
+		{"GET /[::1] HTTP/1.1\r\nHost: x\r\n\r\n", malformed, ""},
 		{"OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n", complete, ""},
 		{"GET /a/b;c=1?d=%20e&f HTTP/1.1\r\nHost: example.com:8080\r\n\r\n", complete, ""},
 		{"GET http://user@example.com:8080/a?b=c HTTP/1.1\r\nHost: example.com:8080\r\n\r\n", complete, ""},
@@ -98,7 +98,7 @@ func TestParseRequest(t *testing.T) {
 		{"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", complete, ""},
 	} {
 		verdict, _, rest := parseRequest(c.in)
-		if verdict == refused {
+		if verdict != needMore && verdict != complete {
 			rest = ""
 		}
 		if verdict != c.verdict || rest != c.rest {
@@ -133,23 +133,23 @@ func TestLimits(t *testing.T) {
 	if v, _, _ := parseRequest(atLimit); v != complete {
 		t.Errorf("a head of defaultMaxHead bytes: verdict %d", v)
 	}
-	if v, _, _ := parseRequest(atLimit[:len(atLimit)-4] + "a\r\n\r\n"); v != refused {
+	if v, _, _ := parseRequest(atLimit[:len(atLimit)-4] + "a\r\n\r\n"); v != headTooLong {
 		t.Errorf("a head of defaultMaxHead+1 bytes: verdict %d", v)
 	}
 	if v, _, _ := parseRequest(strings.Repeat("a", int(defaultMaxHead))); v != needMore {
 		t.Errorf("defaultMaxHead bytes without an empty line: verdict %d", v)
 	}
-	if v, _, _ := parseRequest(strings.Repeat("a", int(defaultMaxHead)+1)); v != refused {
+	if v, _, _ := parseRequest(strings.Repeat("a", int(defaultMaxHead)+1)); v != headTooLong {
 		t.Errorf("defaultMaxHead+1 bytes without an empty line: verdict %d", v)
 	}
 	post := "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n"
 	if v, _, _ := parseRequest(fmt.Sprintf(post, defaultMaxBody)); v != needMore {
 		t.Errorf("a body of defaultMaxBody bytes: verdict %d", v)
 	}
-	if v, _, _ := parseRequest(fmt.Sprintf(post, defaultMaxBody+1)); v != refused {
+	if v, _, _ := parseRequest(fmt.Sprintf(post, defaultMaxBody+1)); v != bodyTooLong {
 		t.Errorf("a body of defaultMaxBody+1 bytes: verdict %d", v)
 	}
-	if v, _, _ := parseRequest(strings.Replace(post, "%d", "18446744073709551617", 1)); v != refused {
+	if v, _, _ := parseRequest(strings.Replace(post, "%d", "18446744073709551617", 1)); v != bodyTooLong {
 		t.Errorf("a length that overflows 64 bits: verdict %d", v)
 	}
 	// A limit near 2^64 does not overflow.
@@ -157,10 +157,10 @@ func TestLimits(t *testing.T) {
 	if v, _, _ := parseWith(most, strings.Replace(post, "%d", "18446744073709551615", 1)); v != needMore {
 		t.Errorf("a body of 2^64-1 bytes, which are allowed: verdict %d", v)
 	}
-	if v, _, _ := parseWith(most, strings.Replace(post, "%d", "18446744073709551616", 1)); v != refused {
+	if v, _, _ := parseWith(most, strings.Replace(post, "%d", "18446744073709551616", 1)); v != bodyTooLong {
 		t.Errorf("a body of 2^64 bytes: verdict %d", v)
 	}
-	if v, _, _ := parseWith(Config{MaxBody: 5}, strings.Replace(post, "%d", "7", 1)); v != refused {
+	if v, _, _ := parseWith(Config{MaxBody: 5}, strings.Replace(post, "%d", "7", 1)); v != bodyTooLong {
 		t.Errorf("a body of 7 bytes, where 5 are allowed: verdict %d", v)
 	}
 	chunked := "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
@@ -168,10 +168,10 @@ func TestLimits(t *testing.T) {
 	if v, r, _ := parseRequest(chunked + half + half + "0\r\n\r\n"); v != complete || uint64(len(r.Body)) != defaultMaxBody {
 		t.Errorf("chunks of defaultMaxBody bytes: verdict %d", v)
 	}
-	if v, _, _ := parseRequest(chunked + half + half + "1\r\n"); v != refused {
+	if v, _, _ := parseRequest(chunked + half + half + "1\r\n"); v != bodyTooLong {
 		t.Errorf("chunks of defaultMaxBody+1 bytes: verdict %d", v)
 	}
-	if v, _, _ := parseRequest(chunked + "ffffffffffffffff\r\n"); v != refused {
+	if v, _, _ := parseRequest(chunked + "ffffffffffffffff\r\n"); v != bodyTooLong {
 		t.Errorf("a chunk of 2^64-1 bytes: verdict %d", v)
 	}
 	for _, size := range []string{"fffffffffffffffe", "ffffffffffffffff"} {
@@ -179,14 +179,27 @@ func TestLimits(t *testing.T) {
 			t.Errorf("a chunk of 0x%s bytes, which are allowed: verdict %d", size, v)
 		}
 	}
-	if v, _, _ := parseWith(most, chunked+"1\r\na\r\nffffffffffffffff\r\n"); v != refused {
+	if v, _, _ := parseWith(most, chunked+"1\r\na\r\nffffffffffffffff\r\n"); v != bodyTooLong {
 		t.Errorf("chunks of 2^64 bytes: verdict %d", v)
 	}
-	if v, _, _ := parseWith(most, chunked+"10000000000000000\r\n"); v != refused {
+	if v, _, _ := parseWith(most, chunked+"10000000000000000\r\n"); v != bodyTooLong {
 		t.Errorf("a chunk of 2^64 bytes: verdict %d", v)
 	}
-	if v, _, _ := parseRequest(chunked + "10000000000000003\r\nabc\r\n0\r\n\r\n"); v != refused {
+	if v, _, _ := parseRequest(chunked + "10000000000000003\r\nabc\r\n0\r\n\r\n"); v != bodyTooLong {
 		t.Errorf("a chunk of 2^64+3 bytes: verdict %d", v)
+	}
+	// A head or a line that is no part of a request is malformed, if it is not too long.
+	if v, _, _ := parseWith(Config{MaxHead: 10}, "nonsense\r\n\r\n"); v != headTooLong {
+		t.Errorf("nonsense of 12 bytes, where 10 are allowed: verdict %d", v)
+	}
+	if v, _, _ := parseRequest(strings.Replace(post, "%d", "9999999\r\nX y", 1)); v != malformed {
+		t.Errorf("a malformed head that says that the body is too long: verdict %d", v)
+	}
+	if v, _, _ := parseWith(Config{MaxOverhead: 4}, chunked+"1\r\nabc"); v != malformed {
+		t.Errorf("a chunk without its CRLF, and no room for it: verdict %d", v)
+	}
+	if v, _, _ := parseWith(Config{MaxOverhead: 4}, chunked+"1\r\na\r\n"); v != bodyTooLong {
+		t.Errorf("5 bytes that are not data, where 4 are allowed: verdict %d", v)
 	}
 	// each body has overhead bytes that are not data
 	for _, body := range []func(overhead int) string{
@@ -202,14 +215,14 @@ func TestLimits(t *testing.T) {
 		if v, _, rest := parseRequest(chunked + body(int(defaultMaxOverhead)) + "rest"); v != complete || rest != "rest" {
 			t.Errorf("a body with defaultMaxOverhead bytes that are not data: verdict %d", v)
 		}
-		if v, _, _ := parseRequest(chunked + body(int(defaultMaxOverhead)+1)); v != refused {
+		if v, _, _ := parseRequest(chunked + body(int(defaultMaxOverhead)+1)); v != bodyTooLong {
 			t.Errorf("a body with defaultMaxOverhead+1 bytes that are not data: verdict %d", v)
 		}
 	}
 	if v, _, _ := parseRequest(chunked + "0;" + strings.Repeat("a", int(defaultMaxOverhead)-3)); v != needMore {
 		t.Errorf("a line of defaultMaxOverhead-1 bytes that has not ended: verdict %d", v)
 	}
-	if v, _, _ := parseRequest(chunked + "0;" + strings.Repeat("a", int(defaultMaxOverhead)-2)); v != refused {
+	if v, _, _ := parseRequest(chunked + "0;" + strings.Repeat("a", int(defaultMaxOverhead)-2)); v != bodyTooLong {
 		t.Errorf("a line of defaultMaxOverhead bytes that has not ended: verdict %d", v)
 	}
 }
@@ -273,13 +286,22 @@ func parseQuery(config Config, s string) string {
 	return fmt.Sprintf("parse %d %d %d %s", config.MaxHead, config.MaxBody, config.MaxOverhead, hx(s))
 }
 
+// verdictOf is the verdict in an answer of the model. A refusal has its status.
+func verdictOf(answer string) string {
+	words := strings.Fields(answer)
+	if words[0] == "bad" {
+		return answer
+	}
+	return words[0]
+}
+
 func describe(config Config, pieces ...string) string {
 	verdict, r, rest := parseWith(config, pieces...)
-	switch verdict {
-	case needMore:
+	if verdict == needMore {
 		return "more"
-	case refused:
-		return "bad"
+	}
+	if verdict != complete {
+		return fmt.Sprintf("bad %d", verdict)
 	}
 	var fields []string
 	for _, f := range r.Fields {
@@ -364,10 +386,10 @@ func TestHostsAgreeWithModel(t *testing.T) {
 		if got := describe(Config{}, inputs[i]); got != want {
 			t.Fatalf("parseRequest(%q)\n   Go: %s\n Lean: %s", inputs[i], got, want)
 		}
-		verdicts[strings.Fields(want)[0]]++
+		verdicts[verdictOf(want)]++
 	}
 	t.Log("verdicts:", verdicts)
-	for _, v := range []string{"bad", "done"} {
+	for _, v := range []string{"bad 400", "done"} {
 		if verdicts[v] < len(inputs)/5 {
 			t.Errorf("only %d inputs are %q: the comparison says little about it", verdicts[v], v)
 		}
@@ -439,10 +461,10 @@ func TestChunksAgreeWithModel(t *testing.T) {
 		if got := describe(Config{}, inputs[i]); got != want {
 			t.Fatalf("parseRequest(%q)\n   Go: %s\n Lean: %s", inputs[i], got, want)
 		}
-		verdicts[strings.Fields(want)[0]]++
+		verdicts[verdictOf(want)]++
 	}
 	t.Log("verdicts:", verdicts)
-	for _, v := range []string{"more", "bad", "done"} {
+	for _, v := range []string{"more", "bad 400", "done"} {
 		if verdicts[v] < len(inputs)/20 {
 			t.Errorf("only %d inputs are %q: the comparison says little about it", verdicts[v], v)
 		}
@@ -520,18 +542,18 @@ func randomPieces(rng *rand.Rand, s string) []string {
 	return append(pieces, s)
 }
 
-// randomConfig has the defaults in half of the cases, and otherwise limits that requests of
-// randomRequest may reach.
+// randomConfig has some defaults, and otherwise limits that requests of randomRequest may reach. The
+// limit on the head has its default more often, because a body counts only after a head that is allowed.
 func randomConfig(rng *rand.Rand) Config {
 	var config Config
-	if rng.Intn(2) == 0 {
+	if rng.Intn(6) == 0 {
 		config.MaxHead = uint64(rng.Intn(150))
 	}
 	if rng.Intn(2) == 0 {
-		config.MaxBody = uint64(rng.Intn(16))
+		config.MaxBody = uint64(rng.Intn(6))
 	}
 	if rng.Intn(2) == 0 {
-		config.MaxOverhead = uint64(rng.Intn(40))
+		config.MaxOverhead = uint64(rng.Intn(20))
 	}
 	return config
 }
@@ -553,10 +575,10 @@ func TestParseAgreesWithModel(t *testing.T) {
 		if got != want {
 			t.Fatalf("parseWith(%+v, %q)\n   Go: %s\n Lean: %s", configs[i], pieces, got, want)
 		}
-		verdicts[strings.Fields(want)[0]]++
+		verdicts[verdictOf(want)]++
 	}
 	t.Log("verdicts:", verdicts)
-	for _, v := range []string{"more", "bad", "done"} {
+	for _, v := range []string{"more", "bad 400", "bad 413", "bad 431", "done"} {
 		if verdicts[v] < len(inputs)/50 {
 			t.Errorf("only %d inputs are %q: the comparison says little about it", verdicts[v], v)
 		}

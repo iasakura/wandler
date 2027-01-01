@@ -85,22 +85,22 @@ theorem Fresh.sent {h : List NetEvent} {c : Conn} (hf : Fresh h c) : sent c h = 
 
 /-! ## The messages in a byte stream -/
 
-/-- The messages at the start of a stream, up to the first undecided one. `none` stands for
-bytes that are not a message; nothing after them is read. -/
+/-- The messages at the start of a stream, up to the first undecided one. `.error why` stands for
+bytes that are refused; nothing after them is read. -/
 def messages {α : Type} (p : Bytes → Parse α)
     (hp : ∀ {bs a rest}, p bs = .done a rest → rest.length < bs.length) (bs : Bytes) :
-    List (Option α) :=
+    List (Except Refusal α) :=
   match _h : p bs with
   | .more => []
-  | .bad => [none]
-  | .done a rest => some a :: messages p hp rest
+  | .bad why => [.error why]
+  | .done a rest => .ok a :: messages p hp rest
 termination_by bs.length
 decreasing_by exact hp _h
 
 /-- A decision of `p` stands when more bytes arrive. -/
 structure Stable {α : Type} (p : Bytes → Parse α) : Prop where
   lt : ∀ {bs a rest}, p bs = .done a rest → rest.length < bs.length
-  bad : ∀ {bs} x, p bs = .bad → p (bs ++ x) = .bad
+  bad : ∀ {bs why} x, p bs = .bad why → p (bs ++ x) = .bad why
   done : ∀ {bs a rest} x, p bs = .done a rest → p (bs ++ x) = .done a (rest ++ x)
 
 theorem parseRequest_stable {limits : Limits} : Stable (parseRequest limits) where
@@ -110,11 +110,11 @@ theorem parseRequest_stable {limits : Limits} : Stable (parseRequest limits) whe
     · cases h
     · cases h
     · next hp => cases h; exact parse_rest_lt readBody_stable hp
-  bad {bs} x h := by
+  bad {bs why} x h := by
     unfold parseRequest at h ⊢
     split at h
     · cases h
-    · next hp => rw [parse_append_bad readBody_stable x hp]
+    · next hp => cases h; rw [parse_append_bad readBody_stable x hp]
     · cases h
   done {bs a rest} x h := by
     unfold parseRequest at h ⊢
@@ -133,11 +133,11 @@ theorem parseResponse_stable (method : Bytes) : Stable (parseResponse method) wh
     · cases h
     · cases h
     · next hp => cases h; exact parse_rest_lt readLength_stable hp
-  bad {bs} x h := by
+  bad {bs why} x h := by
     unfold parseResponse at h ⊢
     split at h
     · cases h
-    · next hp => rw [parse_append_bad readLength_stable x hp]
+    · next hp => cases h; rw [parse_append_bad readLength_stable x hp]
     · cases h
   done {bs a rest} x h := by
     unfold parseResponse at h ⊢
@@ -153,39 +153,40 @@ include S
 theorem messages_more {bs : Bytes} (h : p bs = .more) : messages p S.lt bs = [] := by
   rw [messages]; split <;> simp_all
 
-theorem messages_bad {bs : Bytes} (h : p bs = .bad) : messages p S.lt bs = [none] := by
+theorem messages_bad {bs : Bytes} {why : Refusal} (h : p bs = .bad why) :
+    messages p S.lt bs = [.error why] := by
   rw [messages]; split <;> simp_all
 
 theorem messages_done {bs rest : Bytes} {a : α} (h : p bs = .done a rest) :
-    messages p S.lt bs = some a :: messages p S.lt rest := by
+    messages p S.lt bs = .ok a :: messages p S.lt rest := by
   rw [messages]; split <;> simp_all
 
-/-- More bytes only add messages, and add none after bytes that are not a message. So how the
-stream is cut into reads does not matter. -/
+/-- More bytes only add messages, and add none after bytes that are refused. So how the stream is
+cut into reads does not matter. -/
 theorem messages_append (bs x : Bytes) :
     ∃ l, messages p S.lt (bs ++ x) = messages p S.lt bs ++ l ∧
-      (none ∈ messages p S.lt bs → l = []) := by
+      ((∃ why, .error why ∈ messages p S.lt bs) → l = []) := by
   generalize hn : bs.length = n
   induction n using Nat.strongRecOn generalizing bs with
   | _ n ih =>
     cases h : p bs with
     | more => exact ⟨_, by rw [messages_more S h, List.nil_append], by simp [messages_more S h]⟩
-    | bad => exact ⟨[], by rw [messages_bad S h, messages_bad S (S.bad x h)]; rfl, fun _ => rfl⟩
+    | bad why => exact ⟨[], by rw [messages_bad S h, messages_bad S (S.bad x h)]; rfl, fun _ => rfl⟩
     | done a rest =>
       obtain ⟨l, hl, hnone⟩ := ih _ (hn ▸ S.lt h) rest rfl
       refine ⟨l, ?_, ?_⟩
       · rw [messages_done S h, messages_done S (S.done x h), hl]; rfl
       · rw [messages_done S h]; simpa using hnone
 
-/-- `none` can only come last. -/
-theorem messages_none_last (bs : Bytes) (l l' : List (Option α))
-    (h : messages p S.lt bs = l ++ none :: l') : l' = [] := by
+/-- `.error why` can only come last. -/
+theorem messages_error_last (bs : Bytes) (l l' : List (Except Refusal α)) (why : Refusal)
+    (h : messages p S.lt bs = l ++ .error why :: l') : l' = [] := by
   generalize hn : bs.length = n
   induction n using Nat.strongRecOn generalizing bs l with
   | _ n ih =>
     cases hp : p bs with
     | more => rw [messages_more S hp] at h; simp at h
-    | bad =>
+    | bad _ =>
       rw [messages_bad S hp] at h
       cases l <;> simp_all
     | done a rest =>
@@ -199,14 +200,15 @@ theorem messages_none_last (bs : Bytes) (l l' : List (Option α))
 end messages
 
 /-- The requests received on `c`, in order, for a server with the limits `limits`. -/
-def requestsOn (limits : Limits) (c : Conn) (h : List NetEvent) : List (Option Request) :=
+def requestsOn (limits : Limits) (c : Conn) (h : List NetEvent) :
+    List (Except Refusal Request) :=
   messages (parseRequest limits) parseRequest_stable.lt (received c h)
 
-/-- The method of a message that was received: that of a request, and none for bytes that are not
-a request. A response is read in the light of the method of the request that it answers. -/
-def methodOf : Option Request → Bytes
-  | some r => r.method
-  | none => []
+/-- The method of a message that was received: that of a request, and none for bytes that are
+refused. A response is read in the light of the method of the request that it answers. -/
+def methodOf : Except Refusal Request → Bytes
+  | .ok r => r.method
+  | .error _ => []
 
 /-- The responses at the start of a stream, where `methods` are the methods of the messages that
 they answer, in order. `none` stands for bytes that are not a response, or that were sent when no
@@ -216,7 +218,7 @@ def responses : List Bytes → Bytes → List (Option Response)
   | method :: methods, bs =>
     match parseResponse method bs with
     | .more => []
-    | .bad => [none]
+    | .bad _ => [none]
     | .done v rest => some v :: responses methods rest
 
 /-- The responses sent on `c`, in order: the `n`-th is read as the answer to the `n`-th message
@@ -240,8 +242,8 @@ deriving Repr, DecidableEq
 inductive Event where
   /-- The request `i` arrived. -/
   | req (i : ReqId) (r : Request)
-  /-- Bytes arrived where request `i` should be, and are not a request. -/
-  | bad (i : ReqId)
+  /-- Bytes arrived where request `i` should be, and the server refuses them because of `why`. -/
+  | bad (i : ReqId) (why : Refusal)
   /-- The response to `i` left. -/
   | resp (i : ReqId) (v : Response)
   /-- The server sent bytes that are not a response. -/
@@ -249,9 +251,9 @@ inductive Event where
 deriving Repr, DecidableEq
 
 /-- The event of the `seq`-th message received on `c`. -/
-def inEvent (c : Conn) (seq : Nat) : Option Request → Event
-  | some r => .req ⟨c, seq⟩ r
-  | none => .bad ⟨c, seq⟩
+def inEvent (c : Conn) (seq : Nat) : Except Refusal Request → Event
+  | .ok r => .req ⟨c, seq⟩ r
+  | .error why => .bad ⟨c, seq⟩ why
 
 /-- The event of the `seq`-th message sent on `c`. -/
 def outEvent (c : Conn) (seq : Nat) : Option Response → Event
@@ -259,7 +261,7 @@ def outEvent (c : Conn) (seq : Nat) : Option Response → Event
   | none => .junk ⟨c, seq⟩
 
 /-- The messages of `new` that are not in `old`, numbered from `old.length`. -/
-def newEvents {α : Type} (f : Nat → Option α → Event) (old new : List (Option α)) : List Event :=
+def newEvents {α : Type} (f : Nat → α → Event) (old new : List α) : List Event :=
   (new.drop old.length).mapIdx fun k m => f (old.length + k) m
 
 /-- The server has sent on `c` what it may not send: at some time (`h.take n` is the history after
@@ -308,20 +310,20 @@ version of HTTP: it asks whether two requests have the same name, and never look
 `InOrder`, in the next section, is what HTTP/1.1 adds. -/
 
 /-- The request `i` arrived, or bytes in its place. -/
-def Arrived (H : List Event) (i : ReqId) : Prop := (∃ r, .req i r ∈ H) ∨ .bad i ∈ H
+def Arrived (H : List Event) (i : ReqId) : Prop := (∃ r, .req i r ∈ H) ∨ ∃ why, .bad i why ∈ H
 
 /-- A response to `i` left. -/
 def Responded (H : List Event) (i : ReqId) : Prop := ∃ v, .resp i v ∈ H
 
 instance (H : List Event) (i : ReqId) : Decidable (Arrived H i) :=
-  decidable_of_iff (H.any fun | .req j _ | .bad j => j = i | _ => false) <| by
+  decidable_of_iff (H.any fun | .req j _ | .bad j _ => j = i | _ => false) <| by
     simp only [Arrived, List.any_eq_true]
     constructor
     · rintro ⟨e, he, h⟩
       cases e <;> simp at h
       · exact .inl ⟨_, h ▸ he⟩
-      · exact .inr (h ▸ he)
-    · rintro (⟨r, h⟩ | h) <;> exact ⟨_, h, by simp⟩
+      · exact .inr ⟨_, h ▸ he⟩
+    · rintro (⟨r, h⟩ | ⟨why, h⟩) <;> exact ⟨_, h, by simp⟩
 
 instance (H : List Event) (i : ReqId) : Decidable (Responded H i) :=
   decidable_of_iff (H.any fun | .resp j _ => j = i | _ => false) <| by
@@ -337,7 +339,7 @@ instance (H : List Event) (i : ReqId) : Decidable (Responded H i) :=
 that no earlier one has. A response goes to a request that has arrived and has no response yet, so
 every request gets at most one, and never early. The server sends nothing else. -/
 def Allowed (H : List Event) : Event → Prop
-  | .req i _ | .bad i => ¬ Arrived H i
+  | .req i _ | .bad i _ => ¬ Arrived H i
   | .resp i _ => Arrived H i ∧ ¬ Responded H i
   | .junk _ => False
 
@@ -380,7 +382,7 @@ response goes to the oldest unanswered request of its connection (`wf_inOrder_if
 /-- How many requests (or bytes in place of one) arrived on `c`. -/
 def asked (c : Conn) (H : List Event) : Nat :=
   H.countP fun
-    | .req i _ | .bad i => i.conn = c
+    | .req i _ | .bad i _ => i.conn = c
     | _ => false
 
 /-- How many responses left on `c`. -/
@@ -392,14 +394,14 @@ def answered (c : Conn) (H : List Event) : Nat :=
 /-- Something other than a request arrived on `c`. -/
 def broken (c : Conn) (H : List Event) : Bool :=
   H.any fun
-    | .bad i => i.conn = c
+    | .bad i _ => i.conn = c
     | _ => false
 
 /-- The number of a message is its place. Requests on a connection are numbered in the order they
 arrive, with none after bytes that are not a request. What the server sends on a connection is
 numbered in the order it leaves. -/
 def InPlace (H : List Event) : Event → Prop
-  | .req i _ | .bad i => i.seq = asked i.conn H ∧ broken i.conn H = false
+  | .req i _ | .bad i _ => i.seq = asked i.conn H ∧ broken i.conn H = false
   | .resp i _ | .junk i => i.seq = answered i.conn H
 
 instance (H : List Event) (e : Event) : Decidable (InPlace H e) := by
@@ -462,22 +464,22 @@ theorem arrived_append {H H' : List Event} {i : ReqId} :
     Arrived (H ++ H') i ↔ Arrived H i ∨ Arrived H' i := by
   simp only [Arrived, List.mem_append]
   constructor
-  · rintro (⟨r, h | h⟩ | h | h)
+  · rintro (⟨r, h | h⟩ | ⟨why, h | h⟩)
     · exact .inl (.inl ⟨r, h⟩)
     · exact .inr (.inl ⟨r, h⟩)
-    · exact .inl (.inr h)
-    · exact .inr (.inr h)
-  · rintro ((⟨r, h⟩ | h) | (⟨r, h⟩ | h))
+    · exact .inl (.inr ⟨why, h⟩)
+    · exact .inr (.inr ⟨why, h⟩)
+  · rintro ((⟨r, h⟩ | ⟨why, h⟩) | (⟨r, h⟩ | ⟨why, h⟩))
     · exact .inl ⟨r, .inl h⟩
-    · exact .inr (.inl h)
+    · exact .inr ⟨why, .inl h⟩
     · exact .inl ⟨r, .inr h⟩
-    · exact .inr (.inr h)
+    · exact .inr ⟨why, .inr h⟩
 
 /-- A request arrives at most once. -/
 theorem req_fresh {H : List Event} {i : ReqId} {r : Request} (wf : Wf (H ++ [.req i r])) :
-    (∀ r', .req i r' ∉ H) ∧ .bad i ∉ H :=
+    (∀ r', .req i r' ∉ H) ∧ ∀ why, .bad i why ∉ H :=
   have new : ¬ Arrived H i := ((wf_snoc _ _).1 wf).2
-  ⟨fun r' h => new (.inl ⟨r', h⟩), fun h => new (.inr h)⟩
+  ⟨fun r' h => new (.inl ⟨r', h⟩), fun why h => new (.inr ⟨why, h⟩)⟩
 
 /-- A response answers a request that arrived before it, or bytes in place of one. -/
 theorem arrived_of_resp {H : List Event} (wf : Wf H) {i : ReqId} {v : Response}
@@ -526,18 +528,18 @@ theorem sent_append (c : Conn) (h h' : List NetEvent) :
 
 theorem requestsOn_append (limits : Limits) (c : Conn) (h h' : List NetEvent) :
     ∃ l, requestsOn limits c (h ++ h') = requestsOn limits c h ++ l ∧
-      (none ∈ requestsOn limits c h → l = []) := by
+      ((∃ why, .error why ∈ requestsOn limits c h) → l = []) := by
   unfold requestsOn
   rw [received_append]
   exact messages_append parseRequest_stable _ _
 
 /-- An event about a request on `c`. -/
 def isAsk (c : Conn) : Event → Bool
-  | .req i _ | .bad i => i.conn = c
+  | .req i _ | .bad i _ => i.conn = c
   | _ => false
 
 def isBad (c : Conn) : Event → Bool
-  | .bad i => i.conn = c
+  | .bad i _ => i.conn = c
   | _ => false
 
 theorem asked_eq (c : Conn) (H : List Event) : asked c H = H.countP (isAsk c) := by
@@ -546,7 +548,12 @@ theorem asked_eq (c : Conn) (H : List Event) : asked c H = H.countP (isAsk c) :=
 theorem broken_eq (c : Conn) (H : List Event) : broken c H = H.any (isBad c) := by
   unfold broken; congr 1
 
-theorem countP_asks (c : Conn) (n : Nat) (l : List (Option Request)) :
+/-- Bytes that are refused, among the messages received. -/
+def isError : Except Refusal Request → Bool
+  | .error _ => true
+  | .ok _ => false
+
+theorem countP_asks (c : Conn) (n : Nat) (l : List (Except Refusal Request)) :
     (l.mapIdx fun k m => inEvent c (n + k) m).countP (isAsk c) = l.length := by
   induction l generalizing n with
   | nil => rfl
@@ -556,18 +563,18 @@ theorem countP_asks (c : Conn) (n : Nat) (l : List (Option Request)) :
     rw [List.mapIdx_cons, List.countP_cons, this]
     cases m <;> simp [inEvent, isAsk]
 
-theorem any_asks (c : Conn) (n : Nat) (l : List (Option Request)) :
-    (l.mapIdx fun k m => inEvent c (n + k) m).any (isBad c) = l.any Option.isNone := by
+theorem any_asks (c : Conn) (n : Nat) (l : List (Except Refusal Request)) :
+    (l.mapIdx fun k m => inEvent c (n + k) m).any (isBad c) = l.any isError := by
   induction l generalizing n with
   | nil => rfl
   | cons m l ih =>
     have := ih (n + 1)
     simp only [Nat.add_assoc, Nat.add_comm 1] at this
     rw [List.mapIdx_cons, List.any_cons, List.any_cons, this]
-    cases m <;> simp [inEvent, isBad]
+    cases m <;> simp [inEvent, isBad, isError]
 
 /-- Events that are not about requests on `c` do not count. -/
-theorem asks_none {c : Conn} {α : Type} {f : Nat → Option α → Event} (old new : List (Option α))
+theorem asks_none {c : Conn} {α : Type} {f : Nat → α → Event} (old new : List α)
     (hf : ∀ k m, isAsk c (f k m) = false) :
     (newEvents f old new).countP (isAsk c) = 0 ∧ (newEvents f old new).any (isBad c) = false := by
   have key : ∀ e ∈ newEvents f old new, isAsk c e = false := by
@@ -584,7 +591,7 @@ theorem asks_none {c : Conn} {α : Type} {f : Nat → Option α → Event} (old 
 /-- The requests in the HTTP history are the messages received. -/
 theorem asked_httpOf (limits : Limits) (c : Conn) (h : List NetEvent) :
     asked c (httpOf limits h) = (requestsOn limits c h).length ∧
-      broken c (httpOf limits h) = (requestsOn limits c h).any Option.isNone := by
+      broken c (httpOf limits h) = (requestsOn limits c h).any isError := by
   rw [asked_eq, broken_eq]
   induction h using snocInduction with
   | nil =>
@@ -598,8 +605,8 @@ theorem asked_httpOf (limits : Limits) (c : Conn) (h : List NetEvent) :
         (eventsAt limits h e).countP (isAsk c) = 0 ∧ (eventsAt limits h e).any (isBad c) = false →
         (requestsOn limits c h).length + (eventsAt limits h e).countP (isAsk c) =
           (requestsOn limits c (h ++ [e])).length ∧
-        ((requestsOn limits c h).any Option.isNone || (eventsAt limits h e).any (isBad c)) =
-          (requestsOn limits c (h ++ [e])).any Option.isNone := by
+        ((requestsOn limits c h).any isError || (eventsAt limits h e).any (isBad c)) =
+          (requestsOn limits c (h ++ [e])).any isError := by
       intro hr ⟨h1, h2⟩
       rw [h1, h2]; simp [requestsOn, hr]
     cases e with

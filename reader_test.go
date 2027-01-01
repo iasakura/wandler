@@ -23,8 +23,8 @@ func TestReaderPieces(t *testing.T) {
 			in.add(stream[i:min(i+size, len(stream))])
 			for {
 				verdict, r := in.next()
-				if verdict == refused {
-					t.Fatalf("pieces of %d bytes: refused", size)
+				if verdict != needMore && verdict != complete {
+					t.Fatalf("pieces of %d bytes: refused with %d", size, verdict)
 				}
 				if verdict == needMore {
 					break

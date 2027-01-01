@@ -74,6 +74,13 @@ structure Supported (limits : Limits) (message : Bytes) (tree : RequestTree) : P
   overhead : ∀ head body : Bytes, message = head ++ crlf2 ++ body →
     body.length ≤ tree.body.data.length + limits.overhead
 
+/-- A server with the limits `larger` does not have the reason `why` of one with the limits `limits`
+to refuse something: the reason is a limit, and `larger` has a larger one. -/
+def Refusal.LiftedBy (limits larger : Limits) : Refusal → Prop
+  | .malformed => False
+  | .headTooLong => limits.head < larger.head
+  | .bodyTooLong => limits.body < larger.body ∨ limits.overhead < larger.overhead
+
 /-! ## Responses -/
 
 /-- The response that a tree stands for. The fields that delimit the message or manage the

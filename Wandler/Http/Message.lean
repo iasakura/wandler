@@ -40,10 +40,22 @@ def crlf2 : Bytes := [13, 10, 13, 10]
 
 /-! ## Where a message ends -/
 
-/-- What a prefix of a byte stream starts with. -/
+/-- Why a server refuses what a client sent in the place of a request. -/
+inductive Refusal where
+  /-- It is not a request that the server supports, whatever its limits are. -/
+  | malformed
+  /-- The start line and the fields are longer than `Limits.head`. -/
+  | headTooLong
+  /-- The body has more data than `Limits.body`, or more bytes that are not its data than
+  `Limits.overhead`. -/
+  | bodyTooLong
+deriving Repr, DecidableEq
+
+/-- What a prefix of a byte stream starts with: a message (`done`), or what is no message whatever
+follows it (`bad`), or neither is decided yet (`more`). -/
 inductive Parse (α : Type) where
   | more
-  | bad
+  | bad (why : Refusal)
   | done (a : α) (rest : Bytes)
 deriving Repr, DecidableEq
 
@@ -60,15 +72,15 @@ start of the bytes after the head. -/
 def parse {α β : Type} (limit : Option Nat) (readHead : Bytes → Option (α × β))
     (readBody : β → Bytes → Parse Bytes) (bs : Bytes) : Parse (α × Bytes) :=
   match splitHead bs with
-  | none => if limit.any (· < bs.length) then .bad else .more
+  | none => if limit.any (· < bs.length) then .bad .headTooLong else .more
   | some (h, r) =>
-    if limit.any (· < h.length + 4) then .bad
+    if limit.any (· < h.length + 4) then .bad .headTooLong
     else match readHead h with
-      | none => .bad
+      | none => .bad .malformed
       | some (a, kind) =>
         match readBody kind r with
         | .more => .more
-        | .bad => .bad
+        | .bad why => .bad why
         | .done body rest => .done (a, body) rest
 
 /-- A body of `n` bytes. -/
@@ -78,7 +90,7 @@ def readLength (n : Nat) (bs : Bytes) : Parse Bytes :=
 /-- A way to read bodies whose decisions stand when more bytes arrive. -/
 structure StableBody {β : Type} (readBody : β → Bytes → Parse Bytes) : Prop where
   le : ∀ {kind bs body rest}, readBody kind bs = .done body rest → rest.length ≤ bs.length
-  bad : ∀ {kind bs} x, readBody kind bs = .bad → readBody kind (bs ++ x) = .bad
+  bad : ∀ {kind bs why} x, readBody kind bs = .bad why → readBody kind (bs ++ x) = .bad why
   done : ∀ {kind bs body rest} x, readBody kind bs = .done body rest →
     readBody kind (bs ++ x) = .done body (rest ++ x)
 
@@ -88,7 +100,7 @@ theorem readLength_stable : StableBody readLength where
     split at h
     · cases h; simp
     · cases h
-  bad {n bs} x h := by
+  bad {n bs why} x h := by
     unfold readLength at h
     split at h <;> cases h
   done {n bs body rest} x h := by
@@ -192,13 +204,14 @@ theorem parse_append_done {bs rest : Bytes} {a : α × Bytes} (x : Bytes)
           cases e
           rw [hg.done x hb]
 
-theorem parse_append_bad {bs : Bytes} (x : Bytes) (e : parse limit f g bs = .bad) :
-    parse limit f g (bs ++ x) = .bad := by
+theorem parse_append_bad {bs : Bytes} {why : Refusal} (x : Bytes)
+    (e : parse limit f g bs = .bad why) : parse limit f g (bs ++ x) = .bad why := by
   unfold parse at e ⊢
   split at e
   · next hs =>
     split at e
     · next hm =>
+      cases e
       obtain ⟨m, rfl, hm⟩ := (Option.any_eq_true _ _).1 hm
       have hm := of_decide_eq_true hm
       split
@@ -210,15 +223,15 @@ theorem parse_append_bad {bs : Bytes} (x : Bytes) (e : parse limit f g bs = .bad
   · next h r hs =>
     rw [splitHead_append x hs]
     split at e
-    · next hm => simp only [ite_eq_left hm]
+    · next hm => cases e; simp only [ite_eq_left hm]
     · next hm =>
       simp only [ite_eq_right hm]
       split at e
-      · rfl
+      · cases e; rfl
       · next a' kind hf =>
         cases hb : g kind r with
         | more => rw [hb] at e; cases e
-        | bad => rw [hg.bad x hb]
+        | bad why => rw [hb] at e; cases e; rw [hg.bad x hb]
         | done body rest' => rw [hb] at e; cases e
 
 /-- A message is not empty: parsing one makes progress. -/
@@ -322,8 +335,8 @@ a body that has more is refused. -/
 `left` bytes. The answer is `more` if the line may still end within them. -/
 def readLine (left : Nat) (bs : Bytes) : Parse Bytes :=
   match cutCrlf bs with
-  | some (line, rest) => if line.length + 2 ≤ left then .done line rest else .bad
-  | none => if left ≤ bs.length then .bad else .more
+  | some (line, rest) => if line.length + 2 ≤ left then .done line rest else .bad .bodyTooLong
+  | none => if left ≤ bs.length then .bad .bodyTooLong else .more
 
 /-- The size that the first line of a chunk gives: hexadecimal digits. Chunk extensions may follow
 them, and are ignored. -/
@@ -338,12 +351,12 @@ def readTrailersFuel : Nat → Nat → Bytes → Bytes → Parse Bytes
   | fuel + 1, left, body, bs =>
     match readLine left bs with
     | .more => .more
-    | .bad => .bad
+    | .bad why => .bad why
     | .done line rest =>
       if line = [] then .done body rest
       else if (readField line).isSome then
         readTrailersFuel fuel (left - (line.length + 2)) body rest
-      else .bad
+      else .bad .malformed
 
 /-- The end of a chunked body after its last chunk: trailer fields, which are dropped, and an empty
 line. `body` is the data of the chunks. -/
@@ -357,18 +370,18 @@ def readChunksFuel (maxBody : Nat) : Nat → Nat → Bytes → Bytes → Parse B
   | fuel + 1, left, body, bs =>
     match readLine left bs with
     | .more => .more
-    | .bad => .bad
+    | .bad why => .bad why
     | .done line rest =>
       match readChunkSize line with
-      | none => .bad
+      | none => .bad .malformed
       | some n =>
         if n = 0 then readTrailers (left - (line.length + 2)) body rest
-        else if maxBody < body.length + n then .bad
+        else if maxBody < body.length + n then .bad .bodyTooLong
         else if rest.length < n + 2 then .more
         else if (rest.drop n).take 2 = crlf then
           readChunksFuel maxBody fuel (left - (line.length + 4)) (body ++ rest.take n)
             (rest.drop (n + 2))
-        else .bad
+        else .bad .malformed
 
 /-- The data of the chunks at the start of `bs`, after the data `body` of the chunks before them,
 and what follows the chunked body. The data has at most `maxBody` bytes, and the chunked body has at
@@ -464,17 +477,18 @@ theorem readLine_done {left : Nat} {bs line rest : Bytes} (x : Bytes)
     · cases h
   · split at h <;> cases h
 
-theorem readLine_bad {left : Nat} {bs : Bytes} (x : Bytes) (h : readLine left bs = .bad) :
-    readLine left (bs ++ x) = .bad := by
+theorem readLine_bad {left : Nat} {bs : Bytes} {why : Refusal} (x : Bytes)
+    (h : readLine left bs = .bad why) : readLine left (bs ++ x) = .bad why := by
   unfold readLine at h ⊢
   split at h
   · next hc =>
     split at h
     · cases h
-    · next hlen => rw [cutCrlf_append x hc]; exact ite_eq_right hlen
+    · next hlen => cases h; rw [cutCrlf_append x hc]; exact ite_eq_right hlen
   · next hc =>
     split at h
     · next hlen =>
+      cases h
       cases hc' : cutCrlf (bs ++ x) with
       | none => exact ite_eq_left (by simp; omega)
       | some y =>
@@ -511,9 +525,9 @@ theorem readTrailersFuel_done {fuel left : Nat} {body bs data rest : Bytes} (x :
           exact ⟨h1, by omega⟩
         · cases h
 
-theorem readTrailersFuel_bad {fuel left : Nat} {body bs : Bytes} (x : Bytes)
-    (h : readTrailersFuel fuel left body bs = .bad) {fuel' : Nat} (hf : fuel ≤ fuel') :
-    readTrailersFuel fuel' left body (bs ++ x) = .bad := by
+theorem readTrailersFuel_bad {fuel left : Nat} {body bs : Bytes} {why : Refusal} (x : Bytes)
+    (h : readTrailersFuel fuel left body bs = .bad why) {fuel' : Nat} (hf : fuel ≤ fuel') :
+    readTrailersFuel fuel' left body (bs ++ x) = .bad why := by
   induction fuel generalizing left bs fuel' with
   | zero => cases h
   | succ fuel ih =>
@@ -521,7 +535,7 @@ theorem readTrailersFuel_bad {fuel left : Nat} {body bs : Bytes} (x : Bytes)
     rw [readTrailersFuel] at h ⊢
     cases hl : readLine left bs with
     | more => rw [hl] at h; cases h
-    | bad => rw [readLine_bad x hl]
+    | bad why => rw [hl] at h; cases h; rw [readLine_bad x hl]
     | done line r =>
       rw [hl] at h
       rw [readLine_done x hl]
@@ -532,7 +546,7 @@ theorem readTrailersFuel_bad {fuel left : Nat} {body bs : Bytes} (x : Bytes)
         rw [ite_eq_right he]
         split at h
         · next hfield => rw [ite_eq_left hfield]; exact ih h (by omega)
-        · next hfield => rw [ite_eq_right hfield]
+        · next hfield => cases h; rw [ite_eq_right hfield]
 
 theorem readChunksFuel_done {maxBody fuel left : Nat} {body bs data rest : Bytes} (x : Bytes)
     (h : readChunksFuel maxBody fuel left body bs = .done data rest)
@@ -590,9 +604,9 @@ theorem readChunksFuel_done {maxBody fuel left : Nat} {body bs data rest : Bytes
               omega
             · cases h
 
-theorem readChunksFuel_bad {maxBody fuel left : Nat} {body bs : Bytes} (x : Bytes)
-    (h : readChunksFuel maxBody fuel left body bs = .bad) {fuel' : Nat} (hf : fuel ≤ fuel') :
-    readChunksFuel maxBody fuel' left body (bs ++ x) = .bad := by
+theorem readChunksFuel_bad {maxBody fuel left : Nat} {body bs : Bytes} {why : Refusal} (x : Bytes)
+    (h : readChunksFuel maxBody fuel left body bs = .bad why) {fuel' : Nat} (hf : fuel ≤ fuel') :
+    readChunksFuel maxBody fuel' left body (bs ++ x) = .bad why := by
   induction fuel generalizing left body bs fuel' with
   | zero => cases h
   | succ fuel ih =>
@@ -600,13 +614,13 @@ theorem readChunksFuel_bad {maxBody fuel left : Nat} {body bs : Bytes} (x : Byte
     rw [readChunksFuel] at h ⊢
     cases hl : readLine left bs with
     | more => rw [hl] at h; cases h
-    | bad => rw [readLine_bad x hl]
+    | bad why => rw [hl] at h; cases h; rw [readLine_bad x hl]
     | done line r =>
     rw [hl] at h
     rw [readLine_done x hl]
     simp only at h ⊢
     cases hs : readChunkSize line with
-    | none => rfl
+    | none => rw [hs] at h; cases h; rfl
     | some n =>
       rw [hs] at h
       simp only at h ⊢
@@ -617,7 +631,7 @@ theorem readChunksFuel_bad {maxBody fuel left : Nat} {body bs : Bytes} (x : Byte
       · next hn =>
         rw [ite_eq_right hn]
         split at h
-        · next hmax => rw [ite_eq_left hmax]
+        · next hmax => cases h; rw [ite_eq_left hmax]
         · next hmax =>
           rw [ite_eq_right hmax]
           split at h
@@ -637,12 +651,12 @@ theorem readChunksFuel_bad {maxBody fuel left : Nat} {body bs : Bytes} (x : Byte
             · next hc =>
               rw [ite_eq_left hc, e3, e4]
               exact ih h (by omega)
-            · next hc => rw [ite_eq_right hc]
+            · next hc => cases h; rw [ite_eq_right hc]
 
 /-- The body of a request, delimited in one of the two ways. A declared length that exceeds the
 limit is refused before the body arrives. -/
 def readBody (limits : Limits) : BodyKind → Bytes → Parse Bytes
-  | .length n, bs => if limits.body < n then .bad else readLength n bs
+  | .length n, bs => if limits.body < n then .bad .bodyTooLong else readLength n bs
   | .chunked, bs => readChunks limits.body limits.overhead [] bs
 
 theorem readBody_stable {limits : Limits} : StableBody (readBody limits) where
@@ -654,12 +668,12 @@ theorem readBody_stable {limits : Limits} : StableBody (readBody limits) where
       · cases h
       · exact readLength_stable.le h
     | chunked => exact (readChunksFuel_done [] h (Nat.le_refl _)).2
-  bad {kind bs} x h := by
+  bad {kind bs why} x h := by
     cases kind with
     | length n =>
       simp only [readBody] at h ⊢
       split at h
-      · next hlong => exact ite_eq_left hlong
+      · next hlong => cases h; exact ite_eq_left hlong
       · next hshort => rw [ite_eq_right hshort]; exact readLength_stable.bad x h
     | chunked => exact readChunksFuel_bad x h (by simp)
   done {kind bs body rest} x h := by
@@ -722,7 +736,7 @@ def readRequestHead (head : Bytes) : Option (Request × BodyKind) :=
 def parseRequest (limits : Limits) (bs : Bytes) : Parse Request :=
   match parse (some limits.head) readRequestHead (readBody limits) bs with
   | .more => .more
-  | .bad => .bad
+  | .bad why => .bad why
   | .done (r, body) rest => .done { r with body } rest
 
 /-! ## Responses -/
@@ -826,10 +840,14 @@ so none is too long here. -/
 def parseResponse (method : Bytes) (bs : Bytes) : Parse Response :=
   match parse none (readResponseHead method) readLength bs with
   | .more => .more
-  | .bad => .bad
+  | .bad why => .bad why
   | .done (v, body) rest => .done { v with body } rest
 
-/-- What the framework answers to bytes that are not a request. -/
-def Response.badRequest : Response := { status := 400, body := ascii "Bad Request\n" }
+/-- What the framework answers to what it refuses: 400 (Bad Request), 431 (Request Header Fields Too
+Large; RFC 6585, 5) or 413 (Content Too Large). It closes the connection after this answer. -/
+def Response.refusal : Refusal → Response
+  | .malformed => { status := 400, body := ascii "Bad Request\n" }
+  | .headTooLong => { status := 431, body := ascii "Request Header Fields Too Large\n" }
+  | .bodyTooLong => { status := 413, body := ascii "Content Too Large\n" }
 
 end Wandler

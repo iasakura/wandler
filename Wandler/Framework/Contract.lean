@@ -66,11 +66,11 @@ structure Contract (GF : BundledGFunctors) [hG : HeapGS .hasLC GF] where
   /-- The handler's response leaves. -/
   on_resp : ∀ H i r v, Wf (H ++ [.resp i v]) → .req i r ∈ H →
     ⊢ inv H -∗ post i r v ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.resp i v])
-  /-- Bytes that are not a request arrive. The handler does not see them. -/
-  on_bad : ∀ H i, Wf (H ++ [.bad i]) → ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.bad i])
+  /-- Bytes that the framework refuses arrive. The handler does not see them. -/
+  on_bad : ∀ H i why, Wf (H ++ [.bad i why]) → ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.bad i why])
   /-- The framework's own answer to them leaves. -/
-  on_refuse : ∀ H i, Wf (H ++ [.resp i .badRequest]) → .bad i ∈ H →
-    ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.resp i .badRequest])
+  on_refuse : ∀ H i why, Wf (H ++ [.resp i (.refusal why)]) → .bad i why ∈ H →
+    ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.resp i (.refusal why)])
 
 /-- A contract that may rely on the order of HTTP/1.1. Every update also learns that the history is
 in order (`InOrder`), and there is a third update for a request between the other two: `on_turn`
@@ -99,12 +99,13 @@ structure OrderedContract (GF : BundledGFunctors) [hG : HeapGS .hasLC GF] where
   /-- The handler's response leaves. -/
   on_resp : ∀ H i r v, Wf (H ++ [.resp i v]) → InOrder (H ++ [.resp i v]) → .req i r ∈ H →
     ⊢ inv H -∗ post i r v ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.resp i v])
-  /-- Bytes that are not a request arrive. The handler does not see them. -/
-  on_bad : ∀ H i, Wf (H ++ [.bad i]) → InOrder (H ++ [.bad i]) →
-    ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.bad i])
+  /-- Bytes that the framework refuses arrive. The handler does not see them. -/
+  on_bad : ∀ H i why, Wf (H ++ [.bad i why]) → InOrder (H ++ [.bad i why]) →
+    ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.bad i why])
   /-- The framework's own answer to them leaves. -/
-  on_refuse : ∀ H i, Wf (H ++ [.resp i .badRequest]) → InOrder (H ++ [.resp i .badRequest]) →
-    .bad i ∈ H → ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.resp i .badRequest])
+  on_refuse : ∀ H i why, Wf (H ++ [.resp i (.refusal why)]) →
+    InOrder (H ++ [.resp i (.refusal why)]) → .bad i why ∈ H →
+    ⊢ inv H ={⊤ ∖ ↑httpN}=∗ inv (H ++ [.resp i (.refusal why)])
 
 /-- A contract for every version of HTTP is one for HTTP/1.1, which does not use the order. What
 the handler is given is kept from the arrival of the request until its turn. -/
@@ -119,8 +120,8 @@ def Contract.toOrdered (C : Contract GF) : OrderedContract GF where
     imodintro
     iframe HC Hq
   on_resp H i r v wf _ hr := C.on_resp H i r v wf hr
-  on_bad H i wf _ := C.on_bad H i wf
-  on_refuse H i wf _ hb := C.on_refuse H i wf hb
+  on_bad H i why wf _ := C.on_bad H i why wf
+  on_refuse H i why wf _ hb := C.on_refuse H i why wf hb
 
 theorem Contract.toOrdered_inv (C : Contract GF) : C.toOrdered.inv = C.inv := rfl
 

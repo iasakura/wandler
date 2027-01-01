@@ -25,6 +25,17 @@ variable [package_sem : github_com.iasakura.wandler.Assumptions]
 
 namespace github_com.iasakura.wandler
 
+/-- The verdict that refuses what arrived, because of `why`. It is the status of the answer. -/
+def refusedWith (why : Refusal) : w64 := W64 ((Response.refusal why).status : Int)
+
+omit [GooseExts] [GooseSemantics] [GooseInterp] go_gctx in
+theorem refusedWith_ne_complete (why : Refusal) : refusedWith why ≠ W64 2 := by
+  cases why <;> decide
+
+omit [GooseExts] [GooseSemantics] [GooseInterp] go_gctx in
+theorem refusedWith_ne_needMore (why : Refusal) : refusedWith why ≠ W64 0 := by
+  cases why <;> decide
+
 /-- A reader with the limits of `config`. -/
 abbrev readerWith (config : Config) :=
   requestReader.mk config.MaxHead' config.MaxBody' config.MaxOverhead'
@@ -344,13 +355,13 @@ theorem wp_requestReader_readHead (config : Config) (p : Loc) (bs : Bytes) :
     {{ (verdict : w64), RET #verdict;
         (⌜verdict = W64 0 ∧ Wandler.parseRequest config.words bs = .more⌝ ∗
           beforeHead config p bs) ∨
-        ⌜verdict = W64 1 ∧ Wandler.parseRequest config.words bs = .bad⌝ ∨
+        (∃ why, ⌜verdict = refusedWith why ∧ Wandler.parseRequest config.words bs = .bad why⌝) ∨
         (⌜verdict = W64 2⌝ ∗ (afterHead config p bs ∨ inChunks config p bs)) }} := by
   wp_start as Hp
   iunfold beforeHead at Hp
   icases Hp with ⟨%s, %searched, %length, %chunked, %left, %ended, %size, Hp, Hs, Hcap, %Hsearched⟩
   icases ownSlice_len $$ Hs with %Hlen
-  unfold refused needMore complete
+  unfold malformed bodyTooLong headTooLong needMore complete
   wp_auto
   wp_apply wp_headEnd s bs searched Hsearched $$ [$Hs] as %i %found ⟨Hs, %Hfound⟩
   cases found with
@@ -364,6 +375,7 @@ theorem wp_requestReader_readHead (config : Config) (p : Loc) (bs : Bytes) :
       wp_auto
       iapply HΦ
       iright; ileft
+      iexists .headTooLong
       ipureintro; exact ⟨rfl, Hparse⟩
     rw [ite_eq_right Hlong] at Hparse
     rw [decide_false_of (by unfold Config.words at Hlong; word)]
@@ -402,7 +414,8 @@ theorem wp_requestReader_readHead (config : Config) (p : Loc) (bs : Bytes) :
     wp_auto
     iapply HΦ
     iright; ileft
-    ipureintro; exact ⟨rfl, parseRequest_badHead Hsplit (.inl Hlong)⟩
+    iexists .headTooLong
+    ipureintro; exact ⟨rfl, parseRequest_headTooLong Hsplit Hlong⟩
   rw [decide_false_of (by unfold Config.words at Hlong; word)]
   wp_auto
   rw [ite_eq_left (by word), Hbs]
@@ -415,7 +428,8 @@ theorem wp_requestReader_readHead (config : Config) (p : Loc) (bs : Bytes) :
     wp_auto
     iapply HΦ
     iright; ileft
-    ipureintro; exact ⟨rfl, Hbs ▸ parseRequest_badHead Hsplit (.inr Hread)⟩
+    iexists .malformed
+    ipureintro; exact ⟨rfl, Hbs ▸ parseRequest_badHead Hsplit Hlong Hread⟩
   | true =>
   simp only [↓reduceIte]
   icases Hr with ⟨%r, ⟨%Hdigits, %Hnone, %Hread⟩, Hr⟩
@@ -433,6 +447,7 @@ theorem wp_requestReader_readHead (config : Config) (p : Loc) (bs : Bytes) :
     wp_auto
     iapply HΦ
     iright; ileft
+    iexists .bodyTooLong
     ipureintro; exact ⟨rfl, Hbs ▸ Hhead.parse_tooLong Hlength⟩
   | true =>
   simp only [↓reduceIte] at Hlength
@@ -526,7 +541,7 @@ theorem wp_requestReader_readBody (config : Config) (p : Loc) (bs : Bytes) :
     {{ (verdict : w64) (request : Loc), RET (PairV #verdict #request);
         match Wandler.parseRequest config.words bs with
         | .more => ⌜verdict = W64 0⌝ ∗ ownReader config p bs
-        | .bad => False
+        | .bad _ => False
         | .done r rest => ⌜verdict = W64 2⌝ ∗ ownRequest request r ∗
             ownReader config p rest }} := by
   wp_start as Hp
@@ -655,7 +670,7 @@ theorem wp_requestReader_readLine (config : Config) (p request : Loc) (searched 
     {{ (verdict : w64) (line : GoString), RET (PairV #verdict #line);
         match Wandler.readLine c.left buf with
         | .more => ⌜verdict = W64 0⌝ ∗ ∃ searched, atChunks config p request searched c buf
-        | .bad => ⌜verdict = W64 1⌝
+        | .bad why => ⌜verdict = refusedWith why⌝
         | .done line' rest => ⌜verdict = W64 2 ∧ line = line'⌝ ∗
             atChunks config p request 0 (c.afterLine line.length) rest }} := by
   wp_start as Hp
@@ -665,7 +680,7 @@ theorem wp_requestReader_readLine (config : Config) (p request : Loc) (searched 
   icases ownSlice_len $$ Hs with %Hlen
   icases ownSliceCap_wf $$ Hcap with %Hwf
   have Hleft' : c.left < 2 ^ 64 := Nat.lt_of_le_of_lt Hleft config.MaxOverhead'.isLt
-  unfold refused needMore complete Wandler.readLine
+  unfold bodyTooLong needMore complete Wandler.readLine
   wp_auto
   wp_apply wp_lineEnd s buf searched Hsearched $$ [$Hs] as %i %found ⟨Hs, %Hfound⟩
   cases found with
@@ -739,7 +754,7 @@ def partRead (config : Config) (p request : Loc) (c : ChunkState) (buf : Bytes)
     (verdict : w64) : IProp GF :=
   iprop((⌜verdict = W64 0 ∧ c.read config.words.body buf = .more⌝ ∗
       ∃ searched, atChunks config p request searched c buf) ∨
-    ⌜verdict = W64 1 ∧ c.read config.words.body buf = .bad⌝ ∨
+    (∃ why, ⌜verdict = refusedWith why ∧ c.read config.words.body buf = .bad why⌝) ∨
     ∃ (next : ChunkState) (rest : Bytes), ⌜verdict = W64 2 ∧
       c.Step config.words.body buf next rest⌝ ∗
       atChunks config p request 0 next rest)
@@ -754,7 +769,7 @@ theorem wp_requestReader_readSize (config : Config) (p request : Loc) (searched 
   have Hread : ChunkState.read config.words.body ⟨false, 0, left, data⟩ buf =
       Wandler.readChunks config.words.body left data buf := rfl
   rw [readChunks_eq] at Hread
-  unfold partRead refused complete
+  unfold partRead malformed bodyTooLong complete
   wp_auto
   wp_apply wp_requestReader_readLine _ _ _ _ _ _ rfl $$ Hp as %verdict %line Hline
   cases Hl : Wandler.readLine left buf with
@@ -768,14 +783,16 @@ theorem wp_requestReader_readSize (config : Config) (p request : Loc) (searched 
     ileft
     iframe Hp
     ipureintro; exact ⟨rfl, Hread⟩
-  | bad =>
+  | bad why =>
     rw [Hl] at Hread
     dsimp only
     icases Hline with %Hverdict
     subst Hverdict
+    rw [decide_false_of (refusedWith_ne_complete why)]
     wp_auto
     iapply HΦ
     iright; ileft
+    iexists why
     ipureintro; exact ⟨rfl, Hread⟩
   | done line' rest =>
   rw [Hl] at Hread
@@ -791,6 +808,7 @@ theorem wp_requestReader_readSize (config : Config) (p request : Loc) (searched 
     wp_auto
     iapply HΦ
     iright; ileft
+    iexists _
     ipureintro; exact ⟨rfl, Hread⟩
   | true =>
   obtain ⟨Hdigits, Hsize⟩ : digits.all Byte.isHex = true ∧
@@ -815,6 +833,7 @@ theorem wp_requestReader_readSize (config : Config) (p request : Loc) (searched 
     wp_auto
     iapply HΦ
     iright; ileft
+    iexists _
     ipureintro
     exact ⟨rfl, Hread.trans (by rw [ite_eq_right (by omega), ite_eq_left (by omega)])⟩
   | true =>
@@ -849,7 +868,7 @@ theorem wp_requestReader_readData (config : Config) (p request : Loc) (searched 
       readData config.words.body size left data buf := by
     simp only [ChunkState.read, Bool.false_eq_true, ↓reduceIte, hsize]
   unfold readData at Hread
-  unfold partRead refused needMore complete atChunks
+  unfold partRead malformed bodyTooLong needMore complete atChunks
   icases Hp with ⟨%s, %body, %length, Hp, Hs, Hcap, Hbody, Hbcap,
     ⟨%Hsearched, %Hzero, %Hleft, %Hdata⟩⟩
   obtain rfl : searched = 0 := (Hzero hsize).2
@@ -898,6 +917,7 @@ theorem wp_requestReader_readData (config : Config) (p request : Loc) (searched 
     wp_auto
     iapply HΦ
     iright; ileft
+    iexists _
     ipureintro; exact ⟨rfl, Hread.trans (ite_eq_right fun h => Hb (List.cons.inj h).1)⟩
   rw [decide_true_of Hb]
   wp_auto
@@ -912,6 +932,7 @@ theorem wp_requestReader_readData (config : Config) (p request : Loc) (searched 
     wp_auto
     iapply HΦ
     iright; ileft
+    iexists _
     ipureintro
     exact ⟨rfl, Hread.trans (ite_eq_right fun h => Hb' (List.cons.inj (List.cons.inj h).2).1)⟩
   rw [decide_true_of Hb']
@@ -923,6 +944,7 @@ theorem wp_requestReader_readData (config : Config) (p request : Loc) (searched 
     wp_auto
     iapply HΦ
     iright; ileft
+    iexists .bodyTooLong
     ipureintro
     refine ⟨rfl, Hread.trans ?_⟩
     rw [show left - 2 = 0 by omega, readChunks_eq, readLine_zero]
@@ -999,11 +1021,11 @@ theorem wp_requestReader_readChunks (config : Config) (p : Loc) (bs : Bytes) :
     {{ (verdict : w64) (request : Loc), RET (PairV #verdict #request);
         match Wandler.parseRequest config.words bs with
         | .more => ⌜verdict = W64 0⌝ ∗ ownReader config p bs
-        | .bad => ⌜verdict = W64 1⌝
+        | .bad why => ⌜verdict = refusedWith why⌝
         | .done r rest => ⌜verdict = W64 2⌝ ∗ ownRequest request r ∗
             ownReader config p rest }} := by
   wp_start as Hp
-  unfold refused complete ownReader
+  unfold malformed complete ownReader
   wp_auto
   irename «in» => Hin
   wp_for Hp
@@ -1017,7 +1039,7 @@ theorem wp_requestReader_readChunks (config : Config) (p : Loc) (bs : Bytes) :
     ihave Hp := Hback $$ Hp
     wp_apply wp_requestReader_readChunk _ _ _ _ _ _ Hended $$ Hp as %verdict Hpart
     unfold partRead
-    icases Hpart with (⟨⟨%Hverdict, %Hmore⟩, ⟨%searched', Hp⟩⟩ | ⟨%Hverdict, %Hbad⟩ |
+    icases Hpart with (⟨⟨%Hverdict, %Hmore⟩, ⟨%searched', Hp⟩⟩ | ⟨%why, %Hverdict, %Hbad⟩ |
       ⟨%next, %rest, ⟨%Hverdict, %Hstep⟩, Hp⟩)
     · subst Hverdict
       wp_auto
@@ -1033,6 +1055,7 @@ theorem wp_requestReader_readChunks (config : Config) (p : Loc) (bs : Bytes) :
       iframe
       ipureintro; exact ⟨Hnull, Hread⟩
     · subst Hverdict
+      rw [decide_false_of (refusedWith_ne_complete why)]
       wp_auto
       wp_for_post
       iapply HΦ
@@ -1091,11 +1114,12 @@ theorem wp_requestReader_readChunks (config : Config) (p : Loc) (bs : Bytes) :
     iexists request, searched', c, buf, r
     iframe
     ipureintro; exact ⟨Hnull, Hread⟩
-  | bad =>
+  | bad why =>
     rw [Hl] at Hparse
     dsimp only [Parse.asBodyOf] at Hparse ⊢
     icases Hline with %Hverdict
     subst Hverdict
+    rw [decide_false_of (refusedWith_ne_complete why)]
     wp_auto
     wp_for_post
     iapply HΦ
@@ -1199,7 +1223,7 @@ theorem wp_requestReader_next (config : Config) (p : Loc) (bs : Bytes) :
     {{ (verdict : w64) (request : Loc), RET (PairV #verdict #request);
         match Wandler.parseRequest config.words bs with
         | .more => ⌜verdict = W64 0⌝ ∗ ownReader config p bs
-        | .bad => ⌜verdict = W64 1⌝
+        | .bad why => ⌜verdict = refusedWith why⌝
         | .done r rest => ⌜verdict = W64 2⌝ ∗ ownRequest request r ∗
             ownReader config p rest }} := by
   wp_start as Hp
@@ -1220,7 +1244,8 @@ theorem wp_requestReader_next (config : Config) (p : Loc) (bs : Bytes) :
     wp_auto
     ihave Hp := Hback $$ Hp
     wp_apply wp_requestReader_readHead $$ Hp as %verdict Hhead
-    icases Hhead with (⟨⟨%Hverdict, %Hparse⟩, Hp⟩ | ⟨%Hverdict, %Hparse⟩ | ⟨%Hverdict, (Hp | Hp)⟩)
+    icases Hhead with (⟨⟨%Hverdict, %Hparse⟩, Hp⟩ | ⟨%why, %Hverdict, %Hparse⟩ |
+      ⟨%Hverdict, (Hp | Hp)⟩)
     · subst Hverdict
       rw [Hparse, decide_false_of (by decide)]
       wp_auto
@@ -1229,7 +1254,7 @@ theorem wp_requestReader_next (config : Config) (p : Loc) (bs : Bytes) :
       · ipureintro; rfl
       unfold ownReader; ileft; iexact Hp
     · subst Hverdict
-      rw [Hparse, decide_false_of (by decide)]
+      rw [Hparse, decide_false_of (refusedWith_ne_complete why)]
       wp_auto
       iapply HΦ
       ipureintro; rfl
@@ -1242,7 +1267,7 @@ theorem wp_requestReader_next (config : Config) (p : Loc) (bs : Bytes) :
       iapply HΦ
       cases Wandler.parseRequest config.words bs with
       | more => iexact H
-      | bad => iexfalso; iexact H
+      | bad _ => iexfalso; iexact H
       | done r rest => iexact H
     · subst Hverdict
       icases inChunks_open $$ Hp with ⟨%s, %searched, %request, %length, %body, %left, %ended,
@@ -1263,7 +1288,7 @@ theorem wp_requestReader_next (config : Config) (p : Loc) (bs : Bytes) :
     iapply HΦ
     cases Wandler.parseRequest config.words bs with
     | more => iexact H
-    | bad => iexfalso; iexact H
+    | bad _ => iexfalso; iexact H
     | done r rest => iexact H
   · icases inChunks_open $$ Hp with ⟨%s, %searched, %request, %length, %body, %left, %ended, %size,
       %Hnull, Hp, Hback⟩

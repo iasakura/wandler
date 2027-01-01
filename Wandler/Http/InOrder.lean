@@ -53,7 +53,7 @@ theorem arrived_iff {H : List Event} (order : InOrder H) (i : ReqId) :
         exact ⟨fun h => h.resolve_right fun h => hc (by rw [h]), .inl⟩
     cases e with
     | req j r => exact ask j place.1 (by simp [Arrived, eq_comm]) (by simp [asked])
-    | bad j => exact ask j place.1 (by simp [Arrived, eq_comm]) (by simp [asked])
+    | bad j _ => exact ask j place.1 (by simp [Arrived, eq_comm]) (by simp [asked])
     | resp j v => exact other (by simp [Arrived]) (by simp [asked])
     | junk j => exact other (by simp [Arrived]) (by simp [asked])
 
@@ -89,7 +89,7 @@ theorem answered_iff {H : List Event} (wf : Wf H) (order : InOrder H) (i : ReqId
       let ⟨v, hv⟩ := ih (by omega); ⟨v, List.mem_append_left _ hv⟩
     cases e with
     | req j r => exact other (by simp [answered])
-    | bad j => exact other (by simp [answered])
+    | bad j _ => exact other (by simp [answered])
     | junk j => exact allowed.elim
     | resp j w =>
       by_cases hc : j.conn = i.conn
@@ -124,8 +124,8 @@ theorem inTurn_iff {H : List Event} (wf : Wf H) (order : InOrder H) (i : ReqId) 
 
 /-! ## What is read is in order -/
 
-theorem inOrderFrom_asks (c : Conn) (l : List (Option Request)) (H : List Event)
-    (hb : l ≠ [] → broken c H = false) (hl : ∀ a b, l = a ++ none :: b → b = []) :
+theorem inOrderFrom_asks (c : Conn) (l : List (Except Refusal Request)) (H : List Event)
+    (hb : l ≠ [] → broken c H = false) (hl : ∀ a b why, l = a ++ .error why :: b → b = []) :
     InOrderFrom H (l.mapIdx fun k m => inEvent c (asked c H + k) m) := by
   induction l generalizing H with
   | nil => trivial
@@ -142,10 +142,10 @@ theorem inOrderFrom_asks (c : Conn) (l : List (Option Request)) (H : List Event)
       · intro hne
         rw [broken_eq, List.any_append, ← broken_eq, hb (by simp)]
         cases m with
-        | none => exact absurd (hl [] l rfl) hne
-        | some r => simp [inEvent, isBad]
-      · intro a b hab
-        exact hl (m :: a) b (by rw [hab]; rfl)
+        | error why => exact absurd (hl [] l why rfl) hne
+        | ok r => simp [inEvent, isBad]
+      · intro a b why hab
+        exact hl (m :: a) b why (by rw [hab]; rfl)
 
 theorem inOrderFrom_answers (c : Conn) (l : List (Option Response)) (H : List Event) :
     InOrderFrom H (l.mapIdx fun k m => outEvent c (answered c H + k) m) := by
@@ -180,17 +180,17 @@ theorem inOrder_httpOf (limits : Limits) (h : List NetEvent) : InOrder (httpOf l
       refine inOrderFrom_asks c l _ ?_ ?_
       · intro hne
         rw [hb]
-        cases hany : (requestsOn limits c h).any Option.isNone with
+        cases hany : (requestsOn limits c h).any isError with
         | false => rfl
         | true =>
           obtain ⟨m, hm, hm'⟩ := List.any_eq_true.1 hany
           cases m with
-          | none => exact absurd (hnone hm) hne
-          | some _ => cases hm'
-      · intro a b hab
-        refine messages_none_last (parseRequest_stable (limits := limits))
+          | error why => exact absurd (hnone ⟨why, hm⟩) hne
+          | ok _ => cases hm'
+      · intro a b why hab
+        refine messages_error_last (parseRequest_stable (limits := limits))
           (received c (h ++ [.recv c d]))
-          (requestsOn limits c h ++ a) b ?_
+          (requestsOn limits c h ++ a) b why ?_
         change requestsOn limits c (h ++ [.recv c d]) = _
         rw [hl, hab, List.append_assoc]
     | send c d =>
@@ -206,7 +206,7 @@ theorem inOrder_httpOf (limits : Limits) (h : List NetEvent) : InOrder (httpOf l
 
 /-- A request, or bytes in place of one. -/
 def Event.isArrival : Event → Bool
-  | .req _ _ | .bad _ => true
+  | .req _ _ | .bad _ _ => true
   | _ => false
 
 /-- In a history that is in order, the name of what arrives is new. -/
@@ -221,7 +221,7 @@ theorem wfFrom_arrivals {H new : List Event} (order : InOrder (H ++ new))
     have isArrival := arrivals e (List.mem_cons_self)
     cases e with
     | req i r => exact fun h => by have := (arrived_iff before i).1 h; have := place.1; omega
-    | bad i => exact fun h => by have := (arrived_iff before i).1 h; have := place.1; omega
+    | bad i _ => exact fun h => by have := (arrived_iff before i).1 h; have := place.1; omega
     | resp i v => cases isArrival
     | junk i => cases isArrival
 
@@ -254,7 +254,7 @@ order, with none after bytes that are not a request. A response goes to the olde
 request of its connection, so every request gets at most one, in order, and never early. The server
 sends nothing else. -/
 def AllowedInOrder (H : List Event) : Event → Prop
-  | .req i _ | .bad i => i.seq = asked i.conn H ∧ broken i.conn H = false
+  | .req i _ | .bad i _ => i.seq = asked i.conn H ∧ broken i.conn H = false
   | .resp i _ => i.seq = answered i.conn H ∧ i.seq < asked i.conn H
   | .junk _ => False
 
@@ -267,21 +267,21 @@ theorem wf_inOrder_snoc (H : List Event) (e : Event) :
     refine ⟨⟨wf, order⟩, ?_⟩
     cases e with
     | req i r => exact place
-    | bad i => exact place
+    | bad i _ => exact place
     | resp i v => exact ⟨place, (arrived_iff order i).1 allowed.1⟩
     | junk i => exact allowed
   · rintro ⟨⟨wf, order⟩, allowed⟩
     refine ⟨⟨wf, ?_⟩, order, ?_⟩
     · cases e with
       | req i r => exact fun h => by have := (arrived_iff order i).1 h; have := allowed.1; omega
-      | bad i => exact fun h => by have := (arrived_iff order i).1 h; have := allowed.1; omega
+      | bad i _ => exact fun h => by have := (arrived_iff order i).1 h; have := allowed.1; omega
       | resp i v =>
         exact ⟨(arrived_iff order i).2 allowed.2, fun h => by
           have := responded_lt order h; have := allowed.1; omega⟩
       | junk i => exact allowed
     · cases e with
       | req i r => exact allowed
-      | bad i => exact allowed
+      | bad i _ => exact allowed
       | resp i v => exact allowed.1
       | junk i => exact allowed.elim
 
@@ -296,7 +296,7 @@ theorem answered_le_asked {H : List Event} (wf : Wf H) (order : InOrder H) (c : 
     rw [answered_append, asked_append]
     cases e with
     | req i r => simp only [answered, asked, List.countP_singleton] at ih ⊢; simp; omega
-    | bad i => simp only [answered, asked, List.countP_singleton] at ih ⊢; simp; omega
+    | bad i _ => simp only [answered, asked, List.countP_singleton] at ih ⊢; simp; omega
     | junk i => exact allowed.elim
     | resp i v =>
       by_cases hc : i.conn = c

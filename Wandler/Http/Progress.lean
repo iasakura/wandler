@@ -42,7 +42,7 @@ theorem responses_append (methods : List Bytes) (bs x : Bytes) :
   | cons m ms ih =>
     cases hp : parseResponse m bs with
     | more => exact ⟨responses (m :: ms) (bs ++ x), by simp [responses, hp], by simp [responses, hp]⟩
-    | bad =>
+    | bad _ =>
       exact ⟨[], by simp [responses, hp, (parseResponse_stable m).bad x hp], fun _ => rfl⟩
     | done v rest =>
       obtain ⟨l, hl, hnone⟩ := ih rest
@@ -68,7 +68,7 @@ theorem responses_more {methods : List Bytes} (extra : List Bytes) {bs : Bytes}
     simp only [List.cons_append, responses] at h ⊢
     cases hp : parseResponse m bs with
     | more => rfl
-    | bad => simp [hp] at h
+    | bad _ => simp [hp] at h
     | done v rest =>
       rw [hp] at h
       simp only [List.mem_cons, reduceCtorEq, false_or] at h
@@ -106,8 +106,8 @@ theorem countP_answers (c : Conn) (n : Nat) (l : List (Option Response)) :
     rw [List.mapIdx_cons, List.countP_cons, this]
     cases m <;> simp [outEvent, isAnswer]
 
-theorem countP_newEvents_zero {α : Type} {f : Nat → Option α → Event} {q : Event → Bool}
-    (old new : List (Option α)) (hf : ∀ k m, q (f k m) = false) :
+theorem countP_newEvents_zero {α : Type} {f : Nat → α → Event} {q : Event → Bool}
+    (old new : List α) (hf : ∀ k m, q (f k m) = false) :
     (newEvents f old new).countP q = 0 := by
   rw [List.countP_eq_zero]
   intro e he
@@ -314,7 +314,8 @@ theorem answered_httpOf (c : Conn) (h : List NetEvent) (wf : Wf (httpOf limits h
 
 /-! ## Finding a request in the history -/
 
-theorem inEvent_mem (limits : Limits) (c : Conn) (h : List NetEvent) (k : Nat) (m : Option Request)
+theorem inEvent_mem (limits : Limits) (c : Conn) (h : List NetEvent) (k : Nat)
+    (m : Except Refusal Request)
     (hk : (requestsOn limits c h)[k]? = some m) : inEvent c k m ∈ httpOf limits h := by
   induction h using snocInduction with
   | nil =>
@@ -350,7 +351,7 @@ theorem inEvent_mem (limits : Limits) (c : Conn) (h : List NetEvent) (k : Nat) (
 /-! ## Receiving -/
 
 /-- The requests that `d` completes on `c`, after the bytes `rs`. -/
-def newRequests (limits : Limits) (rs d : Bytes) : List (Option Request) :=
+def newRequests (limits : Limits) (rs d : Bytes) : List (Except Refusal Request) :=
   (messages (parseRequest limits) parseRequest_stable.lt (rs ++ d)).drop
     (messages (parseRequest limits) parseRequest_stable.lt rs).length
 
@@ -379,7 +380,7 @@ theorem Renders.part {method : Bytes} {v : Response} {a b : Bytes}
   rw [List.append_nil] at hr
   cases ha : parseResponse method a with
   | more => rfl
-  | bad => rw [(parseResponse_stable method).bad b ha] at hr; cases hr
+  | bad _ => rw [(parseResponse_stable method).bad b ha] at hr; cases hr
   | done m rest =>
     rw [(parseResponse_stable method).done b ha] at hr
     simp only [Parse.done.injEq, List.append_eq_nil_iff] at hr
@@ -463,10 +464,10 @@ theorem Sent.next {methods : List Bytes} {ss : Bytes} {n : Nat} {method : Bytes}
   rw [List.append_assoc, hread extra (bytes ++ x), drop_getElem? hm']
   simp [responses, hr x]
 
-/-- The answer to bytes that are not a request. -/
-theorem renders_badRequest :
-    Renders (methodOf none) .badRequest (Response.badRequest.render true) := by
-  have := renders_render [] true (v := .badRequest) (by decide)
+/-- The answer to bytes that are refused. -/
+theorem renders_refusal (why : Refusal) :
+    Renders (methodOf (.error why)) (.refusal why) ((Response.refusal why).render true) := by
+  have := renders_render [] true (v := .refusal why) (by cases why <;> decide)
   rwa [Response.onWire_of_ne (by decide), show decide (([] : Bytes) = ascii "HEAD") = false
     from by decide] at this
 

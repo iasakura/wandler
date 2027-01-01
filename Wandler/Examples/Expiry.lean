@@ -43,13 +43,13 @@ abbrev expiryApp (content : Bytes) : App where
 
 variable {content : Bytes}
 
-/-- A response is the framework's 400 to bytes that are not a request, or says what its request
+/-- A response is the framework's own answer to bytes that it refuses, or says what its request
 saw. -/
 theorem response_explained {trace : List (TraceItem (expiryApp content))} {state : Status}
     {pending : (expiryApp content).Pending} (run : (expiryApp content).Run trace state pending)
     {requestId : ReqId} {response : Response}
     (sent : .resp requestId response ∈ httpEvents trace) :
-    (.bad requestId ∈ httpEvents trace ∧ response = .badRequest) ∨
+    (∃ why, .bad requestId why ∈ httpEvents trace ∧ response = .refusal why) ∨
     ∃ status stateBefore : Status, .action requestId .look status stateBefore ∈ trace ∧
       response = responseOf content status := by
   have single : (expiryApp content).SingleAction (fun _ => .look)
@@ -79,8 +79,8 @@ theorem gone_for_good
   obtain ⟨seen, performed⟩ : ∃ seen, .action goneId .look .expired seen ∈ t1 := by
     rcases response_explained run (requestId := goneId) (response := gone)
         (mem_httpEvents.2 (by simp)) with
-      ⟨-, rfl⟩ | ⟨status, seen, performed, rfl⟩
-    · cases isGone
+      ⟨why, -, rfl⟩ | ⟨status, seen, performed, rfl⟩
+    · cases why <;> cases isGone
     cases status with
     | shown => cases isGone
     | expired =>
@@ -98,8 +98,8 @@ theorem gone_for_good
       mem_httpEvents.1 (sent ▸ List.mem_append_right _ List.mem_cons_self)
     rcases response_explained run (requestId := laterId) (response := response)
         (mem_httpEvents.2 (by simp [sent])) with
-      ⟨bad, -⟩ | ⟨status, seenLater, performed, told⟩
-    · exact absurd bad (not_bad_of_req wf (r := laterRequest) (mem_httpEvents.2 (by simp)))
+      ⟨why, bad, -⟩ | ⟨status, seenLater, performed, told⟩
+    · exact absurd bad (not_bad_of_req wf (r := laterRequest) (mem_httpEvents.2 (by simp)) why)
     refine ⟨status, seenLater, ?_, told⟩
     rcases List.mem_append.1 performed with h | h
     · exact absurd h (run.no_action_before_request wf _ _ _)

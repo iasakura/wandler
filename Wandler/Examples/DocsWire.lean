@@ -23,7 +23,7 @@ theorem document_needs_login_onWire (login : settings.loginOf = loginOf)
     {before after : List Event} {requestId : ReqId} {response : Response}
     (produces : (docApp settings docProcedure).ProducesOnWire
       (before ++ .resp requestId response :: after))
-    (notFixed : response.body ∉ fixedBodies) (notRefused : response ≠ .badRequest)
+    (notFixed : response.body ∉ fixedBodies) (notRefused : ∀ why, response ≠ .refusal why)
     (notHead : response.body = [] →
       ∀ request, .req requestId request ∈ before → request.method ≠ ascii "HEAD") :
     ∃ doc, response.body = settings.initial.content doc ∧

@@ -381,11 +381,23 @@ func TestSplitAnywhere(t *testing.T) {
 	}
 }
 
-func TestBadRequest(t *testing.T) {
+// What is refused is answered with the reason, and the connection is closed.
+func TestRefusals(t *testing.T) {
 	addr := serve(t, echo)
-	want := "HTTP/1.1 400 \r\nContent-Length: 12\r\nConnection: close\r\n\r\nBad Request\n"
-	if got := talk(t, addr, "nonsense\r\n\r\n"); got != want {
-		t.Errorf("got %q", got)
+	const post = "POST / HTTP/1.1\r\nHost: x\r\n"
+	for _, c := range []struct{ in, want string }{
+		{"nonsense\r\n\r\n",
+			"HTTP/1.1 400 \r\nContent-Length: 12\r\nConnection: close\r\n\r\nBad Request\n"},
+		{post + "X: " + strings.Repeat("a", 65536) + "\r\n\r\n",
+			"HTTP/1.1 431 \r\nContent-Length: 32\r\nConnection: close\r\n\r\nRequest Header Fields Too Large\n"},
+		{post + "Content-Length: 1048577\r\n\r\n",
+			"HTTP/1.1 413 \r\nContent-Length: 18\r\nConnection: close\r\n\r\nContent Too Large\n"},
+		{post + "Transfer-Encoding: chunked\r\n\r\n100001\r\n",
+			"HTTP/1.1 413 \r\nContent-Length: 18\r\nConnection: close\r\n\r\nContent Too Large\n"},
+	} {
+		if got := talk(t, addr, c.in); got != c.want {
+			t.Errorf("the answer to %q is %q, not %q", c.in[:20], got, c.want)
+		}
 	}
 }
 

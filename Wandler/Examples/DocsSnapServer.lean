@@ -338,7 +338,7 @@ theorem content_needs_login (execution : SnapExecution program store history thr
     (noSessions : ∀ token : Docs.Token, store.valueOf (ascii "sessions", token) = none)
     {before after : List Event} {requestId : ReqId} {response : Response}
     (sent : httpOf Limits.default history = before ++ .resp requestId response :: after)
-    (notFixed : response.body ∉ Docs.fixedBodies) (notRefused : response ≠ .badRequest)
+    (notFixed : response.body ∉ Docs.fixedBodies) (notRefused : ∀ why, response ≠ .refusal why)
     (notHead : response.body = [] → ∀ request : Wandler.Request,
       .req requestId request ∈ before → request.method ≠ ascii "HEAD") :
     ∃ doc : Docs.DocName, response.body = (store.valueOf (ascii "contents", doc)).getD [] ∧
@@ -372,7 +372,7 @@ theorem content_needs_login_of_no_head
     (noSessions : ∀ token : Docs.Token, store.valueOf (ascii "sessions", token) = none)
     {before after : List Event} {requestId : ReqId} {response : Response}
     (sent : httpOf Limits.default history = before ++ .resp requestId response :: after)
-    (notFixed : response.body ∉ Docs.fixedBodies) (notRefused : response ≠ .badRequest) :
+    (notFixed : response.body ∉ Docs.fixedBodies) (notRefused : ∀ why, response ≠ .refusal why) :
     ∃ doc : Docs.DocName, response.body = (store.valueOf (ascii "contents", doc)).getD [] ∧
       ∃ (loginId : ReqId) (login : Wandler.Request) (user : Docs.UserName)
         (password : Docs.Password),

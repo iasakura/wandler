@@ -51,16 +51,16 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable (limits : Limits) (C : OrderedContract GF)
 
 /-- What the connection's goroutine gets for the message `m`, received as `i`. -/
-def OrderedContract.given (i : ReqId) : Option Request → IProp GF
-  | some r => C.queued i r
-  | none => iprop(True)
+def OrderedContract.given (i : ReqId) : Except Refusal Request → IProp GF
+  | .ok r => C.queued i r
+  | .error _ => iprop(True)
 
 /-- What it owes for the response `v` to it. -/
-def OrderedContract.owed (i : ReqId) (v : Response) : Option Request → IProp GF
-  | some r => C.post i r v
-  | none => iprop(⌜v = .badRequest⌝)
+def OrderedContract.owed (i : ReqId) (v : Response) : Except Refusal Request → IProp GF
+  | .ok r => C.post i r v
+  | .error why => iprop(⌜v = .refusal why⌝)
 
-theorem inv_requests (c : Conn) (l : List (Option Request)) (H : List Event) (n : Nat)
+theorem inv_requests (c : Conn) (l : List (Except Refusal Request)) (H : List Event) (n : Nat)
     (wf : Wf (H ++ l.mapIdx fun k m => inEvent c (n + k) m))
     (order : InOrder (H ++ l.mapIdx fun k m => inEvent c (n + k) m)) :
     ⊢ C.inv H ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ l.mapIdx fun k m => inEvent c (n + k) m) ∗
@@ -85,12 +85,12 @@ theorem inv_requests (c : Conn) (l : List (Option Request)) (H : List Event) (n 
     ihave Hstep : iprop(|={⊤ ∖ ↑httpN}=> C.inv (H ++ [inEvent c (n + 0) m]) ∗
       C.given ⟨c, n + 0⟩ m) $$ [HC]
     · cases m with
-      | some r =>
-        iapply (show ⊢ C.inv H ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [inEvent c (n + 0) (some r)]) ∗
-          C.given ⟨c, n + 0⟩ (some r) from C.on_req H ⟨c, n + 0⟩ r wf1 order1) $$ HC
-      | none =>
-        imod (show ⊢ C.inv H ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [inEvent c (n + 0) none])
-          from C.on_bad H ⟨c, n + 0⟩ wf1 order1) $$ HC with HC
+      | ok r =>
+        iapply (show ⊢ C.inv H ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [inEvent c (n + 0) (.ok r)]) ∗
+          C.given ⟨c, n + 0⟩ (.ok r) from C.on_req H ⟨c, n + 0⟩ r wf1 order1) $$ HC
+      | error why =>
+        imod (show ⊢ C.inv H ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [inEvent c (n + 0) (.error why)])
+          from C.on_bad H ⟨c, n + 0⟩ why wf1 order1) $$ HC with HC
         imodintro
         iframe HC
         unfold OrderedContract.given; itrivial
@@ -103,18 +103,19 @@ theorem inv_requests (c : Conn) (l : List (Option Request)) (H : List Event) (n 
     iapply BigSepL.bigSepL_mono (fun {k m'} _ => by
       rw [show n + 1 + k = n + (k + 1) by omega]) $$ Hl
 
-theorem inv_response {H : List Event} {c : Conn} {n : Nat} {v : Response} (m : Option Request)
+theorem inv_response {H : List Event} {c : Conn} {n : Nat} {v : Response}
+    (m : Except Refusal Request)
     (wf : Wf (H ++ [.resp ⟨c, n⟩ v])) (order : InOrder (H ++ [.resp ⟨c, n⟩ v]))
     (hm : inEvent c n m ∈ H) :
     ⊢ C.inv H -∗ C.owed ⟨c, n⟩ v m ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [.resp ⟨c, n⟩ v]) := by
   cases m with
-  | some r => exact C.on_resp H ⟨c, n⟩ r v wf order hm
-  | none =>
+  | ok r => exact C.on_resp H ⟨c, n⟩ r v wf order hm
+  | error why =>
     iintro HC Howed
     unfold OrderedContract.owed
     icases Howed with %hv
     subst hv
-    iapply C.on_refuse H ⟨c, n⟩ wf order hm $$ HC
+    iapply C.on_refuse H ⟨c, n⟩ why wf order hm $$ HC
 
 variable (γ : GName)
 
@@ -232,7 +233,7 @@ theorem http_recv (c : Conn) (rs ss : Bytes) :
 network. The later credit comes from any step of the code before the handler's call. -/
 theorem http_turn (c : Conn) (rs ss : Bytes) (n : Nat) (r : Request)
     (hn : Sent (methodsOf limits rs) ss n)
-    (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some (some r)) :
+    (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some (.ok r)) :
     ⊢ httpInvAt limits γ C -∗ ownConn γ c rs ss -∗ C.queued ⟨c, n⟩ r -∗ £ 1 ={⊤}=∗
       ownConn γ c rs ss ∗ C.pre ⟨c, n⟩ r := by
   unfold httpInvAt httpState ownConn
@@ -241,8 +242,8 @@ theorem http_turn (c : Conn) (rs ss : Bytes) (n : Nat) (r : Request)
     with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
   obtain ⟨hrs, hsent⟩ := tracks_owned Ht HM
-  have hmem : inEvent c n (some r) ∈ httpOf limits h :=
-    inEvent_mem limits c h n (some r) (by unfold requestsOn; rw [hrs]; exact hm)
+  have hmem : inEvent c n (.ok r) ∈ httpOf limits h :=
+    inEvent_mem limits c h n (.ok r) (by unfold requestsOn; rw [hrs]; exact hm)
   have hturn : InTurn (httpOf limits h) ⟨c, n⟩ := by
     show n = answered c (httpOf limits h)
     rw [(answered_httpOf c h Hwf).1]; unfold responsesOn requestsOn; rw [hrs, hsent]
@@ -260,7 +261,8 @@ theorem http_turn (c : Conn) (rs ss : Bytes) (n : Nat) (r : Request)
 /-- Sending: the piece `d` of a response of which `a` was sent and `b` is still to be sent. The
 bytes `a ++ d ++ b` are the response `v` to the message `m`, the oldest one that has no response.
 Its `post` is needed only when the last piece leaves; before that, it is kept. -/
-theorem http_send (c : Conn) (rs ss a d b : Bytes) (n : Nat) (m : Option Request) (v : Response)
+theorem http_send (c : Conn) (rs ss a d b : Bytes) (n : Nat) (m : Except Refusal Request)
+    (v : Response)
     (hss : Sent (methodsOf limits rs) ss n) (hr : Renders (methodOf m) v (a ++ d ++ b))
     (hd : d ≠ [])
     (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m) :
@@ -438,7 +440,8 @@ theorem wp_httpRead (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
 
 /-- Sending a whole response. If the write succeeds, the connection is ready for the next one.
 If it fails, some of the response may have been sent, and the connection can only be closed. -/
-theorem wp_httpRespond (c : w64) (rs ss : Bytes) (n : Nat) (m : Option Request) (v : Response)
+theorem wp_httpRespond (c : w64) (rs ss : Bytes) (n : Nat) (m : Except Refusal Request)
+    (v : Response)
     (bytes : Bytes) (hss : Sent (methodsOf limits rs) ss n) (hr : Renders (methodOf m) v bytes)
     (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
     (Φ : val → IProp GF) :

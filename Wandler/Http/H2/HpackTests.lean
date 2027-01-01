@@ -243,12 +243,12 @@ def post : List Field :=
 #guard h2Run
     [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 false post ++
       (Frame.data 1 true (ascii "hello") none).encode)] =
-  [.bad ⟨7, 1⟩]
+  [.bad ⟨7, 1⟩ .malformed]
 -- What Wandler refuses (`Supported`): HEAD.
 #guard h2Run
     [.recv 7 (clientPreface ++ settingsOctets ++
       headers 1 true (asks "HEAD" "/" (some "example.org") []))] =
-  [.bad ⟨7, 1⟩]
+  [.bad ⟨7, 1⟩ .malformed]
 
 def ok (body : String) : List Field :=
   responseSection ⟨200, [], ascii body⟩

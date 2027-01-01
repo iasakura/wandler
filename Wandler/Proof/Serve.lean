@@ -50,7 +50,7 @@ theorem pending_done (limits : Limits) (C : OrderedContract GF) (c : Conn) {buf 
     {r : Wandler.Request} (n : Nat)
     (h : Wandler.parseRequest limits buf = .done r rest) :
     pending limits C c buf n ⊢ C.queued ⟨c, n⟩ r ∗ pending limits C c rest (n + 1) := by
-  rw [pending, show requests limits buf = some r :: requests limits rest from
+  rw [pending, show requests limits buf = .ok r :: requests limits rest from
       messages_done parseRequest_stable h]
   iintro H
   icases BigSepL.bigSepL_cons.1 $$ H with ⟨Hr, Hrest⟩
@@ -75,6 +75,32 @@ theorem wp_callHandler (R : Qp → IProp GF) (C : OrderedContract GF) (h : GoInt
   wp_apply wp_recoverPanic $$ [$pnc] as pnc
   iapply HΦ $$ Hv
 
+omit [HasExt tcpExt] in
+theorem wp_refusal (why : Refusal) :
+    {{ (True : IProp GF) }}
+      (App (Val (@! refusal)) (Val #(refusedWith why)))
+    {{ RET #((Response.refusal why).body : GoString); (True : IProp GF) }} := by
+  wp_start as -
+  unfold headTooLong bodyTooLong
+  wp_auto
+  cases why with
+  | malformed =>
+    rw [decide_false_of (show refusedWith .malformed ≠ W64 431 by decide)]
+    wp_auto
+    rw [show (Response.refusal .malformed).body = go!"Bad Request\n" by decide]
+    iapply HΦ; itrivial
+  | headTooLong =>
+    rw [decide_true_of (show refusedWith .headTooLong = W64 431 by decide)]
+    wp_auto
+    rw [show (Response.refusal .headTooLong).body = go!"Request Header Fields Too Large\n" by
+      decide]
+    iapply HΦ; itrivial
+  | bodyTooLong =>
+    rw [decide_false_of (show refusedWith .bodyTooLong ≠ W64 431 by decide)]
+    wp_auto
+    rw [show (Response.refusal .bodyTooLong).body = go!"Content Too Large\n" by decide]
+    iapply HΦ; itrivial
+
 /-- It lends the handler the share of the connection. The connection has it again when it finishes. -/
 theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName) (γs : ServerNames)
     (s conn : Loc) (c : w64) (q : Qp) (h : GoInterfaceOk) (config : Config) :
@@ -86,7 +112,7 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
         (Val #(interface.ok h))) (Val #config))
     {{ RET #(); (True : IProp GF) }} := by
   wp_start as ⟨#Hinv, #Hhandler, #Hserver, Hstarted, HR, Hc⟩
-  unfold needMore refused
+  unfold needMore complete
   ihave #Hnumber : isConn conn c $$ [Hstarted]
   · unfold ownStarted; icases Hstarted with ⟨#H, -⟩; iexact H
   unfold isConn
@@ -139,19 +165,25 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
       unfold pending
       iframe
       ipureintro; exact ⟨Hleft.recv d, Hss.recv d⟩
-  | bad =>
+  | bad why =>
     icases Hparsed with %Hverdict
     subst Hverdict
+    rw [decide_false_of (refusedWith_ne_needMore why)]
     wp_auto
-    ihave Hnil : (slice.nil ↦* Response.badRequest.fields.map Wandler.Field.toGo : IProp GF) $$ []
-    · rw [show Response.badRequest.fields.map Wandler.Field.toGo = [] from rfl]; iapply ownSlice_nil
+    rw [decide_false_of (refusedWith_ne_complete why)]
+    wp_auto
+    wp_apply wp_refusal why
+    unfold refusedWith
+    ihave Hnil : (slice.nil ↦* (Response.refusal why).fields.map Wandler.Field.toGo :
+      IProp GF) $$ []
+    · rw [show (Response.refusal why).fields.map Wandler.Field.toGo = [] by cases why <;> rfl]
+      iapply ownSlice_nil
     wp_apply wp_string_to_bytes as %body ⟨Hbody, -⟩
-    rw [show (go!"Bad Request\n" : GoString) = Response.badRequest.body by decide,
-      show W64 400 = W64 (Response.badRequest.status : Int) from rfl]
-    wp_apply wp_renderResponse Response.badRequest slice.nil body _ _ true false (by decide)
-      $$ [$Hnil $Hbody] as -
-    wp_apply wp_Write config.words C.onWire γ c rs ss n none .badRequest _ Hss renders_badRequest
-      (by rw [Hnext, show requests config.words buf = [none] from
+    wp_apply wp_renderResponse (Response.refusal why) slice.nil body _ _ true false
+      (by cases why <;> decide) $$ [$Hnil $Hbody] as -
+    wp_apply wp_Write config.words C.onWire γ c rs ss n (.error why) (.refusal why) _ Hss
+      (renders_refusal why)
+      (by rw [Hnext, show requests config.words buf = [.error why] from
         messages_bad parseRequest_stable Hparse]; rfl)
       $$ [$Hinv $Hc] as %ok -
     · unfold OrderedContract.owed; ipureintro; rfl
@@ -162,8 +194,8 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
   | done r rest =>
     icases Hparsed with ⟨%Hverdict, Hr, Hreader⟩
     subst Hverdict
-    have Hmsg : (requests config.words rs)[n]? = some (some r) := by
-      rw [Hnext, show requests config.words buf = some r :: requests config.words rest from
+    have Hmsg : (requests config.words rs)[n]? = some (.ok r) := by
+      rw [Hnext, show requests config.words buf = .ok r :: requests config.words rest from
         messages_done parseRequest_stable Hparse]; rfl
     have Hmethod : (methodsOf config.words rs)[n]? = some r.method := by
       rw [methodsOf, List.getElem?_map, Hmsg]; rfl
@@ -214,7 +246,7 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
       $$ [$Hfields $Hbody] as -
     have Hrenders := renders_render r.method closing Hvalid
     rw [show ascii "HEAD" = go!"HEAD" by decide] at Hrenders
-    wp_apply wp_Write config.words C.onWire γ c rs ss n (some r) (v.onWire r.method)
+    wp_apply wp_Write config.words C.onWire γ c rs ss n (.ok r) (v.onWire r.method)
       _ Hss Hrenders Hmsg
       $$ [$Hinv $Hc Hpost] as %ok Hc
     · unfold OrderedContract.owed

@@ -9,6 +9,8 @@ theorems say what they read, in terms of the relations of `Wandler/Http/Rfc9112.
   that Wandler supports, and it is the request that the tree of those bytes stands for.
 * `parseRequest_bad`: bytes that are refused do not start with a supported request, whatever
   follows them.
+* `parseRequest_why`: if a limit is the reason, a larger one would be needed, and if none is, no
+  limits would do.
 * `parseResponse_done`: the same for responses, with `Understood`.
 * `render_isResponse`: what the server writes for a response is that response, by the RFC.
 
@@ -18,7 +20,7 @@ So the functions need no review: the relations do, with `Supported` and `Underst
 module
 
 public import Wandler.Http.ChunkAgree
-public import Wandler.Http.Supported
+public import Wandler.Http.Larger
 
 @[expose] public section
 
@@ -627,22 +629,30 @@ theorem parseRequest_done {limits : Limits} {bs rest : Bytes} {r : Request} :
       rw [parse_done_iff.2 ⟨_, _, kind, hs, hlim, hf, hread⟩]
       rfl
 
+/-- The reason for a refusal is right. If it is `.malformed`, then the bytes do not start with a
+request that a server with any limits supports, whatever follows them. If it is a limit, then only
+servers with a larger one support a request that starts there. -/
+theorem parseRequest_why {limits larger : Limits} {bs later message rest : Bytes}
+    {tree : RequestTree} {why : Refusal}
+    (refused : parseRequest limits bs = .bad why) (split : bs ++ later = message ++ rest)
+    (isRequest : IsRequest message tree) (supported : Supported larger message tree) :
+    why.LiftedBy limits larger := by
+  refine Classical.byContradiction fun notLifted => ?_
+  have done : parseRequest larger (bs ++ later) = .done tree.toRequest rest :=
+    parseRequest_done.2 ⟨message, tree, split, isRequest, supported, rfl⟩
+  obtain ⟨why', bad⟩ := parseRequest_refused refused notLifted
+  rw [parseRequest_stable.bad later bad] at done
+  cases done
+
 /-- Bytes that are refused do not start with a request that a server with these limits supports,
 whatever follows them. -/
 theorem parseRequest_bad {limits : Limits} {bs later message rest : Bytes} {tree : RequestTree}
-    (refused : parseRequest limits bs = .bad) (split : bs ++ later = message ++ rest)
-    (isRequest : IsRequest message tree) : ¬ Supported limits message tree := by
+    {why : Refusal} (refused : parseRequest limits bs = .bad why)
+    (split : bs ++ later = message ++ rest) (isRequest : IsRequest message tree) :
+    ¬ Supported limits message tree := by
   intro supported
-  have done : parseRequest limits (bs ++ later) = .done tree.toRequest rest :=
-    parseRequest_done.2 ⟨message, tree, split, isRequest, supported, rfl⟩
-  have bad : parseRequest limits (bs ++ later) = .bad := by
-    unfold parseRequest at refused ⊢
-    split at refused
-    · cases refused
-    · next hp => rw [parse_append_bad readBody_stable later hp]
-    · cases refused
-  rw [bad] at done
-  cases done
+  have lifted := parseRequest_why refused split isRequest supported
+  cases why <;> simp [Refusal.LiftedBy] at lifted
 
 /-! ## Responses -/
 

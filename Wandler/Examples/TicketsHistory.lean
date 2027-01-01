@@ -136,8 +136,8 @@ theorem refused_for_ever {lifetime : Time}
     have arrived : .req requestId request ∈ httpEvents (before ++ .http (.req requestId request) ::
         (during ++ .http (.resp requestId response) :: after)) := mem_httpEvents.2 (by simp)
     rcases run.response_explained requestId response (mem_httpEvents.2 (by simp)) with
-      ⟨bad, -⟩ | ⟨request', arrived', reaches⟩
-    · exact absurd bad (not_bad_of_req wf arrived)
+      ⟨why, bad, -⟩ | ⟨request', arrived', reaches⟩
+    · exact absurd bad (not_bad_of_req wf arrived why)
     · obtain rfl := req_unique wf arrived arrived'
       obtain ⟨result, performed, shown⟩ := entry_explained isEntry reaches
       obtain ⟨start, rest, stateBefore, h⟩ := acts_between run wf performed
@@ -146,8 +146,9 @@ theorem refused_for_ever {lifetime : Time}
   obtain ⟨since, stateAtIssue, issued⟩ : ∃ (since : Time) (stateAtIssue : Timed TicketState),
       .action issueId .issue ⟨since, .issued ticket⟩ stateAtIssue ∈ t1 := by
     rcases run.response_explained issueId (issuedResponse ticket) (mem_httpEvents.2 (by simp)) with
-      ⟨-, bad⟩ | ⟨_, -, reaches⟩
-    · exact absurd (congrArg Response.status bad) (by simp [issuedResponse, Response.badRequest])
+      ⟨why, -, bad⟩ | ⟨_, -, reaches⟩
+    · exact absurd (congrArg Response.status bad)
+        (by cases why <;> simp [issuedResponse, Response.refusal])
     · obtain ⟨since, stateAtIssue, h⟩ := issue_explained (fun other since ⟨_, h⟩ => by
         obtain ⟨_, _, h⟩ := List.append_of_mem h
         rw [h] at run

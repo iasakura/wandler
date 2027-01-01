@@ -104,7 +104,7 @@ theorem searched_all {bs : Bytes} (h : splitHead bs = none) : Searched bs (bs.le
 /-- The request `r` with the body that was read. -/
 def Parse.asBodyOf (r : Request) : Parse Bytes → Parse Request
   | .more => .more
-  | .bad => .bad
+  | .bad why => .bad why
   | .done body rest => .done { r with body := body } rest
 
 /-- `bs` starts with a head, which says that the request is `r`, and how its body is delimited.
@@ -222,7 +222,7 @@ theorem readTrailersFuel_eq {fuel fuel' left : Nat} {body bs : Bytes} (h : bs.le
     rw [readTrailersFuel_step h, readTrailersFuel_step h']
     cases hl : readLine left bs with
     | more => rfl
-    | bad => rfl
+    | bad _ => rfl
     | done line rest =>
       have := (readLine_length hl).1
       dsimp only
@@ -232,15 +232,15 @@ theorem readTrailersFuel_eq {fuel fuel' left : Nat} {body bs : Bytes} (h : bs.le
 theorem readTrailers_eq (left : Nat) (body bs : Bytes) :
     readTrailers left body bs = match readLine left bs with
       | .more => .more
-      | .bad => .bad
+      | .bad why => .bad why
       | .done line rest =>
         if line = [] then .done body rest
         else if (readField line).isSome then readTrailers (left - (line.length + 2)) body rest
-        else .bad := by
+        else .bad .malformed := by
   rw [readTrailers, readTrailersFuel_step (Nat.lt_succ_self _)]
   cases hl : readLine left bs with
   | more => rfl
-  | bad => rfl
+  | bad _ => rfl
   | done line rest =>
     have := (readLine_length hl).1
     dsimp only
@@ -255,7 +255,7 @@ theorem readChunksFuel_eq {maxBody fuel fuel' left : Nat} {body bs : Bytes} (h :
     rw [readChunksFuel_step h, readChunksFuel_step h']
     cases hl : readLine left bs with
     | more => rfl
-    | bad => rfl
+    | bad _ => rfl
     | done line rest =>
       have := (readLine_length hl).1
       dsimp only
@@ -272,24 +272,24 @@ def readData (maxBody size left : Nat) (body bs : Bytes) : Parse Bytes :=
   if bs.length < size + 2 then .more
   else if (bs.drop size).take 2 = crlf then
     readChunks maxBody (left - 2) (body ++ bs.take size) (bs.drop (size + 2))
-  else .bad
+  else .bad .malformed
 
 /-- `readChunks` reads one line, and then what follows it. -/
 theorem readChunks_eq (maxBody left : Nat) (body bs : Bytes) :
     readChunks maxBody left body bs = match readLine left bs with
       | .more => .more
-      | .bad => .bad
+      | .bad why => .bad why
       | .done line rest =>
         match readChunkSize line with
-        | none => .bad
+        | none => .bad .malformed
         | some size =>
           if size = 0 then readTrailers (left - (line.length + 2)) body rest
-          else if maxBody < body.length + size then .bad
+          else if maxBody < body.length + size then .bad .bodyTooLong
           else readData maxBody size (left - (line.length + 2)) body rest := by
   rw [readChunks, readChunksFuel_step (Nat.lt_succ_self _)]
   cases hl : readLine left bs with
   | more => rfl
-  | bad => rfl
+  | bad _ => rfl
   | done line rest =>
     have := (readLine_length hl).1
     dsimp only
@@ -399,24 +399,28 @@ end ChunksRead
 
 /-- `parseRequest` before the head is complete. -/
 theorem parseRequest_none {limits : Limits} {bs : Bytes} (h : splitHead bs = none) :
-    parseRequest limits bs = if limits.head < bs.length then .bad else .more := by
+    parseRequest limits bs = if limits.head < bs.length then .bad .headTooLong else .more := by
   simp only [parseRequest, parse, h, Option.any_some, decide_eq_true_eq]
   by_cases hlong : limits.head < bs.length <;> simp only [hlong, ↓reduceIte]
 
 /-- `parseRequest` when the head says that the body is longer than the limit. -/
 theorem HeadRead.parse_tooLong {limits : Limits} {bs rest : Bytes} {r : Request} {n : Nat}
     (h : HeadRead limits bs r (.length n) rest) (hn : limits.body < n) :
-    parseRequest limits bs = .bad := by
+    parseRequest limits bs = .bad .bodyTooLong := by
   rw [h.parse, readBody, ite_eq_left hn]; rfl
 
-/-- `parseRequest` when the head is complete, but too long or not the head of a request. -/
-theorem parseRequest_badHead {limits : Limits} {bs head rest : Bytes}
-    (h : splitHead bs = some (head, rest))
-    (bad : limits.head < head.length + 4 ∨ readRequestHead head = none) :
-    parseRequest limits bs = .bad := by
+/-- `parseRequest` when the head is complete, but too long. -/
+theorem parseRequest_headTooLong {limits : Limits} {bs head rest : Bytes}
+    (h : splitHead bs = some (head, rest)) (long : limits.head < head.length + 4) :
+    parseRequest limits bs = .bad .headTooLong := by
   simp only [parseRequest, parse, h, Option.any_some, decide_eq_true_eq]
-  by_cases hlong : limits.head < head.length + 4
-  · rw [ite_eq_left hlong]
-  · rw [ite_eq_right hlong, bad.resolve_left hlong]
+  rw [ite_eq_left long]
+
+/-- `parseRequest` when the head is complete, but is not the head of a request. -/
+theorem parseRequest_badHead {limits : Limits} {bs head rest : Bytes}
+    (h : splitHead bs = some (head, rest)) (short : ¬ limits.head < head.length + 4)
+    (bad : readRequestHead head = none) : parseRequest limits bs = .bad .malformed := by
+  simp only [parseRequest, parse, h, Option.any_some, decide_eq_true_eq]
+  rw [ite_eq_right short, bad]
 
 end Wandler

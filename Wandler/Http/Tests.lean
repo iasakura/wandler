@@ -21,7 +21,8 @@ def ok : Response := { status := 200, body := ascii "hi" }
 #guard parseRequest .default (ascii "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nab") =
   .more
 
-def refused (s : String) : Bool := parseRequest .default (ascii s) = .bad
+/-- These bytes are not a request. -/
+def refused (s : String) : Bool := parseRequest .default (ascii s) = .bad .malformed
 
 -- request smuggling: two readings of where the body ends
 #guard refused "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\n"
@@ -55,11 +56,14 @@ it is longer than the limit, and a body when its `Content-Length` says so, befor
 def post : Bytes := ascii "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\n"
 
 #guard parseRequest { head := 28 } get = .done getReq []
-#guard parseRequest { head := 27 } get = .bad
-#guard parseRequest { head := 28 } (ascii "GET /a HTTP/1.1\r\nHost: xxxx\r\n") = .bad
+#guard parseRequest { head := 27 } get = .bad .headTooLong
+#guard parseRequest { head := 28 } (ascii "GET /a HTTP/1.1\r\nHost: xxxx\r\n") = .bad .headTooLong
 #guard parseRequest { head := 29 } (ascii "GET /a HTTP/1.1\r\nHost: xxxx\r\n") = .more
 #guard parseRequest { body := 3 } post = .more
-#guard parseRequest { body := 2 } post = .bad
+#guard parseRequest { body := 2 } post = .bad .bodyTooLong
+-- a head that is too long is not read, so it may be malformed too
+#guard parseRequest { head := 12 } (ascii "nonsense\r\n\r\n") = .bad .malformed
+#guard parseRequest { head := 11 } (ascii "nonsense\r\n\r\n") = .bad .headTooLong
 
 def accepted (s : String) : Bool :=
   match parseRequest .default (ascii s) with
@@ -137,9 +141,11 @@ def bodyOf (s : String) : Option (Bytes × Bytes) :=
 #guard refused (chunked ++ "0\r\nX y\r\n\r\n")
 -- the limits: 3 bytes of this body are its data, and 10 are not
 def threeBytes : Bytes := ascii (chunked ++ "3\r\nabc\r\n0\r\n\r\n")
-#guard parseRequest { body := 3, overhead := 10 } threeBytes ≠ .bad
-#guard parseRequest { body := 2, overhead := 10 } threeBytes = .bad
-#guard parseRequest { body := 3, overhead := 9 } threeBytes = .bad
+#guard match parseRequest { body := 3, overhead := 10 } threeBytes with
+  | .done r _ => r.body = ascii "abc"
+  | _ => false
+#guard parseRequest { body := 2, overhead := 10 } threeBytes = .bad .bodyTooLong
+#guard parseRequest { body := 3, overhead := 9 } threeBytes = .bad .bodyTooLong
 -- a trailer field is not a field of the request
 #guard match parseRequest .default (ascii (chunked ++ "0\r\nX: y\r\n\r\n")) with
   | .done r _ => r.fields.map (·.name) = [ascii "Host", ascii "Transfer-Encoding"]
@@ -168,11 +174,18 @@ def response (s : String) : Parse Response := parseResponse (ascii "GET") (ascii
 -- 6.3, rule 1: a 204 has no body, whatever its fields say
 #guard response "HTTP/1.1 204 \r\nContent-Length: 5\r\n\r\nhello" = .done ⟨204, [], []⟩ (ascii "hello")
 -- 6.3, rule 8: without a length the body lasts until the connection is closed; not read
-#guard response "HTTP/1.1 200 OK\r\n\r\n" = .bad
+#guard response "HTTP/1.1 200 OK\r\n\r\n" = .bad .malformed
 -- 4: the space after the status code is required
-#guard response "HTTP/1.1 200\r\nContent-Length: 0\r\n\r\n" = .bad
+#guard response "HTTP/1.1 200\r\nContent-Length: 0\r\n\r\n" = .bad .malformed
 -- an interim response is not the answer to a request
-#guard response "HTTP/1.1 100 Continue\r\n\r\n" = .bad
+#guard response "HTTP/1.1 100 Continue\r\n\r\n" = .bad .malformed
+
+/-! What the framework answers to what it refuses. -/
+
+#guard (Response.refusal .malformed).render true =
+  ascii "HTTP/1.1 400 \r\nContent-Length: 12\r\nConnection: close\r\n\r\nBad Request\n"
+#guard (Response.refusal .headTooLong).status = 431
+#guard (Response.refusal .bodyTooLong).status = 413
 
 /-! Responses without a body: the statuses 204 and 304. -/
 

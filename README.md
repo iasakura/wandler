@@ -69,6 +69,7 @@ of these relations that Wandler supports.
 |---|---|
 | Where a message ends does not depend on how TCP cuts the stream (`parse_append_done`, `parse_append_bad`) | proved |
 | The parsers read exactly the requests of RFC 9112 that Wandler supports, and the responses that the specification understands (`parseRequest_done`, `parseRequest_bad`, `parseResponse_done` in `Wandler/Http/Agree.lean`); what the server writes for a response is that response, by the RFC (`render_isResponse`) | proved |
+| A request that a server with larger limits would serve is refused with 431 or 413, and only if one of the limits that the answer names is in its way (`parseRequest_why` in `Wandler/Http/Agree.lean`) | proved |
 | A message of RFC 9112 is read in one way: its bytes have one syntax tree, and a message that says where it ends is not the start of another (`isRequest_unique`, `isRequest_prefix`, `isResponse_unique`, `isResponse_prefix` in `Wandler/Http/Unique.lean`) | proved |
 | A response the framework writes, with the header fields the handler added, reads back as itself (`parseResponse_render`) | proved |
 | Clients cannot make a history ill-formed (`wf_recv`) | proved |
@@ -199,9 +200,11 @@ request where there is only a route for `GET`.
 
 The third argument of `Serve` is a `wandler.Config` (`config.go`), in which a program may choose
 limits. `wandler.Config{}` has the defaults: a head of at most 64 KiB, a body of at most 1 MiB, and at
-most 1 MiB of a chunked body that is not its data. Longer requests are refused. Which bytes are a
-request that is served depends on these three limits, so they are an argument of `httpOf`
-(`Limits` in `Wandler/Http/Message.lean`), and the theorems about a program name its limits.
+most 1 MiB of a chunked body that is not its data. A longer head is answered with 431, a longer body
+with 413, and bytes that are not a request with 400, and then the connection is closed. A handler does
+not see them. Which bytes are a request that is served depends on these three limits, so they are an
+argument of `httpOf` (`Limits` in `Wandler/Http/Message.lean`), and the theorems about a program name
+its limits.
 
 The server disconnects a client that sends nothing for a minute, or takes no data of a response for
 a minute, or has not sent a whole request five minutes after it connected or after the response
