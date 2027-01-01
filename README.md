@@ -134,6 +134,7 @@ of these relations that Wandler supports.
 | What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
 | **Every execution of the program `cmd/expiry`**, which stops showing its document by itself: the same as for `cmd/docs`, and after a response that says that the document is gone, every request that arrives is told the same (`Wandler/Examples/ExpiryServer.lean`) | proved |
 | **Every execution of the program `cmd/first`**, which calls `ServeAll`: the history of all connections, each in the version of HTTP that its client speaks, is what clients see of a history of the model, it does not panic, and at most one request is told that it is the first (`Wandler/Examples/FirstServer.lean`) | proved |
+| **Every execution of the program `cmd/docstls`**, which serves the application of `cmd/docs` inside TLS with `tcp.ListenTLS` and `ServeAll`: the same as for `cmd/docs`, for clients of HTTP/1.1 and of HTTP/2. The history has the data inside TLS (`Wandler/Examples/DocsTlsServer.lean`) | proved |
 | Models of applications that ask other servers (`App.withCalls` in `Wandler/App/Calls.lean`). For a program that is proved to serve such a model, the HTTP history and the connections that it opened come from one run of the model: the calls of the run are what the program sent there, and the answers are what it received (`App.adequacy_calls` in `Wandler/Dial/CallsAdequacy.lean`) | proved |
 | **Every execution of the program `cmd/gate`**, which asks another server about the token of each request: the same as for `cmd/docs`; the document is sent only after the other server has said yes, for each request again; and nothing is sent to other servers but the tokens of requests that arrived (`Wandler/Examples/GateServer.lean`) | proved |
 | **Requests to other HTTP servers**: the function `Ask` (`httpclient.go`, `httpanswer.go`) does the step `Procedure.askHttp` of a model (`Wandler/App/AskHttp.lean`), so a proof about a handler has one step for the whole call (`wp_Ask` in `Wandler/Proof/HttpClient.lean`) | proved |
@@ -179,6 +180,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `kv/` | a database of keys and values with transactions, trusted. `kv/store` has the interface to a database, and implementations in memory and on `database/sql` |
 | `snapkv/` | the same for a database with snapshot isolation, trusted. `snapkv/store` has the interface to a database, and an implementation in memory |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
+| `cmd/docstls/` | a program that serves the same application to clients that speak HTTP/1.1 or HTTP/2 inside TLS |
 | `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
 | `examples/docssnap/`, `cmd/docssnap/` | the same application on a database with snapshot isolation, and a program that serves it |
 | `cmd/expiry/` | a program that shows a document for an hour |
@@ -267,8 +269,9 @@ is not the answer to the request, so it is no event of `httpOf`; at any other pl
 the server may not send. That the server does send it is tested, not proved. Any other expectation is
 ignored, and a handler cannot answer before the body has arrived.
 
-`ServeAll` serves clients that speak HTTP/2 too, if they start with its preface: there is no TLS, and
-no change from HTTP/1.1 to HTTP/2 on a connection. The server calls the handler for one request of a
+`ServeAll` serves clients that speak HTTP/2 too, if they start with its preface: there is no change
+from HTTP/1.1 to HTTP/2 on a connection. Inside TLS (below) a client learns from the handshake that it
+may do so. The server calls the handler for one request of a
 connection after the other, and reads nothing from the connection while the handler runs. A client
 may have 100 requests open at a time. Of the body of each, it can send 65535 bytes, and more only of
 the oldest request that has not arrived yet. So a connection keeps at most 65535 bytes of each body,
@@ -309,10 +312,28 @@ that, and the others have five minutes together. It ends such a connection with 
 when a client has taken too long, so that the client knows which requests it can send again. Handlers
 have no limit. The theorems do not say which connections it closes, or that it returns; tests do.
 
+`tcp.ListenTLS(address, certificateFile, keyFile)` is `tcp.Listen` for clients that speak TLS 1.2 or
+1.3 (`tcp/tls.go`). In the handshake the client chooses `h2` or `http/1.1` (ALPN), and `ServeAll`
+speaks both; `Serve` speaks HTTP/1.1 only, so it is not for such a listener. When the two files change,
+new connections get the new certificate; while they do not fit together, the one before stays. In the
+model it is `tcp.Listen`: the history of a connection is the data inside TLS, and the theorems are
+about that. They do not say that nobody else reads or changes the data, or whom the certificate names.
+Client certificates are not supported.
+
+TLS may also end in a proxy in front of the server. Then the theorems are about the bytes between the
+proxy and the server, and `Request.RemoteAddr` is the address of the proxy. The address of the client
+is only in a field that the proxy adds, such as `X-Forwarded-For` or `Forwarded`. Any client can send
+these fields too. So a handler may believe them only if `RemoteAddr` is a proxy that the operator
+named, and of several addresses in `X-Forwarded-For` only the last, which that proxy added. Wandler
+does not do this for a handler.
+
 A handler can connect to other servers with `tcp.Dial` (`tcp/dial.go`), and then has other functions to
 send and receive than the server has for its clients. Each call waits for at most a minute. The
 history of these connections has the address that the program asked for and the bytes that it gave to
-the network. It does not say who was there, or whether the bytes arrived. There is no TLS. A model
+the network. It does not say who was there, or whether the bytes arrived. `tcp.DialTLS` is the same
+for servers that speak TLS, which nearly all public ones do, and has the same model. It fails if the
+server has no valid certificate for the host of the address from an authority that the system trusts;
+the environment variable `SSL_CERT_FILE` names a file with other authorities (`crypto/x509`). A model
 says what is sent to other servers if it is written with `App.withCalls`, where a call is one message
 and one answer on a connection of its own.
 
@@ -347,7 +368,7 @@ not that it advances. Linux's stops while the computer sleeps, so what expires t
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
 nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and
-`fail` in `cmd/docs/main.go`, of `waitAnHour` and `fail` in `cmd/expiry/main.go`, and of `fail` in
+`fail` in `cmd/docs/main.go` and `cmd/docstls/main.go`, of `waitAnHour` and `fail` in `cmd/expiry/main.go`, and of `fail` in
 `cmd/first/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go`
 is not translated either, but nothing is trusted about it: the proofs show that a handler that
 follows a contract never leads to a call.
@@ -357,6 +378,10 @@ For a program that connects to other servers, also: that `tcp/dial.go` does noth
 their `main.go`. Two functions of `tcp/dial.go` have a model that says nothing about the network:
 `LimitDialed` does nothing, and `EndedDialed` returns any Boolean
 (`Wandler/TrustedCode/github_com/iasakura/wandler/tcp.lean`).
+
+For a program that uses TLS, with `tcp.ListenTLS` or `tcp.DialTLS`, also: that Go's `crypto/tls` gives
+the program the data that the other side sent, and what the model does not say, that nobody else can
+read it, and that the other side is the one that its certificate names.
 
 For a program that uses the clock, also: Perennial's models of the computer's clocks and of the
 reflection that Go's package `time` uses, and for `cmd/tickets` the models of `random` and `fail` in

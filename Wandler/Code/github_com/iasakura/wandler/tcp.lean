@@ -23,19 +23,8 @@ namespace github_com.iasakura.wandler.tcp
 
 opaque patience [GooseExts] [GoGlobalContext] : val
 
-opaque maxRead [GooseExts] [GoGlobalContext] : val
-
 noncomputable def Dial [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Dial"
-
-noncomputable def AddDialed [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler/tcp.AddDialed"
-
-noncomputable def getDialed [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler/tcp.getDialed"
-
-noncomputable def «until» [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler/tcp.until"
 
 noncomputable def LimitDialed [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.LimitDialed"
@@ -64,9 +53,6 @@ noncomputable def CloseListener [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Accept [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Accept"
 
-noncomputable def get [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler/tcp.get"
-
 noncomputable def Read [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Read"
 
@@ -88,41 +74,34 @@ noncomputable def RemoteAddr [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Close [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Close"
 
+noncomputable def ListenTLS [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.ListenTLS"
+
+noncomputable def AddTLSListener [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.AddTLSListener"
+
+noncomputable def DialTLS [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.DialTLS"
+
 /-- The package variables goose does not translate (the `skip` entries of the package's
 goose config): no Lean name, allocation or initialization step, so no translated code names
 them. Trusted: not running each one's Go initializer is unobservable (it terminates, cannot
 panic, and has no effect beyond the variable), for the reason given.
 
-- `dialed` (`var dialed = map[uint64]net.Conn{}`): The tables from numbers to sockets, used only by this package's trusted functions. Initializing them
-makes empty maps: it terminates, cannot panic, and nothing else can observe it.
+- `dialed` (`var dialed table.Table[text.Conn]`): The tables from numbers to sockets, used only by this package's trusted functions. They start as zero
+values, so initializing them runs no code.
 
-- `deadlines` (`var deadlines = map[uint64]time.Time{}`): The tables from numbers to sockets, used only by this package's trusted functions. Initializing them
-makes empty maps: it terminates, cannot panic, and nothing else can observe it.
+- `listeners` (`var listeners table.Table[client.Listener]`): The tables from numbers to sockets, used only by this package's trusted functions. They start as zero
+values, so initializing them runs no code.
 
-- `ended` (`var ended = map[uint64]bool{}`): The tables from numbers to sockets, used only by this package's trusted functions. Initializing them
-makes empty maps: it terminates, cannot panic, and nothing else can observe it.
-
-- `mu` (`var mu sync.Mutex`): The tables from numbers to sockets, used only by this package's trusted functions. Initializing them
-makes empty maps: it terminates, cannot panic, and nothing else can observe it.
-
-- `last` (`var last uint64 // the last number given out`): The tables from numbers to sockets, used only by this package's trusted functions. Initializing them
-makes empty maps: it terminates, cannot panic, and nothing else can observe it.
-
-- `listeners` (`var listeners = map[uint64]*limit.Listener{}`): The tables from numbers to sockets, used only by this package's trusted functions. Initializing them
-makes empty maps: it terminates, cannot panic, and nothing else can observe it.
-
-- `conns` (`var conns = map[uint64]*limit.Conn{}`): The tables from numbers to sockets, used only by this package's trusted functions. Initializing them
-makes empty maps: it terminates, cannot panic, and nothing else can observe it.
+- `conns` (`var conns table.Table[client.Conn]`): The tables from numbers to sockets, used only by this package's trusted functions. They start as zero
+values, so initializing them runs no code.
 
 -/
 noncomputable def skipped' : List go.SkippedVar := [
-  ⟨"github.com/iasakura/wandler/tcp.dialed", "The tables from numbers to sockets, used only by this package's trusted functions. Initializing them\nmakes empty maps: it terminates, cannot panic, and nothing else can observe it.\n", "var dialed = map[uint64]net.Conn{}"⟩,
-  ⟨"github.com/iasakura/wandler/tcp.deadlines", "The tables from numbers to sockets, used only by this package's trusted functions. Initializing them\nmakes empty maps: it terminates, cannot panic, and nothing else can observe it.\n", "var deadlines = map[uint64]time.Time{}"⟩,
-  ⟨"github.com/iasakura/wandler/tcp.ended", "The tables from numbers to sockets, used only by this package's trusted functions. Initializing them\nmakes empty maps: it terminates, cannot panic, and nothing else can observe it.\n", "var ended = map[uint64]bool{}"⟩,
-  ⟨"github.com/iasakura/wandler/tcp.mu", "The tables from numbers to sockets, used only by this package's trusted functions. Initializing them\nmakes empty maps: it terminates, cannot panic, and nothing else can observe it.\n", "var mu sync.Mutex"⟩,
-  ⟨"github.com/iasakura/wandler/tcp.last", "The tables from numbers to sockets, used only by this package's trusted functions. Initializing them\nmakes empty maps: it terminates, cannot panic, and nothing else can observe it.\n", "var last uint64 // the last number given out"⟩,
-  ⟨"github.com/iasakura/wandler/tcp.listeners", "The tables from numbers to sockets, used only by this package's trusted functions. Initializing them\nmakes empty maps: it terminates, cannot panic, and nothing else can observe it.\n", "var listeners = map[uint64]*limit.Listener{}"⟩,
-  ⟨"github.com/iasakura/wandler/tcp.conns", "The tables from numbers to sockets, used only by this package's trusted functions. Initializing them\nmakes empty maps: it terminates, cannot panic, and nothing else can observe it.\n", "var conns = map[uint64]*limit.Conn{}"⟩]
+  ⟨"github.com/iasakura/wandler/tcp.dialed", "The tables from numbers to sockets, used only by this package's trusted functions. They start as zero\nvalues, so initializing them runs no code.\n", "var dialed table.Table[text.Conn]"⟩,
+  ⟨"github.com/iasakura/wandler/tcp.listeners", "The tables from numbers to sockets, used only by this package's trusted functions. They start as zero\nvalues, so initializing them runs no code.\n", "var listeners table.Table[client.Listener]"⟩,
+  ⟨"github.com/iasakura/wandler/tcp.conns", "The tables from numbers to sockets, used only by this package's trusted functions. They start as zero\nvalues, so initializing them runs no code.\n", "var conns table.Table[client.Conn]"⟩]
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.tcp where
   pkgImportedPkgs := []
@@ -152,6 +131,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Write_unfold : FuncUnfold Write [] Write.impl
   RemoteAddr_unfold : FuncUnfold RemoteAddr [] RemoteAddr.impl
   Close_unfold : FuncUnfold Close [] Close.impl
+  ListenTLS_unfold : FuncUnfold ListenTLS [] ListenTLS.impl
+  DialTLS_unfold : FuncUnfold DialTLS [] DialTLS.impl
 
 attribute [instance] Assumptions.Dial_unfold
   Assumptions.LimitDialed_unfold
@@ -168,6 +149,8 @@ attribute [instance] Assumptions.Dial_unfold
   Assumptions.Write_unfold
   Assumptions.RemoteAddr_unfold
   Assumptions.Close_unfold
+  Assumptions.ListenTLS_unfold
+  Assumptions.DialTLS_unfold
 
 end github_com.iasakura.wandler.tcp
 

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/iasakura/wandler/tcp/internal/text"
 )
 
 // echo is a server that sends back what it receives, until the other side closes.
@@ -154,7 +156,7 @@ func TestPatience(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ours, theirs := net.Pipe()
 		defer theirs.Close()
-		c := AddDialed(ours)
+		c := dialed.Add(text.NewConn(ours))
 		defer CloseDialed(c)
 		for name, call := range map[string]func() bool{
 			"ReadDialed":  func() bool { _, ok := ReadDialed(c, 1); return ok },
@@ -187,7 +189,7 @@ func TestLimitDialed(t *testing.T) {
 		}()
 		defer func() { <-stopped }()
 		defer theirs.Close()
-		c := AddDialed(ours)
+		c := dialed.Add(text.NewConn(ours))
 		defer CloseDialed(c)
 		LimitDialed(c, 95)
 		start := time.Now()
