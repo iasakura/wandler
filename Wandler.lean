@@ -43,10 +43,10 @@ import Wandler.Proof.Clock
 import Wandler.Proof.Dial
 import Wandler.Proof.Mux
 import Wandler.Proof.Serve
-import Wandler.Proof.ServeAll
 import Wandler.Proof.Hpack
 import Wandler.Proof.Kv
 import Wandler.Proof.Url
+import Wandler.Proof.ServeAll
 import Wandler.Proof.SnapKv
 import Wandler.SnapKv.Adequacy
 import Wandler.Examples.DocsSnapProof
