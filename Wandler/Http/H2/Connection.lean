@@ -149,8 +149,9 @@ def assemble (unfinished : Option Unfinished) (frame : Frame) :
 inductive RequestState where
   /-- The header section has arrived, and the client has not sent END_STREAM. -/
   | started (fields : List Field) (content : Bytes)
-  /-- END_STREAM has arrived, and with it the request. -/
-  | ended
+  /-- END_STREAM has arrived, and with it the request. `method` is its method: the response to a
+  request with the method HEAD has no content (8.1.1). -/
+  | ended (method : Bytes)
   /-- END_STREAM has arrived, and with it a message that is no request that Wandler serves. The
   server may answer it (8.1.1). What the client sends on the stream after it is discarded. -/
   | refused
@@ -161,10 +162,24 @@ deriving Repr, DecidableEq
 
 /-- The request of the stream has arrived, as a request or as a message that Wandler refuses, and
 nothing has gone wrong with the stream since. -/
-def RequestState.Arrived (request : RequestState) : Prop := request = .ended ∨ request = .refused
+def RequestState.Arrived : RequestState → Prop
+  | .ended _ | .refused => True
+  | .started .. | .failed => False
 
-instance (request : RequestState) : Decidable request.Arrived := by
-  unfold RequestState.Arrived; infer_instance
+instance : (request : RequestState) → Decidable request.Arrived
+  | .ended _ | .refused => .isTrue trivial
+  | .started .. | .failed => .isFalse id
+
+/-- The state of a stream whose message has ended: with a request, or with a message that is no
+request that Wandler serves. -/
+def RequestState.arrived : Option Request → RequestState
+  | some request => .ended request.method
+  | none => .refused
+
+/-- The method of the request that has arrived. A message that Wandler refuses has none. -/
+def RequestState.method : RequestState → Bytes
+  | .ended method => method
+  | _ => []
 
 /-- 8.1: how far the response of a stream is. -/
 inductive ResponseState where
@@ -382,8 +397,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       Receives state (.block stream true block)
         (.next
           ({ state with decoder, lastStream := stream }.setStream stream
-            (some ⟨if request.isSome then .ended else .refused, .none,
-              state.client.initialWindowSize⟩))
+            (some ⟨.arrived request, .none, state.client.initialWindowSize⟩))
           (some (stream, request)))
   /-- 8.1: a trailer section ends the request: "optionally, one HEADERS frame (followed by zero or
   more CONTINUATION frames) containing the trailer section". Its fields are dropped. The message
@@ -399,7 +413,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       Receives state (.block identifier true block)
         (.next
           ({ state with decoder }.setStream identifier
-            { stream with request := if request.isSome then .ended else .refused }.closedIfEnded)
+            { stream with request := .arrived request }.closedIfEnded)
           (some (identifier, request)))
   /-- 8.1: "An endpoint that receives a HEADERS frame without the END_STREAM flag set after
   receiving the HEADERS frame that opens a request … MUST treat the corresponding request or
@@ -461,7 +475,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       Receives state (.frame (.data identifier true data padding))
         (.next
           (state.setStream identifier
-            { stream with request := if request.isSome then .ended else .refused }.closedIfEnded)
+            { stream with request := .arrived request }.closedIfEnded)
           (some (identifier, request)))
   -- RST_STREAM
   /-- 6.4: "If a RST_STREAM frame identifying an idle stream is received, the recipient MUST treat
@@ -616,7 +630,7 @@ inductive Sends : State hpack.Table → Piece → State hpack.Table → Option (
       state.streams identifier = some stream → stream.response = .none →
       stream.request.Arrived →
       hpack.IsFieldBlock state.encoderLimit state.encoder block fields encoder →
-      (∃ content response, IsResponse fields content response) →
+      (∃ content response, IsResponse stream.request.method fields content response) →
       Sends state (.block identifier false block)
         ({ state with encoder }.setStream identifier
           (some { stream with response := .started fields [] }))
@@ -628,7 +642,7 @@ inductive Sends : State hpack.Table → Piece → State hpack.Table → Option (
       state.streams identifier = some stream → stream.response = .none →
       stream.request.Arrived →
       hpack.IsFieldBlock state.encoderLimit state.encoder block fields encoder →
-      IsResponse fields [] response →
+      IsResponse stream.request.method fields [] response →
       Sends state (.block identifier true block)
         ({ state with encoder }.setStream identifier
           { stream with response := .ended }.closedIfEnded)
@@ -660,7 +674,7 @@ inductive Sends : State hpack.Table → Piece → State hpack.Table → Option (
       stream.request.Arrived →
       ((dataLength data padding : Int) ≤ stream.window ∧
           (dataLength data padding : Int) ≤ state.window) ∨ dataLength data padding = 0 →
-      IsResponse fields (content ++ data) response →
+      IsResponse stream.request.method fields (content ++ data) response →
       Sends state (.frame (.data identifier true data padding))
         ({ state with window := state.window - dataLength data padding }.setStream identifier
           { stream with

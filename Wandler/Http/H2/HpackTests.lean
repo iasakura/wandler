@@ -41,9 +41,7 @@ theorem c31_isRequest : IsRequest c31Fields [] get := by
 
 theorem get_supported : Supported get where
   host := ⟨ascii "www.example.com", by decide, (isHostPort_iff _).1 (by decide)⟩
-  noBracket := by decide
   body := by decide
-  notHead := by decide
 
 /-! ## The response -/
 
@@ -70,12 +68,12 @@ def found : Response :=
   ⟨302, [field "cache-control" "private", field "date" "Mon, 21 Oct 2013 20:13:21 GMT",
     field "location" "https://www.example.com"], []⟩
 
-theorem c51_isResponse : IsResponse c51Fields [] found := by
-  have h := @IsResponse.response c51Fields
+theorem c51_isResponse : IsResponse (ascii "GET") c51Fields [] found := by
+  have h := @IsResponse.response (ascii "GET") c51Fields
     [field "cache-control" "private", field "date" "Mon, 21 Oct 2013 20:13:21 GMT",
       field "location" "https://www.example.com"] 302 []
     ⟨ascii "302", rfl, rfl, by decide, by decide⟩ (by decide) (by decide) (by decide) (by decide)
-    (by decide)
+    (by decide) (by decide)
   exact h
 
 /-! ## The connection, frame by frame -/
@@ -90,7 +88,8 @@ def started : State hpack.Table :=
 
 /-- The request has arrived on stream 1. -/
 def asked : State hpack.Table :=
-  { started with decoder := c31Table, lastStream := 1 }.setStream 1 (some ⟨.ended, .none, 65535⟩)
+  { started with decoder := c31Table, lastStream := 1 }.setStream 1
+    (some ⟨.ended (ascii "GET"), .none, 65535⟩)
 
 /-- The server's SETTINGS frame has left. -/
 def served : State hpack.Table := { asked with serverStarted := true }
@@ -125,7 +124,8 @@ theorem response_sends :
       closed.Closed 1 :=
   ⟨_, Sends.responseWithoutContent (state := acknowledged) (identifier := 1)
     (fields := c51Fields) (encoder := c51Table)
-    (stream := ⟨.ended, .none, 65535⟩) rfl rfl rfl (.inl rfl) c51_isFieldBlock c51_isResponse,
+    (stream := ⟨.ended (ascii "GET"), .none, 65535⟩) rfl rfl rfl trivial c51_isFieldBlock
+    c51_isResponse,
     by decide, rfl⟩
 
 /-! What the octets of each frame do. -/
@@ -244,14 +244,44 @@ def post : List Field :=
     [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 false post ++
       (Frame.data 1 true (ascii "hello") none).encode)] =
   [.bad ⟨7, 1⟩]
--- What Wandler refuses (`Supported`): HEAD.
+-- What Wandler refuses (`Supported`): a request without a host.
 #guard h2Run
-    [.recv 7 (clientPreface ++ settingsOctets ++
-      headers 1 true (asks "HEAD" "/" (some "example.org") []))] =
+    [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 true (asks "GET" "/" none []))] =
   [.bad ⟨7, 1⟩]
 
 def ok (body : String) : List Field :=
   responseSection ⟨200, [], ascii body⟩
+
+/-- The client's preface, its SETTINGS frame, and one request for `/` with this method. -/
+def oneRequest (method : String) : Bytes :=
+  clientPreface ++ settingsOctets ++ headers 1 true (asks method "/" (some "example.org") [])
+
+-- 8.1.1, RFC 9110, 9.3.2: the response to HEAD is the response to GET without its content. The
+-- server writes the header section of the response with the content "hello", and no DATA frame.
+-- The history has the response without the content (`Response.onWire` for HTTP/1.1).
+#guard h2Run [.recv 7 (oneRequest "HEAD"), .send 7 (settingsOctets ++ headers 1 true (ok "hello"))] =
+  [.req ⟨7, 1⟩ ⟨ascii "HEAD", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩,
+    .resp ⟨7, 1⟩ ⟨200, [], []⟩]
+-- The same octets are no response to GET: the content is missing.
+#guard (h2Run
+    [.recv 7 (oneRequest "GET"), .send 7 (settingsOctets ++ headers 1 true (ok "hello"))]
+    ).getLast? = some (.junk ⟨7, 0⟩)
+-- Content in a response to HEAD is junk.
+#guard (h2Run
+    [.recv 7 (oneRequest "HEAD"),
+      .send 7 (settingsOctets ++ headers 1 false (ok "hello") ++
+        (Frame.data 1 true (ascii "hello") none).encode)]).getLast? = some (.junk ⟨7, 0⟩)
+-- RFC 9110, 8.6: a response with the status 204 has no content and no `content-length`.
+#guard h2Run
+    [.recv 7 (oneRequest "GET"),
+      .send 7 (settingsOctets ++ headers 1 true (responseSection ⟨204, [], []⟩))] =
+  [.req ⟨7, 1⟩ ⟨ascii "GET", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩,
+    .resp ⟨7, 1⟩ ⟨204, [], []⟩]
+#guard (h2Run
+    [.recv 7 (oneRequest "GET"),
+      .send 7 (settingsOctets ++
+        headers 1 true [field ":status" "204", field "content-length" "0"])]).getLast? =
+  some (.junk ⟨7, 0⟩)
 
 /-- The client's preface, its SETTINGS frame, and two requests, on the streams 1 and 3. -/
 def twoRequests : Bytes :=
