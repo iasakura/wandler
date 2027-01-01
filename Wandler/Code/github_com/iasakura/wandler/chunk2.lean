@@ -16,6 +16,746 @@ noncomputable section
 
 namespace github_com.iasakura.wandler
 
+/-- withDefaults returns config with each 0 replaced by the default that it stands for.
+
+    go: httpclient.go:32:25 -/
+noncomputable def AskConfig.withDefaults.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "config"
+  (Lam BAnon
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc AskConfig.ty))) (App (Val (GoInstruction (GoZeroVal AskConfig.ty))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "config" (App (Val (GoInstruction (GoAlloc AskConfig.ty))) (Var "config"))
+  (Let "$r0" (Let "$v0" (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"TLS"))) (Var "config")))
+  (Let "$v1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"MaxHead"))) (Var "config")))
+  (Let "$a1" (Val defaultMaxHead)
+  (App (App (App (Val (GoInstruction (FuncResolve orDefault []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$v2" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"MaxBody"))) (Var "config")))
+  (Let "$a1" (Val defaultMaxBody)
+  (App (App (App (Val (GoInstruction (FuncResolve orDefault []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$v3" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"MaxOverhead"))) (Var "config")))
+  (Let "$a1" (Val defaultMaxOverhead)
+  (App (App (App (Val (GoInstruction (FuncResolve orDefault []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$v4" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"Seconds"))) (Var "config")))
+  (Let "$a1" (Val defaultAskSeconds)
+  (App (App (App (Val (GoInstruction (FuncResolve orDefault []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (Val (GoInstruction (CompositeLiteral AskConfig.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"TLS")) (ElementExpression go.bool (Var "$v0"))), (KeyedElement (some (KeyField go!"MaxHead")) (ElementExpression go.uint64 (Var "$v1"))), (KeyedElement (some (KeyField go!"MaxBody")) (ElementExpression go.uint64 (Var "$v2"))), (KeyedElement (some (KeyField go!"MaxOverhead")) (ElementExpression go.uint64 (Var "$v3"))), (KeyedElement (some (KeyField go!"Seconds")) (ElementExpression go.uint64 (Var "$v4")))])))))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore AskConfig.ty))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val (GoInstruction (GoLoad AskConfig.ty))) (Var "$res0"))))))
+
+/-- Header returns the value of the first header field of a with this name, in upper or lower case, and
+    how many there are. If there is none it returns "".
+
+    go: httpclient.go:53:18 -/
+noncomputable def Answer.Header.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "a"
+  (Lam "name"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "a" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Answer.ty)))) (Var "a"))
+  (Let "name" (App (Val (GoInstruction (GoAlloc go.string))) (Var "name"))
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef Answer.ty go!"Fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Answer.ty)))) (Var "a"))))
+  (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
+  (App (App (Val (GoInstruction (FuncResolve lowerCase []))) (Val #())) (Var "$a0")))
+  (App (App (App (Val (GoInstruction (FuncResolve lookup' []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))))))))
+  (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res1"))))))))
+
+/-- Ask sends r to the server at the TCP address ("host:port") and returns the response. It returns false if
+    there is none: there is no connection, or the server takes too long, or the response is not valid, or is
+    cut off, or is larger than config allows. Then the other server may have got the request and acted on
+    it, or not.
+
+    Target is a path with or without a query, or "*" for OPTIONS. Ask adds the field host, with address as
+    its value, if r has none, and content-length, if there is a body or the method is POST, PUT or PATCH. So
+    r may not have content-length, nor the others that AddHeader refuses. It may not be a CONNECT request. If
+    r is not such a request, Ask returns false and sends nothing. Proto and RemoteAddr do not matter: the
+    version is HTTP/1.1.
+
+    A response with any status is a response: Ask follows no redirects.
+
+    Ask keeps the connection for the next request to the same address, unless the server closes it
+    (tcp.KeepDialed says for how long). If a connection that was kept turns out to be closed, and nothing came
+    back on it, Ask sends the request again on a new one, but only if doing it twice is the same as doing it
+    once (isIdempotent). Any other request may fail for that reason, though the server is there.
+
+    go: httpclient.go:74:6 -/
+noncomputable def Ask.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "address"
+  (Lam "r"
+  (Lam "config"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Answer.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Answer.ty)))) (Val #())))
+  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "config" (App (Val (GoInstruction (GoAlloc AskConfig.ty))) (Var "config"))
+  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (Let "address" (App (Val (GoInstruction (GoAlloc go.string))) (Var "address"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (App (App (App (Val (GoInstruction (FuncResolve renderRequest []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$r1" (App (App (Val (GoInstruction (MethodResolve AskConfig.ty go!"withDefaults"))) (App (Val (GoInstruction (GoLoad AskConfig.ty))) (Var "config"))) (Val #()))
+  (Let "chosen" (App (Val (GoInstruction (GoAlloc AskConfig.ty))) (App (Val (GoInstruction (GoZeroVal AskConfig.ty))) (Val #())))
+  (Let "message" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"TLS"))) (Var "config")))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.DialKept []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "ok" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "c" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "message"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (Let "$a3" (App (Val (GoInstruction (GoLoad AskConfig.ty))) (Var "chosen"))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve askOn []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (Let "$ret0" (Fst (Fst (Var "__p")))
+  (Let "$ret1" (Snd (Fst (Var "__p")))
+  (Let "$ret2" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "$r2" (Var "$ret2")
+  (Let "lost" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "response" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Answer.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Answer.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Answer.ty)))) (Var "response"))
+  (Let "$r1" (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Answer.ty)))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (If (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "lost")) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (App (App (Val (GoInstruction (FuncResolve isIdempotent []))) (Val #())) (Var "$a0"))) (Val #false))
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "message"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (Let "$a3" (App (Val (GoInstruction (GoLoad AskConfig.ty))) (Var "chosen"))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve askNew []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Answer.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "lost") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Answer.ty)))) (Pair (Var "response") (Var "$r0"))))))))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "message"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (Let "$a3" (App (Val (GoInstruction (GoLoad AskConfig.ty))) (Var "chosen"))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve askNew []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Answer.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "c") (Var "$r0"))))))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore AskConfig.ty))) (Pair (Var "chosen") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "message") (Var "$r0")))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (App (App (App (Val (GoInstruction (FuncResolve isAskable []))) (Val #())) (Var "$a0")) (Var "$a1")))))
+  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType Answer.ty)))) (Val UntypedNil))
+  (Let "$r1" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Answer.ty)))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val doExecute)
+  (Val #()))))))))
+  (Pair (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Answer.ty)))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))))
+
+/-- isIdempotent says whether the effect of several requests with this method is meant to be that of one
+    (RFC 9110, section 9.2.2).
+
+    go: httpclient.go:92:6 -/
+noncomputable def isIdempotent.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "method"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "method" (App (Val (GoInstruction (GoAlloc go.string))) (Var "method"))
+  (Let "$r0" (If (If (If (If (If (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "method")) (Val #(go!"GET")))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "method")) (Val #(go!"HEAD"))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "method")) (Val #(go!"OPTIONS"))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "method")) (Val #(go!"TRACE"))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "method")) (Val #(go!"PUT"))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "method")) (Val #(go!"DELETE")))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
+
+/-- askNew is askOn on a new connection to the server at address.
+
+    go: httpclient.go:98:6 -/
+noncomputable def askNew.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "address"
+  (Lam "message"
+  (Lam "method"
+  (Lam "config"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Answer.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Answer.ty)))) (Val #())))
+  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "config" (App (Val (GoInstruction (GoAlloc AskConfig.ty))) (Var "config"))
+  (Let "method" (App (Val (GoInstruction (GoAlloc go.string))) (Var "method"))
+  (Let "message" (App (Val (GoInstruction (GoAlloc go.string))) (Var "message"))
+  (Let "address" (App (Val (GoInstruction (GoAlloc go.string))) (Var "address"))
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"TLS"))) (Var "config")))
+  (App (App (App (Val (GoInstruction (FuncResolve connect []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "ok" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "c" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "message"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))
+  (Let "$a3" (App (Val (GoInstruction (GoLoad AskConfig.ty))) (Var "config"))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve askOn []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (Let "$ret0" (Fst (Fst (Var "__p")))
+  (Let "$ret1" (Snd (Fst (Var "__p")))
+  (Let "$ret2" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "$r2" (Var "$ret2")
+  (Let "response" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Answer.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Answer.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Answer.ty)))) (Var "response"))
+  (Let "$r1" (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Answer.ty)))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (Var "$r2")))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Answer.ty)))) (Pair (Var "response") (Var "$r0")))))))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
+  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType Answer.ty)))) (Val UntypedNil))
+  (Let "$r1" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Answer.ty)))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "c") (Var "$r0")))))))))))))))))
+  (Pair (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Answer.ty)))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))))))))))
+
+/-- connect opens a connection to the server at address, inside TLS or not.
+
+    go: httpclient.go:108:6 -/
+noncomputable def connect.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "address"
+  (Lam "tls"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "tls" (App (Val (GoInstruction (GoAlloc go.bool))) (Var "tls"))
+  (Let "address" (App (Val (GoInstruction (GoAlloc go.string))) (Var "address"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Dial []))) (Val #())) (Var "$a0")))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))))))
+  (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "tls"))
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.DialTLS []))) (Val #())) (Var "$a0")))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))))
+  (App (Val doExecute)
+  (Val #())))))))
+  (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))))))))
+
+/-- askOn sends message, a request with this method, on c, and reads the response. Then it ends c, and keeps
+    its TCP connection if that can be used again. The second result says whether there is a response. The
+    last one says whether there is none because the connection was closed or broken, and nothing came back.
+
+    go: httpclient.go:118:6 -/
+noncomputable def askOn.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "c"
+  (Lam "message"
+  (Lam "method"
+  (Lam "config"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Answer.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Answer.ty)))) (Val #())))
+  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "$res2" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "config" (App (Val (GoInstruction (GoAlloc AskConfig.ty))) (Var "config"))
+  (Let "method" (App (Val (GoInstruction (GoAlloc go.string))) (Var "method"))
+  (Let "message" (App (Val (GoInstruction (GoAlloc go.string))) (Var "message"))
+  (Let "c" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "c"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoAlloc answerReader.ty))) (Let "$v0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (App (Val (GoInstruction (CompositeLiteral answerReader.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"conn")) (ElementExpression go.uint64 (Var "$v0")))]))))
+  (Let "in" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType answerReader.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType answerReader.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad AskConfig.ty))) (Var "config"))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType answerReader.ty) go!"readAnswer"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType answerReader.ty)))) (Var "in"))) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Fst (Var "__p")))
+  (Let "$ret1" (Snd (Fst (Var "__p")))
+  (Let "$ret2" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "$r2" (Var "$ret2")
+  (Let "ok" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "open" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "response" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Answer.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Answer.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.LostDialed []))) (Val #())) (Var "$a0"))) (Val #false))
+  (Let "lost" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Answer.ty)))) (Var "response"))
+  (Let "$r1" (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))
+  (Let "$r2" (App (Val (GoInstruction (GoLoad go.bool))) (Var "lost"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Answer.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.CloseDialed []))) (Val #())) (Var "$a0")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "lost") (Var "$r0")))))))))
+  (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "open"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Answer.ty)))) (Var "response"))
+  (Let "$r1" (Val #true)
+  (Let "$r2" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Answer.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.KeepDialed []))) (Val #())) (Var "$a0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "open") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Answer.ty)))) (Pair (Var "response") (Var "$r0")))))))))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType answerReader.ty)))) (Pair (Var "in") (Var "$r0")))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "message"))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.WriteDialed []))) (Val #())) (Var "$a0")) (Var "$a1")))))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.LostDialed []))) (Val #())) (Var "$a0")))
+  (Let "lost" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType Answer.ty)))) (Val UntypedNil))
+  (Let "$r1" (Val #false)
+  (Let "$r2" (App (Val (GoInstruction (GoLoad go.bool))) (Var "lost"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Answer.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.CloseDialed []))) (Val #())) (Var "$a0")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "lost") (Var "$r0")))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"Seconds"))) (Var "config")))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.LimitDialed []))) (Val #())) (Var "$a0")) (Var "$a1")))))))))))
+  (Pair (Pair (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Answer.ty)))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res2")))))))))))
+
+/-- isAskable says whether r can be sent to the server at address: a server reads back the same request.
+
+    go: httpclient.go:137:6 -/
+noncomputable def isAskable.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "address"
+  (Lam "r"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (Let "address" (App (Val (GoInstruction (GoAlloc go.string))) (Var "address"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (Let "$a1" (Val #(go!"host"))
+  (App (App (App (Val (GoInstruction (FuncResolve lookup' []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "hosts" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Let "host" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (Let "$range" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (Let "f" (App (Val (GoInstruction (GoAlloc Field.ty))) (App (Val (GoInstruction (GoZeroVal Field.ty))) (Val #())))
+  (App (App (Val (slice.forRange Field.ty)) (Var "$range"))
+  (Lam "$key"
+  (Lam "$value"
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad Field.ty))) (Var "f"))
+  (App (App (Val (GoInstruction (FuncResolve isAddable []))) (Val #())) (Var "$a0"))))
+  (Let "$r0" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #())))))
+  (App (Val doExecute)
+  (Var "$key")))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore Field.ty))) (Pair (Var "f") (Var "$value")))))))))))))
+  (If (If (App (Val (GoInstruction (GoOp GoGt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "hosts")) (Val #(W64 1)))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "host"))
+  (App (App (Val (GoInstruction (FuncResolve isHostPort []))) (Val #())) (Var "$a0")))))
+  (Let "$r0" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "hosts")) (Val #(W64 0)))))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "host") (Var "$r0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "hosts") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "host") (Var "$r0"))))))))))))))
+  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Target"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (App (App (Val (GoInstruction (FuncResolve isOriginForm []))) (Val #())) (Var "$a0")))) (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (Val #(go!"OPTIONS"))))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Target"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (Val #(go!"*")))))) (Val #false))
+  (Let "$r0" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (App (App (Val (GoInstruction (FuncResolve isToken []))) (Val #())) (Var "$a0")))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (Val #(go!"CONNECT")))))
+  (Let "$r0" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #())))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
+
+/-- renderRequest is the bytes of r, as Ask sends it to the server at address.
+
+    go: httpclient.go:160:6 -/
+noncomputable def renderRequest.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "address"
+  (Lam "r"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (Let "address" (App (Val (GoInstruction (GoAlloc go.string))) (Var "address"))
+  (Let "$r0" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (Val #(go!" ")))) (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Target"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))))) (Val #(go!" HTTP/1.1")))))
+  (Let "head" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType go.byte)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (Let "$a1" (Val #(go!"host"))
+  (App (App (App (Val (GoInstruction (FuncResolve lookup' []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "hosts" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (Convert (go.GoType.SliceType go.byte) go.string))) (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "head"))) (Val #(go!"\r\n\r\n")))) (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (If (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (Val #(go!""))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (Val #(go!"POST"))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (Val #(go!"PUT"))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (Val #(go!"PATCH"))))))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "head"))
+  (Let "$a1" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"\r\ncontent-length: ")) (Let "$a0" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))))
+  (App (App (Val (GoInstruction (FuncResolve decimal []))) (Val #())) (Var "$a0"))))))
+  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "head") (Var "$r0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (Let "$range" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (Let "f" (App (Val (GoInstruction (GoAlloc Field.ty))) (App (Val (GoInstruction (GoZeroVal Field.ty))) (Val #())))
+  (App (App (Val (slice.forRange Field.ty)) (Var "$range"))
+  (Lam "$key"
+  (Lam "$value"
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "head"))
+  (Let "$a1" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"\r\n")) (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Name"))) (Var "f"))))) (Val #(go!": ")))) (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Value"))) (Var "f"))))))
+  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "head") (Var "$r0")))))))
+  (App (Val doExecute)
+  (Var "$key")))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore Field.ty))) (Pair (Var "f") (Var "$value")))))))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "hosts")) (Val #(W64 0)))))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "head"))
+  (Let "$a1" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"\r\nhost: ")) (App (Val (GoInstruction (GoLoad go.string))) (Var "address")))))
+  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "head") (Var "$r0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "hosts") (Var "$r1")))))))
+  (App (Val doExecute)
+  (Var "$r0")))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "head") (Var "$r0"))))))))))
+  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0"))))))
+
+/-- AskLine sends message to the server at the TCP address ("host:port"), on a connection of its own,
+    and returns its answer: what the server sends until the last byte that came is a newline. It
+    returns "" and false if there is none: there is no connection, or the server takes too long, or
+    closes the connection first, or has sent 100 bytes or more that do not end with a newline. Then
+    the server may have got the message and acted on it, or not.
+
+    It is for servers whose answer is a short line. It waits for the answer, so it is called in a
+    handler, or in a goroutine that works without a request.
+
+    go: lineclient.go:13:6 -/
+noncomputable def AskLine.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "address"
+  (Lam "message"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "message" (App (Val (GoInstruction (GoAlloc go.string))) (Var "message"))
+  (Let "address" (App (Val (GoInstruction (GoAlloc go.string))) (Var "address"))
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Dial []))) (Val #())) (Var "$a0")))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "ok" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "c" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (App (App (Val (GoInstruction (FuncResolve readAnswerLine []))) (Val #())) (Var "$a0")))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "answer" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "answer"))
+  (Let "$r1" (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.CloseDialed []))) (Val #())) (Var "$a0")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "answer") (Var "$r0")))))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "message"))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.WriteDialed []))) (Val #())) (Var "$a0")) (Var "$a1")))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #(go!""))
+  (Let "$r1" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "c"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.CloseDialed []))) (Val #())) (Var "$a0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
+  (Let "$r0" (Val #(go!""))
+  (Let "$r1" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "c") (Var "$r0")))))))))))))))
+  (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))))))))
+
 /-- readAnswerLine receives from c until a newline is the last byte, and returns all that it
     received. It gives up after 100 bytes.
 
@@ -5404,14 +6144,17 @@ noncomputable def server.stop.impl [GooseExts] [GoGlobalContext] : val :=
     the handler should return.
 
     Some responses cannot be sent in parts: one to a client that speaks HTTP/1.0, which does not know
-    chunks, one to a HEAD request, and one with the status 204 or 304. Over HTTP/2 the server does not send
-    parts yet. For these Flush sends nothing and returns true, and the whole response is sent when the
-    handler returns.
+    chunks, one to a HEAD request, and one with the status 204 or 304. For these Flush sends nothing and
+    returns true, and the whole response is sent when the handler returns.
+
+    Flush returns when all has left. Over HTTP/2 a client says how much may leave (RFC 9113, section 5.2).
+    If it lets nothing leave for a minute, Flush gives up and returns false.
 
     If ServeHTTP panics after a part was sent, the server cannot answer 500 any more. It closes the
-    connection, and the client sees that the response is not complete.
+    connection, or over HTTP/2 it resets the stream, and the client sees that the response is not
+    complete.
 
-    go: stream.go:19:26 -/
+    go: stream.go:22:26 -/
 noncomputable def ResponseWriter.Flush.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam BAnon
@@ -5419,6 +6162,7 @@ noncomputable def ResponseWriter.Flush.impl [GooseExts] [GoGlobalContext] : val 
   (Seq (App (Val exceptionDo)
   (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
   (Let "$r0" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
@@ -5438,13 +6182,25 @@ noncomputable def ResponseWriter.Flush.impl [GooseExts] [GoGlobalContext] : val 
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
   (App (Val doExecute)
   (Val #()))))))
+  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals (go.GoType.PointerType h2Link.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"link"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w")))) (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Link.ty)))) (Val UntypedNil))))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
+  (App (App (Val (GoInstruction (FuncResolve noBody []))) (Val #())) (Var "$a0")))) (Val #false))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Job.ty)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"job"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Link.ty) go!"flush"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"link"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))) (Var "$a0")) (Var "$a1"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"flushed"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
 /-- start makes st ready for the response to the next request.
 
-    go: stream.go:42:27 -/
+    go: stream.go:48:27 -/
 noncomputable def responseStream.start.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "st"
   (Lam "closing"
@@ -5470,7 +6226,7 @@ noncomputable def responseStream.start.impl [GooseExts] [GoGlobalContext] : val 
 
 /-- sendPart sends what w has, and takes the body out of it. It returns false if the client is gone.
 
-    go: stream.go:50:27 -/
+    go: stream.go:56:27 -/
 noncomputable def responseStream.sendPart.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "st"
   (Lam "w"
@@ -5573,7 +6329,7 @@ noncomputable def responseStream.sendPart.impl [GooseExts] [GoGlobalContext] : v
 
 /-- finish sends the rest of a response that has started. It returns false if the client is gone.
 
-    go: stream.go:78:27 -/
+    go: stream.go:84:27 -/
 noncomputable def responseStream.finish.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "st"
   (Lam "w"
@@ -5637,7 +6393,7 @@ noncomputable def responseStream.finish.impl [GooseExts] [GoGlobalContext] : val
 
 /-- hexDigits writes n in hexadecimal.
 
-    go: stream.go:98:6 -/
+    go: stream.go:104:6 -/
 noncomputable def hexDigits.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -6822,1046 +7578,6 @@ noncomputable def hexDigit.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Val #()))))))
   (Pair (App (Val (GoInstruction (GoLoad go.byte))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))
-
-/-- isFormType says whether contentType is that of a form, whatever its parameters are.
-
-    go: url.go:247:6 -/
-noncomputable def isFormType.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "contentType"
-  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (Seq (App (Val exceptionDo)
-  (Let "contentType" (App (Val (GoInstruction (GoAlloc go.string))) (Var "contentType"))
-  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "contentType"))
-  (Let "$a1" (Val #(W8 59))
-  (App (App (App (Val (GoInstruction (FuncResolve cutByte []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "$ret0" (Fst (Fst (Var "__p")))
-  (Let "$ret1" (Snd (Fst (Var "__p")))
-  (Let "$ret2" (Snd (Var "__p"))
-  (Let "$r0" (Var "$ret0")
-  (Let "$r1" (Var "$ret1")
-  (Let "$r2" (Var "$ret2")
-  (Let "hasParams" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (Let "mediaType" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "mediaType"))
-  (App (App (Val (GoInstruction (FuncResolve trim []))) (Val #())) (Var "$a0")))
-  (Let "$a1" (Val #(go!"application/x-www-form-urlencoded"))
-  (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "hasParams")))
-  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "contentType"))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "mediaType") (Var "$r0")))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "hasParams") (Var "$r2")))))))
-  (App (Val doExecute)
-  (Var "$r1")))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "mediaType") (Var "$r0"))))))))))))))))
-  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
-
-/-- lowerCase returns s in lower case.
-
-    go: url.go:256:6 -/
-noncomputable def lowerCase.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "s"
-  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (Seq (App (Val exceptionDo)
-  (Let "s" (App (Val (GoInstruction (GoAlloc go.string))) (Var "s"))
-  (Let "$r0" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "s"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))))
-  (Let "n" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (App (App (Val (GoInstruction (FuncResolve go.make3 [(go.GoType.SliceType go.byte)]))) (Val #())) (Val #(W64 0))) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n"))))
-  (Let "lower" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType go.byte)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (Convert (go.GoType.SliceType go.byte) go.string))) (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "lower")))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (Let "$r0" (Val #(W64 0))
-  (Let "i" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (App (Val doFor) (Lam BAnon
-  (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")))))) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "lower"))
-  (Let "$a1" (Let "$sl0" (Let "$a0" (App (Val (GoInstruction (Index go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "s")) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")))))
-  (App (App (Val (GoInstruction (FuncResolve toLower []))) (Val #())) (Var "$a0")))
-  (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType go.byte)))) (LiteralValue [(KeyedElement none (ElementExpression go.byte (Var "$sl0")))])))
-  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "lower") (Var "$r0")))))))
-  (Lam BAnon
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (Val #(W64 1)))))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "lower") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0")))))))))
-  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
-
-/-- versionOf computes versionOf of Wandler/Http/Versions.lean: the version of a connection on which
-    received has arrived. Without TLS, a client that speaks HTTP/2 starts with clientPreface, and
-    no request of HTTP/1.1 does.
-
-    go: versions.go:19:6 -/
-noncomputable def versionOf.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "received"
-  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
-  (Seq (App (Val exceptionDo)
-  (Let "received" (App (Val (GoInstruction (GoAlloc go.string))) (Var "received"))
-  (Let "$r0" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "received"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))))
-  (Let "n" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (Convert go.int go.uint64))) (Val #(W64 24)))
-  (Let "whole" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Val http1)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (Let "$s" (App (Val (GoInstruction (GoLoad go.string))) (Var "received"))
-  (App (Val (GoInstruction (Slice go.string))) (Pair (Pair (Var "$s") (Val #(W64 0))) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "whole")))))) (App (Val (GoInstruction (Convert go.untypedString go.string))) (Val clientPreface)))))
-  (Let "$r0" (Val http2)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "whole")))))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Val http1)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "received")) (Let "$s" (Val clientPreface)
-  (App (Val (GoInstruction (Slice go.untypedString))) (Pair (Pair (Var "$s") (Val #(W64 0))) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")))))))))
-  (Let "$r0" (Val undecided)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))
-  (App (Val doExecute)
-  (Val #()))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "whole") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0")))))))))
-  (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")))))
-
-/-- ServeAll is Serve for clients that speak HTTP/1.1 or HTTP/2. Each client chooses with the first
-    bytes that it sends.
-
-    On a connection of HTTP/2, the handler is called for each request on a goroutine of its own, so it
-    runs for several requests of one connection at the same time. What is not a request is refused with
-    the same status as in HTTP/1.1, and the connection goes on. When ServeAll returns, no handler is
-    running, as for Serve.
-
-    go: versions.go:41:6 -/
-noncomputable def ServeAll.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "l"
-  (Lam "h"
-  (Lam "config"
-  (Seq (App (Val exceptionDo)
-  (Let "config" (App (Val (GoInstruction (GoAlloc Config.ty))) (Var "config"))
-  (Let "h" (App (Val (GoInstruction (GoAlloc Handler.ty))) (Var "h"))
-  (Let "l" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "l"))
-  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve Config.ty go!"withDefaults"))) (App (Val (GoInstruction (GoLoad Config.ty))) (Var "config"))) (Val #()))
-  (Let "limits" (App (Val (GoInstruction (GoAlloc Config.ty))) (App (Val (GoInstruction (GoZeroVal Config.ty))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (App (Val (GoInstruction (FuncResolve newServer []))) (Val #())) (Val #()))
-  (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType server.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType server.ty)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doExecute)
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"stop"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Val #())))))
-  (App (App (App (Val doFor) (Lam BAnon
-  (Val #true))) (Lam BAnon
-  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "l"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"MaxConns"))) (Var "limits")))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Accept []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "$ret0" (Fst (Var "__p"))
-  (Let "$ret1" (Snd (Var "__p"))
-  (Let "$r0" (Var "$ret0")
-  (Let "$r1" (Var "$ret1")
-  (Let "ok" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (Let "number" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "number"))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"start"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Var "$a0")))
-  (Let "c" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType conn.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType conn.ty)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad Handler.ty))) (Var "h"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad Config.ty))) (Var "limits"))
-  (Let "$go" (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"serveAnyConn"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s")))
-  (App (Val doExecute)
-  (Fork
-  (App (App (App (Var "$go") (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType conn.ty)))) (Pair (Var "c") (Var "$r0")))))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
-  (App (Val doBreak) (Val #()))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "number") (Var "$r0"))))))))))))))
-  (Lam BAnon
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType server.ty)))) (Pair (Var "s") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore Config.ty))) (Pair (Var "limits") (Var "$r0")))))))))))
-  (Val #())))))
-
-/-- serveAnyConn serves c in the version that its client speaks.
-
-    go: versions.go:56:18 -/
-noncomputable def server.serveAnyConn.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "s"
-  (Lam "c"
-  (Lam "h"
-  (Lam "config"
-  (Seq (App (Val wrapDefer)
-  (Lam "$defer"
-  (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType server.ty)))) (Var "s"))
-  (Let "config" (App (Val (GoInstruction (GoAlloc Config.ty))) (Var "config"))
-  (Let "h" (App (Val (GoInstruction (GoAlloc Handler.ty))) (Var "h"))
-  (Let "c" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType conn.ty)))) (Var "c"))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Val #(go!""))
-  (Let "received" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Val undecided)
-  (Let "version" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "version")) (Val http2))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad Handler.ty))) (Var "h"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad Config.ty))) (Var "config"))
-  (Let "$a3" (Let "$s" (App (Val (GoInstruction (GoLoad go.string))) (Var "received"))
-  (App (Val (GoInstruction (Slice go.string))) (Pair (Pair (Var "$s") (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (Convert go.int go.uint64))) (Val #(W64 24))))) (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$s")))))
-  (App (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"serveHTTP2"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")))))))
-  (App (Val doExecute)
-  (Val #())))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "version")) (Val http1))))
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad Config.ty))) (Var "config"))
-  (App (App (Val (GoInstruction (FuncResolve newReader []))) (Val #())) (Var "$a0")))
-  (Let "reader" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType requestReader.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType requestReader.ty)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad Handler.ty))) (Var "h"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad Config.ty))) (Var "config"))
-  (Let "$a3" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "reader"))
-  (App (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"serveRequests"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")))))))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "received"))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType requestReader.ty) go!"add"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "reader"))) (Var "$a0")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType requestReader.ty)))) (Pair (Var "reader") (Var "$r0")))))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (App (App (Val doFor) (Lam BAnon
-  (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "version")) (Val undecided))))) (Lam BAnon
-  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))
-  (Let "$a1" (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "received")) (Val #(go!""))))
-  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"read"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Var "$a0")) (Var "$a1"))))
-  (Let "$ret0" (Fst (Var "__p"))
-  (Let "$ret1" (Snd (Var "__p"))
-  (Let "$r0" (Var "$ret0")
-  (Let "$r1" (Var "$ret1")
-  (Let "ok" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (Let "data" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "received")) (App (Val (GoInstruction (GoLoad go.string))) (Var "data"))))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "received"))
-  (App (App (Val (GoInstruction (FuncResolve versionOf []))) (Val #())) (Var "$a0")))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "version") (Var "$r0")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "received") (Var "$r0"))))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
-  (App (Val doBreak) (Val #()))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "data") (Var "$r0"))))))))))))))
-  (Lam BAnon
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "version") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "received") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"RequestSeconds"))) (Var "config")))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.SetReadDeadline []))) (Val #())) (Var "$a0")) (Var "$a1"))))))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))
-  (Let "$f" (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"finish"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s")))
-  (App (Val (GoInstruction (GoStore deferType))) (Pair (Var "$defer") (Let "$oldf" (App (Val (GoInstruction (GoLoad deferType))) (Var "$defer"))
-  (Lam BAnon
-  (Seq (App (Var "$f") (Var "$a0"))
-  (App (Var "$oldf") (Val #())))))))))))))))))
-  (Val #()))))))
-
-/-- ServeHTTP calls f.
-
-    go: wandler.go:32:22 -/
-noncomputable def HandlerFunc.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "f"
-  (Lam "w"
-  (Lam "r"
-  (Seq (App (Val exceptionDo)
-  (Let "f" (App (Val (GoInstruction (GoAlloc HandlerFunc.ty))) (Var "f"))
-  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (Var "r"))
-  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
-  (App (App (App (Val (GoInstruction (GoLoad HandlerFunc.ty))) (Var "f")) (Var "$a0")) (Var "$a1")))))))))
-  (Val #())))))
-
-/-- Match returns what follows prefix in the target of r. It returns false if r has another method, or
-    its target does not start with prefix.
-
-    go: wandler.go:38:19 -/
-noncomputable def Request.Match.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "r"
-  (Lam "method"
-  (Lam "prefix"
-  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (Seq (App (Val exceptionDo)
-  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (Var "r"))
-  (Let "prefix" (App (Val (GoInstruction (GoAlloc go.string))) (Var "prefix"))
-  (Let "method" (App (Val (GoInstruction (GoAlloc go.string))) (Var "method"))
-  (Let "$r0" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "prefix"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))))
-  (Let "n" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$s" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Target"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
-  (App (Val (GoInstruction (Slice go.string))) (Pair (Pair (Var "$s") (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")))) (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$s")))))
-  (Let "$r1" (Val #true)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))))) (Val #true) (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Target"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
-  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0")))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n"))))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (Let "$s" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Target"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
-  (App (Val (GoInstruction (Slice go.string))) (Pair (Pair (Var "$s") (Val #(W64 0))) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")))))) (App (Val (GoInstruction (GoLoad go.string))) (Var "prefix")))))))
-  (Let "$r0" (Val #(go!""))
-  (Let "$r1" (Val #false)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0")))))))))))
-  (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))))
-
-/-- Cookie returns the value of the first cookie of r with this name, or "" if there is none.
-
-    go: wandler.go:47:19 -/
-noncomputable def Request.Cookie.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "r"
-  (Lam "name"
-  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (Seq (App (Val exceptionDo)
-  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (Var "r"))
-  (Let "name" (App (Val (GoInstruction (GoAlloc go.string))) (Var "name"))
-  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
-  (Let "$a1" (Val #(go!"cookie"))
-  (App (App (App (Val (GoInstruction (FuncResolve lookup' []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "$ret0" (Fst (Var "__p"))
-  (Let "$ret1" (Snd (Var "__p"))
-  (Let "$r0" (Var "$ret0")
-  (Let "$r1" (Var "$ret1")
-  (Let "rest" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (App (Val doFor) (Lam BAnon
-  (Val #true))) (Lam BAnon
-  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "rest"))
-  (Let "$a1" (Val #(W8 59))
-  (App (App (App (Val (GoInstruction (FuncResolve cutByte []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "$ret0" (Fst (Fst (Var "__p")))
-  (Let "$ret1" (Snd (Fst (Var "__p")))
-  (Let "$ret2" (Snd (Var "__p"))
-  (Let "$r0" (Var "$ret0")
-  (Let "$r1" (Var "$ret1")
-  (Let "$r2" (Var "$ret2")
-  (Let "more" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (Let "after" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (Let "pair" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "__p" (Let "$a0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "pair"))
-  (App (App (Val (GoInstruction (FuncResolve trim []))) (Val #())) (Var "$a0")))
-  (Let "$a1" (Val #(W8 61))
-  (App (App (App (Val (GoInstruction (FuncResolve cutByte []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "$ret0" (Fst (Fst (Var "__p")))
-  (Let "$ret1" (Snd (Fst (Var "__p")))
-  (Let "$ret2" (Snd (Var "__p"))
-  (Let "$r0" (Var "$ret0")
-  (Let "$r1" (Var "$ret1")
-  (Let "$r2" (Var "$ret2")
-  (Let "ok" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (Let "value" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (Let "key" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "after"))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "rest") (Var "$r0")))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "more")))
-  (Let "$r0" (Val #(go!""))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (If (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "key")) (App (Val (GoInstruction (GoLoad go.string))) (Var "name")))) (Val #false))
-  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r2")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "value") (Var "$r1")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "key") (Var "$r0")))))))))))))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "more")))
-  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "rest"))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "pair") (Var "$r0")))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "more") (Var "$r2")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "after") (Var "$r1")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "pair") (Var "$r0")))))))))))))))))
-  (Lam BAnon
-  (Val #())))))
-  (App (Val doExecute)
-  (Var "$r1")))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "rest") (Var "$r0"))))))))))))))
-  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0"))))))
-
-/-- WriteHeader sets the status. It is 200 if the handler does not call WriteHeader. The status
-    must be final: from 200 to 599. A response with the status 204 or 304 has no body: what the
-    handler writes with Write is not sent. WriteHeader panics after Flush.
-
-    go: wandler.go:77:26 -/
-noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "w"
-  (Lam "status"
-  (Seq (App (Val exceptionDo)
-  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
-  (Let "status" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "status"))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Var "$r0")))))))
-  (If (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"flushed"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (Convert go.string (go.GoType.InterfaceType [])))) (Val #(go!"wandler: WriteHeader after Flush")))
-  (App (App (Val (GoInstruction (FuncResolve go.panic []))) (Val #())) (Var "$a0"))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (If (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val #(W64 200)))) (Val #true) (App (Val (GoInstruction (GoOp GoGt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val #(W64 599))))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (Convert go.string (go.GoType.InterfaceType [])))) (Val #(go!"wandler: invalid status")))
-  (App (App (Val (GoInstruction (FuncResolve go.panic []))) (Val #())) (Var "$a0"))))
-  (App (Val doExecute)
-  (Val #())))))))
-  (Val #()))))
-
-/-- AddHeader adds a header field after those added before. A name may be added more than once, as
-    Set-Cookie often is. The name must be a token, and not Content-Length, Transfer-Encoding,
-    Connection or Date, which the server writes itself, nor Keep-Alive, Proxy-Connection, TE or
-    Upgrade, which are about the connection too and not allowed in HTTP/2 (RFC 9113, 8.2.2). The value
-    must have no control characters and no blanks at its ends. AddHeader panics on any other field, so
-    a handler that takes a name or a value from the client must ask ValidHeader first. It also panics
-    after Flush.
-
-    If the handler adds no Content-Type, the server sends "text/plain; charset=utf-8", unless the
-    status is 204 or 304. So a handler that writes HTML has to say so.
-
-    The name is kept and sent in lower case. The case of a name has no meaning (RFC 9110, 5.1), and
-    HTTP/2 allows lower case only (RFC 9113, 8.2), so a response is the same in every version.
-
-    go: wandler.go:100:26 -/
-noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "w"
-  (Lam "name"
-  (Lam "value"
-  (Seq (App (Val exceptionDo)
-  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
-  (Let "value" (App (Val (GoInstruction (GoAlloc go.string))) (Var "value"))
-  (Let "name" (App (Val (GoInstruction (GoAlloc go.string))) (Var "name"))
-  (Let "$r0" (Let "$v0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
-  (App (App (Val (GoInstruction (FuncResolve lower []))) (Val #())) (Var "$a0")))
-  (Let "$v1" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
-  (App (Val (GoInstruction (CompositeLiteral Field.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"Name")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"Value")) (ElementExpression go.string (Var "$v1")))]))))
-  (Let "f" (App (Val (GoInstruction (GoAlloc Field.ty))) (App (Val (GoInstruction (GoZeroVal Field.ty))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (Let "$a1" (Let "$sl0" (App (Val (GoInstruction (GoLoad Field.ty))) (Var "f"))
-  (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType Field.ty)))) (LiteralValue [(KeyedElement none (ElementExpression Field.ty (Var "$sl0")))])))
-  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType Field.ty)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Field.ty)))) (Pair (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Var "$r0")))))))
-  (If (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"flushed"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (Convert go.string (go.GoType.InterfaceType [])))) (Val #(go!"wandler: AddHeader after Flush")))
-  (App (App (Val (GoInstruction (FuncResolve go.panic []))) (Val #())) (Var "$a0"))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad Field.ty))) (Var "f"))
-  (App (App (Val (GoInstruction (FuncResolve isAddable []))) (Val #())) (Var "$a0"))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (Convert go.string (go.GoType.InterfaceType [])))) (Val #(go!"wandler: invalid header field")))
-  (App (App (Val (GoInstruction (FuncResolve go.panic []))) (Val #())) (Var "$a0"))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore Field.ty))) (Pair (Var "f") (Var "$r0")))))))))))
-  (Val #())))))
-
-/-- ValidHeader says whether AddHeader accepts this name and this value.
-
-    go: wandler.go:112:6 -/
-noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "name"
-  (Lam "value"
-  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (Seq (App (Val exceptionDo)
-  (Let "value" (App (Val (GoInstruction (GoAlloc go.string))) (Var "value"))
-  (Let "name" (App (Val (GoInstruction (GoAlloc go.string))) (Var "name"))
-  (Let "$r0" (Let "$a0" (Let "$v0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
-  (Let "$v1" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
-  (App (Val (GoInstruction (CompositeLiteral Field.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"Name")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"Value")) (ElementExpression go.string (Var "$v1")))]))))
-  (App (App (Val (GoInstruction (FuncResolve isAddable []))) (Val #())) (Var "$a0")))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0")))))))))
-  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
-
-/-- Write appends p to the body. The body is not sent if the status is 204 or 304.
-
-    go: wandler.go:117:26 -/
-noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "w"
-  (Lam "p"
-  (Seq (App (Val exceptionDo)
-  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
-  (Let "p" (App (Val (GoInstruction (GoAlloc go.string))) (Var "p"))
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (Let "$a1" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoLoad go.string))) (Var "p")))
-  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Var "$r0"))))))))
-  (Val #()))))
-
-/-- Serve answers the requests that arrive on the connections to l, until l is closed
-    (tcp.CloseListener). Then it closes the connections that wait for a request, and returns when the
-    others have ended: each of them ends after the response to the request that it is receiving or
-    handling. So when Serve returns, no handler is running, and none will be called.
-
-    Serve waits as long as a handler runs. A program that does not want that can end before Serve
-    returns.
-
-    config has the limits on the requests and on the clients. What is not a request is answered with 400,
-    a request with a head that is too long with 431, and one with a body that is too long with 413. Then
-    the connection is closed. h does not see them.
-
-    go: wandler.go:135:6 -/
-noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "l"
-  (Lam "h"
-  (Lam "config"
-  (Seq (App (Val exceptionDo)
-  (Let "config" (App (Val (GoInstruction (GoAlloc Config.ty))) (Var "config"))
-  (Let "h" (App (Val (GoInstruction (GoAlloc Handler.ty))) (Var "h"))
-  (Let "l" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "l"))
-  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve Config.ty go!"withDefaults"))) (App (Val (GoInstruction (GoLoad Config.ty))) (Var "config"))) (Val #()))
-  (Let "limits" (App (Val (GoInstruction (GoAlloc Config.ty))) (App (Val (GoInstruction (GoZeroVal Config.ty))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (App (Val (GoInstruction (FuncResolve newServer []))) (Val #())) (Val #()))
-  (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType server.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType server.ty)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doExecute)
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"stop"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Val #())))))
-  (App (App (App (Val doFor) (Lam BAnon
-  (Val #true))) (Lam BAnon
-  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "l"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"MaxConns"))) (Var "limits")))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Accept []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "$ret0" (Fst (Var "__p"))
-  (Let "$ret1" (Snd (Var "__p"))
-  (Let "$r0" (Var "$ret0")
-  (Let "$r1" (Var "$ret1")
-  (Let "ok" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (Let "number" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "number"))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"start"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Var "$a0")))
-  (Let "c" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType conn.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType conn.ty)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad Handler.ty))) (Var "h"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad Config.ty))) (Var "limits"))
-  (Let "$go" (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"serveConn"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s")))
-  (App (Val doExecute)
-  (Fork
-  (App (App (App (Var "$go") (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType conn.ty)))) (Pair (Var "c") (Var "$r0")))))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
-  (App (Val doBreak) (Val #()))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "number") (Var "$r0"))))))))))))))
-  (Lam BAnon
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType server.ty)))) (Pair (Var "s") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore Config.ty))) (Pair (Var "limits") (Var "$r0")))))))))))
-  (Val #())))))
-
-/-- serveConn answers the requests that arrive on c one after the other, until the client or
-    the server ends the connection.
-
-    go: wandler.go:151:18 -/
-noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "s"
-  (Lam "c"
-  (Lam "h"
-  (Lam "config"
-  (Seq (App (Val wrapDefer)
-  (Lam "$defer"
-  (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType server.ty)))) (Var "s"))
-  (Let "config" (App (Val (GoInstruction (GoAlloc Config.ty))) (Var "config"))
-  (Let "h" (App (Val (GoInstruction (GoAlloc Handler.ty))) (Var "h"))
-  (Let "c" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType conn.ty)))) (Var "c"))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad Handler.ty))) (Var "h"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad Config.ty))) (Var "config"))
-  (Let "$a3" (Let "$a0" (App (Val (GoInstruction (GoLoad Config.ty))) (Var "config"))
-  (App (App (Val (GoInstruction (FuncResolve newReader []))) (Val #())) (Var "$a0")))
-  (App (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"serveRequests"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")))))))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"RequestSeconds"))) (Var "config")))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.SetReadDeadline []))) (Val #())) (Var "$a0")) (Var "$a1"))))))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))
-  (Let "$f" (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"finish"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s")))
-  (App (Val (GoInstruction (GoStore deferType))) (Pair (Var "$defer") (Let "$oldf" (App (Val (GoInstruction (GoLoad deferType))) (Var "$defer"))
-  (Lam BAnon
-  (Seq (App (Var "$f") (Var "$a0"))
-  (App (Var "$oldf") (Val #())))))))))))))))))
-  (Val #()))))))
-
-/-- serveRequests is serveConn for a connection on which bytes may have arrived: reader has them, and
-    nothing was sent. The time of the first request is running (tcp.SetReadDeadline). The caller
-    closes c.
-
-    go: wandler.go:160:18 -/
-noncomputable def server.serveRequests.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "s"
-  (Lam "c"
-  (Lam "h"
-  (Lam "config"
-  (Lam "reader"
-  (Seq (App (Val exceptionDo)
-  (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType server.ty)))) (Var "s"))
-  (Let "reader" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType requestReader.ty)))) (Var "reader"))
-  (Let "config" (App (Val (GoInstruction (GoAlloc Config.ty))) (Var "config"))
-  (Let "h" (App (Val (GoInstruction (GoAlloc Handler.ty))) (Var "h"))
-  (Let "c" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType conn.ty)))) (Var "c"))
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
-  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.RemoteAddr []))) (Val #())) (Var "$a0")))
-  (Let "addr" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "dates" (App (Val (GoInstruction (GoAlloc dateCache.ty))) (App (Val (GoInstruction (GoZeroVal dateCache.ty))) (Val #())))
-  (Let "$r0" (App (Val (GoInstruction (GoAlloc responseStream.ty))) (Let "$v0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
-  (Let "$v1" (Var "dates")
-  (App (Val (GoInstruction (CompositeLiteral responseStream.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"conn")) (ElementExpression go.uint64 (Var "$v0"))), (KeyedElement (some (KeyField go!"dates")) (ElementExpression (go.GoType.PointerType dateCache.ty) (Var "$v1")))])))))
-  (Let "stream" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType responseStream.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType responseStream.ty)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Val #false)
-  (Let "checked" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (App (Val doFor) (Lam BAnon
-  (Val #true))) (Lam BAnon
-  (Let "__p" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType requestReader.ty) go!"next"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "reader"))) (Val #()))
-  (Let "$ret0" (Fst (Var "__p"))
-  (Let "$ret1" (Snd (Var "__p"))
-  (Let "$r0" (Var "$ret0")
-  (Let "$r1" (Var "$ret1")
-  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Request.ty)))) (Val #())))
-  (Let "verdict" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
-  (App (App (Val (GoInstruction (FuncResolve wantsClose []))) (Val #())) (Var "$a0")))
-  (Let "closing" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "addr"))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (Val #(go!"HEAD"))))
-  (Let "headOnly" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false []))))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"Log"))) (Var "config")))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Target"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
-  (Let "$a3" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Proto"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
-  (App (App (App (App (App (Val (GoInstruction (FuncResolve startEntry []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
-  (Let "e" (App (Val (GoInstruction (GoAlloc LogEntry.ty))) (App (Val (GoInstruction (GoZeroVal LogEntry.ty))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoAlloc ResponseWriter.ty))) (Let "$v0" (Val #(W64 200))
-  (App (Val (GoInstruction (CompositeLiteral ResponseWriter.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"status")) (ElementExpression go.uint64 (Var "$v0")))]))))
-  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType ResponseWriter.ty)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad Handler.ty))) (Var "h"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
-  (App (App (App (App (Val (GoInstruction (FuncResolve callHandler []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
-  (Let "returned" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "closing")) (Val #true) (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"isStopping"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (Let "$a3" (App (Val (GoInstruction (GoLoad go.bool))) (Var "closing"))
-  (Let "$a4" (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly"))
-  (Let "$a5" (Let "$a0" (App (App (Val (GoInstruction (FuncResolve unixTime []))) (Val #())) (Val #()))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType dateCache.ty) go!"at"))) (Var "dates")) (Var "$a0")))
-  (App (App (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")) (Var "$a5"))))))))
-  (Let "response" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "response"))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "sent" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Val #false)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"RequestSeconds"))) (Var "config")))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.SetReadDeadline []))) (Val #())) (Var "$a0")) (Var "$a1")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "checked") (Var "$r0"))))))))
-  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "sent"))) (Val #true) (App (Val (GoInstruction (GoLoad go.bool))) (Var "closing")))
-  (App (Val doBreak) (Val #()))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false []))))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"Log"))) (Var "config")))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad LogEntry.ty))) (Var "e"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (Let "$a3" (Let "$a0" (App (Val (GoInstruction (GoLoad go.bool))) (Var "sent"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (Let "$a2" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0"))))
-  (Let "$a3" (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly"))
-  (App (App (App (App (App (Val (GoInstruction (FuncResolve sentBytes []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
-  (Let "$a4" (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "sent")))
-  (App (App (App (App (App (App (Val (GoInstruction (FuncResolve conclude []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "sent") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "response") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "closing") (Var "$r0"))))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "returned")))
-  (Let "$r0" (Val #(go!"Internal Server Error\n"))
-  (Let "text" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
-  (Let "$a1" (Let "$a0" (Val #(W64 500))
-  (Let "$a1" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType Field.ty)))) (Val UntypedNil))
-  (Let "$a2" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoLoad go.string))) (Var "text")))
-  (Let "$a3" (Val #true)
-  (Let "$a4" (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly"))
-  (Let "$a5" (Let "$a0" (App (App (Val (GoInstruction (FuncResolve unixTime []))) (Val #())) (Val #()))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType dateCache.ty) go!"at"))) (Var "dates")) (Var "$a0")))
-  (App (App (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")) (Var "$a5"))))))))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "sent" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doBreak) (Val #()))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false []))))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"Log"))) (Var "config")))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad LogEntry.ty))) (Var "e"))
-  (Let "$a2" (Val #(W64 500))
-  (Let "$a3" (Let "$a0" (App (Val (GoInstruction (GoLoad go.bool))) (Var "sent"))
-  (Let "$a1" (Val #(W64 500))
-  (Let "$a2" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "text"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))))
-  (Let "$a3" (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly"))
-  (App (App (App (App (App (Val (GoInstruction (FuncResolve sentBytes []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
-  (Let "$a4" (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "sent")))
-  (App (App (App (App (App (App (Val (GoInstruction (FuncResolve conclude []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "sent") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "text") (Var "$r0")))))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (If (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"started"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "stream"))))
-  (Let "$r0" (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "returned")) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType responseStream.ty) go!"finish"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "stream"))) (Var "$a0"))) (Val #false))
-  (Let "finished" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Val #false)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doContinue) (Val #()))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"RequestSeconds"))) (Var "config")))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.SetReadDeadline []))) (Val #())) (Var "$a0")) (Var "$a1"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "checked") (Var "$r0"))))))))
-  (If (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "finished"))) (Val #true) (App (Val (GoInstruction (GoLoad go.bool))) (Var "closing"))) (Val #true) (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"isStopping"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Val #())))
-  (App (Val doBreak) (Val #()))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false []))))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"Log"))) (Var "config")))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad LogEntry.ty))) (Var "e"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "stream"))))
-  (Let "$a3" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"sent"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "stream"))))
-  (Let "$a4" (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "finished")))
-  (App (App (App (App (App (App (Val (GoInstruction (FuncResolve conclude []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "finished") (Var "$r0")))))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "returned") (Var "$r0")))))))))
-  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly"))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Proto"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (Val #(go!"HTTP/1.1")))) (Val #false))
-  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "stream"))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType responseStream.ty)))) (Pair (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"stream"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Var "$r0")))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad go.bool))) (Var "closing"))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType responseStream.ty) go!"start"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "stream"))) (Var "$a0")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType ResponseWriter.ty)))) (Pair (Var "w") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore LogEntry.ty))) (Pair (Var "e") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "headOnly") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (App (Val (GoInstruction (StructFieldRef Request.ty go!"RemoteAddr"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))) (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "closing") (Var "$r0")))))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict")) (Val complete)))))
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false []))))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"Log"))) (Var "config")))
-  (Let "$a1" (Val #(go!""))
-  (App (App (App (Val (GoInstruction (FuncResolve refusedEntry []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "e" (App (Val (GoInstruction (GoAlloc LogEntry.ty))) (App (Val (GoInstruction (GoZeroVal LogEntry.ty))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict"))
-  (App (App (Val (GoInstruction (FuncResolve refusal []))) (Val #())) (Var "$a0")))
-  (Let "text" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
-  (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict"))
-  (Let "$a1" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType Field.ty)))) (Val UntypedNil))
-  (Let "$a2" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoLoad go.string))) (Var "text")))
-  (Let "$a3" (Val #true)
-  (Let "$a4" (Val #false)
-  (Let "$a5" (Let "$a0" (App (App (Val (GoInstruction (FuncResolve unixTime []))) (Val #())) (Val #()))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType dateCache.ty) go!"at"))) (Var "dates")) (Var "$a0")))
-  (App (App (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")) (Var "$a5"))))))))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "sent" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doBreak) (Val #()))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false []))))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"Log"))) (Var "config")))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad LogEntry.ty))) (Var "e"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict"))
-  (Let "$a3" (Let "$a0" (App (Val (GoInstruction (GoLoad go.bool))) (Var "sent"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict"))
-  (Let "$a2" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "text"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))))
-  (Let "$a3" (Val #false)
-  (App (App (App (App (App (Val (GoInstruction (FuncResolve sentBytes []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
-  (Let "$a4" (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "sent")))
-  (App (App (App (App (App (App (Val (GoInstruction (FuncResolve conclude []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "sent") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "text") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore LogEntry.ty))) (Pair (Var "e") (Var "$r0")))))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict")) (Val needMore))))
-  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType requestReader.ty) go!"waiting"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "reader"))) (Val #()))
-  (Let "next" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Request.ty)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))
-  (Let "$a1" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType requestReader.ty) go!"isEmpty"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "reader"))) (Val #()))
-  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"read"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Var "$a0")) (Var "$a1"))))
-  (Let "$ret0" (Fst (Var "__p"))
-  (Let "$ret1" (Snd (Var "__p"))
-  (Let "$r0" (Var "$ret0")
-  (Let "$r1" (Var "$ret1")
-  (Let "ok" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (Let "data" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doContinue) (Val #()))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "data"))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType requestReader.ty) go!"add"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "reader"))) (Var "$a0")))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
-  (App (Val doBreak) (Val #()))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "data") (Var "$r0"))))))))))))))
-  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "checked"))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals (go.GoType.PointerType Request.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "next")) (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType Request.ty)))) (Val UntypedNil))))) (Val #false))
-  (Let "$r0" (Val #true)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (If (If (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "next"))
-  (App (App (Val (GoInstruction (FuncResolve expectsContinue []))) (Val #())) (Var "$a0"))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
-  (Let "$a1" (App (Val (GoInstruction (Convert go.untypedString go.string))) (Val continueResponse))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1"))))) (Val #false))
-  (App (Val doBreak) (Val #()))
-  (App (Val doExecute)
-  (Val #())))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "checked") (Var "$r0"))))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (Var "next") (Var "$r0")))))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (Var "r") (Var "$r1")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "verdict") (Var "$r0"))))))))))))))
-  (Lam BAnon
-  (Val #())))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "checked") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType responseStream.ty)))) (Pair (Var "stream") (Var "$r0"))))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "addr") (Var "$r0")))))))))))))
-  (Val #())))))))
 
 end github_com.iasakura.wandler
 

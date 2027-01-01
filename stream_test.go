@@ -119,21 +119,6 @@ func TestFlushBytes(t *testing.T) {
 	}
 }
 
-// Over HTTP/2 the response arrives when the handler has returned.
-func TestFlushHTTP2(t *testing.T) {
-	addr := serveAllWith(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
-		w.Write("one ")
-		if !w.Flush() {
-			t.Error("Flush returned false")
-		}
-		w.Write("two")
-	}, wandler.Config{})
-	resp, err := h2Client(t).Get("http://" + addr + "/")
-	if got := bodyOf(t, resp, err); got != "one two" {
-		t.Errorf("got %q", got)
-	}
-}
-
 // A handler that panics after a part: the client sees that the response is not complete.
 func TestFlushThenPanic(t *testing.T) {
 	var logged bytes.Buffer

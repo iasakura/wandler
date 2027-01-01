@@ -59,7 +59,8 @@ const (
 	discarding uint64 = 2
 	// The server forgets the stream.
 	closed uint64 = 3
-	// A handler has got the request, and nothing of the response has left.
+	// A handler has got the request, and has not returned. If it has called Flush, a part of the response
+	// has left.
 	handling uint64 = 4
 )
 
@@ -74,7 +75,8 @@ type h2Stream struct {
 	// The request, while progress is receiving.
 	fields  []hpack.Field
 	content []byte
-	// What has not left of the content of the response, while progress is sending.
+	// What has not left of the content of the response, while progress is sending. While progress is
+	// handling, what has not left of the part that the handler has given to Flush.
 	rest string
 	// The request that a handler is answering, while progress is handling.
 	job *h2Job
@@ -85,8 +87,9 @@ type h2Stream struct {
 
 // An h2Job is a request that a handler is answering. It does not change.
 type h2Job struct {
-	stream   uint64 // on which the response goes
-	headOnly bool   // the request is a HEAD request, whose response is sent without its content
+	stream   uint64   // on which the response goes
+	headOnly bool     // the request is a HEAD request, whose response is sent without its content
+	entry    LogEntry // what startEntry has returned for the request
 }
 
 // An h2Link is what the goroutines of a connection of HTTP/2 share: the one that reads it, and those
@@ -103,9 +106,17 @@ type h2Link struct {
 	// dead says that nothing is sent on the connection any more: a write has failed, or the server has
 	// sent GOAWAY.
 	dead bool
+	// deaf says that the server reads no more of the connection, so the windows do not grow.
+	deaf bool
+	// waiting is how many handlers wait in Flush until more may leave. While there are some, ticks grows
+	// as time passes, and a goroutine is ticking (tick in h2flush.go).
+	waiting uint64
+	ticking bool
+	ticks   uint64
 	// jobs are the requests whose handlers have not returned, also those of streams that are over.
 	jobs  map[*h2Job]bool
 	ended *sync.Cond // signalled when jobs becomes empty
+	moved *sync.Cond // the same as in conn
 }
 
 // An h2Conn is a connection of HTTP/2. Its methods return false if the server has to close the
@@ -129,6 +140,9 @@ type h2Conn struct {
 	initial        uint64 // SETTINGS_INITIAL_WINDOW_SIZE of the client
 	maxFrame       uint64 // SETTINGS_MAX_FRAME_SIZE of the client
 	streams        []*h2Stream
+	// moved is signalled, with the lock of the link, when something has happened that a handler in Flush
+	// may wait for: what it has given to Flush has left, or its stream is over.
+	moved *sync.Cond
 }
 
 // serveHTTP2 answers the requests that arrive on c, until the client or the server ends the
@@ -167,10 +181,14 @@ func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) 
 	reader.Add(received)
 	l := &h2Link{server: s, c: c, number: c.number, conn: p, log: log, jobs: make(map[*h2Job]bool)}
 	l.ended = sync.NewCond(&l.mu)
+	l.moved = sync.NewCond(&l.mu)
+	p.moved = l.moved
 	l.mu.Lock()
 	l.frames(reader, h)
 	// The server reads no more. The handlers that run can still send their responses, unless the
-	// connection is dead.
+	// connection is dead. Those in Flush do not wait any more until a window grows.
+	l.deaf = true
+	l.moved.Broadcast()
 	for len(l.jobs) > 0 {
 		l.ended.Wait()
 	}
@@ -263,12 +281,15 @@ func (l *h2Link) isIdle() bool {
 // handle calls the handler for the request r of job, and sends the response if the stream still waits
 // for it. It is the goroutine of a handler.
 func (l *h2Link) handle(job *h2Job, h Handler, r *Request) {
-	e := startEntry(l.log.log, r.Method, r.Target, r.Proto)
 	w := &ResponseWriter{status: 200}
+	if !job.headOnly {
+		w.link = l
+		w.job = job
+	}
 	returned := callHandler(h, w, r)
 	l.mu.Lock()
 	delete(l.jobs, job)
-	l.conclude(job, w, returned, e)
+	l.conclude(job, w, returned)
 	if len(l.jobs) == 0 {
 		l.ended.Signal()
 	}
@@ -276,20 +297,21 @@ func (l *h2Link) handle(job *h2Job, h Handler, r *Request) {
 }
 
 // conclude sends the response of a handler that has returned, unless nothing is sent on the connection
-// any more. e is what startEntry has returned for the request. Its caller holds l.mu.
-func (l *h2Link) conclude(job *h2Job, w *ResponseWriter, returned bool, e LogEntry) {
-	status := w.status
-	if !returned {
-		status = 500
+// any more. Its caller holds l.mu.
+func (l *h2Link) conclude(job *h2Job, w *ResponseWriter, returned bool) {
+	if !w.begun {
+		status := w.status
+		if !returned {
+			status = 500
+		}
+		l.log.begin(job.stream, job.entry, status)
 	}
-	l.log.begin(job.stream, e, status)
 	if l.dead {
 		l.log.end(job.stream, true)
 		return
 	}
 	if !l.conn.deliver(job, w, returned) {
-		l.dead = true
-		tcp.SetReadDeadline(l.number, 0) // the goroutine that reads ends the connection
+		l.fail()
 		return
 	}
 	if l.isIdle() && !l.server.settle(l.c) {
@@ -298,13 +320,19 @@ func (l *h2Link) conclude(job *h2Job, w *ResponseWriter, returned bool, e LogEnt
 }
 
 // deliver sends the response of the handler of job, which is what w holds, or 500 if the handler has
-// panicked. It sends nothing if the stream does not wait for the handler any more: the client or the
-// server has reset it.
+// panicked. If the handler has called Flush, it sends what is left of it. It sends nothing if the
+// stream does not wait for the handler any more.
 func (p *h2Conn) deliver(job *h2Job, w *ResponseWriter, returned bool) bool {
-	st := p.find(job.stream)
-	if st == nil || st.progress != handling || st.job != job {
+	st := p.answering(job)
+	if st == nil || w.lost {
 		p.log.end(job.stream, true)
 		return true
+	}
+	if w.begun {
+		if !p.end(st, w, returned) {
+			return false
+		}
+		return p.advance()
 	}
 	if !returned {
 		if !p.respond(st, 500, nil, []byte("Internal Server Error\n"), job.headOnly) {
@@ -339,6 +367,9 @@ func (p *h2Conn) reset(st *h2Stream, code uint64) bool {
 // anything more on it.
 func (p *h2Conn) drop(st *h2Stream) {
 	p.log.end(st.id, true) // unless finish has said that the whole response has been sent
+	if st.progress == handling {
+		p.moved.Broadcast()
+	}
 	st.fields = nil
 	st.content = nil
 	st.rest = ""
@@ -739,10 +770,12 @@ func (p *h2Conn) answer(st *h2Stream, l *h2Link, h Handler) bool {
 	// The request belongs to the handler from here on, and the server does not refuse it any more. A
 	// HEAD request is answered as any other, and the response is sent without its content.
 	r.RemoteAddr = p.addr
-	job := &h2Job{stream: st.id, headOnly: r.Method == "HEAD"}
+	entry := startEntry(p.log.log, r.Method, r.Target, r.Proto)
+	job := &h2Job{stream: st.id, headOnly: r.Method == "HEAD", entry: entry}
 	st.progress = handling
 	st.fields = nil
 	st.content = nil
+	st.rest = ""
 	st.job = job
 	l.jobs[job] = true
 	go l.handle(job, h, r)
@@ -799,14 +832,16 @@ func (p *h2Conn) sendAll() bool {
 	return true
 }
 
-// send sends as much of the response of st as the windows allow. It does nothing if there is none.
+// send sends as much of the response of st as the windows allow, or of the part of it that the handler
+// has given to Flush. It does nothing if there is none.
 func (p *h2Conn) send(st *h2Stream) bool {
-	for st.progress == sending {
+	for st.progress == sending || st.progress == handling {
 		size := p.sendable(st)
 		if size == 0 {
 			break
 		}
-		last := size == uint64(len(st.rest))
+		all := size == uint64(len(st.rest))
+		last := all && st.progress == sending
 		data := st.rest[:size]
 		p.window = p.window - size
 		st.sent = st.sent + size
@@ -817,6 +852,9 @@ func (p *h2Conn) send(st *h2Stream) bool {
 		p.log.sent(st.id, size)
 		if last && !p.finish(st) {
 			return false
+		}
+		if all && !last {
+			p.moved.Broadcast() // the handler goes on
 		}
 	}
 	return true

@@ -109,11 +109,7 @@ func TestLog(t *testing.T) {
 		get("GET", "/parts", "")
 		expect("GET /parts " + c.proto + " 200 11")
 		get("GET", "/half", "")
-		if c.proto == "HTTP/1.1" {
-			expect("GET /half HTTP/1.1 200 3 cut")
-		} else {
-			expect("GET /half HTTP/2.0 500 22") // Flush does not send yet over HTTP/2
-		}
+		expect("GET /half " + c.proto + " 200 3 cut")
 		refused := "  "
 		if c.proto == "HTTP/2.0" {
 			refused += c.proto

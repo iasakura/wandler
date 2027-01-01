@@ -204,6 +204,12 @@ attribute [irreducible] ResponseWriter.ty
 @[reducible] noncomputable def handling [GooseExts] [GoGlobalContext] : val :=
   #(W64 4)
 
+@[reducible] noncomputable def stallTicks [GooseExts] [GoGlobalContext] : val :=
+  #(W64 6)
+
+@[reducible] noncomputable def maxSent [GooseExts] [GoGlobalContext] : val :=
+  #(W64 9223372036854775808)
+
 @[reducible] noncomputable def defaultAskSeconds [GooseExts] [GoGlobalContext] : val :=
   #(W64 60)
 
@@ -625,6 +631,9 @@ noncomputable def FormatUint [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def ParseUint [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.ParseUint"
 
+noncomputable def pause [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.pause"
+
 noncomputable def newReader [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.newReader"
 
@@ -707,9 +716,12 @@ panic, and has no effect beyond the variable), for the reason given.
 
 - `startup` (`var startup = time.Now()`): When the program started, read once from the clock. Only ticks reads it, which is trusted.
 
+- `tickLength` (`var tickLength = 10 * time.Second`): How long pause takes. Only pause reads it, which is trusted.
+
 -/
 noncomputable def skipped' : List go.SkippedVar := [
-  ⟨"github.com/iasakura/wandler.startup", "When the program started, read once from the clock. Only ticks reads it, which is trusted.\n", "var startup = time.Now()"⟩]
+  ⟨"github.com/iasakura/wandler.startup", "When the program started, read once from the clock. Only ticks reads it, which is trusted.\n", "var startup = time.Now()"⟩,
+  ⟨"github.com/iasakura/wandler.tickLength", "How long pause takes. Only pause reads it, which is trusted.\n", "var tickLength = 10 * time.Second"⟩]
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler where
   pkgImportedPkgs := [pkg_id.sync, pkg_id.github_com.iasakura.wandler.h2, pkg_id.github_com.iasakura.wandler.hpack, pkg_id.github_com.iasakura.wandler.tcp]
@@ -822,17 +834,53 @@ noncomputable instance equals_unfold_h2Stream [GooseExts] [GoGlobalContext] :
 @[reducible] noncomputable def h2Stream.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.StructType h2Stream.fields)
 
+structure LogEntry [GooseExts] where
+  mk ::
+  Method' : GoString
+  Path' : GoString
+  Proto' : GoString
+  Status' : w64
+  Bytes' : w64
+  Nanos' : w64
+  Refused' : Bool
+  Cut' : Bool
+
+noncomputable instance LogEntry.zero_val [GooseExts] : ZeroVal LogEntry :=
+  ⟨LogEntry.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def LogEntry.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"Method" go.string),
+(go.field_decl.FieldDecl go!"Path" go.string),
+(go.field_decl.FieldDecl go!"Proto" go.string),
+(go.field_decl.FieldDecl go!"Status" go.uint64),
+(go.field_decl.FieldDecl go!"Bytes" go.uint64),
+(go.field_decl.FieldDecl go!"Nanos" go.uint64),
+(go.field_decl.FieldDecl go!"Refused" go.bool),
+(go.field_decl.FieldDecl go!"Cut" go.bool)]
+
+@[irreducible] noncomputable def LogEntry.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  LogEntry.fieldsUnsealed
+
+noncomputable instance equals_unfold_LogEntry [GooseExts] [GoGlobalContext] :
+    EqualsUnfold LogEntry.fields LogEntry.fieldsUnsealed :=
+  ⟨by unfold LogEntry.fields; rfl⟩
+
+@[reducible] noncomputable def LogEntry.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType LogEntry.fields)
+
 structure h2Job [GooseExts] where
   mk ::
   stream' : w64
   headOnly' : Bool
+  entry' : LogEntry
 
 noncomputable instance h2Job.zero_val [GooseExts] : ZeroVal h2Job :=
-  ⟨h2Job.mk zeroValDef zeroValDef⟩
+  ⟨h2Job.mk zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def h2Job.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"stream" go.uint64),
-(go.field_decl.FieldDecl go!"headOnly" go.bool)]
+(go.field_decl.FieldDecl go!"headOnly" go.bool),
+(go.field_decl.FieldDecl go!"entry" LogEntry.ty)]
 
 @[irreducible] noncomputable def h2Job.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
   h2Job.fieldsUnsealed
@@ -853,11 +901,16 @@ structure h2Link [GooseExts] where
   log' : Loc
   mu' : _root_.Perennial.sync.Mutex
   dead' : Bool
+  deaf' : Bool
+  waiting' : w64
+  ticking' : Bool
+  ticks' : w64
   jobs' : GoMap
   ended' : Loc
+  moved' : Loc
 
 noncomputable instance h2Link.zero_val [GooseExts] : ZeroVal h2Link :=
-  ⟨h2Link.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨h2Link.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def h2Link.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"server" (go.GoType.PointerType server.ty)),
@@ -867,8 +920,13 @@ noncomputable instance h2Link.zero_val [GooseExts] : ZeroVal h2Link :=
 (go.field_decl.FieldDecl go!"log" (go.GoType.PointerType h2Log.ty)),
 (go.field_decl.FieldDecl go!"mu" _root_.Perennial.sync.Mutex.ty),
 (go.field_decl.FieldDecl go!"dead" go.bool),
+(go.field_decl.FieldDecl go!"deaf" go.bool),
+(go.field_decl.FieldDecl go!"waiting" go.uint64),
+(go.field_decl.FieldDecl go!"ticking" go.bool),
+(go.field_decl.FieldDecl go!"ticks" go.uint64),
 (go.field_decl.FieldDecl go!"jobs" (go.GoType.MapType (go.GoType.PointerType h2Job.ty) go.bool)),
-(go.field_decl.FieldDecl go!"ended" (go.GoType.PointerType _root_.Perennial.sync.Cond.ty))]
+(go.field_decl.FieldDecl go!"ended" (go.GoType.PointerType _root_.Perennial.sync.Cond.ty)),
+(go.field_decl.FieldDecl go!"moved" (go.GoType.PointerType _root_.Perennial.sync.Cond.ty))]
 
 @[irreducible] noncomputable def h2Link.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
   h2Link.fieldsUnsealed
@@ -900,9 +958,10 @@ structure h2Conn [GooseExts] where
   initial' : w64
   maxFrame' : w64
   streams' : GoSlice
+  moved' : Loc
 
 noncomputable instance h2Conn.zero_val [GooseExts] : ZeroVal h2Conn :=
-  ⟨h2Conn.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨h2Conn.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def h2Conn.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"number" go.uint64),
@@ -922,7 +981,8 @@ noncomputable instance h2Conn.zero_val [GooseExts] : ZeroVal h2Conn :=
 (go.field_decl.FieldDecl go!"consumed" go.uint64),
 (go.field_decl.FieldDecl go!"initial" go.uint64),
 (go.field_decl.FieldDecl go!"maxFrame" go.uint64),
-(go.field_decl.FieldDecl go!"streams" (go.GoType.SliceType (go.GoType.PointerType h2Stream.ty)))]
+(go.field_decl.FieldDecl go!"streams" (go.GoType.SliceType (go.GoType.PointerType h2Stream.ty))),
+(go.field_decl.FieldDecl go!"moved" (go.GoType.PointerType _root_.Perennial.sync.Cond.ty))]
 
 @[irreducible] noncomputable def h2Conn.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
   h2Conn.fieldsUnsealed
@@ -1031,40 +1091,6 @@ noncomputable instance equals_unfold_Answer [GooseExts] [GoGlobalContext] :
 
 @[reducible] noncomputable def Answer.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.StructType Answer.fields)
-
-structure LogEntry [GooseExts] where
-  mk ::
-  Method' : GoString
-  Path' : GoString
-  Proto' : GoString
-  Status' : w64
-  Bytes' : w64
-  Nanos' : w64
-  Refused' : Bool
-  Cut' : Bool
-
-noncomputable instance LogEntry.zero_val [GooseExts] : ZeroVal LogEntry :=
-  ⟨LogEntry.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
-
-@[reducible] noncomputable def LogEntry.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
-  [(go.field_decl.FieldDecl go!"Method" go.string),
-(go.field_decl.FieldDecl go!"Path" go.string),
-(go.field_decl.FieldDecl go!"Proto" go.string),
-(go.field_decl.FieldDecl go!"Status" go.uint64),
-(go.field_decl.FieldDecl go!"Bytes" go.uint64),
-(go.field_decl.FieldDecl go!"Nanos" go.uint64),
-(go.field_decl.FieldDecl go!"Refused" go.bool),
-(go.field_decl.FieldDecl go!"Cut" go.bool)]
-
-@[irreducible] noncomputable def LogEntry.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
-  LogEntry.fieldsUnsealed
-
-noncomputable instance equals_unfold_LogEntry [GooseExts] [GoGlobalContext] :
-    EqualsUnfold LogEntry.fields LogEntry.fieldsUnsealed :=
-  ⟨by unfold LogEntry.fields; rfl⟩
-
-@[reducible] noncomputable def LogEntry.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
-  (go.GoType.StructType LogEntry.fields)
 
 structure h2Log [GooseExts] where
   mk ::
@@ -1367,16 +1393,24 @@ structure ResponseWriter [GooseExts] where
   body' : GoSlice
   flushed' : Bool
   stream' : Loc
+  link' : Loc
+  job' : Loc
+  begun' : Bool
+  lost' : Bool
 
 noncomputable instance ResponseWriter.zero_val [GooseExts] : ZeroVal ResponseWriter :=
-  ⟨ResponseWriter.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨ResponseWriter.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def ResponseWriter.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"status" go.uint64),
 (go.field_decl.FieldDecl go!"fields" (go.GoType.SliceType Field.ty)),
 (go.field_decl.FieldDecl go!"body" (go.GoType.SliceType go.byte)),
 (go.field_decl.FieldDecl go!"flushed" go.bool),
-(go.field_decl.FieldDecl go!"stream" (go.GoType.PointerType responseStream.ty))]
+(go.field_decl.FieldDecl go!"stream" (go.GoType.PointerType responseStream.ty)),
+(go.field_decl.FieldDecl go!"link" (go.GoType.PointerType h2Link.ty)),
+(go.field_decl.FieldDecl go!"job" (go.GoType.PointerType h2Job.ty)),
+(go.field_decl.FieldDecl go!"begun" go.bool),
+(go.field_decl.FieldDecl go!"lost" go.bool)]
 
 @[irreducible] noncomputable def ResponseWriter.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
   ResponseWriter.fieldsUnsealed

@@ -71,6 +71,10 @@ theorem ownProgress_discarding (heard : List (Nat × Except Refusal Wandler.Requ
     iintro ⟨%right, -⟩
     rw [isDiscarding] at right
     exact absurd right.1 (by decide)
+  | streaming request soFar rest =>
+    iintro ⟨%right, -⟩
+    rw [isDiscarding] at right
+    exact absurd right.1 (by decide)
   | sending request response rest =>
     iintro ⟨%right, -⟩
     rw [isDiscarding] at right
@@ -88,7 +92,7 @@ theorem ownSerial_piece {p : Loc} {v : h2Conn} {streams : GoSlice}
     {after : H2.Serial H2.hpack.Table} (keeps : Keeps config c v streams after)
     (agrees : after.Agrees { seen.state with client }) :
     ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
-        hpack.ownDecoder v.decoder' after.decoder ∗ ownNotes v.dates' v.log' ⊢
+        hpack.ownDecoder v.decoder' after.decoder ∗ ownNotes v.dates' v.log' v.moved' ⊢
       ownSerial config C γ c p streams none rest (arrived.toList ++ heard) after.streams ∗
         [∗list] _k ↦ request ∈ arrived.toList,
           C.arrival (H2.arrivedEvent (tcpConn GF c) request) := by

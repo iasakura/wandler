@@ -452,8 +452,8 @@ def ownRequest (p : Loc) (r : Request) : IProp GF :=
     fields ↦* r.fields.map Field.toGo)
 
 /-- `p` points to a writer that holds the response `v`. `flushed` says whether the handler has
-called `Flush`: then it may add bytes to the body, but not fields. The writer has one more field,
-which says where `Flush` sends to. It is the server's. -/
+called `Flush`: then it may add bytes to the body, but not fields. The writer has more fields, which
+say where `Flush` sends to and whether something has left. They are the server's. -/
 def ownWriterAfter (flushed : Bool) (p : Loc) (v : Response) : IProp GF :=
   iprop(∃ fields body : GoSlice,
     "Hstatus" ∷ structFieldRef wandler.ResponseWriter go!"status" p ↦ W64 v.status ∗

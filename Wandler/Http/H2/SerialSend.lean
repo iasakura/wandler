@@ -205,7 +205,7 @@ theorem Progress.Agrees.unanswered {state : State Table} {stream : Nat} {progres
     state.server.responses stream = .none := by
   cases progress with
   | receiving | arrived => exact agrees.2.1
-  | handling | sending | discarding => exact absurd trivial notPast
+  | handling | streaming | sending | discarding => exact absurd trivial notPast
 
 /-- 6.4: the server resets a stream. What the client still sends on it is discarded. 8.7: it does not
 refuse a stream whose response has begun, nor one whose request a handler has got. -/
