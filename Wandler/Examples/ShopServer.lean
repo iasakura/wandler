@@ -331,14 +331,17 @@ end proof
 section executions
 attribute [local instance] serviceExts serviceExtsSemantics serviceExtsInterp serviceExts_hasTcp
   serviceExts_hasKv serviceExts_hasDial serviceExts_hasClock serviceExts_hasReflect
-  serviceExtsCrashInterp
+  serviceExts_hasSettings serviceExtsCrashInterp
 
 variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumptions]
   {store : KvStore} {history : List NetEvent} {dialed : List DialEvent} {system : DistCfg}
 
+/-- A node may be started with any settings, since the program does not read them. -/
+def AnySettings (_ : Settings) : Prop := True
+
 theorem program_adequate {settings : Shop.Settings} {initial : Shop.State}
     (stores : Shop.Stores settings store initial)
-    (execution : ServiceExecution program store history dialed system) :
+    (execution : ServiceExecution program AnySettings store history dialed system) :
     (Wf (httpOf Limits.default history) ∧
       (Shop.app settings initial).ProducesWithCalls WithCalls.calls (httpOf Limits.default history)
         (exchanges dialed)) ∧
@@ -347,8 +350,8 @@ theorem program_adequate {settings : Shop.Settings} {initial : Shop.State}
         ∀ thread ∈ threads,
           RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread := by
   refine App.adequacy_service initial (Shop.Step settings) (routedProcedure Shop.routes)
-    Limits.default program store (Shop.Stores settings) stores
-    (fun {hG} names sameContext => ?_) execution
+    Limits.default program AnySettings store (Shop.Stores settings) stores
+    (fun {hG} names sameContext _ => ?_) execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
   cases sameContext
   letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
@@ -360,7 +363,7 @@ calls are the connections that the nodes opened (`App.ProducesWithCalls`). The r
 sessions and the orders that the database holds when the nodes first start (`Shop.Stores`). -/
 theorem program_correct {settings : Shop.Settings} {initial : Shop.State}
     (stores : Shop.Stores settings store initial)
-    (execution : ServiceExecution program store history dialed system) :
+    (execution : ServiceExecution program AnySettings store history dialed system) :
     Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧
       (Shop.app settings initial).ProducesWithCalls WithCalls.calls (httpOf Limits.default history)
         (exchanges dialed) :=
@@ -370,7 +373,7 @@ theorem program_correct {settings : Shop.Settings} {initial : Shop.State}
 /-- No thread of any node has panicked, and none is stuck. -/
 theorem program_safe {settings : Shop.Settings} {initial : Shop.State}
     (stores : Shop.Stores settings store initial)
-    (execution : ServiceExecution program store history dialed system)
+    (execution : ServiceExecution program AnySettings store history dialed system)
     {node : Nat} {threads : List Expr} {σ : state}
     (at_node : system.nodes[node]? = some (threads, σ)) :
     ∀ thread ∈ threads, RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread :=
@@ -380,7 +383,7 @@ theorem program_safe {settings : Shop.Settings} {initial : Shop.State}
 and what goes over the connections to the provider. The passwords and the tenants are those in the
 database. -/
 theorem program_serves (new : Shop.OnlyUsers store)
-    (execution : ServiceExecution program store history dialed system) :
+    (execution : ServiceExecution program AnySettings store history dialed system) :
     Shop.Serves (Shop.settingsOf store) (httpOf Limits.default history) (exchanges dialed) :=
   (program_adequate (Shop.stores_start store new.noSessions new.noAmounts new.noStates) execution).1
 
