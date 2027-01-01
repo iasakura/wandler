@@ -518,7 +518,7 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "l"))
   (Let "$a1" (App (Val (GoInstruction (Convert (go.GoType.PointerType board.ty) _root_.Perennial.github_com.iasakura.wandler.Handler.ty))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType board.ty)))) (Var "b")))
   (Let "$a2" (App (Val (GoInstruction (CompositeLiteral _root_.Perennial.github_com.iasakura.wandler.Config.ty))) (LiteralValue []))
-  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Serve []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
+  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.ServeAll []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
   (App (Val doExecute)
   (Fork
   (App (Var "$go") (Val #()))))))))

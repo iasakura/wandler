@@ -46,7 +46,8 @@ theorem wp_Flush_ofApp (i : ReqId) (r : Wandler.Request) (taken : Option Respons
   wp_apply Hflush $$ %response %flushed %false [$Hw Hleft] as %ok Hdone
   · isplitr
     · ipureintro; exact valid
-    unfold StreamContract.mayGive StreamContract.ofApp App.answering
+    unfold StreamContract.mayGive StreamContract.ofApp PartsContract.toStream PartsContract.ofApp
+      App.answering
     iexists response
     isplitr
     · ipureintro; rfl
@@ -61,7 +62,8 @@ theorem wp_Flush_ofApp (i : ReqId) (r : Wandler.Request) (taken : Option Respons
     iexact Hdone
   | true =>
     simp only [↓reduceIte]
-    unfold StreamContract.mayGive StreamContract.ofApp App.answering
+    unfold StreamContract.mayGive StreamContract.ofApp PartsContract.toStream PartsContract.ofApp
+      App.answering
     icases Hdone with ⟨Hw, %answer, -, Hleft⟩
     simp only [Bool.false_eq_true, ↓reduceIte]
     icases Hleft with ⟨%procedure', Hleft, -⟩
@@ -73,7 +75,8 @@ theorem wp_Flush_ofApp (i : ReqId) (r : Wandler.Request) (taken : Option Respons
 theorem ofApp_mayGive (i : ReqId) (r : Wandler.Request) (response : Response) :
     A.remaining (GF := GF) names i (.respond response) ⊢
       (StreamContract.ofApp A names).mayGive i r response true := by
-  unfold StreamContract.mayGive StreamContract.ofApp App.answering
+  unfold StreamContract.mayGive StreamContract.ofApp PartsContract.toStream PartsContract.ofApp
+    App.answering
   iintro Hleft
   iexists response
   simp only [↓reduceIte]

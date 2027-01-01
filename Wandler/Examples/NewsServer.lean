@@ -4,10 +4,11 @@ The program `cmd/news/main.go`: a board of messages, whose clients read along wh
 Its handlers send their response in parts (`ResponseWriter.Flush`). The last section has theorems
 about the executions of the program, which the operational semantics of Go defines (`Execution`,
 Wandler/App/Adequacy.lean). They do not mention Iris, and speak of the history with the parts of
-responses (`streamOf`, Wandler/Http/Stream.lean):
+responses, in the version of HTTP that each client speaks (`streamAllOf`,
+Wandler/Http/VersionsStream.lean):
 
-* `program_correct`: the HTTP history is well-formed and in the order of HTTP/1.1, and one run of
-  the model `newsApp` explains all that clients have.
+* `program_correct`: the HTTP history is well-formed, and one run of the model `newsApp` explains all
+  that clients have.
 * `program_safe`: no thread panics or gets stuck.
 * `one_board`: at every moment there is one list of messages, each posted by a client, and who reads
   along has a beginning of its events (`Explains`, Wandler/Examples/News.lean).
@@ -19,7 +20,7 @@ public import Wandler.App.ServerStreams
 public import Wandler.Examples.News
 public import Wandler.Proof.Init
 public import Wandler.Proof.Render
-public import Wandler.Proof.Serve
+public import Wandler.Proof.ServeAll
 public import Wandler.Proof.StreamApp
 public import Wandler.Proof.Url
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.news
@@ -826,7 +827,7 @@ theorem wp_newBoard :
 
 theorem wp_main :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.news ∗
-        streamInv Limits.default (StreamContract.ofApp boardApp names) ∗
+        streamInvAll Limits.default (PartsContract.ofApp boardApp names) ∗
         boardApp.isApp names ∗ boardApp.modelState names [] }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -848,11 +849,15 @@ theorem wp_main :
     wp_apply wp_tick names b $$ [$Hpkg $Hboard]
     wp_for_post
     iframe
-  wp_apply wandler.wp_Serve_stream (fun _ => iprop(True)) (StreamContract.ofApp boardApp names) l
+  wp_apply wandler.wp_ServeAll_stream (fun _ => iprop(True)) (PartsContract.ofApp boardApp names) l
     (interface.mk (go.PointerType board.ty) #b) _ $$ []
   · rw [limitsOf_zero]
     ihave #Hlog := isLog_nil
     iframe #
+    rw [show (PartsContract.ofApp boardApp names : PartsContract GF).pre =
+        (StreamContract.ofApp boardApp names).pre from rfl,
+      show (PartsContract.ofApp boardApp names : PartsContract GF).toStream =
+        StreamContract.ofApp boardApp names from rfl]
     iapply isBoard_isStreamHandler names b $$ [] Hboard
     iPkgInit
   iapply HΦ; itrivial
@@ -922,7 +927,7 @@ def program : Expr :=
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
 theorem wp_program :
-    ⊢@{IProp GF} streamInv Limits.default (StreamContract.ofApp boardApp names) -∗
+    ⊢@{IProp GF} streamInvAll Limits.default (PartsContract.ofApp boardApp names) -∗
       boardApp.isApp names -∗ boardApp.modelState names [] -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ Hstate Hgs
@@ -951,23 +956,24 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : Execution program history threads machine) :
-    (Wf (httpOf Limits.default history) ∧
-      boardApp.ProducesStream (streamOf Limits.default history)) ∧
+    (Wf (historyOf Limits.default H2.hpack history) ∧
+      boardApp.ProducesStream (streamAllOf Limits.default H2.hpack history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
-  refine boardApp.adequacy_stream Limits.default program (fun {hG} names sameContext => ?_) execution
+  refine boardApp.adequacy_stream_all Limits.default program
+    (fun {hG} names sameContext => ?_) execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
   cases sameContext
   letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
   exact wp_program names
 
-/-- What clients see is what the framework promises to every application (`Wf`), the order of
-HTTP/1.1 (`InOrder`) and what the model allows (`App.ProducesStream`), also of the responses that
-are not complete. -/
+/-- What clients see is what the framework promises to every application (`Wf`) and what the model
+allows (`App.ProducesStream`), also of the responses that are not complete. The responses need not
+be in the order of the requests, as they are in HTTP/1.1 (`InOrder`): in HTTP/2 they may leave in
+any order. -/
 theorem program_correct (execution : Execution program history threads machine) :
-    Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧
-      boardApp.ProducesStream (streamOf Limits.default history) :=
-  ⟨(program_adequate execution).1.1, inOrder_httpOf Limits.default history,
-    (program_adequate execution).1.2⟩
+    Wf (historyOf Limits.default H2.hpack history) ∧
+      boardApp.ProducesStream (streamAllOf Limits.default H2.hpack history) :=
+  (program_adequate execution).1
 
 theorem program_safe (execution : Execution program history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
@@ -977,9 +983,9 @@ theorem program_safe (execution : Execution program history threads machine) :
 posted by a request of its own, and whoever reads along has a beginning of the events of these
 messages, after those that it said it has. -/
 theorem one_board (execution : Execution program history threads machine) :
-    ∃ board, News.Explains board (streamOf Limits.default history) := by
+    ∃ board, News.Explains board (streamAllOf Limits.default H2.hpack history) := by
   obtain ⟨⟨wf, produces⟩, -⟩ := program_adequate execution
-  exact News.explained (by rw [wholeOf_streamOf]; exact wf) produces
+  exact News.explained (by rw [wholeOf_streamAllOf]; exact wf) produces
 
 end executions
 
