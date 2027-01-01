@@ -151,9 +151,20 @@ inductive RequestState where
   | started (fields : List Field) (content : Bytes)
   /-- END_STREAM has arrived, and with it the request. -/
   | ended
-  /-- 5.4.2: a stream error. What the client sends on the stream after it is discarded. -/
+  /-- END_STREAM has arrived, and with it a message that is no request that Wandler serves. The
+  server may answer it (8.1.1). What the client sends on the stream after it is discarded. -/
+  | refused
+  /-- 5.4.2: a stream error. No request has arrived, or the stream can no longer be answered: the
+  server can only reset it. What the client sends on the stream after it is discarded. -/
   | failed
 deriving Repr, DecidableEq
+
+/-- The request of the stream has arrived, as a request or as a message that Wandler refuses, and
+nothing has gone wrong with the stream since. -/
+def RequestState.Arrived (request : RequestState) : Prop := request = .ended ∨ request = .refused
+
+instance (request : RequestState) : Decidable request.Arrived := by
+  unfold RequestState.Arrived; infer_instance
 
 /-- 8.1: how far the response of a stream is. -/
 inductive ResponseState where
@@ -251,9 +262,10 @@ identifier higher than the included last stream identifier." -/
 def State.Discards (state : State Table) (stream : Nat) : Prop :=
   stream ∈ state.reset ∨ ∃ last, state.goaway = some last ∧ last < stream
 
-/-- 5.1: a stream is closed when both sides have ended. -/
+/-- 5.1: a stream is closed when both sides have ended. The client's side has also ended when the
+stream has failed. -/
 def Stream.closedIfEnded (stream : Stream) : Option Stream :=
-  if (stream.request = .ended ∨ stream.request = .failed) ∧ stream.response = .ended then none
+  if (stream.request.Arrived ∨ stream.request = .failed) ∧ stream.response = .ended then none
   else some stream
 
 /-- 6.9.2: "When the value of SETTINGS_INITIAL_WINDOW_SIZE changes, a receiver MUST adjust the size
@@ -359,7 +371,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
           none)
   /-- 5.1, 8.1: the same with END_STREAM: "The same HEADERS frame can also cause a stream to
   immediately become "half-closed"." The request has no content. If the fields are no request
-  that Wandler serves, the stream has failed. -/
+  that Wandler serves, the message is refused. -/
   | opensAndEnds {state : State hpack.Table} {stream : Nat} {block : Bytes}
       {fields : List Field} {decoder : hpack.Table} {request : Option Request} :
       state.clientStarted = true →
@@ -370,12 +382,12 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       Receives state (.block stream true block)
         (.next
           ({ state with decoder, lastStream := stream }.setStream stream
-            (some ⟨if request.isSome then .ended else .failed, .none,
+            (some ⟨if request.isSome then .ended else .refused, .none,
               state.client.initialWindowSize⟩))
           (some (stream, request)))
   /-- 8.1: a trailer section ends the request: "optionally, one HEADERS frame (followed by zero or
-  more CONTINUATION frames) containing the trailer section". Its fields are dropped. The stream
-  has failed if they are no trailer section, or if the fields and the content are no request that
+  more CONTINUATION frames) containing the trailer section". Its fields are dropped. The message
+  is refused if they are no trailer section, or if the fields and the content are no request that
   Wandler serves. -/
   | trailers {state : State hpack.Table} {identifier : Nat} {stream : Stream} {block : Bytes}
       {fields trailer : List Field} {content : Bytes} {decoder : hpack.Table}
@@ -387,7 +399,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       Receives state (.block identifier true block)
         (.next
           ({ state with decoder }.setStream identifier
-            { stream with request := if request.isSome then .ended else .failed }.closedIfEnded)
+            { stream with request := if request.isSome then .ended else .refused }.closedIfEnded)
           (some (identifier, request)))
   /-- 8.1: "An endpoint that receives a HEADERS frame without the END_STREAM flag set after
   receiving the HEADERS frame that opens a request … MUST treat the corresponding request or
@@ -399,7 +411,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       state.streams identifier = some stream → stream.request = .started fields content →
       Receives state (.block identifier false block)
         (.next
-          ({ state with decoder }.setStream identifier (some { stream with request := .failed }))
+          ({ state with decoder }.setStream identifier (some { stream with request := .refused }))
           (some (identifier, none)))
   /-- 5.1: "If an endpoint receives additional frames, other than WINDOW_UPDATE, PRIORITY, or
   RST_STREAM, for a stream that is in this state, it MUST respond with a stream error
@@ -410,7 +422,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       state.clientStarted = true →
       hpack.IsFieldBlock serverSettings.headerTableSize state.decoder block fields decoder →
       state.streams identifier = some stream →
-      stream.request = .ended ∨ stream.request = .failed →
+      stream.request.Arrived ∨ stream.request = .failed →
       Receives state (.block identifier endStream block) (.next { state with decoder } none)
   -- DATA
   /-- 5.1: "Receiving any frame other than HEADERS or PRIORITY on a stream in this state MUST be
@@ -439,7 +451,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
             (some { stream with request := .started fields (content ++ data) }))
           none)
   /-- 8.1: "The request ends with a frame with the END_STREAM flag set". If the fields and the
-  content are no request that Wandler serves, the stream has failed. -/
+  content are no request that Wandler serves, the message is refused. -/
   | lastContent {state : State hpack.Table} {identifier : Nat} {stream : Stream} {data : Bytes}
       {padding : Option Bytes} {fields : List Field} {content : Bytes}
       {request : Option Request} :
@@ -449,7 +461,7 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       Receives state (.frame (.data identifier true data padding))
         (.next
           (state.setStream identifier
-            { stream with request := if request.isSome then .ended else .failed }.closedIfEnded)
+            { stream with request := if request.isSome then .ended else .refused }.closedIfEnded)
           (some (identifier, request)))
   -- RST_STREAM
   /-- 6.4: "If a RST_STREAM frame identifying an idle stream is received, the recipient MUST treat
@@ -603,11 +615,14 @@ inductive Sends : State hpack.Table → Piece → State hpack.Table → Option (
         ({ state with encoder }.setStream identifier
           (some { stream with response := .started fields [] }))
         none
-  /-- 8.1: the same with END_STREAM: a response without content. -/
+  /-- 8.1: the same with END_STREAM: a response without content. The RFC lets a server answer
+  before the request has ended. Wandler's server does not: a handler is called with the whole
+  request, so a response leaves only after its request has arrived. -/
   | responseWithoutContent {state : State hpack.Table} {identifier : Nat} {stream : Stream}
       {block : Bytes} {fields : List Field} {encoder : hpack.Table} {response : Response} :
       state.serverStarted = true →
       state.streams identifier = some stream → stream.response = .none →
+      stream.request.Arrived →
       hpack.IsFieldBlock state.encoderLimit state.encoder block fields encoder →
       IsResponse fields [] response →
       Sends state (.block identifier true block)
@@ -632,11 +647,13 @@ inductive Sends : State hpack.Table → Piece → State hpack.Table → Option (
         none
   /-- 8.1: "An HTTP response is complete after the server sends … a frame with the END_STREAM flag
   set". 6.9.1: "Frames with zero length with the END_STREAM flag set (that is, an empty DATA
-  frame) MAY be sent if there is no available space in either flow-control window." -/
+  frame) MAY be sent if there is no available space in either flow-control window." As above, the
+  response of Wandler's server leaves only after its request has arrived. -/
   | lastContent {state : State hpack.Table} {identifier : Nat} {stream : Stream} {data : Bytes}
       {padding : Option Bytes} {fields : List Field} {content : Bytes} {response : Response} :
       state.serverStarted = true →
       state.streams identifier = some stream → stream.response = .started fields content →
+      stream.request.Arrived →
       ((dataLength data padding : Int) ≤ stream.window ∧
           (dataLength data padding : Int) ≤ state.window) ∨ dataLength data padding = 0 →
       IsResponse fields (content ++ data) response →

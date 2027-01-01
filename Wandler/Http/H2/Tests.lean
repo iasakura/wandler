@@ -202,7 +202,7 @@ example :
     ⟨requestFields_isRequest, request_supported⟩, ?_⟩
   refine ⟨_, Sends.settings, ?_⟩
   refine ⟨_, Sends.responseWithoutContent (fields := responseFields) (encoder := ())
-    (stream := ⟨.ended, .none, 65535⟩) rfl rfl rfl rfl responseFields_isResponse, ?_⟩
+    (stream := ⟨.ended, .none, 65535⟩) rfl rfl rfl (.inl rfl) rfl responseFields_isResponse, ?_⟩
   exact ⟨by decide, rfl⟩
 
 /-! ## Octets as a history -/
@@ -263,7 +263,7 @@ example :
   exact ⟨_, sendRaw_of_sends toy_unique (sending := none) responseFrame
     ⟨⟨by decide, by decide, trivial, fun _ h => nomatch h⟩, by decide⟩ rfl
     (Sends.responseWithoutContent (fields := responseFields) (encoder := ())
-      (stream := ⟨.ended, .none, 65535⟩) rfl rfl rfl (.inr ⟨rfl, rfl⟩)
+      (stream := ⟨.ended, .none, 65535⟩) rfl rfl rfl (.inl rfl) (.inr ⟨rfl, rfl⟩)
       responseFields_isResponse)⟩
 
 end Wandler.H2.Tests
