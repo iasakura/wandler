@@ -194,6 +194,35 @@ def App.restart (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
   iprop(ownGoState (hG := L.goose_go_stateGS) ∅ ∗
     ∃ names : AppNames, A.invariants limits Stores names L)
 
+/-- A run of a server for `A` that is proved with the invariants: the program, and what the run
+after its crash starts from. -/
+theorem App.restart_run (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
+    (limits : Limits) (program : Expr) (Stores : KvStore → A.State → Prop)
+    (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
+      hG.goose_localGS.goose_go_local_context = lctx →
+      ⊢@{IProp serverGF} httpInv limits (Contract.ofApp A names).toOrdered.onWire -∗
+        A.isApp names -∗
+        A.inDatabase names Stores -∗
+        ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
+    [hG : HeapGS .hasLC serverGF]
+    (sameContext : hG.goose_localGS.goose_go_local_context = lctx) :
+    ⊢@{IProp serverGF} A.restart limits Stores hG.goose_localGS ={⊤}=∗
+      WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} ∗
+      ∀ L' : GooseLocalGS serverGF, crashed (hC := hG.goose_localGS.goose_crashGS) -∗
+        extsCrashStart hG.goose_localGS L' -∗
+        ownGoState (hG := L'.goose_go_stateGS) ∅ -∗ £ 1 ={⊤}=∗ A.restart limits Stores L' := by
+  unfold App.restart
+  iintro ⟨Hgs, %names, #Hinvs⟩
+  imodintro
+  isplitl [Hgs]
+  · icases (A.invariants_iff limits Stores names).mp $$ Hinvs with ⟨#Hhttp, #Happ, #Hdb⟩
+    iapply proof names sameContext $$ Hhttp Happ Hdb Hgs
+  · iintro %L' - - Hgs -
+    imodintro
+    iframe Hgs
+    iexists names
+    iapply A.invariants_next limits Stores names hG.goose_localGS L' $$ Hinvs
+
 /-- If the state of the application `A` is in the database, and `program` is proved with what
 holds across crashes, the invariants of the framework, of `A` and of the database, then in each
 execution of `program` with crashes the HTTP history of all its runs is what clients see of a
@@ -244,23 +273,8 @@ theorem App.adequacy_database_crash (A : App) [Pos.Countable A.State] [Pos.Count
       iapply ofApp_wire_good A names limits $$ Hhttp Happ Hw
   -- every run: the program, and the invariants for the next run
   have run [hG : HeapGS .hasLC serverGF]
-      (sameContext : hG.goose_localGS.goose_go_local_context = σ.goState.goLctx) :
-      ⊢@{IProp serverGF} A.restart limits Stores hG.goose_localGS ={⊤}=∗
-        WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} ∗
-        ∀ L' : GooseLocalGS serverGF, crashed (hC := hG.goose_localGS.goose_crashGS) -∗
-          extsCrashStart hG.goose_localGS L' -∗
-          ownGoState (hG := L'.goose_go_stateGS) ∅ -∗ £ 1 ={⊤}=∗ A.restart limits Stores L' := by
-    unfold App.restart
-    iintro ⟨Hgs, %names, #Hinvs⟩
-    imodintro
-    isplitl [Hgs]
-    · icases (A.invariants_iff limits Stores names).mp $$ Hinvs with ⟨#Hhttp, #Happ, #Hdb⟩
-      iapply proof names (sameContext.trans start.goLctx) $$ Hhttp Happ Hdb Hgs
-    · iintro %L' - - Hgs -
-      imodintro
-      iframe Hgs
-      iexists names
-      iapply A.invariants_next limits Stores names hG.goose_localGS L' $$ Hinvs
+      (sameContext : hG.goose_localGS.goose_go_local_context = σ.goState.goLctx) :=
+    A.restart_run limits program Stores proof (sameContext.trans start.goLctx)
   refine ⟨?_, ?_⟩
   · refine goose_crash_invariance (GF := serverGF) (n + 1) (n + 2) program σ g
       (fun w => Wf (httpOf limits (extGlobal tcpExt w)) ∧

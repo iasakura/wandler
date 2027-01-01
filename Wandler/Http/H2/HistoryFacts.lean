@@ -586,6 +586,7 @@ theorem Tracks.sends {connection : Conn} {state : State hpack.Table} {piece : Pi
   cases sends with
   | settings allowed => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
   | settingsAck started pending => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
+  | interim started may isBlock => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
   | responseHead started answers isNone isBlock isResponse =>
     rw [sentEvent_head, ← sentEvent_nil connection]
     exact old.silent (fun _ h => h) (changed isNone nofun nofun)
