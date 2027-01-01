@@ -43,7 +43,8 @@ nothing here is about them.
 server adds the type `text/plain` to a response without one, and sends the response to a `HEAD`
 request without its body (`Wandler/Framework/Wire.lean`). By
 `httpInv_good`, every history of the server is then well-formed and is the history on the wire of
-one that `C.inv` accepts.
+one that `C.inv` accepts. By `httpInv_good_parts`, a response of which only a part has left, because
+the connection was lost or the server crashed, was one that `C.inv` would have accepted then.
 
 `Serve` speaks only HTTP/1.1, so `C` may rely on its order (`OrderedContract`). An application
 with a `Contract`, which does not, is served as `C.toOrdered`.

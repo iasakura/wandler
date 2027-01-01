@@ -79,7 +79,7 @@ of these relations that Wandler supports.
 | A response has one `Date` field, the time that the clock showed, in the format of RFC 9110 (`render_date` in `Wandler/Http/DateAgree.lean`, `httpDate_imfFixdate` in `Wandler/Http/DateFacts.lean`) | proved |
 | Clients cannot make a history ill-formed (`wf_recv`) | proved |
 | What is read from any bytes is in the order of HTTP/1.1 (`inOrder_httpOf`). With `Wf`, this says that a response goes to the oldest unanswered request of its connection (`wf_inOrder_iff`) | proved |
-| The history with the parts of responses (`streamOf` in `Wandler/Http/Stream.lean`): when the head of a response has left, and when bytes of its content have left, also for a response that never becomes complete. Without the parts it is the history of whole messages (`wholeOf_streamOf`), it shows of a response what is read of it off the bytes (`seen_streamOf`), a complete response is its head and the content that left before it (`parts_agree`), and the parts are in the order of HTTP/1.1 (`partsInOrder_streamOf`), for any bytes (`Wandler/Http/StreamFacts.lean`). No theorem about a server uses it yet | proved |
+| The history with the parts of responses (`streamOf` in `Wandler/Http/Stream.lean`): when the head of a response has left, and when bytes of its content have left, also for a response that never becomes complete. Without the parts it is the history of whole messages (`wholeOf_streamOf`), it shows of a response what is read of it off the bytes (`seen_streamOf`), a complete response is its head and the content that left before it (`parts_agree`), and the parts are in the order of HTTP/1.1 (`partsInOrder_streamOf`), for any bytes (`Wandler/Http/StreamFacts.lean`) | proved |
 | For HTTP/2: the meaning of a block of compressed header fields (HPACK, RFC 7541) is a relation, `IsFieldBlock`. A block has at most one meaning (`IsFieldBlock.unique`), a decoder in Lean finds it (`decode_iff`), and what an encoder in Lean writes reads back as itself (`encode_ok`) | proved |
 | The Go package `hpack` does the same: its decoder accepts a block exactly if the specification does, and returns what the block says. If that is larger than the limit of the caller, it says so instead, and its table is still right for the next block, so that a server can refuse the request and keep the connection. Its encoder writes the block of the Lean one (`Wandler/Proof/Hpack.lean`) | proved |
 | HTTP/2 frames, as relations that follow RFC 9113 rule by rule (`Wandler/Http/H2/Frame.lean`): bytes are at most one frame, a frame has a layout or one of the errors of layout that the RFC names, and what a sender writes is read back (`Wandler/Http/H2/FrameFacts.lean`) | proved |
@@ -122,6 +122,7 @@ of these relations that Wandler supports.
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model, with a `Content-Type` where its responses have none, and the responses to `HEAD` requests sent without their bodies (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` and `App.adequacy_snapshot` in `Wandler/SnapKv/Adequacy.lean` for a program that also uses a database, and `App.adequacy_clock` in `Wandler/App/ClockAdequacy.lean` for one that uses the clock) | proved |
 | The same for a server that crashes and starts again, if the state of its model is in the database: the history of all its runs together is what clients see of one of the model (`App.adequacy_database_crash`, from `goose_crash_invariance` in `Wandler/App/CrashInvariance.lean`) | proved |
 | The same for several servers that all use one database, each of which may crash and start again: the history of all of them together is what clients see of one of the model (`App.adequacy_database_nodes` in `Wandler/Kv/Nodes.lean`, from `goose_dist_crash_invariance` in `Wandler/App/NodesInvariance.lean`) | proved |
+| The same for responses that never become complete, because the connection is lost or the server crashes: whatever has left of a response is the beginning of one that the model could have given when the last of it left (`PartsFit` in `Wandler/Http/Parts.lean`; `App.adequacy_parts`, `App.adequacy_database_parts`, `App.adequacy_database_crash_parts`, `App.adequacy_database_nodes_parts`, `App.adequacy_snapshot_parts`, `App.adequacy_clock_parts` and `App.adequacy_dial_parts`, beside the theorems without `_parts`). For `Serve` only | proved |
 | The same for programs that call `ServeAll`, whose clients speak HTTP/1.1 or HTTP/2: the history is then `historyOf` (`App.adequacy_all` in `Wandler/App/ServerAll.lean`; `App.adequacy_database_all`, `App.adequacy_database_crash_all` and `App.adequacy_database_nodes_all` in `Wandler/Kv/ServerAll.lean`). Each of these comes from the same proof as the theorem for `Serve`, for any `HttpServer` (`Wandler/App/Server.lean`) | proved |
 | A model with smaller actions has only histories of a model whose actions they carry out (`produces_of_implements` in `Wandler/App/Layers.lean`) | proved |
 | A database with snapshot isolation as a model: transactions that write every key they read, tried again a limited number of times, are single actions that may fail (`Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`). Others need not be (write skew, `Wandler/Examples/WriteSkew.lean`). A commit whose outcome the database does not tell, and a read that fails, are in the model | proved |
@@ -157,7 +158,12 @@ theorem plan_needs_alice (execution : Execution program history threads machine)
       login.body = ascii "a-secret"
 ```
 
-It is about bodies. The model lets the server choose any unused token, so it does not say that a
+It is about responses that leave completely. `plan_needs_alice_shown` says the same of a response of
+which a client has only a part, because the connection was lost: Alice logs in before the first byte
+of the document leaves. For `cmd/docsdb` this also covers the responses that a crash cut off
+(`content_needs_login_shown`).
+
+Both are about bodies. The model lets the server choose any unused token, so it does not say that a
 token tells nothing about the document (`login_may_return_content`).
 
 ## Layout
@@ -205,8 +211,9 @@ their numbers), then read `Wandler/Http/Supported.lean` and the statements of th
 `Wandler/Http/Agree.lean` and `Wandler/Http/Unique.lean`. The parsers in `Wandler/Http/Message.lean`
 and their proofs need no review. For the date and the type of a response, read
 `Wandler/Http/Date.lean`, `render_date` in `Wandler/Http/DateAgree.lean`, and `Response.onWire`.
-For applications,
-read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
+For the responses of which a client has
+only a part, read the definitions in `Wandler/Http/Stream.lean` and `Wandler/Http/Parts.lean`.
+For applications, read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
 `Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`, and
 for which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
 `Wandler/App/Adequacy.lean` and the last section of `Wandler/Examples/DocsServer.lean`. For the

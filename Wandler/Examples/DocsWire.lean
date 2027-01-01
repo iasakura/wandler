@@ -49,6 +49,34 @@ theorem document_needs_login_onWire (login : settings.loginOf = loginOf)
   exact ⟨doc, by rw [sent]; exact content, loginId, loginRequest, user, password, reader, right,
     mem_wire_req.2 arrived, asks⟩
 
+/-- `document_needs_login_onWire`, for what a client has of a response, also of one that never
+becomes complete. What has left of the body when `now` leaves, `shownOf before requestId ++ now`, is
+the beginning of the content of a document, unless it may be the beginning of another body. And one
+who could read that document from the start has logged in with the right password before. -/
+theorem document_needs_login_shown (login : settings.loginOf = loginOf)
+    (token : settings.tokenOf = tokenOf)
+    (noTokens : ∀ token user, settings.initial.tokenStatus token ≠ .valid user)
+    {stream before after : List StreamEvent} {requestId : ReqId} {now : Bytes}
+    (fits : PartsFit (docApp settings docProcedure).ProducesOnWire stream)
+    (sent : stream = before ++ .data requestId now :: after)
+    (notFixed : ∀ fixed ∈ fixedBodies, ¬ shownOf before requestId ++ now <+: fixed)
+    (notRefused : ∀ why, ¬ shownOf before requestId ++ now <+: (Response.refusal why).body) :
+    ∃ doc, shownOf before requestId ++ now <+: settings.initial.content doc ∧
+      ∃ (loginId : ReqId) (loginRequest : Request) (user : UserName) (password : Password),
+        user ∈ settings.initial.readersOf doc ∧ settings.passwordOf user = some password ∧
+        .req loginId loginRequest ∈ wholeOf before ∧
+        loginOf loginRequest = some (user, password) := by
+  obtain ⟨response, produces, -, begins⟩ := fits before _ after sent
+  obtain ⟨doc, content, found⟩ :=
+    document_needs_login_onWire (after := []) login token noTokens produces
+      (fun fixed => notFixed _ fixed begins)
+      (by rintro why rfl; exact notRefused why begins)
+      (fun empty => by
+        rw [empty, List.prefix_nil] at begins
+        exact absurd (by rw [begins]; exact List.nil_prefix)
+          (notFixed (ascii "Forbidden\n") (by simp [fixedBodies])))
+  exact ⟨doc, content ▸ begins, found⟩
+
 /-- `no_get_after_logout`, for what clients see. -/
 theorem no_get_after_logout_onWire
     {beforeResponse between afterArrival later : List Event}

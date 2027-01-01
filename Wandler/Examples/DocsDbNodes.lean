@@ -55,6 +55,19 @@ theorem nodes_adequate (execution : DbNodesExecution program store history syste
   letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
   exact wp_program store names
 
+/-- `nodes_adequate`, for the parts of responses. Whatever a client has of a response, also of one
+that the crash of a node or a lost connection cut off, is the beginning of a response that the
+model could have given when the last of it left. -/
+theorem nodes_parts (execution : DbNodesExecution program store history system) :
+    PartsFit (docsApp store).ProducesOnWire (streamOf Limits.default history) := by
+  refine (docsApp store).adequacy_database_nodes_parts Limits.default program store
+    (Docs.Stores (Docs.settingsOf store)) (Docs.stores_stateOf store)
+    (fun {hG} names sameContext => ?_) execution
+  obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
+  cases sameContext
+  letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
+  exact wp_program store names
+
 /-- What clients see of all the nodes together is what the framework promises to every application
 (`Wf`), the order of HTTP/1.1 (`InOrder`) and what the model allows (`App.ProducesOnWire`), for
 the passwords, documents, readers and sessions that the database holds when the nodes first
@@ -94,6 +107,26 @@ theorem nodes_content_needs_login (execution : DbNodesExecution program store hi
   obtain ⟨⟨_, produces⟩, -⟩ := nodes_adequate execution
   rw [sent] at produces
   exact content_needs_login_of_produces noSessions produces notFixed notRefused notHead
+
+/-- `nodes_content_needs_login`, for what a client has of a response, whether or not the response
+ever becomes complete: the connection may be lost after any byte, and the node may crash. -/
+theorem nodes_content_needs_login_shown
+    (execution : DbNodesExecution program store history system)
+    (noSessions : ∀ token : Docs.Token, store !! (ascii "sessions", token) = none)
+    {before after : List StreamEvent} {requestId : ReqId} {now : Bytes}
+    (sent : streamOf Limits.default history = before ++ .data requestId now :: after)
+    (notFixed : ∀ fixed ∈ Docs.fixedBodies, ¬ shownOf before requestId ++ now <+: fixed)
+    (notRefused : ∀ why, ¬ shownOf before requestId ++ now <+: (Response.refusal why).body) :
+    ∃ doc : Docs.DocName,
+      shownOf before requestId ++ now <+: (store !! (ascii "contents", doc)).getD [] ∧
+      ∃ (loginId : ReqId) (login : Wandler.Request) (user : Docs.UserName)
+        (password : Docs.Password),
+        (store !! (ascii "readers/" ++ doc, user)).isSome ∧
+        store !! (ascii "passwords", user) = some password ∧
+        .req loginId login ∈ wholeOf before ∧
+        login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user] ∧
+        login.body = password :=
+  content_needs_login_of_parts noSessions (nodes_parts execution) sent notFixed notRefused
 
 /-- Once the response to a logout has left a node, a GET request that arrives later with the same
 token does not succeed, at that node or at another, in the same run or in a later one. -/

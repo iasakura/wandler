@@ -78,6 +78,38 @@ theorem ofApp_wire_produces (history : List Event) :
   ipureintro
   exact ⟨_, ⟨trace, state, _, Hrun, HT⟩, Hwire⟩
 
+/-- What the contract of `A` accepts on the wire is what clients may see of a server for `A`. -/
+theorem ofApp_wire_possible {history : List Event}
+    (possible : (Contract.ofApp (GF := GF) A names).toOrdered.onWire.Possible history) :
+    A.ProducesOnWire history := by
+  refine possible _ ?_
+  rw [onWire_inv, Contract.toOrdered_inv]
+  iintro ⟨%answers, Hanswers, %Hwire⟩
+  rw [ofApp_inv]
+  icases Hanswers with ⟨Hh, #Happ⟩
+  iapply ofApp_wire_produces A names history $$ Happ
+  inext
+  iexists answers
+  rw [ofApp_inv]
+  iframe Hh Happ
+  ipureintro; exact Hwire
+
+/-- `ofApp_wire_good`, with the parts of responses: each belongs to a response that the model could
+have given at that moment, as clients see it. -/
+theorem ofApp_wire_good_parts (limits : Limits) (networkHistory : List NetEvent) :
+    ⊢ httpInv (GF := GF) limits (Contract.ofApp A names).toOrdered.onWire -∗
+      A.isApp names -∗
+      tcpHalf (extGlobalGS tcpExt) networkHistory ={⊤, ∅}=∗
+      ⌜(Wf (httpOf limits networkHistory) ∧ A.ProducesOnWire (httpOf limits networkHistory)) ∧
+        PartsFit A.ProducesOnWire (streamOf limits networkHistory)⌝ := by
+  iintro #Hinv #Happ Hnet
+  imod httpInv_good_parts limits _ A.ProducesOnWire ∅ networkHistory $$ Hinv [] Hnet with %good
+  · rw [onWire_inv, Contract.toOrdered_inv]
+    iapply ofApp_wire_produces A names $$ Happ
+  imodintro
+  ipureintro
+  exact ⟨good.1, good.2.mono fun _ => ofApp_wire_possible A names⟩
+
 /-- At any moment, the HTTP history computed from the network's record is well-formed, and it is
 what clients see of a history that the model `A` produces. -/
 theorem ofApp_wire_good (limits : Limits) (networkHistory : List NetEvent) :

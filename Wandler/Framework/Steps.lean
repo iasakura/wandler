@@ -118,6 +118,28 @@ theorem inv_response {H : List Event} {c : Conn} {n : Nat} {v : Response}
     subst hv
     iapply C.on_refuse H ⟨c, n⟩ why wf order hm $$ HC
 
+/-- Whoever may send the response `v` knows that the application would accept it now: what follows
+from its invariant for the history with `v` is true. Nothing is given up to know it. -/
+theorem inv_possible {H : List Event} {c : Conn} {n : Nat} {v : Response}
+    (m : Except Refusal Request)
+    (wf : Wf (H ++ [.resp ⟨c, n⟩ v])) (order : InOrder (H ++ [.resp ⟨c, n⟩ v]))
+    (hm : inEvent c n m ∈ H) :
+    ⊢ C.inv H -∗ C.owed ⟨c, n⟩ v m ={⊤ ∖ ↑httpN}=∗
+      C.inv H ∗ C.owed ⟨c, n⟩ v m ∗ ⌜C.Possible (H ++ [.resp ⟨c, n⟩ v])⌝ := by
+  by_cases possible : C.Possible (H ++ [.resp ⟨c, n⟩ v])
+  · iintro HC Howed
+    imodintro
+    iframe HC Howed
+    ipureintro; exact possible
+  · -- a false fact would follow: then the response could not be owed
+    unfold OrderedContract.Possible at possible
+    obtain ⟨fact, possible⟩ := Classical.not_forall.1 possible
+    obtain ⟨follows, false⟩ := Classical.not_imp.1 possible
+    iintro HC Howed
+    imod inv_response C m wf order hm $$ HC Howed with HC
+    imod follows $$ HC with %fact
+    exact absurd fact false
+
 variable (γ : GName)
 
 /-- Accepting a connection: whoever accepts it owns it. If it fails, nothing happens. -/
@@ -129,7 +151,7 @@ theorem http_accept :
   unfold httpInvAt httpState
   iintro #Hinv
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, >%Hparts, HC⟩, Hclose⟩
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hmask
   iexists h
@@ -141,7 +163,7 @@ theorem http_accept :
     · inext
       iexists h, M
       iframe Hh HM HC
-      ipureintro; exact ⟨Ht, Hwf⟩
+      ipureintro; exact ⟨Ht, Hwf, Hparts⟩
     imodintro
     itrivial
   iintro %c %Hc Hh
@@ -161,6 +183,8 @@ theorem http_accept :
         simp [NetEvent.conn, received_append, sent_append, received, sent, Hc.received, Hc.sent])
     isplitr
     · ipureintro; exact wf_accept c Hwf
+    isplitr
+    · ipureintro; exact partsFit_other (by simp) Hparts
     · rw [httpOf_snoc, show eventsAt limits h (.accept c) = [] from rfl, List.append_nil]
       iexact HC
   imodintro
@@ -187,7 +211,7 @@ theorem http_recv (c : Conn) (rs ss : Bytes) :
   unfold httpInvAt httpState ownConn
   iintro #Hinv Hc Hlc
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, >%Hparts, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
   obtain ⟨hrs, hss⟩ := tracks_owned Ht HM
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
@@ -201,7 +225,7 @@ theorem http_recv (c : Conn) (rs ss : Bytes) :
     · inext
       iexists h, M
       iframe Hh HM HC
-      ipureintro; exact ⟨Ht, Hwf⟩
+      ipureintro; exact ⟨Ht, Hwf, Hparts⟩
     imodintro
     iexact Hc
   · iintro %d Hh
@@ -226,6 +250,8 @@ theorem http_recv (c : Conn) (rs ss : Bytes) :
           simp [NetEvent.conn, received_append, sent_append, received, sent, hrs, hss])
       isplitr
       · ipureintro; exact Hwf'
+      isplitr
+      · ipureintro; exact partsFit_other (by simp) Hparts
       · iexact HC
     imodintro
     iframe Hc Hgiven
@@ -240,7 +266,7 @@ theorem http_turn (c : Conn) (rs buf ss : Bytes) (n : Nat) (told : Bool) (r : Re
   unfold httpInvAt httpState ownConn
   iintro #Hinv Hc Hq Hlc
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, >%Hparts, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
   obtain ⟨hrs, hsent⟩ := tracks_owned Ht HM
   have hmem : inEvent c n (.ok r) ∈ httpOf limits h :=
@@ -255,7 +281,7 @@ theorem http_turn (c : Conn) (rs buf ss : Bytes) (n : Nat) (told : Bool) (r : Re
   · inext
     iexists h, M
     iframe Hh HM HC
-    ipureintro; exact ⟨Ht, Hwf⟩
+    ipureintro; exact ⟨Ht, Hwf, Hparts⟩
   imodintro
   iframe Hc Hpre
 
@@ -274,12 +300,24 @@ theorem http_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
   unfold httpInvAt httpState ownConn
   iintro #Hinv Hc Howed Hlc
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, >%Hparts, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
   obtain ⟨hrs, hsent⟩ := tracks_owned Ht HM
   have Ht' : Tracks (M.insert c (rs, ss ++ a ++ d)) (h ++ [.send c d]) :=
     Ht.other (e := .send c d) (by
       simp [NetEvent.conn, received_append, sent_append, received, sent, hrs, hsent])
+  have hreq : requestsOn limits c h = messages (parseRequest limits) parseRequest_stable.lt rs := by
+    unfold requestsOn; rw [hrs]
+  have hss' : Sent limits (received c h) buf ss n told := by rw [hrs]; exact hss
+  have hresp : (responsesOn limits c h).length = n :=
+    responsesOn_length hsent hss' hbuf (b := d ++ b) (by simpa using hr) (by simp [hd])
+  have Hwf' := wf_resp (v := v) Hwf (by
+    rw [hresp, hreq]; exact (List.getElem?_eq_some_iff.1 hm).1)
+  rw [hresp] at Hwf'
+  have Horder' : InOrder (httpOf limits h ++ [.resp ⟨c, n⟩ v]) :=
+    (inOrder_snoc _ _).2 ⟨inOrder_httpOf limits h, by
+      rw [← hresp, InPlace, (answered_httpOf c h Hwf).1]⟩
+  have hmem := inEvent_mem limits c h n m (by rw [hreq]; exact hm)
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hmask
   iexists h
@@ -287,24 +325,15 @@ theorem http_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
   iintro Hh
   imod Hmask
   imod Perennial.ghost_map_update ((rs, ss ++ a ++ d) : Bytes × Bytes) $$ HM Hc with ⟨HM, Hc⟩
-  have hreq : requestsOn limits c h = messages (parseRequest limits) parseRequest_stable.lt rs := by
-    unfold requestsOn; rw [hrs]
-  have hss' : Sent limits (received c h) buf ss n told := by rw [hrs]; exact hss
+  -- the parts that the piece adds
+  imod lc_fupd_elim_later $$ Hlc HC with HC
+  imod inv_possible C m Hwf' Horder' hmem $$ HC Howed with ⟨HC, Howed, %possible⟩
+  have Hparts' := partsFit_send hsent hss' hbuf hr hd Hwf possible Hparts
   by_cases hlast : b = []
   · -- the last piece
     subst hlast
     rw [List.append_nil] at hr
     have heq := httpOf_send_last hsent hss' hbuf hr hd Hwf
-    have hresp : (responsesOn limits c h).length = n :=
-      responsesOn_length hsent hss' hbuf hr hd
-    have hlt : (responsesOn limits c h).length < (requestsOn limits c h).length := by
-      rw [hresp, hreq]; exact (List.getElem?_eq_some_iff.1 hm).1
-    have Hwf' := wf_resp (v := v) Hwf hlt
-    rw [hresp] at Hwf'
-    have Horder' := inOrder_httpOf limits (h ++ [.send c d])
-    rw [heq] at Horder'
-    have hmem := inEvent_mem limits c h n m (by rw [hreq]; exact hm)
-    imod lc_fupd_elim_later $$ Hlc HC with HC
     imod inv_response C m Hwf' Horder' hmem $$ HC Howed with HC
     imod Hclose $$ [Hh HM HC] with -
     · inext
@@ -312,7 +341,7 @@ theorem http_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
       iframe Hh HM
       rw [heq]
       iframe HC
-      ipureintro; exact ⟨Ht', Hwf'⟩
+      ipureintro; exact ⟨Ht', Hwf', Hparts'⟩
     imodintro
     iframe Hc
     ileft; ipureintro; rfl
@@ -324,7 +353,7 @@ theorem http_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
       iframe Hh HM
       rw [heq]
       iframe HC
-      ipureintro; exact ⟨Ht', Hwf⟩
+      ipureintro; exact ⟨Ht', Hwf, Hparts'⟩
     imodintro
     iframe Hc
     iright; iexact Howed
@@ -339,13 +368,14 @@ theorem http_continue (c : Conn) (rs buf ss a d b : Bytes) (n : Nat)
   unfold httpInvAt httpState ownConn
   iintro #Hinv Hc
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, >%Hparts, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
   obtain ⟨hrs, hsent⟩ := tracks_owned Ht HM
   have Ht' : Tracks (M.insert c (rs, ss ++ a ++ d)) (h ++ [.send c d]) :=
     Ht.other (e := .send c d) (by
       simp [NetEvent.conn, received_append, sent_append, received, sent, hrs, hsent])
   have heq := httpOf_send_continue (d := d) hsent (by rw [hrs]; exact hss) expects whole
+  have same := streamOf_send_continue (d := d) hsent (by rw [hrs]; exact hss) expects whole
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hmask
   iexists h
@@ -357,9 +387,9 @@ theorem http_continue (c : Conn) (rs buf ss a d b : Bytes) (n : Nat)
   · inext
     iexists h ++ [.send c d], M.insert c (rs, ss ++ a ++ d)
     iframe Hh HM
-    rw [heq]
+    rw [heq, same]
     iframe HC
-    ipureintro; exact ⟨Ht', Hwf⟩
+    ipureintro; exact ⟨Ht', Hwf, Hparts⟩
   imodintro
   iexact Hc
 
@@ -370,7 +400,7 @@ theorem http_close (c : Conn) :
   unfold httpInvAt httpState
   iintro #Hinv
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, >%Hparts, HC⟩, Hclose⟩
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hmask
   iexists h
@@ -394,7 +424,7 @@ theorem http_close (c : Conn) :
       iframe Hh HM
       rw [httpOf_snoc, show eventsAt limits h (.close c) = [] from rfl, List.append_nil]
       iframe HC
-      ipureintro; exact ⟨Ht', Hwf⟩
+      ipureintro; exact ⟨Ht', Hwf, partsFit_other (by simp) Hparts⟩
     imodintro
     itrivial
   · rw [ite_eq_right ho]
@@ -402,7 +432,7 @@ theorem http_close (c : Conn) :
     · inext
       iexists h, M
       iframe Hh HM HC
-      ipureintro; exact ⟨Ht, Hwf⟩
+      ipureintro; exact ⟨Ht, Hwf, Hparts⟩
     imodintro
     itrivial
 

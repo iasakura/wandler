@@ -12,6 +12,7 @@ module
 
 public import Wandler.Http.History
 public import Wandler.Http.Render
+public import Wandler.Http.Stream
 
 @[expose] public section
 
@@ -558,22 +559,26 @@ theorem Renders.answer {method : Bytes} {v : Response} {bytes : Bytes}
 
 /-- `ss` is `n` whole responses, to the first `n` messages of `rs`, and then `continueResponse` if
 `told`. `buf` is what follows these messages. What follows `ss` is read afresh, as the answers to
-the messages of `buf`, whatever arrives later. -/
+the messages of `buf`, whatever arrives later: by `httpOf`, which reads `responses`, and by
+`streamOf`, which reads `seenAll`. -/
 structure Sent (limits : Limits) (rs buf ss : Bytes) (n : Nat) (told : Bool) : Prop where
   read : ∃ read : List Response, read.length = n ∧
-    ∀ later x, responses (turns limits (rs ++ later)) (ss ++ x) =
-      read.map some ++ responses (turns limits (buf ++ later)) (interim told ++ x)
+    (∀ later x, responses (turns limits (rs ++ later)) (ss ++ x) =
+      read.map some ++ responses (turns limits (buf ++ later)) (interim told ++ x)) ∧
+    ∀ later x, seenAll (turns limits (rs ++ later)) (ss ++ x) =
+      read.map .complete ++ seenAll (turns limits (buf ++ later)) (interim told ++ x)
   may : told = true → expectsContinue limits buf = true
 
 theorem sent_nil : Sent limits [] [] [] 0 false :=
-  ⟨⟨[], rfl, fun _ _ => rfl⟩, by simp⟩
+  ⟨⟨[], rfl, fun _ _ => rfl, fun _ _ => rfl⟩, by simp⟩
 
 /-- More bytes are received. -/
 theorem Sent.recv {rs buf ss : Bytes} {n : Nat} {told : Bool}
     (h : Sent limits rs buf ss n told) (d : Bytes) :
     Sent limits (rs ++ d) (buf ++ d) ss n told := by
-  obtain ⟨⟨read, hn, h⟩, may⟩ := h
-  exact ⟨⟨read, hn, fun later x => by rw [List.append_assoc, List.append_assoc, h]⟩,
+  obtain ⟨⟨read, hn, h, parts⟩, may⟩ := h
+  exact ⟨⟨read, hn, fun later x => by rw [List.append_assoc, List.append_assoc, h],
+      fun later x => by rw [List.append_assoc, List.append_assoc, parts]⟩,
     fun t => expectsContinue_append d (may t)⟩
 
 /-- What follows `ss` is read as the answer to the first message of `buf`. -/
@@ -586,7 +591,7 @@ theorem Sent.after {rs buf ss : Bytes} {n : Nat} {told : Bool} {m : Except Refus
       ∀ a v, parseAnswer (methodOf m) (expectsContinue limits buf) (interim told ++ a) =
           .done v [] →
         responses (turns limits rs) (ss ++ a) = read.map some ++ [some v] := by
-  obtain ⟨⟨read, hn, h⟩, -⟩ := h
+  obtain ⟨⟨read, hn, h, -⟩, -⟩ := h
   obtain ⟨l, hl⟩ := turns_head hm
   refine ⟨read, hn, fun a ha => ?_, fun a v ha => ?_⟩
   all_goals
@@ -598,7 +603,7 @@ theorem Sent.after {rs buf ss : Bytes} {n : Nat} {told : Bool} {m : Except Refus
 /-- The bytes sent so far are `n` responses. -/
 theorem Sent.length {rs buf ss : Bytes} {n : Nat} {told : Bool}
     (h : Sent limits rs buf ss n told) : (responses (turns limits rs) ss).length = n := by
-  obtain ⟨⟨read, hn, h⟩, may⟩ := h
+  obtain ⟨⟨read, hn, h, -⟩, may⟩ := h
   have h := h [] []
   rw [List.append_nil, List.append_nil, List.append_nil, List.append_nil] at h
   have none : responses (turns limits buf) (interim told) = [] := by
@@ -612,19 +617,24 @@ theorem Sent.next {rs buf rest ss : Bytes} {n : Nat} {told : Bool} {r : Request}
     {bytes : Bytes} (h : Sent limits rs buf ss n told)
     (hbuf : parseRequest limits buf = .done r rest) (hr : Renders r.method v bytes) :
     Sent limits rs rest (ss ++ bytes) (n + 1) false := by
-  obtain ⟨⟨read, hn, h⟩, may⟩ := h
-  refine ⟨⟨read ++ [v], by simp [hn], fun later x => ?_⟩, by simp⟩
-  rw [List.append_assoc, h, turns_done (parseRequest_stable.done later hbuf),
-    expectsContinue_decided later (by rw [hbuf]; simp), responses,
-    show methodOf (.ok r) = r.method from rfl, hr.answer may x]
-  simp [interim]
+  obtain ⟨⟨read, hn, h, parts⟩, may⟩ := h
+  refine ⟨⟨read ++ [v], by simp [hn], fun later x => ?_, fun later x => ?_⟩, by simp⟩
+  · rw [List.append_assoc, h, turns_done (parseRequest_stable.done later hbuf),
+      expectsContinue_decided later (by rw [hbuf]; simp), responses,
+      show methodOf (.ok r) = r.method from rfl, hr.answer may x]
+    simp [interim]
+  · rw [List.append_assoc, parts, turns_done (parseRequest_stable.done later hbuf),
+      expectsContinue_decided later (by rw [hbuf]; simp), seenAll,
+      show methodOf (.ok r) = r.method from rfl, hr.answer may x]
+    simp [interim]
 
 /-- `continueResponse` is sent. -/
 theorem Sent.tell {rs buf ss : Bytes} {n : Nat} (h : Sent limits rs buf ss n false)
     (expects : expectsContinue limits buf = true) :
     Sent limits rs buf (ss ++ continueResponse) n true := by
-  obtain ⟨⟨read, hn, h⟩, -⟩ := h
-  exact ⟨⟨read, hn, fun later x => by rw [List.append_assoc, h]; rfl⟩, fun _ => expects⟩
+  obtain ⟨⟨read, hn, h, parts⟩, -⟩ := h
+  exact ⟨⟨read, hn, fun later x => by rw [List.append_assoc, h]; rfl,
+    fun later x => by rw [List.append_assoc, parts]; rfl⟩, fun _ => expects⟩
 
 /-- The answer to bytes that are refused. -/
 theorem renders_refusal (why : Refusal) (now : Nat) :
@@ -709,7 +719,7 @@ theorem httpOf_send_continue {b : Bytes} (hs : sent c h = ss ++ a)
     (hsent : Sent limits (received c h) buf ss n false)
     (expects : expectsContinue limits buf = true) (whole : a ++ d ++ b = continueResponse) :
     httpOf limits (h ++ [.send c d]) = httpOf limits h := by
-  obtain ⟨⟨read, hn, hread⟩, -⟩ := hsent
+  obtain ⟨⟨read, hn, hread, -⟩, -⟩ := hsent
   have same (x : Bytes) (hx : x <+: continueResponse) :
       responses (turns limits (received c h)) (ss ++ x) = read.map some := by
     have := hread [] x
