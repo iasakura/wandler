@@ -17,7 +17,7 @@ func TestExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := &document{content: "the plan", mu: new(sync.Mutex)}
-	go wandler.Serve(tcp.AddListener(l), d)
+	go wandler.Serve(tcp.AddListener(l), d, wandler.Config{})
 	check := func(status int, body string) {
 		t.Helper()
 		resp, err := http.Get("http://" + l.Addr().String())

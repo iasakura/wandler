@@ -113,7 +113,9 @@ const readSize uint64 = 16384
 //
 // Serve waits as long as a handler runs. A program that does not want that can end before Serve
 // returns.
-func Serve(l uint64, h Handler) {
+//
+// config has the limits on the requests. Requests that exceed them are refused, and h does not get them.
+func Serve(l uint64, h Handler, config Config) {
 	s := newServer()
 	for {
 		number, ok := tcp.Accept(l)
@@ -121,17 +123,17 @@ func Serve(l uint64, h Handler) {
 			break
 		}
 		c := s.start(number)
-		go s.serveConn(c, h)
+		go s.serveConn(c, h, config)
 	}
 	s.stop()
 }
 
 // serveConn answers the requests that arrive on c one after the other, until the client or
 // the server ends the connection.
-func (s *server) serveConn(c *conn, h Handler) {
+func (s *server) serveConn(c *conn, h Handler, config Config) {
 	defer s.finish(c)
 	addr := tcp.RemoteAddr(c.number)
-	reader := &requestReader{}
+	reader := newReader(config)
 	for {
 		verdict, r := reader.next()
 		if verdict == needMore {

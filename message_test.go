@@ -14,7 +14,7 @@ import (
 // parseRequest reads the first request of a stream that arrives in these pieces. It returns the
 // verdict, the request if there is one, and the bytes after it.
 func parseRequest(pieces ...string) (uint64, *Request, string) {
-	in := &requestReader{}
+	in := newReader(Config{})
 	for i, piece := range pieces {
 		in.add(piece)
 		verdict, r := in.next()
@@ -116,33 +116,36 @@ func TestIsHostPort(t *testing.T) {
 
 func TestLimits(t *testing.T) {
 	head := "GET / HTTP/1.1\r\nHost: x\r\nX: "
-	atLimit := head + strings.Repeat("a", int(maxHead)-len(head)-4) + "\r\n\r\n"
+	atLimit := head + strings.Repeat("a", int(defaultMaxHead)-len(head)-4) + "\r\n\r\n"
 	if v, _, _ := parseRequest(atLimit); v != complete {
-		t.Errorf("a head of maxHead bytes: verdict %d", v)
+		t.Errorf("a head of defaultMaxHead bytes: verdict %d", v)
 	}
 	if v, _, _ := parseRequest(atLimit[:len(atLimit)-4] + "a\r\n\r\n"); v != refused {
-		t.Errorf("a head of maxHead+1 bytes: verdict %d", v)
+		t.Errorf("a head of defaultMaxHead+1 bytes: verdict %d", v)
 	}
-	if v, _, _ := parseRequest(strings.Repeat("a", int(maxHead))); v != refused {
-		t.Errorf("maxHead bytes without an empty line: verdict %d", v)
+	if v, _, _ := parseRequest(strings.Repeat("a", int(defaultMaxHead))); v != needMore {
+		t.Errorf("defaultMaxHead bytes without an empty line: verdict %d", v)
+	}
+	if v, _, _ := parseRequest(strings.Repeat("a", int(defaultMaxHead)+1)); v != refused {
+		t.Errorf("defaultMaxHead+1 bytes without an empty line: verdict %d", v)
 	}
 	post := "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n"
-	if v, _, _ := parseRequest(fmt.Sprintf(post, maxBody)); v != needMore {
-		t.Errorf("a body of maxBody bytes: verdict %d", v)
+	if v, _, _ := parseRequest(fmt.Sprintf(post, defaultMaxBody)); v != needMore {
+		t.Errorf("a body of defaultMaxBody bytes: verdict %d", v)
 	}
-	if v, _, _ := parseRequest(fmt.Sprintf(post, maxBody+1)); v != refused {
-		t.Errorf("a body of maxBody+1 bytes: verdict %d", v)
+	if v, _, _ := parseRequest(fmt.Sprintf(post, defaultMaxBody+1)); v != refused {
+		t.Errorf("a body of defaultMaxBody+1 bytes: verdict %d", v)
 	}
 	if v, _, _ := parseRequest(strings.Replace(post, "%d", "18446744073709551617", 1)); v != refused {
 		t.Errorf("a length that overflows 64 bits: verdict %d", v)
 	}
 	chunked := "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
-	half := fmt.Sprintf("%x\r\n%s\r\n", maxBody/2, strings.Repeat("a", int(maxBody/2)))
-	if v, r, _ := parseRequest(chunked + half + half + "0\r\n\r\n"); v != complete || uint64(len(r.Body)) != maxBody {
-		t.Errorf("chunks of maxBody bytes: verdict %d", v)
+	half := fmt.Sprintf("%x\r\n%s\r\n", defaultMaxBody/2, strings.Repeat("a", int(defaultMaxBody/2)))
+	if v, r, _ := parseRequest(chunked + half + half + "0\r\n\r\n"); v != complete || uint64(len(r.Body)) != defaultMaxBody {
+		t.Errorf("chunks of defaultMaxBody bytes: verdict %d", v)
 	}
 	if v, _, _ := parseRequest(chunked + half + half + "1\r\n"); v != refused {
-		t.Errorf("chunks of maxBody+1 bytes: verdict %d", v)
+		t.Errorf("chunks of defaultMaxBody+1 bytes: verdict %d", v)
 	}
 	if v, _, _ := parseRequest(chunked + "ffffffffffffffff\r\n"); v != refused {
 		t.Errorf("a chunk of 2^64-1 bytes: verdict %d", v)

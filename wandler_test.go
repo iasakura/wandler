@@ -28,7 +28,7 @@ func serve(t *testing.T, h wandler.HandlerFunc) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go wandler.Serve(tcp.AddListener(l), h)
+	go wandler.Serve(tcp.AddListener(l), h, wandler.Config{})
 	return l.Addr().String()
 }
 

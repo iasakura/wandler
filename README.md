@@ -17,7 +17,7 @@ if !ok {
 }
 wandler.Serve(l, wandler.HandlerFunc(func(w *wandler.ResponseWriter, r *wandler.Request) {
 	w.Write("Hello from " + r.Target + "\n")
-}))
+}), wandler.Config{})
 ```
 
 ## The idea

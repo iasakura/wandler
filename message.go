@@ -1,12 +1,5 @@
 package wandler
 
-// Limits on a request; larger ones are refused. They are maxHead and maxBody in
-// Wandler/Http/Message.lean.
-const (
-	maxHead uint64 = 65536
-	maxBody uint64 = 1048576
-)
-
 // A Field is a header field.
 type Field struct {
 	Name  string
@@ -34,8 +27,8 @@ const (
 )
 
 // parseHead reads the start line and the fields. It returns a request without a body, and how
-// the body is delimited: by its length, or by the chunked transfer coding.
-func parseHead(head string) (*Request, uint64, bool, bool) {
+// the body is delimited: by its length, which is at most maxBody, or by the chunked transfer coding.
+func parseHead(head string, maxBody uint64) (*Request, uint64, bool, bool) {
 	line, rest, more, ok := cutLine(head)
 	if !ok {
 		return nil, 0, false, false
@@ -57,7 +50,7 @@ func parseHead(head string) (*Request, uint64, bool, bool) {
 		fields = append(fields, f)
 	}
 	// Only HTTP/1.1 has transfer codings.
-	length, chunked, ok := bodyLength(fields)
+	length, chunked, ok := bodyLength(fields, maxBody)
 	if !ok || chunked && proto != "HTTP/1.1" {
 		return nil, 0, false, false
 	}
@@ -155,8 +148,9 @@ func lookup(fields []Field, name string) (string, uint64) {
 
 // bodyLength says how the body is delimited: by its length, from Content-Length, or, if chunked
 // is true, by the one transfer coding "chunked". Fields that could disagree are refused, not
-// reconciled: two Content-Length fields, or a Content-Length with a Transfer-Encoding.
-func bodyLength(fields []Field) (uint64, bool, bool) {
+// reconciled: two Content-Length fields, or a Content-Length with a Transfer-Encoding. So is a
+// length of more than maxBody.
+func bodyLength(fields []Field, maxBody uint64) (uint64, bool, bool) {
 	coding, codings := lookup(fields, "transfer-encoding")
 	value, lengths := lookup(fields, "content-length")
 	if codings != 0 {
@@ -176,10 +170,11 @@ func bodyLength(fields []Field) (uint64, bool, bool) {
 		if value[i] < '0' || value[i] > '9' {
 			return 0, false, false
 		}
-		n = n*10 + uint64(value[i]-'0')
-		if n > maxBody {
-			return 0, false, false
+		digit := uint64(value[i] - '0')
+		if digit > maxBody || n > (maxBody-digit)/10 {
+			return 0, false, false // n*10 + digit is more than maxBody, or even more than a uint64
 		}
+		n = n*10 + digit
 	}
 	return n, false, true
 }

@@ -4,6 +4,9 @@ package wandler
 // of a chunked body once, and does not look at the data of a body or of a chunk before all of it has
 // arrived. So its time is proportional to the number of bytes, however they are cut into pieces.
 type requestReader struct {
+	// The limits of Config. Longer requests are refused.
+	maxHead uint64
+	maxBody uint64
 	// buf holds the bytes that have arrived and are not read yet.
 	buf []byte
 	// If request is nil, buf starts with the head of the next request, and no empty line starts in
@@ -17,6 +20,14 @@ type requestReader struct {
 	// chunk.
 	chunked bool
 	body    []byte
+}
+
+// newReader returns a reader that has received nothing, with the limits of config.
+func newReader(config Config) *requestReader {
+	return &requestReader{
+		maxHead: orDefault(config.MaxHead, defaultMaxHead),
+		maxBody: orDefault(config.MaxBody, defaultMaxBody),
+	}
 }
 
 // add adds data that has arrived.
@@ -50,7 +61,7 @@ func (in *requestReader) readHead() uint64 {
 	n := uint64(len(in.buf))
 	end, found := headEnd(in.buf, in.searched)
 	if !found {
-		if n >= maxHead {
+		if n > in.maxHead {
 			return refused
 		}
 		if n > 3 {
@@ -58,10 +69,10 @@ func (in *requestReader) readHead() uint64 {
 		}
 		return needMore
 	}
-	if end+4 > maxHead {
+	if end+4 > in.maxHead {
 		return refused
 	}
-	r, length, chunked, ok := parseHead(string(in.buf[:end]))
+	r, length, chunked, ok := parseHead(string(in.buf[:end]), in.maxBody)
 	if !ok {
 		return refused
 	}
@@ -97,7 +108,7 @@ func (in *requestReader) readChunks() (uint64, *Request) {
 			}
 			return complete, in.finish(string(in.body), rest[2:])
 		}
-		if size > maxBody-uint64(len(in.body)) {
+		if size > in.maxBody-uint64(len(in.body)) {
 			return refused, nil
 		}
 		if uint64(len(rest)) < size+2 {
