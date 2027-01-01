@@ -74,6 +74,46 @@ noncomputable instance Row_access_store_Value (l : Loc) (v : github_com.iasakura
 end def_
 end Row
 
+namespace View
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.kv.Assumptions]
+
+noncomputable instance View_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.kv.View where
+  typedPointstoDef l v dq := iprop(
+    "number" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.kv.View go!"number" l) v.number' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance View_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.kv.View github_com.iasakura.wandler.kv.View.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance View_access_load_number (l : Loc) (v : github_com.iasakura.wandler.kv.View) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.kv.View go!"number" l) v.number' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.kv.View go!"number" l) v.number' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance View_access_store_number (l : Loc) (v : github_com.iasakura.wandler.kv.View) (number' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.kv.View go!"number" l) v.number' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.kv.View go!"number" l) number' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with number' := number' } : github_com.iasakura.wandler.kv.View) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end View
+
 end github_com.iasakura.wandler.kv
 end
 end Perennial

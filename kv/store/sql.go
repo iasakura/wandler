@@ -39,7 +39,7 @@ import (
 //   - MySQL and MariaDB with InnoDB: probably, on one server. SERIALIZABLE locks what a
 //     transaction reads until it ends, and with such locks transactions take effect in the
 //     order in which they commit. We found no statement of the makers. Not with replicas that
-//     are read from or failed over to.
+//     are read from or failed over to. View returns an error there (view_sql.go).
 //   - Not CockroachDB, whose makers say that its SERIALIZABLE is not strict: a transaction can
 //     come before one that had ended when it began. Not Oracle, whose SERIALIZABLE is snapshot
 //     isolation, and not TiDB, which has no such level.

@@ -27,17 +27,32 @@ state that the nodes share. The transactions that a node is building are its own
 * `Commit` may also answer that it does not know (`kvUnknown`). Then the transaction is in doubt
   (`KvDb.inDoubt`): the database may commit it at any later step, once, or never. A transaction
   that writes nothing never ends so.
-* A crash of a node ends the transactions that it was building. The database keeps what it
+* `beginView` begins a transaction that only reads, a view (`KvView`). At that step it takes what the
+  database holds, and all that is read in the view is from there, whatever the database commits
+  meanwhile. `getIn`, `listIn` and `rowIn` are `Get`, `list` and `row` in a view. `endView` says
+  whether all went well. A view has no writes, and never fails because of other transactions. It
+  may fail for other reasons, as when a connection is lost. Then `endView` returns false, and what was
+  read in it may be anything.
+* A crash of a node ends the transactions and the views that it was building. The database keeps what it
   holds and the transactions in doubt. A `Commit` that had not answered when the node crashed
   is one that answered that it does not know.
 
-A transaction in doubt is committed, if at all, just before a later `Get`, `list` or `Commit` of a
-node takes effect (`KvDb.Settles`). Nothing else looks at the database, so this is every moment
-that matters.
+The step of `beginView` decides whether the view will fail. In reality that comes out later, but it
+makes no difference to what a program can do. If a view ends well, the execution is one in which the
+step has decided so, and every answer in it is from what the database held at that step. If it does
+not, because it fails, or the node crashes before its end, or it never ends, the execution is one in
+which the step has decided that the view fails, and the model allows any answers. What this is good
+for: a proof about a program that uses a view knows at the step what the view will have shown at its
+end, when the database may hold something else.
 
-What the model assumes of the real database: each `Get`, `list` and `Commit` takes effect at one
-moment after its call, and before its return if it returns with another answer than "unknown"
-(the database is strict serializable for these operations); a `Commit` that failed has written
+A transaction in doubt is committed, if at all, just before a later `Get`, `list`, `beginView` or
+`Commit` of a node takes effect (`KvDb.Settles`). Nothing else looks at the database, so this is every
+moment that matters.
+
+What the model assumes of the real database: each `Get`, `list`, `beginView` and `Commit` takes effect
+at one moment after its call, and before its return if it returns with another answer than "unknown"
+(the database is strict serializable for these operations); a view that ends well has seen what the
+database held at the moment of its `beginView`; a `Commit` that failed has written
 nothing and never will; the database keeps what it has committed; and nothing but the nodes
 changes it. The moments are in one order for all nodes: the database must be strict serializable
 across its connections, not only on each. `kv/store/sql.go` says which settings of which databases
@@ -158,6 +173,25 @@ def KvOpen.change (opened : KvOpen) (t : w64) (change : KvTxn → KvTxn) : KvOpe
   | some txn => <[t := change txn]> opened
   | none => opened
 
+/-- A transaction that only reads. -/
+structure KvView where
+  /-- What the database held when the view began. All that is read in the view is from here. Or
+  `none` if the view will fail. -/
+  sees : Option KvStore
+  /-- The rows that the last `listIn` of the view returned. -/
+  lastRows : List KvRow := []
+
+/-- The views that the program has begun and not ended, by their numbers. -/
+abbrev KvViews : Type := GMap w64 KvView
+
+/-- What the view `n` sees, or `none` if it will fail. -/
+def KvViews.sees (views : KvViews) (n : w64) : Option KvStore := (views !! n).bind (·.sees)
+
+/-- What a node has of its own: the transactions and the views that it has begun and not ended. -/
+structure KvLocal where
+  opened : KvOpen
+  views : KvViews
+
 /-- What `Commit` returns. -/
 def kvFailed : w64 := W64 0
 def kvCommitted : w64 := W64 1
@@ -166,9 +200,9 @@ def kvUnknown : w64 := W64 2
 @[reducible] def kvExt : GooseExt where
   name := "github.com/iasakura/wandler/kv"
   Val := Empty
-  LocalState := KvOpen
+  LocalState := KvLocal
   GlobalState := KvDb
-  localState_inhabited := ⟨∅⟩
+  localState_inhabited := ⟨⟨∅, ∅⟩⟩
   globalState_inhabited := ⟨{ store := ∅ }⟩
 
 section kv
@@ -220,20 +254,48 @@ def KvStep (op : String) (v : val) (opened : KvOpen) (db : KvDb) (e' : Expr)
   | "Abort" => ∃ t : w64, v = #t ∧ opened' = opened.delete t ∧ db' = db ∧ e' = Val #()
   | _ => False
 
+/-- The step of the operation `op` on a view, with argument `v`, when the views `views` are open and
+the database is `db`. Each of them may also wait. -/
+def KvViewStep (op : String) (v : val) (views : KvViews) (db : KvDb) (e' : Expr)
+    (views' : KvViews) (db' : KvDb) : Prop :=
+  (op ∈ ["beginView", "getIn", "listIn", "endView"] ∧
+    views' = views ∧ db' = db ∧ e' = ExternalOp kvExt.name op (Val v)) ∨
+  match op with
+  | "beginView" => v = #() ∧ ∃ (n : w64) (sees : Option KvStore),
+      ((sees = none ∧ db' = db) ∨ (db.Settles db' ∧ sees = some db'.store)) ∧
+      views !! n = none ∧ views' = <[n := { sees }]> views ∧ e' = Val #n
+  | "getIn" => ∃ (n : w64) (table key : GoString) (seen : Option GoString),
+      v = PairV (PairV #n #table) #key ∧ views' = views ∧ db' = db ∧
+      (∀ store, views.sees n = some store → seen = store !! (table, key)) ∧
+      e' = Val (PairV #(seen.getD (go!"")) #seen.isSome)
+  | "listIn" => ∃ (n : w64) (table after : GoString) (limit : w64) (rows : List KvRow),
+      v = PairV (PairV (PairV #n #table) #after) #limit ∧
+      views' = <[n := { sees := views.sees n, lastRows := rows }]> views ∧ db' = db ∧
+      rows.length ≤ limit.toNat ∧
+      (∀ store, views.sees n = some store → store.IsPage ⟨table, after, limit.toNat⟩ rows) ∧
+      e' = Val #(W64 rows.length)
+  | "rowIn" => ∃ n i : w64, v = PairV #n #i ∧ views' = views ∧ db' = db ∧
+      ∃ row : KvRow, row = ((views !! n).bind (·.lastRows[i.toNat]?)).getD (go!"", go!"") ∧
+        e' = Val (PairV #row.1 #row.2)
+  | "endView" => ∃ n : w64, v = #n ∧ views' = views.delete n ∧ db' = db ∧
+      e' = Val #(views.sees n).isSome
+  | _ => False
+
 end kv
 
 /-- The extension's semantics. It does not touch the heap. A crash of a node ends the
 transactions that it was building and leaves the database as it is. When the nodes first start,
 the database may hold anything, and no transaction is in doubt. -/
 instance kv_semantics : ExtSemantics kvExt where
-  step := fun _ op v σ opened db e' σ' opened' db' =>
-    σ' = σ ∧ KvStep op v opened db e' opened' db'
-  crash _ opened' := opened' = ∅
+  step := fun _ op v σ here db e' σ' here' db' => σ' = σ ∧
+    ((KvStep op v here.opened db e' here'.opened db' ∧ here'.views = here.views) ∨
+     (KvViewStep op v here.views db e' here'.views db' ∧ here'.opened = here.opened))
+  crash _ here' := here' = ⟨∅, ∅⟩
   initGlobal db := db.inDoubt = []
 
 /-- The initial states are satisfiable. -/
-example : ∃ (db : kvExt.GlobalState) (opened : kvExt.LocalState),
-    kv_semantics.initGlobal db ∧ kv_semantics.initLocal opened db :=
-  ⟨({ store := ∅ } : KvDb), (∅ : KvOpen), rfl, trivial⟩
+example : ∃ (db : kvExt.GlobalState) (here : kvExt.LocalState),
+    kv_semantics.initGlobal db ∧ kv_semantics.initLocal here db :=
+  ⟨({ store := ∅ } : KvDb), (⟨∅, ∅⟩ : KvLocal), rfl, trivial⟩
 
 end Wandler

@@ -29,6 +29,7 @@ type flaky struct {
 	mu       sync.Mutex
 	failGet  string // the next Gets in this table fail,
 	getsLeft int    // so many
+	failView string // the next of these calls fails: View, or List or End of a view
 	// What the Commits after the next skip ones return, so many: store.Committed for what the database says.
 	next        uint64
 	skip        int
@@ -49,6 +50,51 @@ func (f *flaky) Get(table string, key string) (string, bool, error) {
 		return "", false, errors.New("cannot read")
 	}
 	return f.Memory.Get(table, key)
+}
+
+// fails says whether call is the one that fails, and then that is over.
+func (f *flaky) fails(call string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failView != call {
+		return false
+	}
+	f.failView = ""
+	return true
+}
+
+func (f *flaky) View() (store.View, error) {
+	if f.fails("View") {
+		return nil, errors.New("cannot begin")
+	}
+	view, err := f.Memory.View()
+	return flakyView{view, f}, err
+}
+
+type flakyView struct {
+	store.View
+	flaky *flaky
+}
+
+func (v flakyView) Get(table string, key string) (string, bool, error) {
+	if _, _, err := v.flaky.Get(table, key); err != nil {
+		return "", false, err
+	}
+	return v.View.Get(table, key)
+}
+
+func (v flakyView) List(table string, after string, limit uint64) ([]store.Row, error) {
+	if v.flaky.fails("List") {
+		return nil, errors.New("cannot list")
+	}
+	return v.View.List(table, after, limit)
+}
+
+func (v flakyView) End() error {
+	if v.flaky.fails("End") {
+		return errors.New("cannot end")
+	}
+	return v.View.End()
 }
 
 func (f *flaky) Commit(reads []store.Read, pages []store.Page, writes []store.Write) uint64 {

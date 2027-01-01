@@ -101,22 +101,29 @@ func TestList(t *testing.T) {
 	check("GET", "/orders", alice, "", 403, forbidden)
 }
 
-// A list says nothing if its transaction fails, and nobody notices if that happens fewer times than it is tried.
+// A list says nothing if its view fails. It does not depend on Commits, but that somebody may not read one does.
 func TestListFails(t *testing.T) {
 	db, _, send := start(t, rand.Text, unexpected(t))
 	check := checker(t, send)
 	alice := check("POST", "/login/alice", "", "alice-secret", 200, "Logged in\n")
 	check("PUT", "/orders/k", alice, "5", 200, "paid\n")
 	for _, table := range []string{"sessions", "tenants"} {
-		db.failGets(table, tries-1)
-		check("GET", "/orders", alice, "", 200, "/orders/k paid 5\n")
-		db.failGets(table, tries)
-		check("GET", "/orders", alice, "", 503, unavailable)
+		for _, times := range []int{1, 1 + tries} { // in the view, and then in the transaction that looks again
+			db.failGets(table, times)
+			check("GET", "/orders", alice, "", 503, unavailable)
+		}
 	}
-	db.failCommits(store.Failed, 0, tries-1)
-	check("GET", "/orders", alice, "", 200, "/orders/k paid 5\n")
+	for _, call := range []string{"View", "List", "End"} {
+		db.mu.Lock()
+		db.failView = call
+		db.mu.Unlock()
+		check("GET", "/orders", alice, "", 503, unavailable)
+		check("GET", "/orders", alice, "", 200, "/orders/k paid 5\n")
+	}
 	db.failCommits(store.Failed, 0, tries)
-	check("GET", "/orders", alice, "", 503, unavailable)
+	check("GET", "/orders", alice, "", 200, "/orders/k paid 5\n")
+	check("GET", "/orders", "unknown", "", 503, unavailable)
+	check("GET", "/orders", "unknown", "", 403, forbidden)
 	// The shop writes no orders like these.
 	db.Set("amounts/north", "broken", "1")
 	check("GET", "/orders", alice, "", 503, unavailable)

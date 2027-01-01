@@ -58,6 +58,7 @@ import Wandler.Service.Example
 import Wandler.Service.Jobs
 import Wandler.Service.JobsDatabase
 import Wandler.Service.JobsKv
+import Wandler.Service.JobsView
 import Wandler.Service.JobsRetry
 import Wandler.Service.Asker
 import Wandler.Service.JobsAdequacy
@@ -103,6 +104,7 @@ import Wandler.Proof.Hpack
 import Wandler.Proof.Jobs
 import Wandler.Proof.Json.Http
 import Wandler.Proof.Kv
+import Wandler.Proof.KvView
 import Wandler.Proof.Url
 import Wandler.Proof.ServeAll
 import Wandler.Proof.TcpH2
