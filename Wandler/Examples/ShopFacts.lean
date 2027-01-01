@@ -5,8 +5,8 @@ Facts about the runs of the shop (`Wandler/Examples/Shop.lean`), for the theorem
 There is one idea in them. What an action learns about a token or an order stays true: a token
 belongs to one user for ever (`same_user`), and an order keeps its amount and its outcome
 (`HasAmount`, `IsSettled`). So two requests that learn something about the same order learn the same,
-whichever of them acts first, and a request that arrives after the response to another one finds
-what that one has learned (`learns_apart`).
+whichever of them acts first (`Learned.now`), and a later one finds what the earlier one has learned
+(`Learned.later`).
 -/
 module
 
@@ -1005,41 +1005,6 @@ theorem place_answered (run : (app settings initial).Run trace state pending)
       | _ => exact .refused (by decide)
 
 end answers
-
-/-! ### One request after another -/
-
-/-- The request `laterId` arrived after the response to `firstId` had left. -/
-def ArrivesAfter (history : List Event) (laterId firstId : ReqId) : Prop :=
-  ∃ (past middle rest : List Event) (first : Response) (later : Request),
-    history = past ++ .resp firstId first :: (middle ++ .req laterId later :: rest)
-
-/-- Then all that the first one did came before all that the later one did. -/
-theorem acts_apart (run : (app settings initial).Run trace state pending)
-    (wf : Wf (httpEvents trace)) {laterId firstId : ReqId}
-    (after : ArrivesAfter (httpEvents trace) laterId firstId) :
-    ∃ past rest : List (TraceItem (app settings initial)), trace = past ++ rest ∧
-      (∀ fact : State → Prop, Learned trace firstId fact → Learned past firstId fact) ∧
-      ∀ (action : Action) (result : Result) (stateBefore : State),
-        Did trace laterId action result stateBefore → Did rest laterId action result stateBefore := by
-  obtain ⟨past, middle, rest, first, later, order⟩ := after
-  obtain ⟨t1, rest', rfl, -, order'⟩ := httpEvents_split order
-  obtain ⟨t2, t3, rfl, -, -⟩ := httpEvents_split order'
-  refine ⟨t1 ++ .http (.resp firstId first) :: t2, .http (.req laterId later) :: t3, by simp, ?_, ?_⟩
-  · rintro fact ⟨action, result, stateBefore, ⟨calls, here⟩, known⟩
-    refine ⟨action, result, stateBefore, ⟨calls, ?_⟩, known⟩
-    rcases List.mem_append.1 here with here | here
-    · exact List.mem_append_left _ here
-    · rcases List.mem_cons.1 here with here | here
-      · cases here
-      · exact absurd here (run.no_action_after_response wf _ _ _)
-  · rintro action result stateBefore ⟨calls, here⟩
-    refine ⟨calls, ?_⟩
-    rw [show t1 ++ .http (.resp firstId first) :: (t2 ++ .http (.req laterId later) :: t3) =
-      (t1 ++ .http (.resp firstId first) :: t2) ++ .http (.req laterId later) :: t3 by simp]
-      at run wf here
-    rcases List.mem_append.1 here with here | here
-    · exact absurd here (run.no_action_before_request wf _ _ _)
-    · exact here
 
 end runs
 

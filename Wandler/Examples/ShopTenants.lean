@@ -148,7 +148,7 @@ theorem pick_set {flags : List Bool} {number : Nat} {flag : Bool}
       | zero => cases here; cases flag <;> simp [pick, position]
       | succ number =>
         have ih := ih (by simpa using here) list
-        cases first <;> simp only [List.set_cons_succ, pick, position, ih] <;> cases flag <;> simp
+        cases first <;> cases flag <;> simp [pick, position, ih]
 
 end pick
 
@@ -854,10 +854,11 @@ end run
 
 /-! ## The theorem -/
 
-/-- A tenant cannot tell that there are others. Let `kept` be the requests that are from users of
-`tenant`, and not from others. Who sends neither a login nor a token that somebody got is on one of
-the two sides. Then the requests that are `kept`, with the answers to them, are also what clients of
-the shop may see when there are no other requests. Of what the provider got, a part is left. -/
+/-- A tenant cannot tell that there are others. `kept` is true for the requests of users of `tenant`,
+and false for those of other users. For a request that is from nobody, neither a login nor with a
+token that somebody got, nothing is said. The `kept` requests and the answers to them are also what
+clients of the shop may see if there are no other requests, and then `exchanges'`, a part of
+`exchanges`, is what goes over the connections to the provider. -/
 theorem other_tenants_change_nothing {settings : Settings} {history : List Event}
     {exchanges : List Exchange} (serves : Serves settings history exchanges)
     (tenant : TenantName) :

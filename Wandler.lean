@@ -38,6 +38,9 @@ import Wandler.Examples.ExpiryServer
 import Wandler.Examples.FirstServer
 import Wandler.Kv.ServerAll
 import Wandler.Examples.GateServer
+import Wandler.Examples.ShopExample
+import Wandler.Examples.ShopStores
+import Wandler.Examples.ShopTenants
 import Wandler.Examples.TicketsHistory
 import Wandler.Examples.TicketsProof
 import Wandler.Examples.TicketsServer
