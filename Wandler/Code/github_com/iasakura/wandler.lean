@@ -738,6 +738,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   namedSegments_unfold : FuncUnfold namedSegments [] namedSegments.impl
   allowedMethods_unfold : FuncUnfold allowedMethods [] allowedMethods.impl
   nextMethod_unfold : FuncUnfold nextMethod [] nextMethod.impl
+  FormatUint_unfold : FuncUnfold FormatUint [] FormatUint.impl
+  ParseUint_unfold : FuncUnfold ParseUint [] ParseUint.impl
   newReader_unfold : FuncUnfold newReader [] newReader.impl
   headEnd_unfold : FuncUnfold headEnd [] headEnd.impl
   lineEnd_unfold : FuncUnfold lineEnd [] lineEnd.impl
@@ -885,6 +887,8 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.namedSegments_unfold
   Assumptions.allowedMethods_unfold
   Assumptions.nextMethod_unfold
+  Assumptions.FormatUint_unfold
+  Assumptions.ParseUint_unfold
   Assumptions.newReader_unfold
   Assumptions.headEnd_unfold
   Assumptions.lineEnd_unfold

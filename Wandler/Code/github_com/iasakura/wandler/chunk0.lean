@@ -501,6 +501,12 @@ noncomputable def allowedMethods [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def nextMethod [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.nextMethod"
 
+noncomputable def FormatUint [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.FormatUint"
+
+noncomputable def ParseUint [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.ParseUint"
+
 noncomputable def newReader [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.newReader"
 

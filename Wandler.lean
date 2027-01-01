@@ -57,6 +57,7 @@ import Wandler.Spec.ServeAll
 import Wandler.Proof.Clock
 import Wandler.Proof.Dial
 import Wandler.Proof.Mux
+import Wandler.Proof.Number
 import Wandler.Proof.Serve
 import Wandler.Proof.Settings
 import Wandler.Proof.H2
