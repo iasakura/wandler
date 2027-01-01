@@ -526,12 +526,16 @@ theorem readRequestHead_iff {head : Bytes} {r : Request} {kind : BodyKind} :
     subst hbody
     rfl
 
-/-- A chunked body has the tree of one. -/
-theorem isChunkedBody_chunked {bytes : Bytes} {body : Body} (h : IsChunkedBody bytes body) :
-    ∃ chunks last trailers, body = .chunked chunks last trailers := by
-  cases h with
-  | last _ _ => exact ⟨_, _, _, rfl⟩
-  | chunk _ _ => exact ⟨_, _, _, rfl⟩
+/-- The first empty line leaves the most bytes: `body` is what follows it, and `body'` is what
+follows any other. -/
+theorem body_longest {head body head' body' : Bytes}
+    (first : splitHead (head ++ crlf2 ++ body) = some (head, body))
+    (e : head ++ crlf2 ++ body = head' ++ crlf2 ++ body') : body'.length ≤ body.length := by
+  have hlen := congrArg List.length e
+  rw [e] at first
+  have := splitHead_first first
+  simp only [List.length_append] at hlen
+  omega
 
 /-- A request is read exactly where the bytes start with a request of RFC 9112 that Wandler
 supports. It is the request that the tree of those bytes stands for, and `rest` is what follows
@@ -557,6 +561,13 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
         hbody, hconnect, hcoded, hframing, hkind, hhv⟩ := readRequestHead_iff.1 hf
       simp only [Option.any_some, decide_eq_false_iff_not] at hlim
       have hbs := splitHead_eq hs
+      have hstart : Plain start := readRequestLine_plain
+        (readRequestLine_iff.2 ⟨target, version, hrl, rfl, rfl, hversion, hconnect⟩)
+      -- the bytes after any empty line are at most those after the first
+      have hlongest : ∀ body head' body' : Bytes,
+          joinLines start lines ++ crlf2 ++ body = head' ++ crlf2 ++ body' →
+            body'.length ≤ body.length := fun body _ _ => body_longest
+        (splitHead_joinLines hstart hfl.plain body)
       have hreq : ∀ {t : Target} {b : Bytes}, t.bytes = r0.target →
           ({ r0 with body := b } : Request) =
             ⟨r0.method, t.bytes, r0.fields, b, version.bytes⟩ := by
@@ -574,30 +585,28 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
         · rw [← section_eq]
           exact IsRequest.mk hrl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩) hhv hframing
             ((isBody_iff hkind.1).2 ⟨rfl, rfl⟩)
-        · intro chunks last trailers e
-          cases e
+        · exact fun head' body' e =>
+            Nat.le_trans (hlongest body head' body' e) (by simp [Body.data])
       | chunked =>
-        obtain ⟨bytes, chunks, last, rfl, hchunked, hplain, rfl, hsize⟩ := readChunks_iff.1 hg
+        obtain ⟨bytes, tree, rfl, hchunked, rfl, hsize, hover⟩ := readChunks_iff.1 hg
         cases hkind
         refine ⟨joinLines start lines ++ crlf2 ++ bytes,
-          ⟨⟨r0.method, target, version⟩, r0.fields, .chunked chunks last []⟩, by rw [hbs]; simp,
+          ⟨⟨r0.method, target, version⟩, r0.fields, tree⟩, by rw [hbs]; simp,
           ?_, ⟨⟨_, _, rfl, by omega⟩, hsize, hversion, hconnect, hcoded, ?_⟩,
           (hreq hbytes).symm⟩
         · rw [← section_eq]
           exact IsRequest.mk hrl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩) hhv hframing
             (.chunked hchunked)
-        · intro chunks' last' trailers' e
-          cases e
-          exact ⟨hplain.1, hplain.2.1, hplain.2.2, rfl⟩
+        · exact fun head' body' e => Nat.le_trans (hlongest bytes head' body' e) hover
   · rintro ⟨message, tree, rfl, hreq, hsup, rfl⟩
     cases hreq with
     | @mk startLine fieldLines bodyBytes line fields framing body hline hsection hhost hframing
         hbody =>
       obtain ⟨lines, rfl, hfl⟩ := isFieldSection_iff.1 hsection
-      obtain ⟨⟨head', rest', hsplit, hheadlen⟩, hbodylen, hv, hnc, hcoded, hchunks⟩ :=
+      obtain ⟨⟨head', rest', hsplit, hheadlen⟩, hbodylen, hv, hnc, hcoded, hover⟩ :=
         hsup
       obtain ⟨method, target, version⟩ := line
-      dsimp only at hv hnc hcoded hchunks hhost hframing hbodylen
+      dsimp only at hv hnc hcoded hover hhost hframing hbodylen
       -- what the parser makes of the framing, and what it reads of the body
       have key : ∃ kind, KindOf framing kind ∧
           readBody kind (bodyBytes ++ rest) = .done body.data rest := by
@@ -607,10 +616,8 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
         | length =>
           exact ⟨.length bodyBytes.length, ⟨rfl, hbodylen⟩, readLength_iff.2 ⟨rfl, rfl⟩⟩
         | chunked hchunked =>
-          obtain ⟨chunks, last, trailers, rfl⟩ := isChunkedBody_chunked hchunked
-          obtain ⟨hall, hext, hzeros, rfl⟩ := hchunks chunks last trailers rfl
-          exact ⟨.chunked, rfl, readChunks_iff.2
-            ⟨bodyBytes, chunks, last, rfl, hchunked, ⟨hall, hext, hzeros⟩, rfl, hbodylen⟩⟩
+          exact ⟨.chunked, rfl, readChunks_iff.2 ⟨bodyBytes, _, rfl, hchunked, rfl, hbodylen,
+            hover (joinLines startLine lines) bodyBytes (by rw [section_eq])⟩⟩
         | close => cases hframing
       obtain ⟨kind, hkind, hread⟩ := key
       have hf : readRequestHead (joinLines startLine lines) =

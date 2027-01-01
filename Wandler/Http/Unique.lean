@@ -375,48 +375,6 @@ theorem Rfc9112.ResponseFraming.unique {method : Bytes} {version : Version} {sta
 
 /-! ## Chunked bodies -/
 
-/-- No CR and no LF. -/
-def unbroken (b : Byte) : Bool := b != 13 && b != 10
-
-theorem unbroken_plain {bs : Bytes} (h : ∀ b ∈ bs, unbroken b = true) : Plain bs := by
-  intro b hb
-  have := h b hb
-  simp only [unbroken, Bool.and_eq_true, bne_iff_ne, ne_eq] at this
-  exact this
-
-theorem tchar_unbroken : Within tchar unbroken := by unfold tchar DIGIT ALPHA; within
-theorem token_unbroken : Within token unbroken := by unfold token; within [tchar_unbroken]
-theorem ows_unbroken : Within OWS unbroken := by unfold OWS SP HTAB; within
-theorem quotedString_unbroken : Within quotedString unbroken := by
-  unfold quotedString qdtext quotedPair DQUOTE HTAB SP VCHAR obsText; within
-theorem chunkExt_unbroken : Within chunkExt unbroken := by
-  unfold chunkExt chunkExtName chunkExtVal BWS
-  within [token_unbroken, ows_unbroken, quotedString_unbroken]
-
-theorem hex_unbroken {bs : Bytes} (h : bs.all Byte.isHex = true) : ∀ b ∈ bs, unbroken b = true := by
-  have all : ∀ b : Byte, b.isHex = true → unbroken b = true := by decide
-  exact fun b hb => all b (List.all_eq_true.1 h b hb)
-
-/-- A chunk extension is empty or starts with a byte that is not a hexadecimal digit. -/
-theorem chunkExt_head {ext : Bytes} (h : opt chunkExt ext) :
-    ∀ b, ext.head? = some b → b.isHex = false := by
-  have blank : ∀ b : Byte, b.isBlank = true → b.isHex = false := by decide
-  rcases h with rfl | h
-  · simp
-  · refine many_induction (P := fun ext => ∀ b, ext.head? = some b → b.isHex = false) (by simp) ?_ h
-    rintro part rest ⟨p1, o, rfl, ⟨p2, name, rfl, ⟨p3, bws2, rfl, ⟨bws1, semi, rfl, hb1, hsemi⟩, -⟩,
-      -⟩, -⟩ - - b hb
-    rw [show semi = [59] from by
-      rw [(text_eq ";" semi).1 hsemi]; decide] at hb
-    cases bws1 with
-    | nil =>
-      simp only [List.nil_append, List.cons_append, List.head?_cons, Option.some.injEq] at hb
-      subst hb; decide
-    | cons c bws1 =>
-      simp only [List.cons_append, List.head?_cons, Option.some.injEq] at hb
-      subst hb
-      exact blank c (List.all_eq_true.1 ((ows_iff _).1 hb1) c (by simp))
-
 /-- Hexadecimal digits before a chunk extension are found again. -/
 theorem hex_split {digits ext digits' ext' : Bytes} (hd : digits.all Byte.isHex = true)
     (he : ∀ b, ext.head? = some b → b.isHex = false) (hd' : digits'.all Byte.isHex = true)
@@ -434,16 +392,6 @@ theorem hex_split {digits ext digits' ext' : Bytes} (hd : digits.all Byte.isHex 
   rw [e, key hd' he'] at h1
   subst h1
   exact ⟨rfl, List.append_cancel_left e⟩
-
-/-- The first line of a chunk or of a last chunk: its digits and its extension. -/
-theorem chunkLine_plain {digits ext : Bytes} (hd : digits.all Byte.isHex = true)
-    (he : opt chunkExt ext) : Plain (digits ++ ext) := by
-  refine unbroken_plain fun b hb => ?_
-  rcases List.mem_append.1 hb with hb | hb
-  · exact hex_unbroken hd b hb
-  · rcases he with rfl | he
-    · simp at hb
-    · exact chunkExt_unbroken ext he b hb
 
 /-- A chunked body is read in one way, and is not the start of another. -/
 theorem isChunkedBody_prefix {bytes more : Bytes} {body body' : Body}
