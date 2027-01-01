@@ -263,6 +263,8 @@ def table (package : GoString) : IProp GF :=
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.tcp
   else if package = pkg_id.github_com.iasakura.wandler.hpack then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.hpack
+  else if package = pkg_id.github_com.iasakura.wandler.h2 then
+    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.h2
   else if package = pkg_id.sync then isPkgInit (PROP := IProp GF) pkg_id.sync
   else if package = pkg_id.sync.atomic then isPkgInit (PROP := IProp GF) pkg_id.sync.atomic
   else if package = pkg_id.internal.gomodel then
@@ -281,6 +283,7 @@ theorem table_ok :
   have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler = isPkgInit _ := rfl
   have h3 : table (GF := GF) pkg_id.github_com.iasakura.wandler.tcp = isPkgInit _ := rfl
   have hpack : table (GF := GF) pkg_id.github_com.iasakura.wandler.hpack = isPkgInit _ := rfl
+  have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.h2 = isPkgInit _ := rfl
   have h4 : table (GF := GF) pkg_id.sync = isPkgInit _ := rfl
   have h5 : table (GF := GF) pkg_id.sync.atomic = isPkgInit _ := rfl
   have h6 : table (GF := GF) pkg_id.internal.gomodel = isPkgInit _ := rfl

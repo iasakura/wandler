@@ -51,6 +51,21 @@ theorem github_com.iasakura.wandler.hpack.wp_initialize' (get_is_pkg_init : GoSt
   iframe Hown
   is_pkg_init_finish
 
+omit [HasExt tcpExt] package_sem in
+theorem github_com.iasakura.wandler.h2.wp_initialize' (get_is_pkg_init : GoString → IProp GF)
+    (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.h2 get_is_pkg_init) :
+    {{ ownInitializing get_is_pkg_init }}
+      (App (Val initialize') (Val #()))
+    {{ RET #(); ownInitializing get_is_pkg_init ∗
+        isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.h2 }} := by
+  wp_start as Hown
+  iapply wp_package_init (heq := Hinit.1) $$ [Hown] HΦ
+  iframe Hown
+  iintro Hown
+  wp_auto
+  iframe Hown
+  is_pkg_init_finish
+
 omit [HasExt tcpExt] in
 theorem github_com.iasakura.wandler.wp_initialize' (get_is_pkg_init : GoString → IProp GF)
     (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler get_is_pkg_init) :
@@ -63,9 +78,10 @@ theorem github_com.iasakura.wandler.wp_initialize' (get_is_pkg_init : GoString �
   iframe Hown
   iintro Hown
   wp_auto
+  wp_apply sync.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Hsync⟩
   wp_apply github_com.iasakura.wandler.tcp.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
-  wp_apply sync.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hsync⟩
-  wp_apply github_com.iasakura.wandler.hpack.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hhpack⟩
+  wp_apply github_com.iasakura.wandler.hpack.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hhpack⟩
+  wp_apply github_com.iasakura.wandler.h2.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hh2⟩
   iframe Hown
   is_pkg_init_finish
 
