@@ -97,7 +97,7 @@ theorem wp_Read_all1 (c max : w64) (rs ss : Bytes) :
 
 theorem wp_Write_all1 (c : w64) (rs buf ss : Bytes) (n : Nat) (told : Bool)
     (m : Except Refusal Wandler.Request) (v : Response) (bytes : Bytes)
-    (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v bytes)
+    (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v bytes)
     (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m) :
     {{ httpInvAllAt limits hpack γ C ∗ ownHttp1 γ (tcpConn GF c) rs ss ∗
         C.toOrdered.owed ⟨tcpConn GF c, n⟩ v m }}

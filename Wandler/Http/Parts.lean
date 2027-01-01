@@ -166,11 +166,11 @@ variable {h : List NetEvent} {c : Conn} {buf ss a d : Bytes} {n : Nat} {told : B
 theorem seenAll_part {rs : Bytes} (hsent : Sent limits rs buf ss n told)
     (hm : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m) :
     ∃ read : List Response, read.length = n ∧ ∀ x,
-      (parseAnswer (methodOf m) (expectsContinue limits buf) (interim told ++ x) = .more →
+      (parseAnswer (questionOf m) (expectsContinue limits buf) (interim told ++ x) = .more →
         seenAll (turns limits rs) (ss ++ x) = read.map .complete ++
-          (seenOf (methodOf m) (afterContinue (expectsContinue limits buf)
+          (seenOf (questionOf m) (afterContinue (expectsContinue limits buf)
             (interim told ++ x))).toList) ∧
-      ∀ v, parseAnswer (methodOf m) (expectsContinue limits buf) (interim told ++ x) =
+      ∀ v, parseAnswer (questionOf m) (expectsContinue limits buf) (interim told ++ x) =
           .done v [] →
         seenAll (turns limits rs) (ss ++ x) = read.map .complete ++ [.complete v] := by
   obtain ⟨⟨read, hn, -, parts⟩, -⟩ := hsent
@@ -187,7 +187,7 @@ it adds are right, if the response `v` is allowed now. The hypotheses are those 
 theorem partsFit_send {b : Bytes} (hs : sent c h = ss ++ a)
     (hsent : Sent limits (received c h) buf ss n told)
     (hm : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m)
-    (hr : Renders (methodOf m) v (a ++ d ++ b)) (hd : d ≠ []) (wf : Wf (httpOf limits h))
+    (hr : Renders (questionOf m) v (a ++ d ++ b)) (hd : d ≠ []) (wf : Wf (httpOf limits h))
     (allowed : Allowed (httpOf limits h ++ [.resp ⟨c, n⟩ v]))
     (fits : PartsFit Allowed (streamOf limits h)) :
     PartsFit Allowed (streamOf limits (h ++ [.send c d])) := by
@@ -196,7 +196,7 @@ theorem partsFit_send {b : Bytes} (hs : sent c h = ss ++ a)
   -- what is read before the piece
   have before := (parts a).1
     (Renders.part (b := d ++ b) (by simpa using hr) (by simp [hd]) hsent.may)
-  generalize hold : seenOf (methodOf m) (afterContinue (expectsContinue limits buf)
+  generalize hold : seenOf (questionOf m) (afterContinue (expectsContinue limits buf)
     (interim told ++ a)) = old at before
   have before : seenOn limits c h = read.map .complete ++ old.toList := by
     unfold seenOn; rw [hs]; exact before

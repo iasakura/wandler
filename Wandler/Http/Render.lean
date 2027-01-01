@@ -463,17 +463,18 @@ theorem readStatusLine_statusLine {v : Response} (hv : v.Valid) :
   simp only [cutByte_append hsp]
   rw [ite_eq_left ⟨trivial, status_length hv, List.all_eq_true.2 hdig, rfl⟩, Bytes.toNat?_ofNat]
 
-theorem readResponseHead_render (method : Bytes) (now : Nat) (close : Bool) {v : Response}
+theorem readResponseHead_render (question : Question) (now : Nat) (close : Bool) {v : Response}
     (hv : v.Valid) :
-    readResponseHead method (renderHead (statusLine v) (renderedFields now close v)) =
-      some (⟨v.status, v.sentFields, []⟩, (sentBody v (method = ascii "HEAD")).length) := by
+    readResponseHead question (renderHead (statusLine v) (renderedFields now close v)) =
+      some (⟨v.status, v.sentFields, []⟩,
+        .length (sentBody v (question.method = ascii "HEAD")).length) := by
   obtain ⟨hte, hcl, -⟩ := values_rendered now close hv
   have hs := hv.1
   unfold readResponseHead sentBody
   rw [readLines_renderHead (statusLine_plain v) (renderedFields_wellFormed now close hv)]
   simp only [readStatusLine_statusLine hv, hte, hcl, filter_rendered now close hv]
-  rw [ite_eq_right (by simp; omega)]
-  by_cases hm : method = ascii "HEAD"
+  rw [ite_eq_right (by omega)]
+  by_cases hm : question.method = ascii "HEAD"
   · rw [ite_eq_left (.inl hm)]
     simp [hm]
   · cases hb : v.noBody with
@@ -487,21 +488,21 @@ theorem readResponseHead_render (method : Bytes) (now : Nat) (close : Bool) {v :
         · rw [(noBody_iff v).2 h] at hb; cases hb)]
       simp [Bytes.toNat?_ofNat, hm]
 
-/-- What the server writes for a response that a handler may give, in answer to a request with the
-method `method`, reads back as what a client gets of that response, whatever follows it. -/
-theorem parseResponse_render (method : Bytes) (now : Nat) (close : Bool) {v : Response}
+/-- What the server writes for a response that a handler may give, in answer to a request with
+`question`, reads back as what a client gets of that response, whatever follows it. -/
+theorem parseResponse_render (question : Question) (now : Nat) (close : Bool) {v : Response}
     (hv : v.Valid) (rest : Bytes) :
-    parseResponse method (v.render now close (method = ascii "HEAD") ++ rest) =
-      .done (v.onWire method) rest := by
-  have : parse none (readResponseHead method) readLength
-        (v.render now close (method = ascii "HEAD") ++ rest) =
-      .done (⟨v.status, v.sentFields, []⟩, sentBody v (method = ascii "HEAD")) rest := by
+    parseResponse question (v.render now close (question.method = ascii "HEAD") ++ rest) =
+      .done (v.onWire question.method) rest := by
+  have : parse none (readResponseHead question) readResponseBody
+        (v.render now close (question.method = ascii "HEAD") ++ rest) =
+      .done (⟨v.status, v.sentFields, []⟩, sentBody v (question.method = ascii "HEAD")) rest := by
     unfold parse
-    rw [render_eq now close v (decide (method = ascii "HEAD")), List.append_assoc,
+    rw [render_eq now close v (decide (question.method = ascii "HEAD")), List.append_assoc,
       splitHead_renderHead (statusLine_plain v) (renderedFields_wellFormed now close hv)]
-    simp [readResponseHead_render method now close hv, readLength]
+    simp [readResponseHead_render question now close hv, readResponseBody, readLength]
   rw [parseResponse, this]
-  by_cases hm : method = ascii "HEAD"
+  by_cases hm : question.method = ascii "HEAD"
   · simp [Response.onWire, hm, sentBody]
   · have := sentBody_eq hv
     simp only [Response.onWire, hm, ↓reduceIte, decide_false]

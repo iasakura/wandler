@@ -207,7 +207,7 @@ def cookie : Response where
 #guard cookie.render now true = ascii ("HTTP/1.1 200 \r\nContent-Length: 2\r\n" ++
   "Date: Sun, 06 Nov 1994 08:49:37 GMT\r\nset-cookie: a=1\r\nset-cookie: b=2; Path=/\r\n" ++
   "content-type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nhi")
-#guard parseResponse (ascii "GET") (cookie.render now true ++ ascii "rest") =
+#guard parseResponse { method := ascii "GET" } (cookie.render now true ++ ascii "rest") =
   .done { cookie with fields := cookie.fields ++ [defaultType] } (ascii "rest")
 -- a clock that shows no time that a date can say: no `Date`
 #guard cookie.render endOfDates true = ascii ("HTTP/1.1 200 \r\nContent-Length: 2\r\n" ++
@@ -227,7 +227,7 @@ def page : Response where
 
 /-! Responses, as RFC 9112 delimits them. -/
 
-def response (s : String) : Parse Response := parseResponse (ascii "GET") (ascii s)
+def response (s : String) : Parse Response := parseResponse { method := ascii "GET" } (ascii s)
 
 #guard response "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi" = .done ⟨200, [], ascii "hi"⟩ []
 -- 6.3, rule 1: a 204 has no body, whatever its fields say
@@ -238,6 +238,29 @@ def response (s : String) : Parse Response := parseResponse (ascii "GET") (ascii
 #guard response "HTTP/1.1 200\r\nContent-Length: 0\r\n\r\n" = .bad .malformed
 -- an interim response is not the answer to a request
 #guard response "HTTP/1.1 100 Continue\r\n\r\n" = .bad .malformed
+
+/-! Chunked responses, to a client that speaks HTTP/1.1. -/
+
+def chunkedHead : String := "HTTP/1.1 200 \r\nTransfer-Encoding: chunked\r\n\r\n"
+
+#guard response (chunkedHead ++ "5\r\nhello\r\nb\r\n, chunks!\r\n\r\n0\r\n\r\nHTTP/1.1") =
+  .done ⟨200, [], ascii "hello, chunks!\r\n"⟩ (ascii "HTTP/1.1")
+#guard response (chunkedHead ++ "0\r\n\r\n") = .done ⟨200, [], []⟩ []
+-- the last chunk or the empty line after it is missing
+#guard response (chunkedHead ++ "5\r\nhello\r\n") = .more
+#guard response (chunkedHead ++ "5\r\nhello\r\n0\r\n") = .more
+-- a chunk that is longer than its size says, and a size that is not one
+#guard response (chunkedHead ++ "4\r\nhello\r\n") = .bad .malformed
+#guard response (chunkedHead ++ "hello\r\n") = .bad .malformed
+-- chunk extensions and trailer fields, which Wandler does not send, are not read
+#guard response (chunkedHead ++ "5;a=b\r\nhello\r\n0\r\n\r\n") = .bad .malformed
+#guard response (chunkedHead ++ "5\r\nhello\r\n0\r\nA: b\r\n\r\n") = .bad .malformed
+-- 6.3: not with a length, not in a response without a body, and not to a client of HTTP/1.0
+#guard response ("HTTP/1.1 200 \r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n" ++
+  "0\r\n\r\n") = .bad .malformed
+#guard response "HTTP/1.1 204 \r\nTransfer-Encoding: chunked\r\n\r\n" = .bad .malformed
+#guard parseResponse { method := ascii "GET", version := ascii "HTTP/1.0" }
+  (ascii (chunkedHead ++ "0\r\n\r\n")) = .bad .malformed
 
 /-! What the framework answers to what it refuses. -/
 
@@ -253,7 +276,7 @@ def notModified : Response := { status := 304, fields := [⟨ascii "etag", ascii
 
 #guard notModified.Valid
 #guard notModified.render endOfDates false = ascii "HTTP/1.1 304 \r\netag: \"1\"\r\n\r\n"
-#guard parseResponse (ascii "GET") (notModified.render now true ++ ascii "rest") =
+#guard parseResponse { method := ascii "GET" } (notModified.render now true ++ ascii "rest") =
   .done notModified (ascii "rest")
 -- a handler may not give them a body
 #guard ¬ ({ status := 204, body := ascii "x" } : Response).Valid
@@ -270,8 +293,9 @@ def headReq : Request := { getReq with method := ascii "HEAD" }
 #guard ok.onWire (ascii "HEAD") = ⟨200, [defaultType], []⟩
 #guard ok.onWire (ascii "GET") = ⟨200, [defaultType], ok.body⟩
 -- the same bytes are a whole response to HEAD, and the start of a response to GET
-#guard parseResponse (ascii "HEAD") (ok.render now false true) = .done (ok.onWire (ascii "HEAD")) []
-#guard parseResponse (ascii "GET") (ok.render now false true) = .more
+#guard parseResponse { method := ascii "HEAD" } (ok.render now false true) =
+  .done (ok.onWire (ascii "HEAD")) []
+#guard parseResponse { method := ascii "GET" } (ok.render now false true) = .more
 
 def addable (name value : String) : Bool := (⟨ascii name, ascii value⟩ : Field).Addable
 

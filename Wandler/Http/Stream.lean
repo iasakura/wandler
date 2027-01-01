@@ -86,17 +86,20 @@ def Seen.complete (response : Response) : Seen :=
 def Seen.response (seen : Seen) : Response :=
   { status := seen.head.status, fields := seen.head.fields, body := seen.content }
 
-/-- How much has arrived of a body of `length` bytes, where `bytes` are the bytes after the head. -/
-def arrivedBody (length : Nat) (bytes : Bytes) : Bytes := bytes.take length
+/-- How much has arrived of the content of a body that is delimited as `kind` says, where `bytes`
+are the bytes after the head. -/
+def arrivedBody : (kind : BodyKind) → (bytes : Bytes) → Bytes
+  | .length n, bytes => bytes.take n
+  | .chunked, bytes => (readParts bytes).1
 
-/-- What can be read of a response that is not complete, to a request with the method `method`:
-nothing before its head is whole, then its head and the content that has arrived. -/
-def seenOf (method : Bytes) (bytes : Bytes) : Option Seen :=
+/-- What can be read of a response that is not complete, to a request with `question`: nothing
+before its head is whole, then its head and the content that has arrived. -/
+def seenOf (question : Question) (bytes : Bytes) : Option Seen :=
   match splitHead bytes with
   | none => none
   | some (headBytes, rest) =>
-    (readResponseHead method headBytes).map fun (response, length) =>
-      { head := response.head, content := arrivedBody length rest, ended := false }
+    (readResponseHead question headBytes).map fun (response, kind) =>
+      { head := response.head, content := arrivedBody kind rest, ended := false }
 
 /-- `bytes` without the `continueResponse` that `parseAnswer` skips: one that comes first, if
 `expects`. What is left is the response, or the start of it. -/
@@ -107,11 +110,11 @@ def afterContinue (expects : Bool) (bytes : Bytes) : Bytes :=
 send, as in `responses`: the complete ones, then the one that is being sent. Nothing is read of
 bytes that are not a response. -/
 def seenAll : List Turn → Bytes → List Seen
-  | .answer method expects :: turns, bytes =>
-    match parseAnswer method expects bytes with
+  | .answer question expects :: turns, bytes =>
+    match parseAnswer question expects bytes with
     | .done response rest => .complete response :: seenAll turns rest
     | .bad _ => []
-    | .more => (seenOf method (afterContinue expects bytes)).toList
+    | .more => (seenOf question (afterContinue expects bytes)).toList
   | .waits :: _, _ | [], _ => []
 
 /-- What has been read of the responses sent on `c`. -/

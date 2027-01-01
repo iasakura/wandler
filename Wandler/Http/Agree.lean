@@ -764,21 +764,44 @@ theorem readStatusLine_plain {line : Bytes} {status : Nat}
     · revert b; decide
     · exact Byte.isFieldValue_plain (List.all_eq_true.1 hr b hb)
 
+/-- How the body of a response with the status `status` and these fields is delimited, for the
+responses that the specification understands. In answer to `HEAD`, and with the status 204 or 304,
+there is no body; otherwise one `Content-Length` gives its length, or it is chunked. -/
+def BodyOf (question : Question) (status : Nat) (fields : List Field) (kind : BodyKind) : Prop :=
+  (NoBody question.method status ∧ Fields.values fields (ascii "transfer-encoding") = [] ∧
+      kind = .length 0) ∨
+    (¬ NoBody question.method status ∧ Fields.values fields (ascii "transfer-encoding") = [] ∧
+      ∃ value, Fields.values fields (ascii "content-length") = [value] ∧ contentLength value ∧
+        kind = .length (decimal value)) ∨
+    (¬ NoBody question.method status ∧
+      (∃ value, Fields.values fields (ascii "transfer-encoding") = [value] ∧
+        Bytes.toLower value = ascii "chunked") ∧
+      Fields.values fields (ascii "content-length") = [] ∧
+      question.version = ascii "HTTP/1.1" ∧ kind = .chunked)
+
+theorem noBody_final {method : Bytes} {status : Nat} (final : ¬ (100 ≤ status ∧ status ≤ 199)) :
+    NoBody method status ↔ method = ascii "HEAD" ∨ status = 204 ∨ status = 304 := by
+  unfold NoBody
+  constructor
+  · rintro (h | h | h)
+    · exact .inl h
+    · exact absurd h final
+    · exact .inr h
+  · rintro (h | h)
+    · exact .inl h
+    · exact .inr (.inr h)
+
 /-- The head of a response that the specification understands: its lines, by the rules of the
-RFC. In answer to `HEAD`, and with the status 204 or 304, there is no body; otherwise one
-`Content-Length` gives its length. -/
-theorem readResponseHead_iff {method head : Bytes} {v : Response} {n : Nat} :
-    readResponseHead method head = some (v, n) ↔
+RFC, and how its body is delimited. -/
+theorem readResponseHead_iff {question : Question} {head : Bytes} {v : Response}
+    {kind : BodyKind} :
+    readResponseHead question head = some (v, kind) ↔
       ∃ (start : Bytes) (lines : List Bytes) (fields : List Field) (code reason : Bytes),
         head = joinLines start lines ∧ FieldLines lines fields ∧
         IsStatusLine start ⟨.http11, code, reason⟩ ∧
         v = ⟨decimal code, fields.filter (!·.isReserved), []⟩ ∧
         ¬ (100 ≤ decimal code ∧ decimal code ≤ 199) ∧
-        Fields.values fields (ascii "transfer-encoding") = [] ∧
-        (((method = ascii "HEAD" ∨ decimal code = 204 ∨ decimal code = 304) ∧ n = 0) ∨
-          (¬ (method = ascii "HEAD" ∨ decimal code = 204 ∨ decimal code = 304) ∧
-            ∃ value, Fields.values fields (ascii "content-length") = [value] ∧
-              contentLength value ∧ decimal value = n)) := by
+        BodyOf question (decimal code) fields kind := by
   constructor
   · intro h
     unfold readResponseHead at h
@@ -793,57 +816,98 @@ theorem readResponseHead_iff {method head : Bytes} {v : Response} {n : Nat} :
       | none => rw [hst] at h; cases h
       | some status =>
         rw [hst] at h
-        simp only at h
+        dsimp only at h
         obtain ⟨code, reason, hsl, rfl⟩ := readStatusLine_iff.1 hst
         split at h
         · cases h
-        · next hc =>
-          obtain ⟨hfinal, hte⟩ := not_or.1 hc
-          have hte := Decidable.not_not.1 hte
+        next hfinal =>
+        suffices key : v = ⟨decimal code, fields.filter (!·.isReserved), []⟩ ∧
+            BodyOf question (decimal code) fields kind from
+          ⟨start, lines, fields, code, reason, rfl, hfl, hsl, key.1, hfinal, key.2⟩
+        split at h
+        · next hno =>
           split at h
-          · next h204 =>
+          · next hte =>
             cases h
-            exact ⟨start, lines, fields, code, reason, rfl, hfl, hsl, rfl, hfinal, hte,
-              .inl ⟨h204, rfl⟩⟩
-          · next hn204 =>
-            cases hcl : Fields.values fields (ascii "content-length") with
-            | nil => rw [hcl] at h; cases h
-            | cons value values =>
-              cases values with
-              | cons _ _ => rw [hcl] at h; cases h
-              | nil =>
-                rw [hcl] at h
-                obtain ⟨k, hk, e⟩ := Option.map_eq_some_iff.1 h
-                cases e
-                obtain ⟨hcv, rfl⟩ := toNat?_iff.1 hk
-                exact ⟨start, lines, fields, code, reason, rfl, hfl, hsl, rfl, hfinal, hte,
-                  .inr ⟨hn204, value, hcl, hcv, rfl⟩⟩
-  · rintro ⟨start, lines, fields, code, reason, rfl, hfl, hsl, rfl, hfinal, hte, hcase⟩
+            exact ⟨rfl, .inl ⟨(noBody_final hfinal).2 hno, hte, rfl⟩⟩
+          · cases h
+        next hbody =>
+        have hbody := mt (noBody_final hfinal).1 hbody
+        split at h
+        · next value hte hcl =>
+          obtain ⟨k, hk, e⟩ := Option.map_eq_some_iff.1 h
+          cases e
+          obtain ⟨hcv, rfl⟩ := toNat?_iff.1 hk
+          exact ⟨rfl, .inr (.inl ⟨hbody, hte, value, hcl, hcv, rfl⟩)⟩
+        · next coding hte hcl =>
+          split at h
+          · next hc =>
+            cases h
+            exact ⟨rfl, .inr (.inr ⟨hbody, ⟨coding, hte, hc.1⟩, hcl, hc.2, rfl⟩)⟩
+          · cases h
+        · cases h
+  · rintro ⟨start, lines, fields, code, reason, rfl, hfl, hsl, rfl, hfinal, hkind⟩
     have hst : readStatusLine start = some (decimal code) :=
       readStatusLine_iff.2 ⟨code, reason, hsl, rfl⟩
     unfold readResponseHead
     rw [readLines_iff.2 ⟨lines, rfl, readStatusLine_plain hst, hfl⟩]
     simp only [hst]
-    rw [ite_eq_right (not_or.2 ⟨hfinal, by simp [hte]⟩)]
-    rcases hcase with ⟨h204, rfl⟩ | ⟨hn204, value, hcl, hcv, rfl⟩
-    · rw [ite_eq_left h204]
-    · rw [ite_eq_right hn204, hcl]
+    rw [ite_eq_right hfinal]
+    rcases hkind with ⟨hno, hte, rfl⟩ | ⟨hbody, hte, value, hcl, hcv, rfl⟩ |
+      ⟨hbody, ⟨value, hte, hlow⟩, hcl, hversion, rfl⟩
+    · rw [ite_eq_left ((noBody_final hfinal).1 hno), ite_eq_left hte]
+    · rw [ite_eq_right (mt (noBody_final hfinal).2 hbody), hte, hcl]
       simp only [toNat?_iff.2 ⟨hcv, rfl⟩, Option.map_some]
+    · rw [ite_eq_right (mt (noBody_final hfinal).2 hbody), hte, hcl]
+      dsimp only
+      rw [ite_eq_left ⟨hlow, hversion⟩]
+
+/-- The body of a response that is read is a whole body, as the rules of RFC 9112, 6.3 delimit
+it. -/
+theorem readResponseBody_framing {question : Question} {status : Nat} {fields : List Field}
+    {kind : BodyKind} (notConnect : question.method ≠ ascii "CONNECT")
+    (hkind : BodyOf question status fields kind) {bs data rest : Bytes}
+    (h : readResponseBody kind bs = .done data rest) :
+    ∃ (framing : Framing) (bytes : Bytes) (body : Body), bs = bytes ++ rest ∧
+      ResponseFraming question.method .http11 status fields framing ∧ IsBody framing bytes body ∧
+      body.data = data ∧
+      (∀ chunks last trailers, body = .chunked chunks last trailers →
+        (∀ chunk ∈ chunks, chunk.ext = []) ∧ last.ext = [] ∧ trailers = []) := by
+  have hnt : ¬ Tunnel question.method status := fun ht => notConnect ht.1
+  rcases hkind with ⟨hno, hte, rfl⟩ | ⟨hbody, hte, value, hcl, hcv, rfl⟩ |
+    ⟨hbody, ⟨value, hte, hlow⟩, hcl, hversion, rfl⟩
+  · obtain ⟨rfl, hn⟩ := readLength_iff.1 h
+    exact ⟨.none, data, .plain data, rfl, .noBody hno,
+      (isBody_iff (framing := .none) rfl).2 ⟨rfl, hn⟩, rfl, by rintro _ _ _ ⟨⟩⟩
+  · obtain ⟨rfl, hn⟩ := readLength_iff.1 h
+    exact ⟨_, data, .plain data, rfl, .length hbody hnt hte hcl hcv,
+      (isBody_iff (framing := .length (decimal value)) rfl).2 ⟨rfl, hn⟩, rfl, by rintro _ _ _ ⟨⟩⟩
+  · rw [readResponseBody] at h
+    split at h
+    · cases h
+    · cases h
+    · next hp =>
+      cases h
+      obtain ⟨bytes, chunks, last, rfl, hchunked, exts, ext, rfl⟩ := readParts_iff.1 hp
+      refine ⟨.chunked, bytes, _, rfl, .chunked hbody hnt (by simp [hte]) (by decide)
+        (finalChunked hte hlow), .chunked hchunked, rfl, ?_⟩
+      rintro _ _ _ ⟨⟩
+      exact ⟨exts, ext, rfl⟩
 
 /-- A response is read exactly where the bytes start with a response of RFC 9112 that the
-specification understands, in answer to a request with the method `method`. It is the response that
-the tree of those bytes stands for, and `rest` is what follows them. The request is not a `CONNECT`
-request: Wandler refuses those, so no response to one is ever read. -/
-theorem parseResponse_done {method bs rest : Bytes} {v : Response}
-    (notConnect : method ≠ ascii "CONNECT") :
-    parseResponse method bs = .done v rest ↔
+specification understands, in answer to a request with `question`. It is the response that the tree
+of those bytes stands for, and `rest` is what follows them. The request is not a `CONNECT` request:
+Wandler refuses those, so no response to one is ever read. -/
+theorem parseResponse_done {question : Question} {bs rest : Bytes} {v : Response}
+    (notConnect : question.method ≠ ascii "CONNECT") :
+    parseResponse question bs = .done v rest ↔
       ∃ (message : Bytes) (tree : Rfc9112.Response),
-        bs = message ++ rest ∧ IsResponse method message tree ∧ Understood method tree ∧
-          tree.toResponse = v := by
+        bs = message ++ rest ∧ IsResponse question.method message tree ∧
+          Understood question tree ∧ tree.toResponse = v := by
   constructor
   · intro h
     unfold parseResponse at h
-    cases hp : parse none (readResponseHead method) readLength bs with
+    cases hp : parse none (readResponseHead question) readResponseBody bs with
     | more => rw [hp] at h; cases h
     | bad => rw [hp] at h; cases h
     | done a rest' =>
@@ -851,69 +915,73 @@ theorem parseResponse_done {method bs rest : Bytes} {v : Response}
       rw [hp] at h
       simp only [Parse.done.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      obtain ⟨head, after, n, hs, -, hf, hg⟩ := parse_done_iff.1 hp
-      obtain ⟨rfl, rfl⟩ := readLength_iff.1 hg
-      obtain ⟨start, lines, fields, code, reason, rfl, hfl, hsl, rfl, hfinal, hte, hcase⟩ :=
+      obtain ⟨head, after, kind, hs, -, hf, hg⟩ := parse_done_iff.1 hp
+      obtain ⟨start, lines, fields, code, reason, rfl, hfl, hsl, rfl, hfinal, hkind⟩ :=
         readResponseHead_iff.1 hf
-      have hnt : ¬ Tunnel method (decimal code) := fun ht => notConnect ht.1
-      refine ⟨joinLines start lines ++ crlf2 ++ body,
-        ⟨⟨.http11, code, reason⟩, fields, .plain body⟩, ?_, ?_, ⟨rfl, hfinal, hte, ?_⟩, rfl⟩
+      obtain ⟨framing, bytes, tree, rfl, hframing, hbody, rfl, hplain⟩ :=
+        readResponseBody_framing notConnect hkind hg
+      refine ⟨joinLines start lines ++ crlf2 ++ bytes, ⟨⟨.http11, code, reason⟩, fields, tree⟩,
+        ?_, ?_, ⟨rfl, hfinal, ?_, hplain, ?_⟩, rfl⟩
       · rw [splitHead_eq hs]; simp
       · rw [← section_eq]
-        rcases hcase with ⟨hno, hn⟩ | ⟨hbody, value, hcl, hcv, hn⟩
-        · have hnb : NoBody method (decimal code) := hno.imp id .inr
-          exact IsResponse.mk hsl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩)
-            (.noBody hnb) ((isBody_iff (framing := .none) rfl).2 ⟨rfl, hn⟩)
-        · have hnb : ¬ NoBody method (decimal code) := by
-            rintro (h | h | h)
-            · exact hbody (.inl h)
-            · exact hfinal h
-            · exact hbody (.inr h)
-          exact IsResponse.mk hsl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩)
-            (.length hnb hnt hte hcl hcv)
-            ((isBody_iff (framing := .length (decimal value)) rfl).2 ⟨rfl, hn.symm⟩)
+        exact IsResponse.mk hsl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩) hframing hbody
+      · rcases hkind with ⟨-, hte, -⟩ | ⟨-, hte, -⟩ | ⟨hb, hte, hcl, hversion, -⟩
+        · exact .inl hte
+        · exact .inl hte
+        · exact .inr ⟨hte, hcl, hb, hversion⟩
       · intro hclose
         cases hclose with
-        | coded _ _ hte' => exact hte' hte
-        | close hnb _ _ hcl' =>
-          rcases hcase with ⟨hno, -⟩ | ⟨-, value, hcl, -, -⟩
-          · exact hnb (hno.imp id .inr)
+        | coded hb _ hte' _ hnf =>
+          rcases hkind with ⟨-, hte, -⟩ | ⟨-, hte, -⟩ | ⟨-, ⟨value, hte, hlow⟩, -⟩
+          · exact hte' hte
+          · exact hte' hte
+          · exact hnf (finalChunked hte hlow)
+        | close hb _ hte' hcl' =>
+          rcases hkind with ⟨hno, -⟩ | ⟨-, -, value, hcl, -⟩ | ⟨-, ⟨value, hte, -⟩, -⟩
+          · exact hb hno
           · rw [hcl] at hcl'; cases hcl'
+          · rw [hte] at hte'; cases hte'
   · rintro ⟨message, tree, rfl, hresp, hund, rfl⟩
     cases hresp with
     | @mk startLine fieldLines bodyBytes line fields framing body hline hsection hframing hbody =>
       obtain ⟨lines, rfl, hfl⟩ := isFieldSection_iff.1 hsection
-      obtain ⟨hv, hfinal, hte, hdelim⟩ := hund
+      obtain ⟨hv, hfinal, hcoding, hplain, hdelim⟩ := hund
       obtain ⟨version, code, reason⟩ := line
-      dsimp only at hv hfinal hte hdelim hframing
+      dsimp only at hv hfinal hcoding hplain hdelim hframing
       subst hv
-      have key : ∃ n, body = .plain bodyBytes ∧ bodyBytes.length = n ∧
-          (((method = ascii "HEAD" ∨ decimal code = 204 ∨ decimal code = 304) ∧ n = 0) ∨
-            (¬ (method = ascii "HEAD" ∨ decimal code = 204 ∨ decimal code = 304) ∧
-              ∃ value, Fields.values fields (ascii "content-length") = [value] ∧
-                contentLength value ∧ decimal value = n)) := by
+      have key : ∃ kind, BodyOf question (decimal code) fields kind ∧
+          readResponseBody kind (bodyBytes ++ rest) = .done body.data rest := by
         cases hframing with
         | noBody hnb =>
           obtain ⟨rfl, hn⟩ := (isBody_iff (framing := .none) rfl).1 hbody
-          rcases hnb with h | h | h
-          · exact ⟨0, rfl, hn, .inl ⟨.inl h, rfl⟩⟩
-          · exact absurd h hfinal
-          · exact ⟨0, rfl, hn, .inl ⟨.inr h, rfl⟩⟩
+          refine ⟨.length 0, .inl ⟨hnb, ?_, rfl⟩, readLength_iff.2 ⟨rfl, hn⟩⟩
+          rcases hcoding with hte | ⟨-, -, hb, -⟩
+          · exact hte
+          · exact absurd hnb hb
         | tunnel _ ht => exact absurd ht.1 notConnect
-        | chunked _ _ hte' => exact absurd hte hte'
-        | coded _ _ hte' => exact absurd hte hte'
-        | @length value hnb hnt _ hcl hcv =>
+        | chunked hnb _ hte' _ _ =>
+          rcases hcoding with hte | ⟨hte, hcl, -, hversion⟩
+          · exact absurd hte hte'
+          refine ⟨.chunked, .inr (.inr ⟨hnb, hte, hcl, hversion, rfl⟩), ?_⟩
+          cases hbody with
+          | chunked hchunked =>
+            obtain ⟨chunks, last, trailers, rfl⟩ : ∃ chunks last trailers,
+                body = .chunked chunks last trailers := by cases hchunked <;> exact ⟨_, _, _, rfl⟩
+            obtain ⟨exts, ext, rfl⟩ := hplain _ _ _ rfl
+            rw [readResponseBody, readParts_iff.2
+              ⟨bodyBytes, chunks, last, rfl, hchunked, exts, ext, rfl⟩]
+            rfl
+        | coded hnb hnt hte' hv' hnf => exact absurd (.coded hnb hnt hte' hv' hnf) hdelim
+        | @length value hnb hnt hte hcl hcv =>
           obtain ⟨rfl, hn⟩ := (isBody_iff (framing := .length (decimal value)) rfl).1 hbody
-          refine ⟨decimal value, rfl, hn, .inr ⟨?_, value, hcl, hcv, rfl⟩⟩
-          rintro (h | h)
-          · exact hnb (.inl h)
-          · exact hnb (.inr (.inr h))
+          exact ⟨.length (decimal value), .inr (.inl ⟨hnb, hte, value, hcl, hcv, rfl⟩),
+            readLength_iff.2 ⟨rfl, hn⟩⟩
         | close hnb hnt hte' hcl => exact absurd (.close hnb hnt hte' hcl) hdelim
-      obtain ⟨n, rfl, rfl, hcase⟩ := key
-      have hf : readResponseHead method (joinLines startLine lines) =
-          some (⟨decimal code, fields.filter (!·.isReserved), []⟩, bodyBytes.length) :=
+      obtain ⟨kind, hkind, hread⟩ := key
+      have hf : readResponseHead question (joinLines startLine lines) =
+          some (⟨decimal code, fields.filter (!·.isReserved), []⟩, kind) :=
         readResponseHead_iff.2 ⟨startLine, lines, fields, code, reason, rfl, hfl, hline, rfl,
-          hfinal, hte, hcase⟩
+          hfinal, hkind⟩
       have hstart : Plain startLine :=
         readStatusLine_plain (readStatusLine_iff.2 ⟨code, reason, hline, rfl⟩)
       have hs : splitHead (startLine ++ crlf ++ lines.flatMap (· ++ crlf) ++ crlf ++ bodyBytes ++
@@ -921,18 +989,18 @@ theorem parseResponse_done {method bs rest : Bytes} {v : Response}
         rw [section_eq, List.append_assoc]
         exact splitHead_joinLines hstart hfl.plain _
       unfold parseResponse
-      rw [parse_done_iff.2 ⟨_, _, _, hs, rfl, hf, readLength_iff.2 ⟨rfl, rfl⟩⟩]
+      rw [parse_done_iff.2 ⟨_, _, _, hs, rfl, hf, hread⟩]
       rfl
 
-/-- What the server writes for a response that a handler may give, in answer to a request with the
-method `method` and at the time `now`, is by the RFC a response to such a request, and it stands for
-what a client gets of the handler's response (`Response.onWire`). -/
-theorem render_isResponse {method : Bytes} {v : Response} {now : Nat} {closing : Bool}
-    (valid : v.Valid) (notConnect : method ≠ ascii "CONNECT") :
+/-- What the server writes for a response that a handler may give, in answer to a request with
+`question` and at the time `now`, is by the RFC a response to such a request, and it stands for what
+a client gets of the handler's response (`Response.onWire`). -/
+theorem render_isResponse {question : Question} {v : Response} {now : Nat} {closing : Bool}
+    (valid : v.Valid) (notConnect : question.method ≠ ascii "CONNECT") :
     ∃ tree : Rfc9112.Response,
-      IsResponse method (v.render now closing (method = ascii "HEAD")) tree ∧
-        Understood method tree ∧ tree.toResponse = v.onWire method := by
-  have h := parseResponse_render method now closing valid []
+      IsResponse question.method (v.render now closing (question.method = ascii "HEAD")) tree ∧
+        Understood question tree ∧ tree.toResponse = v.onWire question.method := by
+  have h := parseResponse_render question now closing valid []
   rw [List.append_nil] at h
   obtain ⟨message, tree, e, hresp, hund, htree⟩ := (parseResponse_done notConnect).1 h
   rw [List.append_nil] at e

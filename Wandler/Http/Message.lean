@@ -893,30 +893,221 @@ def readStatusLine (line : Bytes) : Option Nat :=
         Bytes.toNat? status
       else none
 
-/-- A response's head, as a response with no body, and the length of its body. `method` is the
-method of the request that it answers. Interim responses (1xx), responses with a
-`Transfer-Encoding` and responses that end when the connection is closed are not read. A response
-to `HEAD`, or with the status 204 or 304, has no body, whatever its fields say. -/
-def readResponseHead (method : Bytes) (head : Bytes) : Option (Response × Nat) :=
+/-- How a response is read depends on this much of the request that it answers: where the response
+ends depends on the method (RFC 9112, 6.3), and only a client that speaks HTTP/1.1 reads chunks
+(6.1). -/
+structure Question where
+  method : Bytes
+  /-- The version that the client speaks: `HTTP/1.1` or `HTTP/1.0`. -/
+  version : Bytes := ascii "HTTP/1.1"
+deriving Repr, DecidableEq
+
+/-- A response's head, as a response with no body, and how its body is delimited. It answers a
+request with `question`. The body has a `Content-Length`, or it is chunked if the client reads that:
+"A server MUST NOT send a response containing Transfer-Encoding unless the corresponding request
+indicates HTTP/1.1 (or later minor revisions)" (RFC 9112, 6.1). A response to `HEAD`, or with the
+status 204 or 304, has no body, whatever its `Content-Length` says, and is not read with a
+`Transfer-Encoding`. Interim responses (1xx) and responses that end when the connection is closed
+are not read. -/
+def readResponseHead (question : Question) (head : Bytes) : Option (Response × BodyKind) :=
   match readLines head with
   | none => none
   | some (start, fields) =>
     match readStatusLine start with
     | none => none
     | some status =>
-      if (100 ≤ status ∧ status ≤ 199) ∨ Fields.values fields (ascii "transfer-encoding") ≠ [] then
-        none
-      else if method = ascii "HEAD" ∨ status = 204 ∨ status = 304 then
-        some (⟨status, fields.filter (!·.isReserved), []⟩, 0)
-      else match Fields.values fields (ascii "content-length") with
-        | [value] => (Bytes.toNat? value).map fun n => (⟨status, fields.filter (!·.isReserved), []⟩, n)
-        | _ => none
+      let response : Response := ⟨status, fields.filter (!·.isReserved), []⟩
+      let codings := Fields.values fields (ascii "transfer-encoding")
+      if 100 ≤ status ∧ status ≤ 199 then none
+      else if question.method = ascii "HEAD" ∨ status = 204 ∨ status = 304 then
+        if codings = [] then some (response, .length 0) else none
+      else match codings, Fields.values fields (ascii "content-length") with
+        | [], [value] => (Bytes.toNat? value).map fun n => (response, .length n)
+        | [coding], [] =>
+          if Bytes.toLower coding = ascii "chunked" ∧ question.version = ascii "HTTP/1.1" then
+            some (response, .chunked)
+          else none
+        | _, _ => none
 
-/-- The response at the start of `bs`, in answer to a request with the method `method`: where a
-response ends depends on that method (RFC 9112, 6.3). Clients differ in how long a head they accept,
-so none is too long here. -/
-def parseResponse (method : Bytes) (bs : Bytes) : Parse Response :=
-  match parse none (readResponseHead method) readLength bs with
+/-- `readParts` with a bound on the number of chunks, to recur on. -/
+def readPartsFuel : Nat → Bytes → Bytes → Bytes × Parse Unit
+  | 0, before, _ => (before, .more)
+  | fuel + 1, before, bs =>
+    match cutCrlf bs with
+    | none => (before, .more)
+    | some (size, rest) =>
+      if size = [] ∨ size.all Byte.isHex = false then (before, .bad .malformed)
+      else
+        let n := hexadecimal size
+        let content := before ++ rest.take n
+        if rest.length < n + 2 then (content, .more)
+        else if (rest.drop n).take 2 ≠ crlf then (content, .bad .malformed)
+        else if n = 0 then (content, .done () (rest.drop 2))
+        else readPartsFuel fuel content (rest.drop (n + 2))
+
+/-- The chunked body at the start of `bs`, which a server has sent: its content that has arrived,
+also that of a chunk that is not whole yet, and then whether the body is whole. Chunk extensions and
+trailer fields are not read, as Wandler sends none. There are no limits: those of `readChunks` are
+about what a client may send. A chunk has more than one byte, so there are fewer chunks than
+bytes. -/
+def readParts (bs : Bytes) : Bytes × Parse Unit :=
+  readPartsFuel (bs.length + 1) [] bs
+
+/-- The body of a response. -/
+def readResponseBody : BodyKind → Bytes → Parse Bytes
+  | .length n, bs => readLength n bs
+  | .chunked, bs =>
+    match readParts bs with
+    | (_, .more) => .more
+    | (_, .bad why) => .bad why
+    | (content, .done () rest) => .done content rest
+
+/-- What was read before stays. -/
+theorem readPartsFuel_before (fuel : Nat) (before bs : Bytes) :
+    before <+: (readPartsFuel fuel before bs).1 := by
+  induction fuel generalizing before bs with
+  | zero => exact List.prefix_refl _
+  | succ fuel ih =>
+    rw [readPartsFuel]
+    split
+    · exact List.prefix_refl _
+    · next size rest _ =>
+      dsimp only
+      repeat' split
+      · exact List.prefix_refl _
+      · exact List.prefix_append _ _
+      · exact List.prefix_append _ _
+      · exact List.prefix_append _ _
+      · exact (List.prefix_append _ _).trans (ih _ _)
+
+/-- More bytes only add content, and change nothing once the body is whole or wrong. -/
+theorem readPartsFuel_append {fuel fuel' : Nat} (hf : fuel ≤ fuel') (before bs x : Bytes) :
+    (readPartsFuel fuel before bs).1 <+: (readPartsFuel fuel' before (bs ++ x)).1 ∧
+      (∀ why, (readPartsFuel fuel before bs).2 = .bad why →
+        (readPartsFuel fuel' before (bs ++ x)).2 = .bad why) ∧
+      ∀ rest, (readPartsFuel fuel before bs).2 = .done () rest →
+        readPartsFuel fuel' before (bs ++ x) =
+          ((readPartsFuel fuel before bs).1, .done () (rest ++ x)) := by
+  induction fuel generalizing fuel' before bs with
+  | zero => exact ⟨readPartsFuel_before _ _ _, by rintro _ ⟨⟩, by rintro _ ⟨⟩⟩
+  | succ fuel ih =>
+    obtain ⟨fuel', rfl⟩ : ∃ k, fuel' = k + 1 := ⟨fuel' - 1, by omega⟩
+    cases hc : cutCrlf bs with
+    | none =>
+      have h : readPartsFuel (fuel + 1) before bs = (before, .more) := by rw [readPartsFuel, hc]
+      rw [h]
+      exact ⟨readPartsFuel_before _ _ _, by rintro _ ⟨⟩, by rintro _ ⟨⟩⟩
+    | some cut =>
+      obtain ⟨size, rest⟩ := cut
+      rw [readPartsFuel, readPartsFuel, hc, cutCrlf_append x hc]
+      dsimp only
+      by_cases hsize : size = [] ∨ size.all Byte.isHex = false
+      · rw [ite_eq_left hsize, ite_eq_left hsize]
+        exact ⟨List.prefix_refl _, fun _ h => h, by rintro _ ⟨⟩⟩
+      rw [ite_eq_right hsize, ite_eq_right hsize]
+      by_cases short : rest.length < hexadecimal size + 2
+      · rw [ite_eq_left short]
+        refine ⟨?_, by rintro _ ⟨⟩, by rintro _ ⟨⟩⟩
+        have here : before ++ rest.take (hexadecimal size) <+:
+            before ++ (rest ++ x).take (hexadecimal size) := by
+          rw [List.take_append, ← List.append_assoc]; exact List.prefix_append _ _
+        repeat' split
+        all_goals first
+          | exact here
+          | exact here.trans (readPartsFuel_before _ _ _)
+      have h1 : (rest ++ x).take (hexadecimal size) = rest.take (hexadecimal size) :=
+        List.take_append_of_le_length (by omega)
+      have h2 : ((rest ++ x).drop (hexadecimal size)).take 2 =
+          (rest.drop (hexadecimal size)).take 2 := by
+        rw [List.drop_append_of_le_length (by omega),
+          List.take_append_of_le_length (by rw [List.length_drop]; omega)]
+      have h3 : (rest ++ x).drop (hexadecimal size + 2) =
+          rest.drop (hexadecimal size + 2) ++ x := List.drop_append_of_le_length (by omega)
+      have long : ¬ (rest ++ x).length < hexadecimal size + 2 := by
+        rw [List.length_append]; omega
+      rw [ite_eq_right short, ite_eq_right long, h1, h2, h3]
+      by_cases ends : (rest.drop (hexadecimal size)).take 2 ≠ crlf
+      · rw [ite_eq_left ends, ite_eq_left ends]
+        exact ⟨List.prefix_refl _, fun _ h => h, by rintro _ ⟨⟩⟩
+      rw [ite_eq_right ends, ite_eq_right ends]
+      by_cases last : hexadecimal size = 0
+      · rw [ite_eq_left last, ite_eq_left last]
+        refine ⟨List.prefix_refl _, by rintro _ ⟨⟩, ?_⟩
+        rintro _ ⟨⟩
+        rw [List.drop_append_of_le_length (by omega)]
+      · rw [ite_eq_right last, ite_eq_right last]
+        exact ih (by omega) _ _
+
+theorem readPartsFuel_rest {fuel : Nat} {before bs content rest : Bytes}
+    (h : readPartsFuel fuel before bs = (content, .done () rest)) : rest.length ≤ bs.length := by
+  induction fuel generalizing before bs with
+  | zero => cases h
+  | succ fuel ih =>
+    rw [readPartsFuel] at h
+    cases hc : cutCrlf bs with
+    | none => rw [hc] at h; cases h
+    | some cut =>
+      obtain ⟨size, after⟩ := cut
+      rw [hc] at h
+      have hlen := congrArg List.length (cutCrlf_some hc)
+      simp only [List.length_append] at hlen
+      dsimp only at h
+      repeat' split at h
+      · cases h
+      · cases h
+      · cases h
+      · cases h; rw [List.length_drop]; omega
+      · have := ih h; rw [List.length_drop] at this; omega
+
+theorem readParts_append (bs x : Bytes) :
+    (readParts bs).1 <+: (readParts (bs ++ x)).1 ∧
+      (∀ why, (readParts bs).2 = .bad why → (readParts (bs ++ x)).2 = .bad why) ∧
+      ∀ rest, (readParts bs).2 = .done () rest →
+        readParts (bs ++ x) = ((readParts bs).1, .done () (rest ++ x)) :=
+  readPartsFuel_append (by simp) [] bs x
+
+theorem readResponseBody_stable : StableBody readResponseBody where
+  le {kind bs body rest} h := by
+    cases kind with
+    | length n => exact readLength_stable.le h
+    | chunked =>
+      rw [readResponseBody] at h
+      split at h
+      · cases h
+      · cases h
+      · next content after hp => cases h; exact readPartsFuel_rest hp
+  bad {kind bs why} x h := by
+    cases kind with
+    | length n => exact readLength_stable.bad x h
+    | chunked =>
+      rw [readResponseBody] at h ⊢
+      split at h
+      · cases h
+      · next hp =>
+        cases h
+        have := (readParts_append bs x).2.1 why (by rw [hp])
+        generalize readParts (bs ++ x) = read at this ⊢
+        obtain ⟨content, state⟩ := read
+        cases this
+        rfl
+      · cases h
+  done {kind bs body rest} x h := by
+    cases kind with
+    | length n => exact readLength_stable.done x h
+    | chunked =>
+      rw [readResponseBody] at h ⊢
+      split at h
+      · cases h
+      · cases h
+      · next hp =>
+        cases h
+        have := (readParts_append bs x).2.2 rest (by rw [hp])
+        rw [this, hp]
+
+/-- The response at the start of `bs`, in answer to a request with `question`. Clients differ in how
+long a head they accept, so none is too long here. -/
+def parseResponse (question : Question) (bs : Bytes) : Parse Response :=
+  match parse none (readResponseHead question) readResponseBody bs with
   | .more => .more
   | .bad why => .bad why
   | .done (v, body) rest => .done { v with body } rest
