@@ -89,9 +89,9 @@ func connect() string {
 	driver := flag.String("driver", "", "the database/sql driver; without it, a database in memory")
 	dsn := flag.String("dsn", "", "the data source name for the driver")
 	table := flag.String("table", "kv", "the table")
-	numbered := flag.Bool("numbered", false, "parameters are written $1, $2, not ?")
-	postgres := flag.Bool("postgres", false, "the database is PostgreSQL: lock the keys of a transaction. "+
-		"Servers that use one table must all have this flag, or none")
+	postgres := flag.Bool("postgres", false, "the database is PostgreSQL: lock the keys of a transaction")
+	serializable := flag.Bool("serializable", false, "the database is PostgreSQL: leave it to its level SERIALIZABLE "+
+		"to find conflicts. All servers of one table must have the same of these two flags")
 	connections := flag.Int("connections", 20, "how many connections to the database may be open")
 	flag.Parse()
 	if *driver == "" {
@@ -103,7 +103,26 @@ func connect() string {
 		kv.Use(m)
 		return *listen
 	}
-	db, err := sql.Open(*driver, *dsn)
+	var db *sql.DB
+	var err error
+	switch {
+	case *postgres:
+		var s *store.Postgres
+		if s, err = store.OpenPostgres(*driver, *dsn, *table); err == nil {
+			db = s.DB
+			kv.Use(s)
+		}
+	case *serializable:
+		var s *store.SQL
+		if s, err = store.OpenSerializable(*driver, *dsn, *table); err == nil {
+			db = s.DB
+			kv.Use(s)
+		}
+	default:
+		if db, err = sql.Open(*driver, *dsn); err == nil {
+			kv.Use(&store.SQL{DB: db, Table: *table})
+		}
+	}
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -111,10 +130,5 @@ func connect() string {
 	// gets errors when the database has no more.
 	db.SetMaxOpenConns(*connections)
 	db.SetMaxIdleConns(*connections)
-	if *postgres {
-		kv.Use(&store.Postgres{DB: db, Table: *table})
-	} else {
-		kv.Use(&store.SQL{DB: db, Table: *table, Numbered: *numbered})
-	}
 	return *listen
 }

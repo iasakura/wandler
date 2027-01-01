@@ -46,7 +46,8 @@ import (
 //
 // PostgreSQL finds conflicts at SERIALIZABLE by the pages of an index that a transaction has read, so it
 // also makes transactions fail that use different keys, most of all in a small table. Postgres does
-// not have that. The two must not be used on one table at the same time.
+// not have that. The two must not be used on one table at the same time: open the table with OpenSerializable, which
+// sees to that.
 type SQL struct {
 	DB *sql.DB
 	// Table is the name of the table.

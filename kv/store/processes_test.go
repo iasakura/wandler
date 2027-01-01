@@ -160,7 +160,14 @@ func TestHistoryProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.RuntimeParams["application_name"] = table
-	db := stdlib.OpenDB(*config)
+	connector := stdlib.GetConnector(*config)
+	switch name {
+	case "SQL":
+		connector = guarded{connector, table, serializable, locking}
+	case "Postgres":
+		connector = guarded{connector, table, locking, serializable}
+	}
+	db := sql.OpenDB(connector)
 	defer db.Close()
 	db.SetMaxIdleConns(goroutines)
 	ended := make(chan struct{})
@@ -174,7 +181,11 @@ func TestHistoryProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := NewClient()
-		c.Use(diary{storeNamed(name, db, table), file, new(int)})
+		used := name
+		if name == "both" {
+			used = []string{"SQL", "Postgres"}[g%2]
+		}
+		c.Use(diary{storeNamed(used, db, table), file, new(int)})
 		seed, _ := strconv.Atoi(process)
 		rng := rand.New(rand.NewSource(int64(seed*goroutines + g)))
 		go func() {
@@ -312,9 +323,10 @@ func TestPostgresHistories(t *testing.T) {
 	}
 }
 
-// The check finds the errors that the comment of Postgres says its two rules are for.
+// The check finds the errors that the comment of Postgres says its two rules are for, and those of SQL and Postgres on
+// one table, for which the guard is.
 func TestPostgresHistoriesFindErrors(t *testing.T) {
-	for _, name := range []string{"no locks", "old snapshot"} {
+	for _, name := range []string{"no locks", "old snapshot", "both"} {
 		t.Run(name, func(t *testing.T) {
 			errs := unexplained(t, runProcesses(t, name, 2*time.Second, false))
 			if len(errs) == 0 {

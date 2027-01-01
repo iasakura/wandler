@@ -18,7 +18,7 @@ import (
 // transactions on different keys do not make each other fail. Get and Commit take one round trip each.
 //
 // Every program that changes the table must do so with Postgres, and none with SQL: a transaction that
-// takes no locks is not seen by those that do. To change from one to the other, stop all servers first.
+// takes no locks is not seen by those that do. A Postgres from OpenPostgres sees to that (kinds.go).
 //
 // # Why it is what Store asks for
 //
@@ -74,8 +74,9 @@ import (
 //   - The locks, READ COMMITTED and the order of step 3 are on one server: no failover to a replica that may
 //     lack a commit, and no reading from a standby.
 //   - synchronous_commit is not off: then a commit can be visible, and lost in a crash.
-//   - A pooler between the program and PostgreSQL must keep a transaction on one connection. PgBouncer does
-//     with pool_mode session or transaction, not with statement.
+//   - A pooler between the program and PostgreSQL must keep the statements that are sent together on one
+//     connection. PgBouncer does with pool_mode session or transaction, not with statement. What OpenPostgres
+//     promises needs session.
 //   - The table has no triggers and rules that change other rows, and nothing else writes to it.
 //   - Each lock needs room in a table of the server, for max_locks_per_transaction × (max_connections +
 //     max_prepared_transactions) locks in all. A transaction that finds no room is not carried out, but
