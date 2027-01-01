@@ -22,6 +22,7 @@ import Wandler.App.ClockAdequacy
 import Wandler.App.Contract
 import Wandler.App.Mux
 import Wandler.Dial.Adequacy
+import Wandler.Dial.CallsAdequacy
 import Wandler.Examples.DocsDbNodes
 import Wandler.Examples.DocsDbProof
 import Wandler.Examples.DocsDbServer
@@ -31,11 +32,13 @@ import Wandler.Examples.DocsSnapshot
 import Wandler.Examples.DocsWriteSkew
 import Wandler.Examples.WriteSkew
 import Wandler.Examples.ExpiryServer
+import Wandler.Examples.GateServer
 import Wandler.Examples.TicketsHistory
 import Wandler.Examples.TicketsProof
 import Wandler.Examples.TicketsServer
 import Wandler.Spec.Serve
 import Wandler.Proof.Clock
+import Wandler.Proof.Dial
 import Wandler.Proof.Mux
 import Wandler.Proof.Serve
 import Wandler.Proof.Hpack
