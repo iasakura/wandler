@@ -17,6 +17,8 @@ and `dialed` that of the connections that they opened themselves:
 * `nodes_correct`: the HTTP history is well-formed and in the order of HTTP/1.1, and there is one
   run of the model (`Wandler/Examples/Shop.lean`) that has this history and made the calls which the
   network carried. The model is that of one server, and it knows nothing of versions.
+* `nodes_may_differ`: among these executions are some whose nodes run different versions and listen
+  on different addresses.
 * `nodes_safe`: no thread of any node panics or gets stuck.
 * `nodes_serve`: the theorems about the model in `Wandler/Examples/ShopHistory.lean` apply to what
   clients of the nodes see, if the database has no sessions and no orders at first.
@@ -127,8 +129,8 @@ theorem nodes_start {provider : Bytes} (store : KvStore) (nodes : List (Expr × 
 def listenOn (address : Bytes) : Settings := fun name => if name = go!"listen" then address else []
 
 /-- Two nodes may run different versions and listen on different addresses. So all that is said of
-executions of the shop is said of such nodes, too. -/
-example (store : KvStore) (address address' : Bytes) :
+the executions of the shop is said of such nodes, too. -/
+theorem nodes_may_differ (store : KvStore) (address address' : Bytes) :
     ∃ system : DistCfg, ShopExecution (ascii "localhost:8081") store [] [] system ∧
       system.nodes.map (fun node => (node.1, extLocal settingsExt node.2.world)) =
         [([shopv1.program], listenOn address), ([program], listenOn address')] :=
@@ -172,6 +174,8 @@ variable {provider : Bytes} {versions : Expr → Settings → Prop} {users : Sho
   {initial : Shop.State} {store : KvStore} {history : List NetEvent} {dialed : List DialEvent}
   {system : DistCfg}
 
+/-- What follows from the proofs of the versions, for any users and any state at first: one run of
+the model has what clients of all the nodes see, and no thread panics or gets stuck. -/
 theorem versions_adequate
     (proved : ∀ (program : Expr) (settings : Settings), versions program settings →
       Implements provider program settings)
