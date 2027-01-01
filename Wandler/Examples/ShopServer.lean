@@ -54,6 +54,7 @@ theorem lifetimeOf_eq {settings : Settings} {value : Bytes} {number : Nat}
 
 section proof
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
+variable [HasExt secretExt]
 variable [HasExt settingsExt] [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt]
 variable [HasExt reflectExt]
 variable [go_gctx : GoGlobalContext]
@@ -70,7 +71,7 @@ instance get_isPkgInit_wf_inst :
 
 /-! ## Tokens -/
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt]
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] [HasExt secretExt]
   [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_random :
     {{ (True : IProp GF) }} (App (Val (@! random)) (Val #()))
@@ -94,7 +95,7 @@ theorem digit_slice {k : w64} {e : Expr} (h : uint.nat k < 16) :
   exact List.all_eq_true.2 fun b hb =>
     List.all_eq_true.1 all b (List.mem_of_mem_drop (List.mem_of_mem_take hb))
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt]
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] [HasExt secretExt]
   [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_hex (n : w64) :
     {{ (True : IProp GF) }} (App (Val (@! hex)) (Val #n))
@@ -121,7 +122,7 @@ theorem wp_hex (n : w64) :
   · iapply HΦ
     ipureintro; exact Hs
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt]
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] [HasExt secretExt]
   [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt] in
 theorem newToken_isTokenSource :
     ⊢ examples.docs.isTokenSource (GF := GF) (functions newToken []) := by
@@ -138,28 +139,28 @@ theorem newToken_isTokenSource :
   ipureintro
   rw [List.all_append, Hs, Hs']
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt]
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] [HasExt secretExt]
   [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_fail (message : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! fail)) (Val #message)) {{ RET #(); True }} := by
   wp_start
   iapply HΦ; itrivial
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt]
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] [HasExt secretExt]
   [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_waitForSignal :
     {{ (True : IProp GF) }} (App (Val (@! waitForSignal)) (Val #())) {{ RET #(); True }} := by
   wp_start
   iapply HΦ; itrivial
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt]
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] [HasExt secretExt]
   [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_waitForBalancers :
     {{ (True : IProp GF) }} (App (Val (@! waitForBalancers)) (Val #())) {{ RET #(); True }} := by
   wp_start
   iapply HΦ; itrivial
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt]
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] [HasExt secretExt]
   [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt] in
 /-- `pause` may return at any time. -/
 theorem wp_pause :
@@ -167,7 +168,7 @@ theorem wp_pause :
   wp_start
   iapply HΦ; itrivial
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt]
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] [HasExt secretExt]
   [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt] in
 /-- `halt` does not return. -/
 theorem halt_isStop : ⊢ examples.shop.isStop (GF := GF) (functions halt []) := by
@@ -178,7 +179,7 @@ theorem halt_isStop : ⊢ examples.shop.isStop (GF := GF) (functions halt []) :=
   wp_call
   iapply IH $$ HΦ
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt]
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] [HasExt secretExt]
   [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_connect :
     {{ (True : IProp GF) }} (App (Val (@! connect)) (Val #())) {{ RET #(); True }} := by
@@ -186,7 +187,7 @@ theorem wp_connect :
   iapply HΦ; itrivial
 
 omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
-  [HasExt clockExt] [HasExt reflectExt] in
+  [HasExt secretExt] [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_setting (name otherwise : GoString) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.shop }}
       (App (App (Val (@! setting)) (Val #name)) (Val #otherwise))
@@ -338,7 +339,7 @@ theorem wp_main (asks : providerOf (nodeSettings GF) = provider)
 
 /-! ## The whole program: the packages, then `main` -/
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] package_sem in
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] [HasExt secretExt] package_sem in
 theorem examples_shop_initialize' [github_com.iasakura.wandler.examples.shop.Assumptions]
     (table : GoString → IProp GF)
     (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.examples.shop table) :
@@ -351,6 +352,7 @@ theorem examples_shop_initialize' [github_com.iasakura.wandler.examples.shop.Ass
   iframe Hown
   iintro Hown
   wp_auto
+  wp_apply secret.wp_initialize' _ Hinit.2.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hsecret⟩
   wp_apply wandler.observe.wp_initialize' _ Hinit.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hobserve⟩
   wp_apply kv.retry.wp_initialize' _ Hinit.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hretry⟩
   wp_apply kv.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Hkv⟩
@@ -360,7 +362,7 @@ theorem examples_shop_initialize' [github_com.iasakura.wandler.examples.shop.Ass
   iframe Hown
   is_pkg_init_finish
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] in
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] [HasExt secretExt] in
 theorem wp_initialize' (table : GoString → IProp GF)
     (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.cmd.shop table) :
     {{ ownInitializing table }}
@@ -402,6 +404,8 @@ def table (package : GoString) : IProp GF :=
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv
   else if package = pkg_id.github_com.iasakura.wandler.kv.retry then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv.retry
+  else if package = pkg_id.github_com.iasakura.wandler.secret then
+    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.secret
   else if package = pkg_id.github_com.iasakura.wandler.clock then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.clock
   else if package = pkg_id.time then isPkgInit (PROP := IProp GF) pkg_id.time
@@ -422,7 +426,7 @@ def table (package : GoString) : IProp GF :=
   else if package = pkg_id.unsafe then isPkgInit (PROP := IProp GF) pkg_id.unsafe
   else iprop(True)
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt]
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] [HasExt secretExt]
   [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt] package_sem in
 theorem table_ok :
     GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.cmd.shop (table (GF := GF)) := by
@@ -437,6 +441,7 @@ theorem table_ok :
   have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.h2 = isPkgInit _ := rfl
   have h5 : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv = isPkgInit _ := rfl
   have retry : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv.retry = isPkgInit _ := rfl
+  have secret : table (GF := GF) pkg_id.github_com.iasakura.wandler.secret = isPkgInit _ := rfl
   have clock : table (GF := GF) pkg_id.github_com.iasakura.wandler.clock = isPkgInit _ := rfl
   have time : table (GF := GF) pkg_id.time = isPkgInit _ := rfl
   have errors : table (GF := GF) pkg_id.errors = isPkgInit _ := rfl

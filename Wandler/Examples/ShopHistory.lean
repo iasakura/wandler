@@ -76,7 +76,7 @@ def LoggedIn (settings : Settings) (history past : List Event) (token : Token)
     (tenant : TenantName) : Prop :=
   ∃ (loginId : ReqId) (login : Request) (user : UserName),
     .req loginId login ∈ past ∧ IsLogin login user ∧
-    settings.passwordOf user = some login.body ∧ settings.tenantOf user = some tenant ∧
+    settings.accepts user login.body ∧ settings.tenantOf user = some tenant ∧
     ∀ other : UserName, GotToken history other token → other = user
 
 /-- The request `requestId` is `request`, with a token that a user of `tenant` got, and `response` is

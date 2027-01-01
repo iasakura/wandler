@@ -95,6 +95,7 @@ import Wandler.Proof.Mux
 import Wandler.Proof.Observe
 import Wandler.Proof.Number
 import Wandler.Proof.Serve
+import Wandler.Proof.Secret
 import Wandler.Proof.Settings
 import Wandler.Proof.StreamApp
 import Wandler.Proof.H2

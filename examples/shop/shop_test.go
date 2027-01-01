@@ -2,7 +2,9 @@ package shop_test
 
 import (
 	"bufio"
+	"crypto/pbkdf2"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -199,13 +201,24 @@ func (p *provider) calls() []string {
 
 type request func(method, path, token, body string) (status int, answer string, cookie string)
 
+// text returns what the database keeps for password, as secret.Hash does, but with one round, so that the tests do not
+// take long.
+func text(password string) string {
+	salt := make([]byte, 16)
+	sum, err := pbkdf2.Key(sha256.New, password, salt, 1, 32)
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("pbkdf2-sha256$1$%x$%x", salt, sum)
+}
+
 // start starts a server on a database where alice and bob belong to the tenant north, carol to
 // south, and dave to none. It returns the database, the provider, and a function that sends a request.
 func start(t *testing.T, newToken func() string, stop func()) (*flaky, *provider, request) {
 	t.Helper()
 	db := &flaky{Memory: store.NewMemory(), next: store.Committed}
 	for user, tenant := range map[string]string{"alice": "north", "bob": "north", "carol": "south", "dave": ""} {
-		db.Set("passwords", user, user+"-secret")
+		db.Set("passwords", user, text(user+"-secret"))
 		if tenant != "" {
 			db.Set("tenants", user, tenant)
 		}
@@ -298,6 +311,10 @@ func TestSessions(t *testing.T) {
 
 	check("POST", "/login/alice", "", "bob-secret", 403, forbidden)
 	check("POST", "/login/mallory", "", "", 403, forbidden)
+	// What the database keeps is not a way in, and a password that it has as it is fits nothing.
+	check("POST", "/login/alice", "", text("alice-secret"), 403, forbidden)
+	db.Set("passwords", "mallory", "mallory-secret")
+	check("POST", "/login/mallory", "", "mallory-secret", 403, forbidden)
 	check("POST", "/logout", "", "", 403, forbidden)
 	check("POST", "/logout", "guess", "", 403, forbidden)
 	check("GET", "/orders/a", "", "", 403, forbidden)
@@ -373,7 +390,7 @@ func TestExpiry(t *testing.T) {
 		check("GET", "/orders/a", "t", "", 403, forbidden)
 	}
 	// Names may have spaces.
-	db.Set("passwords", "al ice", "secret")
+	db.Set("passwords", "al ice", text("secret"))
 	db.Set("tenants", "al ice", "north")
 	token := check("POST", "/login/al%20ice", "", "secret", 200, "Logged in\n")
 	check("GET", "/orders/a", token, "", 200, "paid 5\n")
@@ -695,7 +712,7 @@ func TestUnknownOutcome(t *testing.T) {
 // GET /healthz says 200 until the program is about to end, and then 503. All else goes on.
 func TestHealth(t *testing.T) {
 	db := store.NewMemory()
-	db.Set("passwords", "alice", "alice-secret")
+	db.Set("passwords", "alice", text("alice-secret"))
 	kv.Use(db)
 	health := wandler.NewHealth()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
