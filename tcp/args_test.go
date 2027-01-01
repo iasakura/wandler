@@ -124,7 +124,11 @@ func TestOtherArguments(t *testing.T) {
 		if tcp.EndedDialed(number) {
 			t.Errorf("EndedDialed(%d)", number)
 		}
+		if tcp.LostDialed(number) {
+			t.Errorf("LostDialed(%d)", number)
+		}
 		tcp.CloseDialed(number)
+		tcp.KeepDialed(number)
 		tcp.CloseListener(number)
 	}
 	for _, addr := range []string{"x", "127.0.0.1:99999", "\x00:80", strings.Repeat("x", 1<<20) + ":80"} {
@@ -136,6 +140,9 @@ func TestOtherArguments(t *testing.T) {
 		}
 		if _, ok := tcp.DialTLS(addr); ok {
 			t.Errorf("DialTLS(%.20q) succeeded", addr)
+		}
+		if _, ok := tcp.DialKept(addr, true); ok {
+			t.Errorf("DialKept(%.20q) succeeded", addr)
 		}
 	}
 }

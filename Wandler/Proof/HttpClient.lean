@@ -10,6 +10,7 @@ module
 public import Wandler.App.AskHttp
 public import Wandler.Proof.Config
 public import Wandler.Proof.HttpBody
+public import Wandler.Proof.Keep
 
 @[expose] public section
 
@@ -326,9 +327,8 @@ theorem wp_renderRequest (address : GoString) (p : Loc) (r : Wandler.Request) :
     icases Hh with ⟨%head₂, head, Hhead, Hp, r⟩
     wp_auto
     wp_apply wp_bytes_to_string head₂ second _ $$ [$Hhead] as Hhead
-    rw [show second ++ go!"\r\nconnection: close\r\n\r\n" ++ r.body = (r.asSent address).bytes by
-      rw [← Hsecond, ← Hsays, ← Hfirst, ← Hstart, ← Hsplit, show go!"\r\nconnection: close\r\n\r\n" =
-          crlf ++ (Wandler.Field.mk (ascii "connection") (ascii "close")).render ++ crlf2 by decide,
+    rw [show second ++ go!"\r\n\r\n" ++ r.body = (r.asSent address).bytes by
+      rw [← Hsecond, ← Hsays, ← Hfirst, ← Hstart, ← Hsplit, show go!"\r\n\r\n" = crlf2 by decide,
         show go!" HTTP/1.1" = ascii " " ++ ascii "HTTP/1.1" by decide,
         show go!" " = ascii " " by decide]
       unfold Request.bytes Request.asSent
@@ -409,65 +409,181 @@ theorem wp_connect (requestId : ReqId) (call : Call) (tls : Bool)
     iapply HΦ $$ Hleft
 
 /-- What is left to do after `askOn` is what the model does with the bytes that came back, in which the
-response was read, or what it does without an answer. -/
-theorem wp_askOn (requestId : ReqId) (c : w64) (address : Bytes) (message method : GoString)
-    (config : AskConfig) (number : Nat)
+response was read, or what it does without an answer. That the connection was `lost` is no step of the
+model. -/
+theorem wp_askOn (requestId : ReqId) (c : w64) (address : Bytes) (question : Wandler.Request)
+    (askable : question.Askable address) (config : AskConfig) (number : Nat)
     (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
     {{ callsInv (GF := GF) State names ∗
         (App.withCalls initial step procedure).isApp names.app ∗
-        onCall names c ⟨address, message⟩ number [] [] ∗
+        onCall names c ⟨address, (question.asSent address).bytes⟩ number [] [] ∗
         (App.withCalls initial step procedure).remaining names.app requestId (.await number next) }}
-      (App (App (App (App (Val (@! askOn)) (Val #c)) (Val #message)) (Val #method)) (Val #config))
-    {{ (answer : Loc) (ok : Bool), RET (PairV #answer #ok);
+      (App (App (App (App (Val (@! askOn)) (Val #c)) (Val #((question.asSent address).bytes : GoString)))
+        (Val #(question.method : GoString))) (Val #config))
+    {{ (answer : Loc) (ok lost : Bool), RET (PairV (PairV #answer #ok) #lost); ⌜lost = true → ok = false⌝ ∗
         if ok then ∃ (received : Bytes) (response : Response),
-          ⌜Wandler.readAnswer method received = some response⌝ ∗ ownAnswer answer response ∗
+          ⌜Wandler.readAnswer question.method received = some response⌝ ∗ ownAnswer answer response ∗
           (App.withCalls initial step procedure).remaining names.app requestId (next (some received))
         else (App.withCalls initial step procedure).remaining names.app requestId (next none) }} := by
   wp_start as ⟨#Hcalls, #Happ, Hcall, Hleft⟩
   wp_auto
   wp_apply tcp.wp_LimitDialed c
-  wp_apply tcp.wp_WriteDialed names c message ⟨address, message⟩ number [] [] (by simp)
-    $$ [$Hcalls $Hcall] as %ok ⟨%sent, %whole, Hcall⟩
+  wp_apply tcp.wp_WriteDialed names c (question.asSent address).bytes ⟨address, (question.asSent address).bytes⟩ number
+    [] [] (by exact List.prefix_refl _) $$ [$Hcalls $Hcall] as %ok ⟨%sent, %whole, Hcall⟩
   cases ok with
   | false =>
     wp_auto
+    wp_apply tcp.wp_LostDialed c as %lost -
     imod App.failCall names requestId c _ number _ _ next $$ Hcalls Happ Hcall Hleft with Hleft
     wp_apply tcp.wp_CloseDialed names c $$ [$Hcalls]
-    iapply HΦ $$ %_ %false
+    iapply HΦ $$ %_ %false %lost
     simp only [Bool.false_eq_true, ↓reduceIte]
-    iexact Hleft
+    iframe
+    ipureintro; simp
   | true =>
-  rw [show sent = message from whole rfl]
+  rw [show sent = (question.asSent address).bytes from whole rfl]
   wp_auto
-  wp_apply wp_answerReader_readAnswer names c ⟨address, message⟩ number _ method config
-    $$ [$Hcalls Hcall «$r0»] as %answer %ok ⟨%received, Hcall, Hanswer⟩
+  wp_apply wp_answerReader_readAnswer names c ⟨address, (question.asSent address).bytes⟩ number _ question.method config
+    askable.method.2.2 $$ [$Hcalls Hcall «$r0»] as %answer %open_ %ok ⟨%received, Hcall, %Hopen, Hanswer⟩
   · unfold ownAnswerReader
     iexists slice.nil, W64 0
     iframe
     isplitl
     · iapply ownSlice_nil
     · iapply ownSliceCap_empty _ rfl (by decide)
-  cases ok with
-  | false =>
-    imod App.failCall names requestId c _ number _ _ next $$ Hcalls Happ Hcall Hleft with Hleft
-    wp_apply tcp.wp_CloseDialed names c $$ [$Hcalls]
-    iapply HΦ $$ %answer %false
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    iexact Hleft
+  cases open_ with
   | true =>
+    obtain ⟨rfl, leavesOpen⟩ := Hopen rfl
+    wp_auto
     simp only [↓reduceIte]
     icases Hanswer with ⟨%response, Hanswer⟩
-    imod App.answerCall names requestId c ⟨address, message⟩ number _ next
+    rw [show (⟨address, (question.asSent address).bytes⟩ : Call) = httpCall address question from rfl]
+    wp_apply tcp.wp_KeepDialed names requestId c address question number received next leavesOpen
+      $$ [$Hcalls $Happ $Hcall $Hleft] as Hleft
+    iapply HΦ $$ %answer %true %false
+    simp only [↓reduceIte]
+    isplitr
+    · ipureintro; simp
+    iexists received, response
+    iframe
+  | false =>
+  wp_auto
+  cases ok with
+  | false =>
+    wp_auto
+    wp_apply tcp.wp_LostDialed c as %lost -
+    imod App.failCall names requestId c _ number _ _ next $$ Hcalls Happ Hcall Hleft with Hleft
+    wp_apply tcp.wp_CloseDialed names c $$ [$Hcalls]
+    iapply HΦ $$ %answer %false %lost
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    iframe
+    ipureintro; simp
+  | true =>
+    wp_auto
+    simp only [↓reduceIte]
+    icases Hanswer with ⟨%response, Hanswer⟩
+    imod App.answerCall names requestId c ⟨address, (question.asSent address).bytes⟩ number _ next
       $$ Hcalls Happ Hcall Hleft with Hleft
     wp_apply tcp.wp_CloseDialed names c $$ [$Hcalls]
-    iapply HΦ $$ %answer %true
+    iapply HΦ $$ %answer %true %false
     simp only [↓reduceIte]
+    isplitr
+    · ipureintro; simp
     iexists received, response
     iframe
 
+/-- `askNew` is a whole call. -/
+theorem wp_askNew (requestId : ReqId) (address : Bytes) (question : Wandler.Request)
+    (askable : question.Askable address) (config : AskConfig)
+    (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
+    {{ callsInv (GF := GF) State names ∗
+        (App.withCalls initial step procedure).isApp names.app ∗
+        (App.withCalls initial step procedure).remaining names.app requestId
+          (.ask ⟨address, (question.asSent address).bytes⟩ next) }}
+      (App (App (App (App (Val (@! askNew)) (Val #(address : GoString)))
+        (Val #((question.asSent address).bytes : GoString))) (Val #(question.method : GoString)))
+        (Val #config))
+    {{ (answer : Loc) (ok : Bool), RET (PairV #answer #ok);
+        if ok then ∃ (received : Bytes) (response : Response),
+          ⌜Wandler.readAnswer question.method received = some response⌝ ∗ ownAnswer answer response ∗
+          (App.withCalls initial step procedure).remaining names.app requestId (next (some received))
+        else (App.withCalls initial step procedure).remaining names.app requestId (next none) }} := by
+  wp_start as ⟨#Hcalls, #Happ, Hleft⟩
+  wp_auto
+  wp_apply wp_connect names requestId ⟨address, (question.asSent address).bytes⟩ config.TLS' next
+    $$ [$Hcalls $Happ $Hleft] as %c %ok Hleft
+  cases ok with
+  | false =>
+    wp_auto
+    iapply HΦ $$ %_ %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    iexact Hleft
+  | true =>
+  simp only [↓reduceIte]
+  icases Hleft with ⟨%number, Hcall, Hleft⟩
+  wp_auto
+  wp_apply wp_askOn names requestId c address question askable config number next
+    $$ [$Hcalls $Happ $Hcall $Hleft] as %answer %ok %lost ⟨-, Hanswer⟩
+  iapply HΦ $$ %answer %ok Hanswer
+
+omit [HasExt tcpExt] [HasExt dialExt] in
+theorem wp_isIdempotent (question : Wandler.Request) :
+    {{ (True : IProp GF) }} (App (Val (@! isIdempotent)) (Val #(question.method : GoString)))
+    {{ RET #(decide question.Idempotent); True }} := by
+  wp_start
+  have names : question.Idempotent ↔ question.method = go!"GET" ∨ question.method = go!"HEAD" ∨
+      question.method = go!"OPTIONS" ∨ question.method = go!"TRACE" ∨ question.method = go!"PUT" ∨
+      question.method = go!"DELETE" := by
+    unfold Wandler.Request.Idempotent
+    rw [show ["GET", "HEAD", "OPTIONS", "TRACE", "PUT", "DELETE"].map ascii =
+      [go!"GET", go!"HEAD", go!"OPTIONS", go!"TRACE", go!"PUT", go!"DELETE"] by decide]
+    simp only [List.mem_cons, List.not_mem_nil, or_false]
+  wp_auto
+  by_cases H1 : question.method = go!"GET"
+  · erw [decide_true_of H1]
+    wp_auto
+    rw [decide_true_of (names.2 (.inl H1))]
+    iapply HΦ; itrivial
+  erw [decide_false_of H1]
+  wp_auto
+  by_cases H2 : question.method = go!"HEAD"
+  · erw [decide_true_of H2]
+    wp_auto
+    rw [decide_true_of (names.2 (.inr (.inl H2)))]
+    iapply HΦ; itrivial
+  erw [decide_false_of H2]
+  wp_auto
+  by_cases H3 : question.method = go!"OPTIONS"
+  · erw [decide_true_of H3]
+    wp_auto
+    rw [decide_true_of (names.2 (.inr (.inr (.inl H3))))]
+    iapply HΦ; itrivial
+  erw [decide_false_of H3]
+  wp_auto
+  by_cases H4 : question.method = go!"TRACE"
+  · erw [decide_true_of H4]
+    wp_auto
+    rw [decide_true_of (names.2 (.inr (.inr (.inr (.inl H4)))))]
+    iapply HΦ; itrivial
+  erw [decide_false_of H4]
+  wp_auto
+  by_cases H5 : question.method = go!"PUT"
+  · erw [decide_true_of H5]
+    wp_auto
+    rw [decide_true_of (names.2 (.inr (.inr (.inr (.inr (.inl H5))))))]
+    iapply HΦ; itrivial
+  erw [decide_false_of H5]
+  wp_auto
+  rw [show decide question.Idempotent = decide (question.method = go!"DELETE") from decide_eq_decide.2
+    ⟨fun h => ((((names.1 h).resolve_left H1).resolve_left H2).resolve_left H3).resolve_left H4
+        |>.resolve_left H5,
+      fun h => names.2 (.inr (.inr (.inr (.inr (.inr h)))))⟩]
+  iapply HΦ; itrivial
+
 /-- **The rule for `Ask`.** It is one step of a procedure: what is left to do after it is what the model
 does with the response, or what it does without one. This is so for every `config`, also whether it says
-`TLS` or not. The field `Proto` of `*p` can have any value `proto`, also `""`. -/
+`TLS` or not, and whether the connection is a new one or not. The field `Proto` of `*p` can have any value
+`proto`, also `""`. -/
 theorem wp_Ask (requestId : ReqId) (address : GoString) (p : Loc) (question : Wandler.Request)
     (proto : GoString) (config : AskConfig)
     (next : Option Response → Procedure (CallAction Action) (CallResult Result)) :
@@ -489,51 +605,151 @@ theorem wp_Ask (requestId : ReqId) (address : GoString) (p : Loc) (question : Wa
       decide (question.Askable address) from decide_eq_decide.2
         ⟨fun ⟨method, target, fields, host⟩ => ⟨method, target, fields, host⟩,
           fun ⟨method, target, fields, host⟩ => ⟨method, target, fields, host⟩⟩]
-  unfold Procedure.askHttp
   by_cases askable : question.Askable address
   case neg =>
-    rw [decide_false_of askable, ite_eq_right askable]
+    have refused : Procedure.askHttp address question next = next none := by
+      unfold Procedure.askHttp Procedure.askHttpOnce
+      simp only [ite_eq_right askable, ite_self]
+    rw [decide_false_of askable, refused]
     wp_auto
     iapply HΦ $$ %_ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     iframe
-  rw [decide_true_of askable, ite_eq_left askable]
-  unfold httpCall
+  -- what the model does after the first call, and after the second one
+  obtain ⟨afterFirst, first, answered, unanswered⟩ :
+      ∃ afterFirst : Option Bytes → Procedure (CallAction Action) (CallResult Result),
+        Procedure.askHttp address question next = .ask ⟨address, (question.asSent address).bytes⟩ afterFirst ∧
+        (∀ received response, Wandler.readAnswer question.method received = some response →
+          afterFirst (some received) = next (some response)) ∧
+        afterFirst none = if question.Idempotent then .askHttpOnce address question next else next none :=
+    ⟨_, ite_eq_left askable, fun _ _ h => by simp only [Option.bind_some, h], rfl⟩
+  obtain ⟨afterSecond, second, answered', unanswered'⟩ :
+      ∃ afterSecond : Option Bytes → Procedure (CallAction Action) (CallResult Result),
+        Procedure.askHttpOnce address question next = .ask ⟨address, (question.asSent address).bytes⟩ afterSecond ∧
+        (∀ received response, Wandler.readAnswer question.method received = some response →
+          afterSecond (some received) = next (some response)) ∧ afterSecond none = next none :=
+    ⟨_, ite_eq_left askable, fun _ _ h => by simp only [Option.bind_some, h], rfl⟩
+  -- without an answer to the first call, the program need not ask again
+  have noSecond : ⊢ callsInv (GF := GF) State names -∗
+      (App.withCalls initial step procedure).isApp names.app -∗
+      (App.withCalls initial step procedure).remaining names.app requestId (afterFirst none) ={⊤}=∗
+      (App.withCalls initial step procedure).remaining names.app requestId (next none) := by
+    iintro #Hcalls #Happ Hleft
+    rw [unanswered]
+    by_cases again : question.Idempotent
+    · rw [ite_eq_left again, second, ← unanswered']
+      unfold Procedure.ask
+      iapply App.noCall names requestId ⟨address, (question.asSent address).bytes⟩ _ $$ Hcalls Happ Hleft
+    · rw [ite_eq_right again]
+      imodintro
+      iexact Hleft
+  rw [decide_true_of askable, first]
+  iapply wp_fupd
   wp_auto
-  wp_apply wp_connect names requestId
-    ⟨address, (question.asSent address).bytes⟩ config.TLS' _ $$ [$Hcalls $Happ $Hleft]
-    as %c %ok Hleft
+  wp_apply wp_renderRequest address p { question with proto } $$ [$Hr] as Hr
+  rw [show Request.asSent address { question with proto } = question.asSent address from rfl]
+  wp_apply wp_AskConfig_withDefaults as %chosen -
+  wp_apply tcp.wp_DialKept names requestId ⟨address, (question.asSent address).bytes⟩ config.TLS' afterFirst
+    $$ [$Hcalls $Happ $Hleft] as %c %ok Hleft
+  unfold ownRequest
+  icases Hr with ⟨%s, %addr, Hr, Hs⟩
   cases ok with
   | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
     wp_auto
-    iapply HΦ $$ %_ %false
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.bind_none]
-    iframe
+    wp_apply wp_askNew names requestId address question askable chosen afterFirst
+      $$ [$Hcalls $Happ $Hleft] as %answer %ok Hanswer
+    cases ok with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      imod noSecond $$ Hcalls Happ Hanswer with Hleft
+      imodintro
+      iapply HΦ $$ %answer %false
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      iframe Hleft
+      iexists s, addr
+      iframe
+    | true =>
+      simp only [↓reduceIte]
+      icases Hanswer with ⟨%received, %response, %Hread, Hanswer, Hleft⟩
+      imodintro
+      iapply HΦ $$ %answer %true
+      simp only [↓reduceIte]
+      rw [answered _ _ Hread]
+      isplitl [Hr Hs]
+      · iexists s, addr
+        iframe
+      iexists response
+      iframe
   | true =>
   simp only [↓reduceIte]
   icases Hleft with ⟨%number, Hcall, Hleft⟩
   wp_auto
-  wp_apply wp_renderRequest address p { question with proto } $$ [$Hr] as Hr
-  rw [show Request.asSent address { question with proto } = question.asSent address from rfl]
-  unfold ownRequest
-  icases Hr with ⟨%s, %addr, Hr, Hs⟩
-  wp_auto
-  wp_apply wp_AskConfig_withDefaults as %chosen -
-  wp_apply wp_askOn names requestId c address (question.asSent address).bytes question.method chosen
-    number _ $$ [$Hcalls $Happ $Hcall $Hleft] as %answer %ok Hanswer
-  iapply HΦ $$ %answer %ok
-  isplitl [Hr Hs]
-  · iexists s, addr
-    iframe
+  wp_apply wp_askOn names requestId c address question askable chosen number afterFirst
+    $$ [$Hcalls $Happ $Hcall $Hleft] as %answer %ok %lost ⟨%Hlost, Hanswer⟩
   cases ok with
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.bind_none]
-    iexact Hanswer
   | true =>
-    simp only [↓reduceIte, Option.bind_some]
+    obtain rfl : lost = false := by cases lost <;> simp_all
+    wp_auto
+    simp only [↓reduceIte]
     icases Hanswer with ⟨%received, %response, %Hread, Hanswer, Hleft⟩
+    imodintro
+    iapply HΦ $$ %answer %true
+    simp only [↓reduceIte]
+    rw [answered _ _ Hread]
+    isplitl [Hr Hs]
+    · iexists s, addr
+      iframe
     iexists response
-    rw [Hread]
+    iframe
+  | false =>
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  by_cases again : lost = true ∧ question.Idempotent
+  · obtain ⟨rfl, idempotent⟩ := again
+    wp_auto
+    wp_apply wp_isIdempotent question
+    rw [decide_true_of idempotent, unanswered, ite_eq_left idempotent, second]
+    wp_auto
+    wp_apply wp_askNew names requestId address question askable chosen afterSecond
+      $$ [$Hcalls $Happ $Hanswer] as %answer %ok Hanswer
+    cases ok with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      imodintro
+      iapply HΦ $$ %answer %false
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      rw [unanswered']
+      iframe Hanswer
+      iexists s, addr
+      iframe
+    | true =>
+      simp only [↓reduceIte]
+      icases Hanswer with ⟨%received, %response, %Hread, Hanswer, Hleft⟩
+      imodintro
+      iapply HΦ $$ %answer %true
+      simp only [↓reduceIte]
+      rw [answered' _ _ Hread]
+      isplitl [Hr Hs]
+      · iexists s, addr
+        iframe
+      iexists response
+      iframe
+  · wp_join (v := #false) at (if: _ then _ else #false) with [Hr r]
+    · cases lost with
+      | false =>
+        wp_auto
+        iframe; ipureintro; rfl
+      | true =>
+        wp_auto
+        wp_apply wp_isIdempotent question
+        iframe; ipureintro
+        rw [decide_false_of fun h => again ⟨rfl, h⟩]
+    imod noSecond $$ Hcalls Happ Hanswer with Hleft
+    imodintro
+    iapply HΦ $$ %answer %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    iframe Hleft
+    iexists s, addr
     iframe
 
 end call

@@ -60,5 +60,5 @@ func DialTLS(addr string) (uint64, bool) {
 		}
 		return 0, false
 	}
-	return AddDialed(conn), true
+	return dialed.Add(conn), true
 }

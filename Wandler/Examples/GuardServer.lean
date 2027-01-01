@@ -449,7 +449,9 @@ structure Accepts (checker credentials : Bytes) (exchange : Exchange) : Prop whe
 /-- Each request that got the document, at any node, has a connection to `checker` of its own, the one
 with the number `connectionOf requestId` among the connections that the nodes opened, on which the
 server there accepted the credentials of this request. So no answer is used twice: the nodes ask again
-for each request, also when the credentials are the same. -/
+for each request, also when the credentials are the same. A connection is here the use of a TCP
+connection for one question (`DialEvent`). Two requests may have used the same TCP connection, one after
+the other. -/
 theorem accepted_each_time
     (execution : ServiceExecution program (AsksAt checker) store history dialed system) :
     ∃ connectionOf : ReqId → Nat,

@@ -14,10 +14,12 @@ several nodes, each of which may crash and start again:
 * `Dial` connects to an address and returns a number that no connection of this run in this history
   has, or fails, or waits. The history has the address that the program asked for. It does not say
   who answered there. If `Dial` fails, the other server may have noticed something, but nothing was
-  sent to it.
+  sent to it. `DialKept` is this operation too. It connects to nothing, but uses a TCP connection again
+  that has been connected to that address.
 * `Read` returns between 1 and `max` bytes, any bytes, or fails, or waits.
 * `Write` sends its data in pieces, each a step of its own, and can fail at any point.
-* `Close` closes. After it nothing is received or sent on the connection.
+* `Close` closes. After it nothing is received or sent on the connection. `KeepDialed` is this operation
+  too. The TCP connection then goes on without the connection of the history (`DialEvent`).
 * A crash ends the run. The history stays, and the connections of an earlier run are not used again.
 * The nodes have one history. A node can name only the connections of its own run. As for the
   connections of clients, the runs of an execution must have different names: two processes do give
