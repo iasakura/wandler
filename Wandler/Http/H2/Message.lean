@@ -1,0 +1,213 @@
+/-
+HTTP/2 messages: which fields and content are a request or a response (RFC 9113, section 8).
+
+In HTTP/2 a message is a list of fields and the octets of its DATA frames. What HTTP/1.1 has in its
+first line is in fields whose names begin with a colon. `IsRequest fields content request` and
+`IsResponse fields content response` say which messages are well-formed, and which `Request` or
+`Response` they are: the same types as for HTTP/1.1, so a handler does not see the version. A
+message that is neither is malformed (8.1.1). `Supported` lists the requests that are well-formed
+and that Wandler refuses.
+
+The method, the scheme, the authority and the path of a request have the grammar that they have in
+HTTP/1.1, so the rules for them are those of `Wandler/Http/Rfc3986.lean`, `Rfc9110.lean` and
+`Rfc9112.lean`.
+
+This file is meant to be read next to the RFC. Each definition begins with the number of its
+section.
+-/
+module
+
+public import Wandler.Http.Supported
+
+@[expose] public section
+
+namespace Wandler.H2
+
+/-! ## Fields -/
+
+/-- 8.3: "pseudo-header fields beginning with a ':' character (ASCII 0x3a)". -/
+def isPseudo (field : Field) : Bool := field.name.head? = some 0x3a
+
+/-- 8.2.1: "HTTP/2 implementations SHOULD validate field names and values according to their
+definitions in Sections 5.1 and 5.5 of [HTTP]", and "only [need] an additional check that field
+names do not include uppercase characters". This is `Field.WellFormed`, which HTTP/1.1 uses too,
+and lower case. It implies the minimal validation that 8.2.1 asks for with MUST. -/
+def ValidField (field : Field) : Prop := field.WellFormed ∧ Bytes.toLower field.name = field.name
+
+instance (field : Field) : Decidable (ValidField field) := by unfold ValidField; infer_instance
+
+/-- 8.2.2: "the Connection header field and those listed as having connection-specific semantics
+in Section 7.6.1 of [HTTP] (that is, Proxy-Connection, Keep-Alive, Transfer-Encoding, and
+Upgrade)". -/
+def connectionSpecific : List Bytes :=
+  [ascii "connection", ascii "proxy-connection", ascii "keep-alive", ascii "transfer-encoding",
+    ascii "upgrade"]
+
+/-- 8.2.2: "Any message containing connection-specific header fields MUST be treated as malformed
+(Section 8.1.1). The only exception to this is the TE header field, which MAY be present in an
+HTTP/2 request; when it is, it MUST NOT contain any value other than "trailers"." -/
+def NoConnectionFields (fields : List Field) : Prop :=
+  ∀ field ∈ fields, field.name ∉ connectionSpecific ∧
+    (field.name = ascii "te" → field.value = ascii "trailers")
+
+instance (fields : List Field) : Decidable (NoConnectionFields fields) := by
+  unfold NoConnectionFields; infer_instance
+
+/-- 8.1.1: "A request or response is also malformed if the value of a content-length header field
+does not equal the sum of the DATA frame payload lengths that form the content". -/
+def ContentLengthIs (fields : List Field) (length : Nat) : Prop :=
+  ∀ value ∈ Fields.values fields (ascii "content-length"), Bytes.toNat? value = some length
+
+instance (fields : List Field) (length : Nat) : Decidable (ContentLengthIs fields length) := by
+  unfold ContentLengthIs; infer_instance
+
+/-- 8.2.3: "If there are multiple Cookie header fields after decompression, these MUST be
+concatenated into a single octet string using the two-octet delimiter of 0x3b, 0x20 (the ASCII
+string "; ") before being passed into … a generic HTTP server application." The one field stands
+where the first of them was. -/
+def joinCookies (fields : List Field) : List Field :=
+  let values := Fields.values fields (ascii "cookie")
+  if values.length ≤ 1 then fields
+  else
+    let before := fields.takeWhile (·.name ≠ ascii "cookie")
+    before ++ ⟨ascii "cookie", (values.intersperse (ascii "; ")).flatten⟩ ::
+      (fields.drop before.length).filter (·.name ≠ ascii "cookie")
+
+/-! ## Requests -/
+
+/-- 8.3.1: ":path" "includes the path and query parts of the target URI (the absolute-path
+production and, optionally, a '?' character followed by the query production; see Section 4.1 of
+[HTTP]). A request in asterisk form (for OPTIONS) includes the value '*' for the ":path"
+pseudo-header field." These are two of the forms of a request target in HTTP/1.1: the origin-form
+and the asterisk-form (RFC 9112, 3.2.1 and 3.2.4). -/
+inductive IsPath (method : Bytes) : Bytes → Prop
+  | origin {octets path : Bytes} {query : Option Bytes} :
+      Rfc9112.IsTarget method octets (.origin path query) → IsPath method octets
+  | asterisk {octets : Bytes} :
+      Rfc9112.IsTarget method octets .asterisk → IsPath method octets
+
+/-- 8.3.1: ":authority" "conveys the authority portion (Section 3.2 of [RFC3986]) of the target
+URI", and "MUST NOT include the deprecated userinfo subcomponent for "http" or "https" schemed
+URIs". An authority without userinfo is `uri-host [ ":" port ]`, which is what the value of `Host`
+is (RFC 9110, 7.2). The name of a scheme does not depend on the case of its letters (RFC 3986,
+3.1). -/
+def IsAuthority (scheme authority : Bytes) : Prop :=
+  if Bytes.toLower scheme = ascii "http" ∨ Bytes.toLower scheme = ascii "https" then
+    Rfc9110.host authority
+  else Rfc3986.authority authority
+
+/-- 8.3, 8.3.1: the header section of a request: its control data, and the fields that follow.
+
+* 8.3: "All pseudo-header fields MUST appear in a field block before all regular field lines."
+* 8.3.1: "All HTTP/2 requests MUST include exactly one valid value for the ":method", ":scheme",
+  and ":path" pseudo-header fields, unless they are CONNECT requests". ":authority" may be there.
+* 8.3: "The same pseudo-header field name MUST NOT appear more than once in a field block", and a
+  request with "undefined or invalid pseudo-header fields" is malformed.
+
+So the pseudo-header fields are these three or four, in any order. A value is valid if it is what
+its name says: a method (RFC 9112, 3.1), a scheme (RFC 3986, 3.1), a path and an authority, as
+above. None of these has a character that 8.2.1 forbids in a field value. A CONNECT request has no
+":scheme" and no ":path" (8.5), so it is not one of these: Wandler refuses CONNECT. -/
+def IsRequestSection (fields : List Field) (method path : Bytes) (authority : Option Bytes)
+    (regular : List Field) : Prop :=
+  ∃ (pseudo : List Field) (scheme : Bytes),
+    fields = pseudo ++ regular ∧
+    (∀ field ∈ regular, isPseudo field = false) ∧
+    pseudo.Perm
+      ([⟨ascii ":method", method⟩, ⟨ascii ":scheme", scheme⟩, ⟨ascii ":path", path⟩] ++
+        authority.toList.map (⟨ascii ":authority", ·⟩)) ∧
+    Rfc9112.method method ∧ Rfc3986.scheme scheme ∧ IsPath method path ∧
+    ∀ value ∈ authority, IsAuthority scheme value
+
+/-- 8.3.1: "A server SHOULD treat a request as malformed if it contains a Host header field that
+identifies an entity that differs from the entity in the ":authority" pseudo-header field. The
+values of fields need to be normalized to compare them (see Section 6.2 of [RFC3986]). An origin
+server can apply any normalization method". Wandler compares the two without the case of their
+letters, which is the normalization of a host (RFC 3986, 6.2.2.1). -/
+def HostAgrees (authority : Option Bytes) (regular : List Field) : Prop :=
+  ∀ expected ∈ authority, ∀ value ∈ Fields.values regular (ascii "host"),
+    Bytes.toLower value = Bytes.toLower expected
+
+instance (authority : Option Bytes) (regular : List Field) :
+    Decidable (HostAgrees authority regular) := by
+  unfold HostAgrees; infer_instance
+
+/-- The fields that a handler sees. 8.3.1: "The recipient of an HTTP/2 request MUST NOT use the
+Host header field to determine the target URI if ":authority" is present", and "An intermediary
+that needs to generate a Host header field (which might be necessary to construct an HTTP/1.1
+request) MUST use the value from the ":authority" pseudo-header field as the value of the Host
+field". A handler reads `host` as it does in HTTP/1.1, so it gets the same: one `host` field with
+the authority, in place of those that the client sent. Cookies are joined (8.2.3). -/
+def handlerFields (authority : Option Bytes) (regular : List Field) : List Field :=
+  joinCookies <|
+    match authority with
+    | some authority => ⟨ascii "host", authority⟩ :: regular.filter (·.name ≠ ascii "host")
+    | none => regular
+
+/-- 8.1, 8.1.1: a request: a header section and the content of its DATA frames. A message that is
+no request, for any `request`, is malformed. The scheme is not kept. -/
+inductive IsRequest : (fields : List Field) → (content : Bytes) → Request → Prop
+  | request {fields regular : List Field} {method path content : Bytes} {authority : Option Bytes} :
+      IsRequestSection fields method path authority regular →
+      (∀ field ∈ regular, ValidField field) →
+      NoConnectionFields regular →
+      HostAgrees authority regular →
+      ContentLengthIs regular content.length →
+      IsRequest fields content ⟨method, path, handlerFields authority regular, content⟩
+
+/-- The requests of HTTP/2 that Wandler serves. Every other request is refused: it does not reach
+a handler. Each condition is one kind of request that is well-formed and refused, and to support
+that kind is to remove the condition. `Wandler/Http/Supported.lean` has the list for HTTP/1.1. -/
+structure Supported (request : Request) : Prop where
+  /-- Exactly one `host`, whose value is `uri-host [ ":" port ]` (RFC 9110, 7.2). It is the
+  ":authority" of the request, or else the `Host` that the client sent. HTTP/2 allows a request
+  without either, with several `Host` fields, or with one that is no host. HTTP/1.1 does not (RFC
+  9112, 3.2), and a handler relies on it. -/
+  host : ∃ value, Fields.values request.fields (ascii "host") = [value] ∧ Rfc9110.host value
+  /-- No host in brackets (`IP-literal`, RFC 3986, 3.2.2: an IPv6 address), as in HTTP/1.1. -/
+  noBracket : ∀ value ∈ Fields.values request.fields (ascii "host"), ¬ ascii "[" ⊆ value
+  /-- The content has at most `maxBody` octets. -/
+  body : request.body.length ≤ maxBody
+  /-- Not `HEAD`: its response has the fields of a body and no body. -/
+  notHead : request.method ≠ ascii "HEAD"
+
+/-- 8.1: "Trailers MUST NOT include pseudo-header fields (Section 8.3). An endpoint that receives
+pseudo-header fields in trailers MUST treat the request or response as malformed". A server may
+drop the fields of a trailer section, and Wandler does. -/
+def IsTrailerSection (fields : List Field) : Prop :=
+  (∀ field ∈ fields, isPseudo field = false) ∧ ∀ field ∈ fields, ValidField field
+
+instance (fields : List Field) : Decidable (IsTrailerSection fields) := by
+  unfold IsTrailerSection; infer_instance
+
+/-! ## Responses -/
+
+/-- 8.3.2: "a single ":status" pseudo-header field is defined that carries the HTTP status code
+field … This pseudo-header field MUST be included in all responses". It comes first (8.3), and
+the code has three digits (RFC 9110, 15). -/
+def IsResponseSection (fields : List Field) (status : Nat) (regular : List Field) : Prop :=
+  ∃ code : Bytes,
+    fields = ⟨ascii ":status", code⟩ :: regular ∧
+    code.length = 3 ∧ Bytes.toNat? code = some status ∧
+    ∀ field ∈ regular, isPseudo field = false
+
+/-- 8.1, 8.1.1: a final response. `content-length` is the framework's to write, as in HTTP/1.1,
+so it is not among the fields of the `Response`. The names of the fields are in lower case
+(8.2: "Field names MUST be converted to lowercase when constructing an HTTP/2 message"). -/
+inductive IsResponse : (fields : List Field) → (content : Bytes) → Response → Prop
+  | response {fields regular : List Field} {status : Nat} {content : Bytes} :
+      IsResponseSection fields status regular →
+      200 ≤ status →
+      (∀ field ∈ regular, ValidField field) →
+      NoConnectionFields regular → (∀ field ∈ regular, field.name ≠ ascii "te") →
+      ContentLengthIs regular content.length →
+      IsResponse fields content ⟨status, regular.filter (!·.isFraming), content⟩
+
+/-- The header section that Wandler writes for a response: the status, the length of the content,
+and the fields of the handler with their names in lower case. -/
+def responseSection (response : Response) : List Field :=
+  ⟨ascii ":status", Bytes.ofNat response.status⟩ ::
+    ⟨ascii "content-length", Bytes.ofNat response.body.length⟩ ::
+    response.fields.map fun field => ⟨Bytes.toLower field.name, field.value⟩
+
+end Wandler.H2
