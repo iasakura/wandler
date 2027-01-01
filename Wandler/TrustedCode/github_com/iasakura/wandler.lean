@@ -1,5 +1,6 @@
 /-
-Go model of the function of `wandler.go` that uses the standard library.
+Go models of the functions of this package that use the standard library: `logPanic` in `wandler.go`
+and `unixTime` in `date.go`.
 -/
 module
 
@@ -18,6 +19,9 @@ variable [GooseExts] [GoGlobalContext]
 /-- A call is stuck, and a proof of a program shows that it never gets stuck. So nothing is trusted
 about `logPanic`: `Serve` is proved never to call it. Type: func(any) -/
 def logPanic.impl : val := λ: "p", Panic "logPanic has no model"
+
+/-- Any number: nothing is said of whether the computer's clock is right. Type: func() uint64 -/
+def unixTime.impl : val := λ: <>, ArbitraryInt
 
 end wandler
 end github_com.iasakura.wandler

@@ -23,6 +23,11 @@ end pkg_id
 
 namespace github_com.iasakura.wandler
 
+noncomputable def dateCache.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler.dateCache" [])
+
+attribute [irreducible] dateCache.ty
+
 noncomputable def Field.ty [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.Named go!"github.com/iasakura/wandler.Field" [])
 
@@ -83,6 +88,9 @@ noncomputable def ResponseWriter.ty [GooseExts] [GoGlobalContext] : go.GoType :=
 
 attribute [irreducible] ResponseWriter.ty
 
+@[reducible] noncomputable def endOfDates [GooseExts] [GoGlobalContext] : val :=
+  #(W64 253402300800)
+
 @[reducible] noncomputable def maxHead [GooseExts] [GoGlobalContext] : val :=
   #(W64 65536)
 
@@ -100,8 +108,38 @@ attribute [irreducible] ResponseWriter.ty
 @[reducible] noncomputable def complete [GooseExts] [GoGlobalContext] : val :=
   #(W64 2)
 
+@[reducible] noncomputable def defaultType [GooseExts] [GoGlobalContext] : val :=
+  #(go!"text/plain; charset=utf-8")
+
 @[reducible] noncomputable def readSize [GooseExts] [GoGlobalContext] : val :=
   #(W64 16384)
+
+noncomputable def unixTime [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.unixTime"
+
+noncomputable def dateLine [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.dateLine"
+
+noncomputable def httpDate [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.httpDate"
+
+noncomputable def dayName [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.dayName"
+
+noncomputable def monthName [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.monthName"
+
+noncomputable def isLeap [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.isLeap"
+
+noncomputable def daysInYear [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.daysInYear"
+
+noncomputable def daysInMonth [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.daysInMonth"
+
+noncomputable def twoDigits [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.twoDigits"
 
 noncomputable def parseHead [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.parseHead"
@@ -208,8 +246,8 @@ noncomputable def isSubDelim [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def isFieldValue [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.isFieldValue"
 
-noncomputable def isFraming [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler.isFraming"
+noncomputable def isReserved [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.isReserved"
 
 noncomputable def isAddable [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.isAddable"
@@ -315,6 +353,294 @@ noncomputable def callHandler [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def logPanic [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.logPanic"
+
+/-- at returns dateLine(now).
+
+    go: date.go:20:21 -/
+noncomputable def dateCache.«at».impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "d"
+  (Lam "now"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "d" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType dateCache.ty)))) (Var "d"))
+  (Let "now" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "now"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef dateCache.ty go!"line"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType dateCache.ty)))) (Var "d"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (If (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef dateCache.ty go!"line"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType dateCache.ty)))) (Var "d")))) (Val #(go!"")))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef dateCache.ty go!"now"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType dateCache.ty)))) (Var "d")))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now")))))))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now"))
+  (App (App (Val (GoInstruction (FuncResolve dateLine []))) (Val #())) (Var "$a0")))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (App (Val (GoInstruction (StructFieldRef dateCache.ty go!"line"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType dateCache.ty)))) (Var "d"))) (Var "$r0")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (App (Val (GoInstruction (StructFieldRef dateCache.ty go!"now"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType dateCache.ty)))) (Var "d"))) (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #())))))))
+  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0"))))))
+
+/-- dateLine is the line of Date in a response at the time now, in seconds since the start of 1970,
+    after the line before it. It is "" from the year 10000 on, and so for a clock that shows a time
+    before 1970, which unixTime makes a large number: such a clock is no clock, and a server without
+    one must not send Date (RFC 9110, section 6.6.1).
+
+    go: date.go:36:6 -/
+noncomputable def dateLine.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "now"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "now" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "now"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"\r\nDate: ")) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now"))
+  (App (App (Val (GoInstruction (FuncResolve httpDate []))) (Val #())) (Var "$a0")))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoGe go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now")) (Val endOfDates))))
+  (Let "$r0" (Val #(go!""))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
+
+/-- httpDate writes the time now as, for example, "Sun, 06 Nov 1994 08:49:37 GMT" (IMF-fixdate in
+    RFC 9110, section 5.6.7).
+
+    go: date.go:45:6 -/
+noncomputable def httpDate.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "now"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "now" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "now"))
+  (Let "$r0" (App (Val (GoInstruction (GoOp GoDiv go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now")) (Val #(W64 86400))))
+  (Let "days" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "days"))
+  (Let "day" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #(W64 1970))
+  (Let "year" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #(W64 1))
+  (Let "month" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Let "$a0" (App (Val (GoInstruction (GoOp GoRemainder go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "days")) (Val #(W64 7))))
+  (App (App (Val (GoInstruction (FuncResolve dayName []))) (Val #())) (Var "$a0"))) (Val #(go!", ")))) (Let "$a0" (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "day")) (Val #(W64 1))))
+  (App (App (Val (GoInstruction (FuncResolve twoDigits []))) (Val #())) (Var "$a0"))))) (Val #(go!" ")))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "month"))
+  (App (App (Val (GoInstruction (FuncResolve monthName []))) (Val #())) (Var "$a0"))))) (Val #(go!" ")))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "year"))
+  (App (App (Val (GoInstruction (FuncResolve decimal []))) (Val #())) (Var "$a0"))))) (Val #(go!" ")))) (Let "$a0" (App (Val (GoInstruction (GoOp GoRemainder go.uint64))) (Pair (App (Val (GoInstruction (GoOp GoDiv go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now")) (Val #(W64 3600)))) (Val #(W64 24))))
+  (App (App (Val (GoInstruction (FuncResolve twoDigits []))) (Val #())) (Var "$a0"))))) (Val #(go!":")))) (Let "$a0" (App (Val (GoInstruction (GoOp GoRemainder go.uint64))) (Pair (App (Val (GoInstruction (GoOp GoDiv go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now")) (Val #(W64 60)))) (Val #(W64 60))))
+  (App (App (Val (GoInstruction (FuncResolve twoDigits []))) (Val #())) (Var "$a0"))))) (Val #(go!":")))) (Let "$a0" (App (Val (GoInstruction (GoOp GoRemainder go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now")) (Val #(W64 60))))
+  (App (App (Val (GoInstruction (FuncResolve twoDigits []))) (Val #())) (Var "$a0"))))) (Val #(go!" GMT"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (App (App (Val doFor) (Lam BAnon
+  (App (Val (GoInstruction (GoOp GoGe go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "day")) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "year"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "month"))
+  (App (App (App (Val (GoInstruction (FuncResolve daysInMonth []))) (Val #())) (Var "$a0")) (Var "$a1")))))))) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "month") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "month")) (Val #(W64 1)))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "day") (App (Val (GoInstruction (GoOp GoSub go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "day")) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "year"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "month"))
+  (App (App (App (Val (GoInstruction (FuncResolve daysInMonth []))) (Val #())) (Var "$a0")) (Var "$a1"))))))))))))
+  (Lam BAnon
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "month") (Var "$r0")))))))))
+  (App (App (App (Val doFor) (Lam BAnon
+  (App (Val (GoInstruction (GoOp GoGe go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "day")) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "year"))
+  (App (App (Val (GoInstruction (FuncResolve daysInYear []))) (Val #())) (Var "$a0"))))))) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "year") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "year")) (Val #(W64 1)))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "day") (App (Val (GoInstruction (GoOp GoSub go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "day")) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "year"))
+  (App (App (Val (GoInstruction (FuncResolve daysInYear []))) (Val #())) (Var "$a0")))))))))))
+  (Lam BAnon
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "year") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "day") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "days") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
+
+/-- dayName is the name of the day that is n days after 1 January 1970, a Thursday. n is at most 6.
+
+    go: date.go:64:6 -/
+noncomputable def dayName.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "n"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "n" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "n"))
+  (Let "$r0" (Val #(go!"ThuFriSatSunMonTueWed"))
+  (Let "names" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$s" (App (Val (GoInstruction (GoLoad go.string))) (Var "names"))
+  (App (Val (GoInstruction (Slice go.string))) (Pair (Pair (Var "$s") (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoOp GoMul go.uint64))) (Pair (Val #(W64 3)) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")))))) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoOp GoMul go.uint64))) (Pair (Val #(W64 3)) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")))) (Val #(W64 3))))))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "names") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
+
+/-- monthName is the name of a month from 1 to 12.
+
+    go: date.go:70:6 -/
+noncomputable def monthName.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "month"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "month" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "month"))
+  (Let "$r0" (Val #(go!"JanFebMarAprMayJunJulAugSepOctNovDec"))
+  (Let "names" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$s" (App (Val (GoInstruction (GoLoad go.string))) (Var "names"))
+  (App (Val (GoInstruction (Slice go.string))) (Pair (Pair (Var "$s") (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoOp GoMul go.uint64))) (Pair (Val #(W64 3)) (App (Val (GoInstruction (GoOp GoSub go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "month")) (Val #(W64 1)))))))) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoOp GoMul go.uint64))) (Pair (Val #(W64 3)) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "month"))))))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "names") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
+
+/-- go: date.go:75:6 -/
+noncomputable def isLeap.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "year"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "year" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "year"))
+  (Let "$r0" (If (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoOp GoRemainder go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "year")) (Val #(W64 4)))) (Val #(W64 0)))) (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoOp GoRemainder go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "year")) (Val #(W64 100)))) (Val #(W64 0))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoOp GoRemainder go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "year")) (Val #(W64 400)))) (Val #(W64 0))))) (Val #false))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
+
+/-- go: date.go:79:6 -/
+noncomputable def daysInYear.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "year"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "year" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "year"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #(W64 365))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "year"))
+  (App (App (Val (GoInstruction (FuncResolve isLeap []))) (Val #())) (Var "$a0")))
+  (Let "$r0" (Val #(W64 366))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")))))
+
+/-- go: date.go:86:6 -/
+noncomputable def daysInMonth.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "year"
+  (Lam "month"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "month" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "month"))
+  (Let "year" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "year"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #(W64 31))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (If (If (If (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "month")) (Val #(W64 4)))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "month")) (Val #(W64 6))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "month")) (Val #(W64 9))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "month")) (Val #(W64 11))))))
+  (Let "$r0" (Val #(W64 30))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "month")) (Val #(W64 2)))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #(W64 28))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "year"))
+  (App (App (Val (GoInstruction (FuncResolve isLeap []))) (Val #())) (Var "$a0")))
+  (Let "$r0" (Val #(W64 29))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))
+  (App (Val doExecute)
+  (Val #())))))))
+  (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0"))))))
+
+/-- twoDigits writes n, which is less than 100, with two digits.
+
+    go: date.go:100:6 -/
+noncomputable def twoDigits.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "n"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "n" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "n"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n"))
+  (App (App (Val (GoInstruction (FuncResolve decimal []))) (Val #())) (Var "$a0")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")) (Val #(W64 10)))))
+  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"0")) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n"))
+  (App (App (Val (GoInstruction (FuncResolve decimal []))) (Val #())) (Var "$a0")))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
 /-- parseHead reads the start line and the fields. It returns a request without a body, and how
     the body is delimited: by its length, or by the chunked transfer coding.
@@ -2457,21 +2783,23 @@ noncomputable def isFieldValue.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- isFraming says whether name is a field that delimits messages or manages the connection. The
-    server writes those itself.
+/-- isReserved says whether name is a field that the server writes itself: one that delimits messages
+    or manages the connection, or the date.
 
     go: message.go:471:6 -/
-noncomputable def isFraming.impl [GooseExts] [GoGlobalContext] : val :=
+noncomputable def isReserved.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "name" (App (Val (GoInstruction (GoAlloc go.string))) (Var "name"))
-  (Let "$r0" (If (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
+  (Let "$r0" (If (If (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
   (Let "$a1" (Val #(go!"content-length"))
   (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1")))) (Val #true) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
   (Let "$a1" (Val #(go!"transfer-encoding"))
   (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1"))))) (Val #true) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
   (Let "$a1" (Val #(go!"connection"))
+  (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1"))))) (Val #true) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
+  (Let "$a1" (Val #(go!"date"))
   (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1")))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -2491,7 +2819,7 @@ noncomputable def isAddable.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "f" (App (Val (GoInstruction (GoAlloc Field.ty))) (Var "f"))
   (Let "$r0" (If (If (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Name"))) (Var "f")))
   (App (App (Val (GoInstruction (FuncResolve isToken []))) (Val #())) (Var "$a0"))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Name"))) (Var "f")))
-  (App (App (Val (GoInstruction (FuncResolve isFraming []))) (Val #())) (Var "$a0")))) (Val #false)) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Value"))) (Var "f")))
+  (App (App (Val (GoInstruction (FuncResolve isReserved []))) (Val #())) (Var "$a0")))) (Val #false)) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Value"))) (Var "f")))
   (App (App (Val (GoInstruction (FuncResolve isFieldValue []))) (Val #())) (Var "$a0"))) (Val #false)) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Value"))) (Var "f")))
   (App (App (Val (GoInstruction (FuncResolve trim []))) (Val #())) (Var "$a0"))) (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Value"))) (Var "f"))))) (Val #false))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -2520,17 +2848,22 @@ noncomputable def noBody.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- renderResponse is the bytes of a response. closing announces that the server closes the
     connection after it. A response that has no body has no Content-Length either. With headOnly,
-    the bytes answer a HEAD request: the body is not sent, and Content-Length is its length.
+    the bytes answer a HEAD request: the body is not sent, and Content-Length is its length. date is
+    the line of Date, as dateLine gives it.
 
-    go: message.go:491:6 -/
+    If the handler has not added a Content-Type, a response that has a body gets defaultType.
+
+    go: message.go:498:6 -/
 noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "status"
   (Lam "fields"
   (Lam "body"
   (Lam "closing"
   (Lam "headOnly"
+  (Lam "date"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (Seq (App (Val exceptionDo)
+  (Let "date" (App (Val (GoInstruction (GoAlloc go.string))) (Var "date"))
   (Let "headOnly" (App (Val (GoInstruction (GoAlloc go.bool))) (Var "headOnly"))
   (Let "closing" (App (Val (GoInstruction (GoAlloc go.bool))) (Var "closing"))
   (Let "body" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType go.byte)))) (Var "body"))
@@ -2539,6 +2872,21 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$r0" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"HTTP/1.1 ")) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
   (App (App (Val (GoInstruction (FuncResolve decimal []))) (Val #())) (Var "$a0"))))) (Val #(go!" ")))))
   (Let "head" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType go.byte)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "head"))
+  (Let "$a1" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoLoad go.string))) (Var "date")))
+  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "fields"))
+  (Let "$a1" (Val #(go!"content-type"))
+  (App (App (App (Val (GoInstruction (FuncResolve lookup' []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "types" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -2568,6 +2916,19 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "head") (Var "$r0")))))
   (App (Val doExecute)
   (Val #()))))))
+  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
+  (App (App (Val (GoInstruction (FuncResolve noBody []))) (Val #())) (Var "$a0")))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "types")) (Val #(W64 0)))) (Val #false))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "head"))
+  (Let "$a1" (App (Val (GoInstruction (Convert go.untypedString (go.GoType.SliceType go.byte)))) (Val #(go!"\r\ncontent-type: text/plain; charset=utf-8")))
+  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "head") (Var "$r0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "types") (Var "$r1")))))))
+  (App (Val doExecute)
+  (Var "$r0")))))))))))
   (Let "$range" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "fields"))
   (Let "f" (App (Val (GoInstruction (GoAlloc Field.ty))) (App (Val (GoInstruction (GoZeroVal Field.ty))) (Val #())))
   (App (App (Val (slice.forRange Field.ty)) (Var "$range"))
@@ -2584,6 +2945,8 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (Var "$key")))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore Field.ty))) (Pair (Var "f") (Var "$value")))))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "head") (Var "$r0"))))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
   (App (App (Val (GoInstruction (FuncResolve noBody []))) (Val #())) (Var "$a0"))))
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "head"))
@@ -2596,12 +2959,12 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "head") (Var "$r0")))))))))))))
-  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))))))
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "head") (Var "$r0"))))))))))))))
+  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0"))))))))))
 
 /-- decimal writes n in decimal.
 
-    go: message.go:509:6 -/
+    go: message.go:521:6 -/
 noncomputable def decimal.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -5700,15 +6063,18 @@ noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] 
   (Val #()))))
 
 /-- AddHeader adds a header field after those added before. A name may be added more than once, as
-    Set-Cookie often is. The name must be a token, and not Content-Length, Transfer-Encoding or
-    Connection, which the server writes itself. The value must have no control characters and no
-    blanks at its ends. AddHeader panics on any other field, so a handler that takes a name or a
+    Set-Cookie often is. The name must be a token, and not Content-Length, Transfer-Encoding,
+    Connection or Date, which the server writes itself. The value must have no control characters and
+    no blanks at its ends. AddHeader panics on any other field, so a handler that takes a name or a
     value from the client must ask ValidHeader first.
+
+    If the handler adds no Content-Type, the server sends "text/plain; charset=utf-8", unless the
+    status is 204 or 304. So a handler that writes HTML has to say so.
 
     The name is kept and sent in lower case. The case of a name has no meaning (RFC 9110, 5.1), and
     HTTP/2 allows lower case only (RFC 9113, 8.2), so a response is the same in every version.
 
-    go: wandler.go:88:26 -/
+    go: wandler.go:91:26 -/
 noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "name"
@@ -5743,7 +6109,7 @@ noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : 
 
 /-- ValidHeader says whether AddHeader accepts this name and this value.
 
-    go: wandler.go:97:6 -/
+    go: wandler.go:100:6 -/
 noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "value"
@@ -5764,7 +6130,7 @@ noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Write appends p to the body. The body is not sent if the status is 204 or 304.
 
-    go: wandler.go:102:26 -/
+    go: wandler.go:105:26 -/
 noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "p"
@@ -5786,7 +6152,7 @@ noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val 
     Serve waits as long as a handler runs. A program that does not want that can end before Serve
     returns.
 
-    go: wandler.go:116:6 -/
+    go: wandler.go:119:6 -/
 noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "h"
@@ -5841,7 +6207,7 @@ noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
 /-- serveConn answers the requests that arrive on c one after the other, until the client or
     the server ends the connection.
 
-    go: wandler.go:131:18 -/
+    go: wandler.go:134:18 -/
 noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -5858,6 +6224,9 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (GoAlloc requestReader.ty))) (App (Val (GoInstruction (CompositeLiteral requestReader.ty))) (LiteralValue [])))
   (Let "reader" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType requestReader.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType requestReader.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoAlloc dateCache.ty))) (App (Val (GoInstruction (CompositeLiteral dateCache.ty))) (LiteralValue [])))
+  (Let "dates" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType dateCache.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType dateCache.ty)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (App (Val doFor) (Lam BAnon
   (Val #true))) (Lam BAnon
@@ -5888,17 +6257,24 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "closing")) (Val #true) (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"isStopping"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
-  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
-  (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
   (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
   (Let "$a2" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
   (Let "$a3" (App (Val (GoInstruction (GoLoad go.bool))) (Var "closing"))
   (Let "$a4" (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly"))
-  (App (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))
+  (Let "$a5" (Let "$a0" (App (App (Val (GoInstruction (FuncResolve unixTime []))) (Val #())) (Val #()))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType dateCache.ty) go!"at"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType dateCache.ty)))) (Var "dates"))) (Var "$a0")))
+  (App (App (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")) (Var "$a5"))))))))
+  (Let "response" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "response"))
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1"))))) (Val #true) (App (Val (GoInstruction (GoLoad go.bool))) (Var "closing")))
   (App (Val doBreak) (Val #()))
   (App (Val doExecute)
   (Val #())))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "response") (Var "$r0")))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "closing") (Var "$r0"))))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad Handler.ty))) (Var "h"))
@@ -5914,7 +6290,9 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a2" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (Val #(go!"Internal Server Error\n")))
   (Let "$a3" (Val #true)
   (Let "$a4" (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly"))
-  (App (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))
+  (Let "$a5" (Let "$a0" (App (App (Val (GoInstruction (FuncResolve unixTime []))) (Val #())) (Val #()))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType dateCache.ty) go!"at"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType dateCache.ty)))) (Var "dates"))) (Var "$a0")))
+  (App (App (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")) (Var "$a5"))))))))
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1"))))))
   (App (Val doExecute)
   (Val #()))))))
@@ -5936,7 +6314,9 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a2" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (Val #(go!"Bad Request\n")))
   (Let "$a3" (Val #true)
   (Let "$a4" (Val #false)
-  (App (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))
+  (Let "$a5" (Let "$a0" (App (App (Val (GoInstruction (FuncResolve unixTime []))) (Val #())) (Val #()))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType dateCache.ty) go!"at"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType dateCache.ty)))) (Var "dates"))) (Var "$a0")))
+  (App (App (App (App (App (App (App (Val (GoInstruction (FuncResolve renderResponse []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")) (Var "$a5"))))))))
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1"))))))
   (App (Val doExecute)
   (Val #()))))))
@@ -5975,6 +6355,8 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (Lam BAnon
   (Val #())))))
   (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType dateCache.ty)))) (Pair (Var "dates") (Var "$r0")))))))))
+  (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType requestReader.ty)))) (Pair (Var "reader") (Var "$r0")))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "addr") (Var "$r0")))))))))
@@ -5990,7 +6372,7 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
 /-- callHandler calls h, and says whether it returned. If it panics, callHandler logs the panic and
     returns false.
 
-    go: wandler.go:168:6 -/
+    go: wandler.go:174:6 -/
 noncomputable def callHandler.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "h"
   (Lam "w"
@@ -6049,6 +6431,49 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (App (Val _root_.Perennial.sync.initialize') (Val #())))))
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.tcp.initialize') (Val #()))))))))
+
+structure dateCache [GooseExts] where
+  mk ::
+  now' : w64
+  line' : GoString
+
+noncomputable instance dateCache.zero_val [GooseExts] : ZeroVal dateCache :=
+  ⟨dateCache.mk zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def dateCache.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"now" go.uint64),
+(go.field_decl.FieldDecl go!"line" go.string)]
+
+@[irreducible] noncomputable def dateCache.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  dateCache.fieldsUnsealed
+
+noncomputable instance equals_unfold_dateCache [GooseExts] [GoGlobalContext] :
+    EqualsUnfold dateCache.fields dateCache.fieldsUnsealed :=
+  ⟨by unfold dateCache.fields; rfl⟩
+
+@[reducible] noncomputable def dateCache.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType dateCache.fields)
+
+class dateCache.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying dateCache.underlying dateCache
+  underlying : go.UnderlyingDirectedEq dateCache.ty dateCache.underlying
+  get_now : ∀ (x : dateCache), go.IsGoStepPureDetTagged under (StructFieldGet dateCache.underlying go!"now") #x (Val #(x.now'))
+  set_now : ∀ (x : dateCache) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet dateCache.underlying go!"now") (PairV #x #y) (Val #(({ x with now' := y } : dateCache)))
+  get_line : ∀ (x : dateCache), go.IsGoStepPureDetTagged under (StructFieldGet dateCache.underlying go!"line") #x (Val #(x.line'))
+  set_line : ∀ (x : dateCache) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet dateCache.underlying go!"line") (PairV #x #y) (Val #(({ x with line' := y } : dateCache)))
+  method_set : go.MethodSetIs dateCache.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType dateCache.ty) [(go!"github.com/iasakura/wandler.at", (some (go.signature.Signature [go.uint64] false [go.string])))]
+  ptr_at_unfold : MethodUnfold (go.GoType.PointerType dateCache.ty) go!"at" dateCache.«at».impl
+
+attribute [instance] dateCache.TypeAssumptions.type_repr
+  dateCache.TypeAssumptions.underlying
+  dateCache.TypeAssumptions.get_now
+  dateCache.TypeAssumptions.set_now
+  dateCache.TypeAssumptions.get_line
+  dateCache.TypeAssumptions.set_line
+  dateCache.TypeAssumptions.method_set
+  dateCache.TypeAssumptions.ptr_method_set
+  dateCache.TypeAssumptions.ptr_at_unfold
 
 structure Field [GooseExts] where
   mk ::
@@ -6604,6 +7029,7 @@ attribute [instance] ResponseWriter.TypeAssumptions.type_repr
   ResponseWriter.TypeAssumptions.ptr_WriteHeader_unfold
 
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  dateCache_instance : dateCache.TypeAssumptions
   Field_instance : Field.TypeAssumptions
   Request_instance : Request.TypeAssumptions
   Mux_instance : Mux.TypeAssumptions
@@ -6616,6 +7042,15 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Handler_instance : Handler.TypeAssumptions
   HandlerFunc_instance : HandlerFunc.TypeAssumptions
   ResponseWriter_instance : ResponseWriter.TypeAssumptions
+  unixTime_unfold : FuncUnfold unixTime [] unixTime.impl
+  dateLine_unfold : FuncUnfold dateLine [] dateLine.impl
+  httpDate_unfold : FuncUnfold httpDate [] httpDate.impl
+  dayName_unfold : FuncUnfold dayName [] dayName.impl
+  monthName_unfold : FuncUnfold monthName [] monthName.impl
+  isLeap_unfold : FuncUnfold isLeap [] isLeap.impl
+  daysInYear_unfold : FuncUnfold daysInYear [] daysInYear.impl
+  daysInMonth_unfold : FuncUnfold daysInMonth [] daysInMonth.impl
+  twoDigits_unfold : FuncUnfold twoDigits [] twoDigits.impl
   parseHead_unfold : FuncUnfold parseHead [] parseHead.impl
   cutLine_unfold : FuncUnfold cutLine [] cutLine.impl
   parseRequestLine_unfold : FuncUnfold parseRequestLine [] parseRequestLine.impl
@@ -6651,7 +7086,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   isUnreserved_unfold : FuncUnfold isUnreserved [] isUnreserved.impl
   isSubDelim_unfold : FuncUnfold isSubDelim [] isSubDelim.impl
   isFieldValue_unfold : FuncUnfold isFieldValue [] isFieldValue.impl
-  isFraming_unfold : FuncUnfold isFraming [] isFraming.impl
+  isReserved_unfold : FuncUnfold isReserved [] isReserved.impl
   isAddable_unfold : FuncUnfold isAddable [] isAddable.impl
   noBody_unfold : FuncUnfold noBody [] noBody.impl
   renderResponse_unfold : FuncUnfold renderResponse [] renderResponse.impl
@@ -6690,7 +7125,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   import_sync_Assumption : _root_.Perennial.sync.Assumptions
   import_tcp_Assumption : _root_.Perennial.github_com.iasakura.wandler.tcp.Assumptions
 
-attribute [instance] Assumptions.Field_instance
+attribute [instance] Assumptions.dateCache_instance
+  Assumptions.Field_instance
   Assumptions.Request_instance
   Assumptions.Mux_instance
   Assumptions.route_instance
@@ -6702,6 +7138,15 @@ attribute [instance] Assumptions.Field_instance
   Assumptions.Handler_instance
   Assumptions.HandlerFunc_instance
   Assumptions.ResponseWriter_instance
+  Assumptions.unixTime_unfold
+  Assumptions.dateLine_unfold
+  Assumptions.httpDate_unfold
+  Assumptions.dayName_unfold
+  Assumptions.monthName_unfold
+  Assumptions.isLeap_unfold
+  Assumptions.daysInYear_unfold
+  Assumptions.daysInMonth_unfold
+  Assumptions.twoDigits_unfold
   Assumptions.parseHead_unfold
   Assumptions.cutLine_unfold
   Assumptions.parseRequestLine_unfold
@@ -6737,7 +7182,7 @@ attribute [instance] Assumptions.Field_instance
   Assumptions.isUnreserved_unfold
   Assumptions.isSubDelim_unfold
   Assumptions.isFieldValue_unfold
-  Assumptions.isFraming_unfold
+  Assumptions.isReserved_unfold
   Assumptions.isAddable_unfold
   Assumptions.noBody_unfold
   Assumptions.renderResponse_unfold

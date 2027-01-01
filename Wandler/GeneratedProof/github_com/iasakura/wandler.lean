@@ -19,6 +19,63 @@ open Iris Iris.BI
 noncomputable section
 namespace github_com.iasakura.wandler
 
+namespace dateCache
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.Assumptions]
+
+noncomputable instance dateCache_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.dateCache where
+  typedPointstoDef l v dq := iprop(
+    "now" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.dateCache go!"now" l) v.now' dq ∗
+    "line" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.dateCache go!"line" l) v.line' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance dateCache_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.dateCache github_com.iasakura.wandler.dateCache.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance dateCache_access_load_now (l : Loc) (v : github_com.iasakura.wandler.dateCache) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.dateCache go!"now" l) v.now' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.dateCache go!"now" l) v.now' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance dateCache_access_store_now (l : Loc) (v : github_com.iasakura.wandler.dateCache) (now' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.dateCache go!"now" l) v.now' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.dateCache go!"now" l) now' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with now' := now' } : github_com.iasakura.wandler.dateCache) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance dateCache_access_load_line (l : Loc) (v : github_com.iasakura.wandler.dateCache) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.dateCache go!"line" l) v.line' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.dateCache go!"line" l) v.line' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance dateCache_access_store_line (l : Loc) (v : github_com.iasakura.wandler.dateCache) (line' : GoString) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.dateCache go!"line" l) v.line' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.dateCache go!"line" l) line' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with line' := line' } : github_com.iasakura.wandler.dateCache) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end dateCache
+
 namespace Field
 section def_
 
