@@ -6,6 +6,8 @@
 //	curl -i -d a-secret localhost:8080/login/alice
 //	curl -b token=TOKEN localhost:8080/docs/plan
 //
+// Ctrl-C or SIGTERM ends the program after the requests that have begun to arrive are answered.
+//
 // Wandler/Examples/DocsSnapServer.lean has theorems about every run of this program, whatever
 // the database holds when it starts.
 package main
@@ -14,6 +16,9 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"log"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/iasakura/wandler"
 	"github.com/iasakura/wandler/examples/docssnap"
@@ -29,6 +34,10 @@ func main() {
 		fail("cannot listen on localhost:8080")
 		return
 	}
+	go func() {
+		waitForSignal()
+		tcp.CloseListener(l)
+	}()
 	wandler.Serve(l, docssnap.New(newToken, halt), wandler.Config{})
 }
 
@@ -54,6 +63,14 @@ func random() uint64 {
 	var b [8]byte
 	rand.Read(b[:])
 	return binary.LittleEndian.Uint64(b[:])
+}
+
+// waitForSignal returns when the program is asked to end. Asked again, the program ends at once.
+func waitForSignal() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
+	<-c
+	signal.Stop(c)
 }
 
 // fail ends the program with a message.

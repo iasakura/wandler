@@ -36,6 +36,9 @@ noncomputable def hex [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def random [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/docsdb.random"
 
+noncomputable def waitForSignal [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/cmd/docsdb.waitForSignal"
+
 noncomputable def fail [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/docsdb.fail"
 
@@ -45,7 +48,7 @@ noncomputable def halt [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def connect [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/docsdb.connect"
 
-/-- go: main.go:34:6 -/
+/-- go: main.go:39:6 -/
 noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Seq (App (Val exceptionDo)
@@ -61,6 +64,16 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$go" (Lam BAnon
+  (Seq (App (Val exceptionDo)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "l"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.CloseListener []))) (Val #())) (Var "$a0"))))))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (FuncResolve waitForSignal []))) (Val #())) (Val #())))))
+  (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "l"))
   (Let "$a1" (App (Val (GoInstruction (Convert (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.examples.docsdb.Server.ty) _root_.Perennial.github_com.iasakura.wandler.Handler.ty))) (Let "$a0" (App (Val (GoInstruction (FuncResolve newToken []))) (Val #()))
@@ -68,6 +81,9 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.examples.docsdb.New []))) (Val #())) (Var "$a0")) (Var "$a1")))))
   (Let "$a2" (App (Val (GoInstruction (CompositeLiteral _root_.Perennial.github_com.iasakura.wandler.Config.ty))) (LiteralValue []))
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Serve []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
+  (App (Val doExecute)
+  (Fork
+  (App (Var "$go") (Val #()))))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -87,7 +103,7 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- newToken returns 128 random bits in hexadecimal.
 
-    go: main.go:45:6 -/
+    go: main.go:54:6 -/
 noncomputable def newToken.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -102,7 +118,7 @@ noncomputable def newToken.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- go: main.go:49:6 -/
+/-- go: main.go:58:6 -/
 noncomputable def hex.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -164,6 +180,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   newToken_unfold : FuncUnfold newToken [] newToken.impl
   hex_unfold : FuncUnfold hex [] hex.impl
   random_unfold : FuncUnfold random [] random.impl
+  waitForSignal_unfold : FuncUnfold waitForSignal [] waitForSignal.impl
   fail_unfold : FuncUnfold fail [] fail.impl
   halt_unfold : FuncUnfold halt [] halt.impl
   connect_unfold : FuncUnfold connect [] connect.impl
@@ -175,6 +192,7 @@ attribute [instance] Assumptions.main_unfold
   Assumptions.newToken_unfold
   Assumptions.hex_unfold
   Assumptions.random_unfold
+  Assumptions.waitForSignal_unfold
   Assumptions.fail_unfold
   Assumptions.halt_unfold
   Assumptions.connect_unfold

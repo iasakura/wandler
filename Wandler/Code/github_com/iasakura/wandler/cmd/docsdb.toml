@@ -1,7 +1,8 @@
-# The source of randomness, the two ends of the program and the choice of the database are trusted
+# The source of randomness, signals, the two ends of the program and the choice of the database are
+# trusted
 # (Wandler/TrustedCode/github_com/iasakura/wandler/cmd/docsdb.lean). They are all that uses the
 # standard library and the database behind package kv.
 translate = ["!*", "main", "newToken", "hex"]
-trusted = ["random", "fail", "halt", "connect"]
+trusted = ["random", "waitForSignal", "fail", "halt", "connect"]
 imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/examples/docsdb",
   "github.com/iasakura/wandler/tcp"]

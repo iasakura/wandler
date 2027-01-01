@@ -12,6 +12,8 @@
 //
 //	docsdb -driver pgx -dsn postgres://localhost/docs -numbered
 //
+// Ctrl-C or SIGTERM ends the program after the requests that have begun to arrive are answered.
+//
 // Wandler/Examples/DocsDbServer.lean has theorems about every run of this program, whatever the
 // database holds when it starts. Wandler/Examples/DocsDbNodes.lean has the same theorems about
 // several processes of it that use one database, which a database in memory is not.
@@ -23,6 +25,9 @@ import (
 	"encoding/binary"
 	"flag"
 	"log"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/iasakura/wandler"
 	"github.com/iasakura/wandler/examples/docsdb"
@@ -38,6 +43,10 @@ func main() {
 		fail("cannot listen on localhost:8080")
 		return
 	}
+	go func() {
+		waitForSignal()
+		tcp.CloseListener(l)
+	}()
 	wandler.Serve(l, docsdb.New(newToken, halt), wandler.Config{})
 }
 
@@ -63,6 +72,14 @@ func random() uint64 {
 	var b [8]byte
 	rand.Read(b[:])
 	return binary.LittleEndian.Uint64(b[:])
+}
+
+// waitForSignal returns when the program is asked to end. Asked again, the program ends at once.
+func waitForSignal() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
+	<-c
+	signal.Stop(c)
 }
 
 // fail ends the program with a message.
