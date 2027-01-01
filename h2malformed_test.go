@@ -316,14 +316,17 @@ func TestH2Malformed(t *testing.T) {
 			if !lastServed {
 				said = ended
 			}
-			if got, whole := x.requests["1"]; does == served && !whole {
+			x.mu.Lock() // stop does not wait for the handlers.
+			got, whole := x.requests["1"]
+			x.mu.Unlock()
+			if does == served && !whole {
 				does = notServed // The handler could not read all of the request.
 			} else if does == served && read != "" && got != read {
 				t.Error("the requests are not the same")
 			}
 			if said != c.want || does != c.want && does != c.other {
 				t.Errorf("the specification: %s, want %s\nnet/http: %s, want that or %q\nas the specification reads it:\n%s\nas net/http does:\n%s",
-					said, c.want, does, c.other, read, x.requests["1"])
+					said, c.want, does, c.other, read, got)
 			}
 		})
 	}

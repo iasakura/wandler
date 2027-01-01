@@ -3,9 +3,15 @@ Reasoning principles for the network extension.
 
 `tcpHist h` says that the history so far is `h`. There is one for the whole program, and it stays
 when the server crashes. Whoever owns it decides what may be received and sent, so it lives in an
-invariant (`httpInv`, `Wandler/Framework/Contract.lean`), and the specs below are logically
-atomic: they borrow it for one step. They also hand over the later credit of that step, to strip
-the later of what comes out of the invariant with it.
+invariant (`httpInv`, `Wandler/Framework/Contract.lean`), and the specs of `Accept`, `Read` and
+`Close` are logically atomic: they borrow it for one step. In
+
+  `<<{ ∀∀ h, tcpHist h }>> e @@ ∅ <<{ ∃∃ y, β }>> {{ RET v; True }}`
+
+the caller gives `tcpHist h`, whatever `h` is at that step, and gets `β` back at the same step; `e`
+then returns `v`. The caller may open any invariant for the step (`∅` names those that it may not
+open). `β` also has the later credit of the step (`£ 1`), to strip the later of what came out of
+the invariant with `tcpHist`. `Write` takes many steps, and its spec says what each of them does.
 
 `tcpRun` is the run of the server that a proof is about: one node, between two of its crashes.
 `tcpConn c` is the connection that this run knows by the number `c`.
@@ -16,6 +22,7 @@ public import Perennial.GooseLang.Lifting
 public import Perennial.GooseLang.CrashAdequacy
 public import Perennial.Ghost.GhostVar
 public import Perennial.Golang.Defn.PostLang
+public import Perennial.ProgramLogic.AtomicFupd
 public import Wandler.Net.Impl
 
 @[expose] public section
@@ -191,14 +198,16 @@ theorem wp_tcpListen (addr : GoString) (Φ : val → IProp GF) :
   iapply HΦ
 
 /-- `Accept(l)` returns a connection that was never used, or fails. -/
-theorem wp_tcpAccept (l : w64) (Φ : val → IProp GF) :
-    (£ 1 -∗ |={E,∅}=> ∃ h, tcpHist h ∗
-      ((tcpHist h ={∅,E}=∗ Φ (PairV #(W64 0) #false)) ∧
-       (∀ c : w64, ⌜Fresh h (tcpConn GF c)⌝ -∗
-         tcpHist (h ++ [.accept (tcpConn GF c)]) ={∅,E}=∗ Φ (PairV #c #true))))
-    ⊢ WP (ExternalOp tcpExt.name "Accept" (Val #l)) @ s; E {{ Φ }} := by
+theorem wp_tcpAccept (l : w64) :
+    <<{ ∀∀ h, tcpHist (GF := GF) h }>>
+      (ExternalOp tcpExt.name "Accept" (Val #l)) @@ ∅
+    <<{ ∃∃ (c : w64) (ok : Bool), £ 1 ∗
+        if ok then ⌜Fresh h (tcpConn GF c)⌝ ∗ tcpHist (h ++ [.accept (tcpConn GF c)])
+        else ⌜c = W64 0⌝ ∗ tcpHist h }>>
+    {{ RET (PairV #c #ok); True }} := by
+  iintro %Φ HAU
+  rw [Std.LawfulSet.diff_empty]
   iloeb as IH
-  iintro HAU
   iapply wp_extStep "Accept" #l Φ (by simp)
   iintro %σ %u %h Hheap Hl Hg
   icases (tcp_local_ctx_eq u).mp $$ Hl with %Hrun
@@ -218,35 +227,45 @@ theorem wp_tcpAccept (l : w64) (Φ : val → IProp GF) :
     iframe Hheap Hl Hg
     iapply IH
     iexact HAU
-  · imod HAU $$ Hlc with ⟨%h₁, Hh, Hdone, -⟩
+  · imod HAU with ⟨%h₁, Hh, Hdone⟩
     icases tcpHalf_agree _ _ _ $$ Hg Hh with %Heq
     subst Heq
-    imod Hdone $$ Hh with HΦ
+    imod Hdone $$ %(W64 0) %false [Hh Hlc] with HΦ
+    · rw [ite_eq_right (by decide)]
+      iframe Hlc Hh
+      ipureintro; rfl
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
-  · imod HAU $$ Hlc with ⟨%h₁, Hh, -, Hdone⟩
+    iapply HΦ
+    itrivial
+  · imod HAU with ⟨%h₁, Hh, Hdone⟩
     icases tcpHalf_agree _ _ _ $$ Hg Hh with %Heq
     subst Heq
-    imod tcpHalf_update _ _ _ _ $$ Hg Hh with ⟨Hg, Hh⟩
-    imod Hdone $$ %c %Hc Hh with HΦ
+    imod tcpHalf_update _ _ _ (_ ++ [.accept (tcpConn GF c)]) $$ Hg Hh with ⟨Hg, Hh⟩
+    imod Hdone $$ %c %true [Hh Hlc] with HΦ
+    · rw [ite_eq_left rfl]
+      iframe Hlc Hh
+      ipureintro; exact Hc
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
+    iapply HΦ
+    itrivial
 
 /-- `Read(c, max)` returns some bytes a client sent, or fails. -/
-theorem wp_tcpRead (c max : w64) (Φ : val → IProp GF) :
-    (£ 1 -∗ |={E,∅}=> ∃ h, tcpHist h ∗
-      ((tcpHist h ={∅,E}=∗ Φ (PairV #(go!"") #false)) ∧
-       (∀ data : GoString,
-         ⌜data ≠ [] ∧ data.length ≤ max.toNat ∧ IsOpen h (tcpConn GF c)⌝ -∗
-         tcpHist (h ++ [.recv (tcpConn GF c) data]) ={∅,E}=∗
-         Φ (PairV #data #true))))
-    ⊢ WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) @ s; E {{ Φ }} := by
+theorem wp_tcpRead (c max : w64) :
+    <<{ ∀∀ h, tcpHist (GF := GF) h }>>
+      (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) @@ ∅
+    <<{ ∃∃ (data : GoString) (ok : Bool), £ 1 ∗
+        if ok then
+          ⌜data ≠ [] ∧ data.length ≤ max.toNat ∧ IsOpen h (tcpConn GF c)⌝ ∗
+          tcpHist (h ++ [.recv (tcpConn GF c) data])
+        else ⌜data = go!""⌝ ∗ tcpHist h }>>
+    {{ RET (PairV #data #ok); True }} := by
+  iintro %Φ HAU
+  rw [Std.LawfulSet.diff_empty]
   iloeb as IH
-  iintro HAU
   iapply wp_extStep "Read" (PairV #c #max) Φ (by simp [val.isPanic])
   iintro %σ %u %h Hheap Hl Hg
   icases (tcp_local_ctx_eq u).mp $$ Hl with %Hrun
@@ -269,23 +288,31 @@ theorem wp_tcpRead (c max : w64) (Φ : val → IProp GF) :
     iframe Hheap Hl Hg
     iapply IH
     iexact HAU
-  · imod HAU $$ Hlc with ⟨%h₁, Hh, Hdone, -⟩
+  · imod HAU with ⟨%h₁, Hh, Hdone⟩
     icases tcpHalf_agree _ _ _ $$ Hg Hh with %Heq
     subst Heq
-    imod Hdone $$ Hh with HΦ
+    imod Hdone $$ %(go!"") %false [Hh Hlc] with HΦ
+    · rw [ite_eq_right (by decide)]
+      iframe Hlc Hh
+      ipureintro; rfl
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
-  · imod HAU $$ Hlc with ⟨%h₁, Hh, -, Hdone⟩
+    iapply HΦ
+    itrivial
+  · imod HAU with ⟨%h₁, Hh, Hdone⟩
     icases tcpHalf_agree _ _ _ $$ Hg Hh with %Heq
     subst Heq
-    imod tcpHalf_update _ _ _ _ $$ Hg Hh with ⟨Hg, Hh⟩
-    imod Hdone $$ %data %(⟨Hne, Hlen, Hopen⟩ : _ ∧ _ ∧ _) Hh with HΦ
+    imod tcpHalf_update _ _ _ (_ ++ [.recv (tcpConn GF c) data]) $$ Hg Hh with ⟨Hg, Hh⟩
+    imod Hdone $$ %data %true [Hh Hlc] with HΦ
+    · rw [ite_eq_left rfl]
+      iframe Hlc Hh
+      ipureintro; exact ⟨Hne, Hlen, Hopen⟩
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
+    iapply HΦ
+    itrivial
 
 /-- `Write(c, data)` sends `data` in pieces, each at a step of its own. `P rest` is what holds
 while `rest` is still to be sent. If the call fails, some `rest` was not sent. -/
@@ -360,12 +387,13 @@ theorem wp_tcpRemoteAddr (c : w64) (Φ : val → IProp GF) :
   iapply HΦ
 
 /-- `Close(c)` closes `c` if it is open. -/
-theorem wp_tcpClose (c : w64) (Φ : val → IProp GF) :
-    (|={E,∅}=> ∃ h, tcpHist h ∗
-      (tcpHist (if IsOpen h (tcpConn GF c) then h ++ [.close (tcpConn GF c)]
-        else h) ={∅,E}=∗ Φ #()))
-    ⊢ WP (ExternalOp tcpExt.name "Close" (Val #c)) @ s; E {{ Φ }} := by
-  iintro HAU
+theorem wp_tcpClose (c : w64) :
+    <<{ ∀∀ h, tcpHist (GF := GF) h }>>
+      (ExternalOp tcpExt.name "Close" (Val #c)) @@ ∅
+    <<{ £ 1 ∗ tcpHist (if IsOpen h (tcpConn GF c) then h ++ [.close (tcpConn GF c)] else h) }>>
+    {{ RET #(); True }} := by
+  iintro %Φ HAU
+  rw [Std.LawfulSet.diff_empty]
   iapply wp_extStep "Close" #c Φ (by simp)
   iintro %σ %u %h Hheap Hl Hg
   icases (tcp_local_ctx_eq u).mp $$ Hl with %Hrun
@@ -377,7 +405,7 @@ theorem wp_tcpClose (c : w64) (Φ : val → IProp GF) :
   · ipureintro
     exact ⟨_, σ, _, _, rfl, rfl, c, rfl, rfl, rfl⟩
   inext
-  iintro %e' %σ' %u' %h' %Hst _
+  iintro %e' %σ' %u' %h' %Hst Hlc
   obtain ⟨rfl, rfl, c', Hc, rfl, rfl⟩ := Hst
   obtain rfl := go.intoVal_inj Hc
   imod Hclose
@@ -385,11 +413,12 @@ theorem wp_tcpClose (c : w64) (Φ : val → IProp GF) :
   icases tcpHalf_agree _ _ _ $$ Hg Hh with %Heq
   subst Heq
   imod tcpHalf_update _ _ _ _ $$ Hg Hh with ⟨Hg, Hh⟩
-  imod Hdone $$ Hh with HΦ
+  imod Hdone $$ [$Hlc $Hh] with HΦ
   imodintro
   iframe Hheap Hl Hg
   iapply wp_value'
-  iexact HΦ
+  iapply HΦ
+  itrivial
 
 end lifting
 
