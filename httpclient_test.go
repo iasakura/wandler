@@ -392,8 +392,7 @@ func randomAnswer(rng *rand.Rand) string {
 	return b.String()
 }
 
-// TestAskAgreesWithModel compares what Ask returns with readAnswer of Wandler/Http/Answer.lean, and what
-// it sends with the bytes that the same file has for the request.
+// TestAskAgreesWithModel compares what Ask returns with readAnswer of Wandler/Http/Answer.lean.
 func TestAskAgreesWithModel(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))
 	describe := func(r *Answer, ok bool) string {
