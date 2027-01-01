@@ -55,7 +55,7 @@ theorem App.calls_good (names : CallNames) (limits : Limits) (networkHistory : L
   imod inv_acc (E := ⊤ ∖ ↑httpN) (N := appN) appN_sub $$ Happ with ⟨>Hbody, -⟩
   imod inv_acc (E := (⊤ ∖ ↑httpN) ∖ ↑appN) (N := callN) callN_sub $$ Hcalls with ⟨>Hmade, -⟩
   unfold App.body callsBody
-  icases Hbody with ⟨%H, %state, %log, Hh', Hstate, -, ⟨%trace, %Hrun, %HT⟩, -⟩
+  icases Hbody with ⟨%H, %stream, %state, %log, Hh', -, Hstate, -, ⟨%trace, %Hrun, %HT, -⟩, -⟩
   icases Hmade with ⟨%value, %calls, %dialed', %unfinished, Hdial', Hstate', -, -, %agree⟩
   icases ghostVar_agree _ _ _ _ _ $$ Hh Hh' with %Heq
   subst Heq
