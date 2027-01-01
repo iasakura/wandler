@@ -246,3 +246,79 @@ func TestSetReadDeadline(t *testing.T) {
 		<-done
 	})
 }
+
+// Read fails when the client sends nothing for the time that SetIdleTimeout gave it. A call while
+// another goroutine waits in Read counts from then. The deadline of SetReadDeadline holds as well.
+func TestSetIdleTimeout(t *testing.T) {
+	type call struct {
+		after time.Duration // since Read began
+		set   func(c uint64, seconds uint64)
+		to    uint64
+	}
+	const noLimit = 1<<64 - 1
+	idle, deadline := tcp.SetIdleTimeout, tcp.SetReadDeadline
+	for _, test := range []struct {
+		name  string
+		calls []call
+		fails time.Duration
+	}{
+		{"default", nil, time.Minute},
+		{"before Read", []call{{0, idle, 5}}, 5 * time.Second},
+		{"longer", []call{{59 * time.Second, idle, 3600}}, 3659 * time.Second},
+		{"shorter", []call{{10 * time.Second, idle, 20}}, 30 * time.Second},
+		{"handler", []call{{0, idle, noLimit}, {10 * time.Hour, idle, 60}}, 10*time.Hour + time.Minute},
+		{"earlier deadline", []call{{0, deadline, 100}, {0, idle, noLimit}}, 100 * time.Second},
+		{"later deadline", []call{{0, idle, noLimit}, {time.Hour, deadline, 100}, {time.Hour, idle, 60}},
+			time.Hour + time.Minute},
+		{"deadline while waiting", []call{{0, idle, noLimit}, {time.Hour, deadline, 10}},
+			time.Hour + 10*time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := newPipes()
+				n := tcp.AddListener(p)
+				dialled := make(chan net.Conn, 1)
+				go func() { dialled <- p.dial() }()
+				c, _ := tcp.Accept(n, 1)
+				client := <-dialled
+				start := time.Now()
+				set := func(calls []call) {
+					for _, call := range calls {
+						time.Sleep(call.after - time.Since(start))
+						call.set(c, call.to)
+					}
+				}
+				// Those at the start come before Read.
+				first := 0
+				for first < len(test.calls) && test.calls[first].after == 0 {
+					first++
+				}
+				set(test.calls[:first])
+				go set(test.calls[first:])
+				if _, ok := tcp.Read(c, 100); ok {
+					t.Error("Read returned data")
+				}
+				if d := time.Since(start); d != test.fails {
+					t.Errorf("Read failed after %v, not %v", d, test.fails)
+				}
+				// The limit is for each Read: a client that sends something in time stays.
+				tcp.SetReadDeadline(c, noLimit)
+				tcp.SetIdleTimeout(c, 10)
+				go func() {
+					for range 5 {
+						time.Sleep(9 * time.Second)
+						client.Write([]byte("x"))
+					}
+				}()
+				for range 5 {
+					if _, ok := tcp.Read(c, 100); !ok {
+						t.Error("Read failed though the client sent something in time")
+					}
+				}
+				tcp.Close(c)
+				tcp.SetIdleTimeout(c, 1) // does nothing
+				tcp.CloseListener(n)
+			})
+		})
+	}
+}
