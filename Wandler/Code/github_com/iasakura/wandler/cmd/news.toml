@@ -1,0 +1,9 @@
+# Waiting, and the end of the program, are trusted
+# (Wandler/TrustedCode/github_com/iasakura/wandler/cmd/news.lean). They are all that uses `time` and
+# `log`.
+translate = [
+  "!*", "board", "newBoard", "board.ServeHTTP", "board.post", "maxParts", "board.follow", "board.read",
+  "board.tick", "isLine", "decimal", "number", "page", "main",
+]
+trusted = ["waitAWhile", "fail"]
+imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/tcp", "sync"]

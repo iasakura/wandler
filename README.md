@@ -141,6 +141,7 @@ of these relations that Wandler supports.
 | **Every execution of the program `cmd/first`**, which calls `ServeAll`: the history of all connections, each in the version of HTTP that its client speaks, is what clients see of a history of the model, it does not panic, and at most one request is told that it is the first (`Wandler/Examples/FirstServer.lean`) | proved |
 | Models of applications that ask other servers (`App.withCalls` in `Wandler/App/Calls.lean`). For a program that is proved to serve such a model, the HTTP history and the connections that it opened come from one run of the model: the calls of the run are what the program sent there, and the answers are what it received (`App.adequacy_calls` in `Wandler/Dial/CallsAdequacy.lean`) | proved |
 | **Every execution of the program `cmd/gate`**, which asks another server about the token of each request: the same as for `cmd/docs`; the document is sent only after the other server has said yes, for each request again; and nothing is sent to other servers but the tokens of requests that arrived (`Wandler/Examples/GateServer.lean`) | proved |
+| **Every execution of the program `cmd/news`**, whose clients get messages while the response goes on (Server-Sent Events): the history is what clients see of one run of the model, also of the responses that are not complete, and it does not panic. At every moment there is one list of messages, each posted by a request of its own, and whoever reads along has a beginning of the events of this list (`one_board` in `Wandler/Examples/NewsServer.lean`). A client that asks again, after the last message that it got, misses none and gets none twice (`Explains.ask_again` in `Wandler/Examples/News.lean`) | proved |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
 | Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved |
 | **Every execution of the program `cmd/tickets`**, whatever the computer's clocks do: the history is what clients see of a history of the model, it does not panic, and once a ticket that it gave out has been refused, that ticket is refused for ever (`Wandler/Examples/TicketsServer.lean`) | proved |
@@ -189,6 +190,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `cmd/expiry/` | a program that shows a document for an hour |
 | `cmd/first/` | a program that tells one request that it is the first, for clients that speak HTTP/1.1 or HTTP/2 |
 | `cmd/gate/` | a program that shows a document to those whom another server approves |
+| `cmd/news/` | a program where clients post messages, and read along in a browser while messages come |
 | `clock/` | the time since a server started, for handlers |
 | `examples/tickets/`, `cmd/tickets/` | an application that issues tickets which expire, and a program that serves it; the model and the proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
@@ -218,7 +220,9 @@ For the responses of which a client has
 only a part, read the definitions in `Wandler/Http/Stream.lean` and `Wandler/Http/Parts.lean`. For
 handlers that send their response in parts, read `StreamContract`, `canFlush` and `isStreamHandler` in
 `Wandler/Framework/Contract.lean`, and `Serve.stream_spec` in `Wandler/Spec/Serve.lean`. For such a
-handler of a model, read `App.Shows` in `Wandler/App/Parts.lean`.
+handler of a model, read `App.Shows` in `Wandler/App/Parts.lean`. For a program with such handlers,
+read the first section of `Wandler/Examples/News.lean`, `Explains` there, and the last section of
+`Wandler/Examples/NewsServer.lean`.
 For applications, read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
 `Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`, and
 for which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
@@ -337,10 +341,10 @@ not that it advances. Linux's stops while the computer sleeps, so what expires t
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
 nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and
-`fail` in `cmd/docs/main.go`, of `waitAnHour` and `fail` in `cmd/expiry/main.go`, and of `fail` in
-`cmd/first/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go`
-is not translated either, but nothing is trusted about it: the proofs show that a handler that
-follows a contract never leads to a call.
+`fail` in `cmd/docs/main.go`, of `waitAnHour` and `fail` in `cmd/expiry/main.go`, of `fail` in
+`cmd/first/main.go`, and of `waitAWhile` and `fail` in `cmd/news/main.go`. That tokens are hard to
+guess is not in the model. `logPanic` in `wandler.go` is not translated either, but nothing is
+trusted about it: the proofs show that a handler that follows a contract never leads to a call.
 
 For a program that connects to other servers, also: that `tcp/dial.go` does nothing that
 `Wandler/Dial/Impl.lean` does not allow, and for `cmd/gate` the model of `fail` in its `main.go`.
