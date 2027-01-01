@@ -6,6 +6,7 @@ server, the payment provider, is asked to charge.
     POST /logout         ends the session
     PUT  /orders/KEY     places the order KEY; the body is the amount
     GET  /orders/KEY     the state of the order and its amount
+    GET  /orders?after=KEY&limit=N     the first N orders after KEY, in the order of their keys
     GET  /healthz        200 or 503: whether a load balancer should send requests here
 
 A user belongs to a tenant, and sees the orders of that tenant only. The client chooses KEY. If it
@@ -19,6 +20,9 @@ each order there is a job, which a server may start at any time and as often as 
 request. A job finds out whether the order is placed and not settled, and if so it does what is left
 of the `PUT`: it asks the provider, with the same message, and settles the order. A later `PUT` with
 the same key does this too.
+
+A list of orders comes page by page. To read all orders, a client asks for a page, and then for the
+orders after the last key of that page, until a page has fewer orders than it has asked for.
 
 A session ends with a logout, or with time. A login says when the session will be over, by the clock of
 the node that handles it, and every node compares that with its own clock. The clocks may disagree, be
@@ -97,6 +101,27 @@ def State.tenantOf (settings : Settings) (state : State) (token : Token) (now : 
   | some (.of user ends) => if now < ends then settings.tenantOf user else none
   | _ => none
 
+/-- Some orders of a tenant: the first `limit` of those whose keys come after `after`. The order of
+the keys is that of their bytes, as in a dictionary: `<` on lists of bytes. No key comes before
+`[]`. -/
+structure Page where
+  after : OrderKey
+  limit : Nat
+
+/-- `rows` are the orders of `tenant` that `page` asks for, each with its key. -/
+structure State.IsPage (state : State) (tenant : TenantName) (page : Page)
+    (rows : List (OrderKey × Order)) : Prop where
+  /-- Each row is an order of the tenant as it is now. -/
+  isHere : ∀ (key : OrderKey) (order : Order), (key, order) ∈ rows →
+    state.orders !! (tenant, key) = some order ∧ page.after < key
+  /-- The rows are in the order of their keys, each key once. -/
+  inOrder : rows.Pairwise fun row later => row.1 < later.1
+  atMost : rows.length ≤ page.limit
+  /-- An order after `page.after` is only left out if there are `page.limit` rows without it, all
+  with keys before its own. -/
+  complete : ∀ (key : OrderKey) (order : Order), state.orders !! (tenant, key) = some order →
+    page.after < key → (key, order) ∈ rows ∨ rows.length = page.limit ∧ ∀ row ∈ rows, row.1 < key
+
 /-! ## The actions -/
 
 /-- What a request does, or a job. `now` is what the clock of its node has shown to the request. -/
@@ -111,6 +136,7 @@ inductive Action where
   /-- A job finds out how the order `key` of `tenant` stands. -/
   | find (tenant : TenantName) (key : OrderKey)
   | read (token : Token) (key : OrderKey) (now : Seconds)
+  | list (token : Token) (page : Page) (now : Seconds)
   /-- A load balancer asks whether to send requests here. -/
   | health
 
@@ -125,6 +151,7 @@ inductive Result where
   | conflict
   | order (order : Order)
   | missing
+  | page (rows : List (OrderKey × Order))
   | refused
   | healthy
   /-- The database has failed, or the server is about to end. -/
@@ -136,14 +163,15 @@ def Refuses (settings : Settings) (state : State) : Action → Prop
   | .login user password _ => settings.passwordOf user ≠ some password
   | .logout token _ =>
     ∀ (user : UserName) (ends : Seconds), state.sessions !! token ≠ some (.of user ends)
-  | .place token _ _ now | .read token _ now =>
+  | .place token _ _ now | .read token _ now | .list token _ now =>
     ∀ (user : UserName) (ends : Seconds), state.sessions !! token = some (.of user ends) →
       now < ends ∧ settings.tenantOf user = none
   | .clock | .settle _ _ _ | .find _ _ | .health => False
 
 /-- The session that an action uses, and the time at which it does. -/
 def Action.session : Action → Option (Token × Seconds)
-  | .logout token now | .place token _ _ now | .read token _ now => some (token, now)
+  | .logout token now | .place token _ _ now | .read token _ now | .list token _ now =>
+    some (token, now)
   | .clock | .login _ _ _ | .settle _ _ _ | .find _ _ | .health => none
 
 /-- What the actions do in the state `state`. Three results are for the server to choose: what the
@@ -208,6 +236,10 @@ inductive Step (settings : Settings) (state : State) :
   | readMissing {token : Token} {key : OrderKey} {tenant : TenantName} {now : Seconds} :
       state.tenantOf settings token now = some tenant → state.orders !! (tenant, key) = none →
       Step settings state (.read token key now) .missing state
+  | list {token : Token} {page : Page} {tenant : TenantName} {rows : List (OrderKey × Order)}
+      {now : Seconds} :
+      state.tenantOf settings token now = some tenant → state.IsPage tenant page rows →
+      Step settings state (.list token page now) (.page rows) state
   | health : Step settings state .health .healthy state
   | refused {action : Action} :
       Refuses settings state action → Step settings state action .refused state
@@ -250,6 +282,11 @@ def OrderState.text : OrderState → Bytes
 def Order.line (order : Order) : Bytes :=
   order.state.text ++ ascii " " ++ order.amount ++ ascii "\n"
 
+/-- What a list shows of an order, `/orders/KEY STATE AMOUNT`: the path of the order, and what a
+`GET` of it shows. -/
+def Order.listed (key : OrderKey) (order : Order) : Bytes :=
+  ascii "/orders/" ++ key ++ ascii " " ++ order.state.text ++ ascii " " ++ order.amount
+
 /-- What the response to a request says of its last result. -/
 def Result.response : Result → Response
   | .issued token =>
@@ -261,6 +298,8 @@ def Result.response : Result → Response
   | .conflict => { status := 409, body := ascii "Conflict\n" }
   | .order found => { status := 200, body := found.line }
   | .missing => { status := 404, body := ascii "Not Found\n" }
+  | .page rows =>
+    { status := 200, body := rows.flatMap fun row => row.2.listed row.1 ++ ascii "\n" }
   | .refused => { status := 403, body := ascii "Forbidden\n" }
   | .healthy => { status := 200, body := ascii "OK\n" }
   | .time _ | .unavailable => { status := 503, body := ascii "Service Unavailable\n" }
@@ -290,6 +329,22 @@ def IsAmount (amount : Amount) : Prop :=
 
 instance (key : OrderKey) : Decidable (IsKey key) := by unfold IsKey; infer_instance
 instance (amount : Amount) : Decidable (IsAmount amount) := by unfold IsAmount; infer_instance
+
+/-- The value of the parameter `name`, or `otherwise` if the client has not sent it. A parameter
+that was sent twice has no value. -/
+def valueOf (params : List Param) (name otherwise : Bytes) : Option Bytes :=
+  match Param.values params name with
+  | [] => some otherwise
+  | [value] => some value
+  | _ => none
+
+/-- What `GET /orders?after=KEY&limit=N` asks for, if it asks for a page. Without `after` the page
+begins with the first order. `limit` is a number from 1 to 1000, and 100 if it was not sent. -/
+def pageOf (request : Request) : Option Page := do
+  let params ← request.query
+  let after ← valueOf params (ascii "after") []
+  let limit ← Bytes.toNat? (← valueOf params (ascii "limit") (ascii "100"))
+  if 1 ≤ limit ∧ limit ≤ 1000 then some ⟨after, limit⟩ else none
 
 /-- Its actions are those of the shop itself, and the parts of a call to the provider. -/
 abbrev ShopProcedure : Type := Procedure (CallAction Action) (CallResult Result)
@@ -361,6 +416,12 @@ def routes (provider : Bytes) :
       handler := fun request values => withToken request fun token =>
         let key := segmentOf values (ascii "key")
         if IsKey key then actOnce (.read token key ·) else .respond badRequest },
+    { method := ascii "GET"
+      pattern := [.constant (ascii "orders")]
+      handler := fun request _ => withToken request fun token =>
+        match pageOf request with
+        | some page => actOnce (.list token page ·)
+        | none => .respond badRequest },
     { method := ascii "GET"
       pattern := [.constant (ascii "healthz")]
       handler := fun _ _ => actOnce fun _ => .health } ]
