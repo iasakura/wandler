@@ -23,6 +23,8 @@ namespace github_com.iasakura.wandler.tcp
 
 opaque patience [GooseExts] [GoGlobalContext] : val
 
+opaque maxRead [GooseExts] [GoGlobalContext] : val
+
 noncomputable def Dial [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Dial"
 
