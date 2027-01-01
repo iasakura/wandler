@@ -88,6 +88,7 @@ of these relations that Wandler supports.
 | In HTTP/2, what Wandler writes for a response is read as what a client gets of it: the response, or for a `HEAD` request the response without its content. A response with the status 204 or 304 has no content and no `content-length` (`isResponse_responseSection` in `Wandler/Http/H2/ReadMessage.lean`) | proved |
 | The HTTP history of HTTP/2 connections can be run on octets: `h2Run` is `h2Of` with HPACK, as a program (`h2Run_eq` in `Wandler/Http/H2/Run.lean`). What the server may send is a function too (`sendPiece_iff` in `Wandler/Http/H2/Send.lean`) | proved |
 | Specifications of the network operations against the model (`Wandler/Net/Specs.lean`) | proved |
+| Specifications of the operations on connections that a program opens to other servers, `tcp.Dial` and the functions beside it, against their model (`Wandler/Dial/Specs.lean`). The model has a history of its own for them. What is sent and received there is no request and no response of the server (`httpOf_of_dialed`), and a program that is proved to serve a model does so whatever happens there (`App.adequacy_dial`, both in `Wandler/Dial/Adequacy.lean`) | proved |
 | Accepting, receiving, taking a request to the handler, responding and closing keep the framework's invariant, and pass `queued`, `pre` and `post` between it and the connection (`Wandler/Framework/Steps.lean`) | proved |
 | What the invariant gives at any moment (`httpInv_good`), and an example application (`pure_good`) | proved |
 | Any application can give its handlers the fact that every earlier request of the connection has its response (`OrderedContract.withEarlierDone`) | proved |
@@ -161,6 +162,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Http/Hpack/` | what a compressed block of header fields means in HTTP/2, with a decoder and an encoder. `scripts/hpack_tables.py` takes the tables and the examples from the text of the RFC |
 | `Wandler/Http/H2/` | HTTP/2: frames, messages and connections, next to RFC 9113. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
+| `Wandler/Dial/` | the same for the connections that a program opens to other servers |
 | `Wandler/Kv/` | the model of the database, its Iris specifications, and the rule for applications that keep their state in it |
 | `Wandler/SnapKv/` | the model of the database with snapshot isolation, its Iris specifications, and its operations as actions of `Snapshot.app` |
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, the framework's invariant, and what clients see of what handlers answer (`Wire.lean`) |
@@ -190,7 +192,9 @@ last section of `Wandler/Examples/DocsDbServer.lean`. For the database with snap
 `Wandler/SnapKv/Impl.lean`, the transactions in `Wandler/Examples/DocsSnap.lean`, and the last
 section of `Wandler/Examples/DocsSnapServer.lean`. For the clock, read `Wandler/App/Clock.lean`,
 `ClockExecution` in `Wandler/App/ClockAdequacy.lean`, and the last section of
-`Wandler/Examples/TicketsServer.lean`. For compressed header fields, read
+`Wandler/Examples/TicketsServer.lean`. For connections to other servers, read
+`Wandler/Dial/History.lean`, `Wandler/Dial/Impl.lean`, and `DialExecution` in
+`Wandler/Dial/Adequacy.lean`. For compressed header fields, read
 `Wandler/Http/Hpack/Spec.lean` next to RFC 7541, and the statements in `Wandler/Proof/Hpack.lean`.
 
 ## Limits
@@ -239,6 +243,12 @@ request, answers the requests that have begun to arrive, and returns. The limits
 clients that it waits for. There is none for handlers. The theorems do not say which connections it
 closes, or that it returns; tests do.
 
+A handler can connect to other servers with `tcp.Dial` (`tcp/dial.go`), and then has other functions to
+send and receive than the server has for its clients. Each call waits for at most a minute. The
+history of these connections has the address that the program asked for and the bytes that it gave to
+the network, not who answered and what arrived there. There is no TLS. No model of an application says
+yet what it sends to others.
+
 The theorems are about handlers that are proved to follow a contract, which includes that they do not
 panic. When another handler panics, the server logs it, answers 500 and closes the connection, and
 other connections go on. A panic in a goroutine that a handler starts ends the program, as with
@@ -257,6 +267,9 @@ and `fail` in `cmd/docs/main.go`, and of `waitAnHour` and `fail` in `cmd/expiry/
 are hard to guess is not in the model. `logPanic` in `wandler.go` is not translated either, but
 nothing is trusted about it: the proofs show that a handler that follows a contract never leads to a
 call.
+
+For a program that connects to other servers, also: that `tcp/dial.go` does nothing that
+`Wandler/Dial/Impl.lean` does not allow.
 
 For a program that uses the clock, also: Perennial's models of the computer's clocks and of the
 reflection that Go's package `time` uses, and for `cmd/tickets` the models of `random` and `fail` in
