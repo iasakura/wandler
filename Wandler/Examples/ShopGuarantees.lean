@@ -1,13 +1,17 @@
 /-
 What the users of the shop and the payment provider can rely on when they use `cmd/shop`.
 
-The theorems are about all executions of the program (`ServiceExecution`,
-Wandler/Service/Machine.lean): any number of processes, the nodes, run it on one database, and each
-of them may crash and start again at any time. `history` has the bytes that went over the clients'
-connections, and `dialed` those on the connections that the nodes opened, over all nodes and all
-their runs. The nodes may be started with any settings (`AnySettings`), since the program reads
-none. The shop is new: the database `store` that the nodes start with has users, but no
-sessions and no orders (`OnlyUsers`, Wandler/Examples/ShopServer.lean).
+The theorems are about all executions of the shop (`ShopExecution`,
+Wandler/Examples/ShopNodes.lean): any number of processes, the nodes, run on one database, and each
+of them may crash and start again at any time. Each node runs `cmd/shop` or its first version,
+`cmd/shopv1`. So the theorems also hold while the shop is updated one process at a time and both
+versions run. Every node asks the same payment provider, which is at `provider`. The nodes may
+differ in their other settings, such as the address that they listen on.
+
+`history` has the bytes that went over the clients' connections, and `dialed` those on the
+connections that the nodes opened, over all nodes and all their runs. The shop is new: the database
+`store` that the nodes start with has users, but no sessions and no orders (`OnlyUsers`,
+Wandler/Examples/ShopNodes.lean).
 
 * A login is needed: `order_needs_login`, `refused_without_login`. It is over after a logout:
   `no_order_after_logout`.
@@ -22,8 +26,9 @@ So the theorems hold at every moment. If an answer has just left and the theorem
 is in `history` or in `dialed`, it had happened before the answer left.
 
 To read the theorems, read the first section, the words that it takes from the first section of
-`Wandler/Examples/ShopHistory.lean`, and the statements. The proofs apply the theorems of that file,
-which are about the model, to the program (`program_serves`).
+`Wandler/Examples/ShopHistory.lean`, which nodes there may be (`Version` in
+`Wandler/Examples/ShopNodes.lean`), and the statements. The proofs apply the theorems of
+`ShopHistory.lean`, which are about the model, to the nodes (`nodes_serve`).
 
 What the theorems do not say:
 
@@ -38,7 +43,7 @@ What the theorems do not say:
 module
 
 public import Wandler.Examples.ShopAnswers
-public import Wandler.Examples.ShopServer
+public import Wandler.Examples.ShopNodes
 public import Wandler.Examples.ShopTenants
 
 @[expose] public section
@@ -85,25 +90,22 @@ def Ordered (store : KvStore) (history : List NetEvent) (tenant : TenantName) (k
     .req placeId place ∈ seen history ∧ IsPlace place key ∧ place.body = amount ∧
       LoggedIn (settingsOf store) (seen history) (seen history) (tokenOf place) tenant
 
-/-- Where the payment provider is. -/
-def providerAddress : Bytes := ascii "localhost:8081"
-
 /-- What the provider has to be sent to charge an order: `charge TENANT KEY AMOUNT` and a line
 feed. -/
 abbrev chargeLine (tenant : TenantName) (key : OrderKey) (amount : Amount) : Bytes :=
-  (chargeCall tenant key amount).message
+  ascii "charge " ++ tenant ++ ascii " " ++ key ++ ascii " " ++ amount ++ ascii "\n"
 
-/-- The connection `exchange` is for charging an order. It is to the provider, and the line for the
-order, or the start of it, is all that was sent on it. -/
-def ChargesOrder (exchange : Exchange) (tenant : TenantName) (key : OrderKey) (amount : Amount) :
-    Prop :=
-  exchange.address = providerAddress ∧ exchange.sent <+: chargeLine tenant key amount
+/-- The connection `exchange` is for charging an order. It is to the provider, which is at
+`provider`, and the line for the order, or the start of it, is all that was sent on it. -/
+def ChargesOrder (provider : Bytes) (exchange : Exchange) (tenant : TenantName) (key : OrderKey)
+    (amount : Amount) : Prop :=
+  exchange.address = provider ∧ exchange.sent <+: chargeLine tenant key amount
 
-/-- The provider has said `outcome` of the order: there is a connection to it on which it got the
-line for the order and answered `paid`, or `declined`. -/
-def ProviderSaid (dialed : List DialEvent) (tenant : TenantName) (key : OrderKey) (amount : Amount)
-    (outcome : Outcome) : Prop :=
-  { address := providerAddress, sent := chargeLine tenant key amount,
+/-- The provider, which is at `provider`, has said `outcome` of the order: there is a connection to
+it on which it got the line for the order and answered `paid`, or `declined`. -/
+def ProviderSaid (provider : Bytes) (dialed : List DialEvent) (tenant : TenantName)
+    (key : OrderKey) (amount : Amount) (outcome : Outcome) : Prop :=
+  { address := provider, sent := chargeLine tenant key amount,
     received := outcome.line } ∈ exchanges dialed
 
 end Wandler.Shop
@@ -119,7 +121,8 @@ attribute [local instance] serviceExts serviceExtsSemantics serviceExtsInterp se
   serviceExts_hasKv serviceExts_hasDial serviceExts_hasClock serviceExts_hasReflect
   serviceExts_hasSettings serviceExtsCrashInterp
 
-variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumptions]
+variable [GoGlobalContext] [GoLocalContext] [go.Semantics] [shop.Assumptions]
+  [shopv1.Assumptions] {provider : Bytes}
   {store : KvStore} {history : List NetEvent} {dialed : List DialEvent} {system : DistCfg}
   {before after : List Event} {tenant : TenantName} {key : OrderKey} {amount amount' : Amount}
   {outcome : Outcome} {requestId firstId laterId logoutId : ReqId}
@@ -132,12 +135,12 @@ order, the request has a token from the login of a user with a tenant. The login
 answer and had the right password, and the shop has given the token to nobody else. The answer to a
 `HEAD` tells of no order, since it has no body. -/
 theorem order_needs_login (new : OnlyUsers store)
-    (execution : ServiceExecution program AnySettings store history dialed system)
+    (execution : ShopExecution provider store history dialed system)
     (sent : seen history = before ++ .resp requestId response :: after)
     (tells : TellsOfOrder response) :
     ∃ (request : Wandler.Request) (tenant : TenantName), .req requestId request ∈ before ∧
       LoggedIn (settingsOf store) (seen history) before (tokenOf request) tenant := by
-  have serves := program_serves new execution
+  have serves := nodes_serve new execution
   obtain ⟨notRefused, request, key, arrived, asks⟩ := request_of_telling serves sent tells
   obtain ⟨tenant, loggedIn⟩ := orders_need_login serves sent arrived asks notRefused
   exact ⟨request, tenant, arrived, loggedIn⟩
@@ -145,7 +148,7 @@ theorem order_needs_login (new : OnlyUsers store)
 /-- Without such a login, the only answers to a `PUT` or a `GET` of an order are 400, 403 and 503.
 So one cannot even learn that there is no such order, which would be 404. -/
 theorem refused_without_login (new : OnlyUsers store)
-    (execution : ServiceExecution program AnySettings store history dialed system)
+    (execution : ShopExecution provider store history dialed system)
     (sent : seen history = before ++ .resp requestId response :: after)
     (arrived : .req requestId request ∈ before) (asks : IsPlace request key ∨ IsRead request key)
     (noLogin : ∀ tenant : TenantName,
@@ -153,21 +156,21 @@ theorem refused_without_login (new : OnlyUsers store)
     response.status ∈ [400, 403, 503] := by
   refine Classical.byContradiction fun notRefused => ?_
   obtain ⟨tenant, loggedIn⟩ :=
-    orders_need_login (program_serves new execution) sent arrived asks notRefused
+    orders_need_login (nodes_serve new execution) sent arrived asks notRefused
   exact noLogin tenant loggedIn
 
 /-- After a logout the token is of no use. Once the answer to the logout has left, a request that
 arrives later with the same token, at the same node or another, is not told of an order. If it is a
 `PUT` or a `GET` of an order, the answer is 400, 403 or 503. -/
 theorem no_order_after_logout (new : OnlyUsers store)
-    (execution : ServiceExecution program AnySettings store history dialed system)
+    (execution : ShopExecution provider store history dialed system)
     (loggedOut : LoggedOut history logoutId (tokenOf later))
     (isLater : ArrivesAfter (seen history) laterId logoutId)
     (arrived : .req laterId later ∈ seen history)
     (answered : .resp laterId response ∈ seen history) :
     ¬ TellsOfOrder response ∧ ∀ key : OrderKey, IsPlace later key ∨ IsRead later key →
       response.status ∈ [400, 403, 503] := by
-  have serves : Serves (settingsOf store) (seen history) _ := program_serves new execution
+  have serves : Serves (settingsOf store) provider (seen history) _ := nodes_serve new execution
   obtain ⟨logout, answer, logoutArrived, isLogout, sameToken, logoutAnswered, succeeded⟩ :=
     loggedOut
   have refused (key : OrderKey) (asks : IsPlace later key ∨ IsRead later key) :
@@ -186,7 +189,7 @@ theorem no_order_after_logout (new : OnlyUsers store)
 `GET` by a user of some tenant, and a user of the same tenant has sent a `PUT` of this order with
 this amount before. -/
 theorem order_of_own_tenant {state : OrderState} (new : OnlyUsers store)
-    (execution : ServiceExecution program AnySettings store history dialed system)
+    (execution : ShopExecution provider store history dialed system)
     (sent : seen history = before ++ .resp requestId response :: after)
     (shows : response.body = Order.line ⟨amount, state⟩) :
     ∃ (tenant : TenantName) (key : OrderKey) (read place : Wandler.Request) (placeId : ReqId),
@@ -194,7 +197,7 @@ theorem order_of_own_tenant {state : OrderState} (new : OnlyUsers store)
         LoggedIn (settingsOf store) (seen history) before (tokenOf read) tenant) ∧
       (.req placeId place ∈ before ∧ IsPlace place key ∧ place.body = amount ∧
         LoggedIn (settingsOf store) (seen history) before (tokenOf place) tenant) := by
-  have serves := program_serves new execution
+  have serves := nodes_serve new execution
   cases answer_tells serves sent with
   | nothing silent => exact absurd (.inr (.inr ⟨_, shows⟩)) silent
   | placed _ _ _ noOrder => exact absurd shows (noOrder _)
@@ -210,53 +213,53 @@ theorem order_of_own_tenant {state : OrderState} (new : OnlyUsers store)
 their answers, a shop to which nobody else has sent anything may do just that (`Serves`), and ask
 the provider with some of the same connections. -/
 theorem other_tenants_change_nothing (new : OnlyUsers store)
-    (execution : ServiceExecution program AnySettings store history dialed system)
+    (execution : ShopExecution provider store history dialed system)
     (tenant : TenantName) :
     ∃ kept : ReqId → Bool,
       (∀ (requestId : ReqId) (request : Wandler.Request) (user : UserName),
         .req requestId request ∈ seen history → IsFrom (seen history) request user →
           (kept requestId = true ↔ (settingsOf store).tenantOf user = some tenant)) ∧
       ∃ exchanges' : List Exchange, exchanges'.Sublist (exchanges dialed) ∧
-        Serves (settingsOf store) (onlyKept kept (seen history)) exchanges' :=
-  Shop.other_tenants_change_nothing (program_serves new execution) tenant
+        Serves (settingsOf store) provider (onlyKept kept (seen history)) exchanges' :=
+  Shop.other_tenants_change_nothing (nodes_serve new execution) tenant
 
 /-! ## One key is one order -/
 
 /-- An order has one amount. The users of a tenant are never told of two amounts for one key,
 whichever nodes they ask and however often they send the `PUT`. -/
 theorem one_amount (new : OnlyUsers store)
-    (execution : ServiceExecution program AnySettings store history dialed system)
+    (execution : ShopExecution provider store history dialed system)
     (told : Told store history tenant key amount)
     (told' : Told store history tenant key amount') : amount = amount' := by
   obtain ⟨_, _, _, answered, says⟩ := told
   obtain ⟨_, _, _, answered', says'⟩ := told'
-  exact Shop.one_amount (program_serves new execution) answered says answered' says'
+  exact Shop.one_amount (nodes_serve new execution) answered says answered' says'
 
 /-- No order is both `paid` and `declined`. -/
 theorem one_outcome (new : OnlyUsers store)
-    (execution : ServiceExecution program AnySettings store history dialed system) :
+    (execution : ShopExecution provider store history dialed system) :
     ¬ (ToldOutcome store history tenant key amount .paid ∧
       ToldOutcome store history tenant key amount' .declined) := by
   rintro ⟨⟨_, _, _, answered, says⟩, _, _, _, answered', says'⟩
-  cases (Shop.one_outcome (program_serves new execution) answered says answered' says').2
+  cases (Shop.one_outcome (nodes_serve new execution) answered says answered' says').2
 
 /-- No order is lost. Once the answer that there is an order has left, every `GET` of it that
 arrives later, by a user of the tenant and at any node, is answered with the order and the same
 amount, or with 400, 403 or 503, which say nothing of it. It is never answered with 404. -/
 theorem order_stays (new : OnlyUsers store)
-    (execution : ServiceExecution program AnySettings store history dialed system)
+    (execution : ShopExecution provider store history dialed system)
     (answered : Answered (settingsOf store) (seen history) tenant firstId first firstResponse)
     (says : SaysPlaced key amount first firstResponse)
     (isLater : ArrivesAfter (seen history) laterId firstId) (isRead : IsRead later key)
     (answeredLater : Answered (settingsOf store) (seen history) tenant laterId later response) :
     SaysPlaced key amount later response ∨ response.status ∈ [400, 403, 503] :=
-  placed_order_stays (program_serves new execution) answered says isLater answeredLater isRead
+  placed_order_stays (nodes_serve new execution) answered says isLater answeredLater isRead
 
 /-- What the provider has decided stays. Once the answer that an order is `paid`, or `declined`, has
 left, every `PUT` and `GET` of it that arrives later is answered with the same. The exceptions are a
 `PUT` with another amount, which gets 409, and 400, 403 and 503. -/
 theorem outcome_stays (new : OnlyUsers store)
-    (execution : ServiceExecution program AnySettings store history dialed system)
+    (execution : ShopExecution provider store history dialed system)
     (answered : Answered (settingsOf store) (seen history) tenant firstId first firstResponse)
     (says : SaysSettled key amount outcome first firstResponse)
     (isLater : ArrivesAfter (seen history) laterId firstId)
@@ -265,7 +268,7 @@ theorem outcome_stays (new : OnlyUsers store)
     SaysSettled key amount outcome later response ∨
       (IsPlace later key ∧ later.body ≠ amount ∧ response.status = 409) ∨
       response.status ∈ [400, 403, 503] := by
-  have serves := program_serves new execution
+  have serves := nodes_serve new execution
   rcases asks with isPlace | isRead
   · exact (settled_put_stays serves answered says isLater answeredLater isPlace).imp_right
       (Or.imp_left fun differs => ⟨isPlace, differs⟩)
@@ -278,14 +281,14 @@ if an answer says that an order is `paid`, then the request is a `PUT` or a `GET
 user of some tenant, and the provider has been sent the line for this order of this tenant, with
 this amount, and has answered `paid`. -/
 theorem outcome_needs_provider (new : OnlyUsers store)
-    (execution : ServiceExecution program AnySettings store history dialed system)
+    (execution : ShopExecution provider store history dialed system)
     (sent : seen history = before ++ .resp requestId response :: after)
     (tells : TellsOutcome outcome response) :
     ∃ (request : Wandler.Request) (tenant : TenantName) (key : OrderKey) (amount : Amount),
       .req requestId request ∈ before ∧ SaysSettled key amount outcome request response ∧
       LoggedIn (settingsOf store) (seen history) (seen history) (tokenOf request) tenant ∧
-      ProviderSaid dialed tenant key amount outcome := by
-  have serves : Serves (settingsOf store) (seen history) _ := program_serves new execution
+      ProviderSaid provider dialed tenant key amount outcome := by
+  have serves : Serves (settingsOf store) provider (seen history) _ := nodes_serve new execution
   obtain ⟨request, key, amount, arrived, says⟩ := request_of_outcome serves sent tells
   obtain ⟨tenant, loggedIn, said⟩ := settled_by_provider serves
     (by rw [sent]; exact List.mem_append_left _ arrived) (by rw [sent]; simp) says
@@ -297,15 +300,15 @@ order that a user has sent, with this amount. So however often the nodes ask abo
 send the same bytes, and a provider that remembers the line can charge it once. No other order has
 the same line (`charge_lines_differ` in `Wandler/Examples/ShopHistory.lean`). -/
 theorem charges_are_orders (new : OnlyUsers store)
-    (execution : ServiceExecution program AnySettings store history dialed system) :
+    (execution : ShopExecution provider store history dialed system) :
     ∃ amountOf : TenantName → OrderKey → Amount,
       (∀ exchange ∈ exchanges dialed, ∃ (tenant : TenantName) (key : OrderKey),
-        ChargesOrder exchange tenant key (amountOf tenant key) ∧
+        ChargesOrder provider exchange tenant key (amountOf tenant key) ∧
         Ordered store history tenant key (amountOf tenant key) ∧
         IsKey key ∧ IsAmount (amountOf tenant key)) ∧
       ∀ (tenant : TenantName) (key : OrderKey) (amount : Amount),
         Told store history tenant key amount → amountOf tenant key = amount := by
-  obtain ⟨amountOf, charges, told⟩ := charges_are_for_orders (program_serves new execution)
+  obtain ⟨amountOf, charges, told⟩ := charges_are_for_orders (nodes_serve new execution)
   refine ⟨amountOf, fun exchange opened => ?_, fun tenant key amount => ?_⟩
   · obtain ⟨address, tenant, key, placeId, place, line, arrived, isPlace, sameAmount, isKey,
       isAmount, loggedIn⟩ := charges exchange opened

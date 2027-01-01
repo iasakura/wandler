@@ -6,8 +6,10 @@
 package text
 
 import (
+	"io"
 	"net"
 	"sync"
+	"time"
 	"unsafe"
 )
 
@@ -25,6 +27,10 @@ type Conn struct {
 	net.Conn
 	mu  sync.Mutex // protects buf, from the start of a read until the data is copied
 	buf []byte
+
+	state sync.Mutex // protects what follows
+	end   time.Time  // that of SetEnd, or zero
+	ended bool       // what Ended returns
 }
 
 func NewConn(c net.Conn) *Conn {
@@ -51,9 +57,41 @@ func (c *Conn) Read(max uint64) (string, error) {
 			return data, nil
 		}
 		if err != nil {
+			if err == io.EOF {
+				c.state.Lock()
+				c.ended = true
+				c.state.Unlock()
+			}
 			return "", err
 		}
 	}
+}
+
+// Ended says whether the other side has ended what it sends, and Read has returned all of it. Read has
+// failed then, but it may also fail for other reasons.
+func (c *Conn) Ended() bool {
+	c.state.Lock()
+	defer c.state.Unlock()
+	return c.ended
+}
+
+// SetEnd sets a time at which the caller wants to be done with the connection. It is for Within.
+func (c *Conn) SetEnd(t time.Time) {
+	c.state.Lock()
+	defer c.state.Unlock()
+	c.end = t
+}
+
+// Within returns the time that is d from now, or that of SetEnd if it is earlier. The caller sets it as
+// the deadline of a Read or a Write.
+func (c *Conn) Within(d time.Duration) time.Time {
+	end := time.Now().Add(d)
+	c.state.Lock()
+	defer c.state.Unlock()
+	if !c.end.IsZero() && c.end.Before(end) {
+		return c.end
+	}
+	return end
 }
 
 // Write sends data. If it fails, a part of data may have been sent.

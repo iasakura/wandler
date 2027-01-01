@@ -6,6 +6,7 @@ server, the payment provider, is asked to charge.
     POST /logout         ends the session
     PUT  /orders/KEY     places the order KEY; the body is the amount
     GET  /orders/KEY     the state of the order and its amount
+    GET  /healthz        200 or 503: whether a load balancer should send requests here
 
 A user belongs to a tenant, and sees the orders of that tenant only. The client chooses KEY. If it
 gets no answer, or `pending`, it sends the same `PUT` again: the same key is the same order, which
@@ -86,6 +87,8 @@ inductive Action where
   /-- The provider has said that the order `key` of `tenant` is `outcome`. -/
   | settle (tenant : TenantName) (key : OrderKey) (outcome : Outcome)
   | read (token : Token) (key : OrderKey)
+  /-- A load balancer asks whether to send requests here. -/
+  | health
 
 inductive Result where
   | issued (token : Token)
@@ -98,7 +101,8 @@ inductive Result where
   | order (order : Order)
   | missing
   | refused
-  /-- The database has failed. -/
+  | healthy
+  /-- The database has failed, or the server is about to end. -/
   | unavailable
 
 /-- Who may not do what: the reasons for the result `refused`. -/
@@ -106,10 +110,11 @@ def Refuses (settings : Settings) (state : State) : Action → Prop
   | .login user password => settings.passwordOf user ≠ some password
   | .logout token => ∀ user : UserName, state.sessions !! token ≠ some (.of user)
   | .place token _ _ | .read token _ => state.tenantOf settings token = none
-  | .settle _ _ _ => False
+  | .settle _ _ _ | .health => False
 
 /-- What the actions do in the state `state`. Two results are for the server to choose: which token
-`login` issues, of those that were never issued, and when an action is `unavailable`. -/
+`login` issues, of those that were never issued, and when an action is `unavailable`. So `health` may
+have either of its results at any time. -/
 inductive Step (settings : Settings) (state : State) :
     (action : Action) → (result : Result) → (stateAfter : State) → Prop
   | login {user : UserName} {password : Password} {token : Token} :
@@ -155,6 +160,7 @@ inductive Step (settings : Settings) (state : State) :
   | readMissing {token : Token} {key : OrderKey} {tenant : TenantName} :
       state.tenantOf settings token = some tenant → state.orders !! (tenant, key) = none →
       Step settings state (.read token key) .missing state
+  | health : Step settings state .health .healthy state
   | refused {action : Action} :
       Refuses settings state action → Step settings state action .refused state
   | unavailable {action : Action} : Step settings state action .unavailable state
@@ -175,9 +181,11 @@ def outcomeOf (answer : Bytes) : Option Outcome :=
   else none
 
 /-- To ask the provider for the order `key` of `tenant` is to send it the line
-`charge TENANT KEY AMOUNT`. However often it gets the line, it should charge the order once. -/
-def chargeCall (tenant : TenantName) (key : OrderKey) (amount : Amount) : Call where
-  address := ascii "localhost:8081"
+`charge TENANT KEY AMOUNT`, at the address `provider`. However often it gets the line, it should
+charge the order once. -/
+def chargeCall (provider : Bytes) (tenant : TenantName) (key : OrderKey) (amount : Amount) :
+    Call where
+  address := provider
   message := ascii "charge " ++ tenant ++ ascii " " ++ key ++ ascii " " ++ amount ++ ascii "\n"
 
 /-! ## The responses -/
@@ -206,6 +214,7 @@ def Result.response : Result → Response
   | .order found => { status := 200, body := found.line }
   | .missing => { status := 404, body := ascii "Not Found\n" }
   | .refused => { status := 403, body := ascii "Forbidden\n" }
+  | .healthy => { status := 200, body := ascii "OK\n" }
   | .unavailable => { status := 503, body := ascii "Service Unavailable\n" }
 
 def badRequest : Response := { status := 400, body := ascii "Bad Request\n" }
@@ -246,9 +255,10 @@ def settleProcedure (tenant : TenantName) (key : OrderKey) (answer : Option Byte
   | none => .respond (Result.charge tenant).response
 
 /-- A `PUT`: place the order, ask the provider, settle the order. -/
-def placeProcedure (token : Token) (key : OrderKey) (amount : Amount) : ShopProcedure :=
+def placeProcedure (provider : Bytes) (token : Token) (key : OrderKey) (amount : Amount) :
+    ShopProcedure :=
   act (.place token key amount) fun
-    | .charge tenant => .ask (chargeCall tenant key amount) (settleProcedure tenant key)
+    | .charge tenant => .ask (chargeCall provider tenant key amount) (settleProcedure tenant key)
     | result => .respond result.response
 
 /-- A request without a token does nothing. -/
@@ -256,7 +266,8 @@ def withToken (request : Request) (procedure : Token → ShopProcedure) : ShopPr
   if tokenOf request = [] then .respond Result.refused.response else procedure (tokenOf request)
 
 /-- The routes of the shop, and what each does. -/
-def routes : List (Route (RouteProcedure (CallAction Action) (CallResult Result))) :=
+def routes (provider : Bytes) :
+    List (Route (RouteProcedure (CallAction Action) (CallResult Result))) :=
   [ { method := ascii "POST"
       pattern := [.constant (ascii "login"), .named (ascii "user")]
       handler := fun request values =>
@@ -268,17 +279,20 @@ def routes : List (Route (RouteProcedure (CallAction Action) (CallResult Result)
       pattern := [.constant (ascii "orders"), .named (ascii "key")]
       handler := fun request values => withToken request fun token =>
         let key := segmentOf values (ascii "key")
-        if IsKey key ∧ IsAmount request.body then placeProcedure token key request.body
+        if IsKey key ∧ IsAmount request.body then placeProcedure provider token key request.body
         else .respond badRequest },
     { method := ascii "GET"
       pattern := [.constant (ascii "orders"), .named (ascii "key")]
       handler := fun request values => withToken request fun token =>
         let key := segmentOf values (ascii "key")
-        if IsKey key then actOnce (.read token key) else .respond badRequest } ]
+        if IsKey key then actOnce (.read token key) else .respond badRequest },
+    { method := ascii "GET"
+      pattern := [.constant (ascii "healthz")]
+      handler := fun _ _ => actOnce .health } ]
 
-/-- The shop. At first it is in the state `initial`, without sessions and orders if nothing else is
-said. -/
-abbrev app (settings : Settings) (initial : State := {}) : App :=
-  App.withCalls initial (Step settings) (routedProcedure routes)
+/-- The shop, which asks the payment provider at the address `provider`. At first it is in the state
+`initial`, without sessions and orders if nothing else is said. -/
+abbrev app (settings : Settings) (provider : Bytes) (initial : State := {}) : App :=
+  App.withCalls initial (Step settings) (routedProcedure (routes provider))
 
 end Wandler.Shop

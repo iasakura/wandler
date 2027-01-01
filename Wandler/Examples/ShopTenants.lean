@@ -242,12 +242,13 @@ def IsOurs (settings : Settings) (tenant : TenantName) (issued : Token → UserN
     (token : Token) : Prop :=
   ∀ user : UserName, issued token user → settings.tenantOf user = some tenant
 
-/-- Actions for users and orders of `tenant`. -/
+/-- Actions for users and orders of `tenant`, and those for nobody. -/
 def Ours (settings : Settings) (tenant : TenantName) (issued : Token → UserName → Prop) :
     Action → Prop
   | .login user _ => settings.tenantOf user = some tenant
   | .logout token | .place token _ _ | .read token _ => IsOurs settings tenant issued token
   | .settle tenant' _ _ => tenant' = tenant
+  | .health => True
 
 /-- `state'` has the sessions and the orders of `tenant` in `state`, and no others. -/
 structure Hides (settings : Settings) (tenant : TenantName) (issued : Token → UserName → Prop)
@@ -374,7 +375,8 @@ theorem Hides.same (hides : Hides settings tenant issued state state')
     | login _ _ => exact refuses
     | logout token => intro user; rw [hides.ours token ours]; exact refuses user
     | place token _ _ | read token _ => exact (hides.tenantOf ours).trans refuses
-    | settle _ _ _ => exact refuses
+    | settle _ _ _ | health => exact refuses
+  | health => exact ⟨_, .health, hides⟩
   | unavailable => exact ⟨_, .unavailable, hides⟩
 
 /-- An action for another tenant changes nothing of `tenant`. -/
@@ -425,7 +427,8 @@ end without
 /-! ## The run without the other tenants -/
 
 section run
-variable {settings : Settings} {tenant : TenantName} {issued : Token → UserName → Prop}
+variable {settings : Settings} {provider : Bytes} {tenant : TenantName}
+  {issued : Token → UserName → Prop}
   {flags : List Bool} {mine : Bool}
 
 /-- What is left to do for a request, in the run with all requests and in the run with those that
@@ -437,10 +440,12 @@ inductive Left (settings : Settings) (tenant : TenantName) (issued : Token → U
       Left settings tenant issued flags mine (.respond response) (.respond response)
   | once {action : Action} : (Ours settings tenant issued action ↔ mine = true) →
       Left settings tenant issued flags mine (actOnce action) (actOnce action)
-  | place {token : Token} {key : OrderKey} {amount : Amount} :
+  /-- A health check is for nobody, whatever token comes with it. -/
+  | health : Left settings tenant issued flags mine (actOnce .health) (actOnce .health)
+  | place {provider : Bytes} {token : Token} {key : OrderKey} {amount : Amount} :
       (IsOurs settings tenant issued token ↔ mine = true) →
-      Left settings tenant issued flags mine (placeProcedure token key amount)
-        (placeProcedure token key amount)
+      Left settings tenant issued flags mine (placeProcedure provider token key amount)
+        (placeProcedure provider token key amount)
   | ask {tenant' : TenantName} {key : OrderKey} {call : Call} : (tenant' = tenant ↔ mine = true) →
       Left settings tenant issued flags mine (.ask call (settleProcedure tenant' key))
         (.ask call (settleProcedure tenant' key))
@@ -455,6 +460,7 @@ theorem Left.more {procedure procedure' : ShopProcedure}
   cases left with
   | respond response => exact .respond response
   | once whose => exact .once whose
+  | health => exact .health
   | place whose => exact .place whose
   | ask whose => exact .ask whose
   | @await _ _ number whose here =>
@@ -515,7 +521,15 @@ theorem Beside.both (beside : Beside settings tenant issued flags state state')
       obtain ⟨_, step', hides⟩ := hides.same one (whose.2 rfl)
         (fun user password token h h' => issues user password token (h ▸ rfl) (h' ▸ rfl)) step
       exact ⟨flags, _, _, _, _, rfl, .own step', ⟨hides, length, rfl⟩, .respond _, .inl rfl⟩
-  | @place token key amount whose =>
+  | health =>
+    unfold actOnce act at isNext ⊢
+    cases isNext
+    cases step with
+    | own step =>
+      obtain ⟨_, step', hides⟩ := hides.same one (action := .health) trivial
+        (fun _ _ _ h => nomatch h) step
+      exact ⟨flags, _, _, _, _, rfl, .own step', ⟨hides, length, rfl⟩, .respond _, .inl rfl⟩
+  | @place provider token key amount whose =>
     unfold placeProcedure act at isNext ⊢
     cases isNext
     cases step with
@@ -589,7 +603,12 @@ theorem Beside.first (beside : Beside settings tenant issued flags state state')
       have hides := hides.other one (fun ours => by cases whose.1 ours)
         (fun user password token h h' => issues user password token (h ▸ rfl) (h' ▸ rfl)) step
       exact ⟨flags, _, ⟨hides, length, rfl⟩, .respond _, .inl rfl⟩
-  | @place token key amount whose =>
+  | health =>
+    unfold actOnce act at isNext
+    cases isNext
+    cases step with
+    | own step => cases step <;> exact ⟨flags, _, ⟨hides, length, rfl⟩, .respond _, .inl rfl⟩
+  | @place provider token key amount whose =>
     unfold placeProcedure act at isNext
     cases isNext
     cases step with
@@ -676,21 +695,24 @@ theorem keeps_token {request : Request} (notLogin : ∀ user : UserName, ¬ IsLo
 
 theorem left_procedure {request : Request}
     (keeps : mine = true ↔ Keeps settings tenant issued request) :
-    Left settings tenant issued flags mine (routedProcedure routes request)
-      (routedProcedure routes request) := by
-  have cases := procedure_cases request
-  generalize routedProcedure routes request = procedure at cases
+    Left settings tenant issued flags mine (routedProcedure (routes provider) request)
+      (routedProcedure (routes provider) request) := by
+  have cases := procedure_cases provider request
+  generalize routedProcedure (routes provider) request = procedure at cases
   cases cases with
   | respond => exact .respond _
   | @once action asks notPlace notSettle =>
-    refine .once (Iff.trans ?_ keeps.symm)
     cases action with
-    | login user password => exact (keeps_login ⟨asks.1, asks.2.1⟩).symm
+    | health => exact .health
+    | login user password =>
+      exact .once (Iff.trans (keeps_login ⟨asks.1, asks.2.1⟩).symm keeps.symm)
     | logout token =>
+      refine .once (Iff.trans ?_ keeps.symm)
       obtain ⟨-, path, rfl⟩ := asks
       exact (keeps_token fun user isLogin => by
         have := path.symm.trans isLogin.2; simp at this).symm
     | read token key =>
+      refine .once (Iff.trans ?_ keeps.symm)
       obtain ⟨-, path, rfl, -⟩ := asks
       exact (keeps_token fun user isLogin => by
         have := path.symm.trans isLogin.2; simp [ascii] at this).symm
@@ -705,16 +727,17 @@ theorem left_procedure {request : Request}
 theorem runs_without {kept : ReqId → Bool}
     (one : ∀ {token : Token} {user user' : UserName}, issued token user → issued token user' →
       user = user')
-    {trace : List (TraceItem (app settings))} {state : WithCalls State}
-    {pending : (app settings).Pending} (run : (app settings).Run trace state pending)
+    {trace : List (TraceItem (app settings provider))} {state : WithCalls State}
+    {pending : (app settings provider).Pending}
+    (run : (app settings provider).Run trace state pending)
     (keeps : ∀ (requestId : ReqId) (request : Request), .req requestId request ∈ httpEvents trace →
       (kept requestId = true ↔ Keeps settings tenant issued request))
     (issues : ∀ (requestId : ReqId) (user : UserName) (password : Password) (token : Token)
       (stateBefore : State), Did trace requestId (.login user password) (.issued token) stateBefore →
       issued token user) :
-    ∃ (trace' : List (TraceItem (app settings))) (state' : WithCalls State)
-      (pending' : (app settings).Pending) (flags : List Bool),
-      (app settings).Run trace' state' pending' ∧
+    ∃ (trace' : List (TraceItem (app settings provider))) (state' : WithCalls State)
+      (pending' : (app settings provider).Pending) (flags : List Bool),
+      (app settings provider).Run trace' state' pending' ∧
       httpEvents trace' = onlyKept kept (httpEvents trace) ∧
       Beside settings tenant issued flags state state' ∧
       ∀ requestId : ReqId,
@@ -731,7 +754,7 @@ theorem runs_without {kept : ReqId → Bool}
       ih (fun _ _ here => keeps _ _ (List.mem_append_left _ here))
         fun _ _ _ _ _ did => issues _ _ _ _ _ (did.append _)
     have whose := keeps requestId request (by simp)
-    have start := left_procedure (flags := flags) whose
+    have start := left_procedure (provider := provider) (flags := flags) whose
     rw [onlyKept_append, ← same]
     cases keep : kept requestId with
     | true =>
@@ -803,7 +826,7 @@ theorem runs_without {kept : ReqId → Bool}
         generalize isHere : Procedure.respond response = procedure at leftHere
         cases leftHere with
         | respond _ => rfl
-        | once _ => unfold actOnce act at isHere; cases isHere
+        | once _ | health => unfold actOnce act at isHere; cases isHere
         | place _ => unfold placeProcedure act at isHere; cases isHere
         | ask _ => cases isHere
         | await _ _ => cases isHere
@@ -859,15 +882,15 @@ and false for those of other users. For a request that is from nobody, neither a
 token that somebody got, nothing is said. The `kept` requests and the answers to them are also what
 clients of the shop may see if there are no other requests, and then `exchanges'`, a part of
 `exchanges`, is what goes over the connections to the provider. -/
-theorem other_tenants_change_nothing {settings : Settings} {history : List Event}
-    {exchanges : List Exchange} (serves : Serves settings history exchanges)
+theorem other_tenants_change_nothing {settings : Settings} {provider : Bytes} {history : List Event}
+    {exchanges : List Exchange} (serves : Serves settings provider history exchanges)
     (tenant : TenantName) :
     ∃ kept : ReqId → Bool,
       (∀ (requestId : ReqId) (request : Request) (user : UserName),
         .req requestId request ∈ history → IsFrom history request user →
           (kept requestId = true ↔ settings.tenantOf user = some tenant)) ∧
       ∃ exchanges' : List Exchange, exchanges'.Sublist exchanges ∧
-        Serves settings (onlyKept kept history) exchanges' := by
+        Serves settings provider (onlyKept kept history) exchanges' := by
   classical
   obtain ⟨wf, trace, state, pending, run, rfl, carried⟩ := serves
   have wf' := (wf_wire _).1 wf

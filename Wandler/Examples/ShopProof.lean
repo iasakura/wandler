@@ -15,6 +15,7 @@ module
 public import Wandler.App.Mux
 public import Wandler.Examples.DocsProof
 public import Wandler.Examples.ShopTransactions
+public import Wandler.Proof.Health
 public import Wandler.Service.Kv
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.shop
 
@@ -45,14 +46,14 @@ instance get_isPkgInit_wf_inst :
 
 /-! ## What a `Server` is -/
 
-variable (settings : Shop.Settings) (initial : Shop.State) (names : CallNames)
+variable (settings : Shop.Settings) (provider : Bytes) (initial : Shop.State) (names : CallNames)
 
 /-- The application that the server follows. -/
-abbrev app : Wandler.App := Shop.app settings initial
+abbrev app : Wandler.App := Shop.app settings provider initial
 
 /-- The state of the shop is in the database. -/
 abbrev inDatabase : IProp GF :=
-  ownInDatabase initial (Shop.Step settings) (routedProcedure Shop.routes) names
+  ownInDatabase initial (Shop.Step settings) (routedProcedure (Shop.routes provider)) names
     (Shop.Stores settings)
 
 /-- `f()` does not return. -/
@@ -67,37 +68,40 @@ def serverRoutes (s : Loc) :
     List (Route (GoFunc × RouteProcedure (CallAction Shop.Action) (CallResult Shop.Result))) :=
   let method (name : GoString) : GoFunc := methods (go.GoType.PointerType Server.ty) name #s
   List.zipWith (fun f route => route.map (f, ·))
-    [method go!"serveLogin", method go!"serveLogout", method go!"serveOrder", method go!"serveRead"]
-    Shop.routes
+    [method go!"serveLogin", method go!"serveLogout", method go!"serveOrder", method go!"serveRead",
+      method go!"serveHealth"]
+    (Shop.routes provider)
 
 /-- `s` is a server for the model whose state is in the database. -/
 def isServer (s : Loc) : IProp GF :=
   iprop(∃ (server : Server),
     "#Hs" ∷ s ↦□ server ∗
-    "%Hprovider" ∷ ⌜server.provider' = ascii "localhost:8081"⌝ ∗
+    "%Hprovider" ∷ ⌜server.provider' = provider⌝ ∗
     "#HnewToken" ∷ examples.docs.isTokenSource server.newToken' ∗
     "#Hstop" ∷ isStop server.stop' ∗
-    "#Hmux" ∷ wandler.isMux server.mux' ((serverRoutes (GF := GF) s).map (Route.map (·.1))) ∗
-    "#Happ" ∷ (app settings initial).isApp names.app ∗
+    "#Hhealth" ∷ wandler.isHealth server.health' ∗
+    "#Hmux" ∷ wandler.isMux server.mux' ((serverRoutes (GF := GF) provider s).map
+      (Route.map (·.1))) ∗
+    "#Happ" ∷ (app settings provider initial).isApp names.app ∗
     "#Hcalls" ∷ callsInv Shop.State names ∗
-    "#Hdb" ∷ inDatabase settings initial names)
+    "#Hdb" ∷ inDatabase settings provider initial names)
 
 instance isServer_persistent (s : Loc) :
-    Persistent (isServer (GF := GF) settings initial names s) := by
+    Persistent (isServer (GF := GF) settings provider initial names s) := by
   unfold isServer named; infer_instance
 
 /-- What a proof about a transaction needs. -/
 theorem isServer_db (s : Loc) :
-    ⊢ isServer (GF := GF) settings initial names s -∗
-      (app settings initial).isApp names.app ∗ callsInv Shop.State names ∗
-        inDatabase settings initial names := by
+    ⊢ isServer (GF := GF) settings provider initial names s -∗
+      (app settings provider initial).isApp names.app ∗ callsInv Shop.State names ∗
+        inDatabase settings provider initial names := by
   iintro #Hserver
   unfold isServer
   iNamed Hserver
   iframe #
 
 theorem isServer_newToken (s : Loc) :
-    ⊢ isServer (GF := GF) settings initial names s -∗
+    ⊢ isServer (GF := GF) settings provider initial names s -∗
       ∃ server : Server, s ↦□ server ∗ examples.docs.isTokenSource server.newToken' := by
   iintro #Hserver
   unfold isServer
@@ -106,8 +110,8 @@ theorem isServer_newToken (s : Loc) :
   iframe #
 
 theorem isServer_provider (s : Loc) :
-    ⊢ isServer (GF := GF) settings initial names s -∗
-      ∃ server : Server, s ↦□ server ∗ ⌜server.provider' = ascii "localhost:8081"⌝ := by
+    ⊢ isServer (GF := GF) settings provider initial names s -∗
+      ∃ server : Server, s ↦□ server ∗ ⌜server.provider' = provider⌝ := by
   iintro #Hserver
   unfold isServer
   iNamed Hserver
@@ -174,11 +178,12 @@ theorem wp_commit (s : Loc) (requestId : ReqId) (action : Shop.Action)
     (result : Shop.Result)
     (commits : CommitsOwn (Shop.Step settings) (Shop.Stores settings) txn action result) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
-        isServer settings initial names s ∗ kvTxn t txn ∗
-        (app settings initial).remaining names.app requestId (.perform (.own action) next) }}
+        isServer settings provider initial names s ∗ kvTxn t txn ∗
+        (app settings provider initial).remaining names.app requestId
+          (.perform (.own action) next) }}
       (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"commit")) (Val #t))
     {{ (committed : Bool), RET #committed;
-        (app settings initial).remaining names.app requestId
+        (app settings provider initial).remaining names.app requestId
           (next (.own (if committed then result else .unavailable))) }} := by
   wp_start as ⟨#Hserver, Ht, Hleft⟩
   unfold isServer
@@ -215,11 +220,11 @@ theorem wp_commit (s : Loc) (requestId : ReqId) (action : Shop.Action)
 abbrev Answers (s w : Loc) (procedure : Shop.ShopProcedure) (call : Expr) : Prop :=
   ∀ requestId : ReqId,
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
-        isServer settings initial names s ∗ ownWriter w .initial ∗
-        (app settings initial).remaining names.app requestId procedure }}
+        isServer settings provider initial names s ∗ ownWriter w .initial ∗
+        (app settings provider initial).remaining names.app requestId procedure }}
       call
     {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
-        (app settings initial).remaining names.app requestId (.respond response) }}
+        (app settings provider initial).remaining names.app requestId (.respond response) }}
 
 /-- `refuse` commits a transaction that has only read, and by what it has read, the action is
 refused. -/
@@ -229,15 +234,15 @@ theorem wp_refuse (s w : Loc) (requestId : ReqId) (action : Shop.Action)
     (refused : next .refused = .respond Shop.Result.refused.response)
     (unavailable : next .unavailable = .respond Shop.Result.unavailable.response) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
-        isServer settings initial names s ∗ ownWriter w .initial ∗ kvTxn t txn ∗
-        (app settings initial).remaining names.app requestId (Shop.act action next) }}
+        isServer settings provider initial names s ∗ ownWriter w .initial ∗ kvTxn t txn ∗
+        (app settings provider initial).remaining names.app requestId (Shop.act action next) }}
       (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"refuse")) (Val #w)) (Val #t))
     {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
-        (app settings initial).remaining names.app requestId (.respond response) }} := by
+        (app settings provider initial).remaining names.app requestId (.respond response) }} := by
   wp_start as ⟨#Hserver, Hw, Ht, Hleft⟩
   unfold Shop.act
   wp_auto
-  wp_apply wp_commit settings initial names s requestId action _ t txn .refused commits
+  wp_apply wp_commit settings provider initial names s requestId action _ t txn .refused commits
     $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
   cases committed with
   | false =>
@@ -273,8 +278,8 @@ theorem slice_from_one {value : GoString} {e : Expr} (h : value.length < 2 ^ 63)
 
 /-- `tenantOf` reads the tenant of the user who has the session `token`, if there is one. -/
 theorem wp_tenantOf (t : w64) (token : GoString) :
-    {{ inDatabase (GF := GF) settings initial names ∗ callsInv Shop.State names ∗
-        (app settings initial).isApp names.app ∗ kvTxn t {} }}
+    {{ inDatabase (GF := GF) settings provider initial names ∗ callsInv Shop.State names ∗
+        (app settings provider initial).isApp names.app ∗ kvTxn t {} }}
       (App (App (Val (@! tenantOf)) (Val #t)) (Val #token))
     {{ (tenant : Option GoString) (txn : KvTxn),
         RET (PairV #(tenant.getD (go!"")) #tenant.isSome);
@@ -317,13 +322,14 @@ theorem wp_tenantOf (t : w64) (token : GoString) :
 /-! ## The handlers -/
 
 theorem wp_login (s w : Loc) (user password : GoString) :
-    Answers (GF := GF) settings initial names s w (Shop.actOnce (.login user password))
+    Answers (GF := GF) settings provider initial names s w (Shop.actOnce (.login user password))
       (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"login")) (Val #w))
         (Val #user)) (Val #password)) := by
   intro requestId
   wp_start as ⟨#Hserver, Hw, Hleft⟩
-  icases isServer_db settings initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
-  icases isServer_newToken settings initial names s $$ Hserver with ⟨%server, #Hs, #HnewToken⟩
+  icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
+  icases isServer_newToken settings provider initial names s $$ Hserver
+    with ⟨%server, #Hs, #HnewToken⟩
   ihave #Hfields := Hs
   iStructNamed Hfields
   unfold Shop.actOnce
@@ -339,7 +345,7 @@ theorem wp_login (s w : Loc) (user password : GoString) :
   | none =>
     simp only [Option.isSome_none, Option.getD_none]
     wp_auto
-    wp_apply wp_refuse settings initial names s w requestId (.login user password) _ t _
+    wp_apply wp_refuse settings provider initial names s w requestId (.login user password) _ t _
       (Shop.commits_loginRefused (by rw [Hexpected]; exact fun h => nomatch h)) rfl rfl
       $$ [$Hpkg $Hserver $Hw $Ht $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
@@ -350,7 +356,7 @@ theorem wp_login (s w : Loc) (user password : GoString) :
     case neg =>
       rw [decide_false_of Hpassword]
       wp_auto
-      wp_apply wp_refuse settings initial names s w requestId (.login user password) _ t _
+      wp_apply wp_refuse settings provider initial names s w requestId (.login user password) _ t _
         (Shop.commits_loginRefused
           (by rw [Hexpected]; exact fun h => Hpassword (Option.some.inj h).symm)) rfl rfl
         $$ [$Hpkg $Hserver $Hw $Ht $Hleft] as %response Hanswer
@@ -374,7 +380,7 @@ theorem wp_login (s w : Loc) (user password : GoString) :
       wp_auto
       wp_apply kv.wp_Put $$ [$Ht] as Ht
       unfold Shop.act
-      wp_apply wp_commit settings initial names s requestId (.login user password) _ t _
+      wp_apply wp_commit settings provider initial names s requestId (.login user password) _ t _
         (.issued token) (Shop.commits_login Hexpected (by simpa using Hused))
         $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
       cases committed with
@@ -399,12 +405,12 @@ theorem wp_login (s w : Loc) (user password : GoString) :
         ipureintro; exact Hvalid
 
 theorem wp_logout (s w : Loc) (token : GoString) :
-    Answers (GF := GF) settings initial names s w (Shop.actOnce (.logout token))
+    Answers (GF := GF) settings provider initial names s w (Shop.actOnce (.logout token))
       (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"logout")) (Val #w))
         (Val #token)) := by
   intro requestId
   wp_start as ⟨#Hserver, Hw, Hleft⟩
-  icases isServer_db settings initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
+  icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
   unfold Shop.actOnce
   wp_auto
   rw [show (go!"sessions" : GoString) = ascii "sessions" from rfl]
@@ -414,7 +420,7 @@ theorem wp_logout (s w : Loc) (token : GoString) :
   | none =>
     simp only [Option.isSome_none, Option.getD_none]
     wp_auto
-    wp_apply wp_refuse settings initial names s w requestId (.logout token) _ t _
+    wp_apply wp_refuse settings provider initial names s w requestId (.logout token) _ t _
       (Shop.commits_logoutRefused (by rw [Hsession]; rfl)) rfl rfl
       $$ [$Hpkg $Hserver $Hw $Ht $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
@@ -424,7 +430,7 @@ theorem wp_logout (s w : Loc) (token : GoString) :
     by_cases Hempty : value = []
     · rw [decide_true_of Hempty]
       wp_auto
-      wp_apply wp_refuse settings initial names s w requestId (.logout token) _ t _
+      wp_apply wp_refuse settings provider initial names s w requestId (.logout token) _ t _
         (Shop.commits_logoutRefused (by rw [Hsession]; exact Hempty)) rfl rfl
         $$ [$Hpkg $Hserver $Hw $Ht $Hleft] as %response Hanswer
       iapply HΦ $$ Hanswer
@@ -432,7 +438,7 @@ theorem wp_logout (s w : Loc) (token : GoString) :
     wp_auto
     wp_apply kv.wp_Put $$ [$Ht] as Ht
     unfold Shop.act
-    wp_apply wp_commit settings initial names s requestId (.logout token) _ t _ .loggedOut
+    wp_apply wp_commit settings provider initial names s requestId (.logout token) _ t _ .loggedOut
       (Shop.commits_logout Hsession Hempty) $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
     cases committed with
     | false =>
@@ -449,24 +455,24 @@ theorem wp_logout (s w : Loc) (token : GoString) :
       ipureintro; decide
 
 theorem wp_read (s w : Loc) (token key : GoString) :
-    Answers (GF := GF) settings initial names s w (Shop.actOnce (.read token key))
+    Answers (GF := GF) settings provider initial names s w (Shop.actOnce (.read token key))
       (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"read")) (Val #w))
         (Val #token)) (Val #key)) := by
   intro requestId
   wp_start as ⟨#Hserver, Hw, Hleft⟩
-  icases isServer_db settings initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
+  icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
   unfold Shop.actOnce
   wp_auto
   rw [show (go!"amounts/" : GoString) = ascii "amounts/" from rfl,
     show (go!"states/" : GoString) = ascii "states/" from rfl]
   wp_apply kv.wp_Begin as %t Ht
-  wp_apply wp_tenantOf settings initial names $$ [$Hdb $Hcalls $Happ $Ht]
+  wp_apply wp_tenantOf settings provider initial names $$ [$Hdb $Hcalls $Happ $Ht]
     as %found %txn ⟨Ht, %Hreads⟩
   cases found with
   | none =>
     simp only [Option.isSome_none, Option.getD_none]
     wp_auto
-    wp_apply wp_refuse settings initial names s w requestId (.read token key) _ t _
+    wp_apply wp_refuse settings provider initial names s w requestId (.read token key) _ t _
       (Hreads.commits_refused fun _ h => h) rfl rfl
       $$ [$Hpkg $Hserver $Hw $Ht $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
@@ -476,7 +482,7 @@ theorem wp_read (s w : Loc) (token key : GoString) :
     unfold Shop.act
     wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %amount Ht
     wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %text Ht
-    wp_apply wp_commit settings initial names s requestId (.read token key) _ t _ _
+    wp_apply wp_commit settings provider initial names s requestId (.read token key) _ t _ _
       (Hreads.commits_read key amount text) $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
     cases committed with
     | false =>

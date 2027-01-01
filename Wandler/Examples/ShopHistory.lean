@@ -33,10 +33,12 @@ open Perennial
 
 /-! ## Words for what clients see -/
 
-/-- Clients see `history` while `exchanges` goes over the connections to the provider, in one run of
-the shop, which had no sessions and no orders at first. -/
-def Serves (settings : Settings) (history : List Event) (exchanges : List Exchange) : Prop :=
-  Wf history ∧ (app settings).ProducesWithCalls WithCalls.calls history exchanges
+/-- Clients see `history` while `exchanges` goes over the connections that the shop opens, in one
+run of the shop, which had no sessions and no orders at first. The payment provider is at the
+address `provider`. -/
+def Serves (settings : Settings) (provider : Bytes) (history : List Event)
+    (exchanges : List Exchange) : Prop :=
+  Wf history ∧ (app settings provider).ProducesWithCalls WithCalls.calls history exchanges
 
 def IsLogin (request : Request) (user : UserName) : Prop :=
   request.method = ascii "POST" ∧ request.pathSegments = some [ascii "login", user]
@@ -98,8 +100,9 @@ def ArrivesAfter (history : List Event) (laterId firstId : ReqId) : Prop :=
 /-! ## From what clients see to the run -/
 
 section proofs
-variable {settings : Settings} {trace : List (TraceItem (app settings))}
-  {state : WithCalls State} {pending : (app settings).Pending}
+variable {settings : Settings} {provider : Bytes}
+  {trace : List (TraceItem (app settings provider))}
+  {state : WithCalls State} {pending : (app settings provider).Pending}
 
 /-- What a client gets of an answer to another request than `HEAD`: a response with the same status
 and body. -/
@@ -141,7 +144,8 @@ theorem IsPlace.notHead {request : Request} {key : OrderKey} (isPlace : IsPlace 
 theorem IsRead.notHead {request : Request} {key : OrderKey} (isRead : IsRead request key) :
     request.method ≠ ascii "HEAD" := by rw [isRead.1]; decide
 
-theorem GotToken.issued (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+theorem GotToken.issued (run : (app settings provider).Run trace state pending)
+    (wf : Wf (httpEvents trace))
     {user : UserName} {token : Token} (got : GotToken (wire (httpEvents trace)) user token) :
     ∃ (loginId : ReqId) (password : Password) (stateBefore : State),
       Did trace loginId (.login user password) (.issued token) stateBefore := by
@@ -153,8 +157,9 @@ theorem GotToken.issued (run : (app settings).Run trace state pending) (wf : Wf 
   exact ⟨loginId, _, stateBefore, did⟩
 
 /-- A token with which a request has acted for `tenant` is from a login of a user of `tenant`. -/
-theorem loggedIn {later : List (TraceItem (app settings))}
-    (run : (app settings).Run (trace ++ later) state pending) (wf : Wf (httpEvents (trace ++ later)))
+theorem loggedIn {later : List (TraceItem (app settings provider))}
+    (run : (app settings provider).Run (trace ++ later) state pending)
+    (wf : Wf (httpEvents (trace ++ later)))
     {past : List Event}
     (inPast : ∀ (requestId : ReqId) (request : Request),
       .req requestId request ∈ httpEvents trace → .req requestId request ∈ past)
@@ -174,7 +179,8 @@ theorem loggedIn {later : List (TraceItem (app settings))}
     exact (same_user run issued (did.append later) session).symm
 
 /-- The same for the whole run. -/
-theorem loggedIn_now (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+theorem loggedIn_now (run : (app settings provider).Run trace state pending)
+    (wf : Wf (httpEvents trace))
     {requestId : ReqId} {action : Action} {result : Result} {stateBefore : State}
     (did : Did trace requestId action result stateBefore) {token : Token} {tenant : TenantName}
     (acts : stateBefore.tenantOf settings token = some tenant) :
@@ -188,7 +194,7 @@ theorem loggedIn_now (run : (app settings).Run trace state pending) (wf : Wf (ht
 theorem Answered.acts {tenant : TenantName} {requestId : ReqId} {request : Request}
     {response : Response}
     (answered : Answered settings (wire (httpEvents trace)) tenant requestId request response)
-    (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+    (run : (app settings provider).Run trace state pending) (wf : Wf (httpEvents trace))
     {actorId : ReqId} {action : Action} {result : Result} {stateBefore : State}
     (did : Did trace actorId action result stateBefore) {tenant' : TenantName}
     (acts : stateBefore.tenantOf settings (tokenOf request) = some tenant') : tenant' = tenant := by
@@ -221,7 +227,8 @@ theorem SaysSettled.notHead {key : OrderKey} {amount : Amount} {outcome : Outcom
   says.elim (fun says => says.1.notHead) (fun says => says.1.notHead)
 
 /-- The request has acted with `token` when it was of a user of `tenant`. -/
-def ActedFor (settings : Settings) (trace : List (TraceItem (app settings))) (requestId : ReqId)
+def ActedFor (settings : Settings) (trace : List (TraceItem (app settings provider)))
+    (requestId : ReqId)
     (token : Token) (tenant : TenantName) : Prop :=
   ∃ (action : Action) (result : Result) (stateBefore : State),
     Did trace requestId action result stateBefore ∧
@@ -233,7 +240,7 @@ variable {requestId : ReqId} {request : Request} {response : Response} {key : Or
 
 /-- A request whose answer says that there is an order has learned that there is. -/
 theorem SaysPlaced.learned (says : SaysPlaced key amount request response)
-    (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+    (run : (app settings provider).Run trace state pending) (wf : Wf (httpEvents trace))
     (arrived : .req requestId request ∈ httpEvents trace)
     (sent : .resp requestId response ∈ httpEvents trace) :
     ∃ tenant : TenantName, ActedFor settings trace requestId (tokenOf request) tenant ∧
@@ -262,7 +269,7 @@ theorem SaysPlaced.learned (says : SaysPlaced key amount request response)
 
 /-- A request whose answer says that an order is settled has learned that it is. -/
 theorem SaysSettled.learned {outcome : Outcome} (says : SaysSettled key amount outcome request response)
-    (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+    (run : (app settings provider).Run trace state pending) (wf : Wf (httpEvents trace))
     (arrived : .req requestId request ∈ httpEvents trace)
     (sent : .resp requestId response ∈ httpEvents trace) :
     ∃ tenant : TenantName, ActedFor settings trace requestId (tokenOf request) tenant ∧
@@ -301,7 +308,7 @@ variable {tenant : TenantName}
 
 theorem Answered.placed
     (answered : Answered settings (wire (httpEvents trace)) tenant requestId request response)
-    (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+    (run : (app settings provider).Run trace state pending) (wf : Wf (httpEvents trace))
     (says : SaysPlaced key amount request response) :
     Learned trace requestId (HasAmount (tenant, key) amount) := by
   have arrived := mem_wire_req.1 answered.arrived
@@ -313,7 +320,7 @@ theorem Answered.placed
 
 theorem Answered.settled {outcome : Outcome}
     (answered : Answered settings (wire (httpEvents trace)) tenant requestId request response)
-    (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+    (run : (app settings provider).Run trace state pending) (wf : Wf (httpEvents trace))
     (says : SaysSettled key amount outcome request response) :
     Learned trace requestId (HasAmount (tenant, key) amount) ∧
       Learned trace requestId (IsSettled (tenant, key) outcome) := by
@@ -324,7 +331,8 @@ theorem Answered.settled {outcome : Outcome}
   cases answered.acts run wf did acts
   exact learned
 
-theorem Answered.place (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+theorem Answered.place (run : (app settings provider).Run trace state pending)
+    (wf : Wf (httpEvents trace))
     (answered : Answered settings (wire (httpEvents trace)) tenant requestId request response)
     (isPlace : IsPlace request key) :
     ∃ answer : Response, response.status = answer.status ∧ response.body = answer.body ∧
@@ -333,7 +341,8 @@ theorem Answered.place (run : (app settings).Run trace state pending) (wf : Wf (
   obtain ⟨answer, sent, rfl⟩ := answer_of_sent wf arrived isPlace.notHead answered.answered
   exact ⟨answer, rfl, rfl, place_answered run wf arrived isPlace.1 isPlace.2.1 isPlace.2.2 sent⟩
 
-theorem Answered.read (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+theorem Answered.read (run : (app settings provider).Run trace state pending)
+    (wf : Wf (httpEvents trace))
     (answered : Answered settings (wire (httpEvents trace)) tenant requestId request response)
     (isRead : IsRead request key) :
     ∃ answer : Response, response.status = answer.status ∧ response.body = answer.body ∧
@@ -345,13 +354,15 @@ theorem Answered.read (run : (app settings).Run trace state pending) (wf : Wf (h
 end says
 
 /-- The run until a response has left. -/
-theorem run_until (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+theorem run_until (run : (app settings provider).Run trace state pending)
+    (wf : Wf (httpEvents trace))
     {past rest : List Event} {requestId : ReqId} {request : Request} {response : Response}
     (order : wire (httpEvents trace) = past ++ .resp requestId response :: rest)
     (arrived : .req requestId request ∈ past) (notHead : request.method ≠ ascii "HEAD") :
-    ∃ (earlier later : List (TraceItem (app settings))) (answer : Response) (state' : WithCalls State)
-      (pending' : (app settings).Pending),
-      trace = earlier ++ later ∧ (app settings).Run earlier state' pending' ∧
+    ∃ (earlier later : List (TraceItem (app settings provider))) (answer : Response)
+    (state' : WithCalls State)
+      (pending' : (app settings provider).Pending),
+      trace = earlier ++ later ∧ (app settings provider).Run earlier state' pending' ∧
       Wf (httpEvents earlier) ∧ .req requestId request ∈ httpEvents earlier ∧
       .resp requestId answer ∈ httpEvents earlier ∧
       response.status = answer.status ∧ response.body = answer.body ∧
@@ -379,10 +390,10 @@ theorem run_until (run : (app settings).Run trace state pending) (wf : Wf (httpE
 
 /-- If one request arrives after the answer to another has left, all that the first one did came
 before all that the later one did. -/
-theorem acts_apart (run : (app settings).Run trace state pending)
+theorem acts_apart (run : (app settings provider).Run trace state pending)
     (wf : Wf (httpEvents trace)) {laterId firstId : ReqId}
     (after : ArrivesAfter (httpEvents trace) laterId firstId) :
-    ∃ past rest : List (TraceItem (app settings)), trace = past ++ rest ∧
+    ∃ past rest : List (TraceItem (app settings provider)), trace = past ++ rest ∧
       (∀ fact : State → Prop, Learned trace firstId fact → Learned past firstId fact) ∧
       ∀ (action : Action) (result : Result) (stateBefore : State),
         Did trace laterId action result stateBefore → Did rest laterId action result stateBefore := by
@@ -428,10 +439,11 @@ theorem exchange_of_called {called : List Called} {exchanges : List Exchange}
   exact List.mem_of_getElem? here'
 
 /-- A settled order was settled by the provider. -/
-theorem settled_exchange (run : (app settings).Run trace state pending) {tenant : TenantName}
+theorem settled_exchange (run : (app settings provider).Run trace state pending)
+    {tenant : TenantName}
     {key : OrderKey} {amount : Amount} {outcome : Outcome}
     (here : state.value.orders !! (tenant, key) = some ⟨amount, .settled outcome⟩) :
-    (⟨chargeCall tenant key amount, .answered outcome.line⟩ : Called) ∈ state.calls := by
+    (⟨chargeCall provider tenant key amount, .answered outcome.line⟩ : Called) ∈ state.calls := by
   obtain ⟨settleId, _, settles⟩ := settled_from_settle (fun _ => rfl) run ⟨_, here⟩
   obtain ⟨request, _, -, -, placed, made⟩ := settle_from_provider run settles
   obtain ⟨_, here'⟩ := (placed.charge_learns run).2.now (hasAmount_lasts _ _) run
@@ -442,14 +454,15 @@ theorem settled_exchange (run : (app settings).Run trace state pending) {tenant 
 end proofs
 
 section theorems
-variable {settings : Settings} {history : List Event} {exchanges : List Exchange}
+variable {settings : Settings} {provider : Bytes} {history : List Event} {exchanges : List Exchange}
 
 /-! ## Who may see and place orders -/
 
 /-- Before an answer that says anything about an order, a user with a tenant has logged in with the
 right password, and nobody else got the token that the request has. The answers 400, 403 and 503 say
 nothing about an order. -/
-theorem orders_need_login (serves : Serves settings history exchanges) {past rest : List Event}
+theorem orders_need_login (serves : Serves settings provider history exchanges)
+    {past rest : List Event}
     {requestId : ReqId} {request : Request} {key : OrderKey} {response : Response}
     (answered : history = past ++ .resp requestId response :: rest)
     (arrived : .req requestId request ∈ past) (asks : IsPlace request key ∨ IsRead request key)
@@ -479,7 +492,7 @@ theorem orders_need_login (serves : Serves settings history exchanges) {past res
 
 /-- After the answer to a logout has left, a request with the same token is told nothing. That it
 places nothing either is `nothing_placed_after_logout`. -/
-theorem no_order_after_logout (serves : Serves settings history exchanges)
+theorem no_order_after_logout (serves : Serves settings provider history exchanges)
     {logoutId laterId : ReqId} {logout later : Request} {loggedOut response : Response}
     {key : OrderKey} (logoutArrived : .req logoutId logout ∈ history) (isLogout : IsLogout logout)
     (logoutAnswered : .resp logoutId loggedOut ∈ history) (succeeded : loggedOut.status = 200)
@@ -519,9 +532,9 @@ theorem no_order_after_logout (serves : Serves settings history exchanges)
 
 /-- Nor does it place an order. This is about the actions in the run (`Did`), since a client that is
 told 503 cannot know: the action has one of the two results that leave the state as it was. -/
-theorem nothing_placed_after_logout {trace : List (TraceItem (app settings))}
-    {state : WithCalls State} {pending : (app settings).Pending}
-    (run : (app settings).Run trace state pending) (wf : Wf (httpEvents trace))
+theorem nothing_placed_after_logout {trace : List (TraceItem (app settings provider))}
+    {state : WithCalls State} {pending : (app settings provider).Pending}
+    (run : (app settings provider).Run trace state pending) (wf : Wf (httpEvents trace))
     {logoutId laterId : ReqId} {token : Token} {key : OrderKey} {amount : Amount} {result : Result}
     {stateAtLogout stateBefore : State}
     (loggedOut : Did trace logoutId (.logout token) .loggedOut stateAtLogout)
@@ -547,7 +560,8 @@ theorem nothing_placed_after_logout {trace : List (TraceItem (app settings))}
 
 /-- A `GET` shows only what the own tenant has placed: before the answer, a `PUT` with this key and
 the amount that is shown has arrived, and both tokens are from logins of users of one tenant. -/
-theorem shown_order_was_placed (serves : Serves settings history exchanges) {past rest : List Event}
+theorem shown_order_was_placed (serves : Serves settings provider history exchanges)
+    {past rest : List Event}
     {readId : ReqId} {read : Request} {key : OrderKey} {response : Response}
     (answered : history = past ++ .resp readId response :: rest)
     (arrived : .req readId read ∈ past) (isRead : IsRead read key) (ok : response.status = 200) :
@@ -585,7 +599,7 @@ variable {tenant : TenantName} {key : OrderKey} {firstId secondId : ReqId} {firs
 
 /-- There is one amount for a key: that of the `PUT`s that are accepted, and the one that a `GET`
 shows. -/
-theorem one_amount (serves : Serves settings history exchanges)
+theorem one_amount (serves : Serves settings provider history exchanges)
     (firstAnswered : Answered settings history tenant firstId first firstResponse)
     (firstSays : SaysPlaced key amount first firstResponse)
     (secondAnswered : Answered settings history tenant secondId second secondResponse)
@@ -598,7 +612,7 @@ theorem one_amount (serves : Serves settings history exchanges)
   exact congrArg Order.amount (Option.some.inj here')
 
 /-- No order is both `paid` and `declined`. -/
-theorem one_outcome (serves : Serves settings history exchanges)
+theorem one_outcome (serves : Serves settings provider history exchanges)
     (firstAnswered : Answered settings history tenant firstId first firstResponse)
     (firstSays : SaysSettled key amount outcome first firstResponse)
     (secondAnswered : Answered settings history tenant secondId second secondResponse)
@@ -617,7 +631,7 @@ theorem one_outcome (serves : Serves settings history exchanges)
 
 /-- An order is not lost: a `GET` that arrives after an answer that says that there is one shows it,
 with the same amount, or is refused. -/
-theorem placed_order_stays (serves : Serves settings history exchanges)
+theorem placed_order_stays (serves : Serves settings provider history exchanges)
     (firstAnswered : Answered settings history tenant firstId first firstResponse)
     (firstSays : SaysPlaced key amount first firstResponse)
     (after : ArrivesAfter history secondId firstId)
@@ -648,8 +662,9 @@ theorem placed_order_stays (serves : Serves settings history exchanges)
     exact .inl (.inr ⟨reads, orderState, rfl⟩)
 
 /-- What a request finds that arrives after an answer that says that the order is settled. -/
-theorem settled_before {trace : List (TraceItem (app settings))} {state : WithCalls State}
-    {pending : (app settings).Pending} (run : (app settings).Run trace state pending)
+theorem settled_before {trace : List (TraceItem (app settings provider))} {state : WithCalls State}
+    {pending : (app settings provider).Pending}
+    (run : (app settings provider).Run trace state pending)
     (wf : Wf (httpEvents trace))
     (firstAnswered : Answered settings (wire (httpEvents trace)) tenant firstId first firstResponse)
     (firstSays : SaysSettled key amount outcome first firstResponse)
@@ -665,7 +680,7 @@ theorem settled_before {trace : List (TraceItem (app settings))} {state : WithCa
 
 /-- A `GET` that arrives after an answer that says that the order is settled says the same, or is
 refused. -/
-theorem settled_order_stays (serves : Serves settings history exchanges)
+theorem settled_order_stays (serves : Serves settings provider history exchanges)
     (firstAnswered : Answered settings history tenant firstId first firstResponse)
     (firstSays : SaysSettled key amount outcome first firstResponse)
     (after : ArrivesAfter history secondId firstId)
@@ -692,7 +707,7 @@ theorem settled_order_stays (serves : Serves settings history exchanges)
 
 /-- So does a `PUT` that arrives after it, if it has the amount of the order. With another amount, it
 gets 409. Both may be refused. -/
-theorem settled_put_stays (serves : Serves settings history exchanges)
+theorem settled_put_stays (serves : Serves settings provider history exchanges)
     (firstAnswered : Answered settings history tenant firstId first firstResponse)
     (firstSays : SaysSettled key amount outcome first firstResponse)
     (after : ArrivesAfter history secondId firstId)
@@ -749,11 +764,11 @@ end orders
 has arrived. What the shop sends there is the line for the order, or the start of it. An order has
 one amount, the one that the users of its tenant are told, so there is one line for it, however often
 it is sent. That no other order has the same line is `charge_lines_differ`. -/
-theorem charges_are_for_orders (serves : Serves settings history exchanges) :
+theorem charges_are_for_orders (serves : Serves settings provider history exchanges) :
     ∃ amountOf : TenantName → OrderKey → Amount,
-      (∀ exchange ∈ exchanges, exchange.address = ascii "localhost:8081" ∧
+      (∀ exchange ∈ exchanges, exchange.address = provider ∧
         ∃ (tenant : TenantName) (key : OrderKey) (placeId : ReqId) (place : Request),
-          exchange.sent <+: (chargeCall tenant key (amountOf tenant key)).message ∧
+          exchange.sent <+: (chargeCall provider tenant key (amountOf tenant key)).message ∧
           .req placeId place ∈ history ∧ IsPlace place key ∧ place.body = amountOf tenant key ∧
           IsKey key ∧ IsAmount place.body ∧
           LoggedIn settings history history (tokenOf place) tenant) ∧
@@ -796,7 +811,8 @@ order a line is for, and that it has had it before. -/
 theorem charge_lines_differ {tenant tenant' : TenantName} {key key' : OrderKey}
     {amount amount' : Amount} (isKey : IsKey key) (isKey' : IsKey key') (isAmount : IsAmount amount)
     (isAmount' : IsAmount amount')
-    (same : (chargeCall tenant key amount).message = (chargeCall tenant' key' amount').message) :
+    (same : (chargeCall provider tenant key amount).message =
+      (chargeCall provider tenant' key' amount').message) :
     tenant = tenant' ∧ key = key' ∧ amount = amount' := by
   have noSpace {key : OrderKey} (isKey : IsKey key) : (32 : Byte) ∉ key := fun space => by
     have := isKey.2.2 _ space; revert this; decide
@@ -816,12 +832,13 @@ theorem charge_lines_differ {tenant tenant' : TenantName} {key key' : OrderKey}
 /-- If an answer says that an order is `paid`, or `declined`, the provider has said so about the order
 with this key and this amount, for the tenant of the token. `history` and `exchanges` may end at any
 moment, so this holds when the answer leaves: the provider has said so before. -/
-theorem settled_by_provider (serves : Serves settings history exchanges) {requestId : ReqId}
+theorem settled_by_provider (serves : Serves settings provider history exchanges)
+    {requestId : ReqId}
     {request : Request} {key : OrderKey} {amount : Amount} {outcome : Outcome} {response : Response}
     (arrived : .req requestId request ∈ history) (answered : .resp requestId response ∈ history)
     (says : SaysSettled key amount outcome request response) :
     ∃ tenant : TenantName, LoggedIn settings history history (tokenOf request) tenant ∧
-      { address := ascii "localhost:8081", sent := (chargeCall tenant key amount).message,
+      { address := provider, sent := (chargeCall provider tenant key amount).message,
         received := outcome.line } ∈ exchanges := by
   obtain ⟨wf, trace, state, pending, run, rfl, carried⟩ := serves
   have wf := (wf_wire _).1 wf
