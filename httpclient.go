@@ -5,6 +5,11 @@ import "github.com/iasakura/wandler/tcp"
 // An AskConfig holds what a program chooses for a request to another server. A field that is 0 stands
 // for its default, so AskConfig{} has all defaults.
 type AskConfig struct {
+	// TLS says that the other server speaks TLS, as one whose URL starts with https does. Then Ask sends
+	// nothing unless the server has a certificate for the host of the address that the computer trusts
+	// (tcp.DialTLS). If it is false, others on the way can read and change what is sent, and answer in the
+	// place of the server.
+	TLS bool
 	// MaxHead is the length of the longest head of a response, in bytes: the status line, the header
 	// fields and the empty line after them. Interim responses, such as 103 (Early Hints), count with the
 	// response that comes after them. The default is 65536 (64 KiB).
@@ -25,6 +30,7 @@ const defaultAskSeconds uint64 = 60
 // withDefaults returns config with each 0 replaced by the default that it stands for.
 func (config AskConfig) withDefaults() AskConfig {
 	return AskConfig{
+		TLS:         config.TLS,
 		MaxHead:     orDefault(config.MaxHead, defaultMaxHead),
 		MaxBody:     orDefault(config.MaxBody, defaultMaxBody),
 		MaxOverhead: orDefault(config.MaxOverhead, defaultMaxOverhead),
@@ -58,17 +64,24 @@ func (a *Answer) Header(name string) (string, uint64) {
 // CONNECT request. If r is not such a request, Ask returns false and sends nothing. Proto and RemoteAddr
 // do not matter: the version is HTTP/1.1.
 //
-// A response with any status is a response: Ask follows no redirects. The connection is not encrypted,
-// and nothing says that the other server is the one that the program means.
+// A response with any status is a response: Ask follows no redirects.
 func Ask(address string, r *Request, config AskConfig) (*Answer, bool) {
 	if !isAskable(address, r) {
 		return nil, false
 	}
-	c, ok := tcp.Dial(address)
+	c, ok := connect(address, config.TLS)
 	if !ok {
 		return nil, false
 	}
 	return askOn(c, renderRequest(address, r), r.Method, config.withDefaults())
+}
+
+// connect opens a connection to the server at address, inside TLS or not.
+func connect(address string, tls bool) (uint64, bool) {
+	if tls {
+		return tcp.DialTLS(address)
+	}
+	return tcp.Dial(address)
 }
 
 // askOn sends message, a request with this method, on c, reads the response, and closes c.

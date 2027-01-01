@@ -4,6 +4,7 @@ module
 public import Perennial.Proof.ProofPrelude
 public import Wandler.ManualProof.github_com.iasakura.wandler.cmd.guard
 public import Wandler.GeneratedProof.github_com.iasakura.wandler
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.settings
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.tcp
 public import Perennial.Golang.Theory
 public import Wandler.Code.github_com.iasakura.wandler.cmd.guard
@@ -31,6 +32,7 @@ noncomputable instance guard_typed_pointsto :
     TypedPointsto (GF := GF) github_com.iasakura.wandler.cmd.guard.guard where
   typedPointstoDef l v dq := iprop(
     "checker" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.cmd.guard.guard go!"checker" l) v.checker' dq ∗
+    "tls" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.cmd.guard.guard go!"tls" l) v.tls' dq ∗
     "content" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.cmd.guard.guard go!"content" l) v.content' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
@@ -54,6 +56,22 @@ noncomputable instance guard_access_store_checker (l : Loc) (v : github_com.iasa
       (typedPointsto (structFieldRef github_com.iasakura.wandler.cmd.guard.guard go!"checker" l) v.checker' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.cmd.guard.guard go!"checker" l) checker' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with checker' := checker' } : github_com.iasakura.wandler.cmd.guard.guard) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance guard_access_load_tls (l : Loc) (v : github_com.iasakura.wandler.cmd.guard.guard) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.cmd.guard.guard go!"tls" l) v.tls' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.cmd.guard.guard go!"tls" l) v.tls' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance guard_access_store_tls (l : Loc) (v : github_com.iasakura.wandler.cmd.guard.guard) (tls' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.cmd.guard.guard go!"tls" l) v.tls' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.cmd.guard.guard go!"tls" l) tls' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with tls' := tls' } : github_com.iasakura.wandler.cmd.guard.guard) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

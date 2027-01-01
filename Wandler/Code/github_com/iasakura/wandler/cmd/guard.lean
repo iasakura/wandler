@@ -2,6 +2,7 @@
 module
 
 public import Wandler.Code.github_com.iasakura.wandler
+public import Wandler.Code.github_com.iasakura.wandler.settings
 public import Wandler.Code.github_com.iasakura.wandler.tcp
 public import Perennial.Golang.Defn
 public import Wandler.TrustedCode.github_com.iasakura.wandler.cmd.guard
@@ -31,6 +32,9 @@ attribute [irreducible] guard.ty
 noncomputable def question [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/guard.question"
 
+noncomputable def setting [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/cmd/guard.setting"
+
 noncomputable def main [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/guard.main"
 
@@ -40,7 +44,7 @@ noncomputable def fail [GooseExts] [GoGlobalContext] : GoString :=
 /-- ServeHTTP answers with the document if the checker accepts the credentials of the request, and with
     403 if it does not, 502 if it does not answer, and 401 if the request has no credentials.
 
-    go: main.go:26:17 -/
+    go: main.go:34:17 -/
 noncomputable def guard.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "g"
   (Lam "w"
@@ -63,7 +67,8 @@ noncomputable def guard.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef guard.ty go!"checker"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType guard.ty)))) (Var "g"))))
   (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "credentials"))
   (App (App (Val (GoInstruction (FuncResolve question []))) (Val #())) (Var "$a0")))
-  (Let "$a2" (App (Val (GoInstruction (CompositeLiteral _root_.Perennial.github_com.iasakura.wandler.AskConfig.ty))) (LiteralValue []))
+  (Let "$a2" (Let "$v0" (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef guard.ty go!"tls"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType guard.ty)))) (Var "g"))))
+  (App (Val (GoInstruction (CompositeLiteral _root_.Perennial.github_com.iasakura.wandler.AskConfig.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"TLS")) (ElementExpression go.bool (Var "$v0")))])))
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Ask []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
   (Let "$ret0" (Fst (Var "__p"))
   (Let "$ret1" (Snd (Var "__p"))
@@ -129,7 +134,7 @@ noncomputable def guard.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- question is the request that asks the checker about credentials.
 
-    go: main.go:48:6 -/
+    go: main.go:56:6 -/
 noncomputable def question.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "credentials"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Val #())))
@@ -148,11 +153,64 @@ noncomputable def question.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "$res0")))))
 
-/-- go: main.go:56:6 -/
+/-- setting returns the setting name, or otherwise if it is not set.
+
+    go: main.go:65:6 -/
+noncomputable def setting.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "name"
+  (Lam "otherwise"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "otherwise" (App (Val (GoInstruction (GoAlloc go.string))) (Var "otherwise"))
+  (Let "name" (App (Val (GoInstruction (GoAlloc go.string))) (Var "name"))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.settings.Get []))) (Val #())) (Var "$a0")))
+  (Let "value" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "value")) (Val #(go!"")))))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "otherwise"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "value") (Var "$r0"))))))))))
+  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0"))))))
+
+/-- go: main.go:73:6 -/
 noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Seq (App (Val exceptionDo)
-  (Let "__p" (Let "$a0" (Val #(go!"localhost:8080"))
+  (Let "$r0" (Let "$a0" (Val #(go!"checker-scheme"))
+  (Let "$a1" (Val #(go!"http"))
+  (App (App (App (Val (GoInstruction (FuncResolve setting []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "scheme" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoAlloc guard.ty))) (Let "$v0" (Let "$a0" (Val #(go!"checker"))
+  (Let "$a1" (Val #(go!"localhost:8081"))
+  (App (App (App (Val (GoInstruction (FuncResolve setting []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$v1" (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "scheme")) (Val #(go!"https"))))
+  (Let "$v2" (Val #(go!"The plan is secret.\n"))
+  (App (Val (GoInstruction (CompositeLiteral guard.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"checker")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"tls")) (ElementExpression go.bool (Var "$v1"))), (KeyedElement (some (KeyField go!"content")) (ElementExpression go.string (Var "$v2")))]))))))
+  (Let "g" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType guard.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType guard.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (Val #(go!"listen"))
+  (Let "$a1" (Val #(go!"localhost:8080"))
+  (App (App (App (Val (GoInstruction (FuncResolve setting []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "listen" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "listen"))
   (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Listen []))) (Val #())) (Var "$a0")))
   (Let "$ret0" (Fst (Var "__p"))
   (Let "$ret1" (Snd (Var "__p"))
@@ -163,35 +221,43 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoAlloc guard.ty))) (Let "$v0" (Val #(go!"localhost:8081"))
-  (Let "$v1" (Val #(go!"The plan is secret.\n"))
-  (App (Val (GoInstruction (CompositeLiteral guard.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"checker")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"content")) (ElementExpression go.string (Var "$v1")))])))))
-  (Let "g" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType guard.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType guard.ty)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "l"))
   (Let "$a1" (App (Val (GoInstruction (Convert (go.GoType.PointerType guard.ty) _root_.Perennial.github_com.iasakura.wandler.Handler.ty))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType guard.ty)))) (Var "g")))
   (Let "$a2" (App (Val (GoInstruction (CompositeLiteral _root_.Perennial.github_com.iasakura.wandler.Config.ty))) (LiteralValue []))
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Serve []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType guard.ty)))) (Pair (Var "g") (Var "$r0")))))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
-  (Let "$a0" (Val #(go!"cannot listen on localhost:8080"))
+  (Let "$a0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"cannot listen on ")) (App (Val (GoInstruction (GoLoad go.string))) (Var "listen"))))
   (App (App (Val (GoInstruction (FuncResolve fail []))) (Val #())) (Var "$a0")))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "l") (Var "$r0")))))))))))))
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "l") (Var "$r0"))))))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "listen") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType guard.ty)))) (Pair (Var "g") (Var "$r0")))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "scheme")) (Val #(go!"http"))))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "scheme")) (Val #(go!"https"))))) (Val #false)))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"checker-scheme is neither http nor https"))
+  (App (App (Val (GoInstruction (FuncResolve fail []))) (Val #())) (Var "$a0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "scheme") (Var "$r0"))))))))
   (Val #())))
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.cmd.guard where
-  pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.tcp]
+  pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.settings, pkg_id.github_com.iasakura.wandler.tcp]
 
 opaque «_».init [GooseExts] [GoGlobalContext] : val
 
@@ -200,21 +266,26 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (App (Val (package.init pkg_id.github_com.iasakura.wandler.cmd.guard)) (Lam BAnon
   (App (Val exceptionDo)
   (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.initialize') (Val #())))))
+  (App (Val doExecute)
+  (App (Val _root_.Perennial.github_com.iasakura.wandler.settings.initialize') (Val #()))))))
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.tcp.initialize') (Val #()))))))))
 
 structure guard [GooseExts] where
   mk ::
   checker' : GoString
+  tls' : Bool
   content' : GoString
 
 noncomputable instance guard.zero_val [GooseExts] : ZeroVal guard :=
-  ⟨guard.mk zeroValDef zeroValDef⟩
+  ⟨guard.mk zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def guard.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"checker" go.string),
+(go.field_decl.FieldDecl go!"tls" go.bool),
 (go.field_decl.FieldDecl go!"content" go.string)]
 
 @[irreducible] noncomputable def guard.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
@@ -232,6 +303,8 @@ class guard.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSe
   underlying : go.UnderlyingDirectedEq guard.ty guard.underlying
   get_checker : ∀ (x : guard), go.IsGoStepPureDetTagged under (StructFieldGet guard.underlying go!"checker") #x (Val #(x.checker'))
   set_checker : ∀ (x : guard) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet guard.underlying go!"checker") (PairV #x #y) (Val #(({ x with checker' := y } : guard)))
+  get_tls : ∀ (x : guard), go.IsGoStepPureDetTagged under (StructFieldGet guard.underlying go!"tls") #x (Val #(x.tls'))
+  set_tls : ∀ (x : guard) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet guard.underlying go!"tls") (PairV #x #y) (Val #(({ x with tls' := y } : guard)))
   get_content : ∀ (x : guard), go.IsGoStepPureDetTagged under (StructFieldGet guard.underlying go!"content") #x (Val #(x.content'))
   set_content : ∀ (x : guard) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet guard.underlying go!"content") (PairV #x #y) (Val #(({ x with content' := y } : guard)))
   method_set : go.MethodSetIs guard.ty []
@@ -242,6 +315,8 @@ attribute [instance] guard.TypeAssumptions.type_repr
   guard.TypeAssumptions.underlying
   guard.TypeAssumptions.get_checker
   guard.TypeAssumptions.set_checker
+  guard.TypeAssumptions.get_tls
+  guard.TypeAssumptions.set_tls
   guard.TypeAssumptions.get_content
   guard.TypeAssumptions.set_content
   guard.TypeAssumptions.method_set
@@ -251,16 +326,20 @@ attribute [instance] guard.TypeAssumptions.type_repr
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   guard_instance : guard.TypeAssumptions
   question_unfold : FuncUnfold question [] question.impl
+  setting_unfold : FuncUnfold setting [] setting.impl
   main_unfold : FuncUnfold main [] main.impl
   fail_unfold : FuncUnfold fail [] fail.impl
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
+  import_settings_Assumption : _root_.Perennial.github_com.iasakura.wandler.settings.Assumptions
   import_tcp_Assumption : _root_.Perennial.github_com.iasakura.wandler.tcp.Assumptions
 
 attribute [instance] Assumptions.guard_instance
   Assumptions.question_unfold
+  Assumptions.setting_unfold
   Assumptions.main_unfold
   Assumptions.fail_unfold
   Assumptions.import_wandler_Assumption
+  Assumptions.import_settings_Assumption
   Assumptions.import_tcp_Assumption
 
 end github_com.iasakura.wandler.cmd.guard
