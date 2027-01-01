@@ -41,10 +41,13 @@ theorem ownProgress_receiving (heard : List (Nat × Except Refusal Wandler.Reque
     ihave %not := ownProgress_past config C c heard v kept kept.progress past $$ H
     exact absurd isReceiving not
 
+/-- A handler has the request of a stream whose progress is `handling`. It has given a part of the
+response, or none. -/
 theorem ownProgress_handling (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2Stream)
     (kept : H2.Kept) (isHandling : v.progress' = W64 4) :
     ownProgress config C c heard v kept kept.progress ⊢
-      ⌜∃ request, kept.progress = .handling request⌝ := by
+      ⌜(∃ request, kept.progress = .handling request) ∨
+        ∃ request soFar rest, kept.progress = .streaming request soFar rest⌝ := by
   generalize kept.progress = progress
   unfold ownProgress
   cases progress with
@@ -53,7 +56,8 @@ theorem ownProgress_handling (heard : List (Nat × Except Refusal Wandler.Reques
     rw [isHandling] at right
     exact absurd right.1 (by decide)
   | arrived request => iintro H; iexfalso; iexact H
-  | handling request => exact BI.pure_intro ⟨request, rfl⟩
+  | handling request => exact BI.pure_intro (.inl ⟨request, rfl⟩)
+  | streaming request soFar rest => exact BI.pure_intro (.inr ⟨request, soFar, rest, rfl⟩)
   | sending request response rest =>
     iintro ⟨%right, -⟩
     rw [isHandling] at right
@@ -110,7 +114,7 @@ theorem ownProgress_which (heard : List (Nat × Except Refusal Wandler.Request))
     (kept : H2.Kept) :
     ownProgress config C c heard v kept kept.progress ⊢
       ⌜(v.progress' = W64 0 → ∃ fields content, kept.progress = .receiving fields content) ∧
-        (v.progress' = W64 4 → ∃ request, kept.progress = .handling request)⌝ := by
+        (v.progress' = W64 4 → kept.progress.Past)⌝ := by
   by_cases arriving : v.progress' = W64 0
   · iintro H
     ihave %is := ownProgress_receiving config C c heard v kept arriving $$ H
@@ -120,7 +124,8 @@ theorem ownProgress_which (heard : List (Nat × Except Refusal Wandler.Request))
   · iintro H
     ihave %is := ownProgress_handling config C c heard v kept handled $$ H
     ipureintro
-    exact ⟨fun no => absurd no arriving, fun _ => is⟩
+    refine ⟨fun no => absurd no arriving, fun _ => ?_⟩
+    rcases is with ⟨request, is⟩ | ⟨request, soFar, rest, is⟩ <;> rw [is] <;> trivial
   · exact BI.pure_intro ⟨fun no => absurd no arriving, fun no => absurd no handled⟩
 
 /-- `oldestOf` returns a stream with the progress that it was asked for, if it returns one. Which of
@@ -135,7 +140,7 @@ theorem wp_h2Conn_oldestOf (p : Loc) (v : h2Conn) (progress : w64) (large : Bool
           ∃ front kept back,
             ⌜st ≠ null ∧ all = front ++ kept :: back ∧
               (progress = W64 0 → ∃ fields content, kept.progress = .receiving fields content) ∧
-              (progress = W64 4 → ∃ request, kept.progress = .handling request)⌝ ∗
+              (progress = W64 4 → kept.progress.Past)⌝ ∗
             ownKept config C c heard st kept ∗
             ownOthers config C c heard v.streams' st front back) }} := by
   wp_start as ⟨Hp, Hstreams⟩
@@ -429,7 +434,7 @@ theorem wp_h2Conn_advance (p : Loc) (receiving : Option H2.Unfinished) (octets :
   -- What the program has when `rest` has returned.
   have idle : ∀ (oldest : w64) (patient : Bool),
       ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗
-        hpack.ownDecoder pv.decoder' serial.decoder ∗ ownNotes pv.dates' pv.log' ∗
+        hpack.ownDecoder pv.decoder' serial.decoder ∗ ownNotes pv.dates' pv.log' pv.moved' ∗
         ownStreams config C c heard pv.streams' all ∗
         p ↦ { pv with oldest' := oldest, patient' := patient } ⊢
       ownKeeping config C γ c receiving p octets := fun oldest patient => by

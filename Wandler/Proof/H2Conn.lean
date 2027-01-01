@@ -49,7 +49,7 @@ theorem ownServed_ignored {p : Loc} {v : h2Conn} {streams : GoSlice}
     (keeps : Keeps config c v streams serial) (agrees : serial.Agrees seen.state)
     (started : serial.started = true) :
     ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
-        hpack.ownDecoder v.decoder' serial.decoder ∗ ownNotes v.dates' v.log' ∗
+        hpack.ownDecoder v.decoder' serial.decoder ∗ ownNotes v.dates' v.log' v.moved' ∗
         ownStreams config C c heard streams serial.streams ⊢
       ownServed config C γ c p rest := by
   iintro ⟨Hc, Hp, Hdecoder, Hdates, Hstreams⟩
@@ -334,16 +334,17 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
         httpInvAllAt config.words H2.hpack γ C ∗ isHandle R C c h l ∗ isServer γs R s ∗
         isLink config C γ c R total mu l s conn p reader jobs ended maxBlock ∗
         ownStarted γs conn c q ∗ ownReading ∗
-        sync.ownMutex mu (structFieldRef h2Link go!"mu" l) ∗ ownJobs R total jobs ∗
+        sync.ownMutex mu (structFieldRef h2Link go!"mu" l) ∗ ownWaits l ∗ ownJobs R total jobs ∗
         structFieldRef h2Link go!"dead" l ↦ dead ∗
         if dead then True else ownAlive config C γ c p reader maxBlock }}
       (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"frames")) (Val #reader))
         (Val #(interface.ok h)))
     {{ RET #(); ownStarted γs conn c q ∗ ownReading ∗
-        sync.ownMutex mu (structFieldRef h2Link go!"mu" l) ∗ ownJobs R total jobs ∗
+        sync.ownMutex mu (structFieldRef h2Link go!"mu" l) ∗ ownWaits l ∗ ownJobs R total jobs ∗
         ∃ dead : Bool, structFieldRef h2Link go!"dead" l ↦ dead ∗
           if dead then True else ownAlive config C γ c p reader maxBlock }} := by
-  wp_start as ⟨#Hinv, #Hhandle, #Hserver, #Hlink, Hstarted, Hreading, Hlocked, Hjobs, Hdead, Halive⟩
+  wp_start as ⟨#Hinv, #Hhandle, #Hserver, #Hlink, Hstarted, Hreading, Hlocked, Hwaits, Hjobs,
+    Hdead, Halive⟩
   ihave #Hfields : (isLink config C γ c R total mu l s conn p reader jobs ended maxBlock :
       IProp GF) $$ []
   · iexact Hlink
@@ -355,8 +356,8 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
       "Halive" ∷ (if dead then True else ownAlive config C γ c p reader maxBlock) ∗
       "Hstarted" ∷ ownStarted γs conn c q ∗ "Hreading" ∷ ownReading ∗
       "Hlocked" ∷ sync.ownMutex mu (structFieldRef h2Link go!"mu" l) ∗
-      "Hjobs" ∷ ownJobs R total jobs : IProp GF)
-      $$ [Hdead Halive Hstarted Hreading Hlocked Hjobs]
+      "Hwaits" ∷ ownWaits l ∗ "Hjobs" ∷ ownJobs R total jobs : IProp GF)
+      $$ [Hdead Halive Hstarted Hreading Hlocked Hwaits Hjobs]
   · iexists dead
     iframe
   clear dead
@@ -366,7 +367,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
     rw [Bool.not_true, loop_false]
     wp_auto
     iapply HΦ
-    iframe Hstarted Hreading Hlocked Hjobs
+    iframe Hstarted Hreading Hlocked Hwaits Hjobs
     iexists true
     iframe
   | false =>
@@ -396,9 +397,9 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
     subst isVerdict
     wp_auto
     wp_apply wp_h2Link_read config C γ c R total γs q mu l s conn p reader jobs ended maxBlock
-      receiving octets $$ [$Hinv $Hserver $Hlink $Hstarted $Hreading $Hlocked $Hdead $Hjobs
-        Hserial Hstreams $Hreader] as %ok ⟨Hstarted, Hreading, Hlocked, Hjobs, %after, Hdead, %lives,
-          Halive⟩
+      receiving octets $$ [$Hinv $Hserver $Hlink $Hstarted $Hreading $Hlocked $Hdead $Hwaits
+        $Hjobs Hserial Hstreams $Hreader] as %ok ⟨Hstarted, Hreading, Hlocked, Hwaits, Hjobs, %after,
+          Hdead, %lives, Halive⟩
     · unfold ownKeeping
       iexists streams, heard, all
       iframe
@@ -407,7 +408,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
       wp_auto
       wp_for_post
       iapply HΦ
-      iframe Hstarted Hreading Hlocked Hjobs
+      iframe Hstarted Hreading Hlocked Hwaits Hjobs
       iexists after
       iframe
     | true =>
@@ -424,7 +425,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
     wp_for_post
     iframe HΦ l h reader p
     iexists false
-    iframe Hdead Hstarted Hreading Hlocked Hjobs
+    iframe Hdead Hstarted Hreading Hlocked Hwaits Hjobs
     simp only [Bool.false_eq_true, ↓reduceIte]
     unfold ownAlive ownKeeping
     iexists receiving', rest
@@ -461,7 +462,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
       wp_for_post
       iframe HΦ l h reader p
       iexists true
-      iframe Hdead Hstarted Hreading Hlocked Hjobs
+      iframe Hdead Hstarted Hreading Hlocked Hwaits Hjobs
       simp only [↓reduceIte]
       itrivial
     | true =>
@@ -475,7 +476,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
         wp_for_post
         iframe HΦ l h reader p
         iexists true
-        iframe Hdead Hstarted Hreading Hlocked Hjobs
+        iframe Hdead Hstarted Hreading Hlocked Hwaits Hjobs
         simp only [↓reduceIte]
         itrivial
       | true =>
@@ -484,7 +485,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
         wp_for_post
         iframe HΦ l h reader p
         iexists false
-        iframe Hdead Hstarted Hreading Hlocked Hjobs
+        iframe Hdead Hstarted Hreading Hlocked Hwaits Hjobs
         iapply alive rest
         iframe Hreader
         iapply (ownServed_keeping config C γ c _ rest).2 $$ Hafter
@@ -501,7 +502,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
     wp_for_post
     iframe HΦ l h reader p
     iexists true
-    iframe Hdead Hstarted Hreading Hlocked Hjobs
+    iframe Hdead Hstarted Hreading Hlocked Hwaits Hjobs
     simp only [↓reduceIte]
     itrivial
   | piece piece rest =>
@@ -521,7 +522,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
       wp_for_post
       iframe HΦ l h reader p
       iexists true
-      iframe Hdead Hstarted Hreading Hlocked Hjobs
+      iframe Hdead Hstarted Hreading Hlocked Hwaits Hjobs
       simp only [↓reduceIte]
       itrivial
     | true =>
@@ -535,7 +536,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
         wp_for_post
         iframe HΦ l h reader p
         iexists true
-        iframe Hdead Hstarted Hreading Hlocked Hjobs
+        iframe Hdead Hstarted Hreading Hlocked Hwaits Hjobs
         simp only [↓reduceIte]
         itrivial
       | true =>
@@ -544,7 +545,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
         wp_for_post
         iframe HΦ l h reader p
         iexists false
-        iframe Hdead Hstarted Hreading Hlocked Hjobs
+        iframe Hdead Hstarted Hreading Hlocked Hwaits Hjobs
         iapply alive rest
         iframe Hreader
         iapply (ownServed_keeping config C γ c _ rest).2 $$ Hafter
@@ -599,14 +600,13 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
     iexists _, _
     iframe
     ipureintro; exact .inl rfl
-  ihave Hdates := ownNotes_intro $$ [$Hdates $Hrecord]
-  have keeps : Keeps config c
+  have keeps (moved : Loc) : Keeps config c
       { number' := c, addr' := addr, maxHead' := config.MaxHead', maxBody' := config.MaxBody',
         requestSeconds' := config.RequestSeconds', decoder' := decoder, dates' := «$v6_ptr»,
         log' := log,
         stopping' := false, patient' := false, oldest' := 0, started' := false, last' := 0,
         window' := W64 65535, consumed' := 0, initial' := W64 65535, maxFrame' := W64 16384,
-        streams' := slice.nil }
+        streams' := slice.nil, moved' := moved }
       slice.nil (H2.Serial.new H2.hpack) :=
     { number := rfl, maxHead := rfl, maxBody := rfl, started := rfl, last := rfl, window := rfl
       windowSmall := by decide
@@ -614,7 +614,7 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
       consumedSmall := (by decide : uint.nat (W64 0) < 32768)
       initial := rfl, maxFrame := rfl
       streams := rfl }
-  wp_apply wp_h2Conn_write config C γ c _ _ keeps.number (H2.Reading.start H2.hpack) octets
+  wp_apply wp_h2Conn_write config C γ c _ _ (keeps null).number (H2.Reading.start H2.hpack) octets
     [] _ server maySend $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
   cases ok with
   | false =>
@@ -635,11 +635,14 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
   iapply wp_fupd
   wp_apply (wp_map_make1 (K := Loc) (V := Bool)) with %jobs Hrunning
   irename «$r0» => Hl
+  icases typedPointsto_not_null_dup _ _ _ $$ Hl with ⟨Hl, %notNull⟩
   generalize «$r0_ptr» = l at *
   icases typedPointsto_split _ _ _ $$ Hl with Hl
   simp only [TypedPointsto.typedPointstoDef]
-  icases Hl with ⟨server, c, number, conn, recorder, mu, dead, jobs, ended, -⟩
+  icases Hl with ⟨server, c, number, conn, recorder, mu, dead, deaf, waiting, ticking, ticks, jobs,
+    ended, moved, -⟩
   wp_apply sync.wp_NewCond as %ended #Hended
+  wp_apply sync.wp_NewCond as %moved #Hmoved
   ipersist server
   ipersist c
   ipersist number
@@ -647,7 +650,13 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
   ipersist recorder
   ipersist jobs
   ipersist ended
-  imod ghost_map_alloc_empty (GF := GF) (K := Loc) (V := Qp × Wandler.Request)
+  ipersist moved
+  ihave Hdates : (ownNotes «$v6_ptr» log moved : IProp GF) $$ [Hdates]
+  · unfold ownNotes
+    iframe Hdates Hrecord
+    iexists _
+    iexact Hmoved
+  imod ghost_map_alloc_empty (GF := GF) (K := Loc) (V := Qp × Wandler.Request × GName)
     with ⟨%γjobs, Hhanded⟩
   imod ghostVar_alloc (GF := GF) () with ⟨%γreading, Hreading⟩
   obtain ⟨names, isJobs, isReading⟩ :
@@ -655,11 +664,16 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
     ⟨⟨γjobs, γreading⟩, rfl, rfl⟩
   subst isJobs isReading
   imod sync.init_Mutex (linkInv config C γ c R q l p reader jobs maxBlock) ⊤ _
-    $$ mu [dead Hrunning Hhanded HR Hc Hp Hdecoder Hdates Hreader] with ⟨%mu, #Hmu⟩
+    $$ mu [dead deaf waiting ticking ticks Hrunning Hhanded HR Hc Hp Hdecoder Hdates Hreader]
+    with ⟨%mu, #Hmu⟩
   · inext
     unfold linkInv
     iexists false
     iframe dead
+    isplitl [deaf waiting ticking ticks]
+    · unfold ownWaits
+      iexists _, _, _, _
+      iframe
     ileft
     isplitl [Hrunning Hhanded HR]
     · iapply ownJobs_start R q jobs
@@ -672,7 +686,7 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
     isplitl
     · iapply ownSerial_intro config C γ c
         (seen := (H2.Reading.start H2.hpack).withServer server) (receiving := none) (all := [])
-        keeps agrees rfl rfl
+        (keeps moved) agrees rfl rfl
       rw [← isHead]
       iframe
     · unfold ownStreams
@@ -686,34 +700,47 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
       IProp GF) $$ []
   · unfold isLink
     iframe #
-    iexists log
-    iframe #
+    isplitl
+    · iexists log
+      iframe #
+    · iexists moved
+      iframe #
   ihave #Hhandle : (isHandle R C c h l : IProp GF) $$ []
   · unfold isHandle
-    iintro !> %job %rp %stream %request %share %Ψ !> ⟨#HisJob, #Hhanded, Hr, Hpre, Hlent⟩ HΨ
+    iintro !> %job %rp %stream %request %share %Ψ !> ⟨#HisJob, #Hhanded, Hturn, Hr, Hpre, Hlent⟩ HΨ
     wp_apply wp_h2Link_handle config C γ c R q γs h mu l s conn p reader jobs ended maxBlock job rp
-      stream request share $$ [$Hinv $Hhandler $Hserver $Hlink $HisJob $Hhanded $Hr $Hpre $Hlent]
+      stream request share notNull
+      $$ [$Hinv $Hhandler $Hserver $Hlink $HisJob $Hhanded $Hturn $Hr $Hpre $Hlent]
     iapply HΨ
     itrivial
   ihave Hreading : (ownReading : IProp GF) $$ [Hreading]
   · unfold ownReading; iexact Hreading
   wp_apply sync.Mutex.wp_Lock $$ [$Hmu] as ⟨Hlocked, Hinside⟩
   iunfold linkInv at Hinside
-  icases Hinside with ⟨%dead, Hdead, (⟨Hjobs, Halive⟩ | ⟨-, -, Hended⟩)⟩
+  icases Hinside with ⟨%dead, Hdead, Hwaits, (⟨Hjobs, Halive⟩ | ⟨-, -, Hended⟩)⟩
   rotate_left
   · iexfalso
     iapply ownReading_exclusive $$ Hreading Hended
   wp_apply wp_h2Link_frames config C γ c R q γs q h mu l s conn p reader jobs ended maxBlock dead
-    $$ [$Hinv $Hhandle $Hserver $Hlink $Hstarted $Hreading $Hlocked $Hjobs $Hdead $Halive]
-    as ⟨Hstarted, Hreading, Hlocked, Hjobs, %after, Hdead, Halive⟩
+    $$ [$Hinv $Hhandle $Hserver $Hlink $Hstarted $Hreading $Hlocked $Hwaits $Hjobs $Hdead $Halive]
+    as ⟨Hstarted, Hreading, Hlocked, Hwaits, Hjobs, %after, Hdead, Halive⟩
+  iunfold ownWaits at Hwaits
+  icases Hwaits with ⟨%deaf, %ticking, %waiting, %ticks, Hdeaf, Hwaiting, Hticking, Hticks⟩
+  wp_auto
+  wp_apply sync.Cond.wp_Broadcast $$ Hmoved
+  ihave Hwaits : (ownWaits l : IProp GF) $$ [Hdeaf Hwaiting Hticking Hticks]
+  · unfold ownWaits
+    iexists true, ticking, waiting, ticks
+    iframe
+  clear deaf ticking waiting ticks
   clear dead
   -- The handlers that have not returned.
   ihave HI : (∃ dead : Bool,
       "Hdead" ∷ structFieldRef h2Link go!"dead" l ↦ dead ∗
       "Halive" ∷ (if dead then True else ownAlive config C γ c p reader maxBlock) ∗
-      "Hjobs" ∷ ownJobs R q jobs ∗ "Hreading" ∷ ownReading ∗
+      "Hwaits" ∷ ownWaits l ∗ "Hjobs" ∷ ownJobs R q jobs ∗ "Hreading" ∷ ownReading ∗
       "Hlocked" ∷ sync.ownMutex mu (structFieldRef h2Link go!"mu" l) : IProp GF)
-      $$ [Hdead Halive Hjobs Hreading Hlocked]
+      $$ [Hdead Halive Hwaits Hjobs Hreading Hlocked]
   · iexists after
     iframe
   clear after
@@ -732,14 +759,14 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
     · iPkgInit
     wp_apply sync.Cond.wp_Wait ended _
       iprop(sync.ownMutex mu _ ∗ linkInv config C γ c R q l p reader jobs maxBlock)
-      $$ [$Hended $Hlocker $Hlocked Hdead Halive Hjobs] as ⟨Hlocked, Hinside⟩
+      $$ [$Hended $Hlocker $Hlocked Hdead Hwaits Halive Hjobs] as ⟨Hlocked, Hinside⟩
     · unfold linkInv
       iexists dead
-      iframe Hdead
+      iframe Hdead Hwaits
       ileft
       iframe
     iunfold linkInv at Hinside
-    icases Hinside with ⟨%dead', Hdead, (⟨Hjobs, Halive⟩ | ⟨-, -, Hended⟩)⟩
+    icases Hinside with ⟨%dead', Hdead, Hwaits, (⟨Hjobs, Halive⟩ | ⟨-, -, Hended⟩)⟩
     rotate_left
     · iexfalso
       iapply ownReading_exclusive $$ Hreading Hended
@@ -756,11 +783,11 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
     cases dead with
     | true =>
       wp_auto
-      wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked Hdead Hrunning Hreading]
+      wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked Hdead Hwaits Hrunning Hreading]
       · inext
         unfold linkInv
         iexists true
-        iframe Hdead
+        iframe Hdead Hwaits
         iright
         iframe
         ipureintro; rfl
@@ -781,11 +808,11 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
       wp_auto
       wp_apply wp_h2Conn_goaway config C γ c p pv same.number _ (by decide) seen left heard
         serial agrees' same.last $$ [$Hinv $Hc $Hp]
-      wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked Hdead Hrunning Hreading]
+      wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked Hdead Hwaits Hrunning Hreading]
       · inext
         unfold linkInv
         iexists true
-        iframe Hdead
+        iframe Hdead Hwaits
         iright
         iframe
         ipureintro; rfl

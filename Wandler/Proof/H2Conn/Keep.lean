@@ -2,7 +2,6 @@
 What the Go program keeps of a connection of HTTP/2 (`h2conn.go`), as `Serial` of
 `Wandler/Http/H2/Serial.lean`, and the methods that only look at it or change it.
 
-* `LinkNames`: the names of the ghost state that the goroutines of a connection share.
 * `ownConn`: the fields of an `h2Conn`, but for the streams.
 * `ownKept`: an `h2Stream`.
 * `ownSerial`: the connection, as `ownHttp2` of `Wandler/Framework/StepsH2.lean` has it, together
@@ -17,7 +16,7 @@ public import Wandler.Proof.H2
 public import Wandler.Proof.Hpack
 public import Wandler.Proof.TcpH2
 public import Wandler.Proof.Config
-public import Wandler.Framework.Countable
+public import Wandler.Proof.H2Conn.Turn
 
 @[expose] public section
 
@@ -26,15 +25,6 @@ noncomputable section
 namespace Perennial
 
 open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
-
-/-- The names of the ghost state that the goroutines of a connection of HTTP/2 share: the one that
-reads it, and those of its handlers (`Wandler/Proof/H2Conn/Link.lean`). -/
-class LinkNames where
-  /-- For each `h2Job`, the request that its handler has got, and the share of what the handlers use
-  that it has while it runs. An entry never changes. -/
-  jobs : GName
-  /-- The goroutine that reads the connection has not ended. -/
-  reading : GName
 
 section proof
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
@@ -72,26 +62,30 @@ theorem Keeps.keep {v : h2Conn} {streams : GoSlice} {serial : H2.Serial H2.hpack
     (keeps : Keeps config c v streams serial) (all : List H2.Kept) :
     Keeps config c v streams (serial.keep all) := { keeps with }
 
-/-- What the connection has beside the protocol: the value of the field `Date`, and the record for
-`Config.Log`, of which nothing is said. -/
-def ownNotes (dates log : Loc) : IProp GF :=
-  iprop(ownDateCache dates ∗ isH2Log log)
+/-- What the connection has beside the protocol: the value of the field `Date`, the record for
+`Config.Log`, of which nothing is said, and the condition variable `moved`, for which the handlers in
+`Flush` wait. -/
+def ownNotes (dates log moved : Loc) : IProp GF :=
+  iprop(ownDateCache dates ∗ isH2Log log ∗ ∃ lock, sync.isCond moved lock)
 
 omit [HasExt tcpExt] names in
-theorem ownNotes_intro (dates log : Loc) :
-    ownDateCache dates ∗ isH2Log log ⊢ (ownNotes dates log : IProp GF) := by
-  unfold ownNotes; exact .rfl
-
-omit [HasExt tcpExt] names in
-theorem ownNotes_log (dates log : Loc) : ownNotes dates log ⊢ (isH2Log log : IProp GF) := by
+theorem ownNotes_log (dates log moved : Loc) :
+    ownNotes dates log moved ⊢ (isH2Log log : IProp GF) := by
   unfold ownNotes
-  iintro ⟨-, #Hlog⟩
+  iintro ⟨-, #Hlog, -⟩
   iexact Hlog
+
+omit [HasExt tcpExt] names in
+theorem ownNotes_moved (dates log moved : Loc) :
+    ownNotes dates log moved ⊢ (∃ lock, sync.isCond moved lock : IProp GF) := by
+  unfold ownNotes
+  iintro ⟨-, -, #Hmoved⟩
+  iexact Hmoved
 
 /-- The `h2Conn` at `p`, but for the streams, which are in the slice `streams`. -/
 def ownConn (p : Loc) (streams : GoSlice) (serial : H2.Serial H2.hpack.Table) : IProp GF :=
   iprop(∃ v : h2Conn, p ↦ v ∗ ⌜Keeps config c v streams serial⌝ ∗
-    hpack.ownDecoder v.decoder' serial.decoder ∗ ownNotes v.dates' v.log')
+    hpack.ownDecoder v.decoder' serial.decoder ∗ ownNotes v.dates' v.log' v.moved')
 
 omit [GooseSemantics] [GooseInterp] in
 /-- `v` has what the program keeps of a stream, but for the progress. The windows have at most 31
@@ -113,8 +107,9 @@ def owesAnswer (heard : List (Nat × Except Refusal Wandler.Request)) (stream : 
     C.toStream.owed ⟨tcpConn GF c, stream⟩ response true message)
 
 /-- What the program has for the progress of a stream. While a handler has the request, it knows
-which request that is, by the `h2Job` of the handler. Once the header section of a response has left,
-it has what the handler has returned. -/
+which request that is, by the `h2Job` of the handler, and how far the handler is with its response
+(`Turn`). While the handler waits in `Flush`, it has what permits it to send the response. Once the
+handler has returned, it has that for the whole response. -/
 def ownProgress (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2Stream)
     (kept : H2.Kept) : H2.Progress → IProp GF
   | .receiving fields content =>
@@ -125,8 +120,16 @@ def ownProgress (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2St
       v.content' ↦* content ∗ ownSliceCap w8 v.content' (DFrac.own 1))
   | .arrived _ => iprop(False)
   | .handling request =>
-    iprop(⌜v.progress' = W64 4 ∧ kept.sent = 0 ∧ (kept.stream, .ok request) ∈ heard⌝ ∗
-      ∃ share : Qp, v.job' ↪[names.jobs]□ (share, request))
+    iprop(⌜v.progress' = W64 4 ∧ kept.sent = 0 ∧ (kept.stream, .ok request) ∈ heard ∧
+        v.rest' = []⌝ ∗
+      (∃ share : Qp, isHanded v.job' share request) ∗ ownTurn v.job' .whole)
+  | .streaming request soFar rest =>
+    iprop(⌜v.progress' = W64 4 ∧ kept.sent + rest.length < 2 ^ 63 ∧
+        (kept.stream, .ok request) ∈ heard ∧ v.rest' = rest⌝ ∗
+      (∃ share : Qp, isHanded v.job' share request) ∗
+      ((⌜rest = []⌝ ∗ ownTurn v.job' (.runs soFar)) ∨
+        ∃ ended, ownTurn v.job' (.waits soFar ended) ∗
+          C.progress ⟨tcpConn GF c, kept.stream⟩ request soFar ended))
   | .sending _ response rest =>
     iprop(⌜v.progress' = W64 1 ∧ v.rest' = rest ∧ kept.sent + rest.length < 2 ^ 63⌝ ∗
       owesAnswer C c heard kept.stream response)
@@ -161,7 +164,7 @@ theorem ownSerial_intro {p : Loc} {streams : GoSlice} {receiving : Option H2.Unf
     (keeps : Keeps config c v streams serial) (agrees : serial.Agrees seen.state)
     (isReceiving : seen.receiving = receiving) (isAll : serial.streams = all) :
     ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
-        hpack.ownDecoder v.decoder' serial.decoder ∗ ownNotes v.dates' v.log' ⊢
+        hpack.ownDecoder v.decoder' serial.decoder ∗ ownNotes v.dates' v.log' v.moved' ⊢
       ownSerial config C γ c p streams receiving octets heard all := by
   unfold ownSerial ownConn
   iintro ⟨Hc, Hp, Hdecoder, Hdates⟩
@@ -310,7 +313,13 @@ theorem ownKept_mono {heard more : List (Nat × Except Refusal Wandler.Request)}
     unfold ownProgress
     icases Hmessage with ⟨%right, Hjob⟩
     isplitr
-    · ipureintro; exact ⟨right.1, right.2.1, sub _ right.2.2⟩
+    · ipureintro; exact ⟨right.1, right.2.1, sub _ right.2.2.1, right.2.2.2⟩
+    · iexact Hjob
+  | streaming request soFar rest =>
+    unfold ownProgress
+    icases Hmessage with ⟨%right, Hjob⟩
+    isplitr
+    · ipureintro; exact ⟨right.1, right.2.1, sub _ right.2.2.1, right.2.2.2⟩
     · iexact Hjob
   | sending request response rest =>
     unfold ownProgress owesAnswer
@@ -773,8 +782,18 @@ theorem wp_h2Conn_drop (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Kee
   iunfold ownConn at Hp
   icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
   ihave #Hlog := ownNotes_log $$ Hdates
+  ihave #Hmoved := ownNotes_moved $$ Hdates
+  icases Hmoved with ⟨%lock, #Hmoved⟩
+  unfold handling
   wp_auto
   wp_apply wp_h2Log_end $$ Hlog
+  wp_join iprop("st" ∷ st_ptr ↦ st ∗ "p" ∷ p_ptr ↦ p ∗ "Hst" ∷ st ↦ v ∗ "Hp" ∷ p ↦ pv)
+    with [st p Hst Hp] as Hnext
+  · wp_apply sync.Cond.wp_Broadcast $$ Hmoved
+    iframe
+    ipureintro; rfl
+  iNamed Hnext
+  wp_auto
   ihave Hserial : (ownSerial config C γ c p streams receiving octets heard all : IProp GF)
     $$ [Hc Hp Hdecoder Hdates]
   · iapply ownSerial_intro config C γ c same agrees isReceiving isAll

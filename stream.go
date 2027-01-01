@@ -10,14 +10,20 @@ import "github.com/iasakura/wandler/tcp"
 // the handler should return.
 //
 // Some responses cannot be sent in parts: one to a client that speaks HTTP/1.0, which does not know
-// chunks, one to a HEAD request, and one with the status 204 or 304. Over HTTP/2 the server does not send
-// parts yet. For these Flush sends nothing and returns true, and the whole response is sent when the
-// handler returns.
+// chunks, one to a HEAD request, and one with the status 204 or 304. For these Flush sends nothing and
+// returns true, and the whole response is sent when the handler returns.
+//
+// Flush returns when all has left. Over HTTP/2 a client says how much may leave (RFC 9113, section 5.2).
+// If it lets nothing leave for a minute, Flush gives up and returns false.
 //
 // If ServeHTTP panics after a part was sent, the server cannot answer 500 any more. It closes the
-// connection, and the client sees that the response is not complete.
+// connection, or over HTTP/2 it resets the stream, and the client sees that the response is not
+// complete.
 func (w *ResponseWriter) Flush() bool {
 	w.flushed = true
+	if w.link != nil && !noBody(w.status) {
+		return w.link.flush(w.job, w)
+	}
 	if w.stream == nil || noBody(w.status) {
 		return true
 	}

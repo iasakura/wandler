@@ -393,7 +393,8 @@ theorem streamTaken_some (st dates : Loc) (c : w64) (rs ss : Bytes) (r : Wandler
       iprop(∃ sent, ⌜PartsSent v closing (sendsParts r v) body sent⌝ ∗
         ownResponseStream st dates closing (sendsParts r v) false ∗ K.own c rs (ss ++ sent)) := rfl
 
-/-- `w.Flush()` for the handler of the request `r`, when the field `stream` of `w` is `target`. -/
+/-- `w.Flush()` for the handler of the request `r` on a connection of HTTP/1.1, when the field `stream`
+of `w` is `target`. -/
 theorem wp_ResponseWriter_Flush (st dates target w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat)
     (told : Bool) (r : Wandler.Request) (closing : Bool)
     (hss : Sent limits rs buf ss n told) (hm : (requests limits rs)[n]? = some (.ok r))
@@ -402,10 +403,11 @@ theorem wp_ResponseWriter_Flush (st dates target w : Loc) (c : w64) (rs buf ss :
       if r.method ≠ ascii "HEAD" ∧ r.proto = ascii "HTTP/1.1" then st else null) :
     ⊢ K.inv -∗ isResponseStream st c dates -∗
       structFieldRef ResponseWriter go!"stream" w ↦□ target -∗
+      structFieldRef ResponseWriter go!"link" w ↦□ null -∗
       canFlush D.mayGive ⟨tcpConn GF c, n⟩ r
         (streamTaken K st dates c rs ss r closing) (ownResponseStream st dates closing true true)
         w := by
-  iintro #Hinv #Hst #Htarget
+  iintro #Hinv #Hst #Htarget #Hlink
   unfold canFlush StreamContract.mayGive
   iintro !> %v %flushed %ended
   wp_start as ⟨Hw, %valid, Hprogress⟩
