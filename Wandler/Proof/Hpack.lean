@@ -26,27 +26,6 @@ variable [package_sem : github_com.iasakura.wandler.hpack.Assumptions]
 
 namespace github_com.iasakura.wandler.hpack
 
-instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.hpack :=
-  define_is_pkg_init iprop(True)
-instance get_isPkgInit_wf_inst :
-    GetIsPkgInitWf (IProp GF) pkg_id.github_com.iasakura.wandler.hpack :=
-  build_get_is_pkg_init_wf
-
-omit package_sem in
-theorem wp_initialize' (get_is_pkg_init : GoString → IProp GF)
-    (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.hpack get_is_pkg_init) :
-    {{ ownInitializing get_is_pkg_init }}
-      (App (Val initialize') (Val #()))
-    {{ RET #(); ownInitializing get_is_pkg_init ∗
-        isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.hpack }} := by
-  wp_start as Hown
-  iapply wp_package_init (heq := Hinit.1) $$ [Hown] HΦ
-  iframe Hown
-  iintro Hown
-  wp_auto
-  iframe Hown
-  is_pkg_init_finish
-
 /-- `d` is the decoder of a connection, and `table` is its dynamic table. -/
 def ownDecoder (d : Loc) (table : Hpack.Table) : IProp GF :=
   iprop(ownTable d table ∗ ⌜table.Fits⌝)
