@@ -48,29 +48,25 @@ theorem wp_hexValue (b : w8) (hb : Byte.isHex b = true) :
     rw [show W64 (uint.Z (b - W8 97 + W8 10)) = W64 (Wandler.hexDigit b : Int) by rw [hd]; word]
     iapply HΦ; itrivial
 
-/-- `chunkSize` returns the size that `readChunkSize` reads, if it is at most `maxBody`. -/
+/-- `chunkSize` returns the digits of the size that `readChunkSize` reads. -/
 theorem wp_chunkSize (line : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! chunkSize)) (Val #line))
-    {{ (n : w64) (ok : Bool), RET (PairV #n #ok);
-        ⌜if ok then ∃ size, readChunkSize line = some size ∧ n = W64 (size : Int) ∧
-            size ≤ Wandler.maxBody
-          else ∀ size, readChunkSize line = some size → Wandler.maxBody < size⌝ }} := by
+    {{ (digits : GoString) (ok : Bool), RET (PairV #digits #ok);
+        ⌜if ok then digits.all Byte.isHex = true ∧
+            readChunkSize line = some (hexadecimal digits)
+          else readChunkSize line = none⌝ }} := by
   wp_start
-  unfold Wandler.maxBody
   wp_auto
   wp_apply wp_string_len as %Hl
   irename «end» => Hend
   ihave HI : (∃ (pre post : GoString), "i" ∷ i_ptr ↦ W64 (pre.length : Int) ∗
-      "n" ∷ n_ptr ↦ W64 (hexadecimal pre : Int) ∗
-      "%Hs" ∷ ⌜line = pre ++ post⌝ ∗
-      "%Hpre" ∷ ⌜pre.all Byte.isHex = true ∧ hexadecimal pre ≤ 1048576⌝ : IProp GF) $$ [i n]
+      "%Hs" ∷ ⌜line = pre ++ post⌝ ∗ "%Hhex" ∷ ⌜pre.all Byte.isHex = true⌝ : IProp GF) $$ [i]
   · iexists [], line
     iframe
-    ipureintro; exact ⟨rfl, rfl, Nat.zero_le _⟩
+    ipureintro; exact ⟨rfl, rfl⟩
   wp_for HI
-  obtain ⟨Hhex, Hmax⟩ := Hpre
   subst Hs
-  wp_join (v := #(post.head?.any Byte.isHex)) at (if: _ then _ else #false) with [i n line Hend]
+  wp_join (v := #(post.head?.any Byte.isHex)) at (if: _ then _ else #false) with [i line Hend]
   · cases post with
     | nil =>
       rw [_root_.decide_eq_false (not_index_lt pre)]
@@ -90,35 +86,15 @@ theorem wp_chunkSize (line : GoString) :
       | nil => cases Hpost
       | cons b post => exact ⟨b, post, rfl⟩
     have Hb : Byte.isHex b = true := by simpa using Hpost
-    have Hdigit : Wandler.hexDigit b < 16 :=
-      (by decide : ∀ b : Wandler.Byte, Byte.isHex b = true → Wandler.hexDigit b < 16) b Hb
-    have Hnext : (pre ++ [b]).all Byte.isHex = true := by simp [Hhex, Hb]
     rw [loop_true]
     wp_auto
-    rw [byte_at Hl]
-    wp_auto
-    wp_apply wp_hexValue b Hb
-    rw [show W64 (hexadecimal pre : Int) * W64 16 + W64 (Wandler.hexDigit b : Int) =
-      W64 (hexadecimal (pre ++ [b]) : Int) by rw [hexadecimal_snoc]; word]
-    have Hlt : hexadecimal (pre ++ [b]) < 2 ^ 32 := by rw [hexadecimal_snoc]; omega
-    by_cases Hbig : 1048576 < hexadecimal (pre ++ [b])
-    · rw [decide_true_of (by word)]
-      wp_auto
-      wp_for_post
-      iapply HΦ
-      ipureintro
-      intro size Hsize
-      rw [show pre ++ b :: post = pre ++ [b] ++ post by simp] at Hsize
-      exact Nat.lt_of_lt_of_le Hbig (readChunkSize_le Hnext Hsize)
-    · rw [decide_false_of (by word)]
-      wp_auto
-      wp_for_post
-      iframe
-      iexists pre ++ [b], post
-      rw [next_index]
-      iframe
-      ipureintro
-      exact ⟨by simp, Hnext, Nat.le_of_not_lt Hbig⟩
+    wp_for_post
+    iframe
+    iexists pre ++ [b], post
+    rw [next_index]
+    iframe
+    ipureintro
+    exact ⟨by simp, by simp [Hhex, Hb]⟩
   | false =>
     rw [loop_false]
     wp_auto
@@ -128,9 +104,7 @@ theorem wp_chunkSize (line : GoString) :
       wp_auto
       iapply HΦ
       ipureintro
-      intro size h
-      rw [Hsize, ite_eq_right fun h => h.1 Hempty] at h
-      cases h
+      exact Hsize.trans (ite_eq_right fun h => h.1 Hempty)
     have Hpos : 0 < pre.length := List.length_pos_iff.2 Hempty
     rw [decide_false_of (by simp only [List.length_append] at Hl; clear Hsize; word)]
     wp_auto
@@ -142,14 +116,88 @@ theorem wp_chunkSize (line : GoString) :
       wp_auto
       iapply HΦ
       ipureintro
-      intro size h
-      rw [Hsize, ite_eq_right fun h => by rw [Hext] at h; cases h.2] at h
-      cases h
+      exact Hsize.trans (ite_eq_right fun h => by rw [Hext] at h; cases h.2)
     | true =>
+      wp_auto
+      rw [slice_to Hl]
       wp_auto
       iapply HΦ
       ipureintro
-      exact ⟨_, by rw [Hsize, ite_eq_left ⟨Hempty, Hext⟩], rfl, Hmax⟩
+      exact ⟨Hhex, Hsize.trans (ite_eq_left ⟨Hempty, Hext⟩)⟩
+
+/-- `parseSize` compares before it computes, so nothing overflows, whatever the limit is. -/
+theorem wp_parseSize (digits : GoString) (limit : w64) (Hdigits : digits.all Byte.isHex = true) :
+    {{ (True : IProp GF) }} (App (App (Val (@! parseSize)) (Val #digits)) (Val #limit))
+    {{ (n : w64) (ok : Bool), RET (PairV #n #ok);
+        ⌜if ok then n.toNat = hexadecimal digits ∧ hexadecimal digits ≤ limit.toNat
+          else limit.toNat < hexadecimal digits⌝ }} := by
+  wp_start
+  wp_auto
+  ihave HI : (∃ (pre post : GoString) (n : w64), "i" ∷ i_ptr ↦ W64 (pre.length : Int) ∗
+      "n" ∷ n_ptr ↦ n ∗ "%Hsplit" ∷ ⌜digits = pre ++ post⌝ ∗
+      "%Hn" ∷ ⌜n.toNat = hexadecimal pre⌝ ∗
+      "%Hpre" ∷ ⌜hexadecimal pre ≤ limit.toNat⌝ : IProp GF) $$ [i n]
+  · iexists [], digits, W64 0
+    iframe
+    ipureintro; simp [hexadecimal]
+  wp_for HI
+  subst Hsplit
+  wp_apply wp_string_len as %Hl
+  cases post with
+  | nil =>
+    rw [loop_end]
+    wp_auto
+    iapply HΦ
+    ipureintro
+    simp only [List.append_nil, ↓reduceIte]
+    exact ⟨Hn, Hpre⟩
+  | cons b post =>
+    have Hb : Byte.isHex b = true := List.all_eq_true.1 Hdigits b (by simp)
+    have Hdigit : Wandler.hexDigit b < 16 :=
+      (by decide : ∀ b : Wandler.Byte, Byte.isHex b = true → Wandler.hexDigit b < 16) b Hb
+    have Hnext := hexadecimal_snoc pre b
+    have Hmore : hexadecimal (pre ++ [b]) ≤ hexadecimal (pre ++ b :: post) := by
+      rw [show pre ++ b :: post = pre ++ [b] ++ post by simp]
+      exact hexadecimal_append _ _
+    rw [loop_body Hl]
+    wp_auto
+    rw [byte_at Hl]
+    wp_auto
+    wp_apply wp_hexValue b Hb
+    generalize Hd : W64 (Wandler.hexDigit b : Int) = d at *
+    have Hvalue : d.toNat = Wandler.hexDigit b := by rw [← Hd]; word
+    by_cases Hlarge : limit.toNat < d.toNat
+    · rw [decide_true_of (by word)]
+      wp_auto
+      wp_for_post
+      iapply HΦ
+      ipureintro
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      omega
+    rw [decide_false_of (by word)]
+    wp_auto
+    have Hquot : uint.Z ((limit - d) / W64 16) = (limit.toNat - d.toNat) / 16 := by word
+    by_cases Hmuch : (limit.toNat - d.toNat) / 16 < n.toNat
+    · rw [decide_true_of (by rw [Hquot]; word)]
+      wp_auto
+      wp_for_post
+      iapply HΦ
+      ipureintro
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      omega
+    rw [decide_false_of (by rw [Hquot]; word)]
+    wp_auto
+    wp_for_post
+    iframe
+    iexists pre ++ [b], post, n * W64 16 + d
+    rw [next_index]
+    iframe
+    ipureintro
+    refine ⟨by simp, ?_, by omega⟩
+    have := limit.isLt
+    rw [Hnext, ← Hn, ← Hvalue]
+    clear Hl
+    word
 
 /-! ## Trailer fields -/
 

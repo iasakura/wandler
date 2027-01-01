@@ -370,7 +370,7 @@ theorem lateUnshare_not_model
       (sent : .resp requestId response ∈ httpEvents trace) :
       ∃ request : Request, .req requestId request ∈ httpEvents trace ∧
         (procedureOf request).Reaches (Performed trace requestId) response := by
-    rcases run.response_explained requestId response sent with ⟨isBad, -⟩ | found
+    rcases run.response_explained requestId response sent with ⟨_, isBad, -⟩ | found
     · rw [events] at isBad; simp [lateUnshare] at isBad
     · exact found
   -- the three actions behind the three responses

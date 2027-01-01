@@ -25,7 +25,7 @@ func stoppable(t *testing.T, h wandler.HandlerFunc) (addr string, stop func(), r
 	}
 	n := tcp.AddListener(l)
 	returned = make(chan struct{})
-	go func() { wandler.Serve(n, h); close(returned) }()
+	go func() { wandler.Serve(n, h, wandler.Config{}); close(returned) }()
 	return l.Addr().String(), func() { tcp.CloseListener(n) }, returned
 }
 

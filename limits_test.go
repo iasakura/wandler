@@ -1,6 +1,7 @@
 package wandler
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"strings"
@@ -37,17 +38,32 @@ func (p *pipes) dial() net.Conn {
 	return client
 }
 
-// serve starts a server for h. It returns its listener, a function that closes the listener, and a
-// channel that is closed when Serve returns.
-func serve(h HandlerFunc) (p *pipes, stop func(), returned chan struct{}) {
+// serve starts a server for h with this Config. It returns its listener, a function that closes the
+// listener, and a channel that is closed when Serve returns.
+func serve(config Config, h HandlerFunc) (p *pipes, stop func(), returned chan struct{}) {
 	p = &pipes{make(chan net.Conn), make(chan struct{})}
 	n := tcp.AddListener(p)
 	returned = make(chan struct{})
-	go func() { Serve(n, h); close(returned) }()
+	go func() { Serve(n, h, config); close(returned) }()
 	return p, func() { tcp.CloseListener(n) }, returned
 }
 
-const limit = time.Duration(requestSeconds) * time.Second
+// Servers with the default limits, and with others.
+var configs = []Config{{}, {MaxConns: 10, RequestSeconds: 7}}
+
+// requestTime is how long a client with this Config may take to send a request.
+func requestTime(config Config) time.Duration {
+	return time.Duration(config.withDefaults().RequestSeconds) * time.Second
+}
+
+// forEachConfig runs a test for each of the configs, with a time of its own.
+func forEachConfig(t *testing.T, test func(t *testing.T, config Config)) {
+	for _, config := range configs {
+		t.Run(fmt.Sprintf("%+v", config), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { test(t, config) })
+		})
+	}
+}
 
 const request = "GET / HTTP/1.1\r\nHost: a\r\n\r\n"
 
@@ -64,8 +80,9 @@ func sendSlowly(c net.Conn, data string, takes time.Duration) error {
 
 // A client that sends a byte now and then, and never a whole request, is disconnected.
 func TestRequestDeadline(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		p, stop, returned := serve(func(w *ResponseWriter, r *Request) { t.Error("the handler was called") })
+	forEachConfig(t, func(t *testing.T, config Config) {
+		limit := requestTime(config)
+		p, stop, returned := serve(config, func(w *ResponseWriter, r *Request) { t.Error("the handler was called") })
 		start := time.Now()
 		c := p.dial()
 		sent := make(chan error)
@@ -86,8 +103,9 @@ func TestRequestDeadline(t *testing.T) {
 
 // Each request has its own time, which does not pass while a handler runs.
 func TestRequestDeadlineStartsAgain(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		p, stop, returned := serve(func(w *ResponseWriter, r *Request) {
+	forEachConfig(t, func(t *testing.T, config Config) {
+		limit := requestTime(config)
+		p, stop, returned := serve(config, func(w *ResponseWriter, r *Request) {
 			time.Sleep(2 * limit)
 			w.Write("ok")
 		})
@@ -117,9 +135,9 @@ func TestRequestDeadlineStartsAgain(t *testing.T) {
 }
 
 // full starts a server and opens as many connections as it allows. None of them sends anything.
-func full(t *testing.T) (p *pipes, clients []net.Conn, stop func(), returned chan struct{}) {
-	p, stop, returned = serve(func(w *ResponseWriter, r *Request) { w.Write("ok") })
-	for range maxConns {
+func full(config Config) (p *pipes, clients []net.Conn, stop func(), returned chan struct{}) {
+	p, stop, returned = serve(config, func(w *ResponseWriter, r *Request) { w.Write("ok") })
+	for range config.withDefaults().MaxConns {
 		clients = append(clients, p.dial())
 	}
 	return p, clients, stop, returned
@@ -127,13 +145,13 @@ func full(t *testing.T) (p *pipes, clients []net.Conn, stop func(), returned cha
 
 // When too many connections are open, the next client waits until one ends. Then it is served.
 func TestTooManyConnections(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		p, clients, stop, returned := full(t)
+	forEachConfig(t, func(t *testing.T, config Config) {
+		p, clients, stop, returned := full(config)
 		var late net.Conn
 		go func() { late = p.dial() }()
 		synctest.Wait()
 		if late != nil {
-			t.Fatalf("connection %d was accepted", maxConns+1)
+			t.Fatalf("connection %d was accepted", len(clients)+1)
 		}
 		clients[7].Close()
 		synctest.Wait()
@@ -153,9 +171,10 @@ func TestTooManyConnections(t *testing.T) {
 // A server with too many connections stops as any other: at once if they are idle, and when the
 // requests that are arriving have had their time if not.
 func TestStopWhileFull(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
+	forEachConfig(t, func(t *testing.T, config Config) {
+		limit := requestTime(config)
 		for _, slow := range []bool{false, true} {
-			_, clients, stop, returned := full(t)
+			_, clients, stop, returned := full(config)
 			start, want := time.Now(), time.Duration(0)
 			sent := make(chan error, 1)
 			if slow {

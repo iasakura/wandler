@@ -104,38 +104,45 @@ theorem searched_all {bs : Bytes} (h : splitHead bs = none) : Searched bs (bs.le
 /-- The request `r` with the body that was read. -/
 def Parse.asBodyOf (r : Request) : Parse Bytes → Parse Request
   | .more => .more
-  | .bad => .bad
+  | .bad why => .bad why
   | .done body rest => .done { r with body := body } rest
 
 /-- `bs` starts with a head, which says that the request is `r`, and how its body is delimited.
 `rest` follows the head. -/
-def HeadRead (bs : Bytes) (r : Request) (kind : BodyKind) (rest : Bytes) : Prop :=
-  ∃ head : Bytes, splitHead bs = some (head, rest) ∧ head.length + 4 ≤ maxHead ∧
+def HeadRead (limits : Limits) (bs : Bytes) (r : Request) (kind : BodyKind) (rest : Bytes) : Prop :=
+  ∃ head : Bytes, splitHead bs = some (head, rest) ∧ head.length + 4 ≤ limits.head ∧
     readRequestHead head = some (r, kind)
 
 namespace HeadRead
-variable {bs rest : Bytes} {r : Request} {kind : BodyKind}
+variable {limits : Limits} {bs rest : Bytes} {r : Request} {kind : BodyKind}
 
-theorem append (h : HeadRead bs r kind rest) (d : Bytes) :
-    HeadRead (bs ++ d) r kind (rest ++ d) := by
+theorem append (h : HeadRead limits bs r kind rest) (d : Bytes) :
+    HeadRead limits (bs ++ d) r kind (rest ++ d) := by
   obtain ⟨head, hsplit, hlong, hread⟩ := h
   exact ⟨head, splitHead_append d hsplit, hlong, hread⟩
 
 /-- The head does not have to be read again. -/
-theorem parse (h : HeadRead bs r kind rest) :
-    parseRequest bs = (readBody kind rest).asBodyOf r := by
+theorem parse (h : HeadRead limits bs r kind rest) :
+    parseRequest limits bs = (readBody limits kind rest).asBodyOf r := by
   obtain ⟨head, hsplit, hlong, hread⟩ := h
   simp only [parseRequest, Wandler.parse, hsplit, hread, Option.any_some, decide_eq_true_eq]
   rw [ite_eq_right (by omega)]
-  cases readBody kind rest <;> rfl
+  cases readBody limits kind rest <;> rfl
 
-theorem parse_length {n : Nat} (h : HeadRead bs r (.length n) rest) :
-    parseRequest bs =
+theorem parse_length {n : Nat} (h : HeadRead limits bs r (.length n) rest)
+    (hn : n ≤ limits.body) :
+    parseRequest limits bs =
       if n ≤ rest.length then .done { r with body := rest.take n } (rest.drop n) else .more := by
-  rw [h.parse, readBody, readLength]
+  rw [h.parse, readBody, ite_eq_right (Nat.not_lt.2 hn), readLength]
   split <;> rfl
 
-theorem ne_nil (h : HeadRead bs r kind rest) : bs ≠ [] := by
+/-- The head says whether the client may wait before it sends the body. -/
+theorem expects (h : HeadRead limits bs r kind rest) :
+    expectsContinue limits bs = r.expectsContinue := by
+  obtain ⟨head, hsplit, hlong, hread⟩ := h
+  simp [expectsContinue, hsplit, hread, hlong]
+
+theorem ne_nil (h : HeadRead limits bs r kind rest) : bs ≠ [] := by
   rintro rfl
   obtain ⟨head, hsplit, -⟩ := h
   cases hsplit
@@ -221,7 +228,7 @@ theorem readTrailersFuel_eq {fuel fuel' left : Nat} {body bs : Bytes} (h : bs.le
     rw [readTrailersFuel_step h, readTrailersFuel_step h']
     cases hl : readLine left bs with
     | more => rfl
-    | bad => rfl
+    | bad _ => rfl
     | done line rest =>
       have := (readLine_length hl).1
       dsimp only
@@ -231,30 +238,30 @@ theorem readTrailersFuel_eq {fuel fuel' left : Nat} {body bs : Bytes} (h : bs.le
 theorem readTrailers_eq (left : Nat) (body bs : Bytes) :
     readTrailers left body bs = match readLine left bs with
       | .more => .more
-      | .bad => .bad
+      | .bad why => .bad why
       | .done line rest =>
         if line = [] then .done body rest
         else if (readField line).isSome then readTrailers (left - (line.length + 2)) body rest
-        else .bad := by
+        else .bad .malformed := by
   rw [readTrailers, readTrailersFuel_step (Nat.lt_succ_self _)]
   cases hl : readLine left bs with
   | more => rfl
-  | bad => rfl
+  | bad _ => rfl
   | done line rest =>
     have := (readLine_length hl).1
     dsimp only
     rw [readTrailers, readTrailersFuel_eq (fuel' := rest.length + 1) (by omega) (by omega)]
 
-theorem readChunksFuel_eq {fuel fuel' left : Nat} {body bs : Bytes} (h : bs.length < fuel)
+theorem readChunksFuel_eq {maxBody fuel fuel' left : Nat} {body bs : Bytes} (h : bs.length < fuel)
     (h' : bs.length < fuel') :
-    readChunksFuel fuel left body bs = readChunksFuel fuel' left body bs := by
+    readChunksFuel maxBody fuel left body bs = readChunksFuel maxBody fuel' left body bs := by
   induction fuel generalizing fuel' left body bs with
   | zero => omega
   | succ fuel ih =>
     rw [readChunksFuel_step h, readChunksFuel_step h']
     cases hl : readLine left bs with
     | more => rfl
-    | bad => rfl
+    | bad _ => rfl
     | done line rest =>
       have := (readLine_length hl).1
       dsimp only
@@ -267,28 +274,28 @@ theorem readChunksFuel_eq {fuel fuel' left : Nat} {body bs : Bytes} (h : bs.leng
 
 /-- What `readChunks` does after the first line of a chunk of `size` bytes: it reads the data of the
 chunk, and then the other chunks. -/
-def readData (size left : Nat) (body bs : Bytes) : Parse Bytes :=
+def readData (maxBody size left : Nat) (body bs : Bytes) : Parse Bytes :=
   if bs.length < size + 2 then .more
   else if (bs.drop size).take 2 = crlf then
-    readChunks (left - 2) (body ++ bs.take size) (bs.drop (size + 2))
-  else .bad
+    readChunks maxBody (left - 2) (body ++ bs.take size) (bs.drop (size + 2))
+  else .bad .malformed
 
 /-- `readChunks` reads one line, and then what follows it. -/
-theorem readChunks_eq (left : Nat) (body bs : Bytes) :
-    readChunks left body bs = match readLine left bs with
+theorem readChunks_eq (maxBody left : Nat) (body bs : Bytes) :
+    readChunks maxBody left body bs = match readLine left bs with
       | .more => .more
-      | .bad => .bad
+      | .bad why => .bad why
       | .done line rest =>
         match readChunkSize line with
-        | none => .bad
+        | none => .bad .malformed
         | some size =>
           if size = 0 then readTrailers (left - (line.length + 2)) body rest
-          else if maxBody < body.length + size then .bad
-          else readData size (left - (line.length + 2)) body rest := by
+          else if maxBody < body.length + size then .bad .bodyTooLong
+          else readData maxBody size (left - (line.length + 2)) body rest := by
   rw [readChunks, readChunksFuel_step (Nat.lt_succ_self _)]
   cases hl : readLine left bs with
   | more => rfl
-  | bad => rfl
+  | bad _ => rfl
   | done line rest =>
     have := (readLine_length hl).1
     dsimp only
@@ -314,27 +321,27 @@ structure ChunkState where
 namespace ChunkState
 
 /-- Nothing has been read. -/
-def start : ChunkState := ⟨false, 0, maxOverhead, []⟩
+def start (limits : Limits) : ChunkState := ⟨false, 0, limits.overhead, []⟩
 
-/-- The rest of the body. -/
-def read (c : ChunkState) (bs : Bytes) : Parse Bytes :=
+/-- The rest of the body. The data of all chunks together has at most `maxBody` bytes. -/
+def read (maxBody : Nat) (c : ChunkState) (bs : Bytes) : Parse Bytes :=
   if c.ended then readTrailers c.left c.data bs
-  else if c.size = 0 then readChunks c.left c.data bs
-  else readData c.size c.left c.data bs
+  else if c.size = 0 then readChunks maxBody c.left c.data bs
+  else readData maxBody c.size c.left c.data bs
 
 /-- After a line of `n` bytes, not counting its CRLF. -/
 def afterLine (c : ChunkState) (n : Nat) : ChunkState := { c with left := c.left - (n + 2) }
 
 /-- `bs` has one more part of the body, and `rest` follows it: whatever arrives, the body is read
 from the state `c` at `bs` as from the state `next` at `rest`. -/
-def Step (c : ChunkState) (bs : Bytes) (next : ChunkState) (rest : Bytes) : Prop :=
-  ∀ x : Bytes, c.read (bs ++ x) = next.read (rest ++ x)
+def Step (maxBody : Nat) (c : ChunkState) (bs : Bytes) (next : ChunkState) (rest : Bytes) : Prop :=
+  ∀ x : Bytes, c.read maxBody (bs ++ x) = next.read maxBody (rest ++ x)
 
 /-- The first line of a chunk. -/
-theorem step_size {left size : Nat} {data bs line rest : Bytes}
+theorem step_size {maxBody left size : Nat} {data bs line rest : Bytes}
     (hline : readLine left bs = .done line rest) (hsize : readChunkSize line = some size)
     (hmax : data.length + size ≤ maxBody) :
-    Step ⟨false, 0, left, data⟩ bs
+    Step maxBody ⟨false, 0, left, data⟩ bs
       ⟨decide (size = 0), size, left - (line.length + 2), data⟩ rest := by
   intro x
   simp only [read, Bool.false_eq_true, ↓reduceIte, decide_eq_true_eq]
@@ -345,8 +352,8 @@ theorem step_size {left size : Nat} {data bs line rest : Bytes}
   · exact ite_eq_right (by omega)
 
 /-- The data of a chunk. -/
-theorem step_data {left : Nat} {data chunk after : Bytes} (hchunk : chunk.length ≠ 0) :
-    Step ⟨false, chunk.length, left, data⟩ (chunk ++ (crlf ++ after))
+theorem step_data {maxBody left : Nat} {data chunk after : Bytes} (hchunk : chunk.length ≠ 0) :
+    Step maxBody ⟨false, chunk.length, left, data⟩ (chunk ++ (crlf ++ after))
       ⟨false, 0, left - 2, data ++ chunk⟩ after := by
   intro x
   simp only [read, Bool.false_eq_true, ↓reduceIte, hchunk]
@@ -354,9 +361,11 @@ theorem step_data {left : Nat} {data chunk after : Bytes} (hchunk : chunk.length
   simp [crlf, ← List.drop_drop]
 
 /-- A trailer field. -/
-theorem step_trailer {c : ChunkState} {bs line rest : Bytes} (hended : c.ended = true)
+theorem step_trailer {maxBody : Nat} {c : ChunkState} {bs line rest : Bytes}
+    (hended : c.ended = true)
     (hline : readLine c.left bs = .done line rest) (hne : line ≠ [])
-    (hfield : (readField line).isSome) : Step c bs (c.afterLine line.length) rest := by
+    (hfield : (readField line).isSome) :
+    Step maxBody c bs (c.afterLine line.length) rest := by
   intro x
   simp only [read, afterLine, hended, ↓reduceIte]
   rw [readTrailers_eq, readLine_done x hline]
@@ -367,42 +376,59 @@ end ChunkState
 /-- `bs` starts with the head of the request `r`, and then with a part of a chunked body. It has
 been read up to the state `c`. `rest` follows, and is read from there, whatever arrives after
 `bs`. -/
-def ChunksRead (bs : Bytes) (r : Request) (c : ChunkState) (rest : Bytes) : Prop :=
-  bs ≠ [] ∧ ∀ x : Bytes, parseRequest (bs ++ x) = (c.read (rest ++ x)).asBodyOf r
+def ChunksRead (limits : Limits) (bs : Bytes) (r : Request) (c : ChunkState) (rest : Bytes) :
+    Prop :=
+  (∃ afterHead, HeadRead limits bs r .chunked afterHead) ∧
+    ∀ x : Bytes, parseRequest limits (bs ++ x) = (c.read limits.body (rest ++ x)).asBodyOf r
 
-theorem HeadRead.chunksRead {bs rest : Bytes} {r : Request} (h : HeadRead bs r .chunked rest) :
-    ChunksRead bs r .start rest :=
-  ⟨h.ne_nil, fun x => (h.append x).parse⟩
+theorem HeadRead.chunksRead {limits : Limits} {bs rest : Bytes} {r : Request}
+    (h : HeadRead limits bs r .chunked rest) : ChunksRead limits bs r (.start limits) rest :=
+  ⟨⟨rest, h⟩, fun x => (h.append x).parse⟩
 
 namespace ChunksRead
-variable {bs rest : Bytes} {r : Request} {c : ChunkState}
+variable {limits : Limits} {bs rest : Bytes} {r : Request} {c : ChunkState}
 
-theorem append (h : ChunksRead bs r c rest) (d : Bytes) : ChunksRead (bs ++ d) r c (rest ++ d) :=
-  ⟨by simp [h.1], fun x => by rw [List.append_assoc, List.append_assoc, h.2]⟩
+theorem append (h : ChunksRead limits bs r c rest) (d : Bytes) :
+    ChunksRead limits (bs ++ d) r c (rest ++ d) :=
+  ⟨h.1.imp' (· ++ d) fun _ h => h.append d,
+    fun x => by rw [List.append_assoc, List.append_assoc, h.2]⟩
 
 /-- What has been read does not have to be read again. -/
-theorem parse (h : ChunksRead bs r c rest) : parseRequest bs = (c.read rest).asBodyOf r := by
+theorem parse (h : ChunksRead limits bs r c rest) :
+    parseRequest limits bs = (c.read limits.body rest).asBodyOf r := by
   simpa using h.2 []
 
 /-- One more part has been read. -/
-theorem next (h : ChunksRead bs r c rest) {c' : ChunkState} {rest' : Bytes}
-    (step : c.Step rest c' rest') : ChunksRead bs r c' rest' :=
+theorem next (h : ChunksRead limits bs r c rest) {c' : ChunkState} {rest' : Bytes}
+    (step : c.Step limits.body rest c' rest') : ChunksRead limits bs r c' rest' :=
   ⟨h.1, fun x => by rw [h.2, step]⟩
 
 end ChunksRead
 
 /-- `parseRequest` before the head is complete. -/
-theorem parseRequest_none {bs : Bytes} (h : splitHead bs = none) :
-    parseRequest bs = if maxHead ≤ bs.length then .bad else .more := by
+theorem parseRequest_none {limits : Limits} {bs : Bytes} (h : splitHead bs = none) :
+    parseRequest limits bs = if limits.head < bs.length then .bad .headTooLong else .more := by
   simp only [parseRequest, parse, h, Option.any_some, decide_eq_true_eq]
-  by_cases hlong : maxHead ≤ bs.length <;> simp only [hlong, ↓reduceIte]
+  by_cases hlong : limits.head < bs.length <;> simp only [hlong, ↓reduceIte]
 
-/-- `parseRequest` when the head is complete, but too long or not the head of a request. -/
-theorem parseRequest_badHead {bs head rest : Bytes} (h : splitHead bs = some (head, rest))
-    (bad : maxHead < head.length + 4 ∨ readRequestHead head = none) : parseRequest bs = .bad := by
+/-- `parseRequest` when the head says that the body is longer than the limit. -/
+theorem HeadRead.parse_tooLong {limits : Limits} {bs rest : Bytes} {r : Request} {n : Nat}
+    (h : HeadRead limits bs r (.length n) rest) (hn : limits.body < n) :
+    parseRequest limits bs = .bad .bodyTooLong := by
+  rw [h.parse, readBody, ite_eq_left hn]; rfl
+
+/-- `parseRequest` when the head is complete, but too long. -/
+theorem parseRequest_headTooLong {limits : Limits} {bs head rest : Bytes}
+    (h : splitHead bs = some (head, rest)) (long : limits.head < head.length + 4) :
+    parseRequest limits bs = .bad .headTooLong := by
   simp only [parseRequest, parse, h, Option.any_some, decide_eq_true_eq]
-  by_cases hlong : maxHead < head.length + 4
-  · rw [ite_eq_left hlong]
-  · rw [ite_eq_right hlong, bad.resolve_left hlong]
+  rw [ite_eq_left long]
+
+/-- `parseRequest` when the head is complete, but is not the head of a request. -/
+theorem parseRequest_badHead {limits : Limits} {bs head rest : Bytes}
+    (h : splitHead bs = some (head, rest)) (short : ¬ limits.head < head.length + 4)
+    (bad : readRequestHead head = none) : parseRequest limits bs = .bad .malformed := by
+  simp only [parseRequest, parse, h, Option.any_some, decide_eq_true_eq]
+  rw [ite_eq_right short, bad]
 
 end Wandler

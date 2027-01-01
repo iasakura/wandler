@@ -96,17 +96,17 @@ inductive App.Run (A : App) : List (TraceItem A) → A.State → A.Pending → P
       A.Run trace state pending →
       pending requestId = some (.respond response) →
       A.Run (trace ++ [.http (.resp requestId response)]) state (pending.set requestId none)
-  /-- Bytes that are not a request arrive. The application does not see them. -/
-  | malformedArrives {trace : List (TraceItem A)} {state : A.State} {pending : A.Pending}
-      (requestId : ReqId) :
+  /-- Bytes that the framework refuses arrive. The application does not see them. -/
+  | refusedArrives {trace : List (TraceItem A)} {state : A.State} {pending : A.Pending}
+      (requestId : ReqId) (why : Refusal) :
       A.Run trace state pending →
-      A.Run (trace ++ [.http (.bad requestId)]) state pending
-  /-- The framework's answer to them leaves. -/
-  | malformedRefused {trace : List (TraceItem A)} {state : A.State} {pending : A.Pending}
-      {requestId : ReqId} :
+      A.Run (trace ++ [.http (.bad requestId why)]) state pending
+  /-- The framework's answer to them leaves: 400, 431 or 413, as `why` says. -/
+  | refusalLeaves {trace : List (TraceItem A)} {state : A.State} {pending : A.Pending}
+      {requestId : ReqId} {why : Refusal} :
       A.Run trace state pending →
-      .bad requestId ∈ httpEvents trace →
-      A.Run (trace ++ [.http (.resp requestId .badRequest)]) state pending
+      .bad requestId why ∈ httpEvents trace →
+      A.Run (trace ++ [.http (.resp requestId (.refusal why))]) state pending
   /-- The state changes without a request. No request goes on. -/
   | environmentActs {trace : List (TraceItem A)} {stateBefore stateAfter : A.State}
       {pending : A.Pending} :

@@ -61,13 +61,13 @@ variable (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] (names : App
 
 /-- At any moment, the HTTP history computed from the network's record is well-formed, and it is
 what clients see of a history that the model `A` produces. -/
-theorem ofApp_wire_good (networkHistory : List NetEvent) :
-    ⊢ httpInv (GF := GF) (Contract.ofApp A names).toOrdered.onWire -∗
+theorem ofApp_wire_good (limits : Limits) (networkHistory : List NetEvent) :
+    ⊢ httpInv (GF := GF) limits (Contract.ofApp A names).toOrdered.onWire -∗
       A.isApp names -∗
       tcpHalf (extGlobalGS tcpExt) networkHistory ={⊤, ∅}=∗
-      ⌜Wf (httpOf networkHistory) ∧ A.ProducesOnWire (httpOf networkHistory)⌝ := by
+      ⌜Wf (httpOf limits networkHistory) ∧ A.ProducesOnWire (httpOf limits networkHistory)⌝ := by
   iintro #Hinv #Happ Hnet
-  iapply httpInv_good _ A.ProducesOnWire ∅ networkHistory $$ Hinv [] Hnet
+  iapply httpInv_good limits _ A.ProducesOnWire ∅ networkHistory $$ Hinv [] Hnet
   rw [onWire_inv]
   iintro ⟨%answers, Hanswers, >%Hwire⟩
   rw [Contract.toOrdered_inv, ofApp_inv]

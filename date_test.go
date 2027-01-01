@@ -58,7 +58,7 @@ func TestDateCache(t *testing.T) {
 // Every response has the date at which it is sent, and nothing else of the clock is in it.
 func TestDateOfResponses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p, stop, returned := serve(func(w *ResponseWriter, r *Request) {
+		p, stop, returned := serve(Config{}, func(w *ResponseWriter, r *Request) {
 			time.Sleep(2 * time.Second)
 			switch r.Target {
 			case "/empty":
