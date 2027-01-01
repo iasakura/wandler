@@ -142,6 +142,15 @@ theorem Reading.send_eq {connection : Conn} {reading : Reading hpack.Table}
   rw [ite_eq_right (by simp [clean])]
   exact sendFrames_sent reading _ _
 
+/-- No octets do nothing. -/
+theorem Reading.send_nothing {connection : Conn} {reading : Reading hpack.Table}
+    (whole : reading.sent = []) (clean : reading.junk = false) :
+    reading.send hpack connection [] = (reading, []) := by
+  obtain ⟨state, prefaced, received, receiving, failed, _, sending, _⟩ := reading
+  cases whole
+  cases clean
+  rfl
+
 /-- What the server sends in two parts does what it does in one, if it may send the first part. -/
 theorem Reading.send_two {connection : Conn} {reading : Reading hpack.Table} (first second : Bytes)
     (clean : (reading.send hpack connection first).1.junk = false) :
@@ -176,6 +185,44 @@ theorem Reading.send_first {connection : Conn} {reading : Reading hpack.Table} (
     | true =>
       rw [sendFrames_junk junk] at clean
       exact absurd clean (by simp [junk])
+
+/-- If the server may send what it sends, the history says so. -/
+theorem not_junk_of_clean {connection : Conn} {reading : Reading hpack.Table} {octets : Bytes}
+    (clean : (reading.send hpack connection octets).1.junk = false) (i : ReqId) :
+    Event.junk i ∉ (reading.send hpack connection octets).2 := by
+  have noResponse : ∀ (parts : List (Nat × Part)), Event.junk i ∉ responsesOf connection parts :=
+    fun parts mem => by
+      obtain ⟨_, _, same⟩ := responsesOf_events parts _ mem
+      cases same
+  have all : ∀ (frames : List (RawFrame × Bytes)) (reading : Reading hpack.Table),
+      (sendFrames hpack connection reading frames).1.junk = false →
+      Event.junk i ∉ (sendFrames hpack connection reading frames).2 := by
+    intro frames
+    induction frames with
+    | nil => exact fun _ _ mem => by cases mem
+    | cons frame frames ih =>
+      intro reading clean mem
+      obtain ⟨raw, octets⟩ := frame
+      unfold sendFrames at clean mem
+      split at mem
+      · cases mem
+      · next before =>
+        rw [ite_eq_right before] at clean
+        dsimp only at clean mem
+        cases junk : (sendRaw hpack reading raw octets).1.junk with
+        | true =>
+          rw [sendFrames_junk junk] at clean
+          exact absurd clean (by simp [junk])
+        | false =>
+          rcases List.mem_append.1 mem with first | rest
+          · rw [junk] at first
+            simp [sentEvent, noResponse] at first
+          · exact ih _ clean rest
+  cases junk : reading.junk with
+  | true => simp [Reading.send, junk]
+  | false =>
+    rw [Reading.send_eq junk] at clean ⊢
+    exact all _ _ clean
 
 /-! ## What the octets of the client do not change -/
 
@@ -650,10 +697,9 @@ theorem MaySendAll.send (unique : hpack.Unique) {connection : Conn} {state : Sta
   | nothing =>
     intro now whole between clean sound grows same
     refine ⟨?_, sound, fun _ => id⟩
-    obtain ⟨⟨client, _⟩, prefaced, received, receiving, failed, _, sending, _⟩ := now
-    cases whole
-    cases clean
-    cases same
+    rw [Reading.send_nothing whole clean]
+    unfold Reading.withServer
+    rw [← same]
     rfl
   | @piece state piece octets more server last parts others encodes sends rest ih =>
     intro now whole between clean sound grows same
@@ -671,6 +717,20 @@ theorem MaySendAll.send (unique : hpack.Unique) {connection : Conn} {state : Sta
     rw [second, sentEvent_append]
     rfl
 
+/-- The server has sent whole frames, by the history. -/
+theorem Behind.now_whole {now seen : Reading hpack.Table} {octets : Bytes}
+    (behind : Behind limits hpack now seen octets) : now.sent = [] := by
+  obtain ⟨received, isNow, -⟩ := behind.reads
+  rw [isNow]
+  exact (Reading.readAll_same seen octets).sent.trans behind.whole
+
+/-- The server has sent nothing that it may not send, by the history. -/
+theorem Behind.now_clean {now seen : Reading hpack.Table} {octets : Bytes}
+    (behind : Behind limits hpack now seen octets) : now.junk = false := by
+  obtain ⟨received, isNow, -⟩ := behind.reads
+  rw [isNow]
+  exact (Reading.readAll_same seen octets).junk.trans behind.clean
+
 /-- The server sends octets that it may send by what it has read. They do to the reading of the
 history what `Sends` says. The server is no less behind than before, and no more requests are
 waiting: if the server says that it ignores a stream, the request on it does not arrive. -/
@@ -687,9 +747,7 @@ theorem Behind.send (unique : hpack.Unique) {connection : Conn} {now seen : Read
   obtain ⟨received, isNow, left⟩ := behind.reads
   have client : now.state = (seen.readAll limits hpack octets).1.state := by rw [isNow]
   obtain ⟨sent, sound, ignores⟩ := maySend.send unique (connection := connection) (now := now)
-    (by rw [isNow]; exact same.sent.trans behind.whole)
-    (by rw [isNow]; exact same.sending.trans behind.between)
-    (by rw [isNow]; exact same.junk.trans behind.clean)
+    behind.now_whole (by rw [isNow]; exact same.sending.trans behind.between) behind.now_clean
     behind.sound (by rw [client]; exact seen.readAll_grows octets)
     (by rw [client]; exact same.server)
   obtain ⟨reads, waiting⟩ := Reading.readAll_server (limits := limits) unique seen server ignores
