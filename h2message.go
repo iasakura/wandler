@@ -166,7 +166,7 @@ func agreesWithHost(fields []Field, authority string) bool {
 func withHost(authority string, fields []Field) []Field {
 	out := []Field{{Name: "host", Value: authority}}
 	for _, f := range fields {
-		if f.Name != "host" {
+		if !equalLower(f.Name, "host") {
 			out = append(out, f)
 		}
 	}

@@ -60,10 +60,6 @@ def percentDecode : (encoded : Bytes) → Option Bytes
 
 /-! ## The target of a request (RFC 9112, section 3.2) -/
 
-/-- What follows `pre` in `bs`, if `bs` starts with `pre` in upper or lower case. -/
-def dropPrefixLower (pre bs : Bytes) : Option Bytes :=
-  if Bytes.toLower (bs.take pre.length) = pre then some (bs.drop pre.length) else none
-
 /-- A target without the scheme, the host and the port, if it is a URL (RFC 9110, section 4.2). A
 target that starts with a slash has none of these. A URL must have a host. -/
 def withoutAuthority (target : Bytes) : Option Bytes :=

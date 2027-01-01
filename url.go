@@ -10,7 +10,8 @@ func (r *Request) Header(name string) (string, uint64) {
 }
 
 // PathSegments returns the parts of r's path between the slashes, decoded: "a b" and "c" for the
-// targets "/a%20b/c?x=1" and "http://host/a%20b/c". The last one is empty if the path ends in a slash.
+// target "/a%20b/c?x=1", and for a request that a program makes itself with the target
+// "http://host/a%20b/c". The last one is empty if the path ends in a slash.
 //
 // The path is cut before it is decoded, so "%2F" is a slash inside a segment, and never separates two.
 // A segment may have any bytes, also "..", which has no special meaning.
@@ -96,19 +97,26 @@ func cutAuthority(target string) (string, bool) {
 	if target != "" && target[0] == '/' {
 		return target, true
 	}
-	rest, ok := cutPrefixLower(target, "http://")
+	authority, rest, ok := cutURL(target)
+	return rest, ok && authority != ""
+}
+
+// cutURL cuts an http or https URL after its host and port: it returns them, and the path and the query.
+// It returns false for another string.
+func cutURL(url string) (string, string, bool) {
+	rest, ok := cutPrefixLower(url, "http://")
 	if !ok {
-		rest, ok = cutPrefixLower(target, "https://")
+		rest, ok = cutPrefixLower(url, "https://")
 	}
 	if !ok {
-		return "", false
+		return "", "", false
 	}
 	n := uint64(len(rest))
 	i := uint64(0)
 	for i < n && rest[i] != '/' && rest[i] != '?' {
 		i++
 	}
-	return rest[i:], i != 0
+	return rest[:i], rest[i:], true
 }
 
 // cutPrefixLower returns what follows prefix in s, if s in lower case starts with prefix.

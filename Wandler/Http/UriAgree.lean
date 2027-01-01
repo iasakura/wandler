@@ -1416,6 +1416,45 @@ theorem isAbsoluteURI_bytes {bs : Bytes} (h : isAbsoluteURI bs = true) :
     · rfl
     · exact hrest b hb
 
+/-- The components of an `absolute-URI` are parts of it, and every one has them. -/
+theorem absoluteURI_components (bs : Bytes) :
+    absoluteURI bs ↔ ∃ scheme authority path query, IsAbsoluteURI bs scheme authority path query := by
+  have hier_iff : ∀ hier, hierPart hier ↔ ∃ authority path, IsHierPart hier authority path := by
+    intro hier
+    constructor
+    · rintro (((⟨sa, p, rfl, ⟨s, a, rfl, hs, ha⟩, hp⟩ | h) | h) | h)
+      · rw [(text_slashes s).1 hs]
+        exact ⟨_, _, .authority ha hp⟩
+      · exact ⟨_, _, .path (.inl (.inl h))⟩
+      · exact ⟨_, _, .path (.inl (.inr h))⟩
+      · exact ⟨_, _, .path (.inr h)⟩
+    · rintro ⟨_, p, h⟩
+      cases h with
+      | @authority a _ ha hp =>
+        exact .inl (.inl (.inl ⟨_, p, rfl, ⟨_, a, rfl, (text_slashes _).2 (by decide), ha⟩, hp⟩))
+      | path h =>
+        rcases h with (h | h) | h
+        · exact .inl (.inl (.inr h))
+        · exact .inl (.inr h)
+        · exact .inr h
+  constructor
+  · rintro ⟨shc, q, rfl, ⟨sc, hier, rfl, ⟨s, c, rfl, hs, hc⟩, hh⟩, hq⟩
+    obtain ⟨authority, path, hh⟩ := (hier_iff hier).1 hh
+    rw [(text_colon c).1 hc]
+    rcases hq with rfl | ⟨qm, qq, rfl, hqm, hqq⟩
+    · rw [List.append_nil]
+      exact ⟨_, _, _, _, .noQuery hs hh⟩
+    · rw [(text_question qm).1 hqm, ← List.append_assoc]
+      exact ⟨_, _, _, _, .query hs hh hqq⟩
+  · rintro ⟨s, authority, path, _, h⟩
+    cases h with
+    | @noQuery _ hier _ _ hs hh =>
+      exact ⟨_, [], by simp, ⟨_, hier, rfl, ⟨s, ascii ":", rfl, hs, (text_colon _).2 (by decide)⟩,
+        (hier_iff hier).2 ⟨_, _, hh⟩⟩, .inl rfl⟩
+    | @query _ hier _ q _ hs hh hq =>
+      exact ⟨_, ascii "?" ++ q, by simp, ⟨_, hier, rfl, ⟨s, ascii ":", rfl, hs, (text_colon _).2 (by decide)⟩,
+        (hier_iff hier).2 ⟨_, _, hh⟩⟩, .inr ⟨ascii "?", q, rfl, (text_question _).2 (by decide), hq⟩⟩
+
 /-! ## Origin form -/
 
 theorem isOriginForm_iff (bs : Bytes) :
@@ -1506,7 +1545,8 @@ theorem isTarget_iff {method target : Bytes} (hm : method ≠ ascii "CONNECT") :
     · rcases (isOriginForm_iff target).1 h with hp | ⟨path, q, rfl, hp, hq⟩
       · exact ⟨_, .origin hm hp⟩
       · exact ⟨_, .originQuery hm hp hq⟩
-    · exact ⟨_, .absolute hm ((absoluteURI_iff target).2 h)⟩
+    · obtain ⟨_, _, _, _, h⟩ := (absoluteURI_components target).1 ((absoluteURI_iff target).2 h)
+      exact ⟨_, .absolute hm h⟩
   · rintro ⟨tree, h⟩
     unfold isTarget
     simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
@@ -1514,7 +1554,8 @@ theorem isTarget_iff {method target : Bytes} (hm : method ≠ ascii "CONNECT") :
     | origin _ hp => exact .inl (.inr ((isOriginForm_iff _).2 (.inl hp)))
     | originQuery _ hp hq =>
       exact .inl (.inr ((isOriginForm_iff _).2 (.inr ⟨_, _, rfl, hp, hq⟩)))
-    | absolute _ hu => exact .inr ((absoluteURI_iff _).1 hu)
+    | absolute _ hu =>
+      exact .inr ((absoluteURI_iff _).1 ((absoluteURI_components _).2 ⟨_, _, _, _, hu⟩))
     | authority hc _ _ => exact absurd hc hm
     | asterisk ho => exact .inl (.inl ⟨ho, rfl⟩)
 
