@@ -1,36 +1,65 @@
 package main
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestDecide(t *testing.T) {
+func TestCharge(t *testing.T) {
 	var record strings.Builder
-	p := &provider{delay: time.Second, record: &record, orders: map[[2]string]*order{}}
+	p := &provider{key: "k", delay: time.Second, record: &record, orders: map[[2]string]*order{}}
+	s := httptest.NewServer(p.handler())
+	defer s.Close()
+	const paid, declined = `{"state":"paid"}`, `{"state":"declined"}`
 	for _, c := range []struct {
-		line   string
-		answer string
-		delay  time.Duration
+		path, key, body string
+		status          int // 0 if there is no whole response
+		answer          string
+		late            bool
 	}{
-		{"charge north a 100\n", "paid\n", 0},
-		{"charge north a 100\n", "paid\n", 0},
-		{"charge south a 7\n", "paid\n", 0},
-		{"charge north b 101\n", "declined\n", 0},
-		{"charge north b 101\n", "declined\n", 0},
-		{"charge north c 102\n", "", 0},
-		{"charge north c 102\n", "paid\n", 0},
-		{"charge north d 103\n", "", 0},
-		{"charge north d 103\n", "paid\n", 0},
-		{"charge north e 104\n", "paid\n", time.Second},
-		{"charge north e 104\n", "paid\n", 0},
-		{"charge north a 101\n", "error\n", 0},
-		{"refund north a 100\n", "error\n", 0},
-		{"\n", "error\n", 0},
+		{"north/a", "k", `{"amount":"100"}`, 201, paid, false},
+		{"north/a", "k", `{"amount":"100"}`, 200, paid, false},
+		{"south/a", "k", `{"amount":"7"}`, 201, paid, false},
+		{"north/b", "k", `{"amount":"101"}`, 201, declined, false},
+		{"north/b", "k", `{"amount":"101"}`, 200, declined, false},
+		{"north/c", "k", `{"amount":"102"}`, 0, "", false},
+		{"north/c", "k", `{"amount":"102"}`, 200, paid, false},
+		{"north/d", "k", `{"amount":"103"}`, 503, "", false},
+		{"north/d", "k", `{"amount":"103"}`, 201, paid, false},
+		{"north/e", "k", `{"amount":"104"}`, 201, paid, true},
+		{"north/e", "k", `{"amount":"104"}`, 200, paid, false},
+		{"north/f", "k", `{"amount":"105"}`, 0, "", false},
+		{"north/f", "k", `{"amount":"105"}`, 200, paid, false},
+		{"north/a", "k", `{"amount":"101"}`, 409, "", false},
+		{"north/g", "wrong", `{"amount":"100"}`, 401, "", false},
+		{"north/g", "k", `{}`, 400, "", false},
+		{"north/g", "k", `100`, 400, "", false},
+		{"north", "k", `{"amount":"100"}`, 404, "", false},
 	} {
-		if answer, delay := p.decide(c.line); answer != c.answer || delay != c.delay {
-			t.Errorf("%q: %q after %v, not %q after %v", c.line, answer, delay, c.answer, c.delay)
+		r, err := http.NewRequest("PUT", s.URL+"/charges/"+c.path, strings.NewReader(c.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer "+c.key)
+		r.Close = true // otherwise the client asks again when a connection closes without a response
+		start := time.Now()
+		status, answer := 0, ""
+		if resp, err := http.DefaultClient.Do(r); err == nil {
+			body, err := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if err == nil {
+				status, answer = resp.StatusCode, string(body)
+			}
+		}
+		if status != c.status || c.answer != "" && answer != c.answer {
+			t.Errorf("%s %s: %d %q, not %d %q", c.path, c.body, status, answer, c.status, c.answer)
+		}
+		if late := time.Since(start) >= time.Second; late != c.late {
+			t.Errorf("%s %s: late = %v", c.path, c.body, late)
 		}
 	}
 	var charged, mismatches []string
@@ -43,7 +72,7 @@ func TestDecide(t *testing.T) {
 		}
 	}
 	if got, want := strings.Join(charged, ", "),
-		"north a 100, south a 7, north c 102, north d 103, north e 104"; got != want {
+		"north a 100, south a 7, north c 102, north d 103, north e 104, north f 105"; got != want {
 		t.Errorf("charged %s, not %s", got, want)
 	}
 	if got, want := strings.Join(mismatches, ", "), "north a 101"; got != want {

@@ -62,7 +62,7 @@ def ClocksWithin (skew : Seconds) (timeOf : ReqId → Seconds) (history : List E
 /-! ## From what clients see to the run -/
 
 section proofs
-variable {settings : Settings} {provider : Bytes}
+variable {settings : Settings} {provider : Provider}
   {trace : List (TraceItem (app settings provider))}
   {state : AppState} {pending : (app settings provider).Pending}
   {requestId : ReqId} {request : Request} {answer : Response}
@@ -204,7 +204,7 @@ theorem turned_away_acts (run : (app settings provider).Run trace state pending)
       obtain ⟨stateBefore, did⟩ := did_of_performed happened
       cases refused_of_status status
       exact .inr ⟨_, _, stateBefore, rfl, did⟩
-    | settles _ _ _ _ settles =>
+    | settles _ _ _ _ _ settles =>
       cases settles with
       | start => unfold Shop.answer act at isResponse; cases isResponse
       | failed => cases isResponse; cases status
@@ -293,7 +293,7 @@ end proofs
 /-! ## The theorems -/
 
 section theorems
-variable {settings : Settings} {provider : Bytes} {history : List Event} {exchanges : List Exchange}
+variable {settings : Settings} {provider : Provider} {history : List Event} {exchanges : List Exchange}
 
 /-- Every token that a user got is from such a login: its answer shows a time. -/
 theorem login_shows_time (serves : Serves settings provider history exchanges) {user : UserName}

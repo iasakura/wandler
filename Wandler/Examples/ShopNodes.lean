@@ -4,7 +4,7 @@ Every execution of the shop, on several nodes that may run different versions of
 The theorems are about any number of processes, the nodes, which use one database, and each of which
 may crash and start again at any time (`ServiceExecutionOf`, Wandler/Service/Machine.lean). They do
 not mention Iris. `Version provider lifetime program settings` says which nodes there may be: each
-runs `cmd/shop` or its first version, `cmd/shopv1`, with settings that name the payment provider at
+runs `cmd/shop` or its first version, `cmd/shopv1`, with settings that name the payment provider
 `provider` and let a session last for `lifetime` seconds. The nodes may differ in all other settings,
 such as the address that they listen on.
 
@@ -79,9 +79,10 @@ variable [GoGlobalContext] [lctx : GoLocalContext]
 /-! ## The nodes -/
 
 /-- A node of the shop runs `program` with `settings`. The program is `cmd/shop` or its first
-version, `cmd/shopv1`, and with these settings it asks the payment provider at `provider` and lets a
-session last for `lifetime` seconds. Nothing is said of the other settings, such as `listen`. -/
-inductive Version (provider : Bytes) (lifetime : Shop.Seconds) :
+version, `cmd/shopv1`, and with these settings it asks the payment provider `provider`, which is an
+address and a key, and lets a session last for `lifetime` seconds. Nothing is said of the other
+settings, such as `listen`. -/
+inductive Version (provider : Shop.Provider) (lifetime : Shop.Seconds) :
     (program : Expr) → (settings : Settings) → Prop
   | current {settings : Settings} : providerOf settings = provider → lifetimeOf settings = lifetime →
       Version provider lifetime program settings
@@ -89,14 +90,14 @@ inductive Version (provider : Bytes) (lifetime : Shop.Seconds) :
       Version provider lifetime shopv1.program settings
 
 /-- Some nodes of the shop can run so, all with one database, which holds `store` at first, and with
-the payment provider at `provider` and sessions that last for `lifetime` seconds. Each runs one of
+the payment provider `provider` and sessions that last for `lifetime` seconds. Each runs one of
 the versions, and each may crash and start again at any time. Nothing is said of their clocks. -/
-def ShopExecution (provider : Bytes) (lifetime : Shop.Seconds) (store : KvStore)
+def ShopExecution (provider : Shop.Provider) (lifetime : Shop.Seconds) (store : KvStore)
     (history : List NetEvent) (dialed : List DialEvent) (system : DistCfg) : Prop :=
   ServiceExecutionOf (Version provider lifetime) store history dialed system
 
 /-- The executions in which all nodes run `cmd/shop` are among them. -/
-theorem ShopExecution.of_current {provider : Bytes} {lifetime : Shop.Seconds} {store : KvStore}
+theorem ShopExecution.of_current {provider : Shop.Provider} {lifetime : Shop.Seconds} {store : KvStore}
     {history : List NetEvent} {dialed : List DialEvent} {system : DistCfg}
     (execution : ServiceExecution program
       (fun settings => providerOf settings = provider ∧ lifetimeOf settings = lifetime)
@@ -109,7 +110,7 @@ theorem ShopExecution.of_current {provider : Bytes} {lifetime : Shop.Seconds} {s
 
 /-- Any such nodes can start together, with any database: `nodes` has the program and the settings
 of each. -/
-theorem nodes_start {provider : Bytes} {lifetime : Shop.Seconds} (store : KvStore)
+theorem nodes_start {provider : Shop.Provider} {lifetime : Shop.Seconds} (store : KvStore)
     (nodes : List (Expr × Settings))
     (versions : ∀ node ∈ nodes, Version provider lifetime node.1 node.2) :
     ∃ system : DistCfg, ShopExecution provider lifetime store [] [] system ∧
@@ -139,22 +140,23 @@ def listenOn (address : Bytes) : Settings := fun name => if name = go!"listen" t
 /-- Two nodes may run different versions and listen on different addresses. So all that is said of
 the executions of the shop is said of such nodes, too. -/
 theorem nodes_may_differ (store : KvStore) (address address' : Bytes) :
-    ∃ system : DistCfg, ShopExecution (ascii "localhost:8081") 43200 store [] [] system ∧
+    ∃ system : DistCfg, ShopExecution shopv1.provider 43200 store [] [] system ∧
       system.nodes.map (fun node => (node.1, extLocal settingsExt node.2.world)) =
         [([shopv1.program], listenOn address), ([program], listenOn address')] :=
   nodes_start store [(shopv1.program, listenOn address), (program, listenOn address')] (by
     simp only [List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true, and_true]
-    exact ⟨.first rfl rfl, .current (by simp [providerOf, listenOn]) (by simp [lifetimeOf, listenOn])⟩)
+    exact ⟨.first rfl rfl, .current (by simp [providerOf, listenOn, shopv1.provider])
+      (by simp [lifetimeOf, listenOn])⟩)
 
 /-! ## What is proved of a version -/
 
 /-- `program`, started with `settings`, is proved to do what the model of the shop says, with the
-payment provider at `provider` and sessions that last for `lifetime` seconds. The proof uses only
+payment provider `provider` and sessions that last for `lifetime` seconds. The proof uses only
 what all nodes share, whatever programs they run: the connections of clients are served as the model
 says (`httpInv`, `isApp`), connections to others are opened for calls of the model, of its requests
 and of its jobs (`callsMade`), and the database holds the state of the model (`inDatabase`). It is
 for any users and any state at first. -/
-def Implements (provider : Bytes) (lifetime : Shop.Seconds) (program : Expr)
+def Implements (provider : Shop.Provider) (lifetime : Shop.Seconds) (program : Expr)
     (settings : Settings) : Prop :=
   ∀ users : Shop.Settings, users.lifetime = lifetime →
     ∀ (initial : Shop.State) [hG : HeapGS .hasLC serverGF] (names : JobNames),
@@ -166,7 +168,7 @@ def Implements (provider : Bytes) (lifetime : Shop.Seconds) (program : Expr)
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }}
 
 /-- Both versions are proved for the same model. -/
-theorem Version.implements [go.Semantics] [shop.Assumptions] [shopv1.Assumptions] {provider : Bytes}
+theorem Version.implements [go.Semantics] [shop.Assumptions] [shopv1.Assumptions] {provider : Shop.Provider}
     {lifetime : Shop.Seconds} {program : Expr} {settings : Settings}
     (version : Version provider lifetime program settings) :
     Implements provider lifetime program settings := by
@@ -184,7 +186,7 @@ theorem Version.implements [go.Semantics] [shop.Assumptions] [shopv1.Assumptions
 /-! ## Every execution -/
 
 section any
-variable {provider : Bytes} {lifetime : Shop.Seconds} {versions : Expr → Settings → Prop}
+variable {provider : Shop.Provider} {lifetime : Shop.Seconds} {versions : Expr → Settings → Prop}
   {users : Shop.Settings} {initial : Shop.State} {store : KvStore} {history : List NetEvent}
   {dialed : List DialEvent} {system : DistCfg}
 
@@ -223,7 +225,7 @@ theorem versions_serve
 
 end any
 
-variable [go.Semantics] [shop.Assumptions] [shopv1.Assumptions] {provider : Bytes}
+variable [go.Semantics] [shop.Assumptions] [shopv1.Assumptions] {provider : Shop.Provider}
   {lifetime : Shop.Seconds} {store : KvStore} {history : List NetEvent} {dialed : List DialEvent}
   {system : DistCfg}
 

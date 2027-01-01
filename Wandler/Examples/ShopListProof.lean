@@ -102,7 +102,7 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.examples.shop.Assumptions]
-variable (settings : Shop.Settings) (provider : Bytes) (initial : Shop.State) (names : JobNames)
+variable (settings : Shop.Settings) (provider : Shop.Provider) (initial : Shop.State) (names : JobNames)
 
 /-- `pageOf` reads the query of the request as the model does. -/
 theorem wp_pageOf (r : Loc) (request : Wandler.Request) :

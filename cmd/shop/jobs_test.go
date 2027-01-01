@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"io"
 	"net"
 	"net/http"
@@ -85,21 +84,13 @@ func TestJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				line, _ := bufio.NewReader(c).ReadString('\n')
-				if line == "charge north k1 5\n" {
-					io.WriteString(c, "paid\n")
-				}
-			}()
+	go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PUT" && r.URL.Path == "/charges/north/k1" && r.Header.Get("Authorization") == "Bearer demo" {
+			io.WriteString(w, `{"state":"paid"}`)
+		} else {
+			w.WriteHeader(503)
 		}
-	}()
+	}))
 	await("the outcome", func() bool { return send("GET", "/orders/k1", "") == "paid 5\n" })
 	if got := send("GET", "/orders/k2", ""); got != "placed 5\n" {
 		t.Errorf("the order that the provider does not answer is %q", got)

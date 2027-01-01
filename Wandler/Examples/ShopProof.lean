@@ -18,6 +18,7 @@ public import Wandler.Examples.DocsProof
 public import Wandler.Examples.ShopTransactions
 public import Wandler.Proof.Clock
 public import Wandler.Proof.Health
+public import Wandler.Proof.Json.Value
 public import Wandler.Proof.Number
 public import Wandler.Proof.Observe
 public import Wandler.Proof.Retry
@@ -53,7 +54,7 @@ instance get_isPkgInit_wf_inst :
 
 /-! ## What a `Server` is -/
 
-variable (settings : Shop.Settings) (provider : Bytes) (initial : Shop.State) (names : JobNames)
+variable (settings : Shop.Settings) (provider : Shop.Provider) (initial : Shop.State) (names : JobNames)
 
 /-- The application that the server follows. -/
 abbrev app : Wandler.App := Shop.app settings provider initial
@@ -93,11 +94,16 @@ def serverRoutes (s : Loc) :
       method go!"serveList", method go!"serveHealth"]
     (Shop.routes provider)
 
+/-- `p` has the address and the key of `provider`. The model does not say whether there is TLS: the record of
+the connections has what is inside. -/
+def Provider.Is (p : Provider) (provider : Shop.Provider) : Prop :=
+  p.Address' = provider.address ∧ p.Key' = provider.key
+
 /-- `s` is a server for the model whose state is in the database. -/
 def isServer (s : Loc) : IProp GF :=
   iprop(∃ (server : Server),
     "#Hs" ∷ s ↦□ server ∗
-    "%Hprovider" ∷ ⌜server.provider' = provider⌝ ∗
+    "%Hprovider" ∷ ⌜server.provider'.Is provider⌝ ∗
     "%Hlifetime" ∷ ⌜uint.nat server.lifetime' = settings.lifetime ∧ settings.lifetime < 2 ^ 63⌝ ∗
     "#HnewToken" ∷ examples.docs.isTokenSource server.newToken' ∗
     "#Hstop" ∷ isStop server.stop' ∗
@@ -135,7 +141,7 @@ theorem isServer_newToken (s : Loc) :
 
 theorem isServer_provider (s : Loc) :
     ⊢ isServer (GF := GF) settings provider initial names s -∗
-      ∃ server : Server, s ↦□ server ∗ ⌜server.provider' = provider⌝ := by
+      ∃ server : Server, s ↦□ server ∗ ⌜server.provider'.Is provider⌝ := by
   iintro #Hserver
   unfold isServer
   iNamed Hserver

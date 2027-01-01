@@ -1,9 +1,9 @@
 /-
 The program `cmd/shopv1/main.go`, the first version of `cmd/shop`. It asks the payment provider at
-`localhost:8081`, and a session lasts 12 hours, whatever its settings are. This file has the proof
-about it (`wp_program`), with the same model and the same invariants as the one about `cmd/shop`
-(`Wandler/Examples/ShopServer.lean`). What follows for services that run both versions at a time is
-in `Wandler/Examples/ShopNodes.lean`.
+`localhost:8081` with the key `demo`, and a session lasts 12 hours, whatever its settings are. This file
+has the proof about it (`wp_program`), with the same model and the same invariants as the one about
+`cmd/shop` (`Wandler/Examples/ShopServer.lean`). What follows for services that run both versions at a
+time is in `Wandler/Examples/ShopNodes.lean`.
 -/
 module
 
@@ -21,8 +21,10 @@ open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
 
 namespace github_com.iasakura.wandler.cmd.shopv1
 
-/-- The address of the payment provider, which is fixed in this version. -/
-def provider : Bytes := ascii "localhost:8081"
+/-- The payment provider, which is fixed in this version. -/
+def provider : Shop.Provider where
+  address := ascii "localhost:8081"
+  key := ascii "demo"
 
 /-- How many seconds a session lasts, which is fixed in this version. -/
 def lifetime : Shop.Seconds := 43200
@@ -173,8 +175,7 @@ theorem wp_main (lasts : lifetime = settings.lifetime) :
     wp_apply wp_waitForBalancers
     wp_apply wandler.wp_CloseListener
     ipureintro; simp
-  rw [show go!"localhost:8081" = provider from rfl]
-  wp_apply examples.shop.wp_New settings provider initial names (W64 43200) (functions newToken [])
+  wp_apply examples.shop.wp_New settings provider initial names _ ⟨rfl, rfl⟩ (W64 43200) (functions newToken [])
     (functions halt []) health (by rw [← lasts]; decide) $$ [] as %s #Hserver
   · iframe #
     isplit
@@ -234,6 +235,8 @@ def table (package : GoString) : IProp GF :=
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv.retry
   else if package = pkg_id.github_com.iasakura.wandler.clock then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.clock
+  else if package = pkg_id.github_com.iasakura.wandler.json then
+    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.json
   else if package = pkg_id.time then isPkgInit (PROP := IProp GF) pkg_id.time
   else if package = pkg_id.errors then isPkgInit (PROP := IProp GF) pkg_id.errors
   else if package = pkg_id.internal.reflectlite then
@@ -267,6 +270,7 @@ theorem table_ok :
   have h5 : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv = isPkgInit _ := rfl
   have retry : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv.retry = isPkgInit _ := rfl
   have clock : table (GF := GF) pkg_id.github_com.iasakura.wandler.clock = isPkgInit _ := rfl
+  have json : table (GF := GF) pkg_id.github_com.iasakura.wandler.json = isPkgInit _ := rfl
   have time : table (GF := GF) pkg_id.time = isPkgInit _ := rfl
   have errors : table (GF := GF) pkg_id.errors = isPkgInit _ := rfl
   have reflectlite : table (GF := GF) pkg_id.internal.reflectlite = isPkgInit _ := rfl

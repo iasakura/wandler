@@ -4,6 +4,7 @@ module
 public import Perennial.Proof.ProofPrelude
 public import Wandler.GeneratedProof.github_com.iasakura.wandler
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.clock
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.json
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv.retry
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.observe
@@ -21,6 +22,80 @@ namespace Perennial
 open Iris Iris.BI
 noncomputable section
 namespace github_com.iasakura.wandler.examples.shop
+
+namespace Provider
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.examples.shop.Assumptions]
+
+noncomputable instance Provider_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.examples.shop.Provider where
+  typedPointstoDef l v dq := iprop(
+    "Address" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"Address" l) v.Address' dq ∗
+    "TLS" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"TLS" l) v.TLS' dq ∗
+    "Key" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"Key" l) v.Key' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance Provider_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.examples.shop.Provider github_com.iasakura.wandler.examples.shop.Provider.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance Provider_access_load_Address (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Provider) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"Address" l) v.Address' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"Address" l) v.Address' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Provider_access_store_Address (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Provider) (Address' : GoString) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"Address" l) v.Address' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"Address" l) Address' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with Address' := Address' } : github_com.iasakura.wandler.examples.shop.Provider) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Provider_access_load_TLS (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Provider) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"TLS" l) v.TLS' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"TLS" l) v.TLS' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Provider_access_store_TLS (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Provider) (TLS' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"TLS" l) v.TLS' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"TLS" l) TLS' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with TLS' := TLS' } : github_com.iasakura.wandler.examples.shop.Provider) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Provider_access_load_Key (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Provider) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"Key" l) v.Key' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"Key" l) v.Key' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Provider_access_store_Key (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Provider) (Key' : GoString) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"Key" l) v.Key' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Provider go!"Key" l) Key' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with Key' := Key' } : github_com.iasakura.wandler.examples.shop.Provider) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end Provider
 
 namespace Server
 section def_
@@ -72,7 +147,7 @@ noncomputable instance Server_access_load_provider (l : Loc) (v : github_com.ias
  by
   solve_pointsto_access_struct
 
-noncomputable instance Server_access_store_provider (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Server) (provider' : GoString) :
+noncomputable instance Server_access_store_provider (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Server) (provider' : github_com.iasakura.wandler.examples.shop.Provider) :
     AccessStrict (PROP := IProp GF)
       (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"provider" l) v.provider' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"provider" l) provider' (DFrac.own 1))
