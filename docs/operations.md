@@ -588,7 +588,9 @@ them at the same time. So a proxy that speaks HTTP/2 to the nodes needs few conn
 
 **Responses in parts (`Flush`).** The client gets a part when the handler sends it, if the proxy
 does not hold it back. For such a service, the limits of time of the proxy are about the pause
-between two parts. Only HTTP/1.1 has this.
+between two parts. Over HTTP/2 a client, or the proxy, says how much may leave. If it lets nothing of a
+part leave for more than a minute, the node resets the stream, and the handler hears that the client is
+gone.
 
 **A record of responses and metrics (`Config.Log`, `observe`).** The server calls the function `Log` for
 each response. `observe.Print` writes a line to the standard error, so the log is not empty any more.
