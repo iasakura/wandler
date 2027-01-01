@@ -84,49 +84,56 @@ def reading (state : State hpack.Table) : Reading hpack.Table := { state, prefac
 
 /-- The client's SETTINGS frame has arrived. The server owes an acknowledgement. -/
 def started : State hpack.Table :=
-  { State.initial hpack with clientStarted := true, unacknowledged := [4096] }
+  { State.initial hpack with
+    client := { (State.initial hpack).client with started := true, settings := [{}] } }
 
 /-- The request has arrived on stream 1. -/
 def asked : State hpack.Table :=
-  { started with decoder := c31Table, lastStream := 1 }.setStream 1
-    (some ⟨.ended (ascii "GET"), .none, 65535⟩)
+  { started with
+    client :=
+      { started.client with decoder := c31Table, lastStream := 1 }.setRequest 1
+        (.ended (ascii "GET")) }
 
 /-- The server's SETTINGS frame has left. -/
-def served : State hpack.Table := { asked with serverStarted := true }
+def served : State hpack.Table := { asked with server := { asked.server with started := true } }
 
 /-- The server has acknowledged the client's settings. -/
-def acknowledged : State hpack.Table := { served with unacknowledged := [], encoderLimit := 4096 }
+def acknowledged : State hpack.Table :=
+  { served with server := { served.server with acknowledged := 1 } }
 
 def settingsOctets : Bytes := (Frame.settings []).encode
 def requestOctets : Bytes := (Frame.headers 1 true true none c31 none).encode
 def responseOctets : Bytes := (Frame.headers 1 true true none c51 none).encode
 
-/-! What each piece does, by the rules of `Receives` and `Sends`. -/
+/-! What each piece does, by the rules of `Receives` and `Sends`. A piece of the client gives the
+next client's side, and a piece of the server the next server's side. -/
 
 theorem settings_receives :
-    Receives hpack (State.initial hpack) (.frame (.settings [])) (.next started none) :=
-  Receives.settings (client := {}) rfl (fun _ _ h => nomatch h)
+    Receives hpack (State.initial hpack) (.frame (.settings [])) (.next started.client none) :=
+  Receives.settings (next := {}) rfl
 
 theorem request_receives :
-    Receives hpack started (.block 1 true c31) (.next asked (some (1, some get))) :=
+    Receives hpack started (.block 1 true c31) (.next asked.client (some (1, some get))) :=
   Receives.opensAndEnds (state := started) (stream := 1) (fields := c31Fields)
     (decoder := c31Table) (request := some get)
-    rfl c31_isFieldBlock (by decide) (by decide) (fun _ h => nomatch h)
-    ⟨c31_isRequest, get_supported⟩
+    rfl c31_isFieldBlock (by decide) (by decide) ⟨c31_isRequest, get_supported⟩
 
-theorem settings_sends : Sends hpack asked (.frame (.settings [])) served none := Sends.settings
+theorem settings_sends : Sends hpack asked (.frame (.settings [])) served.server [] :=
+  Sends.settings (fun _ h => nomatch h)
 
-theorem acknowledgement_sends : Sends hpack served (.frame .settingsAck) acknowledged none :=
-  Sends.settingsAck (size := 4096) (rest := []) rfl rfl
+theorem acknowledgement_sends :
+    Sends hpack served (.frame .settingsAck) acknowledged.server [] :=
+  Sends.settingsAck rfl (by decide)
 
 theorem response_sends :
-    ∃ closed, Sends hpack acknowledged (.block 1 true c51) closed (some (1, found)) ∧
-      closed.Closed 1 :=
-  ⟨_, Sends.responseWithoutContent (state := acknowledged) (identifier := 1)
-    (fields := c51Fields) (encoder := c51Table)
-    (stream := ⟨.ended (ascii "GET"), .none, 65535⟩) rfl rfl rfl trivial c51_isFieldBlock
+    ∃ answered, Sends hpack acknowledged (.block 1 true c51) answered
+        [(1, .head 302 found.fields), (1, .ended found)] ∧
+      answered.responses 1 = .ended :=
+  ⟨_, Sends.responseWithoutContent (state := acknowledged) (stream := 1)
+    (method := ascii "GET") (fields := c51Fields) (encoder := c51Table) rfl
+    ⟨by decide, ⟨.ended (ascii "GET"), rfl, trivial, rfl⟩, by decide⟩ rfl c51_isFieldBlock
     c51_isResponse,
-    by decide, rfl⟩
+    rfl⟩
 
 /-! What the octets of each frame do. -/
 
@@ -165,7 +172,7 @@ theorem acknowledgement_step (connection : Conn) :
 theorem response_step (connection : Conn) :
     ((reading acknowledged).send hpack connection responseOctets).2 =
       [.resp ⟨connection, 1⟩ found] := by
-  obtain ⟨closed, sends, _⟩ := response_sends
+  obtain ⟨answered, sends, _⟩ := response_sends
   have maySend : MaySend acknowledged (.headers 1 true true none c51 none) :=
     ⟨⟨by decide, by decide, trivial, fun _ h => nomatch h⟩, by decide +kernel⟩
   exact congrArg Prod.snd
@@ -314,9 +321,52 @@ def twoRequests : Bytes :=
 #guard (h2Run [.recv 7 twoRequests, .send 7 (settingsOctets ++ hex "000000 04 00 80000000")]
     ).getLast? = some (.junk ⟨7, 0⟩)
 
--- 6.4: a stream that the client resets gets no response.
+-- 6.4: the client resets a stream whose request has arrived. The server may still answer it: it
+-- may not have read the RST_STREAM frame yet ("Where the rules are lenient" in `Connection.lean`).
 #guard (h2Run [.recv 7 (twoRequests ++ (Frame.rstStream 1 8).encode),
-    .send 7 (settingsOctets ++ headers 1 true (ok ""))]).getLast? = some (.junk ⟨7, 0⟩)
+    .send 7 (settingsOctets ++ headers 1 true (ok ""))]).getLast? =
+  some (.resp ⟨7, 1⟩ ⟨200, [defaultType], []⟩)
+-- A stream that the client resets before its request is complete has no request. A response on
+-- it is junk.
+#guard h2Run
+    [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 false post ++
+      (Frame.rstStream 1 8).encode ++ (Frame.data 1 true (ascii "hi") none).encode),
+      .send 7 (settingsOctets ++ headers 1 true (ok ""))] =
+  [.junk ⟨7, 0⟩]
+-- A stream that the server has reset: a request that is complete after that does not arrive.
+#guard h2Run
+    [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 false post),
+      .send 7 (settingsOctets ++ (Frame.rstStream 1 7).encode),
+      .recv 7 (Frame.data 1 true (ascii "hi") none).encode] = []
+
+/-- A SETTINGS frame of the client with SETTINGS_INITIAL_WINDOW_SIZE = 0: the server may send no
+content. -/
+def noWindow : Bytes := (Frame.settings [(4, 0)]).encode
+
+-- 6.5.3: the settings of the client bind the server when it has acknowledged them. Before that,
+-- it may send content as before.
+#guard (h2Run
+    [.recv 7 (oneRequest "GET" ++ noWindow),
+      .send 7 (settingsOctets ++ headers 1 false (ok "b") ++
+        (Frame.data 1 true (ascii "b") none).encode)]).getLast? =
+  some (.resp ⟨7, 1⟩ ⟨200, [defaultType], ascii "b"⟩)
+-- After the acknowledgement of both SETTINGS frames of the client, content is junk.
+#guard (h2Run
+    [.recv 7 (oneRequest "GET" ++ noWindow),
+      .send 7 (settingsOctets ++ Frame.settingsAck.encode ++ Frame.settingsAck.encode ++
+        headers 1 false (ok "b") ++ (Frame.data 1 true (ascii "b") none).encode)]).getLast? =
+  some (.junk ⟨7, 0⟩)
+-- An acknowledgement of settings that have not arrived is junk.
+#guard (h2Run
+    [.recv 7 (oneRequest "GET"),
+      .send 7 (settingsOctets ++ Frame.settingsAck.encode ++ Frame.settingsAck.encode)]
+    ).getLast? = some (.junk ⟨7, 0⟩)
+-- 3.4: the server may announce SETTINGS_MAX_CONCURRENT_STREAMS, and no setting that changes what
+-- a frame of the client means.
+#guard h2Run [.recv 7 (oneRequest "GET"), .send 7 (Frame.settings [(3, 100)]).encode] =
+  [.req ⟨7, 1⟩ ⟨ascii "GET", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩]
+#guard (h2Run [.recv 7 (oneRequest "GET"), .send 7 (Frame.settings [(5, 32768)]).encode]
+    ).getLast? = some (.junk ⟨7, 0⟩)
 
 -- Two connections do not see each other.
 #guard h2Run

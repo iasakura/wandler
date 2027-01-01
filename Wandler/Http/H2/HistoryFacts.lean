@@ -90,29 +90,19 @@ theorem readingsAfter_snoc (history : List NetEvent) (event : NetEvent) :
 /-! ## What the state knows of the history -/
 
 /-- What the state of the connection `connection` knows of its part of the history `H`: the
-requests that have arrived on it and the responses that have left on it. The history keeps every
-stream, and the state only those that are neither idle nor closed (`State.streams`), so the two
-agree in this way. -/
+requests that have arrived on it and the responses that have left on it. -/
 structure Tracks (connection : Conn) (state : State Table) (H : List Event) : Prop where
-  /-- 5.1.1: the client has opened every stream of the table. -/
-  known : ∀ identifier stream, state.streams identifier = some stream →
-    identifier ≤ state.lastStream
-  /-- A request has arrived only on a stream that the client has opened. So it has not on a stream
-  that is idle. -/
-  arrivedKnown : ∀ identifier, Arrived H ⟨connection, identifier⟩ →
-    identifier ≤ state.lastStream
-  /-- A request that has arrived is not still under way. -/
-  arrivedOver : ∀ identifier stream fields content, Arrived H ⟨connection, identifier⟩ →
-    state.streams identifier = some stream → stream.request ≠ .started fields content
-  /-- A request that the state says has arrived is in the history. -/
-  arrived : ∀ identifier stream, state.streams identifier = some stream →
-    stream.request.Arrived → Arrived H ⟨connection, identifier⟩
-  /-- A response has left only on a stream that the client has opened. -/
-  respondedKnown : ∀ identifier, Responded H ⟨connection, identifier⟩ →
-    identifier ≤ state.lastStream
-  /-- A response that has left has ended. -/
-  respondedOver : ∀ identifier stream, Responded H ⟨connection, identifier⟩ →
-    state.streams identifier = some stream → stream.response = .ended
+  /-- 5.1.1: the client has opened every stream that has a request. -/
+  opened : ∀ stream request, state.client.requests stream = some request →
+    stream ≤ state.client.lastStream
+  /-- A request that is in the history has arrived, by the state. -/
+  arrived : ∀ stream, Arrived H ⟨connection, stream⟩ →
+    ∃ request, state.client.requests stream = some request ∧ request.Arrived
+  /-- A request that the server may answer is in the history. -/
+  answers : ∀ stream method, state.Answers stream method → Arrived H ⟨connection, stream⟩
+  /-- A response is in the history exactly if it has ended, by the state. -/
+  responded : ∀ stream,
+    Responded H ⟨connection, stream⟩ ↔ state.server.responses stream = .ended
 
 theorem responded_append {H H' : List Event} {i : ReqId} :
     Responded (H ++ H') i ↔ Responded H i ∨ Responded H' i := by
@@ -125,224 +115,6 @@ theorem responded_append {H H' : List Event} {i : ReqId} :
     · exact ⟨v, .inl h⟩
     · exact ⟨v, .inr h⟩
 
-/-- A connection that is accepted, and a history without events. -/
-theorem tracks_initial (hpack : Compression) (connection : Conn) :
-    Tracks connection (State.initial hpack) [] where
-  known _ _ h := by cases h
-  arrivedKnown _ h := by rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
-  arrivedOver _ _ _ _ h := by rcases h with ⟨_, h⟩ | ⟨_, h⟩ <;> cases h
-  arrived _ _ h := by cases h
-  respondedKnown _ h := by obtain ⟨_, h⟩ := h; cases h
-  respondedOver _ _ h := by obtain ⟨_, h⟩ := h; cases h
-
-/-- One step of a connection keeps `Tracks`, if the state and the new events change together: the
-last stream does not go down; a stream of the new table is not above it; a request is under way
-only if it was, or on a stream that was above the last stream; a request has arrived only if it
-had, or if it arrives with the new events; a response that had ended has ended; a stream that is
-new in the table was above the last stream; and what arrives and leaves with the new events is
-over in the new state. -/
-theorem Tracks.step {connection : Conn} {state next : State Table} {H new : List Event}
-    (old : Tracks connection state H) (last : state.lastStream ≤ next.lastStream)
-    (streams : ∀ identifier after, next.streams identifier = some after →
-      identifier ≤ next.lastStream ∧
-      (∀ fields content, after.request = .started fields content →
-        (∃ before fields' content', state.streams identifier = some before ∧
-          before.request = .started fields' content') ∨ state.lastStream < identifier) ∧
-      (after.request.Arrived →
-        (∃ before, state.streams identifier = some before ∧ before.request.Arrived) ∨
-          Arrived new ⟨connection, identifier⟩) ∧
-      (∀ before, state.streams identifier = some before → before.response = .ended →
-        after.response = .ended) ∧
-      (state.streams identifier = none → state.lastStream < identifier))
-    (arrivals : ∀ identifier, Arrived new ⟨connection, identifier⟩ →
-      identifier ≤ next.lastStream ∧
-        ∀ after fields content, next.streams identifier = some after →
-          after.request ≠ .started fields content)
-    (responses : ∀ identifier, Responded new ⟨connection, identifier⟩ →
-      identifier ≤ next.lastStream ∧
-        ∀ after, next.streams identifier = some after → after.response = .ended) :
-    Tracks connection next (H ++ new) where
-  known identifier after isStream := (streams identifier after isStream).1
-  arrivedKnown identifier arrived := by
-    rcases arrived_append.1 arrived with before | now
-    · exact Nat.le_trans (old.arrivedKnown identifier before) last
-    · exact (arrivals identifier now).1
-  arrivedOver identifier after fields content arrived isStream isStarted := by
-    rcases arrived_append.1 arrived with before | now
-    · rcases (streams identifier after isStream).2.1 fields content isStarted with
-        ⟨stream, fields', content', wasStream, wasStarted⟩ | above
-      · exact old.arrivedOver identifier stream fields' content' before wasStream wasStarted
-      · exact Nat.not_lt.2 (old.arrivedKnown identifier before) above
-    · exact (arrivals identifier now).2 after fields content isStream isStarted
-  arrived identifier after isStream hasArrived := by
-    rcases (streams identifier after isStream).2.2.1 hasArrived with ⟨stream, wasStream, had⟩ | now
-    · exact arrived_append.2 (.inl (old.arrived identifier stream wasStream had))
-    · exact arrived_append.2 (.inr now)
-  respondedKnown identifier responded := by
-    rcases responded_append.1 responded with before | now
-    · exact Nat.le_trans (old.respondedKnown identifier before) last
-    · exact (responses identifier now).1
-  respondedOver identifier after responded isStream := by
-    rcases responded_append.1 responded with before | now
-    · cases wasStream : state.streams identifier with
-      | none =>
-        exact absurd ((streams identifier after isStream).2.2.2.2 wasStream)
-          (Nat.not_lt.2 (old.respondedKnown identifier before))
-      | some stream =>
-        exact (streams identifier after isStream).2.2.2.1 stream wasStream
-          (old.respondedOver identifier stream before wasStream)
-    · exact (responses identifier now).2 after isStream
-
-/-! ### Steps of one kind
-
-Most steps of a connection change one stream of the table, or none. -/
-
-/-- A step that takes streams out of the table, and may open streams that it does not put there:
-the client or the server resets a stream (6.4), or the server sends GOAWAY (6.8). -/
-theorem Tracks.remove {connection : Conn} {state next : State Table} {H : List Event}
-    (old : Tracks connection state H) (last : state.lastStream ≤ next.lastStream)
-    (streams : ∀ identifier,
-      next.streams identifier = state.streams identifier ∨ next.streams identifier = none) :
-    Tracks connection next H := by
-  have kept : ∀ identifier after, next.streams identifier = some after →
-      state.streams identifier = some after := fun identifier after isStream => by
-    rcases streams identifier with same | gone
-    · exact same ▸ isStream
-    · rw [gone] at isStream; cases isStream
-  exact
-    { known := fun identifier after isStream =>
-        Nat.le_trans (old.known identifier after (kept _ _ isStream)) last
-      arrivedKnown := fun identifier arrived =>
-        Nat.le_trans (old.arrivedKnown identifier arrived) last
-      arrivedOver := fun identifier after fields content arrived isStream =>
-        old.arrivedOver identifier after fields content arrived (kept _ _ isStream)
-      arrived := fun identifier after isStream => old.arrived identifier after (kept _ _ isStream)
-      respondedKnown := fun identifier responded =>
-        Nat.le_trans (old.respondedKnown identifier responded) last
-      respondedOver := fun identifier after responded isStream =>
-        old.respondedOver identifier after responded (kept _ _ isStream) }
-
-/-- A step that leaves the table as it is. -/
-theorem Tracks.same {connection : Conn} {state next : State Table} {H : List Event}
-    (old : Tracks connection state H) (last : state.lastStream ≤ next.lastStream)
-    (streams : next.streams = state.streams) : Tracks connection next H :=
-  old.remove last fun identifier => .inl (congrFun streams identifier)
-
-/-- Events that are not about the connection change nothing for it. -/
-theorem Tracks.elsewhere {connection : Conn} {state : State Table} {H new : List Event}
-    (old : Tracks connection state H)
-    (arrivals : ∀ identifier, ¬ Arrived new ⟨connection, identifier⟩)
-    (responses : ∀ identifier, ¬ Responded new ⟨connection, identifier⟩) :
-    Tracks connection state (H ++ new) :=
-  old.step (Nat.le_refl _)
-    (fun identifier after isStream =>
-      ⟨old.known identifier after isStream,
-        fun fields content isStarted => .inl ⟨after, fields, content, isStream, isStarted⟩,
-        fun hasArrived => .inl ⟨after, isStream, hasArrived⟩,
-        fun before wasStream ended => Option.some.inj (wasStream.symm.trans isStream) ▸ ended,
-        fun wasNone => by rw [wasNone] at isStream; cases isStream⟩)
-    (fun identifier now => absurd now (arrivals identifier))
-    (fun identifier now => absurd now (responses identifier))
-
-/-- A step that changes one stream of the table, from `before` to `after`. What arrives or leaves
-with the step does so on that stream. -/
-theorem Tracks.change {connection : Conn} {state next : State Table} {H new : List Event}
-    {identifier : Nat} {before after : Stream}
-    (old : Tracks connection state H) (isStream : state.streams identifier = some before)
-    (last : next.lastStream = state.lastStream)
-    (streams : next.streams =
-      fun other => if other = identifier then some after else state.streams other)
-    (started : ∀ fields content, after.request = .started fields content →
-      ∃ fields' content', before.request = .started fields' content')
-    (hasArrived : after.request.Arrived →
-      before.request.Arrived ∨ Arrived new ⟨connection, identifier⟩)
-    (ended : before.response = .ended → after.response = .ended)
-    (arrivals : ∀ other, Arrived new ⟨connection, other⟩ →
-      other = identifier ∧ ∀ fields content, after.request ≠ .started fields content)
-    (responses : ∀ other, Responded new ⟨connection, other⟩ →
-      other = identifier ∧ after.response = .ended) :
-    Tracks connection next (H ++ new) := by
-  have streams : ∀ other, next.streams other =
-      if other = identifier then some after else state.streams other :=
-    fun other => congrFun streams other
-  have known := old.known identifier before isStream
-  refine old.step (Nat.le_of_eq last.symm) (fun other found isFound => ?_)
-    (fun other now => ?_) (fun other now => ?_)
-  · rw [streams] at isFound
-    by_cases here : other = identifier
-    · subst here
-      rw [ite_eq_left rfl] at isFound
-      cases isFound
-      refine ⟨last ▸ known, fun fields content isStarted => ?_, fun arrived => ?_,
-        fun stream wasStream wasEnded => ?_, fun wasNone => ?_⟩
-      · obtain ⟨fields', content', wasStarted⟩ := started fields content isStarted
-        exact .inl ⟨before, fields', content', isStream, wasStarted⟩
-      · exact (hasArrived arrived).imp (fun had => ⟨before, isStream, had⟩) id
-      · cases Option.some.inj (wasStream.symm.trans isStream)
-        exact ended wasEnded
-      · rw [wasNone] at isStream; cases isStream
-    · rw [ite_eq_right here] at isFound
-      exact ⟨last ▸ old.known other found isFound,
-        fun fields content isStarted => .inl ⟨found, fields, content, isFound, isStarted⟩,
-        fun arrived => .inl ⟨found, isFound, arrived⟩,
-        fun stream wasStream wasEnded => Option.some.inj (wasStream.symm.trans isFound) ▸ wasEnded,
-        fun wasNone => by rw [wasNone] at isFound; cases isFound⟩
-  · obtain ⟨rfl, notStarted⟩ := arrivals other now
-    refine ⟨last ▸ known, fun found fields content isFound => ?_⟩
-    rw [streams, ite_eq_left rfl] at isFound
-    cases isFound
-    exact notStarted fields content
-  · obtain ⟨rfl, isEnded⟩ := responses other now
-    refine ⟨last ▸ known, fun found isFound => ?_⟩
-    rw [streams, ite_eq_left rfl] at isFound
-    cases isFound
-    exact isEnded
-
-/-- 5.1.1: a step in which the client opens the stream `identifier`, which was idle. If the step
-puts the stream into the table, it is as `after`. -/
-theorem Tracks.opened {connection : Conn} {state next : State Table} {H new : List Event}
-    {identifier : Nat} {entry : Option Stream}
-    (old : Tracks connection state H) (idle : state.Idle identifier) (client : byClient identifier)
-    (last : next.lastStream = identifier)
-    (streams : next.streams =
-      fun other => if other = identifier then entry else state.streams other)
-    (hasArrived : ∀ after, entry = some after → after.request.Arrived →
-      Arrived new ⟨connection, identifier⟩)
-    (arrivals : ∀ other, Arrived new ⟨connection, other⟩ →
-      other = identifier ∧ ∀ after fields content, entry = some after →
-        after.request ≠ .started fields content)
-    (responses : ∀ other, Responded new ⟨connection, other⟩ →
-      other = identifier ∧ ∀ after, entry = some after → after.response = .ended) :
-    Tracks connection next (H ++ new) := by
-  have streams : ∀ other, next.streams other =
-      if other = identifier then entry else state.streams other :=
-    fun other => congrFun streams other
-  have above : state.lastStream < identifier := idle.2.resolve_left fun server => server client
-  refine old.step (last ▸ Nat.le_of_lt above) (fun other found isFound => ?_)
-    (fun other now => ?_) (fun other now => ?_)
-  · rw [streams] at isFound
-    by_cases here : other = identifier
-    · subst here
-      rw [ite_eq_left rfl] at isFound
-      exact ⟨Nat.le_of_eq last.symm, fun _ _ _ => .inr above,
-        fun arrived => .inr (hasArrived found isFound arrived),
-        fun stream wasStream => (by rw [idle.1] at wasStream; cases wasStream),
-        fun _ => above⟩
-    · rw [ite_eq_right here] at isFound
-      exact ⟨last ▸ Nat.le_of_lt (Nat.lt_of_le_of_lt (old.known other found isFound) above),
-        fun fields content isStarted => .inl ⟨found, fields, content, isFound, isStarted⟩,
-        fun arrived => .inl ⟨found, isFound, arrived⟩,
-        fun stream wasStream wasEnded => Option.some.inj (wasStream.symm.trans isFound) ▸ wasEnded,
-        fun wasNone => by rw [wasNone] at isFound; cases isFound⟩
-  · obtain ⟨rfl, notStarted⟩ := arrivals other now
-    refine ⟨Nat.le_of_eq last.symm, fun found fields content isFound => ?_⟩
-    rw [streams, ite_eq_left rfl] at isFound
-    exact notStarted found fields content isFound
-  · obtain ⟨rfl, isEnded⟩ := responses other now
-    refine ⟨Nat.le_of_eq last.symm, fun found isFound => ?_⟩
-    rw [streams, ite_eq_left rfl] at isFound
-    exact isEnded found isFound
-
 theorem not_arrived_nil {i : ReqId} : ¬ Arrived [] i := by
   rintro (⟨_, h⟩ | ⟨_, h⟩) <;> cases h
 
@@ -350,115 +122,98 @@ theorem not_responded_nil {i : ReqId} : ¬ Responded [] i := by
   rintro ⟨_, h⟩
   cases h
 
-/-- A step that changes one stream of the table, and with which nothing arrives or leaves. -/
-theorem Tracks.changed {connection : Conn} {state next : State Table} {H : List Event}
-    {identifier : Nat} {before after : Stream}
-    (old : Tracks connection state H) (isStream : state.streams identifier = some before)
-    (last : next.lastStream = state.lastStream)
-    (streams : next.streams =
-      fun other => if other = identifier then some after else state.streams other)
-    (started : ∀ fields content, after.request = .started fields content →
-      ∃ fields' content', before.request = .started fields' content')
-    (hasArrived : after.request.Arrived → before.request.Arrived)
-    (ended : before.response = .ended → after.response = .ended) :
-    Tracks connection next H := by
-  have tracked := old.change (new := []) isStream last streams started
-    (fun arrived => .inl (hasArrived arrived)) ended
-    (fun _ now => absurd now not_arrived_nil) (fun _ now => absurd now not_responded_nil)
+/-- A connection that is accepted, and a history without events. -/
+theorem tracks_initial (hpack : Compression) (connection : Conn) :
+    Tracks connection (State.initial hpack) [] where
+  opened _ _ h := by cases h
+  arrived _ h := absurd h not_arrived_nil
+  answers _ _ h := by obtain ⟨_, h, _⟩ := h.arrived; cases h
+  responded _ := ⟨fun h => absurd h not_responded_nil, fun h => by cases h⟩
+
+/-- A step of the client. The requests that had arrived have arrived. A request that the server
+may answer after the step had arrived before it, or arrives with the new events. -/
+theorem Tracks.client {connection : Conn} {state : State Table} {client : ClientSide Table}
+    {H new : List Event} (old : Tracks connection state H)
+    (opened : ∀ stream request, client.requests stream = some request →
+      stream ≤ client.lastStream)
+    (kept : ∀ stream before, state.client.requests stream = some before → before.Arrived →
+      client.requests stream = some before)
+    (fresh : ∀ stream request, client.requests stream = some request → request.Arrived →
+      ¬ state.server.Ignores stream →
+      state.client.requests stream = some request ∨ Arrived new ⟨connection, stream⟩)
+    (arrivals : ∀ stream, Arrived new ⟨connection, stream⟩ →
+      ∃ request, client.requests stream = some request ∧ request.Arrived)
+    (noResponses : ∀ i, ¬ Responded new i) :
+    Tracks connection { state with client } (H ++ new) where
+  opened := opened
+  arrived stream isArrived := by
+    rcases arrived_append.1 isArrived with before | now
+    · obtain ⟨request, isRequest, hasArrived⟩ := old.arrived stream before
+      exact ⟨request, kept stream request isRequest hasArrived, hasArrived⟩
+    · exact arrivals stream now
+  answers stream method answers := by
+    obtain ⟨request, isRequest, hasArrived, isMethod⟩ := answers.arrived
+    rcases fresh stream request isRequest hasArrived answers.heard with was | now
+    · refine arrived_append.2 (.inl (old.answers stream method
+        ⟨fun idle => ?_, ⟨request, was, hasArrived, isMethod⟩, answers.heard⟩))
+      rcases idle with server | above
+      · exact answers.opened (.inl server)
+      · exact Nat.not_lt.2 (old.opened stream request was) above
+    · exact arrived_append.2 (.inr now)
+  responded stream := by
+    rw [responded_append]
+    exact ⟨fun h => h.elim (old.responded stream).1 fun now => absurd now (noResponses _),
+      fun h => .inl ((old.responded stream).2 h)⟩
+
+/-- A step of the client that leaves the requests as they are. -/
+theorem Tracks.sameRequests {connection : Conn} {state : State Table} {client : ClientSide Table}
+    {H : List Event} (old : Tracks connection state H)
+    (last : client.lastStream = state.client.lastStream)
+    (requests : client.requests = state.client.requests) :
+    Tracks connection { state with client } H := by
+  have tracked := old.client (client := client) (new := [])
+    (fun stream request isRequest => last ▸ old.opened stream request (requests ▸ isRequest))
+    (fun stream before isRequest _ => requests ▸ isRequest)
+    (fun stream request isRequest _ _ => .inl (requests ▸ isRequest))
+    (fun stream now => absurd now not_arrived_nil) (fun _ => not_responded_nil)
   rwa [List.append_nil] at tracked
 
-theorem not_arrived_started {fields : List Field} {content : Bytes} :
-    ¬ (RequestState.started fields content).Arrived := id
-
-theorem not_arrived_failed : ¬ RequestState.failed.Arrived := id
-
-/-- 5.1.1: a step in which the client opens a stream that was idle, and on which no request has
-arrived yet. -/
-theorem Tracks.opens {connection : Conn} {state next : State Table} {H : List Event}
-    {identifier : Nat} {after : Stream}
-    (old : Tracks connection state H) (idle : state.Idle identifier) (client : byClient identifier)
-    (last : next.lastStream = identifier)
-    (streams : next.streams =
-      fun other => if other = identifier then some after else state.streams other)
-    (notArrived : ¬ after.request.Arrived) : Tracks connection next H := by
-  have tracked := old.opened (new := []) idle client last streams
-    (fun found isEntry arrived => absurd (Option.some.inj isEntry ▸ arrived) notArrived)
-    (fun _ now => absurd now not_arrived_nil) (fun _ now => absurd now not_responded_nil)
+/-- A step of the client that changes the request of one stream, which had not arrived, to one
+that has not arrived either: the client opens the stream, sends content, or resets it. -/
+theorem Tracks.goesOn {connection : Conn} {state : State Table} {client : ClientSide Table}
+    {H : List Event} {stream : Nat} {request : RequestState} (old : Tracks connection state H)
+    (last : state.client.lastStream ≤ client.lastStream) (isOpened : stream ≤ client.lastStream)
+    (requests : client.requests =
+      fun other => if other = stream then some request else state.client.requests other)
+    (wasNot : ∀ before, state.client.requests stream = some before → ¬ before.Arrived)
+    (notArrived : ¬ request.Arrived) : Tracks connection { state with client } H := by
+  have requests : ∀ other, client.requests other =
+      if other = stream then some request else state.client.requests other :=
+    fun other => congrFun requests other
+  have tracked := old.client (client := client) (new := [])
+    (fun other found isFound => by
+      rw [requests] at isFound
+      by_cases here : other = stream
+      · exact here ▸ isOpened
+      · rw [ite_eq_right here] at isFound
+        exact Nat.le_trans (old.opened other found isFound) last)
+    (fun other before isRequest hasArrived => by
+      rw [requests]
+      by_cases here : other = stream
+      · subst here
+        exact absurd hasArrived (wasNot before isRequest)
+      · rw [ite_eq_right here]
+        exact isRequest)
+    (fun other found isFound hasArrived _ => by
+      rw [requests] at isFound
+      by_cases here : other = stream
+      · rw [ite_eq_left here] at isFound
+        cases isFound
+        exact absurd hasArrived notArrived
+      · rw [ite_eq_right here] at isFound
+        exact .inl isFound)
+    (fun other now => absurd now not_arrived_nil) (fun _ => not_responded_nil)
   rwa [List.append_nil] at tracked
-
-/-- A step that takes one stream out of the table. -/
-theorem Tracks.removed {connection : Conn} {state next : State Table} {H : List Event}
-    {identifier : Nat} (old : Tracks connection state H)
-    (last : next.lastStream = state.lastStream)
-    (streams : next.streams =
-      fun other => if other = identifier then none else state.streams other) :
-    Tracks connection next H :=
-  old.remove (Nat.le_of_eq last.symm) fun other => by
-    simp only [streams]
-    by_cases here : other = identifier
-    · exact .inr (ite_eq_left here)
-    · exact .inl (ite_eq_right here)
-
-/-- 5.1: a stream whose two sides have ended leaves the table. -/
-theorem Tracks.closedIfEnded {connection : Conn} {state : State Table} {H : List Event}
-    {identifier : Nat} {stream : Stream}
-    (tracked : Tracks connection (state.setStream identifier (some stream)) H) :
-    Tracks connection (state.setStream identifier stream.closedIfEnded) H :=
-  tracked.remove (Nat.le_refl _) fun other => by
-    show (if other = identifier then stream.closedIfEnded else state.streams other) =
-        (if other = identifier then some stream else state.streams other) ∨
-      (if other = identifier then stream.closedIfEnded else state.streams other) = none
-    by_cases here : other = identifier
-    · rw [ite_eq_left here, ite_eq_left here]
-      unfold Stream.closedIfEnded
-      split
-      · exact .inr rfl
-      · exact .inl rfl
-    · rw [ite_eq_right here, ite_eq_right here]
-      exact .inl rfl
-
-/-- 6.9.2: a step that changes the streams of the table, but not their requests and responses. -/
-theorem Tracks.windows {connection : Conn} {state next : State Table} {H : List Event}
-    (change : Stream → Stream) (old : Tracks connection state H)
-    (last : next.lastStream = state.lastStream)
-    (streams : next.streams = fun identifier => (state.streams identifier).map change)
-    (request : ∀ stream, (change stream).request = stream.request)
-    (response : ∀ stream, (change stream).response = stream.response) :
-    Tracks connection next H := by
-  have was : ∀ identifier after, next.streams identifier = some after →
-      ∃ before, state.streams identifier = some before ∧ after = change before :=
-    fun identifier after isStream => by
-      simp only [streams] at isStream
-      cases wasStream : state.streams identifier with
-      | none => rw [wasStream] at isStream; cases isStream
-      | some before => rw [wasStream] at isStream; exact ⟨before, rfl, (Option.some.inj isStream).symm⟩
-  exact
-    { known := fun identifier after isStream => by
-        obtain ⟨before, wasStream, rfl⟩ := was identifier after isStream
-        exact last ▸ old.known identifier before wasStream
-      arrivedKnown := fun identifier arrived => last ▸ old.arrivedKnown identifier arrived
-      arrivedOver := fun identifier after fields content arrived isStream isStarted => by
-        obtain ⟨before, wasStream, rfl⟩ := was identifier after isStream
-        exact old.arrivedOver identifier before fields content arrived wasStream
-          ((request before).symm.trans isStarted)
-      arrived := fun identifier after isStream hasArrived => by
-        obtain ⟨before, wasStream, rfl⟩ := was identifier after isStream
-        exact old.arrived identifier before wasStream (request before ▸ hasArrived)
-      respondedKnown := fun identifier responded => last ▸ old.respondedKnown identifier responded
-      respondedOver := fun identifier after responded isStream => by
-        obtain ⟨before, wasStream, rfl⟩ := was identifier after isStream
-        exact (response before).trans (old.respondedOver identifier before responded wasStream) }
-
-/-- 5.4.2: a stream error. -/
-theorem Tracks.failStream {connection : Conn} {state : State Table} {H : List Event}
-    (old : Tracks connection state H) (identifier : Nat) :
-    Tracks connection (state.failStream identifier) H := by
-  unfold State.failStream
-  split
-  · next stream isStream =>
-    exact old.changed isStream rfl rfl (fun _ _ isStarted => nomatch isStarted)
-      (fun arrived => absurd arrived not_arrived_failed) id
-  · exact old
 
 /-! ## What the client sends -/
 
@@ -476,9 +231,14 @@ theorem allowed_arrivedEvent {connection : Conn} {stream : Nat} {request : Optio
     Allowed H (arrivedEvent connection (stream, request)) ↔ ¬ Arrived H ⟨connection, stream⟩ := by
   cases request <;> rfl
 
-theorem arrivedState_ne_started {request : Option Request} {fields : List Field}
-    {content : Bytes} : RequestState.arrived request ≠ .started fields content := by
-  cases request <;> exact nofun
+theorem arrived_arrivedState (request : Option Request) :
+    (RequestState.arrived request).Arrived := by
+  cases request <;> trivial
+
+theorem not_arrived_started {fields : List Field} {content : Bytes} :
+    ¬ (RequestState.started fields content).Arrived := id
+
+theorem not_arrived_failed : ¬ RequestState.failed.Arrived := id
 
 /-- A step with which nothing arrives. -/
 theorem Tracks.quiet {connection : Conn} {next : State Table} {H : List Event}
@@ -488,79 +248,131 @@ theorem Tracks.quiet {connection : Conn} {next : State Table} {H : List Event}
       WfFrom H ((none : Option (Nat × Option Request)).toList.map (arrivedEvent connection)) :=
   ⟨by simpa using tracked, trivial⟩
 
-variable {hpack : Compression}
+/-- A step of the client with which the message of a stream ends. The request arrives, unless
+the server has said that it does not answer the stream, and it has a name that no request before
+it has. -/
+theorem Tracks.ends {connection : Conn} {state : State Table} {client : ClientSide Table}
+    {H : List Event} {stream : Nat} {request : Option Request} (old : Tracks connection state H)
+    (last : state.client.lastStream ≤ client.lastStream) (isOpened : stream ≤ client.lastStream)
+    (requests : client.requests =
+      fun other => if other = stream then some (.arrived request) else state.client.requests other)
+    (wasNot : ∀ before, state.client.requests stream = some before → ¬ before.Arrived) :
+    Tracks connection { state with client }
+        (H ++ (state.server.hears stream request).toList.map (arrivedEvent connection)) ∧
+      WfFrom H ((state.server.hears stream request).toList.map (arrivedEvent connection)) := by
+  have lookup : ∀ other, client.requests other =
+      if other = stream then some (.arrived request) else state.client.requests other :=
+    fun other => congrFun requests other
+  have notYet : ¬ Arrived H ⟨connection, stream⟩ := fun isArrived => by
+    obtain ⟨before, isBefore, hasArrived⟩ := old.arrived stream isArrived
+    exact wasNot before isBefore hasArrived
+  have opened : ∀ other found, client.requests other = some found → other ≤ client.lastStream :=
+    fun other found isFound => by
+      rw [lookup] at isFound
+      by_cases here : other = stream
+      · exact here ▸ isOpened
+      · rw [ite_eq_right here] at isFound
+        exact Nat.le_trans (old.opened other found isFound) last
+  have kept : ∀ other before, state.client.requests other = some before → before.Arrived →
+      client.requests other = some before := fun other before isRequest hasArrived => by
+    rw [lookup]
+    by_cases here : other = stream
+    · subst here
+      exact absurd hasArrived (wasNot before isRequest)
+    · rw [ite_eq_right here]
+      exact isRequest
+  unfold ServerSide.hears
+  by_cases ignores : state.server.Ignores stream
+  · rw [ite_eq_left ignores]
+    refine Tracks.quiet ?_
+    have tracked := old.client (client := client) (new := []) opened kept
+      (fun other found isFound hasArrived heard => by
+        rw [lookup] at isFound
+        by_cases here : other = stream
+        · exact absurd (here ▸ ignores) heard
+        · rw [ite_eq_right here] at isFound
+          exact .inl isFound)
+      (fun other now => absurd now not_arrived_nil) (fun _ => not_responded_nil)
+    rwa [List.append_nil] at tracked
+  · rw [ite_eq_right ignores]
+    refine ⟨old.client opened kept
+      (fun other found isFound hasArrived heard => by
+        rw [lookup] at isFound
+        by_cases here : other = stream
+        · exact .inr (here ▸ arrived_arrivedEvent.2 rfl)
+        · rw [ite_eq_right here] at isFound
+          exact .inl isFound)
+      (fun other now => by
+        cases arrived_arrivedEvent.1 now
+        exact ⟨_, by rw [lookup, ite_eq_left rfl], arrived_arrivedState request⟩)
+      (fun _ => not_responded_arrivedEvent),
+      allowed_arrivedEvent.2 notYet, trivial⟩
 
 /-- A piece of the client keeps `Tracks`, and a request that it completes has a name that no
 request before it has. -/
-theorem Tracks.receives {connection : Conn} {state next : State hpack.Table} {piece : Piece}
-    {arrived : Option (Nat × Option Request)} {H : List Event}
-    (old : Tracks connection state H) (receives : Receives hpack state piece (.next next arrived)) :
-    Tracks connection next (H ++ arrived.toList.map (arrivedEvent connection)) ∧
+theorem Tracks.receives {connection : Conn} {state : State hpack.Table} {piece : Piece}
+    {client : ClientSide hpack.Table} {arrived : Option (Nat × Option Request)} {H : List Event}
+    (old : Tracks connection state H)
+    (receives : Receives hpack state piece (.next client arrived)) :
+    Tracks connection { state with client } (H ++ arrived.toList.map (arrivedEvent connection)) ∧
       WfFrom H (arrived.toList.map (arrivedEvent connection)) := by
+  have notYet : ∀ {stream : Nat} {fields : List Field} {content : Bytes},
+      state.client.requests stream = some (.started fields content) →
+      ∀ before, state.client.requests stream = some before → ¬ before.Arrived :=
+    fun isStarted before isBefore => by
+      rw [isStarted] at isBefore
+      cases isBefore
+      exact not_arrived_started
+  have unopened : ∀ {stream : Nat}, state.client.lastStream < stream →
+      ∀ before, state.client.requests stream = some before → ¬ before.Arrived :=
+    fun above before isBefore => absurd (old.opened _ _ isBefore) (Nat.not_le.2 above)
   cases receives with
-  | headersDiscarded started isBlock closed discards =>
-    exact Tracks.quiet (old.same (Nat.le_refl _) rfl)
-  | opensAfterGoaway started isBlock idle client isGoaway above =>
-    exact Tracks.quiet
-      (old.same (Nat.le_of_lt (idle.2.resolve_left fun server => server client)) rfl)
-  | opens started isBlock idle client allowed =>
-    exact Tracks.quiet (old.opens idle client rfl rfl not_arrived_started)
-  | opensAndEnds started isBlock idle client allowed arrives =>
-    refine ⟨old.opened idle client rfl rfl (fun _ _ _ => arrived_arrivedEvent.2 rfl)
-        (fun other now =>
-          ⟨arrived_arrivedEvent.1 now, fun after fields content isEntry isStarted => ?_⟩)
-        (fun other now => absurd now not_responded_arrivedEvent),
-      allowed_arrivedEvent.2 fun before => ?_, trivial⟩
-    · cases isEntry
-      exact arrivedState_ne_started isStarted
-    · exact Nat.not_lt.2 (old.arrivedKnown _ before)
-        (idle.2.resolve_left fun server => server client)
-  | trailers started isBlock isStream isStarted arrives =>
-    exact ⟨Tracks.closedIfEnded (old.change isStream rfl rfl
-        (fun _ _ nowStarted => absurd nowStarted arrivedState_ne_started)
-        (fun _ => .inr (arrived_arrivedEvent.2 rfl)) id
-        (fun other now => ⟨arrived_arrivedEvent.1 now, fun _ _ => arrivedState_ne_started⟩)
-        (fun other now => absurd now not_responded_arrivedEvent)),
-      allowed_arrivedEvent.2 fun before => old.arrivedOver _ _ _ _ before isStream isStarted,
-      trivial⟩
-  | secondHeaders started isBlock isStream isStarted =>
-    exact ⟨old.change isStream rfl rfl (fun _ _ nowStarted => nomatch nowStarted)
-        (fun _ => .inr (arrived_arrivedEvent.2 rfl)) id
-        (fun other now => ⟨arrived_arrivedEvent.1 now, fun _ _ => nofun⟩)
-        (fun other now => absurd now not_responded_arrivedEvent),
-      allowed_arrivedEvent.2 fun before => old.arrivedOver _ _ _ _ before isStream isStarted,
-      trivial⟩
-  | headersAfterEnd started isBlock isStream over =>
-    exact Tracks.quiet (old.same (Nat.le_refl _) rfl)
-  | dataDiscarded started notIdle notStarted => exact old.quiet
-  | content started isStream isStarted =>
-    exact Tracks.quiet (old.changed isStream rfl rfl (fun _ _ _ => ⟨_, _, isStarted⟩)
-      (fun arrived => absurd arrived not_arrived_started) id)
-  | lastContent started isStream isStarted arrives =>
-    exact ⟨Tracks.closedIfEnded (old.change isStream rfl rfl
-        (fun _ _ nowStarted => absurd nowStarted arrivedState_ne_started)
-        (fun _ => .inr (arrived_arrivedEvent.2 rfl)) id
-        (fun other now => ⟨arrived_arrivedEvent.1 now, fun _ _ => arrivedState_ne_started⟩)
-        (fun other now => absurd now not_responded_arrivedEvent)),
-      allowed_arrivedEvent.2 fun before => old.arrivedOver _ _ _ _ before isStream isStarted,
-      trivial⟩
-  | resetByClient started notIdle => exact Tracks.quiet (old.removed rfl rfl)
-  | settings isClient fits =>
-    exact Tracks.quiet (old.windows _ rfl rfl (fun _ => rfl) (fun _ => rfl))
-  | settingsAck started => exact old.quiet
-  | ping started => exact Tracks.quiet (old.same (Nat.le_refl _) rfl)
-  | pingAck started => exact old.quiet
-  | goaway started => exact old.quiet
-  | connectionWindow started fits => exact Tracks.quiet (old.same (Nat.le_refl _) rfl)
-  | windowOnClosed started notConnection closed => exact old.quiet
-  | streamWindow started notConnection isStream fits =>
-    exact Tracks.quiet
-      (old.changed isStream rfl rfl (fun _ _ isStarted => ⟨_, _, isStarted⟩) id id)
-  | streamWindowTooLarge started notConnection isStream tooLarge =>
-    exact Tracks.quiet (old.changed isStream rfl rfl (fun _ _ isStarted => nomatch isStarted)
-      (fun arrived => absurd arrived not_arrived_failed) id)
-  | priority started => exact old.quiet
-  | unknown started => exact old.quiet
+  | opens started isBlock client above =>
+    exact Tracks.quiet (old.goesOn (Nat.le_of_lt above) (Nat.le_refl _) rfl (unopened above)
+      not_arrived_started)
+  | opensAndEnds started isBlock client above arrives =>
+    exact old.ends (Nat.le_of_lt above) (Nat.le_refl _) rfl (unopened above)
+  | trailers started isBlock notIdle isStarted arrives =>
+    exact old.ends (Nat.le_refl _) (old.opened _ _ isStarted) rfl (notYet isStarted)
+  | secondHeaders started isBlock notIdle isStarted =>
+    exact old.ends (request := none) (Nat.le_refl _) (old.opened _ _ isStarted) rfl
+      (notYet isStarted)
+  | headersAfterEnd started isBlock notIdle isRequest notStarted =>
+    exact Tracks.quiet (old.sameRequests rfl rfl)
+  | dataDiscarded started notIdle notStarted => exact Tracks.quiet old
+  | content started notIdle isStarted =>
+    exact Tracks.quiet (old.goesOn (Nat.le_refl _) (old.opened _ _ isStarted) rfl
+      (notYet isStarted) not_arrived_started)
+  | lastContent started notIdle isStarted arrives =>
+    exact old.ends (Nat.le_refl _) (old.opened _ _ isStarted) rfl (notYet isStarted)
+  | resetBeforeEnd started notIdle isStarted =>
+    exact Tracks.quiet (old.goesOn (Nat.le_refl _) (old.opened _ _ isStarted) rfl
+      (notYet isStarted) not_arrived_failed)
+  | resetAfterEnd started notIdle notStarted => exact Tracks.quiet old
+  | settings isOk => exact Tracks.quiet (old.sameRequests rfl rfl)
+  | settingsAck started => exact Tracks.quiet old
+  | ping started => exact Tracks.quiet (old.sameRequests rfl rfl)
+  | pingAck started => exact Tracks.quiet old
+  | goaway started => exact Tracks.quiet old
+  | connectionWindow started => exact Tracks.quiet (old.sameRequests rfl rfl)
+  | streamWindow started notConnection notIdle => exact Tracks.quiet (old.sameRequests rfl rfl)
+  | priority started => exact Tracks.quiet old
+  | unknown started => exact Tracks.quiet old
+
+/-- 5.4.2: a stream error. -/
+theorem Tracks.failStream {connection : Conn} {state : State Table} {H : List Event}
+    (old : Tracks connection state H) (stream : Nat) :
+    Tracks connection { state with client := state.client.failStream stream } H := by
+  unfold ClientSide.failStream
+  split
+  · next fields content isStarted =>
+    exact old.goesOn (Nat.le_refl _) (old.opened _ _ isStarted) rfl
+      (fun before isBefore => by
+        rw [isStarted] at isBefore
+        cases isBefore
+        exact not_arrived_started)
+      not_arrived_failed
+  · exact old
 
 /-- 5.4.2: a stream error of a frame. -/
 theorem Tracks.streamError {connection : Conn} {reading : Reading Table} {H : List Event}
@@ -593,7 +405,7 @@ theorem Tracks.receiveRaw {connection : Conn} {reading : Reading hpack.Table} {H
       · next receiving piece assembled =>
         split at result
         · subst result; exact old.quiet
-        · next state arrived received =>
+        · next client arrived received =>
           subst result
           have receives := receive_receives reading.state (assemble_proper assembled)
           rw [received] at receives
@@ -661,57 +473,142 @@ theorem not_arrived_junk {i j : ReqId} : ¬ Arrived [Event.junk i] j := by
 theorem not_responded_junk {i j : ReqId} : ¬ Responded [Event.junk i] j := by
   simp [Responded]
 
-/-- A step with which nothing leaves. -/
-theorem Tracks.silent {connection : Conn} {next : State Table} {H : List Event}
-    (tracked : Tracks connection next H) :
-    Tracks connection next (H ++ sentEvent connection false none) ∧
-      WfFrom H (sentEvent connection false none) :=
-  ⟨by simpa [sentEvent] using tracked, trivial⟩
+theorem responsesOf_dataPart (connection : Conn) (stream : Nat) (data : Bytes)
+    (parts : List (Nat × Part)) :
+    responsesOf connection (dataPart stream data ++ parts) = responsesOf connection parts := by
+  unfold dataPart
+  split <;> rfl
+
+theorem sentEvent_nil (connection : Conn) : sentEvent connection false [] = [] := rfl
+
+theorem sentEvent_head (connection : Conn) (stream status : Nat) (fields : List Field) :
+    sentEvent connection false [(stream, .head status fields)] = [] := rfl
+
+theorem sentEvent_headEnded (connection : Conn) (stream status : Nat) (fields : List Field)
+    (response : Response) :
+    sentEvent connection false [(stream, .head status fields), (stream, .ended response)] =
+      [.resp ⟨connection, stream⟩ response] := rfl
+
+theorem sentEvent_data (connection : Conn) (stream : Nat) (data : Bytes) :
+    sentEvent connection false (dataPart stream data) = [] := by
+  have h := responsesOf_dataPart connection stream data []
+  rw [List.append_nil] at h
+  simp [sentEvent, h, responsesOf]
+
+theorem sentEvent_dataEnded (connection : Conn) (stream : Nat) (data : Bytes)
+    (response : Response) :
+    sentEvent connection false (dataPart stream data ++ [(stream, .ended response)]) =
+      [.resp ⟨connection, stream⟩ response] := by
+  simp [sentEvent, responsesOf_dataPart, responsesOf]
+
+/-- A step of the server. It does not answer fewer streams than it said, and the responses that
+have left are those that the new events say. -/
+theorem Tracks.server {connection : Conn} {state : State Table} {server : ServerSide Table}
+    {H new : List Event} (old : Tracks connection state H)
+    (ignores : ∀ stream, state.server.Ignores stream → server.Ignores stream)
+    (responded : ∀ stream,
+      Responded (H ++ new) ⟨connection, stream⟩ ↔ server.responses stream = .ended)
+    (noArrivals : ∀ i, ¬ Arrived new i) :
+    Tracks connection { state with server } (H ++ new) where
+  opened := old.opened
+  arrived stream isArrived :=
+    old.arrived stream ((arrived_append.1 isArrived).resolve_right (noArrivals _))
+  answers stream method answers :=
+    arrived_append.2 (.inl (old.answers stream method
+      ⟨answers.opened, answers.arrived, fun ignored => answers.heard (ignores stream ignored)⟩))
+  responded := responded
+
+/-- A step of the server with which no response ends: the response of one stream, which has not
+ended, may change. -/
+theorem Tracks.silent {connection : Conn} {state : State Table} {server : ServerSide Table}
+    {H : List Event} (old : Tracks connection state H)
+    (ignores : ∀ stream, state.server.Ignores stream → server.Ignores stream)
+    (responses : ∀ stream, server.responses stream = .ended ↔
+      state.server.responses stream = .ended) :
+    Tracks connection { state with server } (H ++ sentEvent connection false []) ∧
+      WfFrom H (sentEvent connection false []) := by
+  rw [sentEvent_nil]
+  refine ⟨old.server ignores (fun stream => ?_) (fun _ => not_arrived_nil), trivial⟩
+  rw [List.append_nil, responses]
+  exact old.responded stream
+
+/-- A step of the server with which the response of a stream ends. The server may answer the
+stream, so its request has arrived, and the response is the first. -/
+theorem Tracks.responds {connection : Conn} {state : State Table} {server : ServerSide Table}
+    {H : List Event} {stream : Nat} {method : Bytes} {response : Response}
+    (old : Tracks connection state H) (answers : state.Answers stream method)
+    (notEnded : state.server.responses stream ≠ .ended)
+    (ignores : ∀ other, state.server.Ignores other → server.Ignores other)
+    (responses : server.responses =
+      fun other => if other = stream then .ended else state.server.responses other) :
+    Tracks connection { state with server } (H ++ [.resp ⟨connection, stream⟩ response]) ∧
+      WfFrom H [.resp ⟨connection, stream⟩ response] := by
+  refine ⟨old.server ignores (fun other => ?_) (fun _ => not_arrived_resp),
+    ⟨old.answers stream method answers, fun was => notEnded ((old.responded stream).1 was)⟩,
+    trivial⟩
+  rw [responded_append, congrFun responses other]
+  by_cases here : other = stream
+  · rw [ite_eq_left here]
+    exact ⟨fun _ => rfl, fun _ => .inr (responded_resp.2 here)⟩
+  · rw [ite_eq_right here]
+    exact ⟨fun h => h.elim (old.responded other).1 fun now => absurd (responded_resp.1 now) here,
+      fun h => .inl ((old.responded other).2 h)⟩
 
 /-- A piece that the server may send keeps `Tracks`, and a response that it completes goes to a
 request that has arrived and has no response yet. -/
-theorem Tracks.sends {connection : Conn} {state next : State hpack.Table} {piece : Piece}
-    {response : Option (Nat × Response)} {H : List Event}
-    (old : Tracks connection state H) (sends : Sends hpack state piece next response) :
-    Tracks connection next (H ++ sentEvent connection false response) ∧
-      WfFrom H (sentEvent connection false response) := by
+theorem Tracks.sends {connection : Conn} {state : State hpack.Table} {piece : Piece}
+    {server : ServerSide hpack.Table} {parts : List (Nat × Part)} {H : List Event}
+    (old : Tracks connection state H) (sends : Sends hpack state piece server parts) :
+    Tracks connection { state with server } (H ++ sentEvent connection false parts) ∧
+      WfFrom H (sentEvent connection false parts) := by
+  have changed : ∀ {stream : Nat} {before after : ResponseState},
+      state.server.responses stream = before → before ≠ .ended → after ≠ .ended →
+      ∀ other, (if other = stream then after else state.server.responses other) = .ended ↔
+        state.server.responses other = .ended :=
+    fun {stream before after} isBefore wasNot isNot other => by
+    by_cases here : other = stream
+    · rw [ite_eq_left here, here, isBefore]
+      exact ⟨fun h => absurd h isNot, fun h => absurd h wasNot⟩
+    · rw [ite_eq_right here]
   cases sends with
-  | settings => exact Tracks.silent (old.same (Nat.le_refl _) rfl)
-  | settingsAck started isOldest => exact Tracks.silent (old.same (Nat.le_refl _) rfl)
-  | responseHead started isStream isNone arrived isBlock isResponse =>
-    exact Tracks.silent (old.changed isStream rfl rfl (fun _ _ isStarted => ⟨_, _, isStarted⟩) id
-      (fun ended => by rw [isNone] at ended; cases ended))
-  | responseWithoutContent started isStream isNone arrived isBlock isResponse =>
-    refine ⟨Tracks.closedIfEnded (old.change isStream rfl rfl
-        (fun _ _ isStarted => ⟨_, _, isStarted⟩) .inl (fun _ => rfl)
-        (fun other now => absurd now not_arrived_resp)
-        (fun other now => ⟨responded_resp.1 now, rfl⟩)),
-      ⟨old.arrived _ _ isStream arrived, fun responded => ?_⟩, trivial⟩
-    have ended := old.respondedOver _ _ responded isStream
-    rw [isNone] at ended
-    cases ended
-  | content started isStream isOpen arrived fitsStream fitsConnection =>
-    exact Tracks.silent (old.changed isStream rfl rfl (fun _ _ isStarted => ⟨_, _, isStarted⟩) id
-      (fun ended => by rw [isOpen] at ended; cases ended))
-  | lastContent started isStream isOpen arrived fits isResponse =>
-    refine ⟨Tracks.closedIfEnded (old.change isStream rfl rfl
-        (fun _ _ isStarted => ⟨_, _, isStarted⟩) .inl (fun _ => rfl)
-        (fun other now => absurd now not_arrived_resp)
-        (fun other now => ⟨responded_resp.1 now, rfl⟩)),
-      ⟨old.arrived _ _ isStream arrived, fun responded => ?_⟩, trivial⟩
-    have ended := old.respondedOver _ _ responded isStream
-    rw [isOpen] at ended
-    cases ended
-  | reset started notIdle => exact Tracks.silent (old.removed rfl rfl)
-  | pingAck started isPing => exact Tracks.silent (old.same (Nat.le_refl _) rfl)
-  | goaway started notHigher =>
-    refine Tracks.silent (old.remove (Nat.le_refl _) fun other => ?_)
-    show (if _ < other then none else state.streams other) = state.streams other ∨
-      (if _ < other then none else state.streams other) = none
-    split
-    · exact .inr rfl
-    · exact .inl rfl
-  | windowUpdate started allowed => exact old.silent
+  | settings allowed => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
+  | settingsAck started pending => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
+  | responseHead started answers isNone isBlock isResponse =>
+    rw [sentEvent_head, ← sentEvent_nil connection]
+    exact old.silent (fun _ h => h) (changed isNone nofun nofun)
+  | responseWithoutContent started answers isNone isBlock isResponse =>
+    rw [sentEvent_headEnded]
+    exact old.responds answers (by rw [isNone]; exact nofun) (fun _ h => h) rfl
+  | content started answers isOpen fitsStream fits =>
+    rw [sentEvent_data, ← sentEvent_nil connection]
+    exact old.silent (fun _ h => h) (changed isOpen nofun nofun)
+  | lastContent started answers isOpen fits isResponse =>
+    rw [sentEvent_dataEnded]
+    exact old.responds answers (by rw [isOpen]; exact nofun) (fun _ h => h) rfl
+  | reset started notIdle =>
+    exact old.silent (fun _ ignored => ignored.imp (List.mem_cons_of_mem _) id) (fun _ => Iff.rfl)
+  | pingAck started owed => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
+  | @goaway lastStream code debug started notHigher =>
+    refine old.silent (fun other ignored => ?_) (fun _ => Iff.rfl)
+    rcases ignored with wasReset | ⟨last, isLast, below⟩
+    · exact .inl wasReset
+    · exact .inr ⟨lastStream, rfl, Nat.lt_of_le_of_lt (notHigher last isLast) below⟩
+  | windowUpdate started allowed => exact old.silent (fun _ h => h) (fun _ => Iff.rfl)
+
+/-- Events that are not about the connection change nothing for it. -/
+theorem Tracks.elsewhere {connection : Conn} {state : State Table} {H new : List Event}
+    (old : Tracks connection state H)
+    (arrivals : ∀ stream, ¬ Arrived new ⟨connection, stream⟩)
+    (responses : ∀ stream, ¬ Responded new ⟨connection, stream⟩) :
+    Tracks connection state (H ++ new) where
+  opened := old.opened
+  arrived stream isArrived :=
+    old.arrived stream ((arrived_append.1 isArrived).resolve_right (arrivals stream))
+  answers stream method answers := arrived_append.2 (.inl (old.answers stream method answers))
+  responded stream := by
+    rw [responded_append]
+    exact ⟨fun h => h.elim (old.responded stream).1 fun now => absurd now (responses stream),
+      fun h => .inl ((old.responded stream).2 h)⟩
 
 /-- A frame of the server keeps `Tracks`. Unless the server may not send it, a response that it
 completes goes to a request that has arrived and has no response yet. -/
@@ -724,8 +621,8 @@ theorem Tracks.sendRaw {connection : Conn} {reading : Reading hpack.Table} {H : 
       ((sendRaw hpack reading raw octets).1.junk = false →
         WfFrom H (sentEvent connection (sendRaw hpack reading raw octets).1.junk
           (sendRaw hpack reading raw octets).2)) := by
-  have junk : Tracks connection reading.state (H ++ sentEvent connection true none) ∧
-      (true = false → WfFrom H (sentEvent connection true none)) :=
+  have junk : Tracks connection reading.state (H ++ sentEvent connection true []) ∧
+      (true = false → WfFrom H (sentEvent connection true [])) :=
     ⟨old.elsewhere (fun _ => not_arrived_junk) (fun _ => not_responded_junk), nofun⟩
   generalize result : H2.sendRaw hpack reading raw octets = step
   unfold H2.sendRaw at result
@@ -735,17 +632,18 @@ theorem Tracks.sendRaw {connection : Conn} {reading : Reading hpack.Table} {H : 
     · split at result
       · subst result; exact junk
       · subst result
-        exact ⟨by simpa [sentEvent, clean] using old, fun _ => by simp [sentEvent, clean, WfFrom]⟩
+        exact ⟨by simpa [sentEvent, responsesOf, clean] using old,
+          fun _ => by simp [sentEvent, responsesOf, clean, WfFrom]⟩
       · split at result
         · subst result; exact junk
-        · next state response sent =>
+        · next server parts sent =>
           subst result
           obtain ⟨tracked, allowed⟩ := old.sends (connection := connection) (sends_of_send sent)
           exact ⟨by simpa [clean] using tracked, fun _ => by simpa [clean] using allowed⟩
     · subst result; exact junk
 
-theorem junk_mem_sentEvent (connection : Conn) (response : Option (Nat × Response)) :
-    Event.junk ⟨connection, 0⟩ ∈ sentEvent connection true response := by
+theorem junk_mem_sentEvent (connection : Conn) (parts : List (Nat × Part)) :
+    Event.junk ⟨connection, 0⟩ ∈ sentEvent connection true parts := by
   simp [sentEvent]
 
 /-- Frames of the server keep `Tracks`. If none of them is one that the server may not send, the
@@ -857,6 +755,21 @@ theorem not_responded_map_arrivedEvent {connection : Conn}
   obtain ⟨⟨stream, request⟩, _, same⟩ := List.mem_map.1 mem
   cases request <;> cases same
 
+theorem responsesOf_events {connection : Conn} (parts : List (Nat × Part)) :
+    ∀ e ∈ responsesOf connection parts, ∃ stream v, e = .resp ⟨connection, stream⟩ v := by
+  induction parts with
+  | nil => exact fun _ mem => by cases mem
+  | cons part parts ih =>
+    obtain ⟨stream, part⟩ := part
+    cases part with
+    | head status fields => exact ih
+    | data content => exact ih
+    | ended response =>
+      intro e mem
+      rcases List.mem_cons.1 mem with rfl | rest
+      · exact ⟨stream, response, rfl⟩
+      · exact ih e rest
+
 /-- What the server sends on a connection is a response on that connection, or junk. -/
 theorem sendFrames_events {connection : Conn} (frames : List (RawFrame × Bytes)) :
     ∀ (reading : Reading hpack.Table), ∀ e ∈ (sendFrames hpack connection reading frames).2,
@@ -871,9 +784,9 @@ theorem sendFrames_events {connection : Conn} (frames : List (RawFrame × Bytes)
     · cases mem
     · dsimp only at mem
       rcases List.mem_append.1 mem with first | rest
-      · simp only [sentEvent, List.mem_append, Option.mem_toList, Option.map_eq_some_iff] at first
-        rcases first with ⟨⟨stream, v⟩, _, rfl⟩ | junk
-        · exact .inl ⟨stream, v, rfl⟩
+      · simp only [sentEvent, List.mem_append] at first
+        rcases first with response | junk
+        · exact .inl (responsesOf_events _ e response)
         · split at junk
           · exact .inr (List.mem_singleton.1 junk)
           · cases junk
@@ -1010,13 +923,14 @@ theorem rawFrames_of_isRawFrame {octets : Bytes} {raw : RawFrame} (h : IsRawFram
 `Sends` says of the piece. -/
 theorem Reading.send_frame (unique : hpack.Unique) {connection : Conn}
     {reading : Reading hpack.Table} {frame : Frame} {sending : Option Unfinished} {piece : Piece}
-    {state : State hpack.Table} {response : Option (Nat × Response)}
+    {server : ServerSide hpack.Table} {parts : List (Nat × Part)}
     (whole : reading.sent = []) (clean : reading.junk = false)
     (maySend : MaySend reading.state frame) (small : frame.payloadLength < 2 ^ 24)
     (assembled : assemble reading.sending frame = .ok (sending, some piece))
-    (sends : Sends hpack reading.state piece state response) :
+    (sends : Sends hpack reading.state piece server parts) :
     reading.send hpack connection frame.encode =
-      ({ reading with sending, state }, sentEvent connection false response) := by
+      ({ reading with sending, state := { reading.state with server } },
+        sentEvent connection false parts) := by
   obtain ⟨raw, isRaw, isFrame⟩ := isFrame_encode maySend.1 small
   obtain ⟨before, prefaced, received, receiving, failed, sent, unfinished, junk⟩ := reading
   cases whole
@@ -1040,26 +954,26 @@ theorem Reading.send_part {connection : Conn} {reading : Reading hpack.Table} {f
   cases clean
   have one : H2.sendRaw hpack ⟨before, prefaced, received, receiving, failed, [], unfinished, false⟩
       raw frame.encode =
-        (⟨before, prefaced, received, receiving, failed, [], sending, false⟩, none) := by
+        (⟨before, prefaced, received, receiving, failed, [], sending, false⟩, []) := by
     unfold H2.sendRaw
     simp only [readFrame_of_isFrame isFrame, assembled]
     rw [ite_eq_left ⟨rfl, maySend⟩]
-  simp [Reading.send, rawFrames_of_isRawFrame isRaw, H2.sendFrames, one, sentEvent]
+  simp [Reading.send, rawFrames_of_isRawFrame isRaw, H2.sendFrames, one, sentEvent, responsesOf]
 
 /-- A server that sends a frame that it may send keeps the history well-formed. The history grows
 by the response that the frame completes, if it completes one. Before the frame, the server has
 sent whole frames (`whole`), and nothing that it may not send (`clean`). -/
 theorem wf_send_frame (unique : hpack.Unique) {history : List NetEvent} {connection : Conn}
     {reading : Reading hpack.Table} {frame : Frame} {sending : Option Unfinished} {piece : Piece}
-    {state : State hpack.Table} {response : Option (Nat × Response)}
+    {server : ServerSide hpack.Table} {parts : List (Nat × Part)}
     (wf : Wf (h2Of hpack history))
     (after : readingsAfter hpack history connection = reading)
     (whole : reading.sent = []) (clean : reading.junk = false)
     (maySend : MaySend reading.state frame) (small : frame.payloadLength < 2 ^ 24)
     (assembled : assemble reading.sending frame = .ok (sending, some piece))
-    (sends : Sends hpack reading.state piece state response) :
+    (sends : Sends hpack reading.state piece server parts) :
     h2Of hpack (history ++ [.send connection frame.encode]) =
-        h2Of hpack history ++ sentEvent connection false response ∧
+        h2Of hpack history ++ sentEvent connection false parts ∧
       Wf (h2Of hpack (history ++ [.send connection frame.encode])) := by
   subst after
   rw [h2Of_snoc, h2From_send, Reading.send_frame unique whole clean maySend small assembled sends]
@@ -1069,15 +983,15 @@ theorem wf_send_frame (unique : hpack.Unique) {history : List NetEvent} {connect
 was. -/
 theorem readingsAfter_send_frame (unique : hpack.Unique) {history : List NetEvent}
     {connection : Conn} {reading : Reading hpack.Table} {frame : Frame}
-    {sending : Option Unfinished} {piece : Piece} {state : State hpack.Table}
-    {response : Option (Nat × Response)}
+    {sending : Option Unfinished} {piece : Piece} {server : ServerSide hpack.Table}
+    {parts : List (Nat × Part)}
     (after : readingsAfter hpack history connection = reading)
     (whole : reading.sent = []) (clean : reading.junk = false)
     (maySend : MaySend reading.state frame) (small : frame.payloadLength < 2 ^ 24)
     (assembled : assemble reading.sending frame = .ok (sending, some piece))
-    (sends : Sends hpack reading.state piece state response) (other : Conn) :
+    (sends : Sends hpack reading.state piece server parts) (other : Conn) :
     readingsAfter hpack (history ++ [.send connection frame.encode]) other =
-      if other = connection then { reading with sending, state }
+      if other = connection then { reading with sending, state := { reading.state with server } }
       else readingsAfter hpack history other := by
   subst after
   rw [readingsAfter_snoc]
@@ -1110,14 +1024,15 @@ theorem Reading.receive_preface {reading : Reading hpack.Table}
 of the piece. -/
 theorem Reading.receive_frame (unique : hpack.Unique) {reading : Reading hpack.Table}
     {octets : Bytes} {raw : RawFrame} {frame : Frame} {receiving : Option Unfinished}
-    {piece : Piece} {state : State hpack.Table} {arrived : Option (Nat × Option Request)}
+    {piece : Piece} {client : ClientSide hpack.Table} {arrived : Option (Nat × Option Request)}
     (whole : reading.received = []) (prefaced : reading.prefaced = true)
     (alive : reading.failed = false)
     (isRaw : IsRawFrame octets raw) (small : raw.payload.length ≤ serverSettings.maxFrameSize)
     (isFrame : IsFrame raw frame)
     (assembled : assemble reading.receiving frame = .ok (receiving, some piece))
-    (receives : Receives hpack reading.state piece (.next state arrived)) :
-    reading.receive hpack octets = ({ reading with receiving, state }, arrived.toList) := by
+    (receives : Receives hpack reading.state piece (.next client arrived)) :
+    reading.receive hpack octets =
+      ({ reading with receiving, state := { reading.state with client } }, arrived.toList) := by
   obtain ⟨before, wasPrefaced, received, unfinished, failed, sent, sending, junk⟩ := reading
   cases whole
   cases prefaced
