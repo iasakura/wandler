@@ -67,6 +67,9 @@ def balance (accounts : Accounts) (done : Done) (name : AccountName) : Option In
 def total (accounts : Accounts) (done : Done) : Int :=
   (accounts.map fun account => (balance accounts done account.1).getD 0).sum
 
+/-- All the money: the sum of what the accounts have at first. -/
+def allMoney (accounts : Accounts) : Int := (accounts.map fun account => (account.2 : Int)).sum
+
 /-- An entry of an account: a transfer from or to it. Its entries are numbered from 1, the oldest
 first. -/
 structure Entry where

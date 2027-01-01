@@ -87,9 +87,6 @@ inductive GotAll (history : List Event) (name : AccountName) :
       GotAll history name nextId last.number has rest →
       GotAll history name firstId after has (listed ++ [last] ++ rest)
 
-/-- All the money: the sum of what the accounts have at first. -/
-def allMoney (accounts : Accounts) : Int := (accounts.map fun account => (account.2 : Int)).sum
-
 /-! ## JSON -/
 
 theorem IsName.utf8 {name : Bytes} (isName : IsName name) : Rfc3629.IsUtf8 name := by

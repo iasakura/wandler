@@ -133,8 +133,8 @@ theorem change_other (notSource : name ≠ transfer.source) (notTarget : name �
   unfold Transfer.change; rw [ite_eq_right notSource, ite_eq_right notTarget]
 
 theorem total_start (apart : accounts.Apart) :
-    total accounts [] = (accounts.map fun account => (account.2 : Int)).sum := by
-  unfold total
+    total accounts [] = allMoney accounts := by
+  unfold total allMoney
   refine congrArg List.sum (List.map_congr_left fun account mem => ?_)
   rw [balance_start, lookup_of_mem apart mem]; rfl
 
@@ -180,7 +180,7 @@ structure Sound (accounts : Accounts) (done : Done) : Prop where
   /-- One ID is one transfer. -/
   once : done.Pairwise fun transfer later => transfer.id ≠ later.id
   nonneg : ∀ (name : AccountName) (has : Int), balance accounts done name = some has → 0 ≤ has
-  total : total accounts done = (accounts.map fun account => (account.2 : Int)).sum
+  total : total accounts done = allMoney accounts
 
 theorem Sound.start {accounts : Accounts} (apart : accounts.Apart) : Sound accounts [] where
   valid := nofun
@@ -216,7 +216,7 @@ theorem Sound.transfer {accounts : Accounts} {done : Done} (sound : Sound accoun
 /-- No balance is more than all the money. -/
 theorem Sound.le_total {accounts : Accounts} {done : Done} (sound : Sound accounts done)
     {name : AccountName} {has : Int} (found : balance accounts done name = some has) :
-    has ≤ (accounts.map fun account => (account.2 : Int)).sum := by
+    has ≤ allMoney accounts := by
   obtain ⟨account, mem, rfl⟩ := List.mem_map.1 (mem_names_of_balance (by rw [found]; rfl))
   rw [← sound.total]
   refine le_sum (fun a here => ?_) (List.mem_map.2 ⟨account, mem, by rw [found]; rfl⟩)
