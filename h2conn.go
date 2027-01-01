@@ -351,6 +351,11 @@ func (p *h2Conn) open(f h2.Frame, fields []hpack.Field, long bool, h Handler) bo
 	if f.EndStream {
 		return p.answer(st, h)
 	}
+	if h2ExpectsContinue(fields) {
+		// 100 Continue (RFC 9110, section 10.1.1)
+		block := hpack.Encode([]hpack.Field{{Name: ":status", Value: "100"}})
+		return p.write(h2.EncodeBlock(f.Stream, false, block, p.maxFrame))
+	}
 	return true
 }
 

@@ -17,17 +17,21 @@ def Field.expectsContinue (f : Field) : Bool :=
   decide (Bytes.toLower f.name = ascii "expect") &&
     decide (Bytes.toLower f.value = ascii "100-continue")
 
-theorem expectsContinue_eq (r : Request) :
-    r.expectsContinue = (decide (r.proto = ascii "HTTP/1.1") &&
-      r.fields.any Field.expectsContinue) := by
-  rw [Request.expectsContinue]
-  congr 1
-  induction r.fields with
+theorem any_expectsContinue (fields : List Field) :
+    (Fields.values fields (ascii "expect")).any
+        (fun value => decide (Bytes.toLower value = ascii "100-continue")) =
+      fields.any Field.expectsContinue := by
+  induction fields with
   | nil => rfl
   | cons field fields ih =>
     rw [show field :: fields = [field] ++ fields from rfl, values_append, values_single,
       List.any_append, List.any_append, ih]
     by_cases h : Bytes.toLower field.name = ascii "expect" <;> simp [Field.expectsContinue, h]
+
+theorem expectsContinue_eq (r : Request) :
+    r.expectsContinue = (decide (r.proto = ascii "HTTP/1.1") &&
+      r.fields.any Field.expectsContinue) := by
+  rw [Request.expectsContinue, ← any_expectsContinue]
 
 end Wandler
 

@@ -16,6 +16,53 @@ noncomputable section
 
 namespace github_com.iasakura.wandler
 
+/-- namedSegments returns the segments that stand for the names of pattern.
+
+    go: mux.go:203:6 -/
+noncomputable def namedSegments.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "pattern"
+  (Lam "segments"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Param.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Param.ty)))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "segments" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType go.string)))) (Var "segments"))
+  (Let "pattern" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType patternSegment.ty)))) (Var "pattern"))
+  (Let "values" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Param.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Param.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Param.ty)))) (Var "values"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Param.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (Let "$r0" (Val #(W64 0))
+  (Let "i" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (App (Val doFor) (Lam BAnon
+  (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType patternSegment.ty)))) (Var "pattern"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType patternSegment.ty)]))) (Val #())) (Var "$a0")))))))) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad patternSegment.ty))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType patternSegment.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType patternSegment.ty)))) (Var "pattern")) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i"))))))
+  (Let "p" (App (Val (GoInstruction (GoAlloc patternSegment.ty))) (App (Val (GoInstruction (GoZeroVal patternSegment.ty))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (If (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef patternSegment.ty go!"isName"))) (Var "p")))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Param.ty)))) (Var "values"))
+  (Let "$a1" (Let "$sl0" (Let "$v0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef patternSegment.ty go!"text"))) (Var "p")))
+  (Let "$v1" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType go.string)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.string)))) (Var "segments")) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i"))))))
+  (App (Val (GoInstruction (CompositeLiteral Param.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"Name")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"Value")) (ElementExpression go.string (Var "$v1")))]))))
+  (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType Param.ty)))) (LiteralValue [(KeyedElement none (ElementExpression Param.ty (Var "$sl0")))])))
+  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType Param.ty)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Param.ty)))) (Pair (Var "values") (Var "$r0")))))
+  (App (Val doExecute)
+  (Val #())))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore patternSegment.ty))) (Pair (Var "p") (Var "$r0")))))))))
+  (Lam BAnon
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (Val #(W64 1)))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))))
+  (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Param.ty)))) (Var "$res0"))))))
+
 /-- allowedMethods returns the methods of the routes that match, each once and in the order of strings,
     with ", " between them.
 

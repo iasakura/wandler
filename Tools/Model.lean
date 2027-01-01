@@ -24,6 +24,8 @@ It reads one query per line, with byte strings in hex, and answers each on one l
   `done <method> <target> <name>:<value>,... <body> <proto>`: the request that a header section of
   HTTP/2 and content are, for a server with these limits
 * `h2-trailer <name>:<value>,...`: whether these fields are a trailer section
+* `h2-expects <name>:<value>,...`: whether the client may wait for 100 Continue, in a request with
+  these fields
 * `h2-response <now> <status> <name>:<value>,... <body>`: the header section of a response at the time
   `<now>`
 -/
@@ -177,6 +179,8 @@ def answer (line : String) : String :=
       (ofHex content.toList)
   else if let ["h2-trailer", fields] := words then
     toString (decide (H2.IsTrailerSection (readFields fields.toList)))
+  else if let ["h2-expects", fields] := words then
+    toString (decide (H2.ExpectsContinue (readFields fields.toList)))
   else if let ["h2-response", now, status, fields, body] := words then
     writeFields (H2.datedSection (now.toNat?.getD 0)
       ⟨status.toNat?.getD 0, readFields fields.toList, ofHex body.toList⟩)
