@@ -95,12 +95,12 @@ theorem ClientSide.Grows.setRequest {client after : ClientSide Table} {stream : 
   streamCredit other := Nat.le_of_eq (congrFun streamCredit other).symm
   pings data := Nat.le_of_eq (congrArg (List.count data) pings).symm
 
-variable {hpack : Compression}
+variable {limits : Limits} {hpack : Compression}
 
 /-- A piece of the client lets the client's side grow. -/
 theorem Receives.grows {state : State hpack.Table} {piece : Piece}
-    {client : ClientSide hpack.Table} {arrived : Option (Nat × Option Request)}
-    (receives : Receives hpack state piece (.next client arrived)) :
+    {client : ClientSide hpack.Table} {arrived : Option (Nat × Except Refusal Request)}
+    (receives : Receives limits hpack state piece (.next client arrived)) :
     state.client.Grows client := by
   have started : ∀ {stream : Nat} {fields : List Field} {content : Bytes},
       state.client.requests stream = some (.started fields content) →
@@ -113,7 +113,9 @@ theorem Receives.grows {state : State hpack.Table} {piece : Piece}
       ¬ state.client.Idle stream → ∀ before, state.client.requests stream = some before →
         ¬ before.Arrived := fun above opened => absurd (.inr above) opened
   cases receives with
-  | opens started isBlock client above =>
+  | opens started isBlock client above fits =>
+    exact .setRequest (Nat.le_of_lt above) rfl (idle above) rfl rfl rfl rfl
+  | opensTooLong started isBlock client above long =>
     exact .setRequest (Nat.le_of_lt above) rfl (idle above) rfl rfl rfl rfl
   | opensAndEnds started isBlock client above arrives =>
     exact .setRequest (Nat.le_of_lt above) rfl (idle above) rfl rfl rfl rfl
@@ -124,7 +126,9 @@ theorem Receives.grows {state : State hpack.Table} {piece : Piece}
   | headersAfterEnd isStarted isBlock notIdle isRequest notStarted =>
     exact { ClientSide.Grows.refl state.client with }
   | dataDiscarded isStarted notIdle notStarted => exact .refl _
-  | content isStarted notIdle isRequest =>
+  | content isStarted notIdle isRequest fits =>
+    exact .setRequest (Nat.le_refl _) rfl (started isRequest) rfl rfl rfl rfl
+  | contentTooLong isStarted notIdle isRequest long =>
     exact .setRequest (Nat.le_refl _) rfl (started isRequest) rfl rfl rfl rfl
   | lastContent isStarted notIdle isRequest arrives =>
     exact .setRequest (Nat.le_refl _) rfl (started isRequest) rfl rfl rfl rfl
@@ -251,9 +255,9 @@ theorem Sends.of_grows {state : State hpack.Table} {client : ClientSide hpack.Ta
 /-- What the server may send does not become less when a piece of the client arrives: the server
 may send the same piece, and it does the same to the server's side and shows the same parts. -/
 theorem Sends.stable {state : State hpack.Table} {piece out : Piece}
-    {client : ClientSide hpack.Table} {arrived : Option (Nat × Option Request)}
+    {client : ClientSide hpack.Table} {arrived : Option (Nat × Except Refusal Request)}
     {server : ServerSide hpack.Table} {parts : List (Nat × Part)}
-    (sound : state.Sound) (receives : Receives hpack state piece (.next client arrived))
+    (sound : state.Sound) (receives : Receives limits hpack state piece (.next client arrived))
     (sends : Sends hpack state out server parts) :
     Sends hpack { state with client } out server parts :=
   sends.of_grows sound receives.grows
@@ -282,7 +286,7 @@ theorem Sends.ignores {state : State hpack.Table} {out : Piece} {server : Server
 /-- A request that a server hears which ignores more streams is the same, or none. -/
 theorem hears_of_ignores {before after : ServerSide Table}
     (ignores : ∀ stream, before.Ignores stream → after.Ignores stream) (stream : Nat)
-    (request : Option Request) :
+    (request : Except Refusal Request) :
     after.hears stream request = before.hears stream request ∨
       after.hears stream request = none := by
   unfold ServerSide.hears
@@ -295,12 +299,12 @@ theorem hears_of_ignores {before after : ServerSide Table}
 and a connection error is a connection error. The request that it completes is the same, or none,
 if the other server's side ignores no fewer streams. -/
 theorem Receives.with_server {state : State hpack.Table} {piece : Piece}
-    {outcome : Outcome hpack.Table} (receives : Receives hpack state piece outcome)
+    {outcome : Outcome hpack.Table} (receives : Receives limits hpack state piece outcome)
     (server : ServerSide hpack.Table) :
     match (generalizing := false) outcome with
-    | .error code => Receives hpack { state with server } piece (.error code)
+    | .error code => Receives limits hpack { state with server } piece (.error code)
     | .next client arrived =>
-      ∃ arrived', Receives hpack { state with server } piece (.next client arrived') ∧
+      ∃ arrived', Receives limits hpack { state with server } piece (.next client arrived') ∧
         ((∀ stream, state.server.Ignores stream → server.Ignores stream) →
           arrived' = arrived ∨ arrived' = none) := by
   cases receives with
@@ -310,8 +314,11 @@ theorem Receives.with_server {state : State hpack.Table} {piece : Piece}
     exact .headersOnServerStream started isBlock server
   | headersOnSkipped started isBlock notIdle noRequest =>
     exact .headersOnSkipped started isBlock notIdle noRequest
-  | opens started isBlock client above =>
-    exact ⟨none, .opens started isBlock client above, fun _ => .inl rfl⟩
+  | opens started isBlock client above fits =>
+    exact ⟨none, .opens started isBlock client above fits, fun _ => .inl rfl⟩
+  | opensTooLong started isBlock client above long =>
+    exact ⟨_, .opensTooLong started isBlock client above long,
+      fun ignores => hears_of_ignores ignores _ _⟩
   | opensAndEnds started isBlock client above arrives =>
     exact ⟨_, .opensAndEnds started isBlock client above arrives,
       fun ignores => hears_of_ignores ignores _ _⟩
@@ -326,8 +333,11 @@ theorem Receives.with_server {state : State hpack.Table} {piece : Piece}
   | dataOnIdle started idle => exact .dataOnIdle started idle
   | dataDiscarded started notIdle notStarted =>
     exact ⟨none, .dataDiscarded started notIdle notStarted, fun _ => .inl rfl⟩
-  | content started notIdle isRequest =>
-    exact ⟨none, .content started notIdle isRequest, fun _ => .inl rfl⟩
+  | content started notIdle isRequest fits =>
+    exact ⟨none, .content started notIdle isRequest fits, fun _ => .inl rfl⟩
+  | contentTooLong started notIdle isRequest long =>
+    exact ⟨_, .contentTooLong started notIdle isRequest long,
+      fun ignores => hears_of_ignores ignores _ _⟩
   | lastContent started notIdle isRequest arrives =>
     exact ⟨_, .lastContent started notIdle isRequest arrives,
       fun ignores => hears_of_ignores ignores _ _⟩
@@ -357,11 +367,12 @@ none. -/
 theorem Receives.after_send {state : State hpack.Table} {piece out : Piece}
     {outcome : Outcome hpack.Table} {server : ServerSide hpack.Table}
     {parts : List (Nat × Part)}
-    (receives : Receives hpack state piece outcome) (sends : Sends hpack state out server parts) :
+    (receives : Receives limits hpack state piece outcome)
+    (sends : Sends hpack state out server parts) :
     match (generalizing := false) outcome with
-    | .error code => Receives hpack { state with server } piece (.error code)
+    | .error code => Receives limits hpack { state with server } piece (.error code)
     | .next client arrived =>
-      ∃ arrived', Receives hpack { state with server } piece (.next client arrived') ∧
+      ∃ arrived', Receives limits hpack { state with server } piece (.next client arrived') ∧
         (arrived' = arrived ∨ arrived' = none) := by
   have moved := receives.with_server server
   cases outcome with
@@ -374,25 +385,25 @@ theorem Receives.after_send {state : State hpack.Table} {piece out : Piece}
 
 /-- The client's side after pieces of the client, one after the other. A piece that is a
 connection error does nothing, and neither do the pieces after it. -/
-noncomputable def receiveAll (hpack : Compression) (state : State hpack.Table) :
+noncomputable def receiveAll (limits : Limits) (hpack : Compression) (state : State hpack.Table) :
     List Piece → ClientSide hpack.Table
   | [] => state.client
   | piece :: pieces =>
-    match receive hpack state piece with
-    | .next client _ => receiveAll hpack { state with client } pieces
+    match receive limits hpack state piece with
+    | .next client _ => receiveAll limits hpack { state with client } pieces
     | .error _ => state.client
 
 /-- Pieces of the client let the client's side grow. -/
 theorem receiveAll_grows (pieces : List Piece) :
     ∀ state : State hpack.Table, (∀ piece ∈ pieces, piece.Proper) →
-      state.client.Grows (receiveAll hpack state pieces) := by
+      state.client.Grows (receiveAll limits hpack state pieces) := by
   induction pieces with
   | nil => exact fun state _ => .refl _
   | cons piece pieces ih =>
     intro state proper
-    have receives := receive_receives state (proper piece List.mem_cons_self)
+    have receives := receive_receives limits state (proper piece List.mem_cons_self)
     unfold receiveAll
-    cases received : receive hpack state piece with
+    cases received : receive limits hpack state piece with
     | error code => exact .refl _
     | next client arrived =>
       rw [received] at receives
@@ -407,19 +418,19 @@ theorem Sends.stable_all {state : State hpack.Table} {pieces : List Piece} {out 
     {server : ServerSide hpack.Table} {parts : List (Nat × Part)}
     (sound : state.Sound) (proper : ∀ piece ∈ pieces, piece.Proper)
     (sends : Sends hpack state out server parts) :
-    Sends hpack { state with client := receiveAll hpack state pieces } out server parts :=
+    Sends hpack { state with client := receiveAll limits hpack state pieces } out server parts :=
   sends.of_grows sound (receiveAll_grows pieces state proper)
 
 /-- What a piece of the client does to the client's side, or that it is a connection error, as a
 function of the piece and the client's side: the server's side does not matter. -/
 theorem receive_server (unique : hpack.Unique) (state : State hpack.Table)
     (server : ServerSide hpack.Table) {piece : Piece} (proper : piece.Proper) :
-    match receive hpack state piece with
-    | .error code => receive hpack { state with server } piece = .error code
+    match receive limits hpack state piece with
+    | .error code => receive limits hpack { state with server } piece = .error code
     | .next client _ =>
-      ∃ arrived, receive hpack { state with server } piece = .next client arrived := by
-  have moved := (receive_receives state proper).with_server server
-  cases received : receive hpack state piece with
+      ∃ arrived, receive limits hpack { state with server } piece = .next client arrived := by
+  have moved := (receive_receives limits state proper).with_server server
+  cases received : receive limits hpack state piece with
   | error code =>
     rw [received] at moved
     exact (moved.eq_receive unique).symm
@@ -433,14 +444,16 @@ the server has sent before, between or after them. -/
 theorem receiveAll_server (unique : hpack.Unique) (pieces : List Piece) :
     ∀ (state : State hpack.Table) (server : ServerSide hpack.Table),
       (∀ piece ∈ pieces, piece.Proper) →
-      receiveAll hpack { state with server } pieces = receiveAll hpack state pieces := by
+      receiveAll limits hpack { state with server } pieces =
+        receiveAll limits hpack state pieces := by
   induction pieces with
   | nil => exact fun _ _ _ => rfl
   | cons piece pieces ih =>
     intro state server proper
-    have moved := receive_server unique state server (proper piece List.mem_cons_self)
+    have moved := receive_server (limits := limits) unique state server
+      (proper piece List.mem_cons_self)
     unfold receiveAll
-    cases received : receive hpack state piece with
+    cases received : receive limits hpack state piece with
     | error code =>
       rw [received] at moved
       rw [moved]
