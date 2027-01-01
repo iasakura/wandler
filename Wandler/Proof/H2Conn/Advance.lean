@@ -22,7 +22,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
 variable [names : LinkNames]
-variable (config : Config) (C : Contract GF) (γ : GName) (c : w64)
+variable (config : Config) (C : PartsContract GF) (γ : GName) (c : w64)
 
 namespace github_com.iasakura.wandler
 
