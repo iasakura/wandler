@@ -294,7 +294,7 @@ var inputs = []struct {
 	piece  int
 	octets func(n int) string
 }{
-	{"long frames, at once", 1 << 14, 1 << 30, func(n int) string {
+	{"long frames, at once", 1 << 18, 1 << 30, func(n int) string {
 		return strings.Repeat(frame(0, 0, 1, strings.Repeat("x", 1<<14)), n>>14)
 	}},
 	{"long frames, in pieces of an octet", 1 << 14, 1, func(n int) string {
