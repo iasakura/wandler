@@ -28,9 +28,16 @@ It reads one query per line, with byte strings in hex, and answers each on one l
   these fields
 * `h2-response <now> <status> <name>:<value>,... <body>`: the header section of a response at the time
   `<now>`
+* `h2-history <head> <body> <event> ...`: the HTTP history of connections that speak HTTP/2
+  (`H2.h2Run`), for a server with these limits. An event is `recv:<connection>:<bytes>` or
+  `send:<connection>:<bytes>`, as the server sees it. The answer has the events of the history, with
+  a `;` between them: `req <connection> <stream> <method> <target> <name>:<value>,... <body> <proto>`,
+  `bad <connection> <stream> <status>`, `resp <connection> <stream> <status> <name>:<value>,... <body>`,
+  and `junk <connection>` if the server has sent what it may not send
 -/
 import Wandler.Http.Message
 import Wandler.Http.H2.DatedSection
+import Wandler.Http.H2.Run
 import Wandler.Http.H2.Step
 import Wandler.Http.Hpack.Decode
 import Wandler.Http.RoutesFacts
@@ -154,6 +161,32 @@ def answerH2Request (limits : Limits) (fields : List Field) (content : Bytes) : 
     s!"done {toHex request.method} {toHex request.target} {writeFields request.fields} " ++
       s!"{toHex request.body} {toHex request.proto}"
 
+/-- The connection with this number, in the first run of the first server. -/
+def readConnection (number : String) : Conn := ⟨⟨0, 0⟩, .ofNat 64 (number.toNat?.getD 0)⟩
+
+def readNetEvent (s : String) : Option NetEvent :=
+  match s.splitOn ":" with
+  | ["recv", connection, octets] => some (.recv (readConnection connection) (ofHex octets.toList))
+  | ["send", connection, octets] => some (.send (readConnection connection) (ofHex octets.toList))
+  | _ => none
+
+def showEvent : Event → String
+  | .req ⟨connection, stream⟩ request =>
+    s!"req {connection.number.toNat} {stream} {toHex request.method} {toHex request.target} " ++
+      s!"{writeFields request.fields} {toHex request.body} {toHex request.proto}"
+  | .bad ⟨connection, stream⟩ why =>
+    s!"bad {connection.number.toNat} {stream} {(Response.refusal why).status}"
+  | .resp ⟨connection, stream⟩ response =>
+    s!"resp {connection.number.toNat} {stream} {response.status} {writeFields response.fields} " ++
+      toHex response.body
+  | .junk ⟨connection, _⟩ => s!"junk {connection.number.toNat}"
+
+/-- `H2.h2Run`. -/
+def answerH2History (limits : Limits) (events : List String) : String :=
+  match events.mapM readNetEvent with
+  | none => "?"
+  | some history => ";".intercalate ((H2.h2Run limits history).map showEvent)
+
 /-- The limits of a `Config` with these fields, as `limitsOf` in `Wandler/Spec/Serve.lean`. -/
 def readLimits (head body overhead : List Char) : Limits where
   head := orDefault head Limits.default.head
@@ -184,6 +217,8 @@ def answer (line : String) : String :=
   else if let ["h2-response", now, status, fields, body] := words then
     writeFields (H2.datedSection (now.toNat?.getD 0)
       ⟨status.toNat?.getD 0, readFields fields.toList, ofHex body.toList⟩)
+  else if let "h2-history" :: head :: body :: events := words then
+    answerH2History ⟨head.toNat?.getD 0, body.toNat?.getD 0, 0⟩ events
   else match words.map String.toList with
   | [_, head, body, overhead, bs] =>
     match parseRequest (readLimits head body overhead) (ofHex bs) with
