@@ -5612,26 +5612,27 @@ noncomputable def otherFields.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- withDefaults returns config with each 0 replaced by the default that it stands for.
 
-    go: httpclient.go:26:25 -/
+    go: httpclient.go:31:25 -/
 noncomputable def AskConfig.withDefaults.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "config"
   (Lam BAnon
   (Let "$res0" (App (Val (GoInstruction (GoAlloc AskConfig.ty))) (App (Val (GoInstruction (GoZeroVal AskConfig.ty))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "config" (App (Val (GoInstruction (GoAlloc AskConfig.ty))) (Var "config"))
-  (Let "$r0" (Let "$v0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"MaxHead"))) (Var "config")))
+  (Let "$r0" (Let "$v0" (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"TLS"))) (Var "config")))
+  (Let "$v1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"MaxHead"))) (Var "config")))
   (Let "$a1" (Val defaultMaxHead)
   (App (App (App (Val (GoInstruction (FuncResolve orDefault []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "$v1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"MaxBody"))) (Var "config")))
+  (Let "$v2" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"MaxBody"))) (Var "config")))
   (Let "$a1" (Val defaultMaxBody)
   (App (App (App (Val (GoInstruction (FuncResolve orDefault []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "$v2" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"MaxOverhead"))) (Var "config")))
+  (Let "$v3" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"MaxOverhead"))) (Var "config")))
   (Let "$a1" (Val defaultMaxOverhead)
   (App (App (App (Val (GoInstruction (FuncResolve orDefault []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "$v3" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"Seconds"))) (Var "config")))
+  (Let "$v4" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"Seconds"))) (Var "config")))
   (Let "$a1" (Val defaultAskSeconds)
   (App (App (App (Val (GoInstruction (FuncResolve orDefault []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (App (Val (GoInstruction (CompositeLiteral AskConfig.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"MaxHead")) (ElementExpression go.uint64 (Var "$v0"))), (KeyedElement (some (KeyField go!"MaxBody")) (ElementExpression go.uint64 (Var "$v1"))), (KeyedElement (some (KeyField go!"MaxOverhead")) (ElementExpression go.uint64 (Var "$v2"))), (KeyedElement (some (KeyField go!"Seconds")) (ElementExpression go.uint64 (Var "$v3")))]))))))
+  (App (Val (GoInstruction (CompositeLiteral AskConfig.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"TLS")) (ElementExpression go.bool (Var "$v0"))), (KeyedElement (some (KeyField go!"MaxHead")) (ElementExpression go.uint64 (Var "$v1"))), (KeyedElement (some (KeyField go!"MaxBody")) (ElementExpression go.uint64 (Var "$v2"))), (KeyedElement (some (KeyField go!"MaxOverhead")) (ElementExpression go.uint64 (Var "$v3"))), (KeyedElement (some (KeyField go!"Seconds")) (ElementExpression go.uint64 (Var "$v4")))])))))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
@@ -5642,7 +5643,7 @@ noncomputable def AskConfig.withDefaults.impl [GooseExts] [GoGlobalContext] : va
 /-- Header returns the value of the first header field of a with this name, in upper or lower case, and
     how many there are. If there is none it returns "".
 
-    go: httpclient.go:46:18 -/
+    go: httpclient.go:52:18 -/
 noncomputable def Answer.Header.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "name"
@@ -5680,10 +5681,9 @@ noncomputable def Answer.Header.impl [GooseExts] [GoGlobalContext] : val :=
     CONNECT request. If r is not such a request, Ask returns false and sends nothing. Proto and RemoteAddr
     do not matter: the version is HTTP/1.1.
 
-    A response with any status is a response: Ask follows no redirects. The connection is not encrypted,
-    and nothing says that the other server is the one that the program means.
+    A response with any status is a response: Ask follows no redirects.
 
-    go: httpclient.go:63:6 -/
+    go: httpclient.go:68:6 -/
 noncomputable def Ask.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "address"
   (Lam "r"
@@ -5696,7 +5696,8 @@ noncomputable def Ask.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "address" (App (Val (GoInstruction (GoAlloc go.string))) (Var "address"))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))
-  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Dial []))) (Val #())) (Var "$a0")))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef AskConfig.ty go!"TLS"))) (Var "config")))
+  (App (App (App (Val (GoInstruction (FuncResolve connect []))) (Val #())) (Var "$a0")) (Var "$a1"))))
   (Let "$ret0" (Fst (Var "__p"))
   (Let "$ret1" (Snd (Var "__p"))
   (Let "$r0" (Var "$ret0")
@@ -5759,9 +5760,54 @@ noncomputable def Ask.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))))
   (Pair (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Answer.ty)))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))))
 
+/-- connect opens a connection to the server at address, inside TLS or not.
+
+    go: httpclient.go:80:6 -/
+noncomputable def connect.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "address"
+  (Lam "tls"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "tls" (App (Val (GoInstruction (GoAlloc go.bool))) (Var "tls"))
+  (Let "address" (App (Val (GoInstruction (GoAlloc go.string))) (Var "address"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Dial []))) (Val #())) (Var "$a0")))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))))))
+  (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "tls"))
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.DialTLS []))) (Val #())) (Var "$a0")))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))))
+  (App (Val doExecute)
+  (Val #())))))))
+  (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))))))))
+
 /-- askOn sends message, a request with this method, on c, reads the response, and closes c.
 
-    go: httpclient.go:75:6 -/
+    go: httpclient.go:88:6 -/
 noncomputable def askOn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "c"
   (Lam "message"
@@ -5838,7 +5884,7 @@ noncomputable def askOn.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isAskable says whether r can be sent to the server at address: a server reads back the same request.
 
-    go: httpclient.go:88:6 -/
+    go: httpclient.go:101:6 -/
 noncomputable def isAskable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "address"
   (Lam "r"
@@ -5933,7 +5979,7 @@ noncomputable def isAskable.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- renderRequest is the bytes of r, as Ask sends it to the server at address.
 
-    go: httpclient.go:111:6 -/
+    go: httpclient.go:124:6 -/
 noncomputable def renderRequest.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "address"
   (Lam "r"

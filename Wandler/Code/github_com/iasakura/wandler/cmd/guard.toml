@@ -1,5 +1,6 @@
 # The end of the program is trusted (Wandler/TrustedCode/github_com/iasakura/wandler/cmd/guard.lean). It
 # is all that uses `log`.
-translate = ["!*", "guard", "guard.ServeHTTP", "question", "main"]
+translate = ["!*", "guard", "guard.ServeHTTP", "question", "setting", "main"]
 trusted = ["fail"]
-imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/tcp"]
+imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/settings",
+  "github.com/iasakura/wandler/tcp"]

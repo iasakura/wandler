@@ -742,6 +742,7 @@ variable [package_sem' : github_com.iasakura.wandler.Assumptions]
 noncomputable instance AskConfig_typed_pointsto :
     TypedPointsto (GF := GF) github_com.iasakura.wandler.AskConfig where
   typedPointstoDef l v dq := iprop(
+    "TLS" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.AskConfig go!"TLS" l) v.TLS' dq ∗
     "MaxHead" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.AskConfig go!"MaxHead" l) v.MaxHead' dq ∗
     "MaxBody" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.AskConfig go!"MaxBody" l) v.MaxBody' dq ∗
     "MaxOverhead" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.AskConfig go!"MaxOverhead" l) v.MaxOverhead' dq ∗
@@ -754,6 +755,22 @@ noncomputable instance AskConfig_typed_pointsto :
 noncomputable instance AskConfig_into_val_typed :
     IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.AskConfig github_com.iasakura.wandler.AskConfig.underlying := by
   solve_into_val_typed_struct
+
+noncomputable instance AskConfig_access_load_TLS (l : Loc) (v : github_com.iasakura.wandler.AskConfig) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.AskConfig go!"TLS" l) v.TLS' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.AskConfig go!"TLS" l) v.TLS' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance AskConfig_access_store_TLS (l : Loc) (v : github_com.iasakura.wandler.AskConfig) (TLS' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.AskConfig go!"TLS" l) v.TLS' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.AskConfig go!"TLS" l) TLS' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with TLS' := TLS' } : github_com.iasakura.wandler.AskConfig) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
 
 noncomputable instance AskConfig_access_load_MaxHead (l : Loc) (v : github_com.iasakura.wandler.AskConfig) (dq : DFrac) :
     AccessStrict (PROP := IProp GF)

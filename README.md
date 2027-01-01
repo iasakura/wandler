@@ -142,7 +142,8 @@ of these relations that Wandler supports.
 | **Requests to other HTTP servers**: the function `Ask` (`httpclient.go`, `httpanswer.go`) does the step `Procedure.askHttp` of a model (`Wandler/App/AskHttp.lean`), so a proof about a handler has one step for the whole call (`wp_Ask` in `Wandler/Proof/HttpClient.lean`) | proved |
 | What `Ask` sends is a request of RFC 9112, and a server reads the same request back (`isRequest_asSent`, `parseRequest_asSent` in `Wandler/Http/AnswerAgree.lean`). What it returns is the response in the bytes that came back: the relation `IsAnswer` says with the rules of RFC 9112 which response that is, also where interim responses come first or the end of the connection is the end of the body (`Wandler/Http/Answer.lean`), and a function that the Go code computes finds it (`readAnswer_iff`, `wp_answerReader_readAnswer` in `Wandler/Proof/HttpBody.lean`) | proved |
 | `Ask` works with the server of Go's `net/http`, with responses of each framing, in any pieces, slow, too long, cut off or broken (`httpclient_test.go`) | tested |
-| **Every execution of the program `cmd/guard`**, which asks another HTTP server about the `Authorization` of each request: the same as for `cmd/gate`. The document is sent only after a connection on which the program sent a request of RFC 9112 about these credentials, and on which a response of RFC 9112 with the status 200 came back (`Wandler/Examples/GuardServer.lean`) | proved |
+| `Ask` over TLS gets the response of an HTTPS server that the computer trusts, sends nothing to another, and takes no response for whole that somebody has cut off on the way (`httpclient_tls_test.go`, `cmd/guard/main_test.go`) | tested |
+| **Every execution of the program `cmd/guard`**, which asks another HTTP or HTTPS server about the `Authorization` of each request, on several nodes, each with any number of crashes and restarts: the same as for `cmd/gate`. The address of that server and its scheme are settings. The document is sent only after a connection to that address on which a node sent a request of RFC 9112 about these credentials, and on which a response of RFC 9112 with the status 200 came back (`Wandler/Examples/GuardServer.lean`) | proved |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
 | Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved |
 | **Every execution of the program `cmd/tickets`**, whatever the computer's clocks do: the history is what clients see of a history of the model, it does not panic, and once a ticket that it gave out has been refused, that ticket is refused for ever (`Wandler/Examples/TicketsServer.lean`) | proved |
@@ -189,7 +190,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `cmd/expiry/` | a program that shows a document for an hour |
 | `cmd/first/` | a program that tells one request that it is the first, for clients that speak HTTP/1.1 or HTTP/2 |
 | `cmd/gate/` | a program that shows a document to those whom another server approves |
-| `cmd/guard/` | the same, where the other server is an HTTP server |
+| `cmd/guard/` | the same, where the other server is an HTTP or HTTPS server |
 | `clock/` | the time since a server started, for handlers |
 | `examples/tickets/`, `cmd/tickets/` | an application that issues tickets which expire, and a program that serves it; the model and the proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
@@ -347,11 +348,13 @@ says what is sent to other servers if it is written with `App.withCalls`, where 
 and one answer on a connection of its own.
 
 `Ask` (`httpclient.go`) is for other servers that speak HTTP. It sends one request on a connection of its
-own, with `Connection: close`, and returns the response, with any status: it follows no redirects. It
-speaks HTTP/1.1 only, without TLS, and reads responses of HTTP/1.1 and HTTP/1.0. It drops interim
+own, with `Connection: close`, and returns the response, with any status: it follows no redirects. If
+the field `TLS` of its `AskConfig` is set, the connection is one of `tcp.DialTLS`, so for `https` URLs. The
+model is the same for both, so no theorem says that something is sent inside TLS only. It
+speaks HTTP/1.1 only, and reads responses of HTTP/1.1 and HTTP/1.0. It drops interim
 responses, such as 103, and chunk extensions, trailer fields, and the fields `Content-Length`,
 `Transfer-Encoding`, `Connection` and `Date`. A `CONNECT` request, a field that a handler may not add to a
-response, and a line break in a field are refused before anything is sent. An `AskConfig` has
+response, and a line break in a field are refused before anything is sent. An `AskConfig` also has
 limits: the seconds from when the connection is open to the end of the response, by default 60, and the
 lengths of the head, of the body, and of what a chunked body has besides its data, with the same defaults
 as for requests. If a response is longer, late, cut off or not valid, `Ask` returns false.

@@ -4,20 +4,28 @@
 //
 // For each request, guard asks the server at localhost:8081 with "GET /check" and the Authorization of
 // the request. It shows the document if the status of the response is 200.
-// Wandler/Examples/GuardServer.lean has theorems about every run of this program.
+//
+// The two addresses are settings (package settings), and so is whether guard asks over HTTPS:
+//
+//	guard -listen=localhost:8082 -checker=auth.example:443 -checker-scheme=https
+//
+// Wandler/Examples/GuardServer.lean has theorems about every run of this program, on several computers, for
+// the checker that they are started with.
 package main
 
 import (
 	"log"
 
 	"github.com/iasakura/wandler"
+	"github.com/iasakura/wandler/settings"
 	"github.com/iasakura/wandler/tcp"
 )
 
 // A guard shows a document to those whose credentials the HTTP server at the address checker accepts.
-// It is a wandler.Handler.
+// If tls is true, it asks that server over HTTPS. It is a wandler.Handler.
 type guard struct {
 	checker string
+	tls     bool
 	content string
 }
 
@@ -30,7 +38,7 @@ func (g *guard) ServeHTTP(w *wandler.ResponseWriter, r *wandler.Request) {
 		w.Write("Unauthorized\n")
 		return
 	}
-	answer, ok := wandler.Ask(g.checker, question(credentials), wandler.AskConfig{})
+	answer, ok := wandler.Ask(g.checker, question(credentials), wandler.AskConfig{TLS: g.tls})
 	if !ok {
 		w.WriteHeader(502)
 		w.Write("Bad Gateway\n")
@@ -53,13 +61,32 @@ func question(credentials string) *wandler.Request {
 	}
 }
 
+// setting returns the setting name, or otherwise if it is not set.
+func setting(name string, otherwise string) string {
+	value := settings.Get(name)
+	if value == "" {
+		return otherwise
+	}
+	return value
+}
+
 func main() {
-	l, ok := tcp.Listen("localhost:8080")
-	if !ok {
-		fail("cannot listen on localhost:8080")
+	scheme := setting("checker-scheme", "http")
+	if scheme != "http" && scheme != "https" {
+		fail("checker-scheme is neither http nor https")
 		return
 	}
-	g := &guard{checker: "localhost:8081", content: "The plan is secret.\n"}
+	g := &guard{
+		checker: setting("checker", "localhost:8081"),
+		tls:     scheme == "https",
+		content: "The plan is secret.\n",
+	}
+	listen := setting("listen", "localhost:8080")
+	l, ok := tcp.Listen(listen)
+	if !ok {
+		fail("cannot listen on " + listen)
+		return
+	}
 	wandler.Serve(l, g, wandler.Config{})
 }
 

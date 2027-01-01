@@ -1,20 +1,29 @@
 package main
 
 import (
+	"crypto/tls"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/iasakura/wandler"
+	"github.com/iasakura/wandler/internal/testcert"
 	"github.com/iasakura/wandler/tcp"
 )
 
 // checker is an HTTP server that accepts some credentials. It sends what it is asked to asked.
-func checker(t *testing.T) (address string, asked chan string) {
+// If certificate is not nil, it is an HTTPS server with this certificate, which also speaks HTTP/2.
+func checker(t *testing.T, certificate *tls.Certificate) (address string, asked chan string) {
 	asked = make(chan string, 100)
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		credentials := r.Header.Get("Authorization")
 		asked <- r.Method + " " + r.URL.Path + " " + credentials
 		switch credentials {
@@ -29,6 +38,14 @@ func checker(t *testing.T) (address string, asked chan string) {
 			w.WriteHeader(http.StatusForbidden)
 		}
 	}))
+	s.Config.ErrorLog = log.New(io.Discard, "", 0) // failed handshakes
+	if certificate != nil {
+		s.TLS = &tls.Config{Certificates: []tls.Certificate{*certificate}}
+		s.EnableHTTP2 = true
+		s.StartTLS()
+	} else {
+		s.Start()
+	}
 	t.Cleanup(s.Close)
 	return s.Listener.Addr().String(), asked
 }
@@ -62,7 +79,7 @@ func get(t *testing.T, url string, credentials ...string) (status int, body stri
 }
 
 func TestGuard(t *testing.T) {
-	address, asked := checker(t)
+	address, asked := checker(t, nil)
 	url := serve(t, &guard{checker: address, content: "the plan"})
 	for _, c := range []struct {
 		credentials string
@@ -103,5 +120,103 @@ func TestNoChecker(t *testing.T) {
 	url := serve(t, &guard{checker: nobody, content: "the plan"})
 	if status, body := get(t, url, "Bearer let-me-in"); status != 502 || body != "Bad Gateway\n" {
 		t.Errorf("%d %q, not 502", status, body)
+	}
+}
+
+// TestMain lets run start this program again as a process that is guard.
+func TestMain(m *testing.M) {
+	if os.Getenv("GUARD_MAIN") != "" {
+		main()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+// run starts guard as a process of its own with these arguments, and roots as the authorities that it
+// trusts. It returns where guard listens when it does.
+func run(t *testing.T, roots string, arguments ...string) (url string) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := l.Addr().String()
+	l.Close()
+	c := exec.Command(os.Args[0], append(arguments, "-listen="+address)...)
+	c.Env = append(os.Environ(), "GUARD_MAIN=1", "SSL_CERT_FILE="+roots)
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		c.Process.Kill()
+		c.Wait()
+	})
+	for range 200 {
+		if conn, err := net.Dial("tcp", address); err == nil {
+			conn.Close()
+			return "http://" + address
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("guard does not listen")
+	return ""
+}
+
+// The whole program with its settings asks over HTTPS, and only a server whose certificate it trusts. It
+// never falls back to HTTP.
+func TestSettings(t *testing.T) {
+	dir := t.TempDir()
+	authority := testcert.NewAuthority(t)
+	roots := filepath.Join(dir, "roots.pem")
+	if err := os.WriteFile(roots, authority.PEM(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	certificate := func(a *testcert.Authority, host string) *tls.Certificate {
+		certificateFile, keyFile := filepath.Join(dir, "certificate.pem"), filepath.Join(dir, "key.pem")
+		a.Write(certificateFile, keyFile, host)
+		pair, err := tls.LoadX509KeyPair(certificateFile, keyFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &pair
+	}
+	for _, c := range []struct {
+		name        string
+		certificate *tls.Certificate
+		scheme      string
+		status      int
+	}{
+		{"HTTPS", certificate(authority, "127.0.0.1"), "https", 200},
+		{"certificate for another host", certificate(authority, "example.com"), "https", 502},
+		{"certificate from another authority", certificate(testcert.NewAuthority(t), "127.0.0.1"), "https", 502},
+		{"HTTPS, but the checker speaks HTTP", nil, "https", 502},
+		{"HTTP", nil, "http", 200},
+		{"HTTP by default", nil, "", 200},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			address, asked := checker(t, c.certificate)
+			url := run(t, roots, "-checker="+address, "-checker-scheme="+c.scheme)
+			if status, body := get(t, url, "Bearer let-me-in"); status != c.status {
+				t.Errorf("%d %q, not %d", status, body, c.status)
+			}
+			if c.status == 200 {
+				if status, body := get(t, url, "Bearer guess"); status != 403 {
+					t.Errorf("%d %q, not 403", status, body)
+				}
+			} else if len(asked) != 0 {
+				t.Errorf("the checker got %q", <-asked)
+			}
+		})
+	}
+}
+
+// A scheme that guard does not know ends it, so a mistake in the setting does not lead to HTTP.
+func TestUnknownScheme(t *testing.T) {
+	c := exec.Command(os.Args[0], "-checker-scheme=HTTPS", "-listen=127.0.0.1:0")
+	c.Env = append(os.Environ(), "GUARD_MAIN=1")
+	output, err := c.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "neither http nor https") {
+		t.Errorf("%v: %s", err, output)
 	}
 }

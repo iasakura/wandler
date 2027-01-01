@@ -346,6 +346,9 @@ noncomputable def otherFields [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Ask [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.Ask"
 
+noncomputable def connect [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.connect"
+
 noncomputable def askOn [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.askOn"
 
@@ -785,16 +788,18 @@ noncomputable instance equals_unfold_answerReader [GooseExts] [GoGlobalContext] 
 
 structure AskConfig [GooseExts] where
   mk ::
+  TLS' : Bool
   MaxHead' : w64
   MaxBody' : w64
   MaxOverhead' : w64
   Seconds' : w64
 
 noncomputable instance AskConfig.zero_val [GooseExts] : ZeroVal AskConfig :=
-  ⟨AskConfig.mk zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨AskConfig.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def AskConfig.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
-  [(go.field_decl.FieldDecl go!"MaxHead" go.uint64),
+  [(go.field_decl.FieldDecl go!"TLS" go.bool),
+(go.field_decl.FieldDecl go!"MaxHead" go.uint64),
 (go.field_decl.FieldDecl go!"MaxBody" go.uint64),
 (go.field_decl.FieldDecl go!"MaxOverhead" go.uint64),
 (go.field_decl.FieldDecl go!"Seconds" go.uint64)]

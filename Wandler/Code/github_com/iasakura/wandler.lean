@@ -297,6 +297,8 @@ attribute [instance] answerReader.TypeAssumptions.type_repr
 class AskConfig.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   type_repr : go.TypeReprUnderlying AskConfig.underlying AskConfig
   underlying : go.UnderlyingDirectedEq AskConfig.ty AskConfig.underlying
+  get_TLS : ∀ (x : AskConfig), go.IsGoStepPureDetTagged under (StructFieldGet AskConfig.underlying go!"TLS") #x (Val #(x.TLS'))
+  set_TLS : ∀ (x : AskConfig) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet AskConfig.underlying go!"TLS") (PairV #x #y) (Val #(({ x with TLS' := y } : AskConfig)))
   get_MaxHead : ∀ (x : AskConfig), go.IsGoStepPureDetTagged under (StructFieldGet AskConfig.underlying go!"MaxHead") #x (Val #(x.MaxHead'))
   set_MaxHead : ∀ (x : AskConfig) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet AskConfig.underlying go!"MaxHead") (PairV #x #y) (Val #(({ x with MaxHead' := y } : AskConfig)))
   get_MaxBody : ∀ (x : AskConfig), go.IsGoStepPureDetTagged under (StructFieldGet AskConfig.underlying go!"MaxBody") #x (Val #(x.MaxBody'))
@@ -313,6 +315,8 @@ class AskConfig.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [
 
 attribute [instance] AskConfig.TypeAssumptions.type_repr
   AskConfig.TypeAssumptions.underlying
+  AskConfig.TypeAssumptions.get_TLS
+  AskConfig.TypeAssumptions.set_TLS
   AskConfig.TypeAssumptions.get_MaxHead
   AskConfig.TypeAssumptions.set_MaxHead
   AskConfig.TypeAssumptions.get_MaxBody
@@ -759,6 +763,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   parseStatusLine_unfold : FuncUnfold parseStatusLine [] parseStatusLine.impl
   otherFields_unfold : FuncUnfold otherFields [] otherFields.impl
   Ask_unfold : FuncUnfold Ask [] Ask.impl
+  connect_unfold : FuncUnfold connect [] connect.impl
   askOn_unfold : FuncUnfold askOn [] askOn.impl
   isAskable_unfold : FuncUnfold isAskable [] isAskable.impl
   renderRequest_unfold : FuncUnfold renderRequest [] renderRequest.impl
@@ -914,6 +919,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.parseStatusLine_unfold
   Assumptions.otherFields_unfold
   Assumptions.Ask_unfold
+  Assumptions.connect_unfold
   Assumptions.askOn_unfold
   Assumptions.isAskable_unfold
   Assumptions.renderRequest_unfold
