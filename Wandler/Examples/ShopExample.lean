@@ -42,6 +42,7 @@ open Perennial
 def exampleSettings : Settings where
   accepts user password := user = ascii "ann" ∧ password = ascii "secret"
   tenantOf user := if user = ascii "ann" then some (ascii "acme") else none
+  digest token := token
   lifetime := 3600
 
 def exampleProvider : Bytes := ascii "localhost:8081"

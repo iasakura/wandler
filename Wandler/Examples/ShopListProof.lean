@@ -356,6 +356,7 @@ theorem wp_tenantIn (v : kv.View) (sees : Option KvStore) (token : GoString) (no
   wp_func_call
   wp_call
   wp_auto
+  wp_apply secret.wp_Digest
   rw [show (go!"sessions" : GoString) = ascii "sessions" from rfl,
     show (go!"tenants" : GoString) = ascii "tenants" from rfl]
   have noTenant : (PairV #(go!"") #false : val) =

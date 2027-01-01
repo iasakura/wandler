@@ -93,7 +93,7 @@ noncomputable def orderLines [GooseExts] [GoGlobalContext] : GoString :=
 
     health answers GET /healthz. The program calls its Stop before it ends. Then ResumeAll begins no more orders.
 
-    go: shop.go:107:6 -/
+    go: shop.go:108:6 -/
 noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "provider"
   (Lam "lifetime"
@@ -169,7 +169,7 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- ServeHTTP answers r.
 
-    go: shop.go:120:18 -/
+    go: shop.go:121:18 -/
 noncomputable def Server.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -184,7 +184,7 @@ noncomputable def Server.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty) go!"ServeHTTP"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (App (Val (GoInstruction (StructFieldRef Server.ty go!"mux"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))))) (Var "$a0")) (Var "$a1")))))))))
   (Val #())))))
 
-/-- go: shop.go:124:18 -/
+/-- go: shop.go:125:18 -/
 noncomputable def Server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -218,7 +218,7 @@ noncomputable def Server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "user") (Var "$r0"))))))))))))))))
   (Val #()))))))
 
-/-- go: shop.go:129:18 -/
+/-- go: shop.go:130:18 -/
 noncomputable def Server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -255,7 +255,7 @@ noncomputable def Server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: shop.go:136:18 -/
+/-- go: shop.go:137:18 -/
 noncomputable def Server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -321,7 +321,7 @@ noncomputable def Server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: shop.go:149:18 -/
+/-- go: shop.go:150:18 -/
 noncomputable def Server.serveList.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -396,7 +396,7 @@ noncomputable def Server.serveList.impl [GooseExts] [GoGlobalContext] : val :=
 /-- serveOrder places the order, has it charged and settles it, each in a step of its own. The server
     may stop between two steps. Then the order stays placed, and the next PUT, or ResumeAll, goes on from there.
 
-    go: shop.go:164:18 -/
+    go: shop.go:165:18 -/
 noncomputable def Server.serveOrder.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -501,7 +501,7 @@ noncomputable def Server.serveOrder.impl [GooseExts] [GoGlobalContext] : val :=
     other servers may ask about the same orders meanwhile, because the provider charges an order once. If the process
     ends, the orders that it was asking about stay placed or are settled, as if a request had been cut off.
 
-    go: shop.go:189:18 -/
+    go: shop.go:190:18 -/
 noncomputable def Server.ResumeAll.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "atOnce"
@@ -589,7 +589,7 @@ noncomputable def Server.ResumeAll.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- resume goes on with the order that a row of the table unsettled names, if it still waits for the provider.
 
-    go: shop.go:218:18 -/
+    go: shop.go:219:18 -/
 noncomputable def Server.resume.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "row"
@@ -654,7 +654,7 @@ noncomputable def Server.resume.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- serveHealth tells a load balancer whether to send requests here. It does not ask the database.
 
-    go: shop.go:231:18 -/
+    go: shop.go:232:18 -/
 noncomputable def Server.serveHealth.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -686,7 +686,7 @@ noncomputable def Server.serveHealth.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- look reads the clock, and says in the response what it showed. In the model the clock shows anything.
 
-    go: shop.go:241:6 -/
+    go: shop.go:242:6 -/
 noncomputable def look.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -713,7 +713,7 @@ noncomputable def look.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- requireToken returns the token of r. A request without one gets a 403.
 
-    go: shop.go:248:6 -/
+    go: shop.go:249:6 -/
 noncomputable def requireToken.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "r"
@@ -761,7 +761,7 @@ noncomputable def requireToken.impl [GooseExts] [GoGlobalContext] : val :=
 /-- pageOf returns the "after" and the "limit" in the query of r. It returns false if the limit is not a number from 1
     to 1000, if one of the two was sent twice, or if the query cannot be decoded. Other names are ignored.
 
-    go: shop.go:259:6 -/
+    go: shop.go:260:6 -/
 noncomputable def pageOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -906,7 +906,7 @@ noncomputable def pageOf.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isKey says whether key may be the key of an order.
 
-    go: shop.go:280:6 -/
+    go: shop.go:281:6 -/
 noncomputable def isKey.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "key"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -943,7 +943,7 @@ noncomputable def isKey.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: shop.go:289:6 -/
+/-- go: shop.go:290:6 -/
 noncomputable def isKeyByte.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -959,7 +959,7 @@ noncomputable def isKeyByte.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isAmount says whether amount may be the amount of an order.
 
-    go: shop.go:294:6 -/
+    go: shop.go:295:6 -/
 noncomputable def isAmount.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "amount"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -995,7 +995,7 @@ noncomputable def isAmount.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: shop.go:303:6 -/
+/-- go: shop.go:304:6 -/
 noncomputable def forbid.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -1009,7 +1009,7 @@ noncomputable def forbid.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))))
   (Val #())))
 
-/-- go: shop.go:308:6 -/
+/-- go: shop.go:309:6 -/
 noncomputable def reject.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -1023,7 +1023,7 @@ noncomputable def reject.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))))
   (Val #())))
 
-/-- go: shop.go:313:6 -/
+/-- go: shop.go:314:6 -/
 noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -1044,7 +1044,7 @@ noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
     shows. So a session that is over by another clock in the meantime may still be used, as if the first try
     had been slow.
 
-    go: shop.go:332:18 -/
+    go: shop.go:333:18 -/
 noncomputable def Server.transact.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "f"
@@ -1107,7 +1107,7 @@ noncomputable def Server.transact.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "isRetry") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
-/-- go: shop.go:353:18 -/
+/-- go: shop.go:354:18 -/
 noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1122,6 +1122,10 @@ noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
   (Let "$r0" (App (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [] false [go.string]))))) (App (Val (GoInstruction (StructFieldRef Server.ty go!"newToken"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s")))) (Val #()))
   (Let "token" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.secret.Digest []))) (Val #())) (Var "$a0")))
+  (Let "digest" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val #false)
   (Let "isRight" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -1149,7 +1153,7 @@ noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
   (Let "$a1" (Val #(go!"sessions"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "digest"))
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.Get []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
   (Let "$ret0" (Fst (Var "__p"))
   (Let "$ret1" (Snd (Var "__p"))
@@ -1169,7 +1173,7 @@ noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
   (Let "$a1" (Val #(go!"sessions"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "digest"))
   (Let "$a3" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Let "$a0" (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "now")) (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef Server.ty go!"lifetime"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))))))
   (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.FormatUint []))) (Val #())) (Var "$a0"))) (Val #(go!" ")))) (App (Val (GoInstruction (GoLoad go.string))) (Var "user"))))
   (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.Put []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))))))
@@ -1238,10 +1242,12 @@ noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "isRight") (Var "$r0")))))))))
   (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "digest") (Var "$r0")))))))))
+  (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))
   (Val #())))))))
 
-/-- go: shop.go:382:18 -/
+/-- go: shop.go:384:18 -/
 noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1280,7 +1286,8 @@ noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
   (Let "$a1" (Val #(go!"sessions"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (Let "$a2" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.secret.Digest []))) (Val #())) (Var "$a0")))
   (Let "$a3" (Val #(go!""))
   (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.Put []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")))))))
   (App (Val doExecute)
@@ -1325,7 +1332,7 @@ noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
 /-- userOf reads, in the transaction t, who has the session token at the time now. If the session is over,
     userOf ends it: from the commit of t on it is over for every server, whatever their clocks show.
 
-    go: shop.go:404:6 -/
+    go: shop.go:406:6 -/
 noncomputable def userOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -1336,9 +1343,13 @@ noncomputable def userOf.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "now" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "now"))
   (Let "token" (App (Val (GoInstruction (GoAlloc go.string))) (Var "token"))
   (Let "t" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "t"))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.secret.Digest []))) (Val #())) (Var "$a0")))
+  (Let "digest" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
   (Let "$a1" (Val #(go!"sessions"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "digest"))
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.Get []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
   (Let "$ret0" (Fst (Var "__p"))
   (Let "$ret1" (Snd (Var "__p"))
@@ -1399,7 +1410,7 @@ noncomputable def userOf.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
   (Let "$a1" (Val #(go!"sessions"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "digest"))
   (Let "$a3" (Val #(go!""))
   (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.Put []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))))
   (App (Val doExecute)
@@ -1430,13 +1441,15 @@ noncomputable def userOf.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Var "$r1")))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "session") (Var "$r0")))))))))))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "session") (Var "$r0")))))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "digest") (Var "$r0")))))))))))
   (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))))
 
 /-- tenantOf reads, in the transaction t, the tenant of the user who has the session token at the time
     now. It ends a session that is over, as userOf does.
 
-    go: shop.go:420:6 -/
+    go: shop.go:423:6 -/
 noncomputable def tenantOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -1508,7 +1521,7 @@ noncomputable def tenantOf.impl [GooseExts] [GoGlobalContext] : val :=
 /-- place places the order unless it is there, in one transaction. If the order then waits for the
     provider, place returns its tenant. Otherwise it answers the request and returns false.
 
-    go: shop.go:431:18 -/
+    go: shop.go:434:18 -/
 noncomputable def Server.place.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1756,7 +1769,7 @@ noncomputable def Server.place.impl [GooseExts] [GoGlobalContext] : val :=
     removes it from the table. That is only needed for orders that were settled by a program of before there was this
     table: settle removes them too.
 
-    go: shop.go:478:18 -/
+    go: shop.go:481:18 -/
 noncomputable def Server.find.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "tenant"
@@ -1859,7 +1872,7 @@ noncomputable def Server.find.impl [GooseExts] [GoGlobalContext] : val :=
 /-- charge has the provider charge an order that is placed, and settles the order if the provider answers. It returns
     the state of the order after that, or "" if the transaction failed.
 
-    go: shop.go:497:18 -/
+    go: shop.go:500:18 -/
 noncomputable def Server.charge.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "tenant"
@@ -1930,7 +1943,7 @@ noncomputable def Server.charge.impl [GooseExts] [GoGlobalContext] : val :=
 /-- settle notes the outcome of the order, unless it has one, in one transaction. It returns the outcome that is then
     in the database, or "" if the transaction failed.
 
-    go: shop.go:512:18 -/
+    go: shop.go:515:18 -/
 noncomputable def Server.settle.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "tenant"
@@ -2017,7 +2030,7 @@ noncomputable def Server.settle.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- writeState answers a PUT with the state of its order, or with a 503 if state is "".
 
-    go: shop.go:530:6 -/
+    go: shop.go:533:6 -/
 noncomputable def writeState.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "state"
@@ -2067,7 +2080,7 @@ noncomputable def writeState.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))))
   (Val #()))))
 
-/-- go: shop.go:548:18 -/
+/-- go: shop.go:551:18 -/
 noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -2225,7 +2238,7 @@ noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- tenantIn is tenantOf in a View. So it cannot end a session that is over.
 
-    go: shop.go:584:6 -/
+    go: shop.go:587:6 -/
 noncomputable def tenantIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam "token"
@@ -2237,7 +2250,8 @@ noncomputable def tenantIn.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "token" (App (Val (GoInstruction (GoAlloc go.string))) (Var "token"))
   (Let "v" (App (Val (GoInstruction (GoAlloc _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Var "v"))
   (Let "__p" (Let "$a0" (Val #(go!"sessions"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.secret.Digest []))) (Val #())) (Var "$a0")))
   (App (App (App (Val (GoInstruction (MethodResolve _root_.Perennial.github_com.iasakura.wandler.kv.View.ty go!"Get"))) (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Var "v"))) (Var "$a0")) (Var "$a1"))))
   (Let "$ret0" (Fst (Var "__p"))
   (Let "$ret1" (Snd (Var "__p"))
@@ -2343,7 +2357,7 @@ noncomputable def tenantIn.impl [GooseExts] [GoGlobalContext] : val :=
 /-- list answers with a page of the orders of the user's tenant. It reads in a View, so it does not fail if orders of
     the page are placed or settled in the meantime, and nobody waits for it.
 
-    go: shop.go:600:18 -/
+    go: shop.go:603:18 -/
 noncomputable def Server.list.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -2453,7 +2467,7 @@ noncomputable def Server.list.impl [GooseExts] [GoGlobalContext] : val :=
 /-- refuse answers a request for which a View has found no tenant, and it may be wrong, for the View may have failed. So
     a transaction looks again. It also ends a session that is over, as for the other requests.
 
-    go: shop.go:624:18 -/
+    go: shop.go:627:18 -/
 noncomputable def Server.refuse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -2513,7 +2527,7 @@ noncomputable def Server.refuse.impl [GooseExts] [GoGlobalContext] : val :=
 /-- orderLines makes the lines of a list from a page of the amounts and the same page of the states. It returns false
     if they do not fit together: if their keys differ, or a state is none of the three.
 
-    go: shop.go:638:6 -/
+    go: shop.go:641:6 -/
 noncomputable def orderLines.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "amounts"
   (Lam "states"

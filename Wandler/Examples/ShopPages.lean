@@ -174,7 +174,8 @@ end stores
 /-- The tenant of the user who has the session `token`, if there is one that is not over at the time
 `now`, as the Go function `tenantIn` finds it. -/
 def tenantIn (store : KvStore) (token : Token) (now : Seconds) : Option TenantName := do
-  let (digits, user) ← cutByte Byte.space ((store !! (ascii "sessions", token)).getD [])
+  let (digits, user) ←
+    cutByte Byte.space ((store !! (ascii "sessions", Secret.digest token)).getD [])
   let ends ← Bytes.toNat? digits
   if ends ≤ now then none else store !! (ascii "tenants", user)
 
@@ -182,10 +183,11 @@ theorem Stores.tenantIn {settings : Settings} {store : KvStore} {state : State}
     (stores : Stores settings store state) (token : Token) (now : Seconds) :
     tenantIn store token now = state.tenantOf settings token now := by
   unfold Shop.tenantIn State.tenantOf
-  cases cut : cutByte Byte.space ((store !! (ascii "sessions", token)).getD []) with
+  rw [stores.digests]
+  cases cut : cutByte Byte.space ((store !! (ascii "sessions", Secret.digest token)).getD []) with
   | none =>
     have closed := stores.no_session cut
-    cases here : state.sessions !! token with
+    cases here : state.sessions !! Secret.digest token with
     | none => rfl
     | some session =>
       cases session with
@@ -193,7 +195,8 @@ theorem Stores.tenantIn {settings : Settings} {store : KvStore} {state : State}
       | of user ends => exact absurd here (closed user ends)
   | some found =>
     obtain ⟨digits, user⟩ := found
-    obtain ⟨row, stored, cut⟩ := row_of_cut (row := some (store !! (ascii "sessions", token))) cut
+    obtain ⟨row, stored, cut⟩ :=
+      row_of_cut (row := some (store !! (ascii "sessions", Secret.digest token))) cut
     obtain ⟨ends, here, rfl, -⟩ := stores.open_session stored cut
     rw [here]
     simp only [Option.bind_eq_bind, Option.bind_some, Bytes.toNat?_ofNat, stores.tenant]

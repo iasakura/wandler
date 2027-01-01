@@ -55,7 +55,7 @@ open Perennial
 
 /-- The database has no sessions and no orders: it is that of a new shop. -/
 structure OnlyUsers (store : KvStore) : Prop where
-  noSessions (token : Token) : store !! (ascii "sessions", token) = none
+  noSessions (digest : Digest) : store !! (ascii "sessions", digest) = none
   noAmounts (tenant : TenantName) (key : OrderKey) :
     store !! (ascii "amounts/" ++ tenant, key) = none
   noStates (tenant : TenantName) (key : OrderKey) :

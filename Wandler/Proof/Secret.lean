@@ -55,6 +55,14 @@ theorem wp_Fits (stored password : GoString) :
   iapply HΦ
   itrivial
 
+theorem wp_Digest (token : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! Digest)) (Val #token))
+    {{ RET #(Secret.digest token); True }} := by
+  wp_start
+  iapply wp_secretDigest
+  iapply HΦ
+  itrivial
+
 end github_com.iasakura.wandler.secret
 
 end proof

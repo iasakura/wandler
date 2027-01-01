@@ -63,8 +63,8 @@ theorem commits_login {user : UserName} {password : Password} {token : Token}
     (fits : Secret.fits text password = true)
     (unused : used.join = none) {now : Seconds} (readable : now + settings.lifetime < 2 ^ 64) :
     CommitsOwn (Step settings) (Stores settings)
-      (((({} : KvTxn).read (ascii "passwords", user) stored).read (ascii "sessions", token)
-        used).write (ascii "sessions", token)
+      (((({} : KvTxn).read (ascii "passwords", user) stored).read (ascii "sessions", Secret.digest token)
+        used).write (ascii "sessions", Secret.digest token)
         (some (Bytes.ofNat (now + settings.lifetime) ++ Byte.space :: user)))
       (.login user password now) (.issued token) := by
   intro store state stores current
@@ -73,13 +73,15 @@ theorem commits_login {user : UserName} {password : Password} {token : Token}
   obtain ⟨rfl, rfl⟩ := current
   have isRight : settings.accepts user password :=
     (stores.password user password).2 ⟨text, here, fits⟩
-  have isUnused : state.sessions !! token = none := by
-    have h := stores.session token
-    rw [show store !! (ascii "sessions", token) = none from unused] at h
+  have isUnused : state.sessions !! settings.digest token = none := by
+    have h := stores.session (Secret.digest token)
+    rw [show store !! (ascii "sessions", Secret.digest token) = none from unused,
+      ← stores.digests] at h
     exact Option.map_eq_none_iff.1 h.symm
   refine ⟨_, .login isRight isUnused, ?_⟩
   rw [KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_empty]
-  exact stores.setSession token (session := .of user _) fun _ _ same => by cases same; exact readable
+  rw [← stores.digests]
+  exact stores.setSession _ (session := .of user _) fun _ _ same => by cases same; exact readable
 
 /-! ## The user and the tenant of a session -/
 
@@ -90,13 +92,14 @@ def FindsUser (settings : Settings) (txn : KvTxn) (token : Token) (now : Seconds
     Option UserName → Prop
   | some user => txn.writes = [] ∧ ∃ ends : Seconds, now < ends ∧
       ∀ (store : KvStore) (state : State), Stores settings store state → txn.Current store →
-        state.sessions !! token = some (.of user ends)
+        state.sessions !! settings.digest token = some (.of user ends)
   | none => ∀ action : Action, action.session = some (token, now) →
       CommitsOwn (Step settings) (Stores settings) txn action .refused
 
 /-- Nobody has the session. -/
 theorem refuses_closed {state : State} {token : Token} {now : Seconds}
-    (closed : ∀ (user : UserName) (ends : Seconds), state.sessions !! token ≠ some (.of user ends))
+    (closed : ∀ (user : UserName) (ends : Seconds),
+      state.sessions !! settings.digest token ≠ some (.of user ends))
     {action : Action} (uses : action.session = some (token, now)) :
     Refuses settings state action := by
   cases action <;> cases uses
@@ -105,11 +108,15 @@ theorem refuses_closed {state : State} {token : Token} {now : Seconds}
 
 theorem findsUser_closed {token : Token} {row : Option (Option GoString)}
     (noSpace : cutByte Byte.space (row.join.getD []) = none) (now : Seconds) :
-    FindsUser settings (({} : KvTxn).read (ascii "sessions", token) row) token now none := by
+    FindsUser settings (({} : KvTxn).read (ascii "sessions", Secret.digest token) row) token now
+      none := by
   intro action uses store state stores current
   simp only [KvTxn.current_read, KvTxn.current_empty, _root_.true_and] at current
   subst current
-  exact ⟨state, .refused (refuses_closed (stores.no_session noSpace) uses), by simpa using stores⟩
+  have closed (user : UserName) (ends : Seconds) :
+      state.sessions !! settings.digest token ≠ some (.of user ends) := by
+    rw [stores.digests]; exact stores.no_session noSpace user ends
+  exact ⟨state, .refused (refuses_closed closed uses), by simpa using stores⟩
 
 /-- A row with a space is that of a session whose time is a number. -/
 theorem row_of_cut {row : Option (Option GoString)} {digits user : Bytes}
@@ -123,7 +130,8 @@ theorem findsUser_over {token : Token} {row : Option (Option GoString)} {digits 
     (cut : cutByte Byte.space (row.join.getD []) = some (digits, user)) {now : Seconds}
     (over : ∀ ends : Seconds, digits = Bytes.ofNat ends → ends < 2 ^ 64 → ends ≤ now) :
     FindsUser settings
-      ((({} : KvTxn).read (ascii "sessions", token) row).write (ascii "sessions", token) (some []))
+      ((({} : KvTxn).read (ascii "sessions", Secret.digest token) row).write
+        (ascii "sessions", Secret.digest token) (some []))
       token now none := by
   intro action uses store state stores current
   simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty,
@@ -131,34 +139,38 @@ theorem findsUser_over {token : Token} {row : Option (Option GoString)} {digits 
   subst current
   obtain ⟨value, stored, cut⟩ := row_of_cut cut
   obtain ⟨ends, here, number, readable⟩ := stores.open_session stored cut
+  rw [← stores.digests] at here ⊢
   refine ⟨_, .expired uses here (over ends number readable), ?_⟩
   rw [KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_empty]
-  exact stores.setSession token (session := .ended) fun _ _ same => by cases same
+  exact stores.setSession _ (session := .ended) fun _ _ same => by cases same
 
 /-- The time in a row is a number that fits, so it is the one that the program has read. -/
 theorem findsUser_open {token : Token} {row : Option (Option GoString)} {digits user : Bytes}
     (cut : cutByte Byte.space (row.join.getD []) = some (digits, user)) {now ends : Seconds}
     (number : ∀ ends' : Seconds, digits = Bytes.ofNat ends' → ends' < 2 ^ 64 → ends' = ends)
     (notOver : now < ends) :
-    FindsUser settings (({} : KvTxn).read (ascii "sessions", token) row) token now (some user) := by
+    FindsUser settings (({} : KvTxn).read (ascii "sessions", Secret.digest token) row) token now
+      (some user) := by
   refine ⟨rfl, ends, notOver, fun store state stores current => ?_⟩
   simp only [KvTxn.current_read, KvTxn.current_empty, _root_.true_and] at current
   subst current
   obtain ⟨value, stored, cut⟩ := row_of_cut cut
   obtain ⟨ends', here, isNumber, readable⟩ := stores.open_session stored cut
-  rw [here, number ends' isNumber readable]
+  rw [stores.digests, here, number ends' isNumber readable]
 
 /-- The transaction of a logout. -/
 theorem FindsUser.commits_logout {txn : KvTxn} {token : Token} {now : Seconds} {user : UserName}
     (finds : FindsUser settings txn token now (some user)) :
-    CommitsOwn (Step settings) (Stores settings) (txn.write (ascii "sessions", token) (some []))
+    CommitsOwn (Step settings) (Stores settings)
+      (txn.write (ascii "sessions", Secret.digest token) (some []))
       (.logout token now) .loggedOut := by
   intro store state stores current
   simp only [KvTxn.current_write] at current
   obtain ⟨writes, ends, notOver, says⟩ := finds
+  rw [← stores.digests]
   refine ⟨_, .logout (says store state stores current) notOver, ?_⟩
   rw [KvTxn.apply_put, KvTxn.apply_of_writes_nil writes]
-  exact stores.setSession token (session := .ended) fun _ _ same => by cases same
+  exact stores.setSession _ (session := .ended) fun _ _ same => by cases same
 
 /-- The actions that need a tenant: those about orders. -/
 def NeedsTenant (token : Token) (now : Seconds) : Action → Prop
