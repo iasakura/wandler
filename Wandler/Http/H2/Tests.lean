@@ -4,6 +4,7 @@ Examples of HTTP/2 frames, checked when this file is compiled.
 import Wandler.Http.FieldAgree
 import Wandler.Http.H2.Read
 import Wandler.Http.H2.Connection
+import Wandler.Http.H2.History
 
 namespace Wandler.H2.Tests
 
@@ -203,5 +204,66 @@ example :
   refine ⟨_, Sends.responseWithoutContent (fields := responseFields) (encoder := ())
     (stream := ⟨.ended, .none, 65535⟩) rfl rfl rfl rfl responseFields_isResponse, ?_⟩
   exact ⟨by decide, rfl⟩
+
+/-! ## Octets as a history -/
+
+-- Octets are cut into whole frames, each with its octets. What is left is no whole frame yet.
+#guard rawFrames (hex "000000 04 00 00000000" ++ hex "000001 01 05 00000001 01" ++ hex "0000") =
+  ([(⟨4, 0x00, false, 0, []⟩, hex "000000 04 00 00000000"),
+    (⟨1, 0x05, false, 1, hex "01"⟩, hex "000001 01 05 00000001 01")], hex "0000")
+
+-- 3.4: the client's preface is read off the octets. While it may still come, nothing is read.
+-- Octets that do not begin with it are a connection error.
+#guard
+  ({ Reading.initial plain with received := clientPreface ++ hex "00" }.afterPreface).received =
+    hex "00"
+#guard !({ Reading.initial plain with received := clientPreface.take 10 }.afterPreface).prefaced
+#guard !({ Reading.initial plain with received := clientPreface.take 10 }.afterPreface).failed
+#guard ({ Reading.initial plain with received := ascii "GET / HTTP/1.1\r\n" }.afterPreface).failed
+
+/-- A header compression for one request and one response: the block `01` is the request of
+8.8.1, and the block `02` is a response. -/
+def toy : Compression where
+  Table := Unit
+  initial := ()
+  IsFieldBlock _ _ octets fields _ :=
+    (octets = [1] ∧ fields = requestFields) ∨ (octets = [2] ∧ fields = responseFields)
+
+theorem toy_unique : toy.Unique := by
+  intro limit before after after' octets fields fields' h h'
+  rcases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rcases h' with ⟨same, rfl⟩ | ⟨same, rfl⟩ <;>
+    first | exact ⟨rfl, rfl⟩ | cases same
+
+/-- Four frames, read with the functions of `History.lean`: the client's SETTINGS frame and its
+request in a HEADERS frame, then the server's SETTINGS frame and its response in a HEADERS frame.
+The request arrives with the second, and the response leaves with the fourth. -/
+example :
+    ∃ started, receiveRaw toy (Reading.initial toy) ⟨4, 0x00, false, 0, []⟩ = (started, none) ∧
+    ∃ asked, receiveRaw toy started ⟨1, 0x05, false, 1, [1]⟩ = (asked, some (1, some request)) ∧
+    ∃ served,
+      sendRaw toy asked ⟨4, 0x00, false, 0, []⟩ (Frame.settings []).encode = (served, none) ∧
+    ∃ answered,
+      sendRaw toy served ⟨1, 0x05, false, 1, [2]⟩ (Frame.headers 1 true true none [2] none).encode =
+        (answered, some (1, ⟨200, [], []⟩)) := by
+  have settingsFrame : IsFrame ⟨4, 0x00, false, 0, []⟩ (.settings []) :=
+    isFrame_iff.2 (by decide)
+  have requestFrame : IsFrame ⟨1, 0x05, false, 1, [1]⟩ (.headers 1 true true none [1] none) :=
+    isFrame_iff.2 (by decide)
+  have responseFrame : IsFrame ⟨1, 0x05, false, 1, [2]⟩ (.headers 1 true true none [2] none) :=
+    isFrame_iff.2 (by decide)
+  refine ⟨_, receiveRaw_of_receives toy_unique (reading := Reading.initial toy)
+    (receiving := none) (by decide) settingsFrame rfl
+    (Receives.settings (client := {}) rfl (fun _ _ h => nomatch h)), ?_⟩
+  refine ⟨_, receiveRaw_of_receives toy_unique (receiving := none) (by decide) requestFrame rfl
+    (Receives.opensAndEnds (fields := requestFields) (decoder := ()) (request := some request)
+      rfl (.inl ⟨rfl, rfl⟩) (by decide) (by decide) (fun _ h => nomatch h)
+      ⟨requestFields_isRequest, request_supported⟩), ?_⟩
+  refine ⟨_, sendRaw_of_sends toy_unique (sending := none) settingsFrame
+    ⟨(fun _ h => nomatch h), by decide⟩ rfl Sends.settings, ?_⟩
+  exact ⟨_, sendRaw_of_sends toy_unique (sending := none) responseFrame
+    ⟨⟨by decide, by decide, trivial, fun _ h => nomatch h⟩, by decide⟩ rfl
+    (Sends.responseWithoutContent (fields := responseFields) (encoder := ())
+      (stream := ⟨.ended, .none, 65535⟩) rfl rfl rfl (.inr ⟨rfl, rfl⟩)
+      responseFields_isResponse)⟩
 
 end Wandler.H2.Tests
