@@ -135,15 +135,12 @@ theorem forall₂_left {α β : Type} {R : α → β → Prop} {as : List α} {b
     · obtain ⟨b, hb, h⟩ := ih ha
       exact ⟨b, List.mem_cons_of_mem _ hb, h⟩
 
-theorem forall₂_right {α β : Type} {R : α → β → Prop} {as : List α} {bs : List β}
-    (h : List.Forall₂ R as bs) {b : β} (hb : b ∈ bs) : ∃ a ∈ as, R a b := by
-  induction h with
-  | nil => cases hb
-  | cons here _ ih =>
-    rcases List.mem_cons.1 hb with rfl | hb
-    · exact ⟨_, List.mem_cons_self, here⟩
-    · obtain ⟨a, ha, h⟩ := ih hb
-      exact ⟨a, List.mem_cons_of_mem _ ha, h⟩
+theorem forall₂_nth {α β : Type} {R : α → β → Prop} {as : List α} {bs : List β}
+    (h : List.Forall₂ R as bs) {n : Nat} {b : β} (hb : bs[n]? = some b) :
+    ∃ a, as[n]? = some a ∧ R a b := by
+  obtain ⟨same, all⟩ := forall₂_iff.1 h
+  have inside : n < as.length := by rw [same]; exact (List.getElem?_eq_some_iff.1 hb).1
+  exact ⟨as[n], List.getElem?_eq_getElem inside, all n _ b (List.getElem?_eq_getElem inside) hb⟩
 
 theorem nodup_index {α : Type} {l : List α} (nodup : l.Nodup) {i j : Nat} {a : α}
     (hi : l[i]? = some a) (hj : l[j]? = some a) : i = j := by

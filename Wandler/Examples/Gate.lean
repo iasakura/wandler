@@ -5,7 +5,8 @@ It is written with `App.withCalls`. The application has no state and no action o
 calls: `procedure` says for which requests it asks the checker, with which message, and how it
 answers. Two theorems follow about every run of the model, from what the calls were:
 
-* `shown_only_if_approved`: whoever got the document sent a token to which the checker said yes.
+* `shown_only_if_approved`: whoever got the document sent a token to which the checker said yes,
+  when it was asked for this request.
 * `asks_only_tokens`: the checker is asked nothing but the tokens of requests that arrived, and no
   other server is asked anything.
 
@@ -57,13 +58,15 @@ section runs
 variable {checker content : Bytes} {trace : List (TraceItem (gateApp checker content))}
   {state : WithCalls Unit} {pending : (gateApp checker content).Pending}
 
-/-- Whoever got the document sent one token, and the checker was asked about it and said yes. -/
+/-- Whoever got the document sent one token, and the checker said yes to the question about it that
+was asked for this request. -/
 theorem shown_only_if_approved (run : (gateApp checker content).Run trace state pending)
     {requestId : ReqId} {response : Response} (sent : .resp requestId response ∈ httpEvents trace)
     (isShown : response.status = 200) :
-    ∃ (request : Request) (token : Bytes), .req requestId request ∈ httpEvents trace ∧
-      request.header (ascii "token") = [token] ∧
-      ⟨question checker token, .answered yes⟩ ∈ state.calls := by
+    ∃ (request : Request) (token : Bytes) (number : Nat),
+      .req requestId request ∈ httpEvents trace ∧ request.header (ascii "token") = [token] ∧
+      Performed trace requestId (.start (question checker token)) (.started number) ∧
+      state.calls[number]? = some ⟨question checker token, .answered yes⟩ := by
   rcases run.response_explained requestId response sent with
     ⟨why, -, rfl⟩ | ⟨request, arrived, reaches⟩
   · cases why <;> cases isShown
@@ -72,9 +75,9 @@ theorem shown_only_if_approved (run : (gateApp checker content).Run trace state 
   unfold procedure at reaches
   split at reaches
   · next token isToken =>
-    refine ⟨token, arrived, isToken, ?_⟩
-    rcases App.Run.asked run reaches with ⟨answer, called, rest⟩ | rest
-    · cases Procedure.Follows.of_respond rest
+    rcases App.Run.asked run reaches with ⟨number, answer, started, called, rest⟩ | rest
+    · refine ⟨token, number, arrived, isToken, started, ?_⟩
+      cases Procedure.Follows.of_respond rest
       by_cases isYes : answer = yes
       · exact isYes ▸ called
       · simp [responseTo, isYes, forbidden] at isShown

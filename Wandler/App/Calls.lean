@@ -217,13 +217,43 @@ theorem App.Run.answered (run : (App.withCalls initial step procedure).Run trace
     | answered waiting =>
       exact ⟨_, by rw [List.getElem?_set_self (List.getElem?_eq_some_iff.1 waiting).1]⟩
 
+/-- Two requests never have the same call. -/
+theorem App.Run.started_once (run : (App.withCalls initial step procedure).Run trace state pending)
+    {requestId requestId' : ReqId} {call call' : Call} {number : Nat}
+    (performed : Performed trace requestId (.start call) (.started number))
+    (performed' : Performed trace requestId' (.start call') (.started number)) :
+    requestId = requestId' := by
+  induction trace using snocInduction generalizing state pending with
+  | nil => obtain ⟨_, h⟩ := performed; cases h
+  | snoc trace item ih =>
+    obtain ⟨before, _, runBefore, moves⟩ := run.snoc
+    -- the last item of the trace starts a call whose number no call had before
+    have fresh : ∀ {i j : ReqId} {call call' : Call} {state : WithCalls State},
+        Performed trace i (.start call) (.started number) →
+        item = .action j (.start call') (.started number) state → False := by
+      rintro i j call call' seen earlier rfl
+      obtain ⟨_, here⟩ := runBefore.started earlier
+      obtain ⟨rfl, acts⟩ := moves
+      cases acts
+      simp at here
+    obtain ⟨seen, h⟩ := performed
+    obtain ⟨seen', h'⟩ := performed'
+    rcases List.mem_append.1 h with h | h <;> rcases List.mem_append.1 h' with h' | h'
+    · exact ih runBefore ⟨seen, h⟩ ⟨seen', h'⟩
+    · exact (fresh ⟨seen, h⟩ (List.mem_singleton.1 h').symm).elim
+    · exact (fresh ⟨seen', h'⟩ (List.mem_singleton.1 h).symm).elim
+    · cases (List.mem_singleton.1 h).trans (List.mem_singleton.1 h').symm
+      rfl
+
 /-- A request that made a call and has its response: the response is computed from the answer to
 that call, or the call failed. -/
 theorem App.Run.asked (run : (App.withCalls initial step procedure).Run trace state pending)
     {requestId : ReqId} {call : Call}
     {next : Option Bytes → Procedure (CallAction Action) (CallResult Result)} {response : Response}
     (reaches : (Procedure.ask call next).Reaches (Performed trace requestId) response) :
-    (∃ answer : Bytes, ⟨call, .answered answer⟩ ∈ state.calls ∧
+    (∃ (number : Nat) (answer : Bytes),
+      Performed trace requestId (.start call) (.started number) ∧
+      state.calls[number]? = some ⟨call, .answered answer⟩ ∧
       (next (some answer)).Reaches (Performed trace requestId) response) ∨
     (next none).Reaches (Performed trace requestId) response := by
   rcases Procedure.Follows.head reaches with h | ⟨result, started, rest⟩
@@ -238,7 +268,7 @@ theorem App.Run.asked (run : (App.withCalls initial step procedure).Run trace st
       obtain ⟨call', here'⟩ := run.answered finished
       rw [here] at here'
       cases here'
-      exact .inl ⟨answer, List.mem_of_getElem? here, rest⟩
+      exact .inl ⟨number, answer, started, here, rest⟩
     | _ => exact .inr rest
   | _ => exact .inr rest
 

@@ -49,6 +49,10 @@ The state may also change without a request, in the ways that the model allows (
 the server's own changes are among them is proved, with the rule `App.commitEnvironment`. That the
 changes of another program are, such as an administrator's, is an assumption.
 
+A handler may ask other servers. In the model such a call is two actions of the request, its start and
+its end, and other requests act between them (`App.withCalls`). What the other server does is not in
+the model: it may give any answer, or none.
+
 Authentication, authorization and revocation are then theorems about the model, in plain Lean,
 which hold however the requests interleave (`Wandler/Examples/Docs.lean`). Where every request
 takes exactly one action, each response is explained by one moment between the request's arrival
@@ -117,6 +121,8 @@ of these relations that Wandler supports.
 | **Every execution of the program `cmd/docssnap`**, whose database has snapshot isolation: the same, without crashes (`Wandler/Examples/DocsSnapServer.lean`) | proved |
 | What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
 | **Every execution of the program `cmd/expiry`**, which stops showing its document by itself: the same as for `cmd/docs`, and after a response that says that the document is gone, every request that arrives is told the same (`Wandler/Examples/ExpiryServer.lean`) | proved |
+| Models of applications that ask other servers (`App.withCalls` in `Wandler/App/Calls.lean`). For a program that is proved to serve such a model, the HTTP history and the connections that it opened come from one run of the model: the calls of the run are what the program sent there, and the answers are what it received (`App.adequacy_calls` in `Wandler/Dial/CallsAdequacy.lean`) | proved |
+| **Every execution of the program `cmd/gate`**, which asks another server about the token of each request: the same as for `cmd/docs`; the document is sent only after the other server has said yes, for each request again; and nothing is sent to other servers but the tokens of requests that arrived (`Wandler/Examples/GateServer.lean`) | proved |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
 | Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved |
 | **Every execution of the program `cmd/tickets`**, whatever the computer's clocks do: the history is what clients see of a history of the model, it does not panic, and once a ticket that it gave out has been refused, that ticket is refused for ever (`Wandler/Examples/TicketsServer.lean`) | proved |
@@ -155,6 +161,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
 | `examples/docssnap/`, `cmd/docssnap/` | the same application on a database with snapshot isolation, and a program that serves it |
 | `cmd/expiry/` | a program that shows a document for an hour |
+| `cmd/gate/` | a program that shows a document to those whom another server approves |
 | `clock/` | the time since a server started, for handlers |
 | `examples/tickets/`, `cmd/tickets/` | an application that issues tickets which expire, and a program that serves it; the model and the proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
@@ -162,7 +169,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Http/Hpack/` | what a compressed block of header fields means in HTTP/2, with a decoder and an encoder. `scripts/hpack_tables.py` takes the tables and the examples from the text of the RFC |
 | `Wandler/Http/H2/` | HTTP/2: frames, messages and connections, next to RFC 9113. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
-| `Wandler/Dial/` | the same for the connections that a program opens to other servers |
+| `Wandler/Dial/` | the same for the connections that a program opens to other servers, and the rules for applications whose model has calls of other servers |
 | `Wandler/Kv/` | the model of the database, its Iris specifications, and the rule for applications that keep their state in it |
 | `Wandler/SnapKv/` | the model of the database with snapshot isolation, its Iris specifications, and its operations as actions of `Snapshot.app` |
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, the framework's invariant, and what clients see of what handlers answer (`Wire.lean`) |
@@ -194,8 +201,11 @@ section of `Wandler/Examples/DocsSnapServer.lean`. For the clock, read `Wandler/
 `ClockExecution` in `Wandler/App/ClockAdequacy.lean`, and the last section of
 `Wandler/Examples/TicketsServer.lean`. For connections to other servers, read
 `Wandler/Dial/History.lean`, `Wandler/Dial/Impl.lean`, and `DialExecution` in
-`Wandler/Dial/Adequacy.lean`. For compressed header fields, read
-`Wandler/Http/Hpack/Spec.lean` next to RFC 7541, and the statements in `Wandler/Proof/Hpack.lean`.
+`Wandler/Dial/Adequacy.lean`. For models that call other servers, read the first two sections of
+`Wandler/App/Calls.lean`, `App.ProducesWithCalls` in `Wandler/Dial/App.lean`,
+`Wandler/Examples/Gate.lean`, and the last section of `Wandler/Examples/GateServer.lean`. For
+compressed header fields, read `Wandler/Http/Hpack/Spec.lean` next to RFC 7541, and the statements in
+`Wandler/Proof/Hpack.lean`.
 
 ## Limits
 
@@ -246,8 +256,9 @@ closes, or that it returns; tests do.
 A handler can connect to other servers with `tcp.Dial` (`tcp/dial.go`), and then has other functions to
 send and receive than the server has for its clients. Each call waits for at most a minute. The
 history of these connections has the address that the program asked for and the bytes that it gave to
-the network. It does not say who was there, or whether the bytes arrived. There is no TLS. The models of
-applications say nothing yet of what is sent to others.
+the network. It does not say who was there, or whether the bytes arrived. There is no TLS. A model
+says what is sent to other servers if it is written with `App.withCalls`, where a call is one message
+and one answer on a connection of its own.
 
 The theorems are about handlers that are proved to follow a contract, which includes that they do not
 panic. When another handler panics, the server logs it, answers 500 and closes the connection, and
@@ -269,7 +280,7 @@ nothing is trusted about it: the proofs show that a handler that follows a contr
 call.
 
 For a program that connects to other servers, also: that `tcp/dial.go` does nothing that
-`Wandler/Dial/Impl.lean` does not allow.
+`Wandler/Dial/Impl.lean` does not allow, and for `cmd/gate` the model of `fail` in its `main.go`.
 
 For a program that uses the clock, also: Perennial's models of the computer's clocks and of the
 reflection that Go's package `time` uses, and for `cmd/tickets` the models of `random` and `fail` in

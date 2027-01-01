@@ -12,7 +12,8 @@ the record of the clients' connections, and `dialed` that of the connections tha
   run of the model `gateApp` that has this history and made the calls which the network carried.
 * `program_safe`: no thread panics or gets stuck.
 * `shown_only_if_approved`: a response with the status 200 was sent only after the other server had
-  said yes to the token of its request.
+  said yes to the token of its request. `approved_each_time`: it said so on a connection that no
+  other such response has, so the server does not use an old answer.
 * `sends_only_tokens`: the program sends nothing to other servers but tokens of requests that
   arrived, and sends them to `localhost:8081` only.
 -/
@@ -37,8 +38,6 @@ namespace Perennial
 
 open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
 open github_com.mit_pdos.perennial.goose.model.strings (wp_string_len)
-
-instance empty_countable : Pos.Countable Empty := .ofInjective (fun e => e.elim) fun e => e.elim
 
 namespace github_com.iasakura.wandler.cmd.gate
 
@@ -438,9 +437,60 @@ theorem program_safe (execution : DialExecution program history dialed threads m
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
   (program_adequate execution).2
 
-/-- If a response with the status 200 has left, its request had one token, and on a connection to
-`localhost:8081` the program has sent this token and a newline, and received "yes" and a newline,
-and nothing else. -/
+/-- A response with the status 200 to the request `requestId` has left. -/
+def Shown (history : List Event) (requestId : ReqId) : Prop :=
+  ∃ response : Response, .resp requestId response ∈ history ∧ response.status = 200
+
+/-- Each request that got the document has a connection to `localhost:8081` of its own, the one with
+the number `connectionOf requestId`. There the program sent the token of this request and a newline,
+and received "yes" and a newline, and nothing else. So no approval is used twice: the server asks
+again for each request, also when the token is the same. -/
+theorem approved_each_time (execution : DialExecution program history dialed threads machine) :
+    ∃ connectionOf : ReqId → Nat,
+      (∀ requestId : ReqId, Shown (httpOf Limits.default history) requestId →
+        ∃ (request : Wandler.Request) (token : Bytes),
+          .req requestId request ∈ httpOf Limits.default history ∧
+          request.header (ascii "token") = [token] ∧
+          (exchanges dialed)[connectionOf requestId]? =
+            some ⟨ascii "localhost:8081", token ++ ascii "\n", ascii "yes\n"⟩) ∧
+      ∀ requestId requestId' : ReqId, Shown (httpOf Limits.default history) requestId →
+        Shown (httpOf Limits.default history) requestId' →
+        connectionOf requestId = connectionOf requestId' → requestId = requestId' := by
+  obtain ⟨⟨-, trace, state, pending, run, onWire, carried⟩, -⟩ := program_adequate execution
+  rw [← onWire]
+  have approved : ∀ requestId : ReqId, ∃ number : Nat,
+      Shown (wire (httpEvents trace)) requestId →
+      ∃ (request : Wandler.Request) (token : Bytes),
+        .req requestId request ∈ httpEvents trace ∧ request.header (ascii "token") = [token] ∧
+        Performed trace requestId (.start (Gate.question (ascii "localhost:8081") token))
+          (.started number) ∧
+        state.calls[number]? =
+          some ⟨Gate.question (ascii "localhost:8081") token, .answered Gate.yes⟩ := by
+    intro requestId
+    by_cases shown : Shown (wire (httpEvents trace)) requestId
+    · obtain ⟨response, sent, isShown⟩ := shown
+      obtain ⟨before, after, split⟩ := List.append_of_mem sent
+      obtain ⟨before', answer, after', answers, -, rfl, -⟩ := wire_split split
+      rw [Response.onWire_status] at isShown
+      obtain ⟨request, token, number, found⟩ :=
+        Gate.shown_only_if_approved run (requestId := requestId) (by rw [answers]; simp) isShown
+      exact ⟨number, fun _ => ⟨request, token, found⟩⟩
+    · exact ⟨0, fun h => absurd h shown⟩
+  obtain ⟨connectionOf, approved⟩ := Classical.axiomOfChoice approved
+  refine ⟨connectionOf, fun requestId shown => ?_, fun requestId requestId' shown shown' same => ?_⟩
+  · obtain ⟨request, token, arrived, isToken, -, called⟩ := approved requestId shown
+    refine ⟨request, token, mem_wire_req.2 arrived, isToken, ?_⟩
+    obtain ⟨⟨address, sent, received⟩, here, carries⟩ := forall₂_nth carried called
+    obtain ⟨rfl, -, answered⟩ := carries
+    obtain ⟨rfl, rfl⟩ := answered _ rfl
+    exact here
+  · obtain ⟨_, _, -, -, started, -⟩ := approved requestId shown
+    obtain ⟨_, _, -, -, started', -⟩ := approved requestId' shown'
+    rw [← same] at started'
+    exact App.Run.started_once run started started'
+
+/-- If a response with the status 200 has left, its request had one token, and the server at
+`localhost:8081` has answered "yes" to it. -/
 theorem shown_only_if_approved (execution : DialExecution program history dialed threads machine)
     {requestId : ReqId} {response : Response}
     (sent : .resp requestId response ∈ httpOf Limits.default history)
@@ -449,18 +499,10 @@ theorem shown_only_if_approved (execution : DialExecution program history dialed
       .req requestId request ∈ httpOf Limits.default history ∧
       request.header (ascii "token") = [token] ∧
       { address := ascii "localhost:8081", sent := token ++ ascii "\n",
-        received := ascii "yes\n" } ∈ exchanges dialed := by
-  obtain ⟨⟨-, trace, state, pending, run, onWire, carried⟩, -⟩ := program_adequate execution
-  rw [← onWire] at sent ⊢
-  obtain ⟨before, after, split⟩ := List.append_of_mem sent
-  obtain ⟨before', answer, after', answers, -, rfl, -⟩ := wire_split split
-  rw [Response.onWire_status] at isShown
-  obtain ⟨request, token, arrived, isToken, called⟩ :=
-    Gate.shown_only_if_approved run (requestId := requestId) (by rw [answers]; simp) isShown
-  obtain ⟨⟨address, sent, received⟩, here, carries⟩ := forall₂_right carried called
-  obtain ⟨rfl, -, answered⟩ := carries
-  obtain ⟨rfl, rfl⟩ := answered _ rfl
-  exact ⟨request, token, mem_wire_req.2 arrived, isToken, here⟩
+        received := ascii "yes\n" } ∈ exchanges dialed :=
+  let ⟨_, approved, _⟩ := approved_each_time execution
+  let ⟨request, token, arrived, isToken, here⟩ := approved requestId ⟨response, sent, isShown⟩
+  ⟨request, token, arrived, isToken, List.mem_of_getElem? here⟩
 
 /-- On every connection that the program opened, it has sent a token of a request that had arrived,
 and a newline, or the start of that, and only to `localhost:8081`. -/
