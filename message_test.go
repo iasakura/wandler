@@ -255,13 +255,18 @@ func TestIsChunkExt(t *testing.T) {
 	}
 }
 
-// askModel sends queries to the Lean definitions (lake build model) and returns the answers.
-func askModel(t *testing.T, queries []string) []string {
+// modelPath is the program with the Lean definitions (lake build model). Without one the test is skipped.
+func modelPath(t *testing.T) string {
 	path := os.Getenv("WANDLER_MODEL")
 	if path == "" {
 		t.Skip("set WANDLER_MODEL to .lake/build/bin/model to compare with the Lean definitions")
 	}
-	cmd := exec.Command(path)
+	return path
+}
+
+// askModel sends queries to the Lean definitions and returns the answers.
+func askModel(t *testing.T, queries []string) []string {
+	cmd := exec.Command(modelPath(t))
 	cmd.Stdin = strings.NewReader(strings.Join(queries, "\n") + "\n")
 	out, err := cmd.Output()
 	if err != nil {
