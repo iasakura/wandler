@@ -931,9 +931,9 @@ noncomputable def clone.impl [GooseExts] [GoGlobalContext] : val :=
     A number has any size and precision: it stays as it is written.
 
     The caller has to limit the length of text, as a server does with the bodies of requests. Time is
-    proportional to it. So is the memory that the value takes, which also keeps text itself: an array
-    of zeros takes about 16 times as much as its text, and while it is read, about 90 times as much is
-    allocated in all, most of which the garbage collector can free at once.
+    proportional to it. So is the memory that the value takes, which also keeps text itself: for an
+    array of zeros about 17 times as much as its text, and for nested empty arrays, [[[]]], 40 times.
+    Parse allocates more in between: for the zeros, 84 times as much as the text in all.
 
     go: read.go:20:6 -/
 noncomputable def Parse.impl [GooseExts] [GoGlobalContext] : val :=

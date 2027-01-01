@@ -110,6 +110,11 @@ of these relations that Wandler supports.
 | Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
 | Every target and every form has one reading or none (`Wandler/Http/Url.lean`), and whatever segments and parameters a client encodes, these are read (`read_encoded_target`, `read_encoded_form` in `Wandler/Http/UrlFacts.lean`) | proved |
 | `Header`, `PathSegments`, `Query`, `Form` and `Lookup` compute these readings (`Wandler/Proof/Url.lean`) | proved |
+| What the octets of a JSON text are, rule by rule as in RFC 8259 (`IsText` in `Wandler/Json/Rfc8259.lean`), and what Wandler makes of it, with its answers where the RFC leaves a choice (`Json.IsText` in `Wandler/Json/Meaning.lean`) | defined, for review |
+| A JSON text has one syntax tree and stands for one value (`isText_unique`, `Json.IsText.unique` in `Wandler/Json/Agree.lean`) | proved |
+| The Go package `json` reads exactly these texts, up to 128 arrays and objects deep, and returns the value (`wp_Parse` in `Wandler/Proof/Json/Parse.lean`, with `Json.parse_eq_some` in `Wandler/Json/Agree.lean`) | proved |
+| What `Encode` writes for a value is a function in Lean (`wp_Value_Encode` in `Wandler/Proof/Json/Encode.lean`). It follows the grammar of RFC 8259 if the numbers in the value do (`Json.encode_grammar`), and is read as the same value if any text stands for that value (`Json.parse_encode` in `Wandler/Json/EncodeFacts.lean`) | proved |
+| `json.Body` and `json.Respond`, for handlers that speak JSON, compute `Request.json` and `Response.json`, for models that do (`wp_Body`, `wp_Respond` in `Wandler/Proof/Json/Http.lean`) | proved |
 | Where two routes of a `Mux` match a request, the more specific one gets it, and the order of the routes does not matter (`chosenRoute_eq_some`, `routing_perm` in `Wandler/Http/RoutesFacts.lean`) | proved |
 | **A `Mux` is a handler if the function of each route handles the requests that go to it** (`isMux_isHandler` in `Wandler/Proof/Mux.lean`). With a model, each route is proved on its own, without mention of the others (`App.mux_isHandler` in `Wandler/App/Mux.lean`) | proved |
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`), as clients see it (`ofApp_wire_good`) | proved, from the framework's invariant |
@@ -136,6 +141,7 @@ of these relations that Wandler supports.
 | What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
 | **Every execution of the program `cmd/expiry`**, which stops showing its document by itself: the same as for `cmd/docs`, and after a response that says that the document is gone, every request that arrives is told the same (`Wandler/Examples/ExpiryServer.lean`) | proved |
 | **Every execution of the program `cmd/first`**, which calls `ServeAll`: the history of all connections, each in the version of HTTP that its client speaks, is what clients see of a history of the model, it does not panic, and at most one request is told that it is the first (`Wandler/Examples/FirstServer.lean`) | proved |
+| **Every execution of the program `cmd/stock`**, an API whose requests and responses are JSON: the same, for its model. The item that a client got with a 201 is in the list of every later `GET`, and each item of a list is as some client described it before. Both say what the bodies are by RFC 8259 (`Wandler/Examples/StockServer.lean`) | proved |
 | **Every execution of the program `cmd/docstls`**, which serves the application of `cmd/docs` inside TLS with `tcp.ListenTLS` and `ServeAll`: the same as for `cmd/docs`, for clients of HTTP/1.1 and of HTTP/2. The history has the data inside TLS (`Wandler/Examples/DocsTlsServer.lean`) | proved |
 | Models of applications that ask other servers (`App.withCalls` in `Wandler/App/Calls.lean`). For a program that is proved to serve such a model, the HTTP history and the connections that it opened come from one run of the model: the calls of the run are what the program sent there, and the answers are what it received (`App.adequacy_calls` in `Wandler/Dial/CallsAdequacy.lean`) | proved |
 | `AskLine` sends a line to another server and returns the line that it answers. For whoever may ask, a request or a job (`mayAsk` in `Wandler/Dial/Asker.lean`), it is the step `Procedure.ask` of the model (`wandler.wp_AskLine` in `Wandler/Proof/AskLine.lean`) | proved |
@@ -183,12 +189,14 @@ token tells nothing about the document (`login_may_return_content`).
 | `versions.go`, `h2conn.go` | the server for clients that speak HTTP/1.1 or HTTP/2, and the connections of HTTP/2 |
 | `h2message.go` | the requests and responses of HTTP/2, as header fields |
 | `url.go` | what handlers read of a request: header fields, path, query and forms |
+| `mediatype.go` | whether a request says that its body has a given type |
 | `mux.go` | a router |
 | `lineclient.go` | `AskLine`, which asks another server for a line |
 | `httpclient.go`, `httpanswer.go` | `Ask`, with which a handler asks another HTTP server, and the parser of responses |
 | `tcp/` | the network, trusted |
 | `hpack/` | the compression of header fields for HTTP/2 |
 | `h2/` | the frames of HTTP/2 |
+| `json/` | reading and writing JSON, and helpers for handlers that speak it |
 | `settings/` | the settings that a process was started with, from its arguments and its environment, trusted |
 | `kv/` | a database of keys and values with transactions, trusted. `kv/store` has the interface to a database, and implementations in memory, on PostgreSQL and on `database/sql` |
 | `kv/retry/` | transactions that are done again if they fail |
@@ -203,6 +211,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `cmd/balance/` | sends orders to several servers of `cmd/shop` as a load balancer does, and counts those without a response |
 | `cmd/expiry/` | a program that shows a document for an hour |
 | `cmd/first/` | a program that tells one request that it is the first, for clients that speak HTTP/1.1 or HTTP/2 |
+| `examples/stock/`, `cmd/stock/` | an application that keeps a list of items, whose requests and responses are JSON, and a program that serves it |
 | `cmd/gate/` | a program that shows a document to those whom another server approves |
 | `cmd/guard/` | the same, where the other server is an HTTP or HTTPS server |
 | `cmd/herald/` | a program that says hello, and tells another server when it starts |
@@ -212,6 +221,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Http/Abnf.lean`, `Rfc3986.lean`, `Rfc9110.lean`, `Rfc9112.lean`, `Supported.lean` | what an HTTP/1.1 message is, rule by rule as in the RFCs, and which messages Wandler does not read |
 | `Wandler/Http/Hpack/` | what a compressed block of header fields means in HTTP/2, with a decoder and an encoder. `scripts/hpack_tables.py` takes the tables and the examples from the text of the RFC |
 | `Wandler/Http/H2/` | HTTP/2: frames, messages and connections, next to RFC 9113. Plain Lean |
+| `Wandler/Json/` | what JSON texts mean, next to RFC 8259, with a reader and a writer. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Dial/` | the same for the connections that a program opens to other servers, and the rules for applications whose model has calls of other servers |
 | `Wandler/Kv/` | the model of the database, its Iris specifications, and the rules for applications that keep their state in it. `Replay.lean` checks histories of a real database against the model |
@@ -269,6 +279,10 @@ statements of `App.Run.at_action_by` and `App.Run.asked_by` in `Wandler/App/JobF
 last section of `Wandler/Examples/HeraldServer.lean`. For
 compressed header fields, read `Wandler/Http/Hpack/Spec.lean` next to RFC 7541, and the statements in
 `Wandler/Proof/Hpack.lean`.
+For JSON, read `Wandler/Json/Rfc8259.lean` next to RFC 8259 and `Wandler/Json/Rfc3629.lean` next to
+section 3 of RFC 3629, then `Wandler/Json/Meaning.lean`, the statements of `Json.parse_eq_some` in
+`Wandler/Json/Agree.lean` and of `Json.encode_isText`, `Json.encode_grammar` and `Json.parse_encode` in
+`Wandler/Json/EncodeFacts.lean`, and the last section of `Wandler/Examples/StockServer.lean`.
 
 ## Limits
 
@@ -317,6 +331,15 @@ say so. `Date` is the time that the computer's clock shows. Nothing is proved or
 whether that is right (`unixTime` in `date.go` returns any number in the model), and the histories
 of the theorems do not have the date. A clock that shows a time before 1970 or after 9999 gives no
 `Date`.
+
+`json.Parse` refuses three kinds of text that RFC 8259 allows: an object that has a name twice, a
+string with half of a surrogate pair, and arrays and objects that are nested more than 128 deep.
+Programs differ in what they make of the first two. `Wandler/Json/Meaning.lean` has the reasons, and
+the other choices. A number stays as it is written, and only `AsInt` reads one, if it is an integer of
+64 bits without a fraction or an exponent: there is no conversion to `float64`. There is also none
+between JSON and Go structs. The value of a text can take 40 times as much memory as the text, and
+reading it 90 times in all, so a server with little memory needs a smaller limit for bodies than the
+default.
 
 The server disconnects a client that sends nothing for a minute, or takes no data of a response for
 a minute, or has not sent a whole request five minutes after it connected or after the response
@@ -415,8 +438,8 @@ not that it advances. Linux's stops while the computer sleeps, so what expires t
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
 nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and
-`fail` in `cmd/docs/main.go` and `cmd/docstls/main.go`, of `waitAnHour` and `fail` in `cmd/expiry/main.go`, and of `fail` in
-`cmd/first/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go`
+`fail` in `cmd/docs/main.go` and `cmd/docstls/main.go`, of `waitAnHour` and `fail` in
+`cmd/expiry/main.go`, and of `fail` in `cmd/first/main.go` and `cmd/stock/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go`
 is not translated either, but nothing is trusted about it: the proofs show that a handler that
 follows a contract never leads to a call.
 
