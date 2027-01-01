@@ -4,16 +4,9 @@
 // proved to follow it (Wandler/Proof/Hpack.lean).
 package hpack
 
-// Limits of the decoder. They are maxTable and maxList in Wandler/Http/Hpack/Spec.lean, which gives the
-// reasons. There is also the length of a block, which the caller has to limit.
-const (
-	// MaxTable is the largest size of the dynamic table. A server that does not send
-	// SETTINGS_HEADER_TABLE_SIZE has announced it.
-	MaxTable uint64 = 4096
-	// MaxList is the largest size of the fields of one block, together. The size of a field is the
-	// length of its name and its value, and 32. It is a value for SETTINGS_MAX_HEADER_LIST_SIZE.
-	MaxList uint64 = 65536
-)
+// MaxTable is the largest size of the dynamic table. A server that does not send
+// SETTINGS_HEADER_TABLE_SIZE has announced it. It is maxTable in Wandler/Http/Hpack/Spec.lean.
+const MaxTable uint64 = 4096
 
 // A Field is a header field.
 type Field struct {
@@ -34,29 +27,51 @@ func NewDecoder() *Decoder {
 	return &Decoder{maxSize: MaxTable}
 }
 
-// Decode reads a block. It returns false if the block is not an encoding of fields, or of fields that
-// are larger than MaxList. Then the state of the connection is lost: the server must close it with a
-// COMPRESSION_ERROR (RFC 9113, 4.3), and must not use the decoder again.
-func (d *Decoder) Decode(block string) ([]Field, bool) {
+// Decode reads a block, and returns its fields if their size together is at most maxList. The size of
+// a field is the length of its name and its value, and 32, as for SETTINGS_MAX_HEADER_LIST_SIZE (RFC
+// 9113, 6.5.2).
+//
+// If the fields are larger, Decode returns no fields, and true as the second result. It has read the
+// whole block then too, because the next blocks need the dynamic table that it leaves. So the server
+// can refuse the request, and go on with the connection (RFC 9113, 10.5.1).
+//
+// The last result is false if the block is not an encoding of fields. Then the state of the connection
+// is lost: the server must close it with a COMPRESSION_ERROR (RFC 9113, 4.3), and must not use the
+// decoder again.
+//
+// Time and memory are proportional to the length of the block, which the caller has to limit. One octet
+// can stand for a field of 4096 octets, but the strings of the table are not copied.
+func (d *Decoder) Decode(block string, maxList uint64) ([]Field, bool, bool) {
 	rest, ok := d.readResizes(block)
 	if !ok {
-		return nil, false
+		return nil, false, false
 	}
 	var fields []Field
-	total := uint64(0)
+	left := maxList // for the next fields
+	long := false
 	for rest != "" {
 		field, after, ok := d.readField(rest)
 		if !ok {
-			return nil, false
+			return nil, false, false
 		}
-		total += entrySize(field)
-		if total > MaxList {
-			return nil, false
-		}
-		fields = append(fields, field)
 		rest = after
+		if !long {
+			if fits(field, left) {
+				left -= entrySize(field)
+				fields = append(fields, field)
+			} else {
+				long = true
+				fields = nil
+			}
+		}
 	}
-	return fields, true
+	return fields, long, true
+}
+
+// fits says whether the size of a field is at most limit.
+func fits(field Field, limit uint64) bool {
+	name, value := uint64(len(field.Name)), uint64(len(field.Value))
+	return name <= limit && value <= limit-name && 32 <= limit-name-value
 }
 
 // readResizes follows the changes of the table's maximum size at the start of a block (6.3), and
@@ -98,8 +113,7 @@ func (d *Decoder) readField(s string) (Field, string, bool) {
 	return d.readLiteral(s, 15) // 6.2.2, 6.2.3
 }
 
-// readLiteral reads a field whose value is a string (6.2). It refuses strings that are longer than
-// MaxList.
+// readLiteral reads a field whose value is a string (6.2).
 func (d *Decoder) readLiteral(s string, mask uint64) (Field, string, bool) {
 	index, rest, ok := readInteger(s, mask)
 	if !ok {
@@ -117,7 +131,7 @@ func (d *Decoder) readLiteral(s string, mask uint64) (Field, string, bool) {
 		return Field{}, "", false
 	}
 	value, rest, ok := readString(rest)
-	if !ok || uint64(len(name)) > MaxList || uint64(len(value)) > MaxList {
+	if !ok {
 		return Field{}, "", false
 	}
 	return Field{Name: name, Value: value}, rest, true
@@ -138,15 +152,13 @@ func (d *Decoder) lookup(index uint64) (Field, bool) {
 
 // insert adds a new entry to the dynamic table (4.4).
 func (d *Decoder) insert(field Field) {
-	size := entrySize(field)
-	if size > d.maxSize {
+	if !fits(field, d.maxSize) {
 		d.evict(0)
 		return
 	}
+	size := entrySize(field)
 	d.evict(d.maxSize - size)
-	// The strings may be parts of the block. Without the copies, a small entry would keep all of the
-	// block in memory.
-	d.entries = append(d.entries, Field{Name: clone(field.Name), Value: clone(field.Value)})
+	d.entries = append(d.entries, field)
 	d.size += size
 }
 
@@ -170,14 +182,17 @@ func clone(s string) string {
 	return string([]byte(s))
 }
 
-// readString reads the string at the start of s (5.2). It returns the string and what is after it.
+// readString reads the string at the start of s (5.2). It returns the string and what is after it. The
+// string is a copy: as a part of the block, a small entry of the table would keep all of the block in
+// memory. Copying it here and not in insert costs no more than the length of the block: an entry may
+// have the name of another one, which takes one octet in the block.
 func readString(s string) (string, string, bool) {
 	length, rest, ok := readInteger(s, 127)
 	if !ok || uint64(len(rest)) < length {
 		return "", "", false
 	}
 	if s[0] < 0b1_0000000 {
-		return rest[:length], rest[length:], true
+		return clone(rest[:length]), rest[length:], true
 	}
 	decoded, ok := readHuffman(rest[:length])
 	return decoded, rest[length:], ok

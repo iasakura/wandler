@@ -14,8 +14,9 @@ It reads one query per line, with byte strings in hex, and answers each on one l
 * `query <target>` and `form <Content-Type> <body>`: `none`, or `some <name>:<value>,...`
 * `route <method>:<pattern>,... <method> <target>`: `invalid` if a `Mux` may not have these routes, or
   `found <method>:<pattern> <name>:<value>,...`, or `refused <status> <allowed methods>`
-* `hpack <block> ...`: what the blocks of one connection say, one answer for each block:
-  `<name>:<value>,...;<table>;<maximum size>`, or `bad` for the first one that is refused
+* `hpack <max list> <block> ...`: what the blocks of one connection say, one answer for each block:
+  `<name>:<value>,...;<table>;<maximum size>`, with `long` for the fields if they are larger than
+  `<max list>`, or `bad` for the first block that says nothing
 * `frames <max block> <bytes>`: what an HTTP/2 server does with these bytes after the preface, one
   word for each frame (`showFrame`, `part`, `stream:<id>:<error code>`), and at last `more` or
   `connection:<error code>`
@@ -88,17 +89,15 @@ def answerRoute (routes method target : String) : String :=
 def writeFields (fields : List Field) : String :=
   ",".intercalate (fields.map fun f => s!"{toHex f.name}:{toHex f.value}")
 
-/-- `Hpack.Accepts`, for one block after another. -/
-def answerHpack (table : Hpack.Table) : List String → List String
+/-- `Hpack.IsFieldBlock`, for one block after another. -/
+def answerHpack (maxList : Nat) (table : Hpack.Table) : List String → List String
   | [] => []
   | block :: blocks =>
     match Hpack.decode Hpack.maxTable table (ofHex block.toList) with
     | none => ["bad"]
     | some (fields, table) =>
-      if Hpack.listSize fields ≤ Hpack.maxList then
-        s!"{writeFields fields};{writeFields table.entries};{table.maxSize}" ::
-          answerHpack table blocks
-      else ["bad"]
+      let says := if maxList < Hpack.listSize fields then "long" else writeFields fields
+      s!"{says};{writeFields table.entries};{table.maxSize}" :: answerHpack maxList table blocks
 
 /-- A frame without what the Go package `h2` leaves out of its frames. -/
 def showFrame : H2.Frame → String
@@ -154,8 +153,8 @@ def answer (line : String) : String :=
   if ["segments", "query", "form"].contains (words.headD "") then
     answerUrl (words.headD "") (words.tail.map fun word => ofHex word.toList)
   else if let ["route", routes, method, target] := words then answerRoute routes method target
-  else if let "hpack" :: blocks := words then
-    " ".intercalate (answerHpack ⟨[], Hpack.maxTable⟩ blocks)
+  else if let "hpack" :: maxList :: blocks := words then
+    " ".intercalate (answerHpack (maxList.toNat?.getD 0) ⟨[], Hpack.maxTable⟩ blocks)
   else if let ["frames", maxBlock, octets] := words then
     " ".intercalate (answerFrames (maxBlock.toNat?.getD 0) none (ofHex octets.toList))
   else match words.map String.toList with
