@@ -158,8 +158,8 @@ theorem wp_requestReader_waiting (config : Config) (p : Loc) (bs : Bytes) :
     iframe
     ipureintro; exact Hsearched
   · iunfold afterHead at Hp
-    icases Hp with ⟨%s, %buf, %request, %r, %n, %left, %ended, %size, Hp, Hs, Hcap, Hr,
-      ⟨%Hnull, %Hn, %Hread⟩⟩
+    icases Hp with ⟨%s, %buf, %more, %request, %r, %n, %left, %ended, %size, Hp, Hs, Hcap, Hr,
+      ⟨%Hnull, %Hn, %Hread, %Hmore⟩⟩
     wp_auto
     iapply HΦ
     iright
@@ -170,9 +170,9 @@ theorem wp_requestReader_waiting (config : Config) (p : Loc) (bs : Bytes) :
     iintro Hr
     iright; ileft
     unfold afterHead
-    iexists s, buf, request, r, n, left, ended, size
+    iexists s, buf, more, request, r, n, left, ended, size
     iframe
-    ipureintro; exact ⟨Hnull, Hn, Hread⟩
+    ipureintro; exact ⟨Hnull, Hn, Hread, Hmore⟩
   · iunfold inChunks at Hp
     icases Hp with ⟨%request, %searched, %c, %buf, %r, Hp, Hr, ⟨%Hnull, %Hread⟩⟩
     icases atChunks_open $$ Hp with ⟨%s, %length, %body, Hp, Hback⟩

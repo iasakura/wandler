@@ -451,19 +451,27 @@ def ownRequest (p : Loc) (r : Request) : IProp GF :=
     p ↦ wandler.Request.mk r.method r.target fields r.body r.proto addr ∗
     fields ↦* r.fields.map Field.toGo)
 
+/-- The writer at `p` has the body `bs`. It is in two parts: the string of the first `Write`, and the
+bytes of the others. -/
+def ownBody (p : Loc) (bs : Bytes) : IProp GF :=
+  iprop(∃ (first : GoString) (body : GoSlice) (more : Bytes),
+    "HfirstAt" ∷ structFieldRef wandler.ResponseWriter go!"first" p ↦ first ∗
+    "HbodyAt" ∷ structFieldRef wandler.ResponseWriter go!"body" p ↦ body ∗
+    "Hmore" ∷ body ↦* more ∗
+    "HbodyCap" ∷ ownSliceCap w8 body (DFrac.own 1) ∗
+    "%Hparts" ∷ ⌜bs = first ++ more⌝)
+
 /-- `p` points to a writer that holds the response `v`. `flushed` says whether the handler has
 called `Flush`: then it may add bytes to the body, but not fields. The writer has more fields, which
 say where `Flush` sends to and whether something has left. They are the server's. -/
 def ownWriterAfter (flushed : Bool) (p : Loc) (v : Response) : IProp GF :=
-  iprop(∃ fields body : GoSlice,
+  iprop(∃ fields : GoSlice,
     "Hstatus" ∷ structFieldRef wandler.ResponseWriter go!"status" p ↦ W64 v.status ∗
     "HfieldsAt" ∷ structFieldRef wandler.ResponseWriter go!"fields" p ↦ fields ∗
-    "HbodyAt" ∷ structFieldRef wandler.ResponseWriter go!"body" p ↦ body ∗
+    "Hbody" ∷ ownBody p v.body ∗
     "Hflushed" ∷ structFieldRef wandler.ResponseWriter go!"flushed" p ↦ flushed ∗
     "Hfields" ∷ fields ↦* v.fields.map Field.toGo ∗
-    "HfieldsCap" ∷ ownSliceCap wandler.Field fields (DFrac.own 1) ∗
-    "Hbody" ∷ body ↦* v.body ∗
-    "HbodyCap" ∷ ownSliceCap w8 body (DFrac.own 1))
+    "HfieldsCap" ∷ ownSliceCap wandler.Field fields (DFrac.own 1))
 
 /-- `p` points to a writer that holds the response `v`. The owner may add fields and bytes to it. -/
 def ownWriter (p : Loc) (v : Response) : IProp GF := ownWriterAfter false p v

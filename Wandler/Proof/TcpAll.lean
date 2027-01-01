@@ -75,15 +75,16 @@ theorem wp_Close_all (c : w64) :
 
 /-! ## A connection of HTTP/1.1 -/
 
-theorem wp_Read_all1 (c max : w64) (rs ss : Bytes) :
-    {{ httpInvAllAt limits hpack γ C ∗ ownHttp1 γ (tcpConn GF c) rs ss }}
-      (App (App (Val (@! tcp.Read)) (Val #c)) (Val #max))
-    {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
-        if ok then ownHttp1 γ (tcpConn GF c) (rs ++ d) ss ∗
-          [∗list] k ↦ m ∈ newRequests limits rs d,
-            C.toStream.given ⟨tcpConn GF c, (requests limits rs).length + k⟩ m
-        else ownHttp1 γ (tcpConn GF c) rs ss }} := by
-  wp_start as ⟨#Hinv, Hc⟩
+/-- The operation `Read` of the model. -/
+theorem wp_readOp_all1 (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ (tcpConn GF c) rs ss -∗
+      (∀ (d : GoString) (ok : Bool),
+        (if ok then ownHttp1 γ (tcpConn GF c) (rs ++ d) ss ∗
+            [∗list] k ↦ m ∈ newRequests limits rs d,
+              C.toStream.given ⟨tcpConn GF c, (requests limits rs).length + k⟩ m
+          else ownHttp1 γ (tcpConn GF c) rs ss) -∗ Φ (PairV #d #ok)) -∗
+      WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) {{ Φ }} := by
+  iintro #Hinv Hc HΦ
   iapply wp_all1Read limits hpack C γ c max rs ss Φ $$ Hinv Hc
   isplit
   · iintro Hc
@@ -95,19 +96,18 @@ theorem wp_Read_all1 (c max : w64) (rs ss : Bytes) :
     simp only [↓reduceIte]
     iframe
 
-theorem wp_Write_all1 (c : w64) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
+/-- The operation `Write` of the model. -/
+theorem wp_writeOp_all1 (c : w64) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
     (m : Except Refusal Wandler.Request) (v : Response) (ended : Bool)
     (last : b = [] → ended = true)
     (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v (a ++ d ++ b))
-    (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m) :
-    {{ httpInvAllAt limits hpack γ C ∗ ownHttp1 γ (tcpConn GF c) rs (ss ++ a) ∗
-        C.toStream.owed ⟨tcpConn GF c, n⟩ v ended m }}
-      (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(d : GoString)))
-    {{ (ok : Bool), RET #ok;
-        if ok then ownHttp1 γ (tcpConn GF c) rs (ss ++ a ++ d) ∗
-          (⌜b = []⌝ ∨ C.toStream.owed ⟨tcpConn GF c, n⟩ v ended m)
-        else True }} := by
-  wp_start as ⟨#Hinv, Hc, Howed⟩
+    (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m) (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ (tcpConn GF c) rs (ss ++ a) -∗ C.toStream.owed ⟨tcpConn GF c, n⟩ v ended m -∗
+      (∀ ok : Bool,
+        (if ok then ownHttp1 γ (tcpConn GF c) rs (ss ++ a ++ d) ∗ (⌜b = []⌝ ∨ C.toStream.owed ⟨tcpConn GF c, n⟩ v ended m)
+          else True) -∗ Φ #ok) -∗
+      WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(d : GoString)))) {{ Φ }} := by
+  iintro #Hinv Hc Howed HΦ
   iapply wp_all1Send limits hpack C γ c rs buf ss a d b n told m v ended last
     hss hr hm hbuf Φ
     $$ Hinv Hc Howed
@@ -144,9 +144,9 @@ def Http1Conn.ofAll : Http1Conn limits C.toStream where
   inv := httpInvAllAt limits hpack γ C
   own c rs ss := ownHttp1 γ (tcpConn GF c) rs ss
   persistent := inferInstance
-  read := wp_Read_all1 limits hpack C γ
+  read := wp_readOp_all1 limits hpack C γ
   write c rs buf ss a d b n told m v ended last hss hr hm hbuf :=
-    wp_Write_all1 limits hpack C γ c rs buf ss a d b n told m v ended last hss hr hm hbuf
+    wp_writeOp_all1 limits hpack C γ c rs buf ss a d b n told m v ended last hss hr hm hbuf
   writeContinue c rs buf ss n hss expects :=
     wp_Write_continue_all1 limits hpack C γ c rs buf ss n hss expects
   close := wp_Close_all limits hpack C γ
