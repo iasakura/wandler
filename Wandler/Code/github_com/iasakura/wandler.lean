@@ -793,6 +793,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   askOn_unfold : FuncUnfold askOn [] askOn.impl
   isAskable_unfold : FuncUnfold isAskable [] isAskable.impl
   renderRequest_unfold : FuncUnfold renderRequest [] renderRequest.impl
+  AskLine_unfold : FuncUnfold AskLine [] AskLine.impl
+  readAnswerLine_unfold : FuncUnfold readAnswerLine [] readAnswerLine.impl
   refusal_unfold : FuncUnfold refusal [] refusal.impl
   parseHead_unfold : FuncUnfold parseHead [] parseHead.impl
   resolveTarget_unfold : FuncUnfold resolveTarget [] resolveTarget.impl
@@ -954,6 +956,8 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.askOn_unfold
   Assumptions.isAskable_unfold
   Assumptions.renderRequest_unfold
+  Assumptions.AskLine_unfold
+  Assumptions.readAnswerLine_unfold
   Assumptions.refusal_unfold
   Assumptions.parseHead_unfold
   Assumptions.resolveTarget_unfold

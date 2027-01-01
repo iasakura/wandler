@@ -5,11 +5,15 @@ The functions of `tcp/dial.go`, for the proofs of applications that call other s
 `Dial` is the start of a call that the model makes with `Procedure.ask`. What is left to do then is
 `Procedure.await`, which `App.answerCall` and `App.failCall` take. A proof that needs the
 connections in another way uses the specifications of `Wandler/Dial/Specs.lean`.
+
+`wp_DialAs` is `Dial` for whoever may ask other servers, a request or a job (`mayAsk`,
+`Wandler/Dial/Asker.lean`).
 -/
 module
 
 public import Perennial.Proof.ProofPrelude
 public import Wandler.Dial.App
+public import Wandler.Dial.Asker
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.tcp
 
 @[expose] public section
@@ -139,6 +143,31 @@ theorem wp_CloseDialed (names : CallNames) (c : w64) :
   iapply wp_closeCall names c Φ $$ Hcalls
   iapply HΦ
   itrivial
+
+omit [Pos.Countable Result] in
+/-- `Dial(call.address)` starts the call of whoever may ask, or there is no connection. -/
+theorem wp_DialAs (names : CallNames)
+    (Left : Procedure (CallAction Action) (CallResult Result) → IProp GF) (call : Call)
+    (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
+    {{ mayAsk State names Left ∗ Left (.ask call next) }}
+      (App (Val (@! Dial)) (Val #(call.address : GoString)))
+    {{ (c : w64) (ok : Bool), RET (PairV #c #ok);
+        if ok then ∃ number : Nat, onCall names c call number [] [] ∗ Left (.await number next)
+        else Left (next none) }} := by
+  wp_start as ⟨#Hasks, Hleft⟩
+  unfold mayAsk
+  icases Hasks with ⟨-, #Hstart, -, -⟩
+  iapply Hstart $$ %call %next %Φ Hleft
+  isplit
+  · iintro Hleft
+    iapply HΦ $$ %(W64 0) %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    iexact Hleft
+  · iintro %c %number Hcall Hleft
+    iapply HΦ $$ %c %true
+    simp only [↓reduceIte]
+    iexists number
+    iframe
 
 end github_com.iasakura.wandler.tcp
 

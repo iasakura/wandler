@@ -153,8 +153,7 @@ func halt() {
 // connect tells package kv which database to use, before any transaction. In the model it does nothing:
 // the model has one database, which holds anything when the program starts.
 func connect() {
-	names := []string{"listen", "provider", "lifetime", "driver", "dsn", "table", "numbered", "postgres",
-		"connections", "drain"}
+	names := []string{"listen", "provider", "lifetime", "driver", "dsn", "table", "numbered", "postgres", "connections", "drain"}
 	if argument, found := unknown(os.Args[1:], names); found {
 		log.Fatalf("%q is not an argument of this program: write -name=value, with a name of %q", argument, names)
 	}
