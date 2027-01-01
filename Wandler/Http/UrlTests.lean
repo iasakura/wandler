@@ -7,7 +7,7 @@ import Wandler.Http.UrlFacts
 namespace Wandler.Tests.Url
 
 def segments (target : String) : Option (List Bytes) :=
-  Request.pathSegments ⟨ascii "GET", ascii target, [], []⟩
+  Request.pathSegments { method := ascii "GET", target := ascii target, fields := [], body := [] }
 
 def segmentsAre (target : String) (expected : List String) : Bool :=
   segments target = some (expected.map ascii)
@@ -41,7 +41,7 @@ def segmentsAre (target : String) (expected : List String) : Bool :=
 #guard segments "ftp://host/a" = none
 
 def query (target : String) : Option (List Param) :=
-  Request.query ⟨ascii "GET", ascii target, [], []⟩
+  Request.query { method := ascii "GET", target := ascii target, fields := [], body := [] }
 
 def queryIs (target : String) (expected : List (String × String)) : Bool :=
   query target = some (expected.map fun (name, value) => ⟨ascii name, ascii value⟩)
@@ -59,7 +59,9 @@ def queryIs (target : String) (expected : List (String × String)) : Bool :=
 #guard query "*" = none
 
 def form (contentType body : String) : Option (List Param) :=
-  Request.form ⟨ascii "POST", ascii "/", [⟨ascii "content-TYPE", ascii contentType⟩], ascii body⟩
+  Request.form
+    { method := ascii "POST", target := ascii "/", body := ascii body
+      fields := [⟨ascii "content-TYPE", ascii contentType⟩] }
 
 #guard form "application/x-www-form-urlencoded" "a=1&b=x+y" =
   some [⟨ascii "a", ascii "1"⟩, ⟨ascii "b", ascii "x y"⟩]
@@ -67,7 +69,8 @@ def form (contentType body : String) : Option (List Param) :=
 #guard form "application/x-www-form-urlencoded" "a=%" = none
 #guard form "text/plain" "a=1" = none
 #guard form "application/x-www-form-urlencoded-2" "a=1" = none
-#guard Request.form ⟨ascii "POST", ascii "/", [], ascii "a=1"⟩ = none
+#guard Request.form
+  { method := ascii "POST", target := ascii "/", fields := [], body := ascii "a=1" } = none
 
 #guard Param.values [⟨ascii "x", ascii "1"⟩, ⟨ascii "X", ascii "2"⟩, ⟨ascii "x", ascii "3"⟩] (ascii "x") =
   [ascii "1", ascii "3"]
@@ -75,8 +78,9 @@ def form (contentType body : String) : Option (List Param) :=
 def fields : List Field :=
   [⟨ascii "Accept", ascii "a"⟩, ⟨ascii "accept", ascii "b"⟩, ⟨ascii "Host", ascii "h"⟩]
 
-#guard Request.header ⟨[], [], fields, []⟩ (ascii "ACCEPT") = [ascii "a", ascii "b"]
-#guard Request.header ⟨[], [], fields, []⟩ (ascii "Accep") = []
+#guard Request.header { method := [], target := [], fields, body := [] } (ascii "ACCEPT") =
+  [ascii "a", ascii "b"]
+#guard Request.header { method := [], target := [], fields, body := [] } (ascii "Accep") = []
 
 #guard encodePath [ascii "a b", ascii "c/d%", []] = ascii "/a%20b/c%2Fd%25/"
 #guard encodeForm [⟨ascii "a b", ascii "=&"⟩, ⟨[], []⟩] = ascii "a+b=%3D%26&="

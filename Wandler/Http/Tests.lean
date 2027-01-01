@@ -9,7 +9,8 @@ import Wandler.Http.Agree
 namespace Wandler.Tests
 
 def get : Bytes := ascii "GET /a HTTP/1.1\r\nHost: x\r\n\r\n"
-def getReq : Request := ⟨ascii "GET", ascii "/a", [⟨ascii "Host", ascii "x"⟩], []⟩
+def getReq : Request :=
+  { method := ascii "GET", target := ascii "/a", fields := [⟨ascii "Host", ascii "x"⟩], body := [] }
 def ok : Response := { status := 200, body := ascii "hi" }
 
 /-! Requests: read, incomplete, refused. -/
@@ -30,7 +31,8 @@ def refused (s : String) : Bool := parseRequest (ascii s) = .bad
 -- no or two hosts, another version, no target, methods with other framing
 #guard refused "GET / HTTP/1.1\r\n\r\n"
 #guard refused "GET / HTTP/1.1\r\nHost: x\r\nhost: y\r\n\r\n"
-#guard refused "GET / HTTP/1.0\r\nHost: x\r\n\r\n"
+#guard refused "GET / HTTP/1.2\r\nHost: x\r\n\r\n"
+#guard refused "GET / HTTP/2.0\r\nHost: x\r\n\r\n"
 #guard refused "GET  HTTP/1.1\r\nHost: x\r\n\r\n"
 #guard refused "CONNECT x:443 HTTP/1.1\r\nHost: x\r\n\r\n"
 
@@ -61,6 +63,20 @@ example : ∃ tree, Rfc9112.IsRequest get tree ∧ Supported get tree ∧ tree.t
     parseRequest_done.1 (show parseRequest get = .done getReq [] by decide)
   rw [List.append_nil] at e
   exact ⟨tree, e ▸ h⟩
+
+/-! HTTP/1.0: `Host` is not required, and the connection is closed after the response. -/
+
+def old : Bytes := ascii "GET /a HTTP/1.0\r\n\r\n"
+def oldReq : Request :=
+  { method := ascii "GET", target := ascii "/a", fields := [], body := [], proto := ascii "HTTP/1.0" }
+
+#guard parseRequest old = .done oldReq []
+#guard oldReq.wantsClose
+#guard ¬ getReq.wantsClose
+#guard accepted "GET /a HTTP/1.0\r\nHost: x\r\n\r\n"
+-- two Hosts, or an invalid one, are refused in every version
+#guard refused "GET /a HTTP/1.0\r\nHost: x\r\nHost: x\r\n\r\n"
+#guard refused "GET /a HTTP/1.0\r\nHost: a b\r\n\r\n"
 
 /-! Responses: a handler's fields are read back, the framework's are not among them. -/
 
@@ -104,7 +120,7 @@ def notModified : Response := { status := 304, fields := [⟨ascii "etag", ascii
 /-! `HEAD`: the response is sent without its body, with the `Content-Length` of the body. -/
 
 def head : Bytes := ascii "HEAD /a HTTP/1.1\r\nHost: x\r\n\r\n"
-def headReq : Request := ⟨ascii "HEAD", ascii "/a", [⟨ascii "Host", ascii "x"⟩], []⟩
+def headReq : Request := { getReq with method := ascii "HEAD" }
 
 #guard parseRequest head = .done headReq []
 #guard ok.render false true = ascii "HTTP/1.1 200 \r\nContent-Length: 2\r\n\r\n"

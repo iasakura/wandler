@@ -91,6 +91,7 @@ noncomputable instance Request_typed_pointsto :
     "Target" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Request go!"Target" l) v.Target' dq ∗
     "Fields" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Request go!"Fields" l) v.Fields' dq ∗
     "Body" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Request go!"Body" l) v.Body' dq ∗
+    "Proto" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Request go!"Proto" l) v.Proto' dq ∗
     "RemoteAddr" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Request go!"RemoteAddr" l) v.RemoteAddr' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
@@ -162,6 +163,22 @@ noncomputable instance Request_access_store_Body (l : Loc) (v : github_com.iasak
       (typedPointsto (structFieldRef github_com.iasakura.wandler.Request go!"Body" l) v.Body' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.Request go!"Body" l) Body' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with Body' := Body' } : github_com.iasakura.wandler.Request) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Request_access_load_Proto (l : Loc) (v : github_com.iasakura.wandler.Request) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Request go!"Proto" l) v.Proto' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Request go!"Proto" l) v.Proto' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Request_access_store_Proto (l : Loc) (v : github_com.iasakura.wandler.Request) (Proto' : GoString) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Request go!"Proto" l) v.Proto' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Request go!"Proto" l) Proto' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with Proto' := Proto' } : github_com.iasakura.wandler.Request) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

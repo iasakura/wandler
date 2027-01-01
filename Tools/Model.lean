@@ -5,7 +5,7 @@ Go parser is proved to compute `parseRequest`, this is what connects the two.
 It reads one query per line, with byte strings in hex, and answers each on one line:
 
 * `parse <bytes>`: `more`, `bad`, or
-  `done <method> <target> <name>:<value>,... <body> <rest> <wantsClose>`
+  `done <method> <target> <name>:<value>,... <body> <rest> <wantsClose> <proto>`
 * `render <status> <name>:<value>,... <body> <closing> <head>`: `invalid` if a handler may not give
   the response, or its bytes, in answer to a `HEAD` request if `<head>` is `true`
 * `segments <target>`: `none`, or `some <segment>,...`
@@ -48,12 +48,14 @@ def showParams (params : Option (List Param)) : String :=
 def answerUrl (kind : String) (arguments : List Bytes) : String :=
   match kind, arguments with
   | "segments", [target] =>
-    match Request.pathSegments ⟨[], target, [], []⟩ with
+    match Request.pathSegments { method := [], target, fields := [], body := [] } with
     | none => "none"
     | some segments => "some " ++ ",".intercalate (segments.map toHex)
-  | "query", [target] => showParams (Request.query ⟨[], target, [], []⟩)
+  | "query", [target] =>
+    showParams (Request.query { method := [], target, fields := [], body := [] })
   | "form", [contentType, body] =>
-    showParams (Request.form ⟨[], [], [⟨ascii "Content-Type", contentType⟩], body⟩)
+    showParams (Request.form
+      { method := [], target := [], fields := [⟨ascii "Content-Type", contentType⟩], body })
   | _, _ => "?"
 
 /-- The routes, each with its own text as the handler. -/
@@ -69,7 +71,9 @@ def answerRoute (routes method target : String) : String :=
   | none => "invalid"
   | some routes =>
     if ¬ (Unambiguous routes ∧ MethodsAreTokens routes) then "invalid" else
-      match routing routes ⟨ofHex method.toList, ofHex target.toList, [], []⟩ with
+      let request : Request :=
+        { method := ofHex method.toList, target := ofHex target.toList, fields := [], body := [] }
+      match routing routes request with
       | .found text values =>
         s!"found {text} " ++ ",".intercalate (values.map fun p => s!"{toHex p.name}:{toHex p.value}")
       | .refused response =>
@@ -104,7 +108,7 @@ def answer (line : String) : String :=
     | .bad => "bad"
     | .done r rest =>
       let fields := ",".intercalate (r.fields.map fun f => s!"{toHex f.name}:{toHex f.value}")
-      s!"done {toHex r.method} {toHex r.target} {fields} {toHex r.body} {toHex rest} {r.wantsClose}"
+      s!"done {toHex r.method} {toHex r.target} {fields} {toHex r.body} {toHex rest} {r.wantsClose} {toHex r.proto}"
   | [_, status, fields, body, closing, head] =>
     let v : Response := ⟨(String.ofList status).toNat?.getD 0, readFields fields, ofHex body⟩
     if v.Valid then toHex (v.render (closing == "true".toList) (head == "true".toList))

@@ -33,13 +33,18 @@ def Rfc9112.Target.bytes : Target → Bytes
   | .authority host port => host ++ ascii ":" ++ port
   | .asterisk => ascii "*"
 
-/-- The request that a tree stands for. The target stays as it was sent, and the body is without
-its transfer coding. The version is dropped. -/
+/-- The bytes of a version. -/
+def Rfc9112.Version.bytes (version : Version) : Bytes :=
+  ascii "HTTP/" ++ version.major ++ ascii "." ++ version.minor
+
+/-- The request that a tree stands for. The target and the version stay as they were sent, and the
+body is without its transfer coding. -/
 def Rfc9112.Request.toRequest (tree : Rfc9112.Request) : Wandler.Request where
   method := tree.line.method
   target := tree.line.target.bytes
   fields := tree.fields
   body := tree.body.data
+  proto := tree.line.version.bytes
 
 /-- Wandler serves the request with the tree `tree`, which was sent as the bytes `message`. -/
 structure Supported (message : Bytes) (tree : Rfc9112.Request) : Prop where
@@ -48,8 +53,8 @@ structure Supported (message : Bytes) (tree : Rfc9112.Request) : Prop where
   head : message.length ≤ maxHead + tree.body.data.length
   /-- The body has at most `maxBody` bytes. -/
   body : tree.body.data.length ≤ maxBody
-  /-- The version is HTTP/1.1. -/
-  http11 : tree.line.version = .http11
+  /-- The version is HTTP/1.1 or HTTP/1.0. -/
+  version : tree.line.version = .http11 ∨ tree.line.version = .http10
   /-- Not `CONNECT`: after its response the connection is a tunnel. -/
   notConnect : tree.line.method ≠ ascii "CONNECT"
   /-- No `Transfer-Encoding`, so no chunked body. -/

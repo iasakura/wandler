@@ -124,7 +124,9 @@ def requestFields : List Field :=
     field ":path" "/resource", field "host" "example.org", field "accept" "image/jpeg"]
 
 def request : Request :=
-  ⟨ascii "GET", ascii "/resource", [field "host" "example.org", field "accept" "image/jpeg"], []⟩
+  { method := ascii "GET", target := ascii "/resource"
+    fields := [field "host" "example.org", field "accept" "image/jpeg"]
+    body := [], proto := ascii "HTTP/2.0" }
 
 theorem requestFields_isRequest : IsRequest requestFields [] request := by
   have h := @IsRequest.request requestFields
