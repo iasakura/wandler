@@ -142,7 +142,14 @@ func TestPostgresViewIsNotForever(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(11 * time.Second)
+	// PostgreSQL measures idleLimit with the computer's clock. If that is set back, it takes longer.
+	idle := 1
+	for end := time.Now().Add(30 * time.Second); idle > 0 && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		if err := db.QueryRow(`SELECT count(*) FROM pg_stat_activity
+			WHERE application_name = $1 AND state = 'idle in transaction'`, name).Scan(&idle); err != nil {
+			t.Fatal(err)
+		}
+	}
 	_, _, err = v.Get("t", "x")
 	if end := v.End(); err == nil || end == nil {
 		t.Errorf("Get: %v, End: %v", err, end)
