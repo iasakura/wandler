@@ -84,7 +84,15 @@ func TestPostgresForUpdateEnds(t *testing.T) {
 			return Failed
 		}, Failed, ""},
 		"nothing for too long": {func(x uint64) uint64 {
-			time.Sleep(time.Second)
+			// PostgreSQL measures the time with the computer's clock. If that is set back, it takes longer.
+			idle := 1
+			for end := time.Now().Add(10 * time.Second); idle > 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+				if err := db.QueryRow(`SELECT count(*) FROM pg_stat_activity
+					WHERE application_name = $1 AND state = 'idle in transaction'`, table).Scan(&idle); err != nil {
+					t.Error(err)
+					return Failed
+				}
+			}
 			if got := c.Commit(x); got == Committed {
 				t.Error("committed after the time was over")
 			}
