@@ -263,6 +263,9 @@ noncomputable def joinCookies [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def allCookies [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.allCookies"
 
+noncomputable def h2ExpectsContinue [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.h2ExpectsContinue"
+
 noncomputable def isH2Trailer [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.isH2Trailer"
 
