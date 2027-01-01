@@ -84,6 +84,14 @@ theorem wp_SetReadDeadline (c seconds : w64) :
   iapply HΦ
   itrivial
 
+/-- Waiting takes nothing and gives nothing: `Read` may wait after it or not. -/
+theorem wp_Wait (c max : w64) :
+    {{ (True : IProp GF) }} (App (App (Val (@! tcp.Wait)) (Val #c)) (Val #max))
+    {{ RET #(); True }} := by
+  wp_start
+  iapply HΦ
+  itrivial
+
 theorem wp_SetIdleTimeout (c seconds : w64) :
     {{ (True : IProp GF) }} (App (App (Val (@! tcp.SetIdleTimeout)) (Val #c)) (Val #seconds))
     {{ RET #(); True }} := by

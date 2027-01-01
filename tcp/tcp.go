@@ -115,7 +115,11 @@ func Read(c uint64, max uint64) (string, bool) {
 	if conn == nil || max == 0 {
 		return "", false
 	}
-	buf := make([]byte, min(max, maxRead))
+	size := int(min(max, maxRead))
+	if data, ok := conn.Ahead(size); ok {
+		return data, true // what Wait has read
+	}
+	buf := make([]byte, size)
 	for {
 		n, err := conn.Read(buf)
 		if n > 0 {
@@ -124,6 +128,17 @@ func Read(c uint64, max uint64) (string, bool) {
 		if err != nil {
 			return "", false
 		}
+	}
+}
+
+// Wait waits until Read on c does not have to wait: until data has come, or until Read would fail. It
+// reads at most max bytes ahead, and never more than 64 KiB, which the next Read returns first.
+//
+// It is for a caller that shares c with other goroutines under a lock: it waits without the lock, and
+// calls Read with it. In the model Wait does nothing, and Read waits as before.
+func Wait(c uint64, max uint64) {
+	if conn := get(c); conn != nil {
+		conn.Wait(int(min(max, maxRead)))
 	}
 }
 
