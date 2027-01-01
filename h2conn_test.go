@@ -312,6 +312,7 @@ type turn struct {
 // The handlers of a connection run while the server reads on, so a test that needs a response before
 // the next frame waits for it.
 func TestHTTP2Frames(t *testing.T) {
+	const shortPriority = "\x00\x00\x04\x02\x00\x00\x00\x00\x01\x00\x00\x00\x00" // on stream 1
 	addr := serveAllWith(t, echo, wandler.Config{MaxBody: 50000})
 	const ack = "settings ack"
 	ping := h2.Encode(h2.Frame{Type: h2.PingFrame, Data: "12345678"})
@@ -348,7 +349,19 @@ func TestHTTP2Frames(t *testing.T) {
 				`data 3 "GET /b " end`}}},
 		"refused before the end": {{[]string{settings, headers(1, false, "POST", "/"),
 			section(1, false, hpack.Field{Name: "x", Value: "y"}), data(1, false, "later"), data(1, true, ""), ping},
-			[]string{hello, ack, "head 1 400", `data 1 "Bad Request\n" end`, "reset 1 0", "ping true 12345678"}}},
+			[]string{hello, ack, "head 1 400", `data 1 "Bad Request\n" end`, "reset 1 1", "ping true 12345678"}}},
+		"wrong trailers before the end": {{[]string{settings, headers(1, false, "POST", "/"),
+			section(1, false, hpack.Field{Name: ":path", Value: "/a"}), ping},
+			[]string{hello, ack, "head 1 400", `data 1 "Bad Request\n" end`, "reset 1 1", "ping true 12345678"}}},
+		"wrong trailers at the end": {{[]string{settings, headers(1, false, "POST", "/"),
+			section(1, true, hpack.Field{Name: ":path", Value: "/a"}), ping},
+			[]string{hello, ack, "head 1 400", `data 1 "Bad Request\n" end`, "ping true 12345678"}}},
+		"a short PRIORITY": {
+			{[]string{settings, headers(1, false, "POST", "/a"), shortPriority, ping},
+				[]string{hello, ack, "reset 1 6", "ping true 12345678"}},
+			{[]string{headers(3, true, "GET", "/b")}, []string{"head 3 200", `data 3 "GET /b " end`}},
+			// Nothing may be sent on a stream that is closed (section 5.1).
+			{[]string{strings.Replace(shortPriority, "\x01", "\x03", 1), ping}, []string{"ping true 12345678"}}},
 		"a long upload": {{[]string{settings, headers(1, false, "POST", "/"), data(1, false, strings.Repeat("x", 16384)),
 			data(1, false, strings.Repeat("x", 16384)), data(1, false, strings.Repeat("x", 16384)),
 			data(1, false, strings.Repeat("x", 16384))},
