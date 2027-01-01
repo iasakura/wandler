@@ -339,7 +339,7 @@ theorem wp_requestReader_isEmpty (config : Config) (p : Loc) (bs : Bytes) :
     wp_auto
     rw [decide_false_of Hnull]
     wp_auto
-    rw [decide_false_of Hread.1]
+    rw [decide_false_of Hread.1.choose_spec.ne_nil]
     iapply HΦ
     iright; iright
     unfold inChunks

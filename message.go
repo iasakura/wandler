@@ -247,6 +247,23 @@ func wantsClose(r *Request) bool {
 	return false
 }
 
+// expectsContinue says whether the client may wait for continueResponse before it sends the body of
+// r. In HTTP/1.0 no client may, whatever its fields say (RFC 9110, section 10.1.1).
+func expectsContinue(r *Request) bool {
+	if r.Proto != "HTTP/1.1" {
+		return false
+	}
+	for _, f := range r.Fields {
+		if equalLower(f.Name, "expect") && equalLower(f.Value, "100-continue") {
+			return true
+		}
+	}
+	return false
+}
+
+// continueResponse asks the client for the body of its request. The response comes after it.
+const continueResponse = "HTTP/1.1 100 Continue\r\n\r\n"
+
 // equalLower says whether s in lower case is lower.
 func equalLower(s string, lower string) bool {
 	if len(s) != len(lower) {

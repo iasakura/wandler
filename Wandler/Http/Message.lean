@@ -710,6 +710,13 @@ def Request.wantsClose (r : Request) : Bool :=
   r.proto = ascii "HTTP/1.0" ||
     (Fields.values r.fields (ascii "connection")).any (Bytes.toLower · = ascii "close")
 
+/-- The client may wait for `continueResponse` before it sends the body: the request has the field
+`Expect: 100-continue`, whose value may be in any case. "A server that receives a 100-continue
+expectation in an HTTP/1.0 request MUST ignore that expectation" (RFC 9110, 10.1.1). -/
+def Request.expectsContinue (r : Request) : Bool :=
+  r.proto = ascii "HTTP/1.1" &&
+    (Fields.values r.fields (ascii "expect")).any (Bytes.toLower · = ascii "100-continue")
+
 /-- The parser's check of `Host`, for a request with the version `version`: one field at most, with
 a valid value, and one at least unless the version is HTTP/1.0. -/
 def hostOk (version : Bytes) (hosts : List Bytes) : Bool :=
@@ -738,6 +745,17 @@ def parseRequest (limits : Limits) (bs : Bytes) : Parse Request :=
   | .more => .more
   | .bad why => .bad why
   | .done (r, body) rest => .done { r with body } rest
+
+/-- `bs` starts with the whole head of a request that a server with the limits `limits` reads, and the
+client may wait for `continueResponse` before it sends the body. -/
+def expectsContinue (limits : Limits) (bs : Bytes) : Bool :=
+  match splitHead bs with
+  | none => false
+  | some (head, _) =>
+    head.length + 4 ≤ limits.head &&
+      match readRequestHead head with
+      | none => false
+      | some (r, _) => r.expectsContinue
 
 /-! ## Responses -/
 
@@ -877,6 +895,10 @@ def parseResponse (method : Bytes) (bs : Bytes) : Parse Response :=
   | .more => .more
   | .bad why => .bad why
   | .done (v, body) rest => .done { v with body } rest
+
+/-- The response that asks a client for the body of its request (RFC 9110, 15.2.1). It is an interim
+response: the answer to the request comes after it. -/
+def continueResponse : Bytes := ascii "HTTP/1.1 100 Continue\r\n\r\n"
 
 /-- What the framework answers to what it refuses: 400 (Bad Request), 431 (Request Header Fields Too
 Large; RFC 6585, 5) or 413 (Content Too Large). It closes the connection after this answer. -/

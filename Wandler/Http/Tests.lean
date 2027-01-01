@@ -337,4 +337,56 @@ def interleaved : List Event :=
     [.accept 1, .accept 2, .recv 1 get, .send 1 (ok.render now true), .recv 2 get] =
   [.req ⟨1, 0⟩ getReq, .resp ⟨1, 0⟩ sent, .req ⟨2, 0⟩ getReq]
 
+/-! `Expect: 100-continue`. `expecting` is a head whose client may wait before it sends the body
+`abc`, and `posted` is the request. -/
+
+def expectingHead (version expect : String) : Bytes :=
+  ascii ("POST /a " ++ version ++ "\r\nHost: x\r\n" ++ expect ++ "Content-Length: 3\r\n\r\n")
+def expecting : Bytes := expectingHead "HTTP/1.1" "Expect: 100-Continue\r\n"
+def posted : Request :=
+  ⟨ascii "POST", ascii "/a", [⟨ascii "Host", ascii "x"⟩, ⟨ascii "Expect", ascii "100-Continue"⟩,
+    ⟨ascii "Content-Length", ascii "3"⟩], ascii "abc", ascii "HTTP/1.1"⟩
+
+-- `100 Continue` is no event. The response after it is the answer to the request.
+#guard httpOf .default [.accept 1, .recv 1 expecting, .send 1 continueResponse,
+    .recv 1 (ascii "abc"), .send 1 (ok.render now false)] =
+  [.req ⟨1, 0⟩ posted, .resp ⟨1, 0⟩ sent]
+-- It may be sent in pieces, and the body may arrive in between.
+#guard httpOf .default [.accept 1, .recv 1 expecting, .send 1 (continueResponse.take 9),
+    .recv 1 (ascii "abc"), .send 1 (continueResponse.drop 9 ++ ok.render now false)] =
+  [.req ⟨1, 0⟩ posted, .resp ⟨1, 0⟩ sent]
+-- The server need not send it.
+#guard httpOf .default [.accept 1, .recv 1 (expecting ++ ascii "abc"),
+    .send 1 (ok.render now false)] =
+  [.req ⟨1, 0⟩ posted, .resp ⟨1, 0⟩ sent]
+-- If the body is refused after it, the refusal is the answer.
+#guard httpOf .default [.accept 1,
+    .recv 1 (ascii ("POST / HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\n" ++
+      "Transfer-Encoding: chunked\r\n\r\n")),
+    .send 1 continueResponse, .recv 1 (ascii "x\r\n"),
+    .send 1 ((Response.refusal .malformed).render now true)] =
+  [.bad ⟨1, 0⟩ .malformed, .resp ⟨1, 0⟩ (.refusal .malformed)]
+
+/-- What the server sends in answer to the bytes `received` is not allowed. -/
+def notAllowed (received sent : Bytes) : Bool :=
+  httpOf .default [.accept 1, .recv 1 received, .send 1 sent] =
+    httpOf .default [.accept 1, .recv 1 received] ++ [.junk ⟨1, 0⟩]
+
+#guard ¬ notAllowed expecting continueResponse
+-- twice, or with the response before the body has arrived
+#guard notAllowed expecting (continueResponse ++ continueResponse)
+#guard notAllowed expecting (continueResponse ++ ok.render now false)
+#guard notAllowed expecting (ok.render now false)
+-- before the head is whole, and for a request that does not expect it
+#guard notAllowed [] continueResponse
+#guard notAllowed (expecting.take 30) continueResponse
+#guard notAllowed (expectingHead "HTTP/1.1" "") continueResponse
+#guard notAllowed (expectingHead "HTTP/1.1" "Expect: 200-ok\r\n") continueResponse
+#guard notAllowed (expectingHead "HTTP/1.0" "Expect: 100-continue\r\n") continueResponse
+#guard notAllowed get continueResponse
+-- and after the response
+#guard httpOf .default [.accept 1, .recv 1 (expecting ++ ascii "abc"),
+    .send 1 (ok.render now false ++ continueResponse)] =
+  [.req ⟨1, 0⟩ posted, .resp ⟨1, 0⟩ sent, .junk ⟨1, 1⟩]
+
 end Wandler.Tests

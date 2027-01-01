@@ -130,6 +130,9 @@ attribute [irreducible] ResponseWriter.ty
 @[reducible] noncomputable def headTooLong [GooseExts] [GoGlobalContext] : val :=
   #(W64 431)
 
+@[reducible] noncomputable def continueResponse [GooseExts] [GoGlobalContext] : val :=
+  #(go!"HTTP/1.1 100 Continue\r\n\r\n")
+
 @[reducible] noncomputable def defaultType [GooseExts] [GoGlobalContext] : val :=
   #(go!"text/plain; charset=utf-8")
 
@@ -252,6 +255,9 @@ noncomputable def hexValue [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def wantsClose [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.wantsClose"
+
+noncomputable def expectsContinue [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.expectsContinue"
 
 noncomputable def equalLower [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.equalLower"
@@ -2939,9 +2945,61 @@ noncomputable def wantsClose.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
+/-- expectsContinue says whether the client may wait for continueResponse before it sends the body of
+    r. In HTTP/1.0 no client may, whatever its fields say (RFC 9110, section 10.1.1).
+
+    go: message.go:252:6 -/
+noncomputable def expectsContinue.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "r"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (Let "$range" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (Let "f" (App (Val (GoInstruction (GoAlloc Field.ty))) (App (Val (GoInstruction (GoZeroVal Field.ty))) (Val #())))
+  (App (App (Val (slice.forRange Field.ty)) (Var "$range"))
+  (Lam "$key"
+  (Lam "$value"
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (If (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Name"))) (Var "f")))
+  (Let "$a1" (Val #(go!"expect"))
+  (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1")))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Value"))) (Var "f")))
+  (Let "$a1" (Val #(go!"100-continue"))
+  (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1")))) (Val #false))
+  (Let "$r0" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #())))))
+  (App (Val doExecute)
+  (Var "$key")))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore Field.ty))) (Pair (Var "f") (Var "$value")))))))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Proto"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (Val #(go!"HTTP/1.1"))))))
+  (Let "$r0" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
+
 /-- equalLower says whether s in lower case is lower.
 
-    go: message.go:251:6 -/
+    go: message.go:268:6 -/
 noncomputable def equalLower.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "lower"
@@ -2991,7 +3049,7 @@ noncomputable def equalLower.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
-/-- go: message.go:263:6 -/
+/-- go: message.go:280:6 -/
 noncomputable def toLower.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.byte))) (App (Val (GoInstruction (GoZeroVal go.byte))) (Val #())))
@@ -3017,7 +3075,7 @@ noncomputable def toLower.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- lower is s with its upper-case letters in lower case.
 
-    go: message.go:271:6 -/
+    go: message.go:288:6 -/
 noncomputable def lower.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -3055,7 +3113,7 @@ noncomputable def lower.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "out") (Var "$r0")))))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- go: message.go:279:6 -/
+/-- go: message.go:296:6 -/
 noncomputable def isBlank.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3071,7 +3129,7 @@ noncomputable def isBlank.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isToken says whether s is a method or a field name: RFC 9110's token.
 
-    go: message.go:284:6 -/
+    go: message.go:301:6 -/
 noncomputable def isToken.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3107,7 +3165,7 @@ noncomputable def isToken.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: message.go:293:6 -/
+/-- go: message.go:310:6 -/
 noncomputable def isTokenByte.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3134,7 +3192,7 @@ noncomputable def isTokenByte.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isTarget says whether s is the target of a request with this method, which is not CONNECT:
     "*" for OPTIONS, a path with or without a query, or an absolute URI (RFC 9112, section 3.2).
 
-    go: message.go:303:6 -/
+    go: message.go:320:6 -/
 noncomputable def isTarget.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "method"
   (Lam "s"
@@ -3164,7 +3222,7 @@ noncomputable def isTarget.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isOriginForm says whether s is a path that starts with "/", with or without a query.
 
-    go: message.go:311:6 -/
+    go: message.go:328:6 -/
 noncomputable def isOriginForm.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3227,7 +3285,7 @@ noncomputable def isOriginForm.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isAbsoluteURI says whether s is an absolute URI (RFC 3986, section 4.3).
 
-    go: message.go:323:6 -/
+    go: message.go:340:6 -/
 noncomputable def isAbsoluteURI.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3310,7 +3368,7 @@ noncomputable def isAbsoluteURI.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isHierPart says whether s is what an absolute URI has between its scheme and its query: "//",
     an authority and a path, or a path alone.
 
-    go: message.go:337:6 -/
+    go: message.go:354:6 -/
 noncomputable def isHierPart.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3377,7 +3435,7 @@ noncomputable def isHierPart.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isAuthority says whether s is user information, a host and a port, of which only the host is
     required.
 
-    go: message.go:350:6 -/
+    go: message.go:367:6 -/
 noncomputable def isAuthority.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3429,7 +3487,7 @@ noncomputable def isAuthority.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isHostPort says whether s is a host with or without a port: a valid value of Host (RFC 9110,
     section 7.2). The host may be an address in brackets.
 
-    go: message.go:360:6 -/
+    go: message.go:377:6 -/
 noncomputable def isHostPort.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3527,7 +3585,7 @@ noncomputable def isHostPort.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isScheme says whether s is the scheme of a URI: a letter, then letters, digits, "+", "-" and ".".
 
-    go: message.go:376:6 -/
+    go: message.go:393:6 -/
 noncomputable def isScheme.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3574,7 +3632,7 @@ noncomputable def isScheme.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: message.go:388:6 -/
+/-- go: message.go:405:6 -/
 noncomputable def isSchemeByte.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3590,7 +3648,7 @@ noncomputable def isSchemeByte.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: message.go:392:6 -/
+/-- go: message.go:409:6 -/
 noncomputable def isDigits.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3630,7 +3688,7 @@ noncomputable def isDigits.impl [GooseExts] [GoGlobalContext] : val :=
     percent-encoded bytes ("%" and two hexadecimal digits). The parts of a URI are such strings
     (RFC 3986).
 
-    go: message.go:404:6 -/
+    go: message.go:421:6 -/
 noncomputable def isEncoded.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "extra"
@@ -3703,7 +3761,7 @@ noncomputable def isEncoded.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
-/-- go: message.go:424:6 -/
+/-- go: message.go:441:6 -/
 noncomputable def hasByte.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "b"
@@ -3740,7 +3798,7 @@ noncomputable def hasByte.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0")))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
-/-- go: message.go:433:6 -/
+/-- go: message.go:450:6 -/
 noncomputable def isDigit.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3754,7 +3812,7 @@ noncomputable def isDigit.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: message.go:437:6 -/
+/-- go: message.go:454:6 -/
 noncomputable def isAlpha.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3768,7 +3826,7 @@ noncomputable def isAlpha.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: message.go:441:6 -/
+/-- go: message.go:458:6 -/
 noncomputable def isHex.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3785,7 +3843,7 @@ noncomputable def isHex.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isUnreserved says whether b is an unreserved byte of a URI.
 
-    go: message.go:446:6 -/
+    go: message.go:463:6 -/
 noncomputable def isUnreserved.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3803,7 +3861,7 @@ noncomputable def isUnreserved.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isSubDelim says whether b is a sub-delim of a URI.
 
-    go: message.go:451:6 -/
+    go: message.go:468:6 -/
 noncomputable def isSubDelim.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3817,7 +3875,7 @@ noncomputable def isSubDelim.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: message.go:456:6 -/
+/-- go: message.go:473:6 -/
 noncomputable def isFieldValue.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3855,7 +3913,7 @@ noncomputable def isFieldValue.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isReserved says whether name is a field that the server writes itself: one that delimits messages
     or manages the connection, or the date.
 
-    go: message.go:467:6 -/
+    go: message.go:484:6 -/
 noncomputable def isReserved.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3880,7 +3938,7 @@ noncomputable def isReserved.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isOfConnection says whether name is another field about one connection, which the server does not
     write. HTTP/2 forbids these fields in a response (RFC 9113, section 8.2.2).
 
-    go: message.go:474:6 -/
+    go: message.go:491:6 -/
 noncomputable def isOfConnection.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3905,7 +3963,7 @@ noncomputable def isOfConnection.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isAddable says whether a handler may add f to its response: the client reads back the same
     field, it does not change where the response ends, and every version of HTTP allows it.
 
-    go: message.go:481:6 -/
+    go: message.go:498:6 -/
 noncomputable def isAddable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "f"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3927,7 +3985,7 @@ noncomputable def isAddable.impl [GooseExts] [GoGlobalContext] : val :=
 /-- noBody says whether a response with this status has no body, whatever the handler wrote
     (RFC 9112, section 6.3).
 
-    go: message.go:488:6 -/
+    go: message.go:505:6 -/
 noncomputable def noBody.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "status"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3948,7 +4006,7 @@ noncomputable def noBody.impl [GooseExts] [GoGlobalContext] : val :=
 
     If the handler has not added a Content-Type, a response that has a body gets defaultType.
 
-    go: message.go:502:6 -/
+    go: message.go:519:6 -/
 noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "status"
   (Lam "fields"
@@ -4059,7 +4117,7 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- decimal writes n in decimal.
 
-    go: message.go:525:6 -/
+    go: message.go:542:6 -/
 noncomputable def decimal.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -5060,11 +5118,29 @@ noncomputable def requestReader.isEmpty.impl [GooseExts] [GoGlobalContext] : val
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
+/-- waiting returns the next request, without its body, if next has read its head but not its body, and
+    nil otherwise.
+
+    go: reader.go:49:26 -/
+noncomputable def requestReader.waiting.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "in"
+  (Lam BAnon
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Request.ty)))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "in" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType requestReader.ty)))) (Var "in"))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"request"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "$res0"))))))
+
 /-- next reads the next request, which it returns if the verdict is complete. If the verdict is
     needMore, more data must arrive first. It computes parseRequest of Wandler/Http/Message.lean on
     the bytes that have arrived after the last request that it returned.
 
-    go: reader.go:50:26 -/
+    go: reader.go:56:26 -/
 noncomputable def requestReader.next.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -5128,7 +5204,7 @@ noncomputable def requestReader.next.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readHead sets request, length and chunked if the verdict is complete.
 
-    go: reader.go:64:26 -/
+    go: reader.go:70:26 -/
 noncomputable def requestReader.readHead.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -5297,7 +5373,7 @@ noncomputable def requestReader.readHead.impl [GooseExts] [GoGlobalContext] : va
 
 /-- readBody returns request with its body if the verdict is complete.
 
-    go: reader.go:99:26 -/
+    go: reader.go:105:26 -/
 noncomputable def requestReader.readBody.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -5340,7 +5416,7 @@ noncomputable def requestReader.readBody.impl [GooseExts] [GoGlobalContext] : va
     trailer fields are checked and dropped. It returns request with its body if the verdict is
     complete.
 
-    go: reader.go:109:26 -/
+    go: reader.go:115:26 -/
 noncomputable def requestReader.readChunks.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -5448,7 +5524,7 @@ noncomputable def requestReader.readChunks.impl [GooseExts] [GoGlobalContext] : 
 
 /-- readChunk reads the next part of a chunk: its first line, or its data.
 
-    go: reader.go:132:26 -/
+    go: reader.go:138:26 -/
 noncomputable def requestReader.readChunk.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -5475,7 +5551,7 @@ noncomputable def requestReader.readChunk.impl [GooseExts] [GoGlobalContext] : v
 
 /-- readSize reads the first line of a chunk, and sets ended and size.
 
-    go: reader.go:140:26 -/
+    go: reader.go:146:26 -/
 noncomputable def requestReader.readSize.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -5572,7 +5648,7 @@ noncomputable def requestReader.readSize.impl [GooseExts] [GoGlobalContext] : va
 
 /-- readData moves the data of a chunk from buf to body, and drops the CRLF after it.
 
-    go: reader.go:159:26 -/
+    go: reader.go:165:26 -/
 noncomputable def requestReader.readData.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -5646,7 +5722,7 @@ noncomputable def requestReader.readData.impl [GooseExts] [GoGlobalContext] : va
     it has at most left bytes: the verdict is bodyTooLong for a longer one, and for bytes that can only
     be the start of a longer one.
 
-    go: reader.go:180:26 -/
+    go: reader.go:186:26 -/
 noncomputable def requestReader.readLine.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -5756,7 +5832,7 @@ noncomputable def requestReader.readLine.impl [GooseExts] [GoGlobalContext] : va
 
 /-- finish returns request with this body. The bytes after the request are rest.
 
-    go: reader.go:203:26 -/
+    go: reader.go:209:26 -/
 noncomputable def requestReader.finish.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam "body"
@@ -5805,7 +5881,7 @@ noncomputable def requestReader.finish.impl [GooseExts] [GoGlobalContext] : val 
 
 /-- headEnd finds the first empty line (CRLF CRLF) of buf that starts at i or later.
 
-    go: reader.go:216:6 -/
+    go: reader.go:222:6 -/
 noncomputable def headEnd.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "buf"
   (Lam "i"
@@ -5853,7 +5929,7 @@ noncomputable def headEnd.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- lineEnd finds the first CRLF of buf that starts at i or later.
 
-    go: reader.go:227:6 -/
+    go: reader.go:233:6 -/
 noncomputable def lineEnd.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "buf"
   (Lam "i"
@@ -7710,6 +7786,9 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "reader" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType requestReader.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType requestReader.ty)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "dates" (App (Val (GoInstruction (GoAlloc dateCache.ty))) (App (Val (GoInstruction (GoZeroVal dateCache.ty))) (Val #())))
+  (Let "$r0" (Val #false)
+  (Let "checked" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (App (Val doFor) (Lam BAnon
   (Val #true))) (Lam BAnon
@@ -7751,10 +7830,14 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "response" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"RequestSeconds"))) (Var "config")))
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.SetReadDeadline []))) (Val #())) (Var "$a0")) (Var "$a1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "checked") (Var "$r0"))))))))
   (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "response"))
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1"))))) (Val #true) (App (Val (GoInstruction (GoLoad go.bool))) (Var "closing")))
@@ -7810,6 +7893,10 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Val #()))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict")) (Val needMore))))
+  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType requestReader.ty) go!"waiting"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "reader"))) (Val #()))
+  (Let "next" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Request.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))
   (Let "$a1" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType requestReader.ty) go!"isEmpty"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "reader"))) (Val #()))
   (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"read"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Var "$a0")) (Var "$a1"))))
@@ -7834,7 +7921,23 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "data") (Var "$r0"))))))))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "data") (Var "$r0"))))))))))))))
+  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "checked"))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals (go.GoType.PointerType Request.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "next")) (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType Request.ty)))) (Val UntypedNil))))) (Val #false))
+  (Let "$r0" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (If (If (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "next"))
+  (App (App (Val (GoInstruction (FuncResolve expectsContinue []))) (Val #())) (Var "$a0"))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
+  (Let "$a1" (App (Val (GoInstruction (Convert go.untypedString go.string))) (Val continueResponse))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1"))))) (Val #false))
+  (App (Val doBreak) (Val #()))
+  (App (Val doExecute)
+  (Val #())))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "checked") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (Var "next") (Var "$r0")))))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
@@ -7846,7 +7949,9 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (Var "c"))))
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"RequestSeconds"))) (Var "config")))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.SetReadDeadline []))) (Val #())) (Var "$a0")) (Var "$a1")))))))))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.SetReadDeadline []))) (Val #())) (Var "$a0")) (Var "$a1"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "checked") (Var "$r0"))))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType requestReader.ty)))) (Pair (Var "reader") (Var "$r0")))))))))
   (App (Val doExecute)
@@ -7863,7 +7968,7 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
 /-- callHandler calls h, and says whether it returned. If it panics, callHandler logs the panic and
     returns false.
 
-    go: wandler.go:184:6 -/
+    go: wandler.go:195:6 -/
 noncomputable def callHandler.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "h"
   (Lam "w"
@@ -8345,7 +8450,7 @@ class requestReader.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContex
   get_size : ∀ (x : requestReader), go.IsGoStepPureDetTagged under (StructFieldGet requestReader.underlying go!"size") #x (Val #(x.size'))
   set_size : ∀ (x : requestReader) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet requestReader.underlying go!"size") (PairV #x #y) (Val #(({ x with size' := y } : requestReader)))
   method_set : go.MethodSetIs requestReader.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType requestReader.ty) [(go!"github.com/iasakura/wandler.add", (some (go.signature.Signature [go.string] false []))), (go!"github.com/iasakura/wandler.finish", (some (go.signature.Signature [go.string, (go.GoType.SliceType go.byte)] false [(go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.isEmpty", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.next", (some (go.signature.Signature [] false [go.uint64, (go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.readBody", (some (go.signature.Signature [] false [go.uint64, (go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.readChunk", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readChunks", (some (go.signature.Signature [] false [go.uint64, (go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.readData", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readHead", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readLine", (some (go.signature.Signature [] false [go.uint64, go.string]))), (go!"github.com/iasakura/wandler.readSize", (some (go.signature.Signature [] false [go.uint64])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType requestReader.ty) [(go!"github.com/iasakura/wandler.add", (some (go.signature.Signature [go.string] false []))), (go!"github.com/iasakura/wandler.finish", (some (go.signature.Signature [go.string, (go.GoType.SliceType go.byte)] false [(go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.isEmpty", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.next", (some (go.signature.Signature [] false [go.uint64, (go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.readBody", (some (go.signature.Signature [] false [go.uint64, (go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.readChunk", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readChunks", (some (go.signature.Signature [] false [go.uint64, (go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.readData", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readHead", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readLine", (some (go.signature.Signature [] false [go.uint64, go.string]))), (go!"github.com/iasakura/wandler.readSize", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.waiting", (some (go.signature.Signature [] false [(go.GoType.PointerType Request.ty)])))]
   ptr_add_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"add" requestReader.add.impl
   ptr_finish_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"finish" requestReader.finish.impl
   ptr_isEmpty_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"isEmpty" requestReader.isEmpty.impl
@@ -8357,6 +8462,7 @@ class requestReader.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContex
   ptr_readHead_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"readHead" requestReader.readHead.impl
   ptr_readLine_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"readLine" requestReader.readLine.impl
   ptr_readSize_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"readSize" requestReader.readSize.impl
+  ptr_waiting_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"waiting" requestReader.waiting.impl
 
 attribute [instance] requestReader.TypeAssumptions.type_repr
   requestReader.TypeAssumptions.underlying
@@ -8397,6 +8503,7 @@ attribute [instance] requestReader.TypeAssumptions.type_repr
   requestReader.TypeAssumptions.ptr_readHead_unfold
   requestReader.TypeAssumptions.ptr_readLine_unfold
   requestReader.TypeAssumptions.ptr_readSize_unfold
+  requestReader.TypeAssumptions.ptr_waiting_unfold
 
 structure server [GooseExts] where
   mk ::
@@ -8681,6 +8788,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   parseSize_unfold : FuncUnfold parseSize [] parseSize.impl
   hexValue_unfold : FuncUnfold hexValue [] hexValue.impl
   wantsClose_unfold : FuncUnfold wantsClose [] wantsClose.impl
+  expectsContinue_unfold : FuncUnfold expectsContinue [] expectsContinue.impl
   equalLower_unfold : FuncUnfold equalLower [] equalLower.impl
   toLower_unfold : FuncUnfold toLower [] toLower.impl
   lower_unfold : FuncUnfold lower [] lower.impl
@@ -8799,6 +8907,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.parseSize_unfold
   Assumptions.hexValue_unfold
   Assumptions.wantsClose_unfold
+  Assumptions.expectsContinue_unfold
   Assumptions.equalLower_unfold
   Assumptions.toLower_unfold
   Assumptions.lower_unfold

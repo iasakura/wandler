@@ -127,7 +127,7 @@ operational semantics of Go, `httpOf` reads the HTTP history off the bytes recei
 ```lean
 theorem plan_needs_alice (execution : Execution program history threads machine)
     {before after : List Event} {requestId : ReqId} {response : Response}
-    (sent : httpOf history = before ++ .resp requestId response :: after)
+    (sent : httpOf Limits.default history = before ++ .resp requestId response :: after)
     (shown : response.body = ascii "The plan is secret.\n") :
     ∃ (loginId : ReqId) (login : Wandler.Request), .req loginId login ∈ before ∧
       login.method = ascii "POST" ∧
@@ -211,6 +211,12 @@ with 413, and bytes that are not a request with 400, and then the connection is 
 not see them. Which bytes are a request that is served depends on these three limits, so they are an
 argument of `httpOf` (`Limits` in `Wandler/Http/Message.lean`), and the theorems about a program name
 its limits.
+
+A client of HTTP/1.1 that sends `Expect: 100-continue` may wait before it sends the body. The server
+tells it to go on, with `100 Continue`, when it has read the head and the body has not arrived. This
+is not the answer to the request, so it is no event of `httpOf`; at any other place it is bytes that
+the server may not send. That the server does send it is tested, not proved. Any other expectation is
+ignored, and a handler cannot answer before the body has arrived.
 
 A response has the type `text/plain; charset=utf-8` if the handler adds no `Content-Type`, and is not
 a 204 or a 304: the server does not guess the type from the body. A handler that writes HTML has to

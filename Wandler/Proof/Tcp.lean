@@ -84,16 +84,34 @@ theorem wp_SetReadDeadline (c seconds : w64) :
   iapply HΦ
   itrivial
 
-theorem wp_Write (limits : Limits) (C : OrderedContract GF) (γ : GName) (c : w64) (rs ss : Bytes)
-    (n : Nat) (m : Except Refusal Wandler.Request) (v : Response) (bytes : Bytes)
-    (hss : Sent (methodsOf limits rs) ss n)
-    (hr : Renders (methodOf m) v bytes) (hm : (requests limits rs)[n]? = some m) :
+theorem wp_Write (limits : Limits) (C : OrderedContract GF) (γ : GName) (c : w64)
+    (rs buf ss : Bytes) (n : Nat) (told : Bool) (m : Except Refusal Wandler.Request) (v : Response)
+    (bytes : Bytes) (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v bytes)
+    (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m) :
     {{ httpInvAt limits γ C ∗ ownConn γ (tcpConn GF c) rs ss ∗ C.owed ⟨tcpConn GF c, n⟩ v m }}
       (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(bytes : GoString)))
     {{ (ok : Bool), RET #ok;
         if ok then ownConn γ (tcpConn GF c) rs (ss ++ bytes) else True }} := by
   wp_start as ⟨#Hinv, Hc, Howed⟩
-  iapply wp_httpRespond limits C γ c rs ss n m v bytes hss hr hm Φ $$ Hinv Hc Howed
+  iapply wp_httpRespond limits C γ c rs buf ss n told m v bytes hss hr hm hbuf Φ $$ Hinv Hc Howed
+  isplit
+  · iintro Hc
+    iapply HΦ $$ %true
+    simp only [↓reduceIte]
+    iexact Hc
+  · iapply HΦ $$ %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    itrivial
+
+theorem wp_Write_continue (limits : Limits) (C : OrderedContract GF) (γ : GName) (c : w64)
+    (rs buf ss : Bytes) (n : Nat) (hss : Sent limits rs buf ss n false)
+    (expects : Wandler.expectsContinue limits buf = true) :
+    {{ httpInvAt limits γ C ∗ ownConn γ (tcpConn GF c) rs ss }}
+      (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(Wandler.continueResponse : GoString)))
+    {{ (ok : Bool), RET #ok;
+        if ok then ownConn γ (tcpConn GF c) rs (ss ++ Wandler.continueResponse) else True }} := by
+  wp_start as ⟨#Hinv, Hc⟩
+  iapply wp_httpContinue limits C γ c rs buf ss n hss expects Φ $$ Hinv Hc
   isplit
   · iintro Hc
     iapply HΦ $$ %true

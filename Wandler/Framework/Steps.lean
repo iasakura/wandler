@@ -231,8 +231,8 @@ theorem http_recv (c : Conn) (rs ss : Bytes) :
 
 /-- The turn of the request `n`: as many responses were sent on `c`. This is not a step of the
 network. The later credit comes from any step of the code before the handler's call. -/
-theorem http_turn (c : Conn) (rs ss : Bytes) (n : Nat) (r : Request)
-    (hn : Sent (methodsOf limits rs) ss n)
+theorem http_turn (c : Conn) (rs buf ss : Bytes) (n : Nat) (told : Bool) (r : Request)
+    (hn : Sent limits rs buf ss n told)
     (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some (.ok r)) :
     ⊢ httpInvAt limits γ C -∗ ownConn γ c rs ss -∗ C.queued ⟨c, n⟩ r -∗ £ 1 ={⊤}=∗
       ownConn γ c rs ss ∗ C.pre ⟨c, n⟩ r := by
@@ -246,7 +246,7 @@ theorem http_turn (c : Conn) (rs ss : Bytes) (n : Nat) (r : Request)
     inEvent_mem limits c h n (.ok r) (by unfold requestsOn; rw [hrs]; exact hm)
   have hturn : InTurn (httpOf limits h) ⟨c, n⟩ := by
     show n = answered c (httpOf limits h)
-    rw [(answered_httpOf c h Hwf).1]; unfold responsesOn requestsOn; rw [hrs, hsent]
+    rw [(answered_httpOf c h Hwf).1]; unfold responsesOn; rw [hrs, hsent]
     exact hn.length.symm
   imod lc_fupd_elim_later $$ Hlc HC with HC
   imod C.on_turn _ ⟨c, n⟩ r Hwf (inOrder_httpOf limits h) hmem hturn $$ HC Hq with ⟨HC, Hpre⟩
@@ -259,13 +259,14 @@ theorem http_turn (c : Conn) (rs ss : Bytes) (n : Nat) (r : Request)
   iframe Hc Hpre
 
 /-- Sending: the piece `d` of a response of which `a` was sent and `b` is still to be sent. The
-bytes `a ++ d ++ b` are the response `v` to the message `m`, the oldest one that has no response.
-Its `post` is needed only when the last piece leaves; before that, it is kept. -/
-theorem http_send (c : Conn) (rs ss a d b : Bytes) (n : Nat) (m : Except Refusal Request)
-    (v : Response)
-    (hss : Sent (methodsOf limits rs) ss n) (hr : Renders (methodOf m) v (a ++ d ++ b))
-    (hd : d ≠ [])
-    (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m) :
+bytes `a ++ d ++ b` are the response `v` to the message `m`, the oldest one that has no response. `m`
+is the first message of `buf`, which is what follows those that have one (`Sent`). Its `post` is needed
+only when the last piece leaves; before that, it is kept. -/
+theorem http_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
+    (m : Except Refusal Request) (v : Response)
+    (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v (a ++ d ++ b)) (hd : d ≠ [])
+    (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
+    (hbuf : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m) :
     ⊢ httpInvAt limits γ C -∗ ownConn γ c rs (ss ++ a) -∗ C.owed ⟨c, n⟩ v m -∗ £ 1 ={⊤,∅}=∗
       ∃ h, tcpHist h ∗ (tcpHist (h ++ [.send c d]) ={∅,⊤}=∗
         ownConn γ c rs (ss ++ a ++ d) ∗ (⌜b = []⌝ ∨ C.owed ⟨c, n⟩ v m)) := by
@@ -287,16 +288,14 @@ theorem http_send (c : Conn) (rs ss a d b : Bytes) (n : Nat) (m : Except Refusal
   imod Perennial.ghost_map_update ((rs, ss ++ a ++ d) : Bytes × Bytes) $$ HM Hc with ⟨HM, Hc⟩
   have hreq : requestsOn limits c h = messages (parseRequest limits) parseRequest_stable.lt rs := by
     unfold requestsOn; rw [hrs]
-  have hss' : Sent ((requestsOn limits c h).map methodOf) ss n := by rw [hreq]; exact hss
-  have hmeth : ((requestsOn limits c h).map methodOf)[n]? = some (methodOf m) := by
-    rw [hreq, List.getElem?_map, hm]; rfl
+  have hss' : Sent limits (received c h) buf ss n told := by rw [hrs]; exact hss
   by_cases hlast : b = []
   · -- the last piece
     subst hlast
     rw [List.append_nil] at hr
-    have heq := httpOf_send_last hsent hss' hmeth hr hd Hwf
+    have heq := httpOf_send_last hsent hss' hbuf hr hd Hwf
     have hresp : (responsesOn limits c h).length = n :=
-      responsesOn_length hsent hss' hmeth (hr.part hd)
+      responsesOn_length hsent hss' hbuf hr hd
     have hlt : (responsesOn limits c h).length < (requestsOn limits c h).length := by
       rw [hresp, hreq]; exact (List.getElem?_eq_some_iff.1 hm).1
     have Hwf' := wf_resp (v := v) Hwf hlt
@@ -317,7 +316,7 @@ theorem http_send (c : Conn) (rs ss a d b : Bytes) (n : Nat) (m : Except Refusal
     iframe Hc
     ileft; ipureintro; rfl
   · -- more to send
-    have heq := httpOf_send_part hsent hss' hmeth hr hlast
+    have heq := httpOf_send_part hsent hss' hbuf hr hlast
     imod Hclose $$ [Hh HM HC] with -
     · inext
       iexists h ++ [.send c d], M.insert c (rs, ss ++ a ++ d)
@@ -328,6 +327,40 @@ theorem http_send (c : Conn) (rs ss a d b : Bytes) (n : Nat) (m : Except Refusal
     imodintro
     iframe Hc
     iright; iexact Howed
+
+/-- Sending the piece `d` of `continueResponse`, of which `a` was sent and `b` is still to be sent, to a
+client that may wait for it. Nothing happens in the HTTP history. -/
+theorem http_continue (c : Conn) (rs buf ss a d b : Bytes) (n : Nat)
+    (hss : Sent limits rs buf ss n false) (expects : expectsContinue limits buf = true)
+    (whole : a ++ d ++ b = continueResponse) :
+    ⊢ httpInvAt limits γ C -∗ ownConn γ c rs (ss ++ a) ={⊤,∅}=∗
+      ∃ h, tcpHist h ∗ (tcpHist (h ++ [.send c d]) ={∅,⊤}=∗ ownConn γ c rs (ss ++ a ++ d)) := by
+  unfold httpInvAt httpState ownConn
+  iintro #Hinv Hc
+  imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+  icases Perennial.ghost_map_lookup $$ HM Hc with %HM
+  obtain ⟨hrs, hsent⟩ := tracks_owned Ht HM
+  have Ht' : Tracks (M.insert c (rs, ss ++ a ++ d)) (h ++ [.send c d]) :=
+    Ht.other (e := .send c d) (by
+      simp [NetEvent.conn, received_append, sent_append, received, sent, hrs, hsent])
+  have heq := httpOf_send_continue (d := d) hsent (by rw [hrs]; exact hss) expects whole
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hmask
+  iexists h
+  iframe Hh
+  iintro Hh
+  imod Hmask
+  imod Perennial.ghost_map_update ((rs, ss ++ a ++ d) : Bytes × Bytes) $$ HM Hc with ⟨HM, Hc⟩
+  imod Hclose $$ [Hh HM HC] with -
+  · inext
+    iexists h ++ [.send c d], M.insert c (rs, ss ++ a ++ d)
+    iframe Hh HM
+    rw [heq]
+    iframe HC
+    ipureintro; exact ⟨Ht', Hwf⟩
+  imodintro
+  iexact Hc
 
 /-- Closing a connection changes nothing that the framework tracks. -/
 theorem http_close (c : Conn) :
@@ -440,10 +473,11 @@ theorem wp_httpRead (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
 
 /-- Sending a whole response. If the write succeeds, the connection is ready for the next one.
 If it fails, some of the response may have been sent, and the connection can only be closed. -/
-theorem wp_httpRespond (c : w64) (rs ss : Bytes) (n : Nat) (m : Except Refusal Request)
-    (v : Response)
-    (bytes : Bytes) (hss : Sent (methodsOf limits rs) ss n) (hr : Renders (methodOf m) v bytes)
+theorem wp_httpRespond (c : w64) (rs buf ss : Bytes) (n : Nat) (told : Bool)
+    (m : Except Refusal Request) (v : Response) (bytes : Bytes)
+    (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v bytes)
     (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
+    (hbuf : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m)
     (Φ : val → IProp GF) :
     ⊢ httpInvAt limits γ C -∗ ownConn γ (tcpConn GF c) rs ss -∗ C.owed ⟨tcpConn GF c, n⟩ v m -∗
       ((ownConn γ (tcpConn GF c) rs (ss ++ bytes) -∗ Φ #true) ∧ Φ #false) -∗
@@ -456,8 +490,8 @@ theorem wp_httpRespond (c : w64) (rs ss : Bytes) (n : Nat) (m : Except Refusal R
   · iintro !> %d₁ %d₂ %Hd ⟨%a, %Ha, Hc, Howed⟩ Hlc
     icases Howed with (%Hnil | Howed)
     · exact absurd (List.append_eq_nil_iff.1 Hnil).1 Hd
-    imod http_send limits C γ (tcpConn GF c) rs ss a d₁ d₂ n m v hss
-      (by rw [List.append_assoc, ← Ha]; exact hr) Hd hm $$ Hinv Hc Howed Hlc with ⟨%h, Hh, Hdone⟩
+    imod http_send limits C γ (tcpConn GF c) rs buf ss a d₁ d₂ n told m v hss
+      (by rw [List.append_assoc, ← Ha]; exact hr) Hd hm hbuf $$ Hinv Hc Howed Hlc with ⟨%h, Hh, Hdone⟩
     imodintro
     iexists h
     iframe Hh
@@ -476,6 +510,45 @@ theorem wp_httpRespond (c : w64) (rs ss : Bytes) (n : Nat) (m : Except Refusal R
     · iright; iexact Howed
   · isplit
     · iintro ⟨%a, %Ha, Hc, -⟩
+      icases HΦ with ⟨HΦ, -⟩
+      rw [List.append_nil] at Ha
+      rw [Ha]
+      iapply HΦ $$ Hc
+    · iintro %rest -
+      icases HΦ with ⟨-, HΦ⟩
+      iexact HΦ
+
+/-- Sending `continueResponse` to a client that may wait for it. If the write fails, a part of it may
+have been sent, and the connection can only be closed. -/
+theorem wp_httpContinue (c : w64) (rs buf ss : Bytes) (n : Nat)
+    (hss : Sent limits rs buf ss n false) (expects : expectsContinue limits buf = true)
+    (Φ : val → IProp GF) :
+    ⊢ httpInvAt limits γ C -∗ ownConn γ (tcpConn GF c) rs ss -∗
+      ((ownConn γ (tcpConn GF c) rs (ss ++ continueResponse) -∗ Φ #true) ∧ Φ #false) -∗
+      WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(continueResponse : GoString))))
+        {{ Φ }} := by
+  iintro #Hinv Hc HΦ
+  iapply wp_tcpWrite c continueResponse (fun rest => iprop(∃ a, ⌜continueResponse = a ++ rest⌝ ∗
+    ownConn γ (tcpConn GF c) rs (ss ++ a))) Φ $$ [] [Hc] [HΦ]
+  · iintro !> %d₁ %d₂ - ⟨%a, %Ha, Hc⟩ -
+    imod http_continue limits C γ (tcpConn GF c) rs buf ss a d₁ d₂ n hss expects
+      (by rw [List.append_assoc, ← Ha]) $$ Hinv Hc with ⟨%h, Hh, Hdone⟩
+    imodintro
+    iexists h
+    iframe Hh
+    iintro - Hh
+    imod Hdone $$ Hh with Hc
+    imodintro
+    iexists a ++ d₁
+    rw [← List.append_assoc]
+    iframe Hc
+    ipureintro; simpa using Ha
+  · iexists []
+    rw [List.append_nil]
+    iframe Hc
+    ipureintro; rfl
+  · isplit
+    · iintro ⟨%a, %Ha, Hc⟩
       icases HΦ with ⟨HΦ, -⟩
       rw [List.append_nil] at Ha
       rw [Ha]

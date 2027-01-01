@@ -44,6 +44,12 @@ func (in *requestReader) isEmpty() bool {
 	return in.request == nil && len(in.buf) == 0
 }
 
+// waiting returns the next request, without its body, if next has read its head but not its body, and
+// nil otherwise.
+func (in *requestReader) waiting() *Request {
+	return in.request
+}
+
 // next reads the next request, which it returns if the verdict is complete. If the verdict is
 // needMore, more data must arrive first. It computes parseRequest of Wandler/Http/Message.lean on
 // the bytes that have arrived after the last request that it returned.

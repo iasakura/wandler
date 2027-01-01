@@ -10,6 +10,7 @@ module
 
 public import Wandler.Http.Loop
 public import Wandler.Proof.Date
+public import Wandler.Proof.Expect
 public import Wandler.Proof.Reader
 public import Wandler.Proof.Render
 public import Wandler.Proof.Server
@@ -126,19 +127,21 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     iframe
     ipureintro; exact .inl rfl
   wp_apply wp_SetReadDeadline
-  ihave HI : (∃ (buf rs ss : GoString) (n : Nat),
+  ihave HI : (∃ (buf rs ss : GoString) (n : Nat) (told checked : Bool),
+      "checked" ∷ checked_ptr ↦ checked ∗
       "Hreader" ∷ ownReader config p buf ∗ "Hdates" ∷ ownDateCache dates_ptr ∗
       "Hc" ∷ ownConn γ (tcpConn GF c) rs ss ∗
       "Hpending" ∷ pending config.words C.onWire (tcpConn GF c) buf n ∗
       "%Hleft" ∷ ⌜Left config.words rs buf n⌝ ∗
-      "%Hss" ∷ ⌜Sent (methodsOf config.words rs) ss n⌝ : IProp GF)
-      $$ [Hreader Hdates Hc]
-  · iexists [], [], [], 0
+      "%Hss" ∷ ⌜Sent config.words rs buf ss n told⌝ ∗
+      "%Htold" ∷ ⌜told = true → checked = true⌝ : IProp GF)
+      $$ [checked Hreader Hdates Hc]
+  · iexists [], [], [], 0, false, false
     iframe
     isplitl []
     · iapply pending_more; exact parseRequest_nil
     ipureintro
-    exact ⟨left_nil, sent_nil _⟩
+    exact ⟨left_nil, sent_nil, by simp⟩
   wp_for HI
   have Hnext := Hleft.next?
   wp_apply wp_requestReader_next config $$ Hreader as %verdict %request Hparsed
@@ -146,6 +149,86 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
   | more =>
     icases Hparsed with ⟨%Hverdict, Hreader⟩
     subst Hverdict
+    wp_auto
+    wp_apply wp_requestReader_waiting config $$ Hreader as %next Hwaiting
+    -- the client is told to go on, if it may wait for that and has not been told yet
+    wp_bind (If (If (Val _) _ _) _ _)
+    iapply wp_wand (Φ := fun answer => iprop(⌜answer = breakVal⌝ ∨ (⌜answer = executeVal⌝ ∗
+        ∃ (told checked : Bool) (ss : GoString),
+          checked_ptr ↦ checked ∗ c_ptr ↦ conn ∗ ownReader config p buf ∗
+          ownConn γ (tcpConn GF c) rs ss ∗
+          ⌜Sent config.words rs buf ss n told ∧ (told = true → checked = true)⌝)))
+      $$ [Hwaiting checked next c Hc]
+    · cases checked with
+      | true =>
+        wp_auto
+        iright
+        isplitr
+        · ipureintro; rfl
+        iexists told, true, ss
+        iframe checked c Hc
+        isplitl
+        · icases Hwaiting with (⟨-, Hreader⟩ | ⟨%r, -, Hr, Hback⟩)
+          · iexact Hreader
+          · iapply Hback $$ Hr
+        ipureintro; exact ⟨Hss, Htold⟩
+      | false =>
+      icases Hwaiting with (⟨%Hnull, Hreader⟩ | ⟨%r, ⟨%Hnull, %Hexpects⟩, Hr, Hback⟩)
+      · subst Hnull
+        wp_auto
+        iright
+        isplitr
+        · ipureintro; rfl
+        iexists told, false, ss
+        iframe checked c Hc Hreader
+        ipureintro; exact ⟨Hss, Htold⟩
+      wp_auto
+      rw [decide_false_of Hnull]
+      wp_auto
+      wp_apply wp_expectsContinue $$ [$Hr] as Hr
+      ihave Hreader := Hback $$ Hr
+      cases Hwaits : r.expectsContinue with
+      | false =>
+        wp_auto
+        iright
+        isplitr
+        · ipureintro; rfl
+        iexists told, true, ss
+        iframe checked c Hc Hreader
+        ipureintro; exact ⟨Hss, fun _ => rfl⟩
+      | true =>
+        obtain rfl : told = false := by
+          cases told with
+          | false => rfl
+          | true => exact (Htold rfl).symm
+        wp_auto
+        rw [show continueResponse = #(Wandler.continueResponse : GoString) by
+          unfold continueResponse; congr 1]
+        wp_apply wp_Write_continue config.words C.onWire γ c rs buf ss n Hss
+          (Hexpects.trans Hwaits) $$ [$Hinv $Hc] as %ok Hc
+        cases ok with
+        | false =>
+          wp_auto
+          ileft; ipureintro; rfl
+        | true =>
+          simp only [↓reduceIte]
+          wp_auto
+          iright
+          isplitr
+          · ipureintro; rfl
+          iexists true, true, _
+          iframe checked c Hc Hreader
+          ipureintro; exact ⟨Hss.tell (Hexpects.trans Hwaits), fun _ => rfl⟩
+    clear Hss Htold
+    iintro %answer (%Hanswer | ⟨%Hanswer, %told, %checked, %ss, checked, c, Hreader, Hc,
+      ⟨%Hss, %Htold⟩⟩)
+    · subst Hanswer
+      wp_auto
+      wp_for_post
+      wp_apply wp_server_finish γs R config.words C.onWire γ s conn c q
+        $$ [$Hinv $Hserver $Hstarted $HR]
+      iapply HΦ; itrivial
+    subst Hanswer
     wp_auto
     wp_apply wp_requestReader_isEmpty config $$ Hreader as Hreader
     wp_apply wp_server_read γs R config.words C.onWire γ s conn c q _ rs ss
@@ -166,11 +249,11 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
       wp_for_post
       iframe
       obtain ⟨Hlen, Hnew⟩ := Hleft.newRequests Hparse d
-      iexists buf ++ d, rs ++ d, ss, n
+      iexists buf ++ d, rs ++ d, ss, n, told, checked
       rw [Hnew, Hlen]
       unfold pending
       iframe
-      ipureintro; exact ⟨Hleft.recv d, Hss.recv d⟩
+      ipureintro; exact ⟨Hleft.recv d, Hss.recv d, Htold⟩
   | bad why =>
     icases Hparsed with %Hverdict
     subst Hverdict
@@ -192,10 +275,11 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     have Hrefused : bare.render (uint.nat now) true =
         (Response.refusal why).render (uint.nat now) true := by cases why <;> rfl
     rw [Hrefused]
-    wp_apply wp_Write config.words C.onWire γ c rs ss n (.error why) (.refusal why) _ Hss
-      (renders_refusal why _)
-      (by rw [Hnext, show requests config.words buf = [.error why] from
-        messages_bad parseRequest_stable Hparse]; rfl)
+    have Hmsg : (requests config.words buf)[0]? = some (.error why) := by
+      rw [show requests config.words buf = [.error why] from
+        messages_bad parseRequest_stable Hparse]; rfl
+    wp_apply wp_Write config.words C.onWire γ c rs buf ss n told (.error why) (.refusal why) _ Hss
+      (renders_refusal why _) (Hnext.trans Hmsg) Hmsg
       $$ [$Hinv $Hc] as %ok -
     · unfold OrderedContract.owed; ipureintro; rfl
     wp_for_post
@@ -205,11 +289,9 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
   | done r rest =>
     icases Hparsed with ⟨%Hverdict, Hr, Hreader⟩
     subst Hverdict
-    have Hmsg : (requests config.words rs)[n]? = some (.ok r) := by
-      rw [Hnext, show requests config.words buf = .ok r :: requests config.words rest from
+    have Hmsg : (requests config.words buf)[0]? = some (.ok r) := by
+      rw [show requests config.words buf = .ok r :: requests config.words rest from
         messages_done parseRequest_stable Hparse]; rfl
-    have Hmethod : (methodsOf config.words rs)[n]? = some r.method := by
-      rw [methodsOf, List.getElem?_map, Hmsg]; rfl
     wp_auto_lc 1
     wp_apply wp_wantsClose $$ [$Hr] as Hr
     unfold ownRequest
@@ -217,8 +299,8 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     wp_auto
     icases pending_done config.words C.onWire (tcpConn GF c) n Hparse
       $$ Hpending with ⟨Hqueued, Hpending⟩
-    imod http_turn config.words C.onWire γ (tcpConn GF c) rs ss n r Hss Hmsg $$ Hinv Hc Hqueued Hlc1
-      with ⟨Hc, Hpre⟩
+    imod http_turn config.words C.onWire γ (tcpConn GF c) rs buf ss n told r Hss
+      (Hnext.trans Hmsg) $$ Hinv Hc Hqueued Hlc1 with ⟨Hc, Hpre⟩
     rw [onWire_pre]
     ihave Hw : (ownWriter «$r0_ptr» .initial : IProp GF) $$ [«$r0»]
     · unfold ownWriter Response.initial
@@ -259,8 +341,8 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
       (decide (r.method = go!"HEAD")) Hstatus $$ [$Hfields $Hbody] as -
     have Hrenders := renders_render r.method (uint.nat now) closing Hvalid
     rw [show ascii "HEAD" = go!"HEAD" by decide] at Hrenders
-    wp_apply wp_Write config.words C.onWire γ c rs ss n (.ok r) (v.onWire r.method)
-      _ Hss Hrenders Hmsg
+    wp_apply wp_Write config.words C.onWire γ c rs buf ss n told (.ok r) (v.onWire r.method)
+      _ Hss Hrenders (Hnext.trans Hmsg) Hmsg
       $$ [$Hinv $Hc Hpost] as %ok Hc
     · unfold OrderedContract.owed
       iapply onWire_post C ⟨tcpConn GF c, n⟩ r v $$ Hpost
@@ -285,10 +367,11 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     wp_apply wp_SetReadDeadline
     wp_for_post
     iframe
-    iexists rest, rs, ss ++ v.render (uint.nat now) false (decide (r.method = go!"HEAD")), n + 1
+    iexists rest, rs, ss ++ v.render (uint.nat now) false (decide (r.method = go!"HEAD")), n + 1,
+      false, false
     iframe
     ipureintro
-    exact ⟨Hleft.done Hparse, Hss.next Hmethod Hrenders⟩
+    exact ⟨Hleft.done Hparse, Hss.next Hparse Hrenders, by simp⟩
 
 omit [GooseSemantics] [GooseInterp] [HasExt tcpExt] in
 /-- `withDefaults` computes the limits of the specification. -/

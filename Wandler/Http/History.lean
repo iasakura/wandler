@@ -11,7 +11,8 @@ Histories: what a server has done, first as bytes, then as HTTP.
   last byte is received, a response when its last byte is sent. Which bytes are too long to be a
   request depends on the limits of the server. Where a response ends depends on the method of the
   request that it answers (RFC 9112, 6.3), so a response is read with the requests that were
-  received on its connection.
+  received on its connection (`turns`). The interim response `100 Continue` is not the answer to a
+  request, so it is no event where a client may wait for it. Anywhere else it is `junk`.
 * `Wf` is what every HTTP history of a correct server satisfies, whatever the application and
   whatever the version of HTTP. `InOrder` is what HTTP/1.1 adds: the name of a message is its
   position. `wf_recv` in `Wandler/Http/InOrder.lean` says the clients cannot break `Wf`: only what
@@ -210,21 +211,49 @@ def methodOf : Except Refusal Request → Bytes
   | .ok r => r.method
   | .error _ => []
 
-/-- The responses at the start of a stream, where `methods` are the methods of the messages that
-they answer, in order. `none` stands for bytes that are not a response, or that were sent when no
-message was left to answer; nothing after them is read. -/
-def responses : List Bytes → Bytes → List (Option Response)
+/-- What a server may send because of a message, or of the start of one. -/
+inductive Turn where
+  /-- The whole message has arrived, and the server may send its response. `method` is its method. If
+  `expects`, the server may send `continueResponse` once before the response. -/
+  | answer (method : Bytes) (expects : Bool)
+  /-- Only the head of the message has arrived, and the client may wait for `continueResponse` before it
+  sends the rest. The server may send `continueResponse`, and nothing else. -/
+  | waits
+deriving Repr, DecidableEq
+
+/-- What a server with the limits `limits` may send after it has received the bytes `bs`: one turn for
+each message of `messages`, in order, and one for a message whose client may be waiting. -/
+def turns (limits : Limits) (bs : Bytes) : List Turn :=
+  match h : parseRequest limits bs with
+  | .more => if expectsContinue limits bs then [.waits] else []
+  | .bad why => [.answer (methodOf (.error why)) (expectsContinue limits bs)]
+  | .done r rest => .answer (methodOf (.ok r)) (expectsContinue limits bs) :: turns limits rest
+termination_by bs.length
+decreasing_by exact parseRequest_stable.lt h
+
+/-- The response at the start of `bs`, as `parseResponse` reads it. If `expects`, `continueResponse`
+may come before it, once. It is not the response, so it is skipped. -/
+def parseAnswer (method : Bytes) (expects : Bool) (bs : Bytes) : Parse Response :=
+  if expects ∧ continueResponse <+: bs then
+    parseResponse method (bs.drop continueResponse.length)
+  else parseResponse method bs
+
+/-- The responses at the start of a stream, where `turns` say what the server may send, in order.
+`none` stands for bytes that the server may not send: they are not a response, or no message was left
+to answer. Nothing after them is read. -/
+def responses : List Turn → Bytes → List (Option Response)
   | [], bs => if bs = [] then [] else [none]
-  | method :: methods, bs =>
-    match parseResponse method bs with
+  | .waits :: _, bs => if bs <+: continueResponse then [] else [none]
+  | .answer method expects :: turns, bs =>
+    match parseAnswer method expects bs with
     | .more => []
     | .bad _ => [none]
-    | .done v rest => some v :: responses methods rest
+    | .done v rest => some v :: responses turns rest
 
 /-- The responses sent on `c`, in order: the `n`-th is read as the answer to the `n`-th message
 received on `c`. -/
 def responsesOn (limits : Limits) (c : Conn) (h : List NetEvent) : List (Option Response) :=
-  responses ((requestsOn limits c h).map methodOf) (sent c h)
+  responses (turns limits (received c h)) (sent c h)
 
 /-! ## HTTP -/
 

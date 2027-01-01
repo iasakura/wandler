@@ -136,6 +136,12 @@ theorem parse_length {n : Nat} (h : HeadRead limits bs r (.length n) rest)
   rw [h.parse, readBody, ite_eq_right (Nat.not_lt.2 hn), readLength]
   split <;> rfl
 
+/-- The head says whether the client may wait before it sends the body. -/
+theorem expects (h : HeadRead limits bs r kind rest) :
+    expectsContinue limits bs = r.expectsContinue := by
+  obtain ⟨head, hsplit, hlong, hread⟩ := h
+  simp [expectsContinue, hsplit, hread, hlong]
+
 theorem ne_nil (h : HeadRead limits bs r kind rest) : bs ≠ [] := by
   rintro rfl
   obtain ⟨head, hsplit, -⟩ := h
@@ -372,18 +378,20 @@ been read up to the state `c`. `rest` follows, and is read from there, whatever 
 `bs`. -/
 def ChunksRead (limits : Limits) (bs : Bytes) (r : Request) (c : ChunkState) (rest : Bytes) :
     Prop :=
-  bs ≠ [] ∧ ∀ x : Bytes, parseRequest limits (bs ++ x) = (c.read limits.body (rest ++ x)).asBodyOf r
+  (∃ afterHead, HeadRead limits bs r .chunked afterHead) ∧
+    ∀ x : Bytes, parseRequest limits (bs ++ x) = (c.read limits.body (rest ++ x)).asBodyOf r
 
 theorem HeadRead.chunksRead {limits : Limits} {bs rest : Bytes} {r : Request}
     (h : HeadRead limits bs r .chunked rest) : ChunksRead limits bs r (.start limits) rest :=
-  ⟨h.ne_nil, fun x => (h.append x).parse⟩
+  ⟨⟨rest, h⟩, fun x => (h.append x).parse⟩
 
 namespace ChunksRead
 variable {limits : Limits} {bs rest : Bytes} {r : Request} {c : ChunkState}
 
 theorem append (h : ChunksRead limits bs r c rest) (d : Bytes) :
     ChunksRead limits (bs ++ d) r c (rest ++ d) :=
-  ⟨by simp [h.1], fun x => by rw [List.append_assoc, List.append_assoc, h.2]⟩
+  ⟨h.1.imp' (· ++ d) fun _ h => h.append d,
+    fun x => by rw [List.append_assoc, List.append_assoc, h.2]⟩
 
 /-- What has been read does not have to be read again. -/
 theorem parse (h : ChunksRead limits bs r c rest) :

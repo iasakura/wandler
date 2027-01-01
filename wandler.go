@@ -142,10 +142,20 @@ func (s *server) serveConn(c *conn, h Handler, config Config) {
 	addr := tcp.RemoteAddr(c.number)
 	reader := newReader(config)
 	var dates dateCache
+	// checked says that the server has seen the head of the next request, and has sent
+	// continueResponse if the client expects it.
+	checked := false
 	tcp.SetReadDeadline(c.number, config.RequestSeconds)
 	for {
 		verdict, r := reader.next()
 		if verdict == needMore {
+			next := reader.waiting()
+			if !checked && next != nil {
+				checked = true
+				if expectsContinue(next) && !tcp.Write(c.number, continueResponse) {
+					break
+				}
+			}
 			data, ok := s.read(c, reader.isEmpty())
 			if !ok {
 				break
@@ -174,6 +184,7 @@ func (s *server) serveConn(c *conn, h Handler, config Config) {
 		if !tcp.Write(c.number, response) || closing {
 			break
 		}
+		checked = false
 		// The next request may have begun to arrive, but it gets its own time.
 		tcp.SetReadDeadline(c.number, config.RequestSeconds)
 	}
