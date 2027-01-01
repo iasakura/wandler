@@ -6,7 +6,7 @@
 #
 #   1. Send it SIGTERM. It answers 503 to GET /healthz and goes on. The load balancer (cmd/balance)
 #      sends it no more requests.
-#   2. After the time of -drain it closes its listener, answers the requests that have begun to arrive,
+#   2. After the time drain it closes its listener, answers the requests that have begun to arrive,
 #      and ends. Wait for that.
 #   3. Start the new server, and wait until GET /healthz says 200. Only then go on with the next one.
 #
@@ -14,7 +14,7 @@
 # $PG_BIN, on the PATH and in /usr/lib/postgresql. It starts a database of its own in a new directory,
 # and uses the ports 8080, 8081, 8082 and $PG_PORT (5433) of localhost. At the end it stops all that it
 # has started and removes the directory. Settings: ROUNDS (3), how often each server is replaced;
-# DRAIN (500ms), the flag -drain of the servers; EVERY (50ms), how often the load balancer asks.
+# DRAIN (500ms), the setting drain of the servers; EVERY (50ms), how often the load balancer asks.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -78,8 +78,8 @@ await bash -c 'exec 3<> /dev/tcp/127.0.0.1/8081'
 
 declare -A server # the process of the server on a port
 start() {         # start PORT
-  "$dir/shop" -listen "localhost:$1" -drain "$DRAIN" -driver pgx -numbered \
-    -dsn "postgres://postgres@127.0.0.1:$PG_PORT/postgres" &
+  "$dir/shop" -listen="localhost:$1" -drain="$DRAIN" -driver=pgx -numbered=true \
+    -dsn="postgres://postgres@127.0.0.1:$PG_PORT/postgres" &
   server[$1]=$!
   pids+=("${server[$1]}")
   await curl -sf "localhost:$1/healthz"

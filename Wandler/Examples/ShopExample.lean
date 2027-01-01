@@ -31,6 +31,8 @@ def exampleSettings : Settings where
   passwordOf user := if user = ascii "ann" then some (ascii "secret") else none
   tenantOf user := if user = ascii "ann" then some (ascii "acme") else none
 
+def exampleProvider : Bytes := ascii "localhost:8081"
+
 def annLogsIn : Request :=
   { method := ascii "POST", target := ascii "/login/ann", fields := [], body := ascii "secret" }
 
@@ -54,9 +56,9 @@ def exampleHistory : List Event := wire
     .resp (numbered 3) { status := 202, body := ascii "pending\n" } ]
 
 def exampleExchanges : List Exchange :=
-  [ ⟨ascii "localhost:8081", ascii "charge acme o1 500\n", ascii "paid\n"⟩,
-    ⟨ascii "localhost:8081", ascii "charge acme o1 500\n", ascii "paid\n"⟩,
-    ⟨ascii "localhost:8081", ascii "charge acme o1 500\n", []⟩ ]
+  [ ⟨exampleProvider, ascii "charge acme o1 500\n", ascii "paid\n"⟩,
+    ⟨exampleProvider, ascii "charge acme o1 500\n", ascii "paid\n"⟩,
+    ⟨exampleProvider, ascii "charge acme o1 500\n", []⟩ ]
 
 /-! ## It is a run -/
 
@@ -80,8 +82,8 @@ theorem afterPlace_order :
     afterPlace.orders !! (ascii "acme", ascii "o1") = some ⟨ascii "500", .placed⟩ :=
   GMap.lookup_insert _ _ _
 
-theorem annPlaces_procedure : (app exampleSettings).procedure annPlaces =
-    placeProcedure (ascii "t1") (ascii "o1") (ascii "500") := by
+theorem annPlaces_procedure : (app exampleSettings exampleProvider).procedure annPlaces =
+    placeProcedure exampleProvider (ascii "t1") (ascii "o1") (ascii "500") := by
   have token : tokenOf annPlaces = ascii "t1" := by decide
   refine (procedure_place (request := annPlaces) (key := ascii "o1") (by rfl) (by decide)
     (by decide)).trans ?_
@@ -89,9 +91,10 @@ theorem annPlaces_procedure : (app exampleSettings).procedure annPlaces =
   rw [token, ite_eq_right (by decide)]
   exact ite_eq_left (by decide)
 
-theorem annLogsIn_procedure : (app exampleSettings).procedure annLogsIn =
+theorem annLogsIn_procedure : (app exampleSettings exampleProvider).procedure annLogsIn =
     actOnce (.login (ascii "ann") (ascii "secret")) :=
-  procedure_login (request := annLogsIn) (by rfl) (by decide) (by decide)
+  procedure_login (provider := exampleProvider) (request := annLogsIn) (by rfl) (by decide)
+    (by decide)
 
 theorem numbers_differ : (numbered 2 = numbered 3) = False ∧ (numbered 3 = numbered 2) = False := by
   decide
@@ -100,10 +103,11 @@ theorem numbers_differ : (numbered 2 = numbered 3) = False ∧ (numbered 3 = num
 local macro "next_is" : tactic =>
   `(tactic| (simp only [App.Pending.set, numbers_differ, reduceIte]; rfl))
 
-theorem example_serves : Serves exampleSettings exampleHistory exampleExchanges := by
+theorem example_serves :
+    Serves exampleSettings exampleProvider exampleHistory exampleExchanges := by
   refine ⟨(wf_wire _).2 (by simp [Wf, WfFrom, Allowed, Arrived, Responded, numbered]), ?_⟩
   have run := App.Run.requestArrives (numbered 0) annLogsIn
-    (App.Run.start (A := app exampleSettings))
+    (App.Run.start (A := app exampleSettings exampleProvider))
   rw [annLogsIn_procedure] at run
   replace run := run.actionHappens (requestId := numbered 0) (by next_is)
     (.own (stateAfter := afterLogin) (.login (token := ascii "t1") (by rfl) rfl))
