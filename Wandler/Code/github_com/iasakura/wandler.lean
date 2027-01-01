@@ -6972,7 +6972,7 @@ noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val 
     Serve waits as long as a handler runs. A program that does not want that can end before Serve
     returns.
 
-    go: wandler.go:127:6 -/
+    go: wandler.go:128:6 -/
 noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "h"
@@ -7028,7 +7028,7 @@ noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
 /-- serveConn answers the requests that arrive on c one after the other, until the client or
     the server ends the connection.
 
-    go: wandler.go:142:18 -/
+    go: wandler.go:143:18 -/
 noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -7187,7 +7187,7 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
 /-- callHandler calls h, and says whether it returned. If it panics, callHandler logs the panic and
     returns false.
 
-    go: wandler.go:182:6 -/
+    go: wandler.go:183:6 -/
 noncomputable def callHandler.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "h"
   (Lam "w"
