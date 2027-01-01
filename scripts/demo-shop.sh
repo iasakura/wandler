@@ -83,7 +83,7 @@ record=$dir/record
 pids+=($!)
 disown
 start() { # start PORT: sets $server to the process
-  "$dir/shop" -listen "localhost:$1" -driver pgx -numbered \
+  "$dir/shop" -listen "localhost:$1" -driver pgx -postgres \
     -dsn "postgres://postgres@127.0.0.1:$PG_PORT/postgres" &
   server=$!
   pids+=("$server")

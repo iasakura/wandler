@@ -15,8 +15,8 @@
 // build with the tag pgx (pgx.go). Any number of these servers can use one database:
 //
 //	go build -tags pgx ./cmd/shop
-//	./shop -driver pgx -dsn postgres://localhost/shop -numbered -listen localhost:8080
-//	./shop -driver pgx -dsn postgres://localhost/shop -numbered -listen localhost:8082
+//	./shop -driver pgx -dsn postgres://localhost/shop -postgres -listen localhost:8080
+//	./shop -driver pgx -dsn postgres://localhost/shop -postgres -listen localhost:8082
 //
 // scripts/demo-shop.sh does this, and kills and restarts a server while it waits for the provider.
 package main
@@ -89,7 +89,9 @@ func connect() string {
 	driver := flag.String("driver", "", "the database/sql driver; without it, a database in memory")
 	dsn := flag.String("dsn", "", "the data source name for the driver")
 	table := flag.String("table", "kv", "the table")
-	numbered := flag.Bool("numbered", false, "parameters are written $1, $2 (PostgreSQL), not ?")
+	numbered := flag.Bool("numbered", false, "parameters are written $1, $2, not ?")
+	postgres := flag.Bool("postgres", false, "the database is PostgreSQL: lock the keys of a transaction. "+
+		"Servers that use one table must all have this flag, or none")
 	connections := flag.Int("connections", 20, "how many connections to the database may be open")
 	flag.Parse()
 	if *driver == "" {
@@ -109,6 +111,10 @@ func connect() string {
 	// gets errors when the database has no more.
 	db.SetMaxOpenConns(*connections)
 	db.SetMaxIdleConns(*connections)
-	kv.Use(&store.SQL{DB: db, Table: *table, Numbered: *numbered})
+	if *postgres {
+		kv.Use(&store.Postgres{DB: db, Table: *table})
+	} else {
+		kv.Use(&store.SQL{DB: db, Table: *table, Numbered: *numbered})
+	}
 	return *listen
 }

@@ -220,7 +220,7 @@ func TestPostgres(t *testing.T) {
 	// The names of the connections to the database are those of the nodes.
 	start := func(name string) *node {
 		return startNode(t, table+name, filepath.Join(dir, "shop"),
-			"-driver", "pgx", "-dsn", dsn, "-table", table, "-numbered")
+			"-driver", "pgx", "-dsn", dsn, "-table", table, "-postgres")
 	}
 	first, second := start("a"), start("b")
 	both := []*node{first, second}
