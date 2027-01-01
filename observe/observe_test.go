@@ -16,13 +16,13 @@ import (
 func TestLine(t *testing.T) {
 	at := time.Date(2027, 1, 2, 12, 4, 5, 678_900_000, time.FixedZone("JST", 9*3600))
 	for _, test := range []struct {
-		e    wandler.Exchange
+		e    wandler.LogEntry
 		want string
 	}{
-		{wandler.Exchange{Method: "GET", Path: "/docs", Proto: "HTTP/1.1", Status: 200, Bytes: 21, Nanos: 153_400},
+		{wandler.LogEntry{Method: "GET", Path: "/docs", Proto: "HTTP/1.1", Status: 200, Bytes: 21, Nanos: 153_400},
 			`method="GET" path="/docs" proto="HTTP/1.1" status=200 bytes=21 ms=0.153`},
-		{wandler.Exchange{Status: 400, Refused: true}, `method="" path="" proto="" status=400 bytes=0 ms=0.000 refused`},
-		{wandler.Exchange{Method: "GET", Path: "/a\n\"\x1b\xff", Proto: "HTTP/2.0", Status: 200, Cut: true},
+		{wandler.LogEntry{Status: 400, Refused: true}, `method="" path="" proto="" status=400 bytes=0 ms=0.000 refused`},
+		{wandler.LogEntry{Method: "GET", Path: "/a\n\"\x1b\xff", Proto: "HTTP/2.0", Status: 200, Cut: true},
 			`method="GET" path="/a\n\"\x1b\xff" proto="HTTP/2.0" status=200 bytes=0 ms=0.000 cut`},
 	} {
 		if got, want := string(line(at, test.e)), "2027-01-02T03:04:05.678Z "+test.want+"\n"; got != want {

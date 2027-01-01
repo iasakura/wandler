@@ -40,7 +40,7 @@ type Config struct {
 	// The server calls it on the goroutine that sends the response, so for several responses at the same
 	// time, and waits until it returns. Nothing else happens on the connection meanwhile, so Log should
 	// be quick. It must not panic. Package observe has functions for it.
-	Log func(Exchange)
+	Log func(LogEntry)
 }
 
 // The defaults of the limits on a request are those of Limits in Wandler/Http/Message.lean.

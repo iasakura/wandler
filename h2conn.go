@@ -277,7 +277,7 @@ func (l *h2Link) handle(job *h2Job, h Handler, r *Request) {
 
 // conclude sends the response of a handler that has returned, unless nothing is sent on the connection
 // any more. e is what arrived has returned for the request. Its caller holds l.mu.
-func (l *h2Link) conclude(job *h2Job, w *ResponseWriter, returned bool, e Exchange) {
+func (l *h2Link) conclude(job *h2Job, w *ResponseWriter, returned bool, e LogEntry) {
 	status := w.status
 	if !returned {
 		status = 500

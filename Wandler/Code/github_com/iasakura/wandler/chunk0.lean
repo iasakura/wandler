@@ -35,16 +35,6 @@ noncomputable def dateCache.ty [GooseExts] [GoGlobalContext] : go.GoType :=
 
 attribute [irreducible] dateCache.ty
 
-noncomputable def Exchange.ty [GooseExts] [GoGlobalContext] : go.GoType :=
-  (go.GoType.Named go!"github.com/iasakura/wandler.Exchange" [])
-
-attribute [irreducible] Exchange.ty
-
-noncomputable def h2Log.ty [GooseExts] [GoGlobalContext] : go.GoType :=
-  (go.GoType.Named go!"github.com/iasakura/wandler.h2Log" [])
-
-attribute [irreducible] h2Log.ty
-
 noncomputable def h2Stream.ty [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.Named go!"github.com/iasakura/wandler.h2Stream" [])
 
@@ -84,6 +74,16 @@ noncomputable def Answer.ty [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.Named go!"github.com/iasakura/wandler.Answer" [])
 
 attribute [irreducible] Answer.ty
+
+noncomputable def LogEntry.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler.LogEntry" [])
+
+attribute [irreducible] LogEntry.ty
+
+noncomputable def h2Log.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler.h2Log" [])
+
+attribute [irreducible] h2Log.ty
 
 noncomputable def Field.ty [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.Named go!"github.com/iasakura/wandler.Field" [])
@@ -328,27 +328,6 @@ noncomputable def daysInMonth [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def twoDigits [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.twoDigits"
 
-noncomputable def ticks [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler.ticks"
-
-noncomputable def arrived [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler.arrived"
-
-noncomputable def refusing [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler.refusing"
-
-noncomputable def pathOf [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler.pathOf"
-
-noncomputable def conclude [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler.conclude"
-
-noncomputable def sentBytes [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler.sentBytes"
-
-noncomputable def newH2Log [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler.newH2Log"
-
 noncomputable def applySettings [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.applySettings"
 
@@ -429,6 +408,27 @@ noncomputable def AskLine [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def readAnswerLine [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.readAnswerLine"
+
+noncomputable def ticks [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.ticks"
+
+noncomputable def arrived [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.arrived"
+
+noncomputable def refusing [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.refusing"
+
+noncomputable def pathOf [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.pathOf"
+
+noncomputable def conclude [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.conclude"
+
+noncomputable def sentBytes [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.sentBytes"
+
+noncomputable def newH2Log [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.newH2Log"
 
 noncomputable def refusal [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.refusal"
@@ -739,7 +739,7 @@ noncomputable instance Config.zero_val [GooseExts] : ZeroVal Config :=
 (go.field_decl.FieldDecl go!"MaxOverhead" go.uint64),
 (go.field_decl.FieldDecl go!"MaxConns" go.uint64),
 (go.field_decl.FieldDecl go!"RequestSeconds" go.uint64),
-(go.field_decl.FieldDecl go!"Log" (go.GoType.FunctionType (go.signature.Signature [Exchange.ty] false [])))]
+(go.field_decl.FieldDecl go!"Log" (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false [])))]
 
 @[irreducible] noncomputable def Config.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
   Config.fieldsUnsealed
@@ -772,64 +772,6 @@ noncomputable instance equals_unfold_dateCache [GooseExts] [GoGlobalContext] :
 
 @[reducible] noncomputable def dateCache.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.StructType dateCache.fields)
-
-structure Exchange [GooseExts] where
-  mk ::
-  Method' : GoString
-  Path' : GoString
-  Proto' : GoString
-  Status' : w64
-  Bytes' : w64
-  Nanos' : w64
-  Refused' : Bool
-  Cut' : Bool
-
-noncomputable instance Exchange.zero_val [GooseExts] : ZeroVal Exchange :=
-  ⟨Exchange.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
-
-@[reducible] noncomputable def Exchange.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
-  [(go.field_decl.FieldDecl go!"Method" go.string),
-(go.field_decl.FieldDecl go!"Path" go.string),
-(go.field_decl.FieldDecl go!"Proto" go.string),
-(go.field_decl.FieldDecl go!"Status" go.uint64),
-(go.field_decl.FieldDecl go!"Bytes" go.uint64),
-(go.field_decl.FieldDecl go!"Nanos" go.uint64),
-(go.field_decl.FieldDecl go!"Refused" go.bool),
-(go.field_decl.FieldDecl go!"Cut" go.bool)]
-
-@[irreducible] noncomputable def Exchange.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
-  Exchange.fieldsUnsealed
-
-noncomputable instance equals_unfold_Exchange [GooseExts] [GoGlobalContext] :
-    EqualsUnfold Exchange.fields Exchange.fieldsUnsealed :=
-  ⟨by unfold Exchange.fields; rfl⟩
-
-@[reducible] noncomputable def Exchange.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
-  (go.GoType.StructType Exchange.fields)
-
-structure h2Log [GooseExts] where
-  mk ::
-  log' : GoFunc
-  mu' : _root_.Perennial.sync.Mutex
-  open' : GoMap
-
-noncomputable instance h2Log.zero_val [GooseExts] : ZeroVal h2Log :=
-  ⟨h2Log.mk zeroValDef zeroValDef zeroValDef⟩
-
-@[reducible] noncomputable def h2Log.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
-  [(go.field_decl.FieldDecl go!"log" (go.GoType.FunctionType (go.signature.Signature [Exchange.ty] false []))),
-(go.field_decl.FieldDecl go!"mu" _root_.Perennial.sync.Mutex.ty),
-(go.field_decl.FieldDecl go!"open" (go.GoType.MapType go.uint64 Exchange.ty))]
-
-@[irreducible] noncomputable def h2Log.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
-  h2Log.fieldsUnsealed
-
-noncomputable instance equals_unfold_h2Log [GooseExts] [GoGlobalContext] :
-    EqualsUnfold h2Log.fields h2Log.fieldsUnsealed :=
-  ⟨by unfold h2Log.fields; rfl⟩
-
-@[reducible] noncomputable def h2Log.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
-  (go.GoType.StructType h2Log.fields)
 
 structure h2Stream [GooseExts] where
   mk ::
@@ -1080,6 +1022,64 @@ noncomputable instance equals_unfold_Answer [GooseExts] [GoGlobalContext] :
 
 @[reducible] noncomputable def Answer.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.StructType Answer.fields)
+
+structure LogEntry [GooseExts] where
+  mk ::
+  Method' : GoString
+  Path' : GoString
+  Proto' : GoString
+  Status' : w64
+  Bytes' : w64
+  Nanos' : w64
+  Refused' : Bool
+  Cut' : Bool
+
+noncomputable instance LogEntry.zero_val [GooseExts] : ZeroVal LogEntry :=
+  ⟨LogEntry.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def LogEntry.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"Method" go.string),
+(go.field_decl.FieldDecl go!"Path" go.string),
+(go.field_decl.FieldDecl go!"Proto" go.string),
+(go.field_decl.FieldDecl go!"Status" go.uint64),
+(go.field_decl.FieldDecl go!"Bytes" go.uint64),
+(go.field_decl.FieldDecl go!"Nanos" go.uint64),
+(go.field_decl.FieldDecl go!"Refused" go.bool),
+(go.field_decl.FieldDecl go!"Cut" go.bool)]
+
+@[irreducible] noncomputable def LogEntry.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  LogEntry.fieldsUnsealed
+
+noncomputable instance equals_unfold_LogEntry [GooseExts] [GoGlobalContext] :
+    EqualsUnfold LogEntry.fields LogEntry.fieldsUnsealed :=
+  ⟨by unfold LogEntry.fields; rfl⟩
+
+@[reducible] noncomputable def LogEntry.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType LogEntry.fields)
+
+structure h2Log [GooseExts] where
+  mk ::
+  log' : GoFunc
+  mu' : _root_.Perennial.sync.Mutex
+  open' : GoMap
+
+noncomputable instance h2Log.zero_val [GooseExts] : ZeroVal h2Log :=
+  ⟨h2Log.mk zeroValDef zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def h2Log.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"log" (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false []))),
+(go.field_decl.FieldDecl go!"mu" _root_.Perennial.sync.Mutex.ty),
+(go.field_decl.FieldDecl go!"open" (go.GoType.MapType go.uint64 LogEntry.ty))]
+
+@[irreducible] noncomputable def h2Log.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  h2Log.fieldsUnsealed
+
+noncomputable instance equals_unfold_h2Log [GooseExts] [GoGlobalContext] :
+    EqualsUnfold h2Log.fields h2Log.fieldsUnsealed :=
+  ⟨by unfold h2Log.fields; rfl⟩
+
+@[reducible] noncomputable def h2Log.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType h2Log.fields)
 
 structure Field [GooseExts] where
   mk ::

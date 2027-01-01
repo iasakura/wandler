@@ -5,7 +5,7 @@
 //
 // or a function of its own that calls them:
 //
-//	func record(e wandler.Exchange) {
+//	func record(e wandler.LogEntry) {
 //		observe.Count(e)
 //		observe.Print(e)
 //	}
@@ -46,7 +46,7 @@ var (
 )
 
 // Count counts the response e.
-func Count(e wandler.Exchange) {
+func Count(e wandler.LogEntry) {
 	if e.Status < uint64(len(responses)) {
 		responses[e.Status].Add(1)
 	}
@@ -71,11 +71,11 @@ func Count(e wandler.Exchange) {
 //
 // with "refused" or "cut" at the end if the field of e is true. What the client has chosen is quoted, so
 // it cannot make a line of its own.
-func Print(e wandler.Exchange) {
+func Print(e wandler.LogEntry) {
 	os.Stderr.Write(line(time.Now(), e))
 }
 
-func line(now time.Time, e wandler.Exchange) []byte {
+func line(now time.Time, e wandler.LogEntry) []byte {
 	b := make([]byte, 0, 160+len(e.Path))
 	b = now.UTC().AppendFormat(b, "2006-01-02T15:04:05.000Z")
 	b = append(b, " method="...)

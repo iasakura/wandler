@@ -16,10 +16,10 @@ import (
 )
 
 // observed starts a server, and returns its address and a function that waits for what Config.Log hears
-// next. It writes an Exchange without the time.
+// next. It writes an LogEntry without the time.
 func observed(t *testing.T, h wandler.HandlerFunc, config wandler.Config) (string, func() string) {
-	heard := make(chan wandler.Exchange, 100)
-	config.Log = func(e wandler.Exchange) { heard <- e }
+	heard := make(chan wandler.LogEntry, 100)
+	config.Log = func(e wandler.LogEntry) { heard <- e }
 	return serveAllWith(t, h, config), func() string {
 		t.Helper()
 		select {
@@ -161,7 +161,7 @@ func TestLog(t *testing.T) {
 func TestLogTime(t *testing.T) {
 	heard := make(chan uint64, 2)
 	h := func(w *wandler.ResponseWriter, r *wandler.Request) { time.Sleep(30 * time.Millisecond) }
-	addr := serveAllWith(t, h, wandler.Config{Log: func(e wandler.Exchange) { heard <- e.Nanos }})
+	addr := serveAllWith(t, h, wandler.Config{Log: func(e wandler.LogEntry) { heard <- e.Nanos }})
 	for _, client := range []*http.Client{http.DefaultClient, h2Client(t)} {
 		start := time.Now()
 		resp, err := client.Get("http://" + addr)

@@ -12,7 +12,7 @@ module
 public import Wandler.Http.Loop
 public import Wandler.Proof.Conn
 public import Wandler.Proof.Date
-public import Wandler.Proof.Exchange
+public import Wandler.Proof.Log
 public import Wandler.Proof.Expect
 public import Wandler.Proof.Flush
 public import Wandler.Proof.Reader

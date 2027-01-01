@@ -198,6 +198,7 @@ theorem wp_main (names : AppNames) :
   wp_apply wandler.wp_Serve (Contract.ofApp docsApp names).toOrdered l
     (interface.mk (go.PointerType examples.docs.Server.ty) #s) _ $$ []
   · rw [limitsOf_zero]
+    ihave #Hlog := isLog_nil
     iframe #
     rw [Contract.toOrdered_pre, Contract.toOrdered_post,
       show (Contract.ofApp docsApp names : Contract GF) =

@@ -1,6 +1,6 @@
 /-
 Go models of the functions of this package that use the standard library: `logPanic` in `wandler.go`,
-`unixTime` in `date.go` and `ticks` in `exchange.go`.
+`unixTime` in `date.go` and `ticks` in `log.go`.
 -/
 module
 

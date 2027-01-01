@@ -20,10 +20,10 @@ namespace github_com.iasakura.wandler.observe
 section observe
 variable [GooseExts] [GoGlobalContext]
 
-/-- Type: func(wandler.Exchange) -/
+/-- Type: func(wandler.LogEntry) -/
 def Count.impl : val := λ: "e", #()
 
-/-- Type: func(wandler.Exchange) -/
+/-- Type: func(wandler.LogEntry) -/
 def Print.impl : val := λ: "e", #()
 
 /-- It can fail, if the address is in use. Type: func(string) bool -/

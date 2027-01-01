@@ -39,7 +39,7 @@ it returns, all that the caller knows still holds. So it changes nothing that an
 such as the memory of the handlers, and sends nothing on the connections of the server. -/
 def isLog (log : GoFunc) : IProp GF :=
   iprop(⌜log = func.nil⌝ ∨
-    □ ∀ e : github_com.iasakura.wandler.Exchange,
+    □ ∀ e : github_com.iasakura.wandler.LogEntry,
       {{ True }} (App (Val #log) (Val #e)) {{ RET #(); True }})
 
 instance isLog_persistent (log : GoFunc) : Persistent (isLog (GF := GF) log) := by

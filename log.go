@@ -5,11 +5,11 @@ import (
 	"time"
 )
 
-// An Exchange is what Config.Log gets to know of one response.
+// A LogEntry is what Config.Log gets to know of one response.
 //
 // It has nothing that is there to be secret: no header fields, no bodies, and of the target only what
 // is before the first ?, as queries often carry tokens. What a client puts into the path is in it.
-type Exchange struct {
+type LogEntry struct {
 	// Method, Path and Proto are of the request: "GET", "/docs/plan", and "HTTP/1.1", "HTTP/1.0" or
 	// "HTTP/2.0". Path is the target of the request up to the first ?. They are empty for a request that
 	// the server refused, but for a Proto that is "HTTP/2.0".
@@ -42,19 +42,19 @@ func ticks() uint64 {
 
 // arrived returns what log will hear of a request that has arrived. Until conclude, Nanos is the time
 // at which it arrived. If log is nil, the clock is not read.
-func arrived(log func(Exchange), method string, target string, proto string) Exchange {
+func arrived(log func(LogEntry), method string, target string, proto string) LogEntry {
 	if log == nil {
-		return Exchange{}
+		return LogEntry{}
 	}
-	return Exchange{Method: method, Path: pathOf(target), Proto: proto, Nanos: ticks()}
+	return LogEntry{Method: method, Path: pathOf(target), Proto: proto, Nanos: ticks()}
 }
 
 // refusing is arrived for a message that the server refuses.
-func refusing(log func(Exchange), proto string) Exchange {
+func refusing(log func(LogEntry), proto string) LogEntry {
 	if log == nil {
-		return Exchange{}
+		return LogEntry{}
 	}
-	return Exchange{Proto: proto, Refused: true, Nanos: ticks()}
+	return LogEntry{Proto: proto, Refused: true, Nanos: ticks()}
 }
 
 // pathOf returns what is before the first ? of a target.
@@ -68,7 +68,7 @@ func pathOf(target string) string {
 
 // conclude has log hear of the response to the request of e, which arrived or refusing has returned.
 // sent is how much of its body the server has sent.
-func conclude(log func(Exchange), e Exchange, status uint64, sent uint64, cut bool) {
+func conclude(log func(LogEntry), e LogEntry, status uint64, sent uint64, cut bool) {
 	if log == nil {
 		return
 	}
@@ -91,19 +91,19 @@ func sentBytes(sent bool, status uint64, size uint64, headOnly bool) uint64 {
 // An h2Log tells Config.Log of the responses on a connection of HTTP/2. Several of them may be on
 // their way at a time, each on its stream.
 type h2Log struct {
-	log func(Exchange)
+	log func(LogEntry)
 	mu  sync.Mutex // protects open
 	// open has the responses on their way, by their streams. Bytes is how much has been sent.
-	open map[uint64]Exchange
+	open map[uint64]LogEntry
 }
 
-func newH2Log(log func(Exchange)) *h2Log {
-	return &h2Log{log: log, open: make(map[uint64]Exchange)}
+func newH2Log(log func(LogEntry)) *h2Log {
+	return &h2Log{log: log, open: make(map[uint64]LogEntry)}
 }
 
 // begin notes that the response to the request of e, which arrived or refusing has returned, is on its
 // way.
-func (g *h2Log) begin(stream uint64, e Exchange, status uint64) {
+func (g *h2Log) begin(stream uint64, e LogEntry, status uint64) {
 	if g.log == nil {
 		return
 	}
@@ -148,7 +148,7 @@ func (g *h2Log) endAll() {
 	}
 	g.mu.Lock()
 	open := g.open
-	g.open = make(map[uint64]Exchange)
+	g.open = make(map[uint64]LogEntry)
 	g.mu.Unlock()
 	for _, e := range open {
 		conclude(g.log, e, e.Status, e.Bytes, true)

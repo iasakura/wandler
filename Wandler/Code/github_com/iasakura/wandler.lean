@@ -4,6 +4,7 @@ module
 public import Wandler.Code.github_com.iasakura.wandler.chunk0
 public import Wandler.Code.github_com.iasakura.wandler.chunk1
 public import Wandler.Code.github_com.iasakura.wandler.chunk2
+public import Wandler.Code.github_com.iasakura.wandler.chunk3
 
 @[expose] public section
 
@@ -78,80 +79,6 @@ attribute [instance] dateCache.TypeAssumptions.type_repr
   dateCache.TypeAssumptions.method_set
   dateCache.TypeAssumptions.ptr_method_set
   dateCache.TypeAssumptions.ptr_at_unfold
-
-class Exchange.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
-  type_repr : go.TypeReprUnderlying Exchange.underlying Exchange
-  underlying : go.UnderlyingDirectedEq Exchange.ty Exchange.underlying
-  get_Method : ∀ (x : Exchange), go.IsGoStepPureDetTagged under (StructFieldGet Exchange.underlying go!"Method") #x (Val #(x.Method'))
-  set_Method : ∀ (x : Exchange) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet Exchange.underlying go!"Method") (PairV #x #y) (Val #(({ x with Method' := y } : Exchange)))
-  get_Path : ∀ (x : Exchange), go.IsGoStepPureDetTagged under (StructFieldGet Exchange.underlying go!"Path") #x (Val #(x.Path'))
-  set_Path : ∀ (x : Exchange) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet Exchange.underlying go!"Path") (PairV #x #y) (Val #(({ x with Path' := y } : Exchange)))
-  get_Proto : ∀ (x : Exchange), go.IsGoStepPureDetTagged under (StructFieldGet Exchange.underlying go!"Proto") #x (Val #(x.Proto'))
-  set_Proto : ∀ (x : Exchange) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet Exchange.underlying go!"Proto") (PairV #x #y) (Val #(({ x with Proto' := y } : Exchange)))
-  get_Status : ∀ (x : Exchange), go.IsGoStepPureDetTagged under (StructFieldGet Exchange.underlying go!"Status") #x (Val #(x.Status'))
-  set_Status : ∀ (x : Exchange) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet Exchange.underlying go!"Status") (PairV #x #y) (Val #(({ x with Status' := y } : Exchange)))
-  get_Bytes : ∀ (x : Exchange), go.IsGoStepPureDetTagged under (StructFieldGet Exchange.underlying go!"Bytes") #x (Val #(x.Bytes'))
-  set_Bytes : ∀ (x : Exchange) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet Exchange.underlying go!"Bytes") (PairV #x #y) (Val #(({ x with Bytes' := y } : Exchange)))
-  get_Nanos : ∀ (x : Exchange), go.IsGoStepPureDetTagged under (StructFieldGet Exchange.underlying go!"Nanos") #x (Val #(x.Nanos'))
-  set_Nanos : ∀ (x : Exchange) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet Exchange.underlying go!"Nanos") (PairV #x #y) (Val #(({ x with Nanos' := y } : Exchange)))
-  get_Refused : ∀ (x : Exchange), go.IsGoStepPureDetTagged under (StructFieldGet Exchange.underlying go!"Refused") #x (Val #(x.Refused'))
-  set_Refused : ∀ (x : Exchange) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet Exchange.underlying go!"Refused") (PairV #x #y) (Val #(({ x with Refused' := y } : Exchange)))
-  get_Cut : ∀ (x : Exchange), go.IsGoStepPureDetTagged under (StructFieldGet Exchange.underlying go!"Cut") #x (Val #(x.Cut'))
-  set_Cut : ∀ (x : Exchange) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet Exchange.underlying go!"Cut") (PairV #x #y) (Val #(({ x with Cut' := y } : Exchange)))
-  method_set : go.MethodSetIs Exchange.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Exchange.ty) []
-
-attribute [instance] Exchange.TypeAssumptions.type_repr
-  Exchange.TypeAssumptions.underlying
-  Exchange.TypeAssumptions.get_Method
-  Exchange.TypeAssumptions.set_Method
-  Exchange.TypeAssumptions.get_Path
-  Exchange.TypeAssumptions.set_Path
-  Exchange.TypeAssumptions.get_Proto
-  Exchange.TypeAssumptions.set_Proto
-  Exchange.TypeAssumptions.get_Status
-  Exchange.TypeAssumptions.set_Status
-  Exchange.TypeAssumptions.get_Bytes
-  Exchange.TypeAssumptions.set_Bytes
-  Exchange.TypeAssumptions.get_Nanos
-  Exchange.TypeAssumptions.set_Nanos
-  Exchange.TypeAssumptions.get_Refused
-  Exchange.TypeAssumptions.set_Refused
-  Exchange.TypeAssumptions.get_Cut
-  Exchange.TypeAssumptions.set_Cut
-  Exchange.TypeAssumptions.method_set
-  Exchange.TypeAssumptions.ptr_method_set
-
-class h2Log.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
-  type_repr : go.TypeReprUnderlying h2Log.underlying h2Log
-  underlying : go.UnderlyingDirectedEq h2Log.ty h2Log.underlying
-  get_log : ∀ (x : h2Log), go.IsGoStepPureDetTagged under (StructFieldGet h2Log.underlying go!"log") #x (Val #(x.log'))
-  set_log : ∀ (x : h2Log) (y : GoFunc), go.IsGoStepPureDetTagged under (StructFieldSet h2Log.underlying go!"log") (PairV #x #y) (Val #(({ x with log' := y } : h2Log)))
-  get_mu : ∀ (x : h2Log), go.IsGoStepPureDetTagged under (StructFieldGet h2Log.underlying go!"mu") #x (Val #(x.mu'))
-  set_mu : ∀ (x : h2Log) (y : _root_.Perennial.sync.Mutex), go.IsGoStepPureDetTagged under (StructFieldSet h2Log.underlying go!"mu") (PairV #x #y) (Val #(({ x with mu' := y } : h2Log)))
-  get_open : ∀ (x : h2Log), go.IsGoStepPureDetTagged under (StructFieldGet h2Log.underlying go!"open") #x (Val #(x.open'))
-  set_open : ∀ (x : h2Log) (y : GoMap), go.IsGoStepPureDetTagged under (StructFieldSet h2Log.underlying go!"open") (PairV #x #y) (Val #(({ x with open' := y } : h2Log)))
-  method_set : go.MethodSetIs h2Log.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Log.ty) [(go!"github.com/iasakura/wandler.begin", (some (go.signature.Signature [go.uint64, Exchange.ty, go.uint64] false []))), (go!"github.com/iasakura/wandler.end", (some (go.signature.Signature [go.uint64, go.bool] false []))), (go!"github.com/iasakura/wandler.endAll", (some (go.signature.Signature [] false []))), (go!"github.com/iasakura/wandler.sent", (some (go.signature.Signature [go.uint64, go.uint64] false [])))]
-  ptr_begin_unfold : MethodUnfold (go.GoType.PointerType h2Log.ty) go!"begin" h2Log.begin.impl
-  ptr_end_unfold : MethodUnfold (go.GoType.PointerType h2Log.ty) go!"end" h2Log.«end».impl
-  ptr_endAll_unfold : MethodUnfold (go.GoType.PointerType h2Log.ty) go!"endAll" h2Log.endAll.impl
-  ptr_sent_unfold : MethodUnfold (go.GoType.PointerType h2Log.ty) go!"sent" h2Log.sent.impl
-
-attribute [instance] h2Log.TypeAssumptions.type_repr
-  h2Log.TypeAssumptions.underlying
-  h2Log.TypeAssumptions.get_log
-  h2Log.TypeAssumptions.set_log
-  h2Log.TypeAssumptions.get_mu
-  h2Log.TypeAssumptions.set_mu
-  h2Log.TypeAssumptions.get_open
-  h2Log.TypeAssumptions.set_open
-  h2Log.TypeAssumptions.method_set
-  h2Log.TypeAssumptions.ptr_method_set
-  h2Log.TypeAssumptions.ptr_begin_unfold
-  h2Log.TypeAssumptions.ptr_end_unfold
-  h2Log.TypeAssumptions.ptr_endAll_unfold
-  h2Log.TypeAssumptions.ptr_sent_unfold
 
 class h2Stream.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   type_repr : go.TypeReprUnderlying h2Stream.underlying h2Stream
@@ -249,7 +176,7 @@ class h2Link.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   get_ended : ∀ (x : h2Link), go.IsGoStepPureDetTagged under (StructFieldGet h2Link.underlying go!"ended") #x (Val #(x.ended'))
   set_ended : ∀ (x : h2Link) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet h2Link.underlying go!"ended") (PairV #x #y) (Val #(({ x with ended' := y } : h2Link)))
   method_set : go.MethodSetIs h2Link.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Link.ty) [(go!"github.com/iasakura/wandler.conclude", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), (go.GoType.PointerType ResponseWriter.ty), go.bool, Exchange.ty] false []))), (go!"github.com/iasakura/wandler.frames", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.h2.Reader.ty), Handler.ty] false []))), (go!"github.com/iasakura/wandler.handle", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), Handler.ty, (go.GoType.PointerType Request.ty)] false []))), (go!"github.com/iasakura/wandler.isIdle", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.read", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.h2.Reader.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.take", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.h2.Reader.ty)] false [go.bool])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Link.ty) [(go!"github.com/iasakura/wandler.conclude", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), (go.GoType.PointerType ResponseWriter.ty), go.bool, LogEntry.ty] false []))), (go!"github.com/iasakura/wandler.frames", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.h2.Reader.ty), Handler.ty] false []))), (go!"github.com/iasakura/wandler.handle", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), Handler.ty, (go.GoType.PointerType Request.ty)] false []))), (go!"github.com/iasakura/wandler.isIdle", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.read", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.h2.Reader.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.take", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.h2.Reader.ty)] false [go.bool])))]
   ptr_conclude_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"conclude" h2Link.conclude.impl
   ptr_frames_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"frames" h2Link.frames.impl
   ptr_handle_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"handle" h2Link.handle.impl
@@ -559,6 +486,80 @@ attribute [instance] Answer.TypeAssumptions.type_repr
   Answer.TypeAssumptions.method_set
   Answer.TypeAssumptions.ptr_method_set
   Answer.TypeAssumptions.ptr_Header_unfold
+
+class LogEntry.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying LogEntry.underlying LogEntry
+  underlying : go.UnderlyingDirectedEq LogEntry.ty LogEntry.underlying
+  get_Method : ∀ (x : LogEntry), go.IsGoStepPureDetTagged under (StructFieldGet LogEntry.underlying go!"Method") #x (Val #(x.Method'))
+  set_Method : ∀ (x : LogEntry) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet LogEntry.underlying go!"Method") (PairV #x #y) (Val #(({ x with Method' := y } : LogEntry)))
+  get_Path : ∀ (x : LogEntry), go.IsGoStepPureDetTagged under (StructFieldGet LogEntry.underlying go!"Path") #x (Val #(x.Path'))
+  set_Path : ∀ (x : LogEntry) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet LogEntry.underlying go!"Path") (PairV #x #y) (Val #(({ x with Path' := y } : LogEntry)))
+  get_Proto : ∀ (x : LogEntry), go.IsGoStepPureDetTagged under (StructFieldGet LogEntry.underlying go!"Proto") #x (Val #(x.Proto'))
+  set_Proto : ∀ (x : LogEntry) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet LogEntry.underlying go!"Proto") (PairV #x #y) (Val #(({ x with Proto' := y } : LogEntry)))
+  get_Status : ∀ (x : LogEntry), go.IsGoStepPureDetTagged under (StructFieldGet LogEntry.underlying go!"Status") #x (Val #(x.Status'))
+  set_Status : ∀ (x : LogEntry) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet LogEntry.underlying go!"Status") (PairV #x #y) (Val #(({ x with Status' := y } : LogEntry)))
+  get_Bytes : ∀ (x : LogEntry), go.IsGoStepPureDetTagged under (StructFieldGet LogEntry.underlying go!"Bytes") #x (Val #(x.Bytes'))
+  set_Bytes : ∀ (x : LogEntry) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet LogEntry.underlying go!"Bytes") (PairV #x #y) (Val #(({ x with Bytes' := y } : LogEntry)))
+  get_Nanos : ∀ (x : LogEntry), go.IsGoStepPureDetTagged under (StructFieldGet LogEntry.underlying go!"Nanos") #x (Val #(x.Nanos'))
+  set_Nanos : ∀ (x : LogEntry) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet LogEntry.underlying go!"Nanos") (PairV #x #y) (Val #(({ x with Nanos' := y } : LogEntry)))
+  get_Refused : ∀ (x : LogEntry), go.IsGoStepPureDetTagged under (StructFieldGet LogEntry.underlying go!"Refused") #x (Val #(x.Refused'))
+  set_Refused : ∀ (x : LogEntry) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet LogEntry.underlying go!"Refused") (PairV #x #y) (Val #(({ x with Refused' := y } : LogEntry)))
+  get_Cut : ∀ (x : LogEntry), go.IsGoStepPureDetTagged under (StructFieldGet LogEntry.underlying go!"Cut") #x (Val #(x.Cut'))
+  set_Cut : ∀ (x : LogEntry) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet LogEntry.underlying go!"Cut") (PairV #x #y) (Val #(({ x with Cut' := y } : LogEntry)))
+  method_set : go.MethodSetIs LogEntry.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType LogEntry.ty) []
+
+attribute [instance] LogEntry.TypeAssumptions.type_repr
+  LogEntry.TypeAssumptions.underlying
+  LogEntry.TypeAssumptions.get_Method
+  LogEntry.TypeAssumptions.set_Method
+  LogEntry.TypeAssumptions.get_Path
+  LogEntry.TypeAssumptions.set_Path
+  LogEntry.TypeAssumptions.get_Proto
+  LogEntry.TypeAssumptions.set_Proto
+  LogEntry.TypeAssumptions.get_Status
+  LogEntry.TypeAssumptions.set_Status
+  LogEntry.TypeAssumptions.get_Bytes
+  LogEntry.TypeAssumptions.set_Bytes
+  LogEntry.TypeAssumptions.get_Nanos
+  LogEntry.TypeAssumptions.set_Nanos
+  LogEntry.TypeAssumptions.get_Refused
+  LogEntry.TypeAssumptions.set_Refused
+  LogEntry.TypeAssumptions.get_Cut
+  LogEntry.TypeAssumptions.set_Cut
+  LogEntry.TypeAssumptions.method_set
+  LogEntry.TypeAssumptions.ptr_method_set
+
+class h2Log.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying h2Log.underlying h2Log
+  underlying : go.UnderlyingDirectedEq h2Log.ty h2Log.underlying
+  get_log : ∀ (x : h2Log), go.IsGoStepPureDetTagged under (StructFieldGet h2Log.underlying go!"log") #x (Val #(x.log'))
+  set_log : ∀ (x : h2Log) (y : GoFunc), go.IsGoStepPureDetTagged under (StructFieldSet h2Log.underlying go!"log") (PairV #x #y) (Val #(({ x with log' := y } : h2Log)))
+  get_mu : ∀ (x : h2Log), go.IsGoStepPureDetTagged under (StructFieldGet h2Log.underlying go!"mu") #x (Val #(x.mu'))
+  set_mu : ∀ (x : h2Log) (y : _root_.Perennial.sync.Mutex), go.IsGoStepPureDetTagged under (StructFieldSet h2Log.underlying go!"mu") (PairV #x #y) (Val #(({ x with mu' := y } : h2Log)))
+  get_open : ∀ (x : h2Log), go.IsGoStepPureDetTagged under (StructFieldGet h2Log.underlying go!"open") #x (Val #(x.open'))
+  set_open : ∀ (x : h2Log) (y : GoMap), go.IsGoStepPureDetTagged under (StructFieldSet h2Log.underlying go!"open") (PairV #x #y) (Val #(({ x with open' := y } : h2Log)))
+  method_set : go.MethodSetIs h2Log.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Log.ty) [(go!"github.com/iasakura/wandler.begin", (some (go.signature.Signature [go.uint64, LogEntry.ty, go.uint64] false []))), (go!"github.com/iasakura/wandler.end", (some (go.signature.Signature [go.uint64, go.bool] false []))), (go!"github.com/iasakura/wandler.endAll", (some (go.signature.Signature [] false []))), (go!"github.com/iasakura/wandler.sent", (some (go.signature.Signature [go.uint64, go.uint64] false [])))]
+  ptr_begin_unfold : MethodUnfold (go.GoType.PointerType h2Log.ty) go!"begin" h2Log.begin.impl
+  ptr_end_unfold : MethodUnfold (go.GoType.PointerType h2Log.ty) go!"end" h2Log.«end».impl
+  ptr_endAll_unfold : MethodUnfold (go.GoType.PointerType h2Log.ty) go!"endAll" h2Log.endAll.impl
+  ptr_sent_unfold : MethodUnfold (go.GoType.PointerType h2Log.ty) go!"sent" h2Log.sent.impl
+
+attribute [instance] h2Log.TypeAssumptions.type_repr
+  h2Log.TypeAssumptions.underlying
+  h2Log.TypeAssumptions.get_log
+  h2Log.TypeAssumptions.set_log
+  h2Log.TypeAssumptions.get_mu
+  h2Log.TypeAssumptions.set_mu
+  h2Log.TypeAssumptions.get_open
+  h2Log.TypeAssumptions.set_open
+  h2Log.TypeAssumptions.method_set
+  h2Log.TypeAssumptions.ptr_method_set
+  h2Log.TypeAssumptions.ptr_begin_unfold
+  h2Log.TypeAssumptions.ptr_end_unfold
+  h2Log.TypeAssumptions.ptr_endAll_unfold
+  h2Log.TypeAssumptions.ptr_sent_unfold
 
 class Field.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   type_repr : go.TypeReprUnderlying Field.underlying Field
@@ -963,8 +964,6 @@ attribute [instance] ResponseWriter.TypeAssumptions.type_repr
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   Config_instance : Config.TypeAssumptions
   dateCache_instance : dateCache.TypeAssumptions
-  Exchange_instance : Exchange.TypeAssumptions
-  h2Log_instance : h2Log.TypeAssumptions
   h2Stream_instance : h2Stream.TypeAssumptions
   h2Job_instance : h2Job.TypeAssumptions
   h2Link_instance : h2Link.TypeAssumptions
@@ -973,6 +972,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   answerReader_instance : answerReader.TypeAssumptions
   AskConfig_instance : AskConfig.TypeAssumptions
   Answer_instance : Answer.TypeAssumptions
+  LogEntry_instance : LogEntry.TypeAssumptions
+  h2Log_instance : h2Log.TypeAssumptions
   Field_instance : Field.TypeAssumptions
   Request_instance : Request.TypeAssumptions
   Mux_instance : Mux.TypeAssumptions
@@ -1012,13 +1013,6 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   daysInYear_unfold : FuncUnfold daysInYear [] daysInYear.impl
   daysInMonth_unfold : FuncUnfold daysInMonth [] daysInMonth.impl
   twoDigits_unfold : FuncUnfold twoDigits [] twoDigits.impl
-  ticks_unfold : FuncUnfold ticks [] ticks.impl
-  arrived_unfold : FuncUnfold arrived [] arrived.impl
-  refusing_unfold : FuncUnfold refusing [] refusing.impl
-  pathOf_unfold : FuncUnfold pathOf [] pathOf.impl
-  conclude_unfold : FuncUnfold conclude [] conclude.impl
-  sentBytes_unfold : FuncUnfold sentBytes [] sentBytes.impl
-  newH2Log_unfold : FuncUnfold newH2Log [] newH2Log.impl
   applySettings_unfold : FuncUnfold applySettings [] applySettings.impl
   readH2Request_unfold : FuncUnfold readH2Request [] readH2Request.impl
   h2Request_unfold : FuncUnfold h2Request [] h2Request.impl
@@ -1046,6 +1040,13 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   renderRequest_unfold : FuncUnfold renderRequest [] renderRequest.impl
   AskLine_unfold : FuncUnfold AskLine [] AskLine.impl
   readAnswerLine_unfold : FuncUnfold readAnswerLine [] readAnswerLine.impl
+  ticks_unfold : FuncUnfold ticks [] ticks.impl
+  arrived_unfold : FuncUnfold arrived [] arrived.impl
+  refusing_unfold : FuncUnfold refusing [] refusing.impl
+  pathOf_unfold : FuncUnfold pathOf [] pathOf.impl
+  conclude_unfold : FuncUnfold conclude [] conclude.impl
+  sentBytes_unfold : FuncUnfold sentBytes [] sentBytes.impl
+  newH2Log_unfold : FuncUnfold newH2Log [] newH2Log.impl
   refusal_unfold : FuncUnfold refusal [] refusal.impl
   parseHead_unfold : FuncUnfold parseHead [] parseHead.impl
   resolveTarget_unfold : FuncUnfold resolveTarget [] resolveTarget.impl
@@ -1140,8 +1141,6 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
 
 attribute [instance] Assumptions.Config_instance
   Assumptions.dateCache_instance
-  Assumptions.Exchange_instance
-  Assumptions.h2Log_instance
   Assumptions.h2Stream_instance
   Assumptions.h2Job_instance
   Assumptions.h2Link_instance
@@ -1150,6 +1149,8 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.answerReader_instance
   Assumptions.AskConfig_instance
   Assumptions.Answer_instance
+  Assumptions.LogEntry_instance
+  Assumptions.h2Log_instance
   Assumptions.Field_instance
   Assumptions.Request_instance
   Assumptions.Mux_instance
@@ -1189,13 +1190,6 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.daysInYear_unfold
   Assumptions.daysInMonth_unfold
   Assumptions.twoDigits_unfold
-  Assumptions.ticks_unfold
-  Assumptions.arrived_unfold
-  Assumptions.refusing_unfold
-  Assumptions.pathOf_unfold
-  Assumptions.conclude_unfold
-  Assumptions.sentBytes_unfold
-  Assumptions.newH2Log_unfold
   Assumptions.applySettings_unfold
   Assumptions.readH2Request_unfold
   Assumptions.h2Request_unfold
@@ -1223,6 +1217,13 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.renderRequest_unfold
   Assumptions.AskLine_unfold
   Assumptions.readAnswerLine_unfold
+  Assumptions.ticks_unfold
+  Assumptions.arrived_unfold
+  Assumptions.refusing_unfold
+  Assumptions.pathOf_unfold
+  Assumptions.conclude_unfold
+  Assumptions.sentBytes_unfold
+  Assumptions.newH2Log_unfold
   Assumptions.refusal_unfold
   Assumptions.parseHead_unfold
   Assumptions.resolveTarget_unfold

@@ -181,6 +181,7 @@ theorem wp_main :
   wp_apply wandler.wp_Serve (Contract.ofApp heraldApp names.calls.app).toOrdered l
     (interface.mk (go.PointerType herald.ty) #h) _ $$ []
   · rw [limitsOf_zero]
+    ihave #Hlog := isLog_nil
     iframe #
     rw [Contract.toOrdered_pre, Contract.toOrdered_post]
     iapply isHerald_isHandler names h $$ [] Hherald
