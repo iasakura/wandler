@@ -69,7 +69,8 @@ func (l *Listener) Close() error {
 }
 
 const (
-	// Read is for one call of Read, so also for the time without any request.
+	// Read is for one call of Read, so also for the time without any request. SetIdleTimeout changes
+	// it for a connection.
 	Read = time.Minute
 	// Write is for the time in which the client takes no data of a Write. There is no limit on the
 	// whole Write: a large response to a slow client takes as long as it needs.
@@ -79,11 +80,13 @@ const (
 // A Conn is a connection with limits. It counts for its listener until it is closed.
 type Conn struct {
 	net.Conn
-	from        *Listener
-	closed      sync.Once
-	read, write time.Duration
+	from   *Listener
+	closed sync.Once
+	write  time.Duration
 
 	mu sync.Mutex
+	// read is the limit on a single Read.
+	read time.Duration
 	// deadline is that of SetReadDeadline, or zero.
 	deadline time.Time
 }
@@ -100,6 +103,15 @@ func (c *Conn) SetReadDeadline(t time.Time) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.deadline = t
+	return c.limitRead()
+}
+
+// SetIdleTimeout changes the limit on a single Read: how long the client may send nothing. A Read that
+// is waiting gives the client this long from now.
+func (c *Conn) SetIdleTimeout(d time.Duration) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.read = d
 	return c.limitRead()
 }
 
