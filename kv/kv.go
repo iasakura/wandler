@@ -23,8 +23,8 @@
 // List reads many keys at once (list.go). A View is a transaction that only reads, and that never fails because of
 // others (view.go).
 //
-// It is trusted, with package store, which does the work, but for List and the methods of View. Proofs use the model in
-// Wandler/Kv/Impl.lean instead of this code, so this code, with the database behind it, must do
+// It is trusted, with package store, which does the work, but for List, BeginView and the methods of View.
+// Proofs use the model in Wandler/Kv/Impl.lean instead of this code, so this code, with the database behind it, must do
 // nothing the model does not allow. The model is generous: Get, List, Commit and a View may fail or wait
 // forever, and after Unknown, or when the process dies in a Commit, the database may commit the
 // transaction at any later moment, or never. What it asks of the database is in the comment of

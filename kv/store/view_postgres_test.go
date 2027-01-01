@@ -81,7 +81,8 @@ func TestPostgresViewOfSQLIsInTheOrder(t *testing.T) {
 		if rows, err := s.page(first, "t", "", 5); err != nil || len(rows) != 2 {
 			t.Fatalf("rows %q, %v", rows, err)
 		}
-		if got := s.Commit([]Read{{"t", "y", "old", true}}, nil, []Write{{Table: "t", Key: "y", Value: "new"}}); got != Committed {
+		got := s.Commit([]Read{{"t", "y", "old", true}}, nil, []Write{{Table: "t", Key: "y", Value: "new"}})
+		if got != Committed {
 			t.Fatalf("the second Commit = %d", got)
 		}
 		seen := make(chan [2]string, 1)
@@ -104,10 +105,10 @@ func TestPostgresViewOfSQLIsInTheOrder(t *testing.T) {
 			seen <- [2]string{x, y}
 		}
 		go look()
-		var got [2]string
+		var has [2]string
 		isEarly := false
 		select {
-		case got = <-seen:
+		case has = <-seen:
 			isEarly = true
 		case <-time.After(300 * time.Millisecond):
 		}
@@ -118,13 +119,13 @@ func TestPostgresViewOfSQLIsInTheOrder(t *testing.T) {
 			t.Fatal(err) // it has not failed because of the view
 		}
 		if !isEarly {
-			got = <-seen
+			has = <-seen
 		}
-		if isRight && (isEarly || got != [2]string{"new", "new"}) {
-			t.Errorf("View: %q, before the end of the first transaction: %t", got, isEarly)
+		if isRight && (isEarly || has != [2]string{"new", "new"}) {
+			t.Errorf("View: %q, before the end of the first transaction: %t", has, isEarly)
 		}
-		if !isRight && got != [2]string{"old", "new"} {
-			t.Errorf("at REPEATABLE READ: %q", got)
+		if !isRight && has != [2]string{"old", "new"} {
+			t.Errorf("at REPEATABLE READ: %q", has)
 		}
 	}
 }
