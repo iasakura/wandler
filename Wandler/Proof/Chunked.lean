@@ -283,13 +283,20 @@ theorem wp_readChunked (s : GoString) :
   generalize Hres : Wandler.readChunks [] s = result
   unfold needMore refused complete
   wp_auto
-  ihave HI : (∃ (body cur : GoString) (fuel : Nat), "s" ∷ s_ptr ↦ cur ∗ "body" ∷ body_ptr ↦ body ∗
+  ihave Hnil : (slice.nil ↦* ([] : List w8) : IProp GF) $$ []
+  · iapply ownSlice_nil
+  ihave Hcap : (ownSliceCap w8 slice.nil (DFrac.own 1) : IProp GF) $$ []
+  · iapply ownSliceCap_empty _ rfl (by decide)
+  ihave HI : (∃ (body cur : GoString) (sl : GoSlice) (fuel : Nat),
+      "s" ∷ s_ptr ↦ cur ∗ "body" ∷ body_ptr ↦ sl ∗
+      "Hsl" ∷ sl ↦* body ∗ "Hcap" ∷ ownSliceCap w8 sl (DFrac.own 1) ∗
       "%Hfuel" ∷ ⌜cur.length ≤ fuel⌝ ∗ "%Hbody" ∷ ⌜body.length ≤ Wandler.maxBody⌝ ∗
-      "%Hcur" ∷ ⌜readChunksFuel fuel body cur = result⌝ : IProp GF) $$ [s body]
-  · iexists [], s, s.length
+      "%Hcur" ∷ ⌜readChunksFuel fuel body cur = result⌝ : IProp GF) $$ [s body Hnil Hcap]
+  · iexists [], s, slice.nil, s.length
     iframe
     ipureintro; exact ⟨Nat.le_refl _, Nat.zero_le _, Hres⟩
   wp_for HI
+  ihave %Hlen := ownSlice_len $$ Hsl
   rw [readChunksFuel_step Hfuel] at Hcur
   wp_apply wp_chunkSize as %verdict %n %rest %Hsize
   cases Hread : Wandler.readChunkSize cur with
@@ -317,6 +324,7 @@ theorem wp_readChunked (s : GoString) :
     · rw [ite_eq_left Hzero] at Hcur
       rw [decide_true_of (by rw [Hzero]; rfl)]
       wp_auto
+      wp_apply wp_bytes_to_string sl body _ $$ [$Hsl] as Hsl
       wp_apply wp_chunkedEnd as %verdict %data %after %Hend
       wp_for_post
       iapply HΦ
@@ -324,7 +332,6 @@ theorem wp_readChunked (s : GoString) :
     rw [ite_eq_right Hzero] at Hcur
     rw [decide_false_of (by word)]
     wp_auto
-    wp_apply wp_string_len as %Hbl
     unfold Wandler.maxBody at Hbody Hcur
     by_cases Hmax : 1048576 < body.length + size
     · rw [ite_eq_left Hmax] at Hcur
@@ -380,7 +387,8 @@ theorem wp_readChunked (s : GoString) :
     rw [decide_true_of Hc']
     wp_auto
     rw [slice_to Hrl]
-    wp_auto
+    wp_apply wp_string_to_bytes data as %sl2 ⟨Hsl2, -⟩
+    wp_apply wp_slice_append $$ [$Hsl $Hcap $Hsl2] as %sl' ⟨Hsl, Hcap, -⟩
     wp_apply wp_string_len as %-
     rw [slice_from_word (k := data.length + 2) (r := after) Hrl (by word)
       (by simp only [List.length_append, List.length_cons]; omega)
@@ -388,7 +396,7 @@ theorem wp_readChunked (s : GoString) :
     wp_auto
     wp_for_post
     iframe
-    iexists body ++ data, after, fuel - 1
+    iexists body ++ data, after, sl', fuel - 1
     iframe
     ipureintro
     refine ⟨?_, ?_, ?_⟩

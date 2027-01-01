@@ -227,16 +227,17 @@ func bodyLength(fields []Field) (uint64, bool, bool) {
 
 // readChunked reads a chunked body at the start of s (RFC 9112, section 7.1). When the verdict
 // is complete it returns the data of the chunks and the bytes after the body. Chunk extensions
-// and trailer fields are refused, and so is data of more than maxBody bytes.
+// and trailer fields are refused, and so is data of more than maxBody bytes. The data is
+// collected in a byte slice: joining strings would copy the data once for every chunk.
 func readChunked(s string) (uint64, string, string) {
-	body := ""
+	var body []byte
 	for {
 		verdict, n, rest := chunkSize(s)
 		if verdict != complete {
 			return verdict, "", ""
 		}
 		if n == 0 {
-			return chunkedEnd(body, rest)
+			return chunkedEnd(string(body), rest)
 		}
 		if n > maxBody-uint64(len(body)) {
 			return refused, "", ""
@@ -247,7 +248,7 @@ func readChunked(s string) (uint64, string, string) {
 		if rest[n] != '\r' || rest[n+1] != '\n' {
 			return refused, "", ""
 		}
-		body = body + rest[:n]
+		body = append(body, []byte(rest[:n])...)
 		s = rest[n+2:]
 	}
 }

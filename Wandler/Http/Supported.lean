@@ -48,8 +48,10 @@ def Rfc9112.RequestTree.toRequest (tree : RequestTree) : Request where
 
 /-- Wandler serves the request with the tree `tree`, which was sent as the bytes `message`. -/
 structure Supported (message : Bytes) (tree : RequestTree) : Prop where
-  /-- The request up to its first empty line (the start line, the fields and the empty line) has
-  at most `maxHead` bytes. -/
+  /-- The start line, the fields and the empty line after them have at most `maxHead` bytes.
+  `crlf2` is the CRLF that ends a line and the empty line after it (4 bytes). The first one in a
+  request ends its fields, so the request has one that ends in its first `maxHead` bytes. (The
+  bytes of a chunked body are more than its data, so the length of `message` does not say this.) -/
   head : ∃ head rest : Bytes, message = head ++ crlf2 ++ rest ∧ head.length + 4 ≤ maxHead
   /-- The body, without its transfer coding, has at most `maxBody` bytes. -/
   body : tree.body.data.length ≤ maxBody
