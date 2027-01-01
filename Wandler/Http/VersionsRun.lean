@@ -33,7 +33,7 @@ def versionEventsRun (limits : Limits) (own : List NetEvent) (e : NetEvent) : Li
 def historyRunFrom (limits : Limits) (past : List NetEvent) : List NetEvent → List Event
   | [] => []
   | e :: h =>
-    versionEventsRun limits (onConn e.conn past) e ++ historyRunFrom limits (past ++ [e]) h
+    versionEventsRun limits (octetsOn e.conn past) e ++ historyRunFrom limits (past ++ [e]) h
 
 /-- The HTTP history of a history of octets, for a server with the limits `limits` whose
 connections speak HTTP/1.1 or HTTP/2 with HPACK: `historyOf limits H2.hpack`, as a program. -/

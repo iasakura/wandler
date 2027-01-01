@@ -2,8 +2,8 @@
 What is proved of `historyOf`, the HTTP history of a server whose connections speak HTTP/1.1 or
 HTTP/2.
 
-* `historyOf_conn`: the events of a connection in the history are the history of that connection
-  alone.
+* `historyOf_conn`: the events of a connection in the history are the history of the octets of
+  that connection alone (`octetsOn`).
 * `historyOf_single`: the history of one connection is what `httpOf` reads of it, if the client
   speaks HTTP/1.1, and what `h2Of` reads of it, if the client speaks HTTP/2. This holds if the
   server has sent nothing on the connection before it knew the version (`SentEarly`).
@@ -47,25 +47,30 @@ theorem versionOf_http1 {received : Bytes} (more : Bytes) (h : versionOf receive
         notStart ((List.prefix_append received more).trans isStart)
       rw [ite_eq_right first, ite_eq_right second]
 
-/-! ## The events of one connection -/
+/-! ## The octets of one connection -/
 
-theorem onConn_snoc (c : Conn) (h : List NetEvent) (e : NetEvent) :
-    onConn c (h ++ [e]) = if e.conn = c then onConn c h ++ [e] else onConn c h := by
-  unfold onConn
+theorem NetEvent.conn_of_carries {c : Conn} {e : NetEvent} (carries : e.carries c = true) :
+    e.conn = c := by
+  cases e <;> simp_all [NetEvent.carries, NetEvent.conn]
+
+theorem octetsOn_snoc (c : Conn) (h : List NetEvent) (e : NetEvent) :
+    octetsOn c (h ++ [e]) = if e.carries c then octetsOn c h ++ [e] else octetsOn c h := by
+  unfold octetsOn
   rw [List.filter_append]
-  by_cases here : e.conn = c
+  by_cases here : e.carries c = true
   · simp [here]
   · simp [here]
 
-theorem onConn_self {c : Conn} {h : List NetEvent} (single : ∀ e ∈ h, e.conn = c) :
-    onConn c h = h :=
-  List.filter_eq_self.2 fun e mem => by simp [single e mem]
+theorem octetsOn_self {c : Conn} {h : List NetEvent} (own : ∀ e ∈ h, e.carries c = true) :
+    octetsOn c h = h :=
+  List.filter_eq_self.2 own
 
-theorem onConn_onConn (c : Conn) (h : List NetEvent) : onConn c (onConn c h) = onConn c h :=
-  onConn_self fun e mem => by simpa using (List.mem_filter.1 mem).2
+theorem mem_octetsOn {c : Conn} {h : List NetEvent} {e : NetEvent} (mem : e ∈ octetsOn c h) :
+    e.carries c = true := (List.mem_filter.1 mem).2
 
-theorem mem_onConn {c : Conn} {h : List NetEvent} {e : NetEvent} (mem : e ∈ onConn c h) :
-    e.conn = c := by simpa using (List.mem_filter.1 mem).2
+theorem octetsOn_octetsOn (c : Conn) (h : List NetEvent) :
+    octetsOn c (octetsOn c h) = octetsOn c h :=
+  octetsOn_self fun _ mem => mem_octetsOn mem
 
 variable {limits : Limits} {hpack : H2.Compression}
 
@@ -158,50 +163,39 @@ theorem historyFrom_append (past h later : List NetEvent) :
 /-- What one more network event adds to the history. -/
 theorem historyOf_snoc (h : List NetEvent) (e : NetEvent) :
     historyOf limits hpack (h ++ [e]) =
-      historyOf limits hpack h ++ versionEventsAt limits hpack (onConn e.conn h) e := by
+      historyOf limits hpack h ++ versionEventsAt limits hpack (octetsOn e.conn h) e := by
   simp [historyOf, historyFrom_append, historyFrom]
-
-/-- The events of a connection in the history are the history of that connection alone: what
-happens on other connections does not matter to it. -/
-theorem historyOf_conn (c : Conn) (h : List NetEvent) :
-    (historyOf limits hpack h).filter (·.conn = c) = historyOf limits hpack (onConn c h) := by
-  induction h using snocInduction with
-  | nil => rfl
-  | snoc h e ih =>
-    rw [historyOf_snoc, List.filter_append, ih, onConn_snoc]
-    have single : ∀ x ∈ onConn e.conn h, x.conn = e.conn := fun x mem => mem_onConn mem
-    by_cases here : e.conn = c
-    · rw [ite_eq_left here, historyOf_snoc]
-      subst here
-      rw [onConn_onConn, List.filter_eq_self.2 fun ev mem => by
-        simp [versionEventsAt_conn single ev mem]]
-    · rw [ite_eq_right here, List.filter_eq_nil_iff.2 fun ev mem => by
-        simp [versionEventsAt_conn single ev mem, here], List.append_nil]
 
 /-! ## One connection -/
 
-theorem onConn_cons (c : Conn) (e : NetEvent) (h : List NetEvent) :
-    onConn c (e :: h) = if e.conn = c then e :: onConn c h else onConn c h := by
-  unfold onConn
-  by_cases here : e.conn = c
+theorem octetsOn_cons (c : Conn) (e : NetEvent) (h : List NetEvent) :
+    octetsOn c (e :: h) = if e.carries c then e :: octetsOn c h else octetsOn c h := by
+  unfold octetsOn
+  by_cases here : e.carries c = true
   · simp [here]
   · simp [here]
 
-theorem received_onConn (c : Conn) (h : List NetEvent) :
-    received c (onConn c h) = received c h := by
+theorem received_octetsOn (c : Conn) (h : List NetEvent) :
+    received c (octetsOn c h) = received c h := by
   induction h with
   | nil => rfl
   | cons e h ih =>
-    rw [onConn_cons]
-    by_cases here : e.conn = c
-    · rw [ite_eq_left here]
-      cases e <;> simp only [received, ih]
-    · rw [ite_eq_right here, ih]
-      cases e with
-      | recv other data => exact (ite_eq_right here).symm
-      | accept other => rfl
-      | send other data => rfl
-      | close other => rfl
+    rw [octetsOn_cons]
+    cases e with
+    | recv other data =>
+      by_cases here : other = c
+      · rw [ite_eq_left (by simp [NetEvent.carries, here])]
+        simp only [received, ih]
+      · rw [ite_eq_right (by simp [NetEvent.carries, here]), ih]
+        exact (ite_eq_right here).symm
+    | send other data =>
+      by_cases here : other = c
+      · rw [ite_eq_left (by simp [NetEvent.carries, here])]
+        simp only [received, ih]
+      · rw [ite_eq_right (by simp [NetEvent.carries, here]), ih]
+        rfl
+    | accept other => rw [ite_eq_right (by simp [NetEvent.carries]), ih]; rfl
+    | close other => rw [ite_eq_right (by simp [NetEvent.carries]), ih]; rfl
 
 theorem received_snoc (c : Conn) (h : List NetEvent) (e : NetEvent) :
     ∃ more, received c (h ++ [e]) = received c h ++ more := by
@@ -210,8 +204,8 @@ theorem received_snoc (c : Conn) (h : List NetEvent) (e : NetEvent) :
 
 /-- The history of one connection on which the server has sent nothing before it knew the version:
 nothing while the version is not known, then what `httpOf` reads, or what `h2Of` reads. -/
-theorem historyOf_single {c : Conn} (own : List NetEvent) (single : ∀ e ∈ own, e.conn = c)
-    (notEarly : ¬ SentEarly c own) :
+theorem historyOf_single {c : Conn} (own : List NetEvent)
+    (single : ∀ e ∈ own, e.carries c = true) (notEarly : ¬ SentEarly c own) :
     historyOf limits hpack own =
       match versionOf (received c own) with
       | .undecided => []
@@ -222,13 +216,14 @@ theorem historyOf_single {c : Conn} (own : List NetEvent) (single : ∀ e ∈ ow
     rw [show versionOf (received c []) = .undecided from show versionOf [] = .undecided by decide]
     rfl
   | snoc own e ih =>
-    have isConn : e.conn = c := single e (by simp)
-    have before : ∀ x ∈ own, x.conn = c := fun x mem => single x (List.mem_append_left _ mem)
+    have isConn : e.conn = c := NetEvent.conn_of_carries (single e (by simp))
+    have before : ∀ x ∈ own, x.carries c = true := fun x mem =>
+      single x (List.mem_append_left _ mem)
     have wasNotEarly : ¬ SentEarly c own := fun ⟨first, data, after, isOwn, undecided⟩ =>
       notEarly ⟨first, data, after ++ [e], by rw [isOwn]; simp, undecided⟩
     have was := ih before wasNotEarly
     obtain ⟨more, grown⟩ := received_snoc c own e
-    rw [historyOf_snoc, isConn, onConn_self before, was]
+    rw [historyOf_snoc, isConn, octetsOn_self before, was]
     unfold versionEventsAt
     rw [isConn]
     cases version : versionOf (received c own) with
@@ -304,37 +299,6 @@ theorem wf_iff_conns (H : List Event) : Wf H ↔ ∀ c : Conn, Wf (H.filter (·.
         rw [List.filter_append, own, wf_snoc] at wf
         exact (allowed_filter H e).1 wf.2
 
-/-- The history is well-formed exactly if the history of each connection alone is. -/
-theorem wf_historyOf_iff (h : List NetEvent) :
-    Wf (historyOf limits hpack h) ↔ ∀ c, Wf (historyOf limits hpack (onConn c h)) := by
-  rw [wf_iff_conns]
-  exact forall_congr' fun c => by rw [historyOf_conn]
-
-/-- A network event keeps the history well-formed exactly if it keeps the history of its own
-connection well-formed. -/
-theorem wf_historyOf_snoc (h : List NetEvent) (e : NetEvent) :
-    Wf (historyOf limits hpack (h ++ [e])) ↔
-      Wf (historyOf limits hpack h) ∧ Wf (historyOf limits hpack (onConn e.conn h ++ [e])) := by
-  rw [wf_historyOf_iff, wf_historyOf_iff h]
-  constructor
-  · intro each
-    have own := each e.conn
-    rw [onConn_snoc, ite_eq_left rfl] at own
-    refine ⟨fun c => ?_, own⟩
-    by_cases here : e.conn = c
-    · subst here
-      rw [historyOf_snoc] at own
-      exact ((wf_append _ _).1 own).1
-    · have wf := each c
-      rwa [onConn_snoc, ite_eq_right here] at wf
-  · rintro ⟨each, own⟩ c
-    rw [onConn_snoc]
-    by_cases here : e.conn = c
-    · subst here
-      rwa [ite_eq_left rfl]
-    · rw [ite_eq_right here]
-      exact each c
-
 /-! ## What the server may not do before it knows the version -/
 
 theorem received_send (c other : Conn) (own : List NetEvent) (data : Bytes) :
@@ -360,7 +324,7 @@ theorem junk_of_sentEarly {c : Conn} {h : List NetEvent} (early : SentEarly c h)
   rw [List.append_cons, historyOf_append, historyOf_snoc]
   refine List.mem_append_left _ (List.mem_append_right _ ?_)
   rw [show (NetEvent.send c data).conn = c from rfl,
-    versionEventsAt_send_early (by rw [received_onConn]; exact undecided)]
+    versionEventsAt_send_early (by rw [received_octetsOn]; exact undecided)]
   exact List.mem_singleton.2 rfl
 
 /-- A well-formed history has nothing that the server may not send. -/
@@ -374,7 +338,8 @@ theorem not_sentEarly_of_wf {c : Conn} {h : List NetEvent} (wf : Wf (historyOf l
 /-- The history of one connection is well-formed exactly if the server has sent nothing before it
 knew the version, and what `httpOf` reads, or what `h2Of` reads, is well-formed. So what is proved
 of a connection of one version holds in a server that speaks both. -/
-theorem wf_historyOf_single {c : Conn} (own : List NetEvent) (single : ∀ e ∈ own, e.conn = c) :
+theorem wf_historyOf_single {c : Conn} (own : List NetEvent)
+    (single : ∀ e ∈ own, e.carries c = true) :
     Wf (historyOf limits hpack own) ↔
       ¬ SentEarly c own ∧
         match versionOf (received c own) with
@@ -435,6 +400,68 @@ theorem historyOf_close (h : List NetEvent) (c : Conn) :
     historyOf limits hpack (h ++ [.close c]) = historyOf limits hpack h := by
   rw [historyOf_snoc, versionEventsAt_close, List.append_nil]
 
+/-- What a network event adds to the history of its connection alone is what it adds to the
+history. -/
+theorem historyOf_octetsOn_snoc (h : List NetEvent) (e : NetEvent) :
+    historyOf limits hpack (octetsOn e.conn (h ++ [e])) =
+      historyOf limits hpack (octetsOn e.conn h ++ [e]) := by
+  rw [octetsOn_snoc]
+  cases e with
+  | recv c data => rw [ite_eq_left (by simp [NetEvent.carries, NetEvent.conn])]
+  | send c data => rw [ite_eq_left (by simp [NetEvent.carries, NetEvent.conn])]
+  | accept c => rw [ite_eq_right (by simp [NetEvent.carries]), historyOf_accept]
+  | close c => rw [ite_eq_right (by simp [NetEvent.carries]), historyOf_close]
+
+/-- The events of a connection in the history are the history of that connection alone: what
+happens on other connections does not matter to it. -/
+theorem historyOf_conn (c : Conn) (h : List NetEvent) :
+    (historyOf limits hpack h).filter (·.conn = c) = historyOf limits hpack (octetsOn c h) := by
+  induction h using snocInduction with
+  | nil => rfl
+  | snoc h e ih =>
+    have single : ∀ x ∈ octetsOn e.conn h, x.conn = e.conn := fun x mem =>
+      NetEvent.conn_of_carries (mem_octetsOn mem)
+    rw [historyOf_snoc, List.filter_append, ih]
+    by_cases here : e.conn = c
+    · subst here
+      rw [historyOf_octetsOn_snoc, historyOf_snoc, octetsOn_octetsOn,
+        List.filter_eq_self.2 fun ev mem => by simp [versionEventsAt_conn single ev mem]]
+    · rw [octetsOn_snoc, ite_eq_right fun carries => here (NetEvent.conn_of_carries carries),
+        List.filter_eq_nil_iff.2 fun ev mem => by
+          simp [versionEventsAt_conn single ev mem, here], List.append_nil]
+
+/-- The history is well-formed exactly if the history of each connection alone is. -/
+theorem wf_historyOf_iff (h : List NetEvent) :
+    Wf (historyOf limits hpack h) ↔ ∀ c, Wf (historyOf limits hpack (octetsOn c h)) := by
+  rw [wf_iff_conns]
+  exact forall_congr' fun c => by rw [historyOf_conn]
+
+/-- A network event keeps the history well-formed exactly if it keeps the history of its own
+connection well-formed. -/
+theorem wf_historyOf_snoc (h : List NetEvent) (e : NetEvent) :
+    Wf (historyOf limits hpack (h ++ [e])) ↔
+      Wf (historyOf limits hpack h) ∧
+        Wf (historyOf limits hpack (octetsOn e.conn h ++ [e])) := by
+  rw [wf_historyOf_iff, wf_historyOf_iff h]
+  constructor
+  · intro each
+    have own := each e.conn
+    rw [historyOf_octetsOn_snoc] at own
+    refine ⟨fun c => ?_, own⟩
+    by_cases here : e.conn = c
+    · subst here
+      rw [historyOf_snoc] at own
+      exact ((wf_append _ _).1 own).1
+    · have wf := each c
+      rwa [octetsOn_snoc,
+        ite_eq_right fun carries => here (NetEvent.conn_of_carries carries)] at wf
+  · rintro ⟨each, own⟩ c
+    by_cases here : e.conn = c
+    · subst here
+      rwa [historyOf_octetsOn_snoc]
+    · rw [octetsOn_snoc, ite_eq_right fun carries => here (NetEvent.conn_of_carries carries)]
+      exact each c
+
 /-- The server has sent nothing on a connection whose version it does not know, unless it has sent
 early. -/
 theorem no_send_of_undecided {c : Conn} {own : List NetEvent} (notEarly : ¬ SentEarly c own)
@@ -450,8 +477,9 @@ theorem no_send_of_undecided {c : Conn} {own : List NetEvent} (notEarly : ¬ Sen
   | http2 => rw [versionOf_http2 _ version] at undecided; cases undecided
 
 /-- What `httpOf` reads of a connection on which the server has sent nothing is well-formed. -/
-theorem wf_httpOf_of_no_send {c : Conn} (own : List NetEvent) (single : ∀ e ∈ own, e.conn = c)
-    (silent : ∀ data, .send c data ∉ own) : Wf (httpOf limits own) := by
+theorem wf_httpOf_of_no_send {c : Conn} (own : List NetEvent)
+    (single : ∀ e ∈ own, e.carries c = true) (silent : ∀ data, .send c data ∉ own) :
+    Wf (httpOf limits own) := by
   induction own using snocInduction with
   | nil => exact wf_nil
   | snoc own e ih =>
@@ -462,12 +490,13 @@ theorem wf_httpOf_of_no_send {c : Conn} (own : List NetEvent) (single : ∀ e �
     | close other => exact wf_close other before
     | recv other data => exact wf_recv other data before
     | send other data =>
-      cases single (.send other data) (by simp)
+      cases NetEvent.conn_of_carries (single (.send other data) (by simp))
       exact absurd (List.mem_append_right _ (List.mem_singleton.2 rfl)) (silent data)
 
 /-- What `h2Of` reads of a connection on which the server has sent nothing is well-formed. -/
-theorem wf_h2Of_of_no_send {c : Conn} (own : List NetEvent) (single : ∀ e ∈ own, e.conn = c)
-    (silent : ∀ data, .send c data ∉ own) : Wf (h2Of hpack own) := by
+theorem wf_h2Of_of_no_send {c : Conn} (own : List NetEvent)
+    (single : ∀ e ∈ own, e.carries c = true) (silent : ∀ data, .send c data ∉ own) :
+    Wf (h2Of hpack own) := by
   induction own using snocInduction with
   | nil => exact trivial
   | snoc own e ih =>
@@ -478,7 +507,7 @@ theorem wf_h2Of_of_no_send {c : Conn} (own : List NetEvent) (single : ∀ e ∈ 
     | close other => rw [H2.h2Of_snoc]; simpa [h2From] using before
     | recv other data => exact H2.wf_recv other data before
     | send other data =>
-      cases single (.send other data) (by simp)
+      cases NetEvent.conn_of_carries (single (.send other data) (by simp))
       exact absurd (List.mem_append_right _ (List.mem_singleton.2 rfl)) (silent data)
 
 theorem not_sentEarly_recv {c : Conn} {own : List NetEvent} (notEarly : ¬ SentEarly c own)
@@ -496,16 +525,16 @@ theorem wf_historyOf_recv {h : List NetEvent} (c : Conn) (data : Bytes)
     (wf : Wf (historyOf limits hpack h)) :
     Wf (historyOf limits hpack (h ++ [.recv c data])) := by
   refine (wf_historyOf_snoc h _).2 ⟨wf, ?_⟩
-  show Wf (historyOf limits hpack (onConn c h ++ [.recv c data]))
-  have single : ∀ e ∈ onConn c h, e.conn = c := fun e mem => mem_onConn mem
-  have all : ∀ e ∈ onConn c h ++ [.recv c data], e.conn = c := fun e mem => by
+  show Wf (historyOf limits hpack (octetsOn c h ++ [.recv c data]))
+  have single : ∀ e ∈ octetsOn c h, e.carries c = true := fun e mem => mem_octetsOn mem
+  have all : ∀ e ∈ octetsOn c h ++ [.recv c data], e.carries c = true := fun e mem => by
     rcases List.mem_append.1 mem with before | now
     · exact single e before
-    · rw [List.mem_singleton.1 now]; rfl
+    · rw [List.mem_singleton.1 now]; simp [NetEvent.carries]
   obtain ⟨notEarly, was⟩ := (wf_historyOf_single _ single).1 ((wf_historyOf_iff h).1 wf c)
   refine (wf_historyOf_single _ all).2 ⟨not_sentEarly_recv notEarly c data, ?_⟩
-  obtain ⟨more, grown⟩ := received_snoc c (onConn c h) (.recv c data)
-  cases version : versionOf (received c (onConn c h)) with
+  obtain ⟨more, grown⟩ := received_snoc c (octetsOn c h) (.recv c data)
+  cases version : versionOf (received c (octetsOn c h)) with
   | http1 =>
     rw [version] at was
     rw [grown, versionOf_http1 more version]
@@ -516,7 +545,7 @@ theorem wf_historyOf_recv {h : List NetEvent} (c : Conn) (data : Bytes)
     exact H2.wf_recv c data was
   | undecided =>
     have silent := no_send_of_undecided notEarly version
-    cases versionOf (received c (onConn c h ++ [.recv c data])) with
+    cases versionOf (received c (octetsOn c h ++ [.recv c data])) with
     | undecided => trivial
     | http1 => exact wf_recv c data (wf_httpOf_of_no_send _ single silent)
     | http2 => exact H2.wf_recv c data (wf_h2Of_of_no_send _ single silent)

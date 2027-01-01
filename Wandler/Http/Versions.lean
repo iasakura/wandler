@@ -43,11 +43,17 @@ def versionOf (received : Bytes) : Version :=
   else if received <+: H2.clientPreface then .undecided
   else .http1
 
-/-- The events of `h` that are on the connection `c`, in order. -/
-def onConn (c : Conn) (h : List NetEvent) : List NetEvent := h.filter (·.conn = c)
+/-- Whether octets are received or sent on the connection `c` in this network event. -/
+def NetEvent.carries (c : Conn) : NetEvent → Bool
+  | .recv other _ | .send other _ => other = c
+  | .accept _ | .close _ => false
 
-/-- What the network event `e` adds to the HTTP history, after the events `own` of its
-connection.
+/-- The events of `h` in which octets are received or sent on the connection `c`, in order. That a
+connection is accepted or closed says nothing about its HTTP history. -/
+def octetsOn (c : Conn) (h : List NetEvent) : List NetEvent := h.filter (·.carries c)
+
+/-- What the network event `e` adds to the HTTP history, after the events `own` in which octets
+were received or sent on its connection.
 
 * The version is known: what `httpOf` or `h2Of` adds.
 * `e` decides the version: all that `httpOf` or `h2Of` reads of the connection so far. Nothing was
@@ -71,7 +77,7 @@ noncomputable def historyFrom (limits : Limits) (hpack : H2.Compression) (past :
     List NetEvent → List Event
   | [] => []
   | e :: h =>
-    versionEventsAt limits hpack (onConn e.conn past) e ++
+    versionEventsAt limits hpack (octetsOn e.conn past) e ++
       historyFrom limits hpack (past ++ [e]) h
 
 /-- The HTTP history of a history of octets, for a server with the limits `limits` whose
