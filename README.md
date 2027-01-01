@@ -402,7 +402,7 @@ response. `cmd/shop` avoids this behind a load balancer. On SIGTERM it first ans
 more requests, and then the listener closes. In the model, `GET /healthz` is an action that changes
 nothing and may have either answer at any time, so no theorem says when it is 503. Measured with
 `scripts/update-shop.sh`: 24 replacements of a server with `-drain=500ms`, under load, lost none of
-27546 requests, and 6 replacements without it lost 159 of 5133.
+78671 requests, and 6 replacements without it lost 295 of 14790.
 
 A handler sees the address of the client in `Request.RemoteAddr`. The model says nothing about it: the
 theorems hold whatever the addresses are, and none is about them.
@@ -456,14 +456,19 @@ to it, and no weaker isolation.
 
 There are two ways to get that from a real database, and what is trusted differs:
 
-* `store.SQL` (`kv/store/sql.go`, used with `-driver`) trusts that the database's isolation level
-  `SERIALIZABLE` is strict serializable. The file says which settings of which databases are. On
-  PostgreSQL, transactions on different keys can make each other fail.
+* `store.SQL` (`kv/store/sql.go`, used with `-driver`, and with `-numbered` on PostgreSQL) trusts that the
+  database's isolation level `SERIALIZABLE` is strict serializable. The file says which settings of which
+  databases are. On PostgreSQL, transactions on different keys can make each other fail.
 * `store.Postgres` (`kv/store/postgres.go`, used with `-postgres`) does not use that level. It trusts
   PostgreSQL's advisory locks, that each statement at `READ COMMITTED` sees what was committed before it
   started, that a commit is visible before its locks are free, and the argument in the file that
-  strict serializability follows. Every program that changes the table must take the same locks: servers with
-  `-postgres` and servers without it must not use one table at the same time.
+  strict serializability follows. Every program that changes the table must take the same locks. With
+  `kv.GetForUpdate` a transaction takes the lock of a key when it reads it, so that others who change the same
+  key wait instead of fail (`kv/store/holding.go`). The model has no locks: for proofs it is `kv.Get`.
+
+The two must not use one table at the same time. Each connection to PostgreSQL holds a lock that names its kind,
+and a server does not start while another one uses the table in the other way (`kv/store/kinds.go`, which says
+what that asks for). To change from one to the other, stop all servers of the table first.
 
 Neither is proved. `TestPostgresHistories` in `kv/store` looks for errors in both: several processes use one
 PostgreSQL at random, while connections are cut and processes are killed, and the model has to

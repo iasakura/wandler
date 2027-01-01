@@ -1,6 +1,6 @@
 /-
 Trusted Go model of `github.com/iasakura/wandler/kv`: each function is the operation of the
-database extension (`Wandler/Kv/Impl.lean`) with its name. `kv/`, with the database behind
+database extension (`Wandler/Kv/Impl.lean`) with its name, and `GetForUpdate` is `Get`. `kv/`, with the database behind
 it, must do nothing that this model does not allow; its header says what that leaves it.
 -/
 module
@@ -24,6 +24,11 @@ def Begin.impl : val := λ: <>, ExternalOp kvExt.name "Begin" #()
 
 /-- Type: func(uint64, string, string) (string, bool) -/
 def Get.impl : val := λ: "t" "table" "key", ExternalOp kvExt.name "Get" ("t", "table", "key")
+
+/-- Type: func(uint64, string, string) (string, bool)
+
+The lock that it takes is not in the model: it is the same operation as `Get`. -/
+def GetForUpdate.impl : val := λ: "t" "table" "key", ExternalOp kvExt.name "Get" ("t", "table", "key")
 
 /-- Type: func(uint64, string, string, string) -/
 def Put.impl : val :=

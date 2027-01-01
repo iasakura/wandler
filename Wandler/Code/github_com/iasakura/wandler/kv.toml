@@ -2,7 +2,7 @@
 # (Wandler/TrustedCode/github_com/iasakura/wandler/kv.lean) and nothing of it is translated.
 translate = ["!*"]
 imports = ["!*"]
-trusted = ["Begin", "Get", "Put", "Delete", "Commit", "Abort"]
+trusted = ["Begin", "Get", "GetForUpdate", "Put", "Delete", "Commit", "Abort"]
 
 [[skip]]
 names = ["client"]

@@ -18,7 +18,7 @@ import (
 // transactions on different keys do not make each other fail. Get and Commit take one round trip each.
 //
 // Every program that changes the table must do so with Postgres, and none with SQL: a transaction that
-// takes no locks is not seen by those that do. To change from one to the other, stop all servers first.
+// takes no locks is not seen by those that do. A Postgres from OpenPostgres sees to that (kinds.go).
 //
 // # Why it is what Store asks for
 //
@@ -69,13 +69,27 @@ import (
 // carry them out to the end without anybody there. This is so for the whole Commit, where SQL returns
 // Unknown only if the connection is lost in the last round trip.
 //
+// Commit does not ask the database afterwards what became of the transaction, for these reasons:
+//
+//   - pg_xact_status can be wrong. It takes the number of a transaction, and after a crash PostgreSQL gives
+//     a number out again if the transaction that had it left nothing in the log. Then it says "committed" of a
+//     transaction that never was, because another one with that number has committed. (We saw that with 17.12.)
+//     Also, the number would have to be known before the connection is lost, which takes one more round trip.
+//   - Error 57P01, "terminating connection due to administrator command", does not say that the transaction was
+//     not committed. If log_min_duration_statement is set, it can come right after the COMMIT.
+//
+// What would do is a second table, in which each transaction writes a random number of its own, and where one that
+// wants to know puts the number itself, which fails if the transaction was committed, and makes the transaction
+// fail if it was not. That is one more row for each Commit, and rows to clean up, so it is not done here.
+//
 // # What it asks of PostgreSQL
 //
 //   - The locks, READ COMMITTED and the order of step 3 are on one server: no failover to a replica that may
 //     lack a commit, and no reading from a standby.
 //   - synchronous_commit is not off: then a commit can be visible, and lost in a crash.
-//   - A pooler between the program and PostgreSQL must keep a transaction on one connection. PgBouncer does
-//     with pool_mode session or transaction, not with statement.
+//   - A pooler between the program and PostgreSQL must keep the statements that are sent together on one
+//     connection. PgBouncer does with pool_mode session or transaction, not with statement. What OpenPostgres
+//     promises needs session.
 //   - The table has no triggers and rules that change other rows, and nothing else writes to it.
 //   - Each lock needs room in a table of the server, for max_locks_per_transaction × (max_connections +
 //     max_prepared_transactions) locks in all. A transaction that finds no room is not carried out, but
@@ -190,8 +204,14 @@ func (s *Postgres) write(reads []Read, writes []Write) string {
 // transaction returns the statements of a transaction that writes. The last one returns one row if the
 // transaction was committed with its writes, and none if a key had another value, so that it wrote nothing.
 func (s *Postgres) transaction(reads []Read, writes []Write) string {
-	return "BEGIN ISOLATION LEVEL READ COMMITTED;\n" +
-		"SELECT set_config('wandler.committed', 'no', false);\n" +
+	return begin + s.checkAndWrite(reads, writes)
+}
+
+const begin = "BEGIN ISOLATION LEVEL READ COMMITTED;\n"
+
+// checkAndWrite returns the statements of transaction after the first.
+func (s *Postgres) checkAndWrite(reads []Read, writes []Write) string {
+	return "SELECT set_config('wandler.committed', 'no', false);\n" +
 		lockAll(reads, writes) +
 		s.write(reads, writes) +
 		"COMMIT;\n" +
@@ -200,8 +220,15 @@ func (s *Postgres) transaction(reads []Read, writes []Write) string {
 
 // Get implements Store.
 func (s *Postgres) Get(table string, key string) (string, bool, error) {
+	return s.read(s.DB, table, key)
+}
+
+// read returns the value of key in table, on a connection of its own or on the one of a transaction.
+func (s *Postgres) read(on interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, table string, key string) (string, bool, error) {
 	var value []byte
-	err := s.DB.QueryRow("SELECT v FROM "+s.Table+" WHERE tab = $1 AND k = $2",
+	err := on.QueryRowContext(context.Background(), "SELECT v FROM "+s.Table+" WHERE tab = $1 AND k = $2",
 		[]byte(table), []byte(key)).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
@@ -226,20 +253,22 @@ func (s *Postgres) Commit(reads []Read, writes []Write) uint64 {
 
 // commit sends the statements of a transaction that writes, and returns its outcome.
 func (s *Postgres) commit(statements string) uint64 {
-	ctx := context.Background()
-	conn, err := s.DB.Conn(ctx)
+	conn, err := s.DB.Conn(context.Background())
 	if err != nil {
 		return Failed
 	}
-	defer conn.Close()
-	result, err := conn.ExecContext(ctx, statements)
+	return carryOut(conn, statements)
+}
+
+// carryOut sends statements, which end with those of checkAndWrite, returns the outcome, and gives conn back.
+func carryOut(conn *sql.Conn, statements string) uint64 {
+	result, err := conn.ExecContext(context.Background(), statements)
 	if err == nil {
+		conn.Close()
 		return outcomeOf(result)
 	}
 	// After an error the transaction is still open on the connection, without its locks.
-	if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
-		conn.Raw(func(any) error { return driver.ErrBadConn }) // closes the connection
-	}
+	abandon(conn)
 	if beforeCommit(err) {
 		return Failed
 	}

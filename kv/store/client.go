@@ -54,10 +54,34 @@ type Store interface {
 	Commit(reads []Read, writes []Write) uint64
 }
 
+// A Locker is a Store that can lock the keys that a transaction reads, until its Commit. That changes nothing of what
+// its calls may return: it lets others who want the same key wait, where they would fail without it. A Store that
+// is no Locker is as good for proofs.
+type Locker interface {
+	Store
+	// Hold begins a transaction that will lock keys.
+	Hold() (Holder, error)
+}
+
+// A Holder is a transaction that has locks. One goroutine at a time uses it, and ends it with Commit or Abort, whatever
+// its other calls return. After an error it can only be ended.
+type Holder interface {
+	// GetForUpdate waits until no other transaction has locked key in table, locks it, and reads it. Like that of Get,
+	// its answer is the value at one moment between the call and the return.
+	GetForUpdate(table string, key string) (value string, found bool, err error)
+	// Get is as that of Store.
+	Get(table string, key string) (value string, found bool, err error)
+	// Commit is as that of Store. It checks the values of locked keys too.
+	Commit(reads []Read, writes []Write) uint64
+	// Abort ends the transaction without writing.
+	Abort()
+}
+
 // A txn is a transaction that is being built.
 type txn struct {
 	mu     sync.Mutex // one call at a time, even if a caller shares a transaction
-	failed bool       // a Get failed: Commit will not try
+	failed bool       // a Get failed, or the transaction has ended: Commit will not try
+	holder Holder     // what it has locked, or nil if nothing
 	reads  []Read
 	writes []Write
 }
@@ -105,6 +129,15 @@ func (c *Client) find(t uint64, end bool) (*txn, Store) {
 
 // Get reads key in table for the transaction t.
 func (c *Client) Get(t uint64, table string, key string) (string, bool) {
+	return c.read(t, table, key, false)
+}
+
+// GetForUpdate is Get, and locks key until the end of the transaction t if the database is a Locker.
+func (c *Client) GetForUpdate(t uint64, table string, key string) (string, bool) {
+	return c.read(t, table, key, true)
+}
+
+func (c *Client) read(t uint64, table string, key string, forUpdate bool) (string, bool) {
 	x, s := c.find(t, false)
 	if x == nil {
 		return "", false
@@ -115,13 +148,32 @@ func (c *Client) Get(t uint64, table string, key string) (string, bool) {
 		x.failed = true
 		return "", false
 	}
-	value, found, err := s.Get(table, key)
+	value, found, err := x.get(s, table, key, forUpdate)
 	if err != nil {
 		x.failed = true
 		return "", false
 	}
 	x.reads = append(x.reads, Read{Table: table, Key: key, Value: value, Found: found})
 	return value, found
+}
+
+// get reads key in table from s, and locks it before with forUpdate, if s can.
+func (x *txn) get(s Store, table string, key string, forUpdate bool) (string, bool, error) {
+	if locker, ok := s.(Locker); ok && forUpdate {
+		if x.holder == nil {
+			holder, err := locker.Hold()
+			if err != nil {
+				return "", false, err
+			}
+			x.holder = holder
+		}
+		return x.holder.GetForUpdate(table, key)
+	}
+	if x.holder != nil {
+		// Not from s: it may have to wait for a connection that only comes free when this transaction ends.
+		return x.holder.Get(table, key)
+	}
+	return s.Get(table, key)
 }
 
 // Write notes w for the transaction t.
@@ -148,9 +200,16 @@ func (c *Client) Commit(t uint64) uint64 {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if s == nil || x.failed {
+		x.abort()
 		return Failed
 	}
-	outcome := s.Commit(x.reads, x.writes)
+	var outcome uint64
+	if x.holder != nil {
+		outcome = x.holder.Commit(x.reads, x.writes)
+	} else {
+		outcome = s.Commit(x.reads, x.writes)
+	}
+	x.failed = true // for a Get that had found x before it ended: it must not lock anything now
 	if outcome == Committed {
 		return Committed
 	}
@@ -162,5 +221,19 @@ func (c *Client) Commit(t uint64) uint64 {
 
 // Abort ends the transaction t without writing.
 func (c *Client) Abort(t uint64) {
-	c.find(t, true)
+	x, _ := c.find(t, true)
+	if x == nil {
+		return
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.abort()
+}
+
+// abort lets go of what the transaction has locked.
+func (x *txn) abort() {
+	x.failed = true // as in Commit
+	if x.holder != nil {
+		x.holder.Abort()
+	}
 }

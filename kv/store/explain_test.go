@@ -144,7 +144,11 @@ func randomTransaction(c *Client, rng *rand.Rand, prefix string, name string, co
 	t := c.Begin()
 	for range rng.Intn(4) {
 		table, k := key()
-		c.Get(t, table, k)
+		if rng.Intn(3) == 0 {
+			c.GetForUpdate(t, table, k)
+		} else {
+			c.Get(t, table, k)
+		}
 	}
 	if rng.Intn(4) > 0 {
 		for range 1 + rng.Intn(3) {
