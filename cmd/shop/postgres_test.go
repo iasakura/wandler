@@ -230,13 +230,17 @@ func TestPostgres(t *testing.T) {
 	}
 
 	record := filepath.Join(dir, "record")
-	provider := exec.Command(filepath.Join(dir, "provider"), "-record", record, "-delay", "2s")
-	provider.Stderr = t.Output()
-	if err := provider.Start(); err != nil {
-		t.Fatal(err)
+	startProvider := func() (stop func()) {
+		provider := exec.Command(filepath.Join(dir, "provider"), "-record", record, "-delay", "2s")
+		provider.Stderr = t.Output()
+		if err := provider.Start(); err != nil {
+			t.Fatal(err)
+		}
+		await(t, "the provider", func() bool { return dials("localhost:8081") })
+		return func() { provider.Process.Kill(); provider.Wait() }
 	}
-	defer func() { provider.Process.Kill(); provider.Wait() }()
-	await(t, "the provider", func() bool { return dials("localhost:8081") })
+	stopProvider := startProvider()
+	defer func() { stopProvider() }()
 	recorded := func(line string) int {
 		got, _ := os.ReadFile(record)
 		return strings.Count(string(got), line+"\n")
@@ -246,14 +250,15 @@ func TestPostgres(t *testing.T) {
 		return []string{filepath.Join(dir, "shopv1"), "-listen", address,
 			"-driver", "pgx", "-dsn", dsn, "-table", table, "-postgres"}
 	}
-	current := func(address string) []string {
-		return []string{filepath.Join(dir, "shop"), "-listen=" + address, "-provider=localhost:8081",
-			"-driver=pgx", "-dsn=" + dsn, "-table=" + table, "-postgres=true", "-drain=500ms"}
+	current := func(address string, more ...string) []string {
+		return append([]string{filepath.Join(dir, "shop"), "-listen=" + address, "-provider=localhost:8081",
+			"-driver=pgx", "-dsn=" + dsn, "-table=" + table, "-postgres=true", "-drain=500ms"}, more...)
 	}
+	const byRequestsOnly = "-asking=0" // the orders wait until somebody sends the PUT again
 	// The names of the connections to the database are those of the nodes.
 	address, address2 := freeAddress(t), freeAddress(t)
 	first := startNode(t, table+"a", address, old(address))
-	second := startNode(t, table+"b", address2, current(address2))
+	second := startNode(t, table+"b", address2, current(address2, byRequestsOnly))
 	both := []*node{first, second}
 
 	t.Run("two nodes", func(t *testing.T) {
@@ -299,7 +304,7 @@ func TestPostgres(t *testing.T) {
 		}()
 		await(t, "the charge", func() bool { return recorded("charged north update 104") == 1 })
 		starts := first.startCount()
-		first.update(current(first.address))
+		first.update(current(first.address, byRequestsOnly))
 		if status := <-lost; status != 0 {
 			t.Errorf("the process that was stopped answered %d", status)
 		}
@@ -337,6 +342,34 @@ func TestPostgres(t *testing.T) {
 			t.Errorf("after the restart: %d %q", status, answer)
 		}
 		if n := recorded("charged north late 104"); n != 1 {
+			t.Errorf("the order was charged %d times", n)
+		}
+	})
+
+	// An order is placed while there is no provider. Then both nodes are killed. When all run again, the order is
+	// charged and settled, and nobody has sent the PUT again.
+	t.Run("nobody asks again", func(t *testing.T) {
+		_, _, alice := until(t, both, "POST", "/login/alice", "", "alice-secret")
+		stopProvider()
+		if status, answer, _ := send(second, "PUT", "/orders/waits", alice, "100"); status != 202 || answer != "pending\n" {
+			t.Errorf("without a provider: %d %q", status, answer)
+		}
+		starts := first.startCount() + second.startCount()
+		for _, n := range both {
+			n.update(current(n.address, "-interval=100ms"))
+		}
+		await(t, "the restart", func() bool {
+			return first.startCount()+second.startCount() == starts+2 && dials(first.address) && dials(second.address)
+		})
+		if _, answer, _ := until(t, both, "GET", "/orders/waits", alice, ""); answer != "placed 100\n" {
+			t.Errorf("without a provider: %q", answer)
+		}
+		stopProvider = startProvider()
+		await(t, "the outcome", func() bool {
+			_, answer, _ := until(t, both, "GET", "/orders/waits", alice, "")
+			return answer == "paid 100\n"
+		})
+		if n := recorded("charged north waits 100"); n != 1 {
 			t.Errorf("the order was charged %d times", n)
 		}
 	})
@@ -421,10 +454,15 @@ func TestPostgres(t *testing.T) {
 		t.Log(out.String())
 	})
 
-	// The database and the provider agree on every order. Those of the tenant east may still wait, as
-	// cmd/balance does not send a PUT again until it is settled.
+	// After a while no order waits, although cmd/balance does not send a PUT again until it is settled. The database
+	// and the provider agree on every order.
+	await(t, "the last orders", func() bool {
+		waiting := -1
+		db.QueryRow("SELECT count(*) FROM " + table + " WHERE tab = 'unsettled'").Scan(&waiting)
+		return waiting == 0
+	})
 	rows, err := db.Query("SELECT substr(a.tab, 9), a.k, a.v, s.v FROM " + table + " a JOIN " + table +
-		" s ON s.tab = 'states/' || substr(a.tab, 9) AND s.k = a.k WHERE substr(a.tab, 1, 8) = 'amounts/' AND a.tab <> 'amounts/east'")
+		" s ON s.tab = 'states/' || substr(a.tab, 9) AND s.k = a.k WHERE substr(a.tab, 1, 8) = 'amounts/'")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -435,14 +473,16 @@ func TestPostgres(t *testing.T) {
 		if err := rows.Scan(&tenant, &key, &amount, &state); err != nil {
 			t.Fatal(err)
 		}
-		checked++
+		if string(tenant) != "east" {
+			checked++
+		}
 		order := fmt.Sprintf("%s %s %s", tenant, key, amount)
 		want := map[string]int{"paid": 1, "declined": 0}[string(state)]
 		if got := recorded("charged " + order); got != want || string(state) == "placed" {
 			t.Errorf("the order %s is %s and was charged %d times", order, state, got)
 		}
 	}
-	if err := rows.Err(); err != nil || checked != 105 {
+	if err := rows.Err(); err != nil || checked != 106 {
 		t.Errorf("%d orders, %v", checked, err)
 	}
 	if got, _ := os.ReadFile(record); strings.Contains(string(got), "mismatch") {

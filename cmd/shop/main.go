@@ -24,6 +24,10 @@
 //	connections    how many connections to the database may be open; 20 if it is not set
 //	drain          on SIGTERM, how long to answer 503 to GET /healthz before the listener closes, such as
 //	               10s; 0s if it is not set
+//	interval       how long to wait between two searches for orders that the provider has not answered; 10s if it
+//	               is not set
+//	asking         how many of these orders to ask the provider about at the same time; 8 if it is not set, and with
+//	               0 they wait until the client sends the PUT again
 //
 // With a driver the data are in a table of a database/sql database, which must exist and be filled
 // (kv/store says how, and what the database has to be). The driver has to be linked in: for PostgreSQL
@@ -36,9 +40,14 @@
 //
 // scripts/demo-shop.sh does this, and kills and restarts a server while it waits for the provider.
 //
+// If the provider does not answer, or a server is killed in the middle, an order stays placed. Every server looks for
+// such orders when it starts, and after each interval, and goes on with them: the client need not ask again.
+//
 // A load balancer asks GET /healthz whether to send requests to a server. On SIGTERM the server answers
 // 503 there, goes on for the time drain, closes its listener, answers the requests that have begun
-// to arrive, and ends. Set drain to more than the time in which the load balancer notices the 503.
+// to arrive, and ends. Set drain to more than the time in which the load balancer notices the 503. From the signal
+// on, the server begins with no more of the orders that wait, and it does not stay for those that it has begun with:
+// another server, or the next one, goes on with them.
 // scripts/update-shop.sh restarts two servers one after the other in this way, under load.
 //
 // Wandler/Examples/ShopGuarantees.lean has theorems about every run of these servers.
@@ -79,14 +88,26 @@ func main() {
 		fail("lifetime is not a number of seconds")
 		return
 	}
+	asking, isNumber := wandler.ParseUint(setting("asking", "8"), 1000)
+	if !isNumber {
+		fail("asking is not a number of orders, 1000 at most")
+		return
+	}
 	health := wandler.NewHealth()
+	s := shop.New(provider, lifetime, newToken, halt, health)
+	go func() {
+		for health.Serving() {
+			s.ResumeAll(asking)
+			pause()
+		}
+	}()
 	go func() {
 		waitForSignal()
 		health.Stop()
 		waitForBalancers()
 		tcp.CloseListener(l)
 	}()
-	wandler.Serve(l, shop.New(provider, lifetime, newToken, halt, health), wandler.Config{})
+	wandler.Serve(l, s, wandler.Config{})
 }
 
 // setting returns the setting name, or otherwise if it is not set.
@@ -130,12 +151,18 @@ func waitForSignal() {
 	signal.Stop(c)
 }
 
-// drain is the setting drain. Only connect writes it, before main starts the goroutine that reads it.
-var drain time.Duration
+// drain and interval are the settings drain and interval. Only connect writes them, before main starts the goroutines
+// that read them.
+var drain, interval time.Duration
 
 // waitForBalancers returns when the load balancers have noticed that the server is about to end.
 func waitForBalancers() {
 	time.Sleep(drain)
+}
+
+// pause returns when it is time to look for orders that wait for the provider again.
+func pause() {
+	time.Sleep(interval)
 }
 
 // fail ends the program with a message.
@@ -153,7 +180,8 @@ func halt() {
 // connect tells package kv which database to use, before any transaction. In the model it does nothing:
 // the model has one database, which holds anything when the program starts.
 func connect() {
-	names := []string{"listen", "provider", "lifetime", "driver", "dsn", "table", "numbered", "postgres", "connections", "drain"}
+	names := []string{"listen", "provider", "lifetime", "driver", "dsn", "table", "numbered", "postgres", "connections", "drain",
+		"interval", "asking"}
 	if argument, found := unknown(os.Args[1:], names); found {
 		log.Fatalf("%q is not an argument of this program: write -name=value, with a name of %q", argument, names)
 	}
@@ -161,6 +189,13 @@ func connect() {
 	drain, err = time.ParseDuration(setting("drain", "0s"))
 	if err != nil {
 		log.Fatal("drain: ", err)
+	}
+	interval, err = time.ParseDuration(setting("interval", "10s"))
+	if err != nil {
+		log.Fatal("interval: ", err)
+	}
+	if interval <= 0 {
+		log.Fatal("interval: it must be more than 0")
 	}
 	driver := settings.Get("driver")
 	if driver == "" {
