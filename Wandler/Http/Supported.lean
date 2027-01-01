@@ -78,23 +78,28 @@ def Rfc9112.RequestTree.toRequest (tree : RequestTree) : Request where
   body := tree.body.data
   proto := tree.line.version.bytes
 
-/-- The URI of a target in absolute-form is an `http` or `https` URI that Wandler serves, as far as
-its scheme and its authority say.
+/-- The scheme of a URI that Wandler serves: `http` or `https`, in upper or lower case (RFC 3986, 3.1).
+A URI with another scheme need not have a host, or a path that starts with a slash.
 
-* The scheme is `http` or `https`, in upper or lower case (RFC 3986, 3.1). Other schemes need not have
-  a host, or a path that starts with a slash.
-* The authority is `uri-host [ ":" port ]`, and the host is not empty. RFC 9110, 4.2.1, of a URI
-  "with an empty host identifier": "A recipient that processes such a URI reference MUST reject it as
-  invalid." 4.2.2 says the same for `https`.
-* So it has no userinfo. RFC 9110, 4.2.4: "a recipient SHOULD parse for userinfo and treat its
-  presence as an error". HTTP/2 refuses it too (`H2.IsAuthority`).
+Wandler has no TLS. A request for an `https` URI comes from a gateway that has it, and the server takes
+the gateway's word (RFC 9110, 7.4). -/
+def IsHttpScheme (scheme : Bytes) : Prop :=
+  Bytes.toLower scheme = ascii "http" ∨ Bytes.toLower scheme = ascii "https"
 
-Wandler has no TLS. A request for an `https` URI comes from a gateway that has it, and the server
-takes the gateway's word, as it does for ":scheme" in HTTP/2 (RFC 9110, 7.4). -/
+/-- The authority of a URI that Wandler serves: `uri-host [ ":" port ]`, with a host that is not empty.
+
+* RFC 9110, 4.2.1, of an `http` URI "with an empty host identifier": "A recipient that processes such a
+  URI reference MUST reject it as invalid." 4.2.2 says the same for `https`.
+* There is no userinfo. RFC 9110, 4.2.4: "a recipient SHOULD parse for userinfo and treat its presence
+  as an error". -/
+def IsHttpAuthority (authority : Bytes) : Prop :=
+  ∃ host port : Bytes, authority = host ++ port ∧ Rfc9110.uriHost host ∧ host ≠ [] ∧
+    Rule.opt (":" ++ Rfc3986.port) port
+
+/-- A URI that Wandler serves, as far as its scheme and its authority say. In HTTP/2 the two are the
+":scheme" and the ":authority", with the same conditions (`H2.Supported`). -/
 def IsHttpUri (scheme : Bytes) (authority : Option Bytes) : Prop :=
-  (Bytes.toLower scheme = ascii "http" ∨ Bytes.toLower scheme = ascii "https") ∧
-    ∃ host port : Bytes, authority = some (host ++ port) ∧ Rfc9110.uriHost host ∧ host ≠ [] ∧
-      Rule.opt (":" ++ Rfc3986.port) port
+  IsHttpScheme scheme ∧ ∃ name, authority = some name ∧ IsHttpAuthority name
 
 /-- A server with the limits `limits` serves the request with the tree `tree`, which was sent as the
 bytes `message`. -/

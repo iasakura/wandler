@@ -146,7 +146,9 @@ theorem requestFields_isRequest : IsRequest requestFields [] request := by
 
 theorem request_supported : Supported .default requestFields request where
   head := by decide
-  host := ⟨ascii "example.org", by decide, (isHostPort_iff _).1 (by decide)⟩
+  scheme := fun scheme sent => (isHttpScheme_iff scheme).1 <|
+    (by decide : ∀ f ∈ requestFields, f.name = ascii ":scheme" → isHttpScheme f.value = true) _ sent rfl
+  host := ⟨ascii "example.org", by decide, (hasHost_iff _).1 (by decide)⟩
   length := by decide
   body := by decide
 

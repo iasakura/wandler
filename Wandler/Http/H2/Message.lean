@@ -170,11 +170,23 @@ structure Supported (limits : Limits) (fields : List Field) (request : Request) 
   of the head, which HTTP/2 does not have. A trailer section has the same limit, by itself
   (`withTrailer` in `Wandler/Http/H2/Connection.lean`). -/
   head : Hpack.listSize fields ≤ limits.head
-  /-- Exactly one `host`, whose value is `uri-host [ ":" port ]` (RFC 9110, 7.2). It is the
-  ":authority" of the request, or else the `Host` that the client sent. HTTP/2 allows a request
-  without either, with several `Host` fields, or with one that is no host. HTTP/1.1 does not (RFC
-  9112, 3.2), and a handler relies on it. -/
-  host : ∃ value, Fields.values request.fields (ascii "host") = [value] ∧ Rfc9110.host value
+  /-- The scheme is `http` or `https`, as in HTTP/1.1 (`IsHttpUri`).
+  8.3.1: "":scheme" is not restricted to "http" and "https" schemed URIs. A proxy or gateway can
+  translate requests for non-HTTP schemes, enabling the use of HTTP to interact with non-HTTP
+  services." Wandler is no such gateway, and a handler does not see the scheme. -/
+  scheme : ∀ scheme, ⟨ascii ":scheme", scheme⟩ ∈ fields → IsHttpScheme scheme
+  /-- Exactly one `host`, whose value is `uri-host [ ":" port ]` (RFC 9110, 7.2) with a host that is
+  not empty. It is the ":authority" of the request, or else the `Host` that the client sent. HTTP/2
+  allows a request without either, with several `Host` fields, or with one that is no host. HTTP/1.1
+  does not (RFC 9112, 3.2), and a handler relies on it.
+
+  An empty host is refused here, and in HTTP/1.1 if the target is a URI, because the request names an
+  `http` or `https` URI without a host, which "MUST" be rejected (RFC 9110, 4.2.1). In HTTP/1.1 a
+  target that is a path comes without a scheme, and a client has to send an empty `Host` "if the
+  authority component is missing or undefined for the target URI" (RFC 9112, 3.2). What to do then is
+  the server's choice (RFC 9112, 3.3), and Wandler gives the empty `host` to the handler. In HTTP/2
+  such a client sends no ":authority" (8.3.1). -/
+  host : ∃ value, Fields.values request.fields (ascii "host") = [value] ∧ IsHttpAuthority value
   /-- At most one `content-length`. HTTP/2 allows several that each are the length of the content
   (`ContentLengthIs`). Wandler refuses them in HTTP/1.1 (`Rfc9112.RequestFraming`), and a handler
   relies on it. RFC 9110, 8.6, leaves the choice: "a recipient of a Content-Length header field value

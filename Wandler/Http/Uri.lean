@@ -191,6 +191,14 @@ def dropPrefixLower (pre bs : Bytes) : Option Bytes :=
 /-- A byte of the authority of a URL: the first slash or question mark ends it. -/
 def Byte.inAuthority (b : Byte) : Bool := b ≠ 47 && b ≠ 63
 
+/-- `IsHttpScheme`, as a function. -/
+def isHttpScheme (scheme : Bytes) : Bool :=
+  Bytes.toLower scheme = ascii "http" || Bytes.toLower scheme = ascii "https"
+
+/-- `IsHttpAuthority`, as a function. An authority with an empty host is empty or starts with a colon. -/
+def hasHost (authority : Bytes) : Bool :=
+  authority ≠ [] && authority.head? ≠ some 58 && isHostPort authority
+
 /-- The authority of an `http` or `https` URL, and what follows it. -/
 def cutUrl (url : Bytes) : Option (Bytes × Bytes) :=
   ((dropPrefixLower (ascii "http://") url).or (dropPrefixLower (ascii "https://") url)).map

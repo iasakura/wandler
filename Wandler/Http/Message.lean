@@ -739,7 +739,7 @@ def resolveTarget (method target : Bytes) (fields : List Field) : Option (Bytes 
   else match cutUrl target with
     | none => none
     | some (authority, resource) =>
-      if authority = [] ∨ authority.head? = some 58 ∨ isHostPort authority = false then none
+      if hasHost authority = false then none
       else
         let path :=
           if resource = [] ∧ method = ascii "OPTIONS" then ascii "*"

@@ -26,8 +26,8 @@ func readH2Request(fields []hpack.Field, long bool, content string, maxBody uint
 }
 
 // h2Request returns the request that a header section and content are (section 8.3.1). It returns false
-// if they are none, or one that this server does not support: CONNECT, or a request without exactly one
-// host, or with more than one Content-Length.
+// if they are none, or one that this server does not support: CONNECT, or a request with another scheme
+// than http and https, without exactly one host that is not empty, or with more than one Content-Length.
 //
 // A handler gets the same fields as with HTTP/1.1. So it gets the authority as the field host, in
 // place of those that the client sent.
@@ -51,7 +51,7 @@ func h2Request(fields []hpack.Field, content string) (*Request, bool) {
 	if uint64(len(pseudo)) != count {
 		return nil, false
 	}
-	if !isToken(method) || !isScheme(scheme) || !isH2Path(method, path) {
+	if !isToken(method) || !isHTTPScheme(scheme) || !isH2Path(method, path) {
 		return nil, false
 	}
 	_, lengths := lookup(regular, "content-length")
@@ -65,7 +65,7 @@ func h2Request(fields []hpack.Field, content string) (*Request, bool) {
 		regular = withHost(authority, regular)
 	}
 	host, hosts := lookup(regular, "host")
-	if hosts != 1 || !isHostPort(host) {
+	if hosts != 1 || !hasHost(host) {
 		return nil, false
 	}
 	return &Request{

@@ -150,8 +150,8 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
     unfold madeRequest; ipureintro; rfl
   rw [show (!decide (method = []) && method.all Byte.isToken) = true by simpa using Htoken]
   wp_auto
-  wp_apply wp_isScheme
-  cases Hscheme : Wandler.isScheme scheme with
+  wp_apply wp_isHTTPScheme
+  cases Hscheme : Wandler.isHttpScheme scheme with
   | false =>
     wp_auto; iapply HΦ
     rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority content.length =>
@@ -233,7 +233,7 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
   wp_apply wp_lookup $$ Hrs as ⟨Hrs, %Hfew⟩
   have Hhost : H2.hostSupported (H2.withHost authority regular) = true ↔
       (Fields.values (H2.withHost authority regular) go!"host").length = 1 ∧
-        Wandler.isHostPort ((Fields.values (H2.withHost authority regular) go!"host").headD []) =
+        Wandler.hasHost ((Fields.values (H2.withHost authority regular) go!"host").headD []) =
           true := by
     rw [H2.hostSupported, show ascii "host" = go!"host" by decide]
     rcases Fields.values (H2.withHost authority regular) go!"host" with
@@ -249,8 +249,8 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
     unfold madeRequest; ipureintro; rfl
   rw [decide_true_of (by word)]
   wp_auto
-  wp_apply wp_isHostPort
-  cases Hport : Wandler.isHostPort (hosts.headD []) with
+  wp_apply wp_hasHost
+  cases Hport : Wandler.hasHost (hosts.headD []) with
   | false =>
     wp_auto; iapply HΦ
     rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority content.length =>

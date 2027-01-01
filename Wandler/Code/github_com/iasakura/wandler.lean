@@ -721,6 +721,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   splitTarget_unfold : FuncUnfold splitTarget [] splitTarget.impl
   cutAuthority_unfold : FuncUnfold cutAuthority [] cutAuthority.impl
   cutURL_unfold : FuncUnfold cutURL [] cutURL.impl
+  isHTTPScheme_unfold : FuncUnfold isHTTPScheme [] isHTTPScheme.impl
+  hasHost_unfold : FuncUnfold hasHost [] hasHost.impl
   cutPrefixLower_unfold : FuncUnfold cutPrefixLower [] cutPrefixLower.impl
   decodePath_unfold : FuncUnfold decodePath [] decodePath.impl
   decodeForm_unfold : FuncUnfold decodeForm [] decodeForm.impl
@@ -864,6 +866,8 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.splitTarget_unfold
   Assumptions.cutAuthority_unfold
   Assumptions.cutURL_unfold
+  Assumptions.isHTTPScheme_unfold
+  Assumptions.hasHost_unfold
   Assumptions.cutPrefixLower_unfold
   Assumptions.decodePath_unfold
   Assumptions.decodeForm_unfold

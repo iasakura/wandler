@@ -3341,8 +3341,8 @@ noncomputable def readH2Request.impl [GooseExts] [GoGlobalContext] : val :=
   (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "$res1"))))))))))
 
 /-- h2Request returns the request that a header section and content are (section 8.3.1). It returns false
-    if they are none, or one that this server does not support: CONNECT, or a request without exactly one
-    host, or with more than one Content-Length.
+    if they are none, or one that this server does not support: CONNECT, or a request with another scheme
+    than http and https, without exactly one host that is not empty, or with more than one Content-Length.
 
     A handler gets the same fields as with HTTP/1.1. So it gets the authority as the field host, in
     place of those that the client sent.
@@ -3463,7 +3463,7 @@ noncomputable def h2Request.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (Var "$res0") (Var "$r0")))))))))
   (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "hosts")) (Val #(W64 1))))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "host"))
-  (App (App (Val (GoInstruction (FuncResolve isHostPort []))) (Val #())) (Var "$a0")))))
+  (App (App (Val (GoInstruction (FuncResolve hasHost []))) (Val #())) (Var "$a0")))))
   (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType Request.ty)))) (Val UntypedNil))
   (Let "$r1" (Val #false)
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -3526,7 +3526,7 @@ noncomputable def h2Request.impl [GooseExts] [GoGlobalContext] : val :=
   (Var "$r0")))))))))))
   (If (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))
   (App (App (Val (GoInstruction (FuncResolve isToken []))) (Val #())) (Var "$a0")))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "scheme"))
-  (App (App (Val (GoInstruction (FuncResolve isScheme []))) (Val #())) (Var "$a0"))))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))
+  (App (App (Val (GoInstruction (FuncResolve isHTTPScheme []))) (Val #())) (Var "$a0"))))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "path"))
   (App (App (App (Val (GoInstruction (FuncResolve isH2Path []))) (Val #())) (Var "$a0")) (Var "$a1"))))))
   (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType Request.ty)))) (Val UntypedNil))
@@ -4766,8 +4766,8 @@ noncomputable def resolveTarget.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "resource") (Var "$r0")))))
   (App (Val doExecute)
   (Val #())))))))
-  (If (If (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "authority")) (Val #(go!""))))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.byte))) (Pair (App (Val (GoInstruction (Index go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "authority")) (Val #(W64 0)))) (Val #(W8 58))))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "authority"))
-  (App (App (Val (GoInstruction (FuncResolve isHostPort []))) (Val #())) (Var "$a0")))))
+  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "authority"))
+  (App (App (Val (GoInstruction (FuncResolve hasHost []))) (Val #())) (Var "$a0")))))
   (Let "$r0" (Val #(go!""))
   (Let "$r1" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType Field.ty)))) (Val UntypedNil))
   (Let "$r2" (Val #false)
