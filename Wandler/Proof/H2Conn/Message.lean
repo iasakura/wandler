@@ -45,6 +45,10 @@ theorem ownProgress_past (heard : List (Nat × Except Refusal Wandler.Request)) 
     iintro ⟨%right, -⟩
     ipureintro
     rw [right.1]; decide
+  | streaming request soFar rest =>
+    iintro ⟨%right, -⟩
+    ipureintro
+    rw [right.1]; decide
   | sending request response rest =>
     iintro ⟨%right, -⟩
     ipureintro
@@ -65,6 +69,7 @@ theorem ownProgress_ended (heard : List (Nat × Except Refusal Wandler.Request))
   | receiving fields content => exact absurd past id
   | arrived request => exact absurd past id
   | handling request => exact BIBase.Entails.rfl
+  | streaming request soFar rest => exact BIBase.Entails.rfl
   | sending request response rest => exact BIBase.Entails.rfl
   | discarding =>
     iintro %right
@@ -80,6 +85,7 @@ theorem progress_cases (progress : H2.Progress) :
   | receiving fields content => exact .inl ⟨fields, content, rfl⟩
   | arrived request => exact .inr (.inl ⟨request, rfl⟩)
   | handling => exact .inr (.inr trivial)
+  | streaming => exact .inr (.inr trivial)
   | sending => exact .inr (.inr trivial)
   | discarding => exact .inr (.inr trivial)
 
@@ -602,7 +608,7 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInte
     {{ httpInvAllAt config.words H2.hpack γ C ∗ isHandle R C c h l ∗
         structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
         ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ pv ∗
-        hpack.ownDecoder pv.decoder' decoder ∗ ownNotes pv.dates' pv.log' ∗
+        hpack.ownDecoder pv.decoder' decoder ∗ ownNotes pv.dates' pv.log' pv.moved' ∗
         ownStreams config C c heard pv.streams' serial.streams ∗
         section' ↦* (if long then [] else fields).map Wandler.Field.toHpack ∗ ownJobs R q jobs }}
       (App (App (App (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"open"))

@@ -101,30 +101,12 @@ namespace github_com.iasakura.wandler
 change. -/
 def isJob (job : Loc) (stream : w64) (headOnly : Bool) : IProp GF :=
   iprop(structFieldRef h2Job go!"stream" job ↦□ stream ∗
-    structFieldRef h2Job go!"headOnly" job ↦□ headOnly)
+    structFieldRef h2Job go!"headOnly" job ↦□ headOnly ∗
+    ∃ entry : LogEntry, structFieldRef h2Job go!"entry" job ↦□ entry)
 
 instance isJob_persistent (job : Loc) (stream : w64) (headOnly : Bool) :
     Persistent (isJob (GF := GF) job stream headOnly) := by
   unfold isJob; infer_instance
-
-/-- The handler of `job` has got the request `request`, and has the part `R share` while it runs. -/
-def isHanded (job : Loc) (share : Qp) (request : Wandler.Request) : IProp GF :=
-  job ↪[names.jobs]□ (share, request)
-
-instance isHanded_persistent (job : Loc) (share : Qp) (request : Wandler.Request) :
-    Persistent (isHanded (GF := GF) job share request) := by
-  unfold isHanded; infer_instance
-
-/-- A job is the job of one request. -/
-theorem isHanded_agree (job : Loc) (share share' : Qp) (request request' : Wandler.Request) :
-    ⊢ isHanded (GF := GF) job share request -∗ isHanded job share' request' -∗
-      ⌜share = share' ∧ request = request'⌝ := by
-  unfold isHanded
-  iintro H H'
-  icases ghostMapElem_agree $$ H H' with %same
-  ipureintro
-  cases same
-  exact ⟨rfl, rfl⟩
 
 variable (R : Qp → IProp GF) (total : Qp)
 
@@ -133,18 +115,18 @@ parts of `R total`, and this has the rest. `handed` are all the jobs that the co
 had. -/
 def ownJobs (jobs : Loc) : IProp GF :=
   iprop(∃ (running : GMap Loc Bool) (shares : GMap Loc Qp)
-      (handed : GMap Loc (Qp × Wandler.Request)),
+      (handed : GMap Loc (Qp × Wandler.Request × GName)),
     "Hrunning" ∷ jobs ↦$ running ∗
     "Hhanded" ∷ ghostMapAuth names.jobs 1 handed ∗
     "#Hknown" ∷ □ ([∗map] job ↦ _x ∈ handed, ∃ stream headOnly, isJob job stream headOnly) ∗
     "HR" ∷ lentRest R total shares ∗
     "%Hsame" ∷ ⌜(∀ job, (running !! job).isSome = (shares !! job).isSome) ∧
-      ∀ job share, shares !! job = some share → ∃ request, handed !! job = some (share, request)⌝)
+      ∀ job share, shares !! job = some share → ∃ rest, handed !! job = some (share, rest)⌝)
 
 /-- A connection starts without jobs, and with all of its share. -/
 theorem ownJobs_start (jobs : Loc) :
     jobs ↦$ (∅ : GMap Loc Bool) ∗
-        ghostMapAuth names.jobs 1 (∅ : GMap Loc (Qp × Wandler.Request)) ∗ R total ⊢
+        ghostMapAuth names.jobs 1 (∅ : GMap Loc (Qp × Wandler.Request × GName)) ∗ R total ⊢
       ownJobs R total jobs := by
   unfold ownJobs
   iintro ⟨Hrunning, Hhanded, HR⟩
@@ -187,11 +169,11 @@ theorem ownJobs_done (jobs : Loc) :
   rw [empty]
   iapply lentRest_empty R total $$ HR
 
-theorem known_insert (handed : GMap Loc (Qp × Wandler.Request)) (job : Loc)
-    (entry : Qp × Wandler.Request) (stream : w64) (headOnly : Bool) :
+theorem known_insert (handed : GMap Loc (Qp × Wandler.Request × GName)) (job : Loc)
+    (entry : Qp × Wandler.Request × GName) (stream : w64) (headOnly : Bool) :
     □ (isJob (GF := GF) job stream headOnly ∗
         [∗map] job ↦ _x ∈ handed, ∃ stream headOnly, isJob job stream headOnly) ⊢
-      [∗map] job ↦ _x ∈ (<[job := entry]> handed : GMap Loc (Qp × Wandler.Request)),
+      [∗map] job ↦ _x ∈ (<[job := entry]> handed : GMap Loc (Qp × Wandler.Request × GName)),
         ∃ stream headOnly, isJob (GF := GF) job stream headOnly := by
   refine BigSepM.bigSepM_intro fun {job' x} isNew => ?_
   iintro #⟨Hnew, Hold⟩
@@ -223,16 +205,19 @@ theorem ownJobs_wait (jobs : Loc) :
     iapply lentRest_empty R total $$ HR
 
 /-- A handler gets the request `request`, with a new job: memory that is no job yet. The caller
-puts the job into the map. -/
+puts the job into the map. The handler has not given anything of the response: it gets a half of its
+`Turn`, and the stream the other. -/
 theorem ownJobs_hand [Fractional R] (jobs job : Loc) (stream : w64) (headOnly : Bool)
     (request : Wandler.Request) :
     ⊢ ownJobs R total jobs -∗ structFieldRef h2Job go!"stream" job ↦ stream -∗
-      structFieldRef h2Job go!"headOnly" job ↦ headOnly ={⊤}=∗
+      structFieldRef h2Job go!"headOnly" job ↦ headOnly -∗
+      (∃ entry : LogEntry, structFieldRef h2Job go!"entry" job ↦ entry) ={⊤}=∗
       ∃ (share : Qp) (running : GMap Loc Bool), isJob job stream headOnly ∗
-        isHanded job share request ∗ R share ∗ jobs ↦$ running ∗
+        isHanded job share request ∗ ownTurn job .whole ∗ ownTurn job .whole ∗ R share ∗
+        jobs ↦$ running ∗
         (jobs ↦$ (<[job := true]> running) -∗ ownJobs R total jobs) := by
   unfold ownJobs
-  iintro H Hstream HheadOnly
+  iintro H Hstream HheadOnly ⟨%entry, Hentry⟩
   iNamed H
   -- `job` is new memory, so it is not one of the jobs in `handed`
   ihave %new : ⌜handed !! job = none⌝ $$ [Hstream]
@@ -255,20 +240,32 @@ theorem ownJobs_hand [Fractional R] (jobs job : Loc) (stream : w64) (headOnly : 
   icases lentRest_lend R total notLent $$ HR with ⟨%share, Hlent, HR⟩
   ipersist Hstream
   ipersist HheadOnly
-  imod ghost_map_insert_persist job (share, request) new $$ Hhanded with ⟨Hhanded, #Hjob⟩
+  ipersist Hentry
+  imod ghostVar_alloc (GF := GF) Turn.whole with ⟨%turns, Hturn⟩
+  icases (ghostVar_split_half turns 1 Turn.whole).1 $$ Hturn with ⟨Hhandler, Hstream⟩
+  imod ghost_map_insert_persist job (share, request, turns) new $$ Hhanded with ⟨Hhanded, #Hjob⟩
   imodintro
   ihave #HisJob : (isJob job stream headOnly : IProp GF) $$ []
-  · unfold isJob; iframe #
+  · unfold isJob
+    iframe #
   iexists share, running
   iframe HisJob Hlent Hrunning
   isplitr
-  · unfold isHanded; iexact Hjob
+  · unfold isHanded; iexists turns; iexact Hjob
+  isplitl [Hhandler]
+  · unfold ownTurn
+    iexists share, request, turns
+    iframe Hhandler Hjob
+  isplitl [Hstream]
+  · unfold ownTurn
+    iexists share, request, turns
+    iframe Hstream Hjob
   iintro Hrunning
-  iexists <[job := true]> running, <[job := share]> shares, <[job := (share, request)]> handed
+  iexists <[job := true]> running, <[job := share]> shares, <[job := (share, request, turns)]> handed
   iframe Hrunning Hhanded HR
   isplitr
   · iintro !>
-    iapply known_insert handed job (share, request) stream headOnly
+    iapply known_insert handed job (share, request, turns) stream headOnly
     iframe #
   ipureintro
   refine ⟨fun job' => ?_, fun job' share' lent => ?_⟩
@@ -281,7 +278,7 @@ theorem ownJobs_hand [Fractional R] (jobs job : Loc) (stream : w64) (headOnly : 
     · next same =>
       cases lent
       rw [ite_eq_left same]
-      exact ⟨request, rfl⟩
+      exact ⟨_, rfl⟩
     · next other =>
       rw [ite_eq_right other]
       exact Hsame.2 job' share' lent
@@ -293,10 +290,10 @@ theorem ownJobs_return (jobs job : Loc) (share : Qp) (request : Wandler.Request)
       ∃ running : GMap Loc Bool, jobs ↦$ running ∗
         (jobs ↦$ (GMap.delete job running) -∗ ownJobs R total jobs) := by
   unfold ownJobs isHanded
-  iintro H #Hjob Hlent
+  iintro H ⟨%turns, #Hjob⟩ Hlent
   iNamed H
   icases ghost_map_lookup $$ Hhanded Hjob with %isHanded
-  replace isHanded : handed !! job = some (share, request) := isHanded
+  replace isHanded : handed !! job = some (share, request, turns) := isHanded
   iexists running
   iframe Hrunning
   iintro Hrunning
@@ -337,13 +334,14 @@ theorem ownJobs_return (jobs job : Loc) (share : Qp) (request : Wandler.Request)
 
 variable (C : PartsContract GF) (c : w64)
 
-/-- What `handle` is given: the job, the request of the job, what the application gives the handler
-of that request, and a part of what the handlers use. `handle` is called on the link `l` with the
-handler `h`. -/
+/-- What `handle` is given: the job, which has given nothing of its response, the request of the job,
+what the application gives the handler of that request, and a part of what the handlers use. `handle`
+is called on the link `l` with the handler `h`. -/
 def isHandle (h : GoInterfaceOk) (l : Loc) : IProp GF :=
   iprop(□ ∀ (job rp : Loc) (stream : w64) (request : Wandler.Request) (share : Qp),
     {{ isJob job stream (decide (request.method = ascii "HEAD")) ∗ isHanded job share request ∗
-        ownRequest rp request ∗ C.pre ⟨tcpConn GF c, uint.nat stream⟩ request ∗ R share }}
+        ownTurn job .whole ∗ ownRequest rp request ∗
+        C.pre ⟨tcpConn GF c, uint.nat stream⟩ request ∗ R share }}
       (App (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"handle")) (Val #job))
         (Val #(interface.ok h))) (Val #rp))
     {{ RET #(); (True : IProp GF) }})

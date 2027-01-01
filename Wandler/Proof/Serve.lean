@@ -384,11 +384,12 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config :
       iframe
     clear Hsends
     ipersist Htarget
+    ipersist link
     let taken := streamTaken K st dates_ptr c rs ss r r.wantsClose
     let lost : IProp GF := ownResponseStream st dates_ptr r.wantsClose true true
     ihave #Hflush : canFlush C.mayGive ⟨tcpConn GF c, n⟩ r taken lost w $$ []
     · iapply wp_ResponseWriter_Flush K st dates_ptr _ w c rs buf ss n told r r.wantsClose Hss
-        (Hnext.trans Hmsg) Hmsg HstNull rfl $$ Hinv Hst Htarget
+        (Hnext.trans Hmsg) Hmsg HstNull rfl $$ Hinv Hst Htarget link
     wp_apply wp_callHandler_stream R C.pre C.mayGive h w request ⟨tcpConn GF c, n⟩ r q taken lost
       $$ [$Hhandler Hr HreqFields status fields body flushed Hstream Hc $Hflush $Hpre $HR]
       as ⟨Hafter, HR⟩

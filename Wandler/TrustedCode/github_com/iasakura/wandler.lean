@@ -1,6 +1,6 @@
 /-
 Go models of the functions of this package that use the standard library: `logPanic` in `wandler.go`,
-`unixTime` in `date.go` and `ticks` in `log.go`.
+`unixTime` in `date.go`, `ticks` in `log.go` and `pause` in `pause.go`.
 -/
 module
 
@@ -19,6 +19,9 @@ variable [GooseExts] [GoGlobalContext]
 /-- A call is stuck, and a proof of a program shows that it never gets stuck. So nothing is trusted
 about `logPanic`: `Serve` is proved never to call it. Type: func(any) -/
 def logPanic.impl : val := λ: "p", Panic "logPanic has no model"
+
+/-- It returns at any time: the model has no clock. Type: func() -/
+def pause.impl : val := λ: <>, #()
 
 /-- Any number: nothing is said of the time that a response takes. Type: func() uint64 -/
 def ticks.impl : val := λ: <>, ArbitraryInt

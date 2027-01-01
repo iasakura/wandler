@@ -42,8 +42,8 @@ func post(t *testing.T, url string, message string) (int, string) {
 	return resp.StatusCode, string(answer)
 }
 
-// follow asks for the events after the message with this number, or for all if it is "".
-func follow(t *testing.T, url string, last string) *bufio.Reader {
+// follow has client ask for the events after the message with this number, or for all if it is "".
+func follow(t *testing.T, client *http.Client, url string, last string) *bufio.Reader {
 	t.Helper()
 	req, err := http.NewRequest("GET", url+"/events", nil)
 	if err != nil {
@@ -52,7 +52,7 @@ func follow(t *testing.T, url string, last string) *bufio.Reader {
 	if last != "" {
 		req.Header.Set("Last-Event-ID", last)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,9 +91,14 @@ func expect(t *testing.T, events *bufio.Reader, id string, message string) {
 }
 
 func TestNews(t *testing.T) {
+	t.Run("HTTP/1.1", func(t *testing.T) { testNews(t, http.DefaultClient) })
+	t.Run("HTTP/2.0", func(t *testing.T) { testNews(t, http2Client(t)) })
+}
+
+func testNews(t *testing.T, client *http.Client) {
 	b := newBoard()
 	url := start(t, b)
-	early := follow(t, url, "") // the response begins before there is a message
+	early := follow(t, client, url, "") // the response begins before there is a message
 	for i, message := range []string{"one", "two", ""} {
 		if status, answer := post(t, url, message); status != 201 || answer != fmt.Sprintln(i+1) {
 			t.Fatalf("POST: %d, %q", status, answer)
@@ -101,13 +106,13 @@ func TestNews(t *testing.T) {
 		// the message arrives while the response goes on
 		expect(t, early, fmt.Sprint(i+1), message)
 	}
-	expect(t, follow(t, url, "1"), "2", "two")
-	expect(t, follow(t, url, "0"), "1", "one")
-	expect(t, follow(t, url, "no number"), "1", "one")
-	expect(t, follow(t, url, "99999999999999999999"), "1", "one")
-	expect(t, follow(t, url, "4"), "1", "one") // of another run of the server
+	expect(t, follow(t, client, url, "1"), "2", "two")
+	expect(t, follow(t, client, url, "0"), "1", "one")
+	expect(t, follow(t, client, url, "no number"), "1", "one")
+	expect(t, follow(t, client, url, "99999999999999999999"), "1", "one")
+	expect(t, follow(t, client, url, "4"), "1", "one") // of another run of the server
 
-	current := follow(t, url, "3")
+	current := follow(t, client, url, "3")
 	for _, message := range []string{"two\nlines", "a\r"} {
 		if status, _ := post(t, url, message); status != 400 {
 			t.Errorf("POST %q: %d", message, status)
@@ -135,12 +140,17 @@ func TestNews(t *testing.T) {
 
 // All clients see the same messages in the same order, whoever posts them.
 func TestNewsOrder(t *testing.T) {
+	t.Run("HTTP/1.1", func(t *testing.T) { testNewsOrder(t, http.DefaultClient) })
+	t.Run("HTTP/2.0", func(t *testing.T) { testNewsOrder(t, http2Client(t)) })
+}
+
+func testNewsOrder(t *testing.T, client *http.Client) {
 	url := start(t, newBoard())
 	const writers, each, readers = 4, 50, 4
 	var wg sync.WaitGroup
 	seen := make([][]string, readers)
 	for i := range seen {
-		events := follow(t, url, "")
+		events := follow(t, client, url, "")
 		wg.Go(func() {
 			for n := range writers * each {
 				id, message := next(t, events)

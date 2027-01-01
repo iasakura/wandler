@@ -26,8 +26,8 @@ type LogEntry struct {
 	// Refused says that the handler did not see the request: the server answered 400, 413 or 431 itself.
 	Refused bool
 	// Cut says that the client did not get the whole response: the connection was lost, or a handler
-	// panicked after Flush, or the client has reset the stream (HTTP/2). That a client got the response
-	// if it is false is not certain: the server has given all of it to the network.
+	// panicked after Flush, or the client or the server has reset the stream (HTTP/2). That a client got
+	// the response if it is false is not certain: the server has given all of it to the network.
 	Cut bool
 }
 
