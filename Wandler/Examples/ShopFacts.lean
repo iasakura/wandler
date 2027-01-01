@@ -231,6 +231,16 @@ def HasAmount (place : TenantName × OrderKey) (amount : Amount) (state : State)
 def IsSettled (place : TenantName × OrderKey) (outcome : Outcome) (state : State) : Prop :=
   ∃ amount : Amount, state.orders !! place = some ⟨amount, .settled outcome⟩
 
+theorem order_known {place : TenantName × OrderKey} {amount : Amount} {outcome : Outcome}
+    {state : State} (hasAmount : HasAmount place amount state)
+    (isSettled : IsSettled place outcome state) :
+    state.orders !! place = some ⟨amount, .settled outcome⟩ := by
+  obtain ⟨orderState, here⟩ := hasAmount
+  obtain ⟨amount', here'⟩ := isSettled
+  rw [here] at here'
+  cases here'
+  exact here
+
 /-- No action of the shop undoes `fact`. -/
 def Lasts (settings : Settings) (fact : State → Prop) : Prop :=
   ∀ (before after : State) (action : Action) (result : Result),
@@ -835,6 +845,15 @@ def Refused (response : Response) : Prop :=
 
 instance (response : Response) : Decidable (Refused response) := by
   unfold Refused; infer_instance
+
+theorem Refused.status {response : Response} (refused : Refused response) :
+    response.status ∈ [400, 403, 503] := by
+  simp only [Refused, List.mem_cons, List.not_mem_nil, or_false] at refused
+  rcases refused with rfl | rfl | rfl <;> decide
+
+theorem Refused.status_ne {response : Response} (refused : Refused response) {status : Nat}
+    (other : status ∉ [400, 403, 503]) : response.status ≠ status :=
+  fun same => other (same ▸ refused.status)
 
 /-- What the answer to a `GET` of the order `key` says: what the request has read. -/
 inductive ReadAnswer (settings : Settings) (trace : List (TraceItem (app settings initial)))
