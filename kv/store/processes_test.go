@@ -35,8 +35,9 @@ import (
 var historiesFor = flag.Duration("histories", 5*time.Second, "how long TestPostgresHistories runs each Store")
 
 // A history is of the keys of one slice of time. So there are many short ones, and no process has to wait for
-// another to begin the next.
-const slice = 100 * time.Millisecond
+// another to begin the next. The transactions in a slice have a limit too: the faster the database, the more
+// would fit into one, and the search for an explanation of a long history can take minutes.
+const slice = 50 * time.Millisecond
 
 // clock returns the time of a clock that all processes of this computer share, and that nobody sets.
 func clock() int64 {
@@ -145,7 +146,10 @@ func storeNamed(name string, db *sql.DB, table string) Store {
 	}
 }
 
-const goroutines = 4 // that do transactions, in each process
+const (
+	goroutines = 4 // that do transactions, in each process
+	inSlice    = 4 // transactions that each does in a slice of time, at most
+)
 
 // TestHistoryProcess is no test. It is what the processes of TestPostgresHistories do, until they are killed or
 // their standard input ends.
@@ -180,8 +184,11 @@ func TestHistoryProcess(t *testing.T) {
 		go func() {
 			counter := 0
 			for {
-				prefix := fmt.Sprint(clock()/int64(slice), "-")
-				randomTransaction(c, rng, prefix, fmt.Sprint(process, ".", g), &counter)
+				now := clock() / int64(slice)
+				for range inSlice {
+					randomTransaction(c, rng, fmt.Sprint(now, "-"), fmt.Sprint(process, ".", g), &counter)
+				}
+				time.Sleep(time.Duration((now+1)*int64(slice) - clock())) // not at all if that is over
 			}
 		}()
 	}
