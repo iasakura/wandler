@@ -3,29 +3,38 @@ The database as the server sees it: a GooseLang extension [Trusted definitions!]
 
 The database holds tables of keys and values (`KvStore`). A program changes it by transactions.
 A transaction (`KvTxn`) is built in the program: `Get` reads a key and notes what it saw, `Put`
-and `Delete` note what to write. `Commit` is the only operation that writes. In one step it
-checks that every key that the transaction read still has the value that it saw
-(`KvTxn.Current`), and writes (`KvTxn.apply`). So a transaction that commits is one step: the
-database is as the transaction saw it, and changes as the transaction asked.
+and `Delete` note what to write. `Commit` sends it. The database commits a transaction in one
+step: it checks that every key that the transaction read still has the value that it saw
+(`KvTxn.Current`), and writes (`KvTxn.apply`). So a transaction that is committed is one step:
+the database is as the transaction saw it, and changes as the transaction asked.
 
-This is a specification of what `kv/` and the database behind it may do, for one server
-process:
+This is a specification of what `kv/` and the database behind it may do, for one server that may
+crash and start again:
 
 * `Begin` returns a number that no open transaction has.
 * `Get` returns the value that the key has at that step, or fails, or waits. A failed `Get`
-  returns what it does for a key without a value, and its transaction does not commit.
-* `Commit` writes if the check holds, or fails without writing, or waits. Failure needs no
-  reason.
-* `Commit` may also answer that it does not know (`kvUnknown`): then it has written as a commit
-  would, or not at all. A transaction that writes nothing never ends so.
+  returns what it does for a key without a value, and its transaction is never committed.
+* `Commit` has the database commit the transaction at that step, if the check holds, or fails
+  and the transaction is never committed, or waits. Failure needs no reason.
+* `Commit` may also answer that it does not know (`kvUnknown`). Then the transaction is in doubt
+  (`KvDb.inDoubt`): the database may commit it at any later step, once, or never. A transaction
+  that writes nothing never ends so.
+* A crash of the server ends the transactions that it was building. The database keeps what it
+  holds and the transactions in doubt. A `Commit` that had not answered when the server crashed
+  is one that answered that it does not know.
+
+A transaction in doubt is committed, if at all, just before a later `Get` or `Commit` of the
+server takes effect (`KvDb.Settles`). Nothing else looks at the database, so this is every moment
+that matters.
 
 What the model assumes of the real database: each `Get` and each `Commit` takes effect at one
-moment between its call and its return (the database is strict serializable for these
-operations), a `Commit` that failed has written nothing, and nothing else changes the database.
-`kv/store/sql.go` says which settings of which databases give that. The model has no crash of the
-server or of the database, no other program that writes, and no weaker isolation.
+moment after its call, and before its return if it returns with another answer than "unknown"
+(the database is strict serializable for these operations); a `Commit` that failed has written
+nothing and never will; the database keeps what it has committed; and nothing else changes it.
+`kv/store/sql.go` says which settings of which databases give that. The model has no crash of
+the database, no other program that writes, and no weaker isolation.
 
-When the program starts, the database may hold anything.
+When the server first starts, the database may hold anything, and no transaction is in doubt.
 -/
 module
 
@@ -78,6 +87,23 @@ def apply (txn : KvTxn) (store : KvStore) : KvStore := txn.writes.foldl applyWri
 
 end KvTxn
 
+/-- The database. -/
+structure KvDb where
+  /-- What it holds. -/
+  store : KvStore
+  /-- The transactions in doubt: the server sent them, and did not learn whether the database
+  commits them. -/
+  inDoubt : List KvTxn := []
+
+/-- `db.Settles db'`: the database commits some of the transactions in doubt, one after another,
+and is then `db'`. Each of them finds what it read, writes, and is in doubt no more. -/
+inductive KvDb.Settles : KvDb → KvDb → Prop
+  | none (db : KvDb) : db.Settles db
+  | commit {store : KvStore} {before after : List KvTxn} {txn : KvTxn} {db' : KvDb} :
+      txn.Current store →
+      KvDb.Settles { store := txn.apply store, inDoubt := before ++ after } db' →
+      KvDb.Settles { store := store, inDoubt := before ++ txn :: after } db'
+
 /-- The transactions that the program has begun and not ended, by their numbers. -/
 abbrev KvOpen : Type := GMap w64 KvTxn
 
@@ -96,52 +122,61 @@ def kvUnknown : w64 := W64 2
   name := "github.com/iasakura/wandler/kv"
   Val := Empty
   LocalState := KvOpen
-  GlobalState := KvStore
+  GlobalState := KvDb
   localState_inhabited := ⟨∅⟩
-  globalState_inhabited := ⟨∅⟩
+  globalState_inhabited := ⟨{ store := ∅ }⟩
 
 section kv
 variable [GooseExts] [GoGlobalContext]
 
 /-- The step of the operation `op` with argument `v`, when the transactions `opened` are open and
-the database holds `store`. -/
-def KvStep (op : String) (v : val) (opened : KvOpen) (store : KvStore) (e' : Expr)
-    (opened' : KvOpen) (store' : KvStore) : Prop :=
+the database is `db`. -/
+def KvStep (op : String) (v : val) (opened : KvOpen) (db : KvDb) (e' : Expr)
+    (opened' : KvOpen) (db' : KvDb) : Prop :=
   match op with
-  | "Begin" => v = #() ∧ store' = store ∧
+  | "Begin" => v = #() ∧ db' = db ∧
       ((∃ t : w64, opened !! t = none ∧ opened' = <[t := ({} : KvTxn)]> opened ∧ e' = Val #t) ∨
        ((∀ t : w64, opened !! t ≠ none) ∧ opened' = opened ∧
          e' = ExternalOp kvExt.name "Begin" (Val v)))
   | "Get" => ∃ (t : w64) (table key : GoString), v = PairV (PairV #t #table) #key ∧
-      store' = store ∧
-      ((opened' = opened ∧ e' = ExternalOp kvExt.name "Get" (Val v)) ∨
-       ∃ seen : Option (Option GoString), (seen = none ∨ seen = some (store !! (table, key))) ∧
+      ((opened' = opened ∧ db' = db ∧ e' = ExternalOp kvExt.name "Get" (Val v)) ∨
+       ∃ seen : Option (Option GoString),
+         ((seen = none ∧ db' = db) ∨
+          (db.Settles db' ∧ seen = some (db'.store !! (table, key)))) ∧
          opened' = opened.change t (·.read (table, key) seen) ∧
          e' = Val (PairV #(seen.join.getD (go!"")) #seen.join.isSome))
   | "Put" => ∃ (t : w64) (table key value : GoString),
-      v = PairV (PairV (PairV #t #table) #key) #value ∧ store' = store ∧
+      v = PairV (PairV (PairV #t #table) #key) #value ∧ db' = db ∧
       opened' = opened.change t (·.write (table, key) (some value)) ∧ e' = Val #()
   | "Delete" => ∃ (t : w64) (table key : GoString), v = PairV (PairV #t #table) #key ∧
-      store' = store ∧ opened' = opened.change t (·.write (table, key) none) ∧ e' = Val #()
+      db' = db ∧ opened' = opened.change t (·.write (table, key) none) ∧ e' = Val #()
   | "Commit" => ∃ t : w64, v = #t ∧
-      ((opened' = opened ∧ store' = store ∧ e' = ExternalOp kvExt.name "Commit" (Val v)) ∨
+      ((opened' = opened ∧ db' = db ∧ e' = ExternalOp kvExt.name "Commit" (Val v)) ∨
        (opened' = opened.delete t ∧
-         ((store' = store ∧ e' = Val #kvFailed) ∨
-          ∃ txn : KvTxn, opened !! t = some txn ∧
-            ((txn.Current store ∧ store' = txn.apply store ∧ e' = Val #kvCommitted) ∨
-             (txn.writes ≠ [] ∧
-               (store' = store ∨ (txn.Current store ∧ store' = txn.apply store)) ∧
-               e' = Val #kvUnknown)))))
-  | "Abort" => ∃ t : w64, v = #t ∧ opened' = opened.delete t ∧ store' = store ∧ e' = Val #()
+         ((db' = db ∧ e' = Val #kvFailed) ∨
+          ∃ (txn : KvTxn) (settled : KvDb), opened !! t = some txn ∧ db.Settles settled ∧
+            ((txn.Current settled.store ∧
+                db' = { settled with store := txn.apply settled.store } ∧
+                e' = Val #kvCommitted) ∨
+             (txn.writes ≠ [] ∧ db' = { settled with inDoubt := settled.inDoubt ++ [txn] } ∧
+                e' = Val #kvUnknown)))))
+  | "Abort" => ∃ t : w64, v = #t ∧ opened' = opened.delete t ∧ db' = db ∧ e' = Val #()
   | _ => False
 
 end kv
 
-/-- The extension's semantics. It does not touch the heap. A crash of the server ends its
-transactions and leaves the database as it is. A run may start with anything in the database. -/
+/-- The extension's semantics. It does not touch the heap. A crash of the server ends the
+transactions that it was building and leaves the database as it is. When the server first starts,
+the database may hold anything, and no transaction is in doubt. -/
 instance kv_semantics : ExtSemantics kvExt where
-  step := fun _ op v σ opened store e' σ' opened' store' =>
-    σ' = σ ∧ KvStep op v opened store e' opened' store'
+  step := fun _ op v σ opened db e' σ' opened' db' =>
+    σ' = σ ∧ KvStep op v opened db e' opened' db'
   crash _ opened' := opened' = ∅
+  initGlobal db := db.inDoubt = []
+
+/-- The initial states are satisfiable. -/
+example : ∃ (db : kvExt.GlobalState) (opened : kvExt.LocalState),
+    kv_semantics.initGlobal db ∧ kv_semantics.initLocal opened db :=
+  ⟨({ store := ∅ } : KvDb), (∅ : KvOpen), rfl, trivial⟩
 
 end Wandler

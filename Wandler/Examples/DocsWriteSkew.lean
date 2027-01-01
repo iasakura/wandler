@@ -99,12 +99,12 @@ def loggedOut : Response := { status := 200, body := ascii "Logged out\n" }
 /-- Three requests on three connections. The logout is answered before the request to read
 arrives, and the request to take the user off the readers is answered last. -/
 def lateUnshare : List Event :=
-  [ .req ⟨1, 0⟩ unshareRequest,
-    .req ⟨2, 0⟩ logoutRequest,
-    .resp ⟨2, 0⟩ loggedOut,
-    .req ⟨3, 0⟩ readRequest,
-    .resp ⟨3, 0⟩ { status := 200, body := secret },
-    .resp ⟨1, 0⟩ unshared ]
+  [ .req ⟨⟨0, 1⟩, 0⟩ unshareRequest,
+    .req ⟨⟨0, 2⟩, 0⟩ logoutRequest,
+    .resp ⟨⟨0, 2⟩, 0⟩ loggedOut,
+    .req ⟨⟨0, 3⟩, 0⟩ readRequest,
+    .resp ⟨⟨0, 3⟩, 0⟩ { status := 200, body := secret },
+    .resp ⟨⟨0, 1⟩, 0⟩ unshared ]
 
 end history
 
@@ -229,32 +229,32 @@ theorem lateUnshare_under_snapshot (procedureOf : Request → Procedure DocActio
       (lower_read settings second doc)
   have r0 : server.Run [] { store := twoTokens first second user doc secret, commits := [] }
     (fun _ => none) := .start
-  have r1 := App.Run.requestArrives ⟨1, 0⟩ unshareRequest r0
-  have r2 := App.Run.requestArrives ⟨2, 0⟩ logoutRequest r1
+  have r1 := App.Run.requestArrives ⟨⟨0, 1⟩, 0⟩ unshareRequest r0
+  have r2 := App.Run.requestArrives ⟨⟨0, 2⟩, 0⟩ logoutRequest r1
   rw [doesUnshare, doesLogout] at r2
   -- both transactions start, with the first token valid
-  have r3 := App.Run.actionHappens (A := server) (requestId := ⟨1, 0⟩) (action := .begin) r2
+  have r3 := App.Run.actionHappens (A := server) (requestId := ⟨⟨0, 1⟩, 0⟩) (action := .begin) r2
     (by simp [App.Pending.set]; rfl) Snapshot.Step.begin
-  have r4 := App.Run.actionHappens (A := server) (requestId := ⟨2, 0⟩) (action := .begin) r3
+  have r4 := App.Run.actionHappens (A := server) (requestId := ⟨⟨0, 2⟩, 0⟩) (action := .begin) r3
     (by simp [App.Pending.set]; rfl) Snapshot.Step.begin
   -- the logout commits and is answered
-  have r5 := App.Run.actionHappens (A := server) (requestId := ⟨2, 0⟩)
+  have r5 := App.Run.actionHappens (A := server) (requestId := ⟨⟨0, 2⟩, 0⟩)
     (action := .commit 0 {[DocKey.token first := DocValue.token .revoked]})
     (result := .committed) r4
     (by simp [App.Pending.set, logout_at_start]; rfl)
     (Snapshot.Step.commit (by simp [Snapshot.NoConflict]))
-  have r6 := App.Run.responseLeaves (requestId := ⟨2, 0⟩) (response := loggedOut) r5
+  have r6 := App.Run.responseLeaves (requestId := ⟨⟨0, 2⟩, 0⟩) (response := loggedOut) r5
     (by simp [App.Pending.set])
   -- the second token reads the document
-  have r7 := App.Run.requestArrives ⟨3, 0⟩ readRequest r6
+  have r7 := App.Run.requestArrives ⟨⟨0, 3⟩, 0⟩ readRequest r6
   rw [doesRead] at r7
-  have r8 := App.Run.actionHappens (A := server) (requestId := ⟨3, 0⟩) (action := .begin) r7
+  have r8 := App.Run.actionHappens (A := server) (requestId := ⟨⟨0, 3⟩, 0⟩) (action := .begin) r7
     (by simp [App.Pending.set]; rfl) Snapshot.Step.begin
-  have r9 := App.Run.responseLeaves (requestId := ⟨3, 0⟩)
+  have r9 := App.Run.responseLeaves (requestId := ⟨⟨0, 3⟩, 0⟩)
     (response := { status := 200, body := secret }) r8
     (by simp [App.Pending.set, read_after_logout _ _ _ _ _ differ])
   -- the removal commits: the logout wrote the token, and it writes the readers
-  have r10 := App.Run.actionHappens (A := server) (requestId := ⟨1, 0⟩)
+  have r10 := App.Run.actionHappens (A := server) (requestId := ⟨⟨0, 1⟩, 0⟩)
     (action := .commit 0 {[DocKey.readers doc := DocValue.readers []]})
     (result := .committed) r9
     (by simp [App.Pending.set, unshare_at_start]; rfl)
@@ -266,7 +266,7 @@ theorem lateUnshare_under_snapshot (procedureOf : Request → Procedure DocActio
       split at written
       · next same => subst same; simp
       · cases written))
-  have r11 := App.Run.responseLeaves (requestId := ⟨1, 0⟩) (response := unshared) r10
+  have r11 := App.Run.responseLeaves (requestId := ⟨⟨0, 1⟩, 0⟩) (response := unshared) r10
     (by simp [App.Pending.set])
   exact ⟨_, _, _, r11, rfl⟩
 
@@ -366,8 +366,8 @@ theorem lateUnshare_not_model
     · exact found
   -- the three actions behind the three responses
   obtain ⟨storeU, ranU⟩ :
-      ∃ store, .action ⟨1, 0⟩ (.unshare first doc user) .done store ∈ trace := by
-    obtain ⟨request, arrived, reaches⟩ := explained ⟨1, 0⟩ unshared
+      ∃ store, .action ⟨⟨0, 1⟩, 0⟩ (.unshare first doc user) .done store ∈ trace := by
+    obtain ⟨request, arrived, reaches⟩ := explained ⟨⟨0, 1⟩, 0⟩ unshared
       (by rw [events]; simp [lateUnshare])
     obtain rfl : request = unshareRequest := by
       rw [events] at arrived; simpa [lateUnshare] using arrived
@@ -375,8 +375,8 @@ theorem lateUnshare_not_model
     obtain ⟨result, performed, last⟩ := reaches_one reaches fun result => by
       cases result <;> exact ⟨_, rfl⟩
     cases result <;> first | exact performed | simp [forbidden, unshared] at last
-  obtain ⟨storeL, ranL⟩ : ∃ store, .action ⟨2, 0⟩ (.logout first) .done store ∈ trace := by
-    obtain ⟨request, arrived, reaches⟩ := explained ⟨2, 0⟩ loggedOut
+  obtain ⟨storeL, ranL⟩ : ∃ store, .action ⟨⟨0, 2⟩, 0⟩ (.logout first) .done store ∈ trace := by
+    obtain ⟨request, arrived, reaches⟩ := explained ⟨⟨0, 2⟩, 0⟩ loggedOut
       (by rw [events]; simp [lateUnshare])
     obtain rfl : request = logoutRequest := by
       rw [events] at arrived; simpa [lateUnshare] using arrived
@@ -385,8 +385,8 @@ theorem lateUnshare_not_model
       cases result <;> exact ⟨_, rfl⟩
     cases result <;> first | exact performed | simp [forbidden, loggedOut] at last
   obtain ⟨bytes, storeR, ranR⟩ :
-      ∃ bytes store, .action ⟨3, 0⟩ (.read second doc) (.content bytes) store ∈ trace := by
-    obtain ⟨request, arrived, reaches⟩ := explained ⟨3, 0⟩ { status := 200, body := secret }
+      ∃ bytes store, .action ⟨⟨0, 3⟩, 0⟩ (.read second doc) (.content bytes) store ∈ trace := by
+    obtain ⟨request, arrived, reaches⟩ := explained ⟨⟨0, 3⟩, 0⟩ { status := 200, body := secret }
       (by rw [events]; simp [lateUnshare])
     obtain rfl : request = readRequest := by
       rw [events] at arrived; simpa [lateUnshare] using arrived
@@ -397,23 +397,26 @@ theorem lateUnshare_not_model
   clear explained
   -- the logout acts before its response, and the read after its request
   obtain ⟨t1, rest, rfl, -, eventsRest⟩ := httpEvents_split
-    (before := [.req ⟨1, 0⟩ unshareRequest, .req ⟨2, 0⟩ logoutRequest])
-    (event := .resp ⟨2, 0⟩ loggedOut)
-    (after := [.req ⟨3, 0⟩ readRequest, .resp ⟨3, 0⟩ { status := 200, body := secret },
-      .resp ⟨1, 0⟩ unshared]) events
+    (before := [.req ⟨⟨0, 1⟩, 0⟩ unshareRequest, .req ⟨⟨0, 2⟩, 0⟩ logoutRequest])
+    (event := .resp ⟨⟨0, 2⟩, 0⟩ loggedOut)
+    (after := [.req ⟨⟨0, 3⟩, 0⟩ readRequest, .resp ⟨⟨0, 3⟩, 0⟩ { status := 200, body := secret },
+      .resp ⟨⟨0, 1⟩, 0⟩ unshared]) events
   obtain ⟨t2, t3, rfl, -, -⟩ := httpEvents_split (before := [])
-    (event := .req ⟨3, 0⟩ readRequest)
-    (after := [.resp ⟨3, 0⟩ { status := 200, body := secret }, .resp ⟨1, 0⟩ unshared]) eventsRest
-  have logoutFirst : .action ⟨2, 0⟩ (.logout first) .done storeL ∈ t1 := by
+    (event := .req ⟨⟨0, 3⟩, 0⟩ readRequest)
+    (after := [.resp ⟨⟨0, 3⟩, 0⟩ { status := 200, body := secret },
+      .resp ⟨⟨0, 1⟩, 0⟩ unshared]) eventsRest
+  have logoutFirst : .action ⟨⟨0, 2⟩, 0⟩ (.logout first) .done storeL ∈ t1 := by
     rcases List.mem_append.1 ranL with found | found
     · exact found
     · rcases List.mem_cons.1 found with found | found
       · cases found
       · exact absurd found (run.no_action_after_response wf _ _ _)
-  have assoc : t1 ++ .http (.resp ⟨2, 0⟩ loggedOut) :: (t2 ++ .http (.req ⟨3, 0⟩ readRequest) :: t3) =
-      (t1 ++ .http (.resp ⟨2, 0⟩ loggedOut) :: t2) ++ .http (.req ⟨3, 0⟩ readRequest) :: t3 := by
+  have assoc : t1 ++ .http (.resp ⟨⟨0, 2⟩, 0⟩ loggedOut) ::
+        (t2 ++ .http (.req ⟨⟨0, 3⟩, 0⟩ readRequest) :: t3) =
+      (t1 ++ .http (.resp ⟨⟨0, 2⟩, 0⟩ loggedOut) :: t2) ++
+        .http (.req ⟨⟨0, 3⟩, 0⟩ readRequest) :: t3 := by
     simp
-  have readLast : .action ⟨3, 0⟩ (.read second doc) (.content bytes) storeR ∈ t3 := by
+  have readLast : .action ⟨⟨0, 3⟩, 0⟩ (.read second doc) (.content bytes) storeR ∈ t3 := by
     rw [assoc] at run wf ranR
     rcases List.mem_append.1 ranR with found | found
     · exact absurd found (run.no_action_before_request wf _ _ _)
@@ -423,13 +426,15 @@ theorem lateUnshare_not_model
   obtain ⟨t4, t5, rfl⟩ := List.append_of_mem readLast
   -- what is before the read
   obtain ⟨beforeRead, isBeforeRead⟩ : ∃ beforeRead, beforeRead =
-      t1 ++ .http (.resp ⟨2, 0⟩ loggedOut) :: (t2 ++ .http (.req ⟨3, 0⟩ readRequest) :: t4) :=
+      t1 ++ .http (.resp ⟨⟨0, 2⟩, 0⟩ loggedOut) ::
+        (t2 ++ .http (.req ⟨⟨0, 3⟩, 0⟩ readRequest) :: t4) :=
     ⟨_, rfl⟩
-  have shape : t1 ++ .http (.resp ⟨2, 0⟩ loggedOut) :: (t2 ++ .http (.req ⟨3, 0⟩ readRequest) ::
-      (t4 ++ .action ⟨3, 0⟩ (.read second doc) (.content bytes) storeR :: t5)) =
-      beforeRead ++ .action ⟨3, 0⟩ (.read second doc) (.content bytes) storeR :: t5 := by
+  have shape : t1 ++ .http (.resp ⟨⟨0, 2⟩, 0⟩ loggedOut) ::
+      (t2 ++ .http (.req ⟨⟨0, 3⟩, 0⟩ readRequest) ::
+      (t4 ++ .action ⟨⟨0, 3⟩, 0⟩ (.read second doc) (.content bytes) storeR :: t5)) =
+      beforeRead ++ .action ⟨⟨0, 3⟩, 0⟩ (.read second doc) (.content bytes) storeR :: t5 := by
     rw [isBeforeRead]; simp
-  have logoutBeforeRead : .action ⟨2, 0⟩ (.logout first) .done storeL ∈ beforeRead := by
+  have logoutBeforeRead : .action ⟨⟨0, 2⟩, 0⟩ (.logout first) .done storeL ∈ beforeRead := by
     rw [isBeforeRead]; exact List.mem_append_left _ logoutFirst
   rw [shape] at run known ranU
   clear shape isBeforeRead wf ranL ranR logoutFirst readLast assoc eventsRest
@@ -440,7 +445,8 @@ theorem lateUnshare_not_model
     obtain ⟨⟨reader, -, isReader⟩, -⟩ := DocStep.read_content stepRead
     have knownBefore (requestId : ReqId) (request : Request)
         (arrived : .req requestId request ∈ httpEvents
-          (p1 ++ .action ⟨1, 0⟩ (.unshare first doc user) .done storeU :: p2)) : Known request :=
+          (p1 ++ .action ⟨⟨0, 1⟩, 0⟩ (.unshare first doc user) .done storeU :: p2)) :
+      Known request :=
       known requestId request (by rw [httpEvents_append]; exact List.mem_append_left _ arrived)
     have noReader : storeR.readersOf doc = [] := by
       rw [List.append_cons] at runRead knownBefore
@@ -484,9 +490,9 @@ theorem lateUnshare_not_model
     · obtain ⟨p3, p4, rfl⟩ := List.append_of_mem unshareAfter
       obtain ⟨q1, q2, rfl⟩ := List.append_of_mem logoutBeforeRead
       have runUnshare : (docApp settings procedureOf).Run
-          (((q1 ++ [.action ⟨2, 0⟩ (.logout first) .done storeL]) ++
-            (q2 ++ .action ⟨3, 0⟩ (.read second doc) (.content bytes) storeR :: p3)) ++
-            .action ⟨1, 0⟩ (.unshare first doc user) .done storeU :: p4) state pending := by
+          (((q1 ++ [.action ⟨⟨0, 2⟩, 0⟩ (.logout first) .done storeL]) ++
+            (q2 ++ .action ⟨⟨0, 3⟩, 0⟩ (.read second doc) (.content bytes) storeR :: p3)) ++
+            .action ⟨⟨0, 1⟩, 0⟩ (.unshare first doc user) .done storeU :: p4) state pending := by
         simpa using run
       obtain ⟨_, _, _, runBefore, -, stepUnshare⟩ := runUnshare.at_action
       have valid : MayRead storeU first doc := by

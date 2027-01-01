@@ -9,7 +9,7 @@
 //	switch kv.Commit(t) {
 //	case kv.Committed: // "alice" still had the value that Get saw, and now has the new one
 //	case kv.Failed:    // nothing was written
-//	case kv.Unknown:   // written or not
+//	case kv.Unknown:   // in doubt: written, or will be, or never
 //	}
 //
 // A transaction is optimistic. Get reads the database when it is called. Put and Delete only
@@ -20,9 +20,10 @@
 //
 // It is trusted, with package store, which does the work. Proofs use the model in
 // Wandler/Kv/Impl.lean instead of this code, so this code, with the database behind it, must do
-// nothing the model does not allow. The model is
-// generous: Get and Commit may fail or wait forever, and after Unknown the writes may have been
-// made or not. What it asks of the database is in the comment of store.Store.
+// nothing the model does not allow. The model is generous: Get and Commit may fail or wait
+// forever, and after Unknown, or when the process dies in a Commit, the database may commit the
+// transaction at any later moment, or never. What it asks of the database is in the comment of
+// store.Store.
 //
 // Transactions are numbers, and tables, keys and values are strings, so that all are plain
 // values in the proofs.
@@ -37,8 +38,8 @@ const (
 	// Committed: every key that the transaction read still had the value that it saw, and the
 	// writes were made, at one moment.
 	Committed uint64 = store.Committed
-	// Unknown: either as Committed, or nothing was written. A transaction that writes nothing
-	// never ends so.
+	// Unknown: the transaction is in doubt. It was committed as for Committed, or will be at
+	// some later moment, or never. A transaction that writes nothing never ends so.
 	Unknown uint64 = store.Unknown
 )
 
@@ -77,11 +78,9 @@ func Delete(t uint64, table string, key string) {
 
 // Commit ends the transaction t and returns Committed, Failed or Unknown.
 //
-// After Unknown the writes may still be made later, when the database gets to them. Nothing
-// that this process learns from the database after that could be explained by a step that
-// happened before Commit returned. So from then on every Get and Commit of this process fails
-// without asking the database, and the program should end: a new process starts with whatever
-// the database then holds.
+// After Unknown the transaction is in doubt: the database may still commit it, when it gets to
+// it. Later transactions, of this process or of the next one after a crash, see the database
+// with or without its writes.
 func Commit(t uint64) uint64 {
 	return client.Commit(t)
 }

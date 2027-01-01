@@ -11,7 +11,8 @@ const (
 	// Committed: every key that the transaction read still had the value that it saw, and the
 	// writes were made, at one moment.
 	Committed uint64 = 1
-	// Unknown: either as Committed, or nothing was written. A transaction that writes nothing
+	// Unknown: the transaction is in doubt. It was committed as for Committed, or will be at
+	// some later moment, once, or never. A transaction that writes nothing
 	// never ends so.
 	Unknown uint64 = 2
 )
@@ -48,9 +49,8 @@ type Store interface {
 	// the writes are one step. Otherwise it returns Failed and writes nothing.
 	//
 	// Failed means that nothing was written and nothing will be. If the Store cannot tell, it
-	// returns Unknown: then the step happened as for Committed, once, or will never happen. It
-	// may happen after the return, which is why a Client stops using the database after an
-	// Unknown (see Client.Commit).
+	// returns Unknown: then the step happens as for Committed, once, now or at any later
+	// moment, or never. A Store that returns from Commit without knowing must return Unknown.
 	Commit(reads []Read, writes []Write) uint64
 }
 
@@ -64,11 +64,10 @@ type txn struct {
 
 // A Client builds transactions on a Store. Package kv has one.
 type Client struct {
-	mu     sync.Mutex
-	store  Store
-	last   uint64 // the last number given out
-	open   map[uint64]*txn
-	broken bool // a Commit returned Unknown
+	mu    sync.Mutex
+	store Store
+	last  uint64 // the last number given out
+	open  map[uint64]*txn
 }
 
 // NewClient returns a Client without a database: every Get and Commit fails.
@@ -81,7 +80,6 @@ func (c *Client) Use(s Store) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.store = s
-	c.broken = false
 }
 
 // Begin starts a transaction.
@@ -93,17 +91,14 @@ func (c *Client) Begin() uint64 {
 	return c.last
 }
 
-// find returns the transaction t, or nil if there is none, and the database, or nil if it is
-// not to be used. With end it also ends the transaction.
+// find returns the transaction t, or nil if there is none, and the database, or nil if there
+// is none. With end it also ends the transaction.
 func (c *Client) find(t uint64, end bool) (*txn, Store) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	x := c.open[t]
 	if end {
 		delete(c.open, t)
-	}
-	if c.broken {
-		return x, nil
 	}
 	return x, c.store
 }
@@ -142,10 +137,9 @@ func (c *Client) Write(t uint64, w Write) {
 
 // Commit ends the transaction t and returns Committed, Failed or Unknown.
 //
-// After Unknown the writes may still be made later, when the database gets to them. Nothing
-// that this process learns from the database after that could be explained by a step that
-// happened before Commit returned. So from then on every Get and Commit fails without asking
-// the database.
+// After Unknown the transaction is in doubt: the database may still commit it, when it gets to
+// it. Later calls, of this process or of the next one after a crash, see the database with or
+// without its writes.
 func (c *Client) Commit(t uint64) uint64 {
 	x, s := c.find(t, true)
 	if x == nil {
@@ -163,9 +157,6 @@ func (c *Client) Commit(t uint64) uint64 {
 	if outcome == Failed || len(x.writes) == 0 {
 		return Failed
 	}
-	c.mu.Lock()
-	c.broken = true
-	c.mu.Unlock()
 	return Unknown
 }
 
