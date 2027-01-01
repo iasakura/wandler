@@ -3,11 +3,11 @@
 translate = ["!*"]
 imports = ["!*"]
 trusted = ["Listen", "CloseListener", "Accept", "Read", "SetReadDeadline",
-  "SetIdleTimeout", "Write", "RemoteAddr", "Close", "Dial", "ReadDialed", "WriteDialed",
-  "CloseDialed"]
+  "SetIdleTimeout", "Write", "RemoteAddr", "Close", "Dial", "ReadDialed",
+  "EndedDialed", "LimitDialed", "WriteDialed", "CloseDialed"]
 
 [[skip]]
-names = ["mu", "last", "listeners", "conns", "dialed"]
+names = ["mu", "last", "listeners", "conns", "dialed", "deadlines", "ended"]
 reason = """
 The tables from numbers to sockets, used only by this package's trusted functions. Initializing them
 makes empty maps: it terminates, cannot panic, and nothing else can observe it.

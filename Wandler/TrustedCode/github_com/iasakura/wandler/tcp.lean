@@ -3,8 +3,8 @@ Trusted Go model of `github.com/iasakura/wandler/tcp`: each function is the oper
 extension (`Wandler/Net/Impl.lean`) with its name, except `CloseListener`, `SetReadDeadline` and
 `SetIdleTimeout`.
 `tcp/tcp.go` must do nothing that this model does not allow; its header says what that leaves it.
-The last four functions, of `tcp/dial.go`, are the operations of another extension
-(`Wandler/Dial/Impl.lean`).
+The functions from `Dial` on, of `tcp/dial.go`, are the operations of another extension
+(`Wandler/Dial/Impl.lean`), except `EndedDialed` and `LimitDialed`.
 -/
 module
 
@@ -59,6 +59,14 @@ def Dial.impl : val := λ: "addr", ExternalOp dialExt.name "Dial" "addr"
 
 /-- Type: func(uint64, uint64) (string, bool) -/
 def ReadDialed.impl : val := λ: "c" "max", ExternalOp dialExt.name "Read" ("c", "max")
+
+/-- Any answer: the history does not have the end of what the other server sends.
+Type: func(uint64) bool -/
+def EndedDialed.impl : val := λ: "c", ArbitraryInt =⟨go.uint64⟩ #(W64 0)
+
+/-- It does nothing that the model could show: `ReadDialed` and `WriteDialed` may fail at any time.
+Type: func(uint64, uint64) -/
+def LimitDialed.impl : val := λ: "c" "seconds", #()
 
 /-- Type: func(uint64, string) bool -/
 def WriteDialed.impl : val := λ: "c" "data", ExternalOp dialExt.name "Write" ("c", "data")
