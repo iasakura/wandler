@@ -13,7 +13,8 @@
 //	docsdb -driver pgx -dsn postgres://localhost/docs -numbered
 //
 // Wandler/Examples/DocsDbServer.lean has theorems about every run of this program, whatever the
-// database holds when it starts.
+// database holds when it starts. Wandler/Examples/DocsDbNodes.lean has the same theorems about
+// several processes of it that use one database, which a database in memory is not.
 package main
 
 import (

@@ -69,18 +69,25 @@ func (f *flaky) nextCommit(outcome uint64) {
 // body, and the cookie that was set.
 func start(t *testing.T, newToken func() string, stop func()) (*flaky, func(method, path, token, body string) (int, string, string)) {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
 	db := &flaky{Memory: store.NewMemory(), next: store.Committed}
 	db.Set("passwords", "alice", "a-secret")
 	db.Set("passwords", "bob", "b-secret")
 	db.Set("contents", "plan", "the plan")
 	db.Set("readers/plan", "alice", "")
 	kv.Use(db)
+	return db, serve(t, newToken, stop)
+}
+
+// serve starts a server on the database that package kv uses. It returns a function that sends a
+// request to this server and returns the status, the body, and the cookie that was set.
+func serve(t *testing.T, newToken func() string, stop func()) func(method, path, token, body string) (int, string, string) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
 	go wandler.Serve(tcp.AddListener(l), docsdb.New(newToken, stop), wandler.Config{})
-	return db, func(method, path, token, body string) (int, string, string) {
+	return func(method, path, token, body string) (int, string, string) {
 		t.Helper()
 		req, err := http.NewRequest(method, "http://"+l.Addr().String()+path, strings.NewReader(body))
 		if err != nil {
@@ -175,6 +182,38 @@ func TestDocs(t *testing.T) {
 	check("GET", "/docs/plan", alice, "", 403, no)
 	if got, found, _ := db.Memory.Get("sessions", alice); got != "" || !found {
 		t.Errorf("after the logout, the session of alice is %q, %v", got, found)
+	}
+}
+
+// Two servers that use one database are one server for their clients: what a client did at one
+// of them holds at the other. Here they are in one process and use the database of package kv,
+// as two processes use one database.
+func TestTwoServers(t *testing.T) {
+	_, first := start(t, rand.Text, unexpected(t))
+	second := serve(t, rand.Text, unexpected(t))
+
+	_, _, alice := first("POST", "/login/alice", "", "a-secret")
+	if status, body, _ := second("GET", "/docs/plan", alice, ""); status != 200 || body != "the plan" {
+		t.Fatalf("read at the other server: %d %q", status, body)
+	}
+	_, _, bob := second("POST", "/login/bob", "", "b-secret")
+	if alice == "" || bob == "" || alice == bob {
+		t.Fatalf("tokens %q, %q", alice, bob)
+	}
+	if status, _, _ := second("POST", "/share/plan", alice, "bob"); status != 200 {
+		t.Fatalf("share at the other server: %d", status)
+	}
+	if status, body, _ := first("GET", "/docs/plan", bob, ""); status != 200 || body != "the plan" {
+		t.Fatalf("read after the share at the other server: %d %q", status, body)
+	}
+	if status, _, _ := second("POST", "/logout", alice, ""); status != 200 {
+		t.Fatalf("logout at the other server: %d", status)
+	}
+	if status, _, _ := first("GET", "/docs/plan", alice, ""); status != 403 {
+		t.Errorf("read after the logout at the other server: %d", status)
+	}
+	if status, _, _ := second("GET", "/docs/plan", alice, ""); status != 403 {
+		t.Errorf("read after the logout: %d", status)
 	}
 }
 

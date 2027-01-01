@@ -106,6 +106,7 @@ of these relations that Wandler supports.
 | The handlers of the same application with all its data in a database (`examples/docsdb/`) follow the same model, for any database and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model, with a `Content-Type` where its responses have none, and the responses to `HEAD` requests sent without their bodies (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` and `App.adequacy_snapshot` in `Wandler/SnapKv/Adequacy.lean` for a program that also uses a database, and `App.adequacy_clock` in `Wandler/App/ClockAdequacy.lean` for one that uses the clock) | proved |
 | The same for a server that crashes and starts again, if the state of its model is in the database: the history of all its runs together is what clients see of one of the model (`App.adequacy_database_crash`, from `goose_crash_invariance` in `Wandler/App/CrashInvariance.lean`) | proved |
+| The same for several servers that all use one database, each of which may crash and start again: the history of all of them together is what clients see of one of the model (`App.adequacy_database_nodes` in `Wandler/Kv/Nodes.lean`, from `goose_dist_crash_invariance` in `Wandler/App/NodesInvariance.lean`) | proved |
 | A model with smaller actions has only histories of a model whose actions they carry out (`produces_of_implements` in `Wandler/App/Layers.lean`) | proved |
 | A database with snapshot isolation as a model: transactions that write every key they read, tried again a limited number of times, are single actions that may fail (`Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`). Others need not be (write skew, `Wandler/Examples/WriteSkew.lean`). A commit whose outcome the database does not tell, and a read that fails, are in the model | proved |
 | The example application over such a database has only histories of its model, so the theorems about authentication, authorization and revocation hold for it (`Wandler/Examples/DocsSnapshot.lean`, and with the tables of `examples/docsdb` `Wandler/Examples/DocsSnap.lean`). A transaction that reads the token and does not write it back gives a history that the model does not have (`Wandler/Examples/DocsWriteSkew.lean`) | proved |
@@ -113,6 +114,7 @@ of these relations that Wandler supports.
 | The handlers of the same application on that database (`examples/docssnap/`) run the transactions of the model, each tried up to four times (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsSnapProof.lean`) | proved |
 | **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is what clients see of a history of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
 | **Every execution of the program `cmd/docsdb`, with any number of crashes and restarts**, whatever its database holds when it first starts: the same, for the model with the passwords, documents, readers and sessions that the database holds then (`Wandler/Examples/DocsDbServer.lean`) | proved |
+| **Every execution of several processes of `cmd/docsdb` that use one database**, each with any number of crashes and restarts: the same, for the history of all of them together. So a login at one of them counts at the others, and so does a logout (`Wandler/Examples/DocsDbNodes.lean`) | proved |
 | **Every execution of the program `cmd/docssnap`**, whose database has snapshot isolation: the same, without crashes (`Wandler/Examples/DocsSnapServer.lean`) | proved |
 | What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
 | **Every execution of the program `cmd/expiry`**, which stops showing its document by itself: the same as for `cmd/docs`, and after a response that says that the document is gone, every request that arrives is told the same (`Wandler/Examples/ExpiryServer.lean`) | proved |
@@ -185,7 +187,9 @@ for which route gets a request, `Wandler/Http/Routes.lean`. For the program, rea
 `Wandler/App/Adequacy.lean` and the last section of `Wandler/Examples/DocsServer.lean`. For the
 database, read `Wandler/Kv/Impl.lean`, the statements of `wp_kvCommit` in `Wandler/Kv/Specs.lean`
 and `App.wp_commitTxn` in `Wandler/Kv/App.lean`, `Stores` in `Wandler/Examples/DocsDb.lean`, and the
-last section of `Wandler/Examples/DocsDbServer.lean`. For the database with snapshot isolation, read
+last section of `Wandler/Examples/DocsDbServer.lean`. For several servers with one database, read
+`DbNodesExecution` in `Wandler/Kv/Nodes.lean` and `Wandler/Examples/DocsDbNodes.lean`. For the
+database with snapshot isolation, read
 `Snapshot.Step` and the statement of `Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`,
 `Wandler/SnapKv/Impl.lean`, the transactions in `Wandler/Examples/DocsSnap.lean`, and the last
 section of `Wandler/Examples/DocsSnapServer.lean`. For the clock, read `Wandler/App/Clock.lean`,
@@ -274,6 +278,16 @@ gone, and a transaction that was being committed may still be committed later. T
 about crashes are for a server that keeps the state of its model in the database of `kv/`. For one
 that keeps it in memory, as `cmd/docs`, the model would have to go back to its start. For the
 database of `snapkv/` they are not proved.
+
+Several servers that use one database are in the models too: each has its own memory and its own
+connections, and they share the database and the order in which things happen. The theorems ask
+what those about crashes ask, that the state of the model is in the database of `kv/`, and the
+database must then be strict serializable across the connections of all the servers. Two
+processes of `cmd/docsdb` without `-driver` are not this: each has its own database in memory.
+What sends the clients to the servers is not in the model. A load balancer that sends a request
+again to another server, when the first did not answer, sends another request: the model may act
+on both. `cmd/docsdb` listens on one fixed address, so two of them need two machines, or two
+network namespaces.
 
 For a program that uses the database with snapshot isolation, instead: that `snapkv/` and the
 database behind it do nothing that `Wandler/SnapKv/Impl.lean` does not allow, and for

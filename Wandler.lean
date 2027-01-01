@@ -20,6 +20,7 @@ import Wandler.App.Clock
 import Wandler.App.ClockAdequacy
 import Wandler.App.Contract
 import Wandler.App.Mux
+import Wandler.Examples.DocsDbNodes
 import Wandler.Examples.DocsDbProof
 import Wandler.Examples.DocsDbServer
 import Wandler.Examples.DocsEnvironment
