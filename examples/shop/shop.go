@@ -47,8 +47,9 @@
 //	passwords         NAME     a text that the password of the user NAME fits (package secret), and not the
 //	                           password itself
 //	tenants           NAME     the tenant that the user NAME belongs to
-//	sessions          TOKEN    "ENDS NAME": the time when the session of NAME will be over, in seconds
-//	                           since the start of 1970; "" if it has ended
+//	sessions          DIGEST   "ENDS NAME": the time when the session of NAME will be over, in seconds
+//	                           since the start of 1970; "" if it has ended. DIGEST is that of the token of the
+//	                           session (secret.Digest), and the token itself is not kept
 //	amounts/TENANT    KEY      the amount of the order KEY of TENANT
 //	states/TENANT     KEY      its state: "placed", "paid" or "declined"
 //	unsettled         "KEY TENANT"   nothing: the row is there as long as the order is "placed"
@@ -327,6 +328,7 @@ func (s *Server) transact(f func(t uint64) bool) bool {
 
 func (s *Server) login(w *wandler.ResponseWriter, user string, password string, now uint64) {
 	token := s.newToken()
+	digest := secret.Digest(token)
 	isRight := false
 	committed := s.transact(func(t uint64) bool {
 		stored, isUser := kv.Get(t, "passwords", user)
@@ -335,11 +337,11 @@ func (s *Server) login(w *wandler.ResponseWriter, user string, password string, 
 		if !isRight {
 			return true
 		}
-		_, isUsed := kv.Get(t, "sessions", token)
+		_, isUsed := kv.Get(t, "sessions", digest)
 		if isUsed {
 			return false
 		}
-		kv.Put(t, "sessions", token, wandler.FormatUint(now+s.lifetime)+" "+user)
+		kv.Put(t, "sessions", digest, wandler.FormatUint(now+s.lifetime)+" "+user)
 		return true
 	})
 	if !committed {
@@ -359,7 +361,7 @@ func (s *Server) logout(w *wandler.ResponseWriter, token string, now uint64) {
 	committed := s.transact(func(t uint64) bool {
 		_, found = userOf(t, token, now)
 		if found {
-			kv.Put(t, "sessions", token, "")
+			kv.Put(t, "sessions", secret.Digest(token), "")
 		}
 		return true
 	})
@@ -377,14 +379,15 @@ func (s *Server) logout(w *wandler.ResponseWriter, token string, now uint64) {
 // userOf reads, in the transaction t, who has the session token at the time now. If the session is over,
 // userOf ends it: from the commit of t on it is over for every server, whatever their clocks show.
 func userOf(t uint64, token string, now uint64) (string, bool) {
-	session, _ := kv.Get(t, "sessions", token)
+	digest := secret.Digest(token)
+	session, _ := kv.Get(t, "sessions", digest)
 	digits, user, isOpen := wandler.Cut(session, ' ')
 	if !isOpen {
 		return "", false
 	}
 	ends, _ := wandler.ParseUint(digits, 1<<64-1)
 	if ends <= now {
-		kv.Put(t, "sessions", token, "")
+		kv.Put(t, "sessions", digest, "")
 		return "", false
 	}
 	return user, true

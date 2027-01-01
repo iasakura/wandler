@@ -76,8 +76,9 @@ INSERT INTO kv VALUES
 SQL
 ```
 
-The tokens of the sessions are in the table as they are. Who can read the table, or a backup of it, can use
-the sessions that have not ended. So let only the nodes read it.
+Of a session the table has the digest of its token, and not the token. So who reads the table, or a backup of
+it, finds no password and no token in it. But a password that is short or common can be found by
+trying, and the orders are there as they are. So let only the nodes read the table.
 
 Start the nodes. `cmd/provider` stands in for the provider, and charges nobody.
 
@@ -200,7 +201,7 @@ the words of databases: strict serializable and durable. It has no other program
 | `max_connections` | more than `connections` × nodes, with room for other programs | see below |
 | `lock_timeout` | for the role of the service, some seconds | a transaction that waits longer fails. If each of its four tries does, the client gets a 503. Without it, a request can wait as long as somebody holds a lock |
 | `statement_timeout` | `0` for the role of the service | a node **ends** if its commit takes longer: it cannot know whether the commit happened |
-| `log_min_error_statement` | `panic` for the role of the service | otherwise the log of PostgreSQL has the statements that failed, and these have tokens, in hexadecimal |
+| `log_min_error_statement` | `panic` for the role of the service | otherwise the log of PostgreSQL has the statements that failed, and these have orders and the names of users, in hexadecimal |
 | `log_lock_waits` | `on` | the log says when a transaction waits for longer than a second |
 | `tcp_keepalives_idle` | some minutes | PostgreSQL then notices a computer that is gone, and frees its connections |
 
@@ -495,13 +496,14 @@ The newer nodes may run meanwhile: a row for an order that is settled does no ha
 it. `nodes_correct` is for a database in which every order that waits has its row, so it holds for the
 nodes that start after this.
 
-### From a version that keeps the passwords as they are
+### From a version that keeps passwords and tokens as they are
 
-`cmd/shop` once had the password itself in the table `passwords`. To a node of this version, such a row
-fits no password, and the user gets a 403. And a node of the older version takes the new text itself for the
-password. So the two must not run together, and no older node may start again afterwards.
+`cmd/shop` once had the password itself in the table `passwords`, and the token itself in `sessions`. To a node of
+this version, such a row fits no password, and no session has such a token: the user gets a 403. And a
+node of the older version takes the new text itself for the password, and the digest for the token. So the
+two must not run together, and no older node may start again afterwards.
 
-Stop all nodes. Then replace the passwords:
+Stop all nodes. Then replace the passwords and the tokens. A token has 32 bytes, and its digest 64:
 
 ```sh
 psql "$DSN" -qAtF , -c "SELECT encode(k, 'hex'), encode(v, 'hex') FROM kv
@@ -511,6 +513,8 @@ psql "$DSN" -qAtF , -c "SELECT encode(k, 'hex'), encode(v, 'hex') FROM kv
     echo "UPDATE kv SET v = '$stored' WHERE tab = 'passwords' AND k = decode('$user', 'hex');"
   done > passwords.sql &&
 psql "$DSN" -q1 -v ON_ERROR_STOP=1 -f passwords.sql &&
+psql "$DSN" -c "UPDATE kv SET k = convert_to(encode(sha256(k), 'hex'), 'UTF8')
+  WHERE tab = 'sessions' AND length(k) = 32" &&
 psql "$DSN" -c 'VACUUM FULL kv'
 ```
 
@@ -519,9 +523,9 @@ Then start the new nodes. The users keep their passwords, and sessions and order
 
 * A user whose password was empty cannot be converted: the first part stops there, and changes nothing. Give the
   user another password first.
-* `VACUUM FULL` writes the table again without the old rows. The old passwords are still in backups, in the
-  archive of the write-ahead log, and maybe in the log of PostgreSQL. If others can read these, let the users choose
-  new passwords.
+* `VACUUM FULL` writes the table again without the old rows. The old passwords and tokens are still in backups, in
+  the archive of the write-ahead log, and maybe in the log of PostgreSQL. If others can read these, let the users
+  choose new passwords, and [remove all sessions](#changes-by-hand).
 * There is no way back to the older version but to give all users new passwords.
 
 ### When all nodes have to stop
@@ -540,8 +544,8 @@ These cannot be changed one node at a time:
 
 * **`lifetime`.** A session keeps the end that it got at its login. With two lifetimes the theorems
   about the end of sessions say nothing.
-* **A version that keeps the passwords as they are**, [see
-  above](#from-a-version-that-keeps-the-passwords-as-they-are).
+* **A version that keeps passwords and tokens as they are**, [see
+  above](#from-a-version-that-keeps-passwords-and-tokens-as-they-are).
 * **The Store**, `-postgres=true` or `-numbered=true`. A node with the other one does not start.
 * **The table or the database.** Nodes with different tables are different shops.
 
@@ -631,7 +635,7 @@ describe. For each of these assumptions:
 | The clocks are at most `skew` seconds wrong (`ClocksWithin`) | Who runs the computers: NTP, and a look at `shop-time` | Only `no_order_after_lifetime` is lost |
 | The bytes at the nodes are those of the clients | Who runs the proxy and the network: TLS for clients, and no other way to the nodes | The theorems hold for what the nodes see. Somebody in between can read tokens and change orders |
 | The provider charges an order once at most, and answers the same when it is asked again | The provider. No theorem says it: they say that it is asked with the same bytes | An order is charged twice |
-| Nobody can guess a token | Go's `crypto/rand`. No theorem says it | Who guesses a token is that user |
+| Nobody can guess a token, or find another one with the same digest | Go's `crypto/rand` and `crypto/sha256`. No theorem says it | Who does is that user |
 | A password fits the text that was made from it, and another one does not | Go's `crypto/pbkdf2`, and who makes the rows, with `bin/password`. No theorem says it: they say that somebody logged in with a password that fits | Who sends another password that fits is that user |
 | Go, the operating system, the driver pgx and PostgreSQL do what the models say | Who chooses their versions. The list is in the section [Limits](../README.md#limits) of the README | Nothing is sure |
 
@@ -683,7 +687,7 @@ trusted is in the log: `tcp: ADDRESS:` and the reason.
 All blocks of commands above were taken from this file and run in their order, with PostgreSQL
 17.12, HAProxy 2.8.30 and Go 1.27.4 on Linux. The unit was checked with `systemd-analyze verify`,
 and not run: where this document says what happens when nodes are started again, a loop in a shell
-did that. The limit on logins was tried with HAProxy, and the change of the passwords on a table that a
+did that. The limit on logins was tried with HAProxy, and the change of passwords and tokens on a table that a
 node of the older version had used. The advice about PgBouncer, and about a standby on another computer, was not tried.
 
 `scripts/demo-shop.sh` and `scripts/update-shop.sh` start PostgreSQL, a provider and two nodes, and

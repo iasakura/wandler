@@ -356,6 +356,7 @@ theorem wp_userOf (t : w64) (token : GoString) (now : w64) :
         kvTxn t txn ∗ ⌜Shop.FindsUser settings txn token (uint.nat now) user⌝ }} := by
   wp_start as ⟨#Hdb, #Hcalls, #Happ, Ht⟩
   wp_auto
+  wp_apply secret.wp_Digest
   rw [show (go!"sessions" : GoString) = ascii "sessions" from rfl]
   wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %row Ht
   have noUser : (PairV #(go!"") #false : val) =
@@ -436,10 +437,12 @@ theorem wp_login (s w : Loc) (user password : GoString) (now : w64) (Hnow : uint
   wp_auto
   unfold examples.docs.isTokenSource
   wp_apply HnewToken as %token %Htoken
+  wp_apply secret.wp_Digest
   ipersist user
   ipersist password
   ipersist now
   ipersist token
+  ipersist digest
   ipersist s
   ihave Hfound : (∃ isRight : Bool, isRight_ptr ↦ isRight : IProp GF) $$ [isRight]
   · iexists _
@@ -607,6 +610,7 @@ theorem wp_logout (s w : Loc) (token : GoString) (now : w64) :
     | some user =>
       simp only [Option.isSome_some]
       wp_auto
+      wp_apply secret.wp_Digest
       rw [show (go!"sessions" : GoString) = ascii "sessions" from rfl]
       wp_apply kv.wp_Put $$ [$Ht] as Ht
       iapply HΨ $$ %true %_
