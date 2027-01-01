@@ -315,10 +315,17 @@ theorem settledResult_of_ne {text : Bytes} (notPaid : text ≠ ascii "paid")
   · next h => split at h <;> cases h
   · rfl
 
+theorem settledResult_cases (text : Bytes) :
+    (∃ outcome : Outcome, settledResult text = .settled outcome) ∨
+      settledResult text = .unavailable := by
+  unfold settledResult
+  split
+  · next outcome _ => exact .inl ⟨outcome, rfl⟩
+  · exact .inr rfl
+
 theorem settledResult_ne_issued (text : Bytes) (token : Token) :
     settledResult text ≠ .issued token := by
-  unfold settledResult
-  split <;> exact fun h => nomatch h
+  rcases settledResult_cases text with ⟨outcome, h⟩ | h <;> rw [h] <;> exact fun h => nomatch h
 
 /-- Another request has settled the order before. -/
 theorem commits_settleAgain {tenant : TenantName} {key : OrderKey} {outcome : Outcome}

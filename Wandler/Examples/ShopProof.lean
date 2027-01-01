@@ -104,6 +104,16 @@ theorem isServer_newToken (s : Loc) :
   iexists server
   iframe #
 
+theorem isServer_provider (s : Loc) :
+    ⊢ isServer (GF := GF) settings initial names s -∗
+      ∃ server : Server, s ↦□ server ∗ ⌜server.provider' = ascii "localhost:8081"⌝ := by
+  iintro #Hserver
+  unfold isServer
+  iNamed Hserver
+  iexists server
+  iframe #
+  ipureintro; exact Hprovider
+
 /-! ## Responses -/
 
 theorem response_valid (result : Shop.Result)
