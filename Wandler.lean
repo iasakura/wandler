@@ -38,6 +38,7 @@ import Wandler.Examples.ExpiryServer
 import Wandler.Examples.FirstServer
 import Wandler.Kv.ServerAll
 import Wandler.Examples.GateServer
+import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.shop
 import Wandler.Examples.TicketsHistory
 import Wandler.Examples.TicketsProof
 import Wandler.Examples.TicketsServer
