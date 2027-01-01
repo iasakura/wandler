@@ -749,9 +749,9 @@ theorem Sends.unique (unique : hpack.Unique) {state next next' : State hpack.Tab
       rw [isOldest] at isOldest'
       cases isOldest'
       exact ⟨rfl, rfl⟩
-  | responseHead started isStream isNone isBlock isResponse =>
+  | responseHead started isStream isNone arrived isBlock isResponse =>
     cases h' with
-    | responseHead started' isStream' isNone' isBlock' isResponse' =>
+    | responseHead started' isStream' isNone' arrived' isBlock' isResponse' =>
       obtain ⟨rfl, rfl⟩ := unique isBlock isBlock'
       rw [isStream] at isStream'
       cases isStream'
@@ -764,9 +764,9 @@ theorem Sends.unique (unique : hpack.Unique) {state next next' : State hpack.Tab
       cases isStream'
       cases isResponse.unique isResponse'
       exact ⟨rfl, rfl⟩
-  | content started isStream isOpen fitsStream fits =>
+  | content started isStream isOpen arrived fitsStream fits =>
     cases h' with
-    | content started' isStream' isOpen' fitsStream' fits' =>
+    | content started' isStream' isOpen' arrived' fitsStream' fits' =>
       rw [isStream] at isStream'
       cases isStream'
       rw [isOpen] at isOpen'

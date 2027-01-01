@@ -587,7 +587,12 @@ def dataLength (data : Bytes) (padding : Option Bytes) : Nat :=
 
 /-- Which pieces a server may send, and what they do: the next state, and the stream whose response
 the piece completes, with the response. Wandler's server sends less than the RFC allows: see the
-end of this file. -/
+end of this file.
+
+A response is sent on a stream whose request has arrived (`RequestState.Arrived`). The RFC lets a
+server answer before the request has ended (8.1). Wandler's server does not: a handler is called
+with the whole request. After a stream error, a server sends RST_STREAM and nothing else on the
+stream (5.4.2). -/
 inductive Sends : State hpack.Table → Piece → State hpack.Table → Option (Nat × Response) → Prop
   /-- 3.4: "The server connection preface consists of a potentially empty SETTINGS frame
   (Section 6.5) that MUST be the first frame the server sends in the HTTP/2 connection." Wandler's
@@ -609,15 +614,14 @@ inductive Sends : State hpack.Table → Piece → State hpack.Table → Option (
       {fields : List Field} {encoder : hpack.Table} :
       state.serverStarted = true →
       state.streams identifier = some stream → stream.response = .none →
+      stream.request.Arrived →
       hpack.IsFieldBlock state.encoderLimit state.encoder block fields encoder →
       (∃ content response, IsResponse fields content response) →
       Sends state (.block identifier false block)
         ({ state with encoder }.setStream identifier
           (some { stream with response := .started fields [] }))
         none
-  /-- 8.1: the same with END_STREAM: a response without content. The RFC lets a server answer
-  before the request has ended. Wandler's server does not: a handler is called with the whole
-  request, so a response leaves only after its request has arrived. -/
+  /-- 8.1: the same with END_STREAM: a response without content. -/
   | responseWithoutContent {state : State hpack.Table} {identifier : Nat} {stream : Stream}
       {block : Bytes} {fields : List Field} {encoder : hpack.Table} {response : Response} :
       state.serverStarted = true →
@@ -637,6 +641,7 @@ inductive Sends : State hpack.Table → Piece → State hpack.Table → Option (
       {padding : Option Bytes} {fields : List Field} {content : Bytes} :
       state.serverStarted = true →
       state.streams identifier = some stream → stream.response = .started fields content →
+      stream.request.Arrived →
       (dataLength data padding : Int) ≤ stream.window →
       (dataLength data padding : Int) ≤ state.window →
       Sends state (.frame (.data identifier false data padding))
@@ -647,8 +652,7 @@ inductive Sends : State hpack.Table → Piece → State hpack.Table → Option (
         none
   /-- 8.1: "An HTTP response is complete after the server sends … a frame with the END_STREAM flag
   set". 6.9.1: "Frames with zero length with the END_STREAM flag set (that is, an empty DATA
-  frame) MAY be sent if there is no available space in either flow-control window." As above, the
-  response of Wandler's server leaves only after its request has arrived. -/
+  frame) MAY be sent if there is no available space in either flow-control window." -/
   | lastContent {state : State hpack.Table} {identifier : Nat} {stream : Stream} {data : Bytes}
       {padding : Option Bytes} {fields : List Field} {content : Bytes} {response : Response} :
       state.serverStarted = true →

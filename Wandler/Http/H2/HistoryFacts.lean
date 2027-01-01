@@ -681,7 +681,7 @@ theorem Tracks.sends {connection : Conn} {state next : State hpack.Table} {piece
   cases sends with
   | settings => exact Tracks.silent (old.same (Nat.le_refl _) rfl)
   | settingsAck started isOldest => exact Tracks.silent (old.same (Nat.le_refl _) rfl)
-  | responseHead started isStream isNone isBlock isResponse =>
+  | responseHead started isStream isNone arrived isBlock isResponse =>
     exact Tracks.silent (old.changed isStream rfl rfl (fun _ _ isStarted => ⟨_, _, isStarted⟩) id
       (fun ended => by rw [isNone] at ended; cases ended))
   | responseWithoutContent started isStream isNone arrived isBlock isResponse =>
@@ -693,7 +693,7 @@ theorem Tracks.sends {connection : Conn} {state next : State hpack.Table} {piece
     have ended := old.respondedOver _ _ responded isStream
     rw [isNone] at ended
     cases ended
-  | content started isStream isOpen fitsStream fitsConnection =>
+  | content started isStream isOpen arrived fitsStream fitsConnection =>
     exact Tracks.silent (old.changed isStream rfl rfl (fun _ _ isStarted => ⟨_, _, isStarted⟩) id
       (fun ended => by rw [isOpen] at ended; cases ended))
   | lastContent started isStream isOpen arrived fits isResponse =>
