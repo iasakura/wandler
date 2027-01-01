@@ -653,6 +653,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   skipQuoted_unfold : FuncUnfold skipQuoted [] skipQuoted.impl
   isFieldByte_unfold : FuncUnfold isFieldByte [] isFieldByte.impl
   orDefault_unfold : FuncUnfold orDefault [] orDefault.impl
+  Cut_unfold : FuncUnfold Cut [] Cut.impl
   unixTime_unfold : FuncUnfold unixTime [] unixTime.impl
   dateLine_unfold : FuncUnfold dateLine [] dateLine.impl
   httpDate_unfold : FuncUnfold httpDate [] httpDate.impl
@@ -802,6 +803,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.skipQuoted_unfold
   Assumptions.isFieldByte_unfold
   Assumptions.orDefault_unfold
+  Assumptions.Cut_unfold
   Assumptions.unixTime_unfold
   Assumptions.dateLine_unfold
   Assumptions.httpDate_unfold

@@ -73,8 +73,10 @@ theorem pending_ne_orderLine (order : Order) : ascii "pending\n" ≠ order.line 
 
 theorem Refused.silent {response : Response} (refused : Refused response) :
     response.body ∈ silentBodies := by
-  simp only [Refused, List.mem_cons, List.not_mem_nil, or_false] at refused
-  rcases refused with rfl | rfl | rfl <;> decide
+  obtain ⟨refusal, mem, -, same⟩ := refused
+  rw [same]
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl | rfl <;> decide
 
 theorem TakesNoAction.silent {response : Response} (noAction : TakesNoAction response) :
     response.body ∈ silentBodies := by
@@ -127,33 +129,40 @@ theorem answer_tells (serves : Serves settings provider history exchanges)
     cases Procedure.Follows.of_respond reaches
     exact silent noAction.silent
   | @place key asks =>
-    have isPlace : IsPlace request key := ⟨asks.1, asks.2.1, asks.2.2.1⟩
+    have isPlace : IsPlace request key := ⟨(asks 0).1, (asks 0).2.1, (asks 0).2.2.1⟩
     cases place_answered run wf' arrived isPlace.1 isPlace.2.1 isPlace.2.2 sent' with
     | refused refused => exact silent refused.silent
-    | conflict _ _ => exact silent (by decide)
+    | conflict _ _ => exact silent (by simp [Result.responseAt, Result.response, silentBodies])
     | pending _ =>
-      exact .placed (early arrived) isPlace (by rw [status]; simp [Result.response]) fun order =>
+      exact .placed (early arrived) isPlace
+        (by rw [status]; simp [Result.responseAt, Result.response]) fun order =>
         body ▸ pending_ne_orderLine order
-    | @settled _ _ outcome _ _ _ | @settles _ _ outcome _ _ =>
-      refine .placed (early arrived) isPlace (by rw [status]; cases outcome <;> decide) fun order =>
+    | @settled _ _ _ outcome _ _ _ | @settles _ _ _ outcome _ _ =>
+      refine .placed (early arrived) isPlace
+        (by rw [status]; cases outcome <;> simp [Result.responseAt, Result.response]) fun order =>
         body ▸ ?_
       have differs := line_ne_orderLine outcome order
       cases outcome <;> exact differs
   | @once action asks notPlace notSettle =>
-    rcases once_answered reaches with rfl | ⟨result, stateBefore, did, rfl⟩
+    rcases once_answered reaches with rfl | ⟨now, result, stateBefore, did, rfl⟩
     · exact silent (by decide)
     obtain ⟨_, step⟩ := did.step run
+    have asks := asks now
+    have notPlace := notPlace now
+    have notSettle := notSettle now
+    generalize action now = action at asks notPlace notSettle did step
     cases step with
     | place _ _ | placeAgain _ _ | placeSettled _ _ | placeConflict _ _ _ =>
-      exact absurd rfl (notPlace _ _ _)
+      exact absurd rfl (notPlace _ _ _ _)
     | settle _ | settleAgain _ => exact absurd rfl (notSettle _ _ _)
-    | @read _ key _ order _ _ =>
+    | @read _ key _ order _ _ _ =>
       obtain ⟨method, path, -, isKey⟩ := asks
       refine .shown order (early arrived) ⟨method, path, ?_⟩ status body
       rintro rfl
       exact absurd isKey.1 (by decide)
-    | login _ _ | logout _ | readMissing _ _ | health | refused _ | unavailable =>
-      exact silent (by simp [Result.response, silentBodies])
+    | clock | login _ _ | logout _ _ | expired _ _ _ | readMissing _ _ | health | refused _
+        | unavailable =>
+      exact silent (by simp [Result.responseAt, Result.response, silentBodies])
 
 /-- An answer that tells of an order is to a `PUT` or a `GET` of an order, and it is none of the
 answers that refuse. -/

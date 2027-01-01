@@ -2,7 +2,7 @@
 The handlers of examples/shop/shop.go follow the model of `Wandler/Examples/Shop.lean`: the
 invariant of the server, and the routes that only use the database.
 
-The server keeps nothing in memory. Nobody owns the state of the model: it is in an invariant with
+A route reads the clock first (`wp_look`): the model allows any time. The server keeps nothing in memory. Nobody owns the state of the model: it is in an invariant with
 what the database holds (`ownInDatabase`), and `Shop.Stores` says how the two agree. Each handler
 takes its action at the step at which its transaction commits (`wp_commit`). If the transaction
 fails, the action has the result `unavailable`.
@@ -15,7 +15,9 @@ module
 public import Wandler.App.Mux
 public import Wandler.Examples.DocsProof
 public import Wandler.Examples.ShopTransactions
+public import Wandler.Proof.Clock
 public import Wandler.Proof.Health
+public import Wandler.Proof.Number
 public import Wandler.Service.Kv
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.shop
 
@@ -33,6 +35,7 @@ namespace github_com.iasakura.wandler.examples.shop
 
 section proof
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
+variable [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt]
 variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
@@ -77,6 +80,7 @@ def isServer (s : Loc) : IProp GF :=
   iprop(∃ (server : Server),
     "#Hs" ∷ s ↦□ server ∗
     "%Hprovider" ∷ ⌜server.provider' = provider⌝ ∗
+    "%Hlifetime" ∷ ⌜uint.nat server.lifetime' = settings.lifetime ∧ settings.lifetime < 2 ^ 63⌝ ∗
     "#HnewToken" ∷ examples.docs.isTokenSource server.newToken' ∗
     "#Hstop" ∷ isStop server.stop' ∗
     "#Hhealth" ∷ wandler.isHealth server.health' ∗
@@ -102,12 +106,14 @@ theorem isServer_db (s : Loc) :
 
 theorem isServer_newToken (s : Loc) :
     ⊢ isServer (GF := GF) settings provider initial names s -∗
-      ∃ server : Server, s ↦□ server ∗ examples.docs.isTokenSource server.newToken' := by
+      ∃ server : Server, s ↦□ server ∗ examples.docs.isTokenSource server.newToken' ∗
+        ⌜uint.nat server.lifetime' = settings.lifetime ∧ settings.lifetime < 2 ^ 63⌝ := by
   iintro #Hserver
   unfold isServer
   iNamed Hserver
   iexists server
   iframe #
+  ipureintro; exact Hlifetime
 
 theorem isServer_provider (s : Loc) :
     ⊢ isServer (GF := GF) settings provider initial names s -∗
@@ -133,17 +139,42 @@ theorem response_valid (result : Shop.Result)
   | charge _ =>
     exact ⟨⟨(by decide : 200 ≤ 202), (by decide : 202 ≤ 599), fun h => nomatch h⟩,
       fun _ h => nomatch h⟩
+  | time _ => exact (by decide : Shop.Result.unavailable.response.Valid)
   | _ => decide
 
-theorem wp_forbid (w : Loc) :
-    {{ (ownWriter w .initial : IProp GF) }} (App (Val (@! forbid)) (Val #w))
-    {{ RET #(); ownWriter w Shop.Result.refused.response }} := by
+/-- The time that a response shows is a field that a response may have. -/
+theorem timeField_valid (now : Shop.Seconds) : (Shop.timeField now).Addable ∧
+    Bytes.toLower (Shop.timeField now).name = (Shop.timeField now).name := by
+  refine ⟨⟨⟨List.cons_ne_nil _ _, rfl, ?_, trim_digits fun _ => Bytes.ofNat_digit⟩, rfl⟩, rfl⟩
+  refine List.all_eq_true.2 fun byte mem => ?_
+  have digit := Bytes.ofNat_digit mem
+  simp only [Byte.isDigit, Bool.and_eq_true, decide_eq_true_eq] at digit
+  simp only [Byte.isFieldValue, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  omega
+
+theorem responseAt_valid (result : Shop.Result) (now : Shop.Seconds)
+    (isToken : ∀ token : Shop.Token, result = .issued token → token.all Byte.isToken) :
+    (result.responseAt now).Valid := by
+  have valid := response_valid result isToken
+  refine ⟨valid.1, fun field mem => ?_⟩
+  rcases List.mem_cons.1 mem with rfl | mem
+  · exact timeField_valid now
+  · exact valid.2 field mem
+
+/-- What the response has when the clock has been read, and nothing else has been written. -/
+def timed (now : Shop.Seconds) : Response :=
+  { status := 200, fields := [Shop.timeField now], body := [] }
+
+theorem wp_forbid (w : Loc) (fields : List Wandler.Field) :
+    {{ (ownWriter w { status := 200, fields := fields, body := [] } : IProp GF) }}
+      (App (Val (@! forbid)) (Val #w))
+    {{ RET #(); ownWriter w ⟨403, fields, ascii "Forbidden\n"⟩ }} := by
   wp_start as Hw
   wp_auto
   wp_apply wp_ResponseWriter_WriteHeader w _ 403 (by omega) $$ [$Hw] as Hw
   wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-  rw [show Shop.Result.refused.response =
-    { status := 403, body := [] ++ go!"Forbidden\n" } from rfl]
+  rw [show (⟨403, fields, ascii "Forbidden\n"⟩ : Response) =
+    { status := 403, fields := fields, body := [] ++ go!"Forbidden\n" } from rfl]
   iapply HΦ $$ Hw
 
 theorem wp_reject (w : Loc) :
@@ -156,16 +187,41 @@ theorem wp_reject (w : Loc) :
   rw [show Shop.badRequest = { status := 400, body := [] ++ go!"Bad Request\n" } from rfl]
   iapply HΦ $$ Hw
 
-theorem wp_unavailable (w : Loc) :
-    {{ (ownWriter w .initial : IProp GF) }} (App (Val (@! unavailable)) (Val #w))
-    {{ RET #(); ownWriter w Shop.Result.unavailable.response }} := by
+theorem wp_unavailable (w : Loc) (now : Shop.Seconds) :
+    {{ (ownWriter w (timed now) : IProp GF) }} (App (Val (@! unavailable)) (Val #w))
+    {{ RET #(); ownWriter w (Shop.Result.unavailable.responseAt now) }} := by
   wp_start as Hw
   wp_auto
   wp_apply wp_ResponseWriter_WriteHeader w _ 503 (by omega) $$ [$Hw] as Hw
   wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-  rw [show Shop.Result.unavailable.response =
-    { status := 503, body := [] ++ go!"Service Unavailable\n" } from rfl]
+  rw [show Shop.Result.unavailable.responseAt now =
+    ⟨503, [Shop.timeField now], [] ++ go!"Service Unavailable\n"⟩ from rfl]
   iapply HΦ $$ Hw
+
+/-- `look` reads the clock, which is the first action of a request. -/
+theorem wp_look (w : Loc) (requestId : ReqId) (next : Shop.Seconds → Shop.ShopProcedure) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
+        inDatabase settings provider initial names ∗ callsInv Shop.State names ∗
+        (app settings provider initial).isApp names.app ∗ ownWriter w .initial ∗
+        (app settings provider initial).remaining names.app requestId (Shop.atTime next) }}
+      (App (Val (@! look)) (Val #w))
+    {{ (now : w64), RET #now; ⌜uint.nat now < 2 ^ 63⌝ ∗ ownWriter w (timed (uint.nat now)) ∗
+        (app settings provider initial).remaining names.app requestId (next (uint.nat now)) }} := by
+  wp_start as ⟨#Hdb, #Hcalls, #Happ, Hw, Hleft⟩
+  wp_auto
+  wp_apply clock.wp_Unix as %now %Hnow
+  unfold Shop.atTime Shop.act
+  imod App.refuseOwn names (Shop.Stores settings) requestId _ _ (.time (uint.nat now))
+    (fun _ => .clock) $$ Hdb Hcalls Happ Hleft with Hleft
+  wp_apply wp_FormatUint
+  have Hname : Bytes.toLower go!"Shop-Time" = ascii "shop-time" := by decide
+  wp_apply wp_ResponseWriter_AddHeader w .initial ⟨go!"Shop-Time", Bytes.ofNat (uint.nat now)⟩
+    ((Wandler.Field.addable_lower _).1 (by rw [Hname]; exact (timeField_valid _).1))
+    $$ [$Hw] as Hw
+  rw [Hname]
+  iapply HΦ $$ %now
+  iframe
+  ipureintro; exact Hnow
 
 /-! ## Transactions -/
 
@@ -216,25 +272,26 @@ theorem wp_commit (s : Loc) (requestId : ReqId) (action : Shop.Action)
     wp_apply Hstop as %Hfalse
     exact Hfalse.elim
 
-/-- `call` answers the request `requestId` on `w` as `procedure` says. -/
-abbrev Answers (s w : Loc) (procedure : Shop.ShopProcedure) (call : Expr) : Prop :=
+/-- `call` answers the request `requestId` on `w`, which shows the time `now`, with the result of the
+action `action`. -/
+abbrev Answers (s w : Loc) (now : Shop.Seconds) (action : Shop.Action) (call : Expr) : Prop :=
   ∀ requestId : ReqId,
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
-        isServer settings provider initial names s ∗ ownWriter w .initial ∗
-        (app settings provider initial).remaining names.app requestId procedure }}
+        isServer settings provider initial names s ∗ ownWriter w (timed now) ∗
+        (app settings provider initial).remaining names.app requestId (Shop.answer now action) }}
       call
     {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
         (app settings provider initial).remaining names.app requestId (.respond response) }}
 
 /-- `refuse` commits a transaction that has only read, and by what it has read, the action is
 refused. -/
-theorem wp_refuse (s w : Loc) (requestId : ReqId) (action : Shop.Action)
+theorem wp_refuse (s w : Loc) (requestId : ReqId) (now : Shop.Seconds) (action : Shop.Action)
     (next : Shop.Result → Shop.ShopProcedure) (t : w64) (txn : KvTxn)
     (commits : CommitsOwn (Shop.Step settings) (Shop.Stores settings) txn action .refused)
-    (refused : next .refused = .respond Shop.Result.refused.response)
-    (unavailable : next .unavailable = .respond Shop.Result.unavailable.response) :
+    (refused : next .refused = .respond (Shop.Result.refused.responseAt now))
+    (unavailable : next .unavailable = .respond (Shop.Result.unavailable.responseAt now)) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
-        isServer settings provider initial names s ∗ ownWriter w .initial ∗ kvTxn t txn ∗
+        isServer settings provider initial names s ∗ ownWriter w (timed now) ∗ kvTxn t txn ∗
         (app settings provider initial).remaining names.app requestId (Shop.act action next) }}
       (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"refuse")) (Val #w)) (Val #t))
     {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
@@ -250,93 +307,131 @@ theorem wp_refuse (s w : Loc) (requestId : ReqId) (action : Shop.Action)
     wp_apply wp_unavailable $$ [$Hw] as Hw
     simp only [Bool.false_eq_true, ↓reduceIte]
     rw [unavailable]
-    iapply HΦ $$ %Shop.Result.unavailable.response
+    iapply HΦ $$ %(Shop.Result.unavailable.responseAt now)
     iframe
-    ipureintro; decide
+    ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
   | true =>
     wp_auto
-    wp_apply wp_forbid $$ [$Hw] as Hw
+    unfold timed
+    wp_apply wp_forbid w [Shop.timeField now] $$ [$Hw] as Hw
     simp only [↓reduceIte]
     rw [refused]
-    iapply HΦ $$ %Shop.Result.refused.response
+    iapply HΦ $$ %(Shop.Result.refused.responseAt now)
     iframe
-    ipureintro; decide
+    ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] package_sem in
-/-- `value[1:]`. -/
-theorem slice_from_one {value : GoString} {e : Expr} (h : value.length < 2 ^ 63)
-    (ne : value ≠ []) :
-    (if 0 ≤ sint.Z (W64 1) ∧ sint.Z (W64 1) ≤ sint.Z (W64 (value.length : Int)) ∧
-        sint.Z (W64 (value.length : Int)) ≤ (value.length : Int) then
-      Val #(List.take (sint.nat (W64 (value.length : Int)) - 1) (List.drop 1 value))
-      else e) = Val #(value.drop 1) := by
-  have hs : sint.Z (W64 (value.length : Int)) = (value.length : Int) := by word
-  have h1 : sint.Z (W64 1) = 1 := by word
-  have hpos : 1 ≤ value.length := by cases value <;> simp_all
-  rw [ite_eq_left (by omega), show sint.nat (W64 (value.length : Int)) = value.length by word,
-    List.take_of_length_le (by simp)]
+omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
+  [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] go_gctx hG sem package_sem in
+/-- `ParseUint` reads the number that is there. -/
+theorem parsed_number {digits : GoString} {number : w64} {ok : Bool}
+    (parsed : if ok then digits ≠ [] ∧ digits.all Byte.isDigit = true ∧
+        uint.nat number = decimalOf digits ∧ uint.nat number ≤ uint.nat (W64 18446744073709551615)
+      else digits = [] ∨ digits.all Byte.isDigit = false ∨
+        uint.nat (W64 18446744073709551615) < decimalOf digits)
+    {ends : Nat} (isNumber : digits = Bytes.ofNat ends) (fits : ends < 2 ^ 64) :
+    uint.nat number = ends := by
+  subst isNumber
+  rw [decimalOf_ofNat, ofNat_all_digits] at parsed
+  cases ok with
+  | true => exact parsed.2.2.1
+  | false =>
+    have limit : uint.nat (W64 18446744073709551615) = 2 ^ 64 - 1 := by decide
+    rcases parsed with none | notDigits | over
+    · exact absurd none (Bytes.ofNat_ne_nil ends)
+    · cases notDigits
+    · rw [limit] at over; omega
 
-/-- `tenantOf` reads the tenant of the user who has the session `token`, if there is one. -/
-theorem wp_tenantOf (t : w64) (token : GoString) :
+/-- `userOf` finds the user who has the session `token`, if there is one. It ends a session that is
+over. -/
+theorem wp_userOf (t : w64) (token : GoString) (now : w64) :
     {{ inDatabase (GF := GF) settings provider initial names ∗ callsInv Shop.State names ∗
         (app settings provider initial).isApp names.app ∗ kvTxn t {} }}
-      (App (App (Val (@! tenantOf)) (Val #t)) (Val #token))
-    {{ (tenant : Option GoString) (txn : KvTxn),
-        RET (PairV #(tenant.getD (go!"")) #tenant.isSome);
-        kvTxn t txn ∗ ⌜Shop.ReadsTenant settings txn token tenant⌝ }} := by
+      (App (App (App (Val (@! userOf)) (Val #t)) (Val #token)) (Val #now))
+    {{ (user : Option GoString) (txn : KvTxn),
+        RET (PairV #(user.getD (go!"")) #user.isSome);
+        kvTxn t txn ∗ ⌜Shop.FindsUser settings txn token (uint.nat now) user⌝ }} := by
   wp_start as ⟨#Hdb, #Hcalls, #Happ, Ht⟩
   wp_auto
-  rw [show (go!"sessions" : GoString) = ascii "sessions" from rfl,
-    show (go!"tenants" : GoString) = ascii "tenants" from rfl]
-  wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %session Ht
-  have noTenant : (PairV #(go!"") #false : val) =
+  rw [show (go!"sessions" : GoString) = ascii "sessions" from rfl]
+  wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %row Ht
+  have noUser : (PairV #(go!"") #false : val) =
       PairV #((none : Option GoString).getD (go!"")) #(none : Option GoString).isSome := rfl
-  cases Hsession : session.join with
+  wp_apply wp_Cut as %digits %user %isOpen %cut
+  cases isOpen with
+  | false =>
+    wp_auto
+    rw [noUser]
+    iapply HΦ $$ %none %_
+    iframe Ht
+    ipureintro; exact Shop.findsUser_closed cut _
+  | true =>
+    wp_auto
+    wp_apply wp_ParseUint as %ends %ok %parsed
+    wp_if_destruct
+    · wp_apply kv.wp_Put $$ [$Ht] as Ht
+      rw [noUser]
+      iapply HΦ $$ %none %_
+      iframe Ht
+      ipureintro
+      exact Shop.findsUser_over cut fun ends' isNumber fits =>
+        parsed_number parsed isNumber fits ▸ Int.ofNat_le.1 Hif
+    · rw [show (PairV #user #true : val) =
+        PairV #((some user).getD (go!"")) #(some user).isSome from rfl]
+      iapply HΦ $$ %(some user) %_
+      iframe Ht
+      ipureintro
+      exact Shop.findsUser_open cut (ends := uint.nat ends)
+        (fun ends' isNumber fits => (parsed_number parsed isNumber fits).symm)
+        (Nat.lt_of_not_le fun over => Hif (Int.ofNat_le.2 over))
+
+/-- `tenantOf` reads the tenant of the user who has the session `token`, if there is one. -/
+theorem wp_tenantOf (t : w64) (token : GoString) (now : w64) :
+    {{ inDatabase (GF := GF) settings provider initial names ∗ callsInv Shop.State names ∗
+        (app settings provider initial).isApp names.app ∗ kvTxn t {} }}
+      (App (App (App (Val (@! tenantOf)) (Val #t)) (Val #token)) (Val #now))
+    {{ (tenant : Option GoString) (txn : KvTxn),
+        RET (PairV #(tenant.getD (go!"")) #tenant.isSome);
+        kvTxn t txn ∗ ⌜Shop.FindsTenant settings txn token (uint.nat now) tenant⌝ }} := by
+  wp_start as ⟨#Hdb, #Hcalls, #Happ, Ht⟩
+  wp_auto
+  wp_apply wp_userOf settings provider initial names $$ [$Hdb $Hcalls $Happ $Ht]
+    as %user %txn ⟨Ht, %Hfinds⟩
+  cases user with
   | none =>
     simp only [Option.isSome_none, Option.getD_none]
     wp_auto
-    rw [noTenant]
+    rw [show (PairV #(go!"") #false : val) =
+      PairV #((none : Option GoString).getD (go!"")) #(none : Option GoString).isSome from rfl]
     iapply HΦ $$ %none %_
     iframe Ht
-    ipureintro; exact Shop.readsTenant_closed (by rw [Hsession]; rfl)
-  | some value =>
+    ipureintro; exact Hfinds.noTenant
+  | some user =>
     simp only [Option.isSome_some, Option.getD_some]
     wp_auto
-    by_cases Hempty : value = []
-    · rw [decide_true_of Hempty]
-      wp_auto
-      rw [noTenant]
-      iapply HΦ $$ %none %_
-      iframe Ht
-      ipureintro; exact Shop.readsTenant_closed (by rw [Hsession]; exact Hempty)
-    rw [decide_false_of Hempty]
-    wp_auto
-    wp_apply github_com.mit_pdos.perennial.goose.model.strings.wp_string_len as %Hlen
-    rw [slice_from_one Hlen Hempty]
-    wp_auto
+    rw [show (go!"tenants" : GoString) = ascii "tenants" from rfl]
     wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %tenant Ht
     iapply HΦ $$ %tenant.join %_
     iframe Ht
-    ipureintro; exact Shop.readsTenant_open Hsession Hempty
+    ipureintro; exact Hfinds.tenant tenant
 
 /-! ## The handlers -/
 
-theorem wp_login (s w : Loc) (user password : GoString) :
-    Answers (GF := GF) settings provider initial names s w (Shop.actOnce (.login user password))
-      (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"login")) (Val #w))
-        (Val #user)) (Val #password)) := by
+theorem wp_login (s w : Loc) (user password : GoString) (now : w64) (Hnow : uint.nat now < 2 ^ 63) :
+    Answers (GF := GF) settings provider initial names s w (uint.nat now)
+      (.login user password (uint.nat now))
+      (App (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"login")) (Val #w))
+        (Val #user)) (Val #password)) (Val #now)) := by
   intro requestId
   wp_start as ⟨#Hserver, Hw, Hleft⟩
   icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
   icases isServer_newToken settings provider initial names s $$ Hserver
-    with ⟨%server, #Hs, #HnewToken⟩
+    with ⟨%server, #Hs, #HnewToken, %Hlifetime⟩
   ihave #Hfields := Hs
   iStructNamed Hfields
-  unfold Shop.actOnce
+  unfold Shop.answer
   wp_auto
   rw [show (go!"passwords" : GoString) = ascii "passwords" from rfl,
-    show (go!"sessions" : GoString) = ascii "sessions" from rfl,
-    show (go!"+" : GoString) = ascii "+" from rfl]
+    show (go!"sessions" : GoString) = ascii "sessions" from rfl]
   unfold examples.docs.isTokenSource
   wp_apply HnewToken as %token %Htoken
   wp_apply kv.wp_Begin as %t Ht
@@ -345,8 +440,8 @@ theorem wp_login (s w : Loc) (user password : GoString) :
   | none =>
     simp only [Option.isSome_none, Option.getD_none]
     wp_auto
-    wp_apply wp_refuse settings provider initial names s w requestId (.login user password) _ t _
-      (Shop.commits_loginRefused (by rw [Hexpected]; exact fun h => nomatch h)) rfl rfl
+    wp_apply wp_refuse settings provider initial names s w requestId _ (.login user password (uint.nat now)) _ t _
+      (Shop.commits_loginRefused (by rw [Hexpected]; exact fun h => nomatch h) _) rfl rfl
       $$ [$Hpkg $Hserver $Hw $Ht $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
   | some right =>
@@ -356,9 +451,9 @@ theorem wp_login (s w : Loc) (user password : GoString) :
     case neg =>
       rw [decide_false_of Hpassword]
       wp_auto
-      wp_apply wp_refuse settings provider initial names s w requestId (.login user password) _ t _
+      wp_apply wp_refuse settings provider initial names s w requestId _ (.login user password (uint.nat now)) _ t _
         (Shop.commits_loginRefused
-          (by rw [Hexpected]; exact fun h => Hpassword (Option.some.inj h).symm)) rfl rfl
+          (by rw [Hexpected]; exact fun h => Hpassword (Option.some.inj h).symm) _) rfl rfl
         $$ [$Hpkg $Hserver $Hw $Ht $Hleft] as %response Hanswer
       iapply HΦ $$ Hanswer
     rw [decide_true_of Hpassword]
@@ -373,107 +468,113 @@ theorem wp_login (s w : Loc) (user password : GoString) :
       imod App.refuseOwn names (Shop.Stores settings) requestId _ _ .unavailable
         (fun _ => .unavailable) $$ Hdb Hcalls Happ Hleft with Hleft
       wp_apply wp_unavailable $$ [$Hw] as Hw
-      iapply HΦ $$ %Shop.Result.unavailable.response
+      iapply HΦ $$ %(Shop.Result.unavailable.responseAt (uint.nat now))
       iframe
-      ipureintro; decide
+      ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
     | false =>
       wp_auto
+      wp_apply wp_FormatUint
+      have ends : uint.nat (now + server.lifetime') = uint.nat now + settings.lifetime := by
+        rw [← Hlifetime.1]
+        have := Hlifetime.2
+        have := Hlifetime.1
+        word
+      rw [ends, show Bytes.ofNat (uint.nat now + settings.lifetime) ++ go!" " ++ user =
+        Bytes.ofNat (uint.nat now + settings.lifetime) ++ Byte.space :: user by
+          rw [List.append_assoc]; rfl]
       wp_apply kv.wp_Put $$ [$Ht] as Ht
       unfold Shop.act
-      wp_apply wp_commit settings provider initial names s requestId (.login user password) _ t _
-        (.issued token) (Shop.commits_login Hexpected (by simpa using Hused))
+      wp_apply wp_commit settings provider initial names s requestId
+        (.login user password (uint.nat now)) _ t _
+        (.issued token) (Shop.commits_login Hexpected (by simpa using Hused)
+          (Nat.lt_of_lt_of_le (Nat.add_lt_add Hnow Hlifetime.2) (by decide)))
         $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
       cases committed with
       | false =>
         wp_auto
         wp_apply wp_unavailable $$ [$Hw] as Hw
-        iapply HΦ $$ %Shop.Result.unavailable.response
+        iapply HΦ $$ %(Shop.Result.unavailable.responseAt (uint.nat now))
         iframe
-        ipureintro; decide
+        ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
       | true =>
         wp_auto
-        have Hvalid := response_valid (.issued token) (fun _ h => by cases h; exact Htoken)
+        have Hvalid := responseAt_valid (.issued token) (uint.nat now)
+          (fun _ h => by cases h; exact Htoken)
         have Hname : Bytes.toLower go!"Set-Cookie" = ascii "set-cookie" := by decide
-        wp_apply wp_ResponseWriter_AddHeader w .initial ⟨go!"Set-Cookie",
+        wp_apply wp_ResponseWriter_AddHeader w (timed (uint.nat now)) ⟨go!"Set-Cookie",
           go!"token=" ++ token ++ go!"; Path=/; HttpOnly; SameSite=Strict"⟩
           ((Wandler.Field.addable_lower _).1 (by
-            rw [Hname]; exact (Hvalid.2 _ (List.mem_singleton.2 rfl)).1)) $$ [$Hw] as Hw
+            rw [Hname]; exact (Hvalid.2 _ (List.mem_cons_of_mem _ (List.mem_singleton.2 rfl))).1)) $$ [$Hw] as Hw
         rw [Hname]
         wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-        iapply HΦ $$ %(Shop.Result.issued token).response
+        iapply HΦ $$ %((Shop.Result.issued token).responseAt (uint.nat now))
         iframe
         ipureintro; exact Hvalid
 
-theorem wp_logout (s w : Loc) (token : GoString) :
-    Answers (GF := GF) settings provider initial names s w (Shop.actOnce (.logout token))
-      (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"logout")) (Val #w))
-        (Val #token)) := by
+theorem wp_logout (s w : Loc) (token : GoString) (now : w64) :
+    Answers (GF := GF) settings provider initial names s w (uint.nat now)
+      (.logout token (uint.nat now))
+      (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"logout")) (Val #w))
+        (Val #token)) (Val #now)) := by
   intro requestId
   wp_start as ⟨#Hserver, Hw, Hleft⟩
   icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
-  unfold Shop.actOnce
+  unfold Shop.answer
   wp_auto
   rw [show (go!"sessions" : GoString) = ascii "sessions" from rfl]
   wp_apply kv.wp_Begin as %t Ht
-  wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %session Ht
-  cases Hsession : session.join with
+  wp_apply wp_userOf settings provider initial names $$ [$Hdb $Hcalls $Happ $Ht]
+    as %found %txn ⟨Ht, %Hfinds⟩
+  cases found with
   | none =>
-    simp only [Option.isSome_none, Option.getD_none]
+    simp only [Option.isSome_none]
     wp_auto
-    wp_apply wp_refuse settings provider initial names s w requestId (.logout token) _ t _
-      (Shop.commits_logoutRefused (by rw [Hsession]; rfl)) rfl rfl
+    wp_apply wp_refuse settings provider initial names s w requestId _
+      (.logout token (uint.nat now)) _ t _ (Hfinds _ rfl) rfl rfl
       $$ [$Hpkg $Hserver $Hw $Ht $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
-  | some value =>
-    simp only [Option.isSome_some, Option.getD_some]
-    wp_auto
-    by_cases Hempty : value = []
-    · rw [decide_true_of Hempty]
-      wp_auto
-      wp_apply wp_refuse settings provider initial names s w requestId (.logout token) _ t _
-        (Shop.commits_logoutRefused (by rw [Hsession]; exact Hempty)) rfl rfl
-        $$ [$Hpkg $Hserver $Hw $Ht $Hleft] as %response Hanswer
-      iapply HΦ $$ Hanswer
-    rw [decide_false_of Hempty]
+  | some user =>
+    simp only [Option.isSome_some]
     wp_auto
     wp_apply kv.wp_Put $$ [$Ht] as Ht
     unfold Shop.act
-    wp_apply wp_commit settings provider initial names s requestId (.logout token) _ t _ .loggedOut
-      (Shop.commits_logout Hsession Hempty) $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
+    wp_apply wp_commit settings provider initial names s requestId (.logout token (uint.nat now)) _
+      t _ .loggedOut Hfinds.commits_logout $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
     cases committed with
     | false =>
       wp_auto
       wp_apply wp_unavailable $$ [$Hw] as Hw
-      iapply HΦ $$ %Shop.Result.unavailable.response
+      iapply HΦ $$ %(Shop.Result.unavailable.responseAt (uint.nat now))
       iframe
-      ipureintro; decide
+      ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
     | true =>
       wp_auto
       wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-      iapply HΦ $$ %Shop.Result.loggedOut.response
+      iapply HΦ $$ %(Shop.Result.loggedOut.responseAt (uint.nat now))
       iframe
-      ipureintro; decide
+      ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
 
-theorem wp_read (s w : Loc) (token key : GoString) :
-    Answers (GF := GF) settings provider initial names s w (Shop.actOnce (.read token key))
-      (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"read")) (Val #w))
-        (Val #token)) (Val #key)) := by
+theorem wp_read (s w : Loc) (token key : GoString) (now : w64) :
+    Answers (GF := GF) settings provider initial names s w (uint.nat now)
+      (.read token key (uint.nat now))
+      (App (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"read")) (Val #w))
+        (Val #token)) (Val #key)) (Val #now)) := by
   intro requestId
   wp_start as ⟨#Hserver, Hw, Hleft⟩
   icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
-  unfold Shop.actOnce
+  unfold Shop.answer
   wp_auto
   rw [show (go!"amounts/" : GoString) = ascii "amounts/" from rfl,
     show (go!"states/" : GoString) = ascii "states/" from rfl]
   wp_apply kv.wp_Begin as %t Ht
   wp_apply wp_tenantOf settings provider initial names $$ [$Hdb $Hcalls $Happ $Ht]
-    as %found %txn ⟨Ht, %Hreads⟩
+    as %found %txn ⟨Ht, %Hfinds⟩
   cases found with
   | none =>
     simp only [Option.isSome_none, Option.getD_none]
     wp_auto
-    wp_apply wp_refuse settings provider initial names s w requestId (.read token key) _ t _
-      (Hreads.commits_refused fun _ h => h) rfl rfl
+    wp_apply wp_refuse settings provider initial names s w requestId _
+      (.read token key (uint.nat now)) _ t _ (Hfinds _ ⟨rfl, rfl⟩) rfl rfl
       $$ [$Hpkg $Hserver $Hw $Ht $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
   | some tenant =>
@@ -482,15 +583,15 @@ theorem wp_read (s w : Loc) (token key : GoString) :
     unfold Shop.act
     wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %amount Ht
     wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %text Ht
-    wp_apply wp_commit settings provider initial names s requestId (.read token key) _ t _ _
-      (Hreads.commits_read key amount text) $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
+    wp_apply wp_commit settings provider initial names s requestId (.read token key (uint.nat now)) _ t
+      _ _ (Hfinds.commits_read key amount text) $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
     cases committed with
     | false =>
       wp_auto
       wp_apply wp_unavailable $$ [$Hw] as Hw
-      iapply HΦ $$ %Shop.Result.unavailable.response
+      iapply HΦ $$ %(Shop.Result.unavailable.responseAt (uint.nat now))
       iframe
-      ipureintro; decide
+      ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
     | true =>
     simp only [↓reduceIte]
     cases Hamount : amount.join with
@@ -499,9 +600,9 @@ theorem wp_read (s w : Loc) (token key : GoString) :
       wp_auto
       wp_apply wp_ResponseWriter_WriteHeader w _ 404 (by omega) $$ [$Hw] as Hw
       wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-      iapply HΦ $$ %Shop.Result.missing.response
+      iapply HΦ $$ %(Shop.Result.missing.responseAt (uint.nat now))
       iframe
-      ipureintro; decide
+      ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
     | some placedAmount =>
       simp only [Option.isSome_some, Option.getD_some]
       wp_auto
@@ -512,29 +613,29 @@ theorem wp_read (s w : Loc) (token key : GoString) :
       wp_if_destruct
       · rw [Hif, isOrder .placed Hif]
         wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-        iapply HΦ $$ %(Shop.Result.order ⟨placedAmount, .placed⟩).response
+        iapply HΦ $$ %((Shop.Result.order ⟨placedAmount, .placed⟩).responseAt (uint.nat now))
         iframe
-        ipureintro; exact response_valid _ fun _ h => nomatch h
+        ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
       wp_if_destruct
       · rw [Hif, isOrder (.settled .paid) Hif]
         wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-        iapply HΦ $$ %(Shop.Result.order ⟨placedAmount, (.settled .paid)⟩).response
+        iapply HΦ $$ %((Shop.Result.order ⟨placedAmount, (.settled .paid)⟩).responseAt (uint.nat now))
         iframe
-        ipureintro; exact response_valid _ fun _ h => nomatch h
+        ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
       wp_if_destruct
       · rw [Hif, isOrder (.settled .declined) Hif]
         wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-        iapply HΦ $$ %(Shop.Result.order ⟨placedAmount, (.settled .declined)⟩).response
+        iapply HΦ $$ %((Shop.Result.order ⟨placedAmount, (.settled .declined)⟩).responseAt (uint.nat now))
         iframe
-        ipureintro; exact response_valid _ fun _ h => nomatch h
+        ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
       · rename_i notPlaced notPaid
         have isNone : Shop.readResult (some placedAmount) text = .unavailable := by
           simp only [Shop.readResult, Shop.orderStateOf_of_ne notPlaced notPaid Hif]
         rw [isNone]
         wp_apply wp_unavailable $$ [$Hw] as Hw
-        iapply HΦ $$ %Shop.Result.unavailable.response
+        iapply HΦ $$ %(Shop.Result.unavailable.responseAt (uint.nat now))
         iframe
-        ipureintro; decide
+        ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
 
 end proof
 

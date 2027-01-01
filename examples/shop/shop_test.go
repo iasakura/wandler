@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,8 @@ import (
 	"github.com/iasakura/wandler/kv/store"
 	"github.com/iasakura/wandler/tcp"
 )
+
+const lifetime = 3600
 
 // A flaky database is a store.Memory whose next calls can be made to fail.
 type flaky struct {
@@ -161,7 +164,7 @@ func serve(t *testing.T, provider string, newToken func() string, stop func()) r
 	if err != nil {
 		t.Fatal(err)
 	}
-	go wandler.Serve(tcp.AddListener(l), shop.New(provider, newToken, stop, wandler.NewHealth()), wandler.Config{})
+	go wandler.Serve(tcp.AddListener(l), shop.New(provider, lifetime, newToken, stop, wandler.NewHealth()), wandler.Config{})
 	return func(method, path, token, body string) (int, string, string) {
 		t.Helper()
 		req, err := http.NewRequest(method, "http://"+l.Addr().String()+path, strings.NewReader(body))
@@ -182,6 +185,9 @@ func serve(t *testing.T, provider string, newToken func() string, stop func()) r
 		if err != nil {
 			t.Error(err)
 		}
+		if resp.StatusCode != 400 && resp.StatusCode != 404 && resp.StatusCode != 405 && resp.StatusCode != 403 {
+			shownTime(t, resp)
+		}
 		cookie := ""
 		for _, c := range resp.Cookies() {
 			if c.Name == "token" && c.HttpOnly && c.SameSite == http.SameSiteStrictMode {
@@ -190,6 +196,16 @@ func serve(t *testing.T, provider string, newToken func() string, stop func()) r
 		}
 		return resp.StatusCode, string(got), cookie
 	}
+}
+
+// shownTime returns what the clock of the server showed, and checks that it is the time.
+func shownTime(t *testing.T, resp *http.Response) int64 {
+	t.Helper()
+	shown, err := strconv.ParseInt(resp.Header.Get("Shop-Time"), 10, 64)
+	if now := time.Now().Unix(); err != nil || shown < now-60 || now < shown {
+		t.Errorf("the response says that it is %q, and it is %d", resp.Header.Get("Shop-Time"), now)
+	}
+	return shown
 }
 
 func unexpected(t *testing.T) func() {
@@ -235,8 +251,10 @@ func TestSessions(t *testing.T) {
 	if alice == "" || again == "" || alice == again {
 		t.Fatalf("tokens %q, %q", alice, again)
 	}
-	if got := db.get("sessions", alice); got != "+alice" {
-		t.Errorf("the session of alice is %q", got)
+	ends, user, _ := strings.Cut(db.get("sessions", alice), " ")
+	now := time.Now().Unix()
+	if at, err := strconv.ParseInt(ends, 10, 64); err != nil || user != "alice" || at < now+lifetime-60 || now+lifetime < at {
+		t.Errorf("at %d, the session of alice is %q", now, db.get("sessions", alice))
 	}
 	check("PUT", "/orders/a", alice, "5", 200, "paid\n")
 	check("POST", "/logout", alice, "", 200, "Logged out\n")
@@ -256,6 +274,49 @@ func TestSessions(t *testing.T) {
 	check("GET", "/", again, "", 404, "Not Found\n")
 	check("GET", "/orders/", again, "", 404, "Not Found\n")
 	check("DELETE", "/orders/a", again, "", 405, "Method Not Allowed\n")
+}
+
+// A session that is over by the clock of one server is over for all, whatever their clocks show.
+func TestExpiry(t *testing.T) {
+	db, _, send := start(t, rand.Text, unexpected(t))
+	check := checker(t, send)
+	now := time.Now().Unix()
+	in := func(seconds int64) string { return fmt.Sprint(now+seconds, " alice") }
+	for _, c := range []struct {
+		method, path, body string
+		status             int
+		answer             string
+	}{
+		{"PUT", "/orders/a", "5", 200, "paid\n"}, {"GET", "/orders/a", "", 200, "paid 5\n"},
+		{"POST", "/logout", "", 200, "Logged out\n"},
+	} {
+		db.Set("sessions", "t", in(60))
+		check(c.method, c.path, "t", c.body, c.status, c.answer)
+		for _, over := range []string{in(0), in(-1), "0 alice"} {
+			db.Set("sessions", "t", over)
+			check(c.method, c.path, "t", c.body, 403, forbidden)
+			if got := db.get("sessions", "t"); got != "" {
+				t.Errorf("%s %s: the session that is over is %q", c.method, c.path, got)
+			}
+		}
+		// If the transaction fails, the client is not told that the session is over.
+		db.Set("sessions", "t", in(-1))
+		db.failCommit(store.Failed, 0)
+		check(c.method, c.path, "t", c.body, 503, unavailable)
+		if got := db.get("sessions", "t"); got != in(-1) {
+			t.Errorf("%s %s: after the failure, the session is %q", c.method, c.path, got)
+		}
+	}
+	// Rows that the shop does not write are no sessions.
+	for _, row := range []string{"+alice", "alice", fmt.Sprint(now + 60), "x alice", " alice", "-1 alice"} {
+		db.Set("sessions", "t", row)
+		check("GET", "/orders/a", "t", "", 403, forbidden)
+	}
+	// Names may have spaces.
+	db.Set("passwords", "al ice", "secret")
+	db.Set("tenants", "al ice", "north")
+	token := check("POST", "/login/al%20ice", "", "secret", 200, "Logged in\n")
+	check("GET", "/orders/a", token, "", 200, "paid 5\n")
 }
 
 func TestOrders(t *testing.T) {
@@ -561,7 +622,7 @@ func TestHealth(t *testing.T) {
 	number := tcp.AddListener(l)
 	t.Cleanup(func() { tcp.CloseListener(number) })
 	newToken := func() string { return "t" }
-	go wandler.Serve(number, shop.New("", newToken, unexpected(t), health), wandler.Config{})
+	go wandler.Serve(number, shop.New("", lifetime, newToken, unexpected(t), health), wandler.Config{})
 	url := "http://" + l.Addr().String()
 	check := func(what string, resp *http.Response, err error, status int, body string) {
 		t.Helper()
@@ -569,6 +630,7 @@ func TestHealth(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer resp.Body.Close()
+		shownTime(t, resp)
 		got, err := io.ReadAll(resp.Body)
 		if err != nil || resp.StatusCode != status || string(got) != body {
 			t.Errorf("%s: %d %q, %v", what, resp.StatusCode, got, err)

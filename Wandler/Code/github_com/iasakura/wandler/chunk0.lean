@@ -246,6 +246,9 @@ noncomputable def isFieldByte [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def orDefault [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.orDefault"
 
+noncomputable def Cut [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.Cut"
+
 noncomputable def unixTime [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.unixTime"
 

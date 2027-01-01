@@ -5,6 +5,7 @@ module
 
 public import Wandler.Proof.Parse
 public import Wandler.Proof.Render
+public import Wandler.Proof.Uri
 
 @[expose] public section
 
@@ -49,6 +50,17 @@ theorem wp_FormatUint (n : w64) :
   wp_apply wp_decimal
   iapply HΦ
   ipureintro; trivial
+
+/-- `Cut` cuts around the first `separator`. -/
+theorem wp_Cut (s : GoString) (separator : w8) :
+    {{ (True : IProp GF) }} (App (App (Val (@! Cut)) (Val #s)) (Val #separator))
+    {{ (before after : GoString) (found : Bool), RET (PairV (PairV #before #after) #found);
+        ⌜Wandler.cutByte separator s = if found then some (before, after) else none⌝ }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_cutByte as %before %after %found %cut
+  iapply HΦ
+  ipureintro; exact cut
 
 /-- `ParseUint` reads the number of one or more digits, if it is at most `limit`. -/
 theorem wp_ParseUint (s : GoString) (limit : w64) :

@@ -14,6 +14,7 @@
 //
 //	listen         the address to listen on; localhost:8080 if it is not set
 //	provider       the address of the payment provider; localhost:8081 if it is not set
+//	lifetime       how long a session lasts, in seconds; 43200 (12 hours) if it is not set
 //	driver         the database/sql driver; without it, a database in memory
 //	dsn            the data source name for the driver
 //	table          the table; kv if it is not set
@@ -25,7 +26,7 @@
 // With a driver the data are in a table of a database/sql database, which must exist and be filled
 // (kv/store says how, and what the database has to be). The driver has to be linked in: for PostgreSQL
 // build with the tag pgx (pgx.go). Any number of these servers can use one database, if they have the
-// same provider:
+// same provider and lifetime:
 //
 //	go build -tags pgx ./cmd/shop
 //	./shop -driver=pgx -dsn=postgres://localhost/shop -numbered=true -listen=localhost:8080
@@ -71,6 +72,11 @@ func main() {
 		return
 	}
 	provider := setting("provider", "localhost:8081")
+	lifetime, isNumber := wandler.ParseUint(setting("lifetime", "43200"), 1<<40)
+	if !isNumber {
+		fail("lifetime is not a number of seconds")
+		return
+	}
 	health := wandler.NewHealth()
 	go func() {
 		waitForSignal()
@@ -78,7 +84,7 @@ func main() {
 		waitForBalancers()
 		tcp.CloseListener(l)
 	}()
-	wandler.Serve(l, shop.New(provider, newToken, halt, health), wandler.Config{})
+	wandler.Serve(l, shop.New(provider, lifetime, newToken, halt, health), wandler.Config{})
 }
 
 // setting returns the setting name, or otherwise if it is not set.
@@ -145,7 +151,7 @@ func halt() {
 // connect tells package kv which database to use, before any transaction. In the model it does nothing:
 // the model has one database, which holds anything when the program starts.
 func connect() {
-	names := []string{"listen", "provider", "driver", "dsn", "table", "numbered", "connections", "drain"}
+	names := []string{"listen", "provider", "lifetime", "driver", "dsn", "table", "numbered", "connections", "drain"}
 	if argument, found := unknown(os.Args[1:], names); found {
 		log.Fatalf("%q is not an argument of this program: write -name=value, with a name of %q", argument, names)
 	}
