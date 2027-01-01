@@ -23,10 +23,13 @@ variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
 
 /-- The limits that a server with this `Config` keeps on requests. A field that is 0 stands for its
-default. So `Config{}` gives `Limits.default`, and a program cannot choose the limit 0. -/
+default. So `Config{}` gives `Limits.default` (`limitsOf_zero`), and no program has the limit 0. -/
 def limitsOf (config : github_com.iasakura.wandler.Config) : Limits where
   head := if config.MaxHead' = W64 0 then Limits.default.head else config.MaxHead'.toNat
   body := if config.MaxBody' = W64 0 then Limits.default.body else config.MaxBody'.toNat
+
+theorem limitsOf_zero :
+    limitsOf (zero_val github_com.iasakura.wandler.Config) = Limits.default := rfl
 
 /-- `Serve(l, h, config)`, for any application `C` that `h` implements, keeps
 `httpInv (limitsOf config) C.onWire`: at every step while it runs, and also after it has returned, as

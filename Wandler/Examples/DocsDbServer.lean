@@ -143,7 +143,7 @@ theorem wp_connect :
 
 theorem wp_main (store : KvStore) (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docsdb ∗
-        httpInv (Contract.ofApp (docsApp store) names).toOrdered.onWire ∗
+        httpInv Limits.default (Contract.ofApp (docsApp store) names).toOrdered.onWire ∗
         (docsApp store).isApp names ∗
         (docsApp store).inDatabase names (Docs.Stores (Docs.settingsOf store)) }}
       (App (Val (@! main)) (Val #()))
@@ -163,8 +163,9 @@ theorem wp_main (store : KvStore) (names : AppNames) :
     · iapply newToken_isTokenSource
     · iapply halt_isStop
   wp_apply wandler.wp_Serve (Contract.ofApp (docsApp store) names).toOrdered l
-    (interface.mk (go.PointerType examples.docsdb.Server.ty) #s) $$ []
-  · iframe #
+    (interface.mk (go.PointerType examples.docsdb.Server.ty) #s) _ $$ []
+  · rw [limitsOf_zero]
+    iframe #
     rw [Contract.toOrdered_pre, Contract.toOrdered_post,
       show (Contract.ofApp (docsApp store) names : Contract GF) =
         Docs.docContract (Docs.settingsOf store) Docs.docProcedure names from rfl]
@@ -257,7 +258,7 @@ def program : Expr :=
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
 theorem wp_program (store : KvStore) (names : AppNames) :
-    ⊢@{IProp GF} httpInv (Contract.ofApp (docsApp store) names).toOrdered.onWire -∗
+    ⊢@{IProp GF} httpInv Limits.default (Contract.ofApp (docsApp store) names).toOrdered.onWire -∗
       (docsApp store).isApp names -∗
       (docsApp store).inDatabase names (Docs.Stores (Docs.settingsOf store)) -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
@@ -288,9 +289,9 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {store : KvStore} {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : DbCrashExecution program store history threads machine) :
-    (Wf (httpOf history) ∧ (docsApp store).ProducesOnWire (httpOf history)) ∧
+    (Wf (httpOf Limits.default history) ∧ (docsApp store).ProducesOnWire (httpOf Limits.default history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
-  refine (docsApp store).adequacy_database_crash program store
+  refine (docsApp store).adequacy_database_crash Limits.default program store
     (Docs.Stores (Docs.settingsOf store)) (Docs.stores_stateOf store)
     (fun {hG} names sameContext => ?_) execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
@@ -303,9 +304,9 @@ application (`Wf`), the order of HTTP/1.1 (`InOrder`) and what the model allows
 (`App.ProducesOnWire`), for the passwords, documents, readers and sessions that the database holds
 when the program first starts. -/
 theorem program_correct (execution : DbCrashExecution program store history threads machine) :
-    Wf (httpOf history) ∧ InOrder (httpOf history) ∧
-      (docsApp store).ProducesOnWire (httpOf history) :=
-  ⟨(program_adequate execution).1.1, inOrder_httpOf history, (program_adequate execution).1.2⟩
+    Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧
+      (docsApp store).ProducesOnWire (httpOf Limits.default history) :=
+  ⟨(program_adequate execution).1.1, inOrder_httpOf Limits.default history, (program_adequate execution).1.2⟩
 
 theorem program_safe (execution : DbCrashExecution program store history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
@@ -318,7 +319,7 @@ request shows nothing: it has no body. -/
 theorem content_needs_login (execution : DbCrashExecution program store history threads machine)
     (noSessions : ∀ token : Docs.Token, store !! (ascii "sessions", token) = none)
     {before after : List Event} {requestId : ReqId} {response : Response}
-    (sent : httpOf history = before ++ .resp requestId response :: after)
+    (sent : httpOf Limits.default history = before ++ .resp requestId response :: after)
     (notFixed : response.body ∉ Docs.fixedBodies) (notRefused : response ≠ .badRequest)
     (notHead : response.body = [] → ∀ request : Wandler.Request,
       .req requestId request ∈ before → request.method ≠ ascii "HEAD") :
@@ -349,10 +350,10 @@ of every response, with or without a body. -/
 theorem content_needs_login_of_no_head
     (execution : DbCrashExecution program store history threads machine)
     (noHead : ∀ (i : ReqId) (request : Wandler.Request),
-      .req i request ∈ httpOf history → request.method ≠ ascii "HEAD")
+      .req i request ∈ httpOf Limits.default history → request.method ≠ ascii "HEAD")
     (noSessions : ∀ token : Docs.Token, store !! (ascii "sessions", token) = none)
     {before after : List Event} {requestId : ReqId} {response : Response}
-    (sent : httpOf history = before ++ .resp requestId response :: after)
+    (sent : httpOf Limits.default history = before ++ .resp requestId response :: after)
     (notFixed : response.body ∉ Docs.fixedBodies) (notRefused : response ≠ .badRequest) :
     ∃ doc : Docs.DocName, response.body = (store !! (ascii "contents", doc)).getD [] ∧
       ∃ (loginId : ReqId) (login : Wandler.Request) (user : Docs.UserName)
@@ -370,7 +371,7 @@ does not succeed, in the same run of the server or in a later one. -/
 theorem logout_works (execution : DbCrashExecution program store history threads machine)
     {beforeResponse between afterArrival later : List Event}
     {logoutId getId : ReqId} {logout get : Wandler.Request} {loggedOut response : Response}
-    (order : httpOf history = beforeResponse ++ .resp logoutId loggedOut :: (between ++
+    (order : httpOf Limits.default history = beforeResponse ++ .resp logoutId loggedOut :: (between ++
       .req getId get :: (afterArrival ++ .resp getId response :: later)))
     (asked : .req logoutId logout ∈ beforeResponse)
     (isLogout : logout.method = ascii "POST" ∧ logout.pathSegments = some [ascii "logout"])
