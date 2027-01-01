@@ -34,7 +34,7 @@ def blockFrames (stream : Nat) (endStream : Bool) (block : Bytes) (size : Nat) :
 def encodeBlock (stream : Nat) (endStream : Bool) (block : Bytes) (size : Nat) : Bytes :=
   (blockFrames stream endStream block size).flatMap Frame.encode
 
-variable {hpack : Compression}
+variable {limits : Limits} {hpack : Compression}
 
 /-! ## What the octets of a field block are to the client -/
 

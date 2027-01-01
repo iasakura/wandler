@@ -316,38 +316,41 @@ theorem rawFrames_some {octets rest : Bytes} {raw : RawFrame}
 
 /-! ## The steps read what the history reads -/
 
-variable {hpack : Compression}
+variable {limits : Limits} {hpack : Compression}
 
 /-- What the whole frames at the start of `octets` do, on a connection whose preface has arrived. -/
-noncomputable def Reading.readAll (hpack : Compression) (reading : Reading hpack.Table)
-    (octets : Bytes) : Reading hpack.Table × List (Nat × Option Request) :=
-  receiveFrames hpack { reading with received := (rawFrames octets).2 } (rawFrames octets).1
+noncomputable def Reading.readAll (limits : Limits) (hpack : Compression)
+    (reading : Reading hpack.Table)
+    (octets : Bytes) : Reading hpack.Table × List (Nat × Except Refusal Request) :=
+  receiveFrames limits hpack { reading with received := (rawFrames octets).2 } (rawFrames octets).1
 
 /-- What the specification reads in `octets` is what the step says, and then what it reads in the
 rest. Where a server stops with an error of the connection, the specification has one too, but for
 the limits of `nextStep`. -/
-def Reading.Follows (hpack : Compression) (reading : Reading hpack.Table) (octets : Bytes) :
+def Reading.Follows (limits : Limits) (hpack : Compression) (reading : Reading hpack.Table)
+    (octets : Bytes) :
     Step → Prop
-  | .more => reading.readAll hpack octets = ({ reading with received := octets }, [])
+  | .more => reading.readAll limits hpack octets = ({ reading with received := octets }, [])
   | .part receiving rest =>
-    reading.readAll hpack octets = { reading with receiving }.readAll hpack rest
+    reading.readAll limits hpack octets = { reading with receiving }.readAll limits hpack rest
   | .piece piece rest =>
-    match H2.receive hpack reading.state piece with
+    match H2.receive limits hpack reading.state piece with
     | .next client arrived =>
       let next := { reading with
-        receiving := none, state := { reading.state with client } }.readAll hpack rest
-      reading.readAll hpack octets = (next.1, arrived.toList ++ next.2)
-    | .error _ => (reading.readAll hpack octets).1.failed = true
+        receiving := none, state := { reading.state with client } }.readAll limits hpack rest
+      reading.readAll limits hpack octets = (next.1, arrived.toList ++ next.2)
+    | .error _ => (reading.readAll limits hpack octets).1.failed = true
   | .streamError stream _ rest =>
-    reading.readAll hpack octets = (reading.streamError stream).readAll hpack rest
+    reading.readAll limits hpack octets = (reading.streamError stream).readAll limits hpack rest
   | .connectionError code =>
     (code = .frameSizeError ∨ code = .enhanceYourCalm) ∨
-      (reading.readAll hpack octets).1.failed = true
+      (reading.readAll limits hpack octets).1.failed = true
 
 /-- Octets that arrive are read together with those that were left before. -/
 theorem Reading.receive_eq_readAll {reading : Reading hpack.Table}
     (prefaced : reading.prefaced = true) (alive : reading.failed = false) (octets : Bytes) :
-    reading.receive hpack octets = reading.readAll hpack (reading.received ++ octets) := by
+    reading.receive limits hpack octets =
+      reading.readAll limits hpack (reading.received ++ octets) := by
   obtain ⟨state, _, received, receiving, _, sent, sending, junk⟩ := reading
   cases prefaced
   cases alive
@@ -355,8 +358,9 @@ theorem Reading.receive_eq_readAll {reading : Reading hpack.Table}
 
 /-- The octets before the last whole frame do not matter to what a frame does. -/
 theorem receiveRaw_received (reading : Reading hpack.Table) (received : Bytes) (raw : RawFrame) :
-    receiveRaw hpack { reading with received } raw =
-      ({ (receiveRaw hpack reading raw).1 with received }, (receiveRaw hpack reading raw).2) := by
+    receiveRaw limits hpack { reading with received } raw =
+      ({ (receiveRaw limits hpack reading raw).1 with received },
+        (receiveRaw limits hpack reading raw).2) := by
   unfold receiveRaw Reading.streamError
   dsimp only
   repeat' split
@@ -365,10 +369,10 @@ theorem receiveRaw_received (reading : Reading hpack.Table) (received : Bytes) (
 /-- The first frame, and then the others. -/
 theorem readAll_cons {reading : Reading hpack.Table} {octets rest : Bytes} {raw : RawFrame}
     (alive : reading.failed = false) (read : readRaw octets = some (raw, rest)) :
-    reading.readAll hpack octets =
-      (((receiveRaw hpack reading raw).1.readAll hpack rest).1,
-        (receiveRaw hpack reading raw).2.toList ++
-          ((receiveRaw hpack reading raw).1.readAll hpack rest).2) := by
+    reading.readAll limits hpack octets =
+      (((receiveRaw limits hpack reading raw).1.readAll limits hpack rest).1,
+        (receiveRaw limits hpack reading raw).2.toList ++
+          ((receiveRaw limits hpack reading raw).1.readAll limits hpack rest).2) := by
   unfold Reading.readAll
   rw [rawFrames_some read]
   simp only [receiveFrames]
@@ -376,7 +380,7 @@ theorem readAll_cons {reading : Reading hpack.Table} {octets rest : Bytes} {raw 
 
 /-- After an error of the connection nothing is read. -/
 theorem readAll_failed {reading : Reading hpack.Table} (failed : reading.failed = true)
-    (octets : Bytes) : (reading.readAll hpack octets).1.failed = true := by
+    (octets : Bytes) : (reading.readAll limits hpack octets).1.failed = true := by
   unfold Reading.readAll
   cases (rawFrames octets).1 <;> simp [receiveFrames, failed]
 
@@ -395,8 +399,8 @@ theorem readAll_frameStep (maxBlock : Nat) {reading : Reading hpack.Table} {octe
     {raw : RawFrame} (alive : reading.failed = false)
     (read : readRaw octets = some (raw, rest))
     (small : raw.payload.length ≤ serverSettings.maxFrameSize) :
-    reading.Follows hpack octets (frameStep maxBlock reading.receiving raw rest) := by
-  have all := readAll_cons alive read
+    reading.Follows limits hpack octets (frameStep maxBlock reading.receiving raw rest) := by
+  have all := readAll_cons (limits := limits) alive read
   unfold receiveRaw at all
   rw [ite_eq_right (Nat.not_lt.2 small)] at all
   unfold frameStep
@@ -434,7 +438,7 @@ theorem readAll_frameStep (maxBlock : Nat) {reading : Reading hpack.Table} {octe
           dsimp only at all ⊢
           unfold Reading.Follows
           dsimp only
-          cases received : receive hpack reading.state piece with
+          cases received : receive limits hpack reading.state piece with
           | error code =>
             rw [received] at all
             dsimp only at all ⊢
@@ -447,8 +451,8 @@ theorem readAll_frameStep (maxBlock : Nat) {reading : Reading hpack.Table} {octe
 /-- The steps of a server read what the specification reads. -/
 theorem Reading.readAll_step (maxBlock : Nat) {reading : Reading hpack.Table}
     (alive : reading.failed = false) (octets : Bytes) :
-    reading.Follows hpack octets (nextStep maxBlock reading.receiving octets) := by
-  have missing : readRaw octets = none → reading.Follows hpack octets .more := fun read => by
+    reading.Follows limits hpack octets (nextStep maxBlock reading.receiving octets) := by
+  have missing : readRaw octets = none → reading.Follows limits hpack octets .more := fun read => by
     unfold Reading.Follows Reading.readAll
     rw [rawFrames_none read]
     rfl

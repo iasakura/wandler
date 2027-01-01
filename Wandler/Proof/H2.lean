@@ -217,6 +217,7 @@ theorem wp_Reader_Next (r : Loc) (maxBlock : Nat) (receiving : Option H2.Unfinis
         have isStream := H2.readFrame_streamError parsing
         have small : id < 2 ^ 31 := by rw [isStream.1]; exact rawFits.2
         have positive : id ≠ 0 := by rw [isStream.1]; exact isStream.2
+        dsimp only
         rw [ite_eq_right (by decide)]
         unfold stepped ownReader ownBuffer ownBlock
         dsimp only
@@ -227,7 +228,7 @@ theorem wp_Reader_Next (r : Loc) (maxBlock : Nat) (receiving : Option H2.Unfinis
         dsimp only
         iframe
         ipureintro
-        exact ⟨limit, notIn⟩
+        exact ⟨limit, rfl⟩
     | some block =>
       rw [ownBlock]
       icases Hblock with ⟨Hblock, Hblockcap, %isIn⟩
@@ -250,6 +251,7 @@ theorem wp_Reader_Next (r : Loc) (maxBlock : Nat) (receiving : Option H2.Unfinis
           decide_false_of (by word)]
         wp_auto
         iapply HΦ
+        dsimp only
         rw [ite_eq_left (by rfl)]
         unfold stepped
         ipureintro

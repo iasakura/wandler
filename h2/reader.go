@@ -35,7 +35,9 @@ type Reader struct {
 	block     []byte
 }
 
-// NewReader returns a reader that has received nothing.
+// NewReader returns a reader that has received nothing. maxBlock limits the octets of a field block,
+// not its frames: a client may send CONTINUATION frames with no octets without end, and the caller must
+// count the verdict Part to stop it.
 func NewReader(maxBlock uint64) *Reader {
 	return &Reader{maxBlock: maxBlock}
 }
