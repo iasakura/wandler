@@ -90,6 +90,7 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
   wp_apply wp_RemoteAddr as %addr -
   generalize «$r0_ptr» = p at *
   ihave Hreader := ownReader_new p $$ «$r0»
+  wp_apply wp_SetReadDeadline
   ihave HI : (∃ (buf rs ss : GoString) (n : Nat),
       "Hreader" ∷ ownReader p buf ∗
       "Hc" ∷ ownConn γ (tcpConn GF c) rs ss ∗ "Hpending" ∷ pending C.onWire (tcpConn GF c) buf n ∗
@@ -223,6 +224,7 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
       iapply HΦ; itrivial
     | false =>
     wp_auto
+    wp_apply wp_SetReadDeadline
     wp_for_post
     iframe
     iexists rest, rs, ss ++ v.render false (decide (r.method = go!"HEAD")), n + 1
@@ -241,7 +243,7 @@ theorem wp_Serve_returns : Serve.returns_spec (GF := GF) := by
   ihave HI : ("Hserving" ∷ ownServing γs : IProp GF) $$ [Hserving]
   · iexact Hserving
   wp_for HI
-  wp_apply wp_Accept C.onWire γ l $$ Hinv as %c %ok Hc
+  wp_apply wp_Accept C.onWire γ l _ $$ Hinv as %c %ok Hc
   cases ok with
   | false =>
     wp_auto

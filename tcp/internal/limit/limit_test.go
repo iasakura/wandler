@@ -8,7 +8,7 @@ import (
 )
 
 // connect returns the two ends of a TCP connection. The server's has the given limits.
-func connect(t *testing.T, read, request, write time.Duration) (client net.Conn, server *Conn) {
+func connect(t *testing.T, read, write time.Duration) (client net.Conn, server *Conn) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -20,12 +20,13 @@ func connect(t *testing.T, read, request, write time.Duration) (client net.Conn,
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { client.Close() })
-	conn, err := l.Accept()
+	server, err = NewListener(l).Accept(1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { conn.Close() })
-	return client, &Conn{Conn: conn, read: read, request: request, write: write}
+	t.Cleanup(func() { server.Close() })
+	server.read, server.write = read, write
+	return client, server
 }
 
 // trickle sends one byte after each pause until the connection fails.
@@ -57,7 +58,7 @@ func isTimeout(err error) bool {
 
 func TestIdleClient(t *testing.T) {
 	t.Parallel()
-	_, server := connect(t, 50*time.Millisecond, time.Hour, time.Hour)
+	_, server := connect(t, 50*time.Millisecond, time.Hour)
 	returns(t, func() {
 		if n, err := server.Read(make([]byte, 100)); n != 0 || !isTimeout(err) {
 			t.Errorf("Read = %d, %v", n, err)
@@ -65,40 +66,47 @@ func TestIdleClient(t *testing.T) {
 	})
 }
 
-// A client that sends a request byte by byte keeps each Read short, but not the request.
-func TestSlowRequest(t *testing.T) {
+// A client that sends byte by byte keeps each Read short. The deadline is for all of them, and the
+// limit on a single Read holds with a deadline as well.
+func TestReadDeadline(t *testing.T) {
 	t.Parallel()
-	const request = 200 * time.Millisecond
-	client, server := connect(t, time.Hour, request, time.Hour)
+	const all = 200 * time.Millisecond
+	client, server := connect(t, time.Hour, time.Hour)
 	go trickle(client, 5*time.Millisecond)
 	returns(t, func() {
-		start := time.Now()
-		_, err := io.Copy(io.Discard, struct{ io.Reader }{server})
-		if d := time.Since(start); d < request || !isTimeout(err) {
-			t.Errorf("gave up after %v, %v", d, err)
+		for range 2 {
+			start := time.Now()
+			server.SetReadDeadline(start.Add(all))
+			_, err := io.Copy(io.Discard, struct{ io.Reader }{server})
+			if d := time.Since(start); d < all || !isTimeout(err) {
+				t.Errorf("gave up after %v, %v", d, err)
+			}
+		}
+	})
+	_, server = connect(t, 50*time.Millisecond, time.Hour)
+	returns(t, func() {
+		server.SetReadDeadline(time.Now().Add(time.Hour))
+		if n, err := server.Read(make([]byte, 100)); n != 0 || !isTimeout(err) {
+			t.Errorf("Read = %d, %v", n, err)
 		}
 	})
 }
 
-// The limit on a request starts again after a response, however long the connection is open.
-func TestNextRequest(t *testing.T) {
+// A new deadline is also for a Read that is waiting.
+func TestReadDeadlineWhileReading(t *testing.T) {
 	t.Parallel()
-	const request = 500 * time.Millisecond
-	client, server := connect(t, time.Hour, request, time.Hour)
-	go trickle(client, 5*time.Millisecond)
-	for start := time.Now(); time.Since(start) < 2*request; {
-		if _, err := server.Read(make([]byte, 100)); err != nil {
-			t.Fatal(err)
+	_, server := connect(t, time.Hour, time.Hour)
+	time.AfterFunc(50*time.Millisecond, func() { server.SetReadDeadline(time.Now()) })
+	returns(t, func() {
+		if n, err := server.Read(make([]byte, 100)); n != 0 || !isTimeout(err) {
+			t.Errorf("Read = %d, %v", n, err)
 		}
-		if _, err := server.Write([]byte("x")); err != nil {
-			t.Fatal(err)
-		}
-	}
+	})
 }
 
 func TestClientThatDoesNotRead(t *testing.T) {
 	t.Parallel()
-	_, server := connect(t, time.Hour, time.Hour, 50*time.Millisecond)
+	_, server := connect(t, time.Hour, 50*time.Millisecond)
 	const size = 64 << 20
 	returns(t, func() {
 		if n, err := server.Write(make([]byte, size)); n == size || !isTimeout(err) {
@@ -111,7 +119,7 @@ func TestClientThatDoesNotRead(t *testing.T) {
 func TestSlowReader(t *testing.T) {
 	t.Parallel()
 	const size, write = 16 << 20, 300 * time.Millisecond
-	client, server := connect(t, time.Hour, time.Hour, write)
+	client, server := connect(t, time.Hour, write)
 	received := make(chan int64)
 	go func() {
 		total := int64(0)

@@ -40,8 +40,8 @@ theorem wp_CloseListener (l : w64) :
   iapply HΦ
   itrivial
 
-theorem wp_Accept (C : OrderedContract GF) (γ : GName) (l : w64) :
-    {{ httpInvAt γ C }} (App (Val (@! tcp.Accept)) (Val #l))
+theorem wp_Accept (C : OrderedContract GF) (γ : GName) (l max : w64) :
+    {{ httpInvAt γ C }} (App (App (Val (@! tcp.Accept)) (Val #l)) (Val #max))
     {{ (c : w64) (ok : Bool), RET (PairV #c #ok);
         if ok then ownConn γ (tcpConn GF c) [] [] else True }} := by
   wp_start as #Hinv
@@ -73,6 +73,14 @@ theorem wp_Read (C : OrderedContract GF) (γ : GName) (c max : w64) (rs ss : Byt
     iapply HΦ $$ %d %true
     simp only [↓reduceIte]
     iframe
+
+/-- A deadline takes nothing and gives nothing: `Read` may fail with it or without. -/
+theorem wp_SetReadDeadline (c seconds : w64) :
+    {{ (True : IProp GF) }} (App (App (Val (@! tcp.SetReadDeadline)) (Val #c)) (Val #seconds))
+    {{ RET #(); True }} := by
+  wp_start
+  iapply HΦ
+  itrivial
 
 theorem wp_Write (C : OrderedContract GF) (γ : GName) (c : w64) (rs ss : Bytes) (n : Nat)
     (m : Option Wandler.Request) (v : Response) (bytes : Bytes) (hss : Sent (methodsOf rs) ss n)

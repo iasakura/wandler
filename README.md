@@ -196,10 +196,15 @@ chunked body has at most 1 MiB of data and 1 MiB of everything else. `Supported`
 `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers cannot stream a
 response, and `Content-Length` and `Connection` are the server's to write. The names of the fields
 that a handler adds are kept and sent in lower case. A `Mux` answers 405 to a `HEAD` request where
-there is only a route for `GET`. The server disconnects a client that sends nothing for a minute,
-takes more than five minutes to send a request, or takes no data of a response for a minute. These
-limits are fixed (`tcp/internal/limit/`). There is no limit on the number of connections. All
-theorems are about safety: a server that never answers satisfies them.
+there is only a route for `GET`.
+
+The server disconnects a client that sends nothing for a minute, or takes no data of a response for
+a minute, or has not sent a whole request five minutes after it connected or after the response
+before. It serves 1000 connections at once, and other clients wait until one of them ends, so 1000
+clients that send nothing can keep others waiting for a minute. These limits are constants, in
+`wandler.go` and `tcp/internal/limit/`. All theorems are about safety: a server that never answers
+satisfies them. So they hold whatever the limits are, and none says that the server keeps them;
+tests do.
 
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
 request, answers the requests that have begun to arrive, and returns. The limits above hold for the
