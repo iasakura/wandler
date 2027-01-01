@@ -193,4 +193,42 @@ theorem wf_historyOf_snoc_http1 {h : List NetEvent} {e : NetEvent}
   rw [grown, versionOf_http1 more version]
   exact wf1
 
+/-- What a network event adds to `httpOf` of a connection of HTTP/1.1, it adds to the history. -/
+theorem historyOf_snoc_http1 {h own : List NetEvent} {e : NetEvent} {new : List Event}
+    (same : octetsOn e.conn h = own) (version : versionOf (received e.conn own) = .http1)
+    (adds : httpOf limits (own ++ [e]) = httpOf limits own ++ new) :
+    historyOf limits hpack (h ++ [e]) = historyOf limits hpack h ++ new := by
+  rw [historyOf_snoc, same, versionEventsAt_http1 version, eventsAt_of_httpOf adds]
+
+/-- What `httpOf` reads of a connection on which the server has sent nothing: the messages among
+the bytes received, in their order. -/
+theorem httpOf_of_no_send {c : Conn} (own : List NetEvent)
+    (single : ∀ e ∈ own, e.carries c = true) (silent : ∀ data, .send c data ∉ own) :
+    httpOf limits own = (requestsOn limits c own).mapIdx (inEvent c) := by
+  induction own using snocInduction with
+  | nil =>
+    have none : requestsOn limits c [] = [] := messages_more parseRequest_stable parseRequest_nil
+    rw [none]
+    rfl
+  | snoc own e ih =>
+    have before := ih (fun x mem => single x (List.mem_append_left _ mem))
+      (fun data mem => silent data (List.mem_append_left _ mem))
+    have carries := single e (List.mem_append_right _ (List.mem_singleton.2 rfl))
+    cases e with
+    | accept other => cases carries
+    | close other => cases carries
+    | send other data =>
+      cases NetEvent.conn_of_carries carries
+      exact absurd (List.mem_append_right _ (List.mem_singleton.2 rfl)) (silent data)
+    | recv other data =>
+      obtain rfl : other = c := NetEvent.conn_of_carries carries
+      obtain ⟨new, grown, -⟩ := requestsOn_append limits other own [.recv other data]
+      have drop : newRequests limits (received other own) data = new := by
+        unfold requestsOn at grown
+        rw [received_append, show received other [.recv other data] = data by simp [received]]
+          at grown
+        rw [newRequests, grown, List.drop_left]
+      rw [httpOf_recv, before, drop, grown, List.mapIdx_append]
+      simp only [Nat.add_comm]
+
 end Wandler
