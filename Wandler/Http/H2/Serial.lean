@@ -112,6 +112,10 @@ structure Serial.AgreesWithout (state : State Table) (serial : Serial Table) : P
   window : (serial.window : Int) ≤ state.window
   /-- 6.7: the server answers a PING frame as soon as it has read it. -/
   answered : ∀ data, state.server.answered.count data ≤ state.client.pings.count data
+  /-- 4.1, 6.5.2, 6.9.1: streams and windows have 31 bits. -/
+  bounds : serial.last < 2 ^ 31 ∧ serial.initial < 2 ^ 31
+  /-- 6.5.2: what a client may choose. -/
+  sizes : 16384 ≤ serial.maxFrame ∧ serial.maxFrame < 2 ^ 24
 
 /-- What the server keeps of a connection is right. -/
 structure Serial.Agrees (state : State Table) (serial : Serial Table) : Prop
@@ -155,6 +159,17 @@ theorem Kept.Agrees.elsewhere {before after : State Table} {kept : Kept} {stream
     | sending request response rest => exact ⟨progress.1, heard progress.2.1, progress.2.2⟩
     | discarding => exact progress
     | closed => trivial
+
+/-- Something has arrived on a stream that the server keeps. -/
+theorem Kept.Agrees.known {state : State Table} {kept : Kept} (agrees : kept.Agrees state)
+    (isOpen : kept.progress ≠ .closed) :
+    ∃ request, state.client.requests kept.stream = some request := by
+  have progress := agrees.progress
+  generalize kept.progress = how at progress isOpen
+  cases how with
+  | receiving | arrived | sending => exact ⟨_, progress.1⟩
+  | discarding => exact progress
+  | closed => exact (isOpen rfl).elim
 
 theorem Kept.Agrees.ne_zero {state : State Table} {kept : Kept} (agrees : kept.Agrees state) :
     kept.stream ≠ 0 := by
@@ -307,6 +322,37 @@ theorem Serial.Agrees.ignored {state : State hpack.Table} {serial : Serial hpack
   | settingsAck | goaway | priority | unknown => rfl
   | _ => exact ignored.elim
 
+/-- 6.5.2: what a client may choose. -/
+def Settings.Allowed (settings : Settings) : Prop :=
+  settings.initialWindowSize < 2 ^ 31 ∧
+    16384 ≤ settings.maxFrameSize ∧ settings.maxFrameSize < 2 ^ 24
+
+theorem Settings.set_allowed {settings next : Settings} {identifier value : Nat}
+    (allowed : settings.Allowed) (isNext : settings.set identifier value = .ok next) :
+    next.Allowed := by
+  unfold Settings.set at isNext
+  unfold Settings.Allowed at allowed ⊢
+  split at isNext
+  all_goals
+    first
+      | (split at isNext)
+      | skip
+    all_goals
+      cases isNext
+      try exact allowed
+  · dsimp only; omega
+  · dsimp only; omega
+
+theorem Settings.setAll_allowed {settings next : Settings} {list : List (Nat × Nat)}
+    (allowed : settings.Allowed) (isNext : settings.setAll list = .ok next) : next.Allowed := by
+  induction list generalizing settings with
+  | nil => cases isNext; exact allowed
+  | cons setting list ih =>
+    unfold Settings.setAll at isNext
+    split at isNext
+    · next one => exact ih (Settings.set_allowed allowed one) isNext
+    · cases isNext
+
 /-- 6.5: a SETTINGS frame of the client. The server acknowledges it at once. -/
 theorem Serial.Agrees.settings {state : State hpack.Table} {serial : Serial hpack.Table}
     (agrees : serial.Agrees state) {settings : List (Nat × Nat)} {next : Settings}
@@ -317,6 +363,9 @@ theorem Serial.Agrees.settings {state : State hpack.Table} {serial : Serial hpac
         started := true, initial := next.initialWindowSize
         maxFrame := next.maxFrameSize }.Agrees
           ⟨client, { state.server with acknowledged := state.server.acknowledged + 1 }⟩ := by
+  have allowed : next.Allowed := Settings.setAll_allowed
+    ⟨by rw [agrees.initial]; exact agrees.bounds.2, by rw [agrees.maxFrame]; exact agrees.sizes⟩
+    isNext
   refine ⟨{ state.client with started := true, settings := state.client.settings ++ [next] },
     ?_, ?_, ?_⟩
   · unfold receive
@@ -333,14 +382,16 @@ theorem Serial.Agrees.settings {state : State hpack.Table} {serial : Serial hpac
         started := rfl
         acknowledged := by simp [agrees.acknowledged]
         initial := by simp
-        maxFrame := by simp }
+        maxFrame := by simp
+        bounds := ⟨agrees.bounds.1, allowed.1⟩
+        sizes := allowed.2 }
 
-/-- 6.7: a PING frame of the client. The server answers it at once. -/
+/-- 6.7: a PING frame of the client. The server may answer it. -/
 theorem Serial.Agrees.ping {state : State hpack.Table} {serial : Serial hpack.Table}
     (agrees : serial.Agrees state) (started : serial.started = true) (data : Bytes) :
     ∃ client, receive limits hpack state (.frame (.ping false data)) = .next client none ∧
       state.server.answered.count data < client.pings.count data ∧
-      serial.Agrees ⟨client, { state.server with answered := data :: state.server.answered }⟩ := by
+      serial.Agrees { state with client } := by
   refine ⟨{ state.client with pings := state.client.pings ++ [data] }, ?_, ?_, ?_⟩
   · unfold receive
     rw [ite_eq_right (by rw [agrees.started, started]; simp)]
@@ -349,13 +400,12 @@ theorem Serial.Agrees.ping {state : State hpack.Table} {serial : Serial hpack.Ta
     simp only [List.count_append, List.count_singleton_self]
     omega
   · refine agrees.others (stream := 0) rfl ?_ agrees.ne_zero
-      ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ _ => rfl, fun _ _ => rfl,
-        fun _ _ => id⟩
+      (elsewhere_client (Nat.le_refl _) (fun _ _ => rfl) fun _ _ => Nat.le_refl _)
     exact
       { agrees.toAgreesWithout with
         answered := fun other => by
           have := agrees.answered other
-          simp only [List.count_cons, List.count_append, List.count_nil]
+          simp only [List.count_append]
           omega }
 
 /-- 6.9: a WINDOW_UPDATE frame of the client for the connection. -/
@@ -570,7 +620,7 @@ theorem hears_some {server : ServerSide Table} {stream : Nat}
 theorem Serial.Agrees.opens (unique : hpack.Unique) {state : State hpack.Table}
     {serial : Serial hpack.Table} (agrees : serial.Agrees state) (started : serial.started = true)
     {stream : Nat} (byClient : byClient stream) (isNew : serial.last < stream)
-    {block : Bytes} {fields : List Field} {decoder : hpack.Table} (endStream : Bool)
+    (small : stream < 2 ^ 31) {block : Bytes} {fields : List Field} {decoder : hpack.Table} (endStream : Bool)
     (isBlock : hpack.IsFieldBlock serverSettings.headerTableSize serial.decoder block fields
       decoder) :
     ∃ client, receive limits hpack state (.block stream endStream block) =
@@ -604,7 +654,8 @@ theorem Serial.Agrees.opens (unique : hpack.Unique) {state : State hpack.Table}
         reset := fun other mem => Nat.le_trans (agrees.reset other mem) (Nat.le_of_lt isNew)
         continued := fun other mem =>
           Nat.le_trans (agrees.continued other mem) (Nat.le_of_lt isNew)
-        unopened := fun other above => agrees.unopened other (Nat.lt_trans isNew above) }
+        unopened := fun other above => agrees.unopened other (Nat.lt_trans isNew above)
+        bounds := ⟨small, agrees.bounds.2⟩ }
   have reads : receive limits hpack state (.block stream endStream block) =
       receiveBlock limits hpack state stream endStream block := by
     unfold receive
@@ -866,14 +917,7 @@ theorem Serial.Agrees.fail {state : State hpack.Table} {serial : Serial hpack.Ta
   have without := about.without agrees.toAgreesWithout
     (front ++ { kept with progress := .discarding } :: back)
   rw [agrees.decoder] at without
-  have known : ∃ request, state.client.requests kept.stream = some request := by
-    have progress := right.progress
-    generalize kept.progress = how at progress isOpen
-    cases how with
-    | receiving | arrived | sending => exact ⟨_, progress.1⟩
-    | discarding => exact progress
-    | closed => exact (isOpen rfl).elim
-  obtain ⟨request, isRequest⟩ := known
+  obtain ⟨request, isRequest⟩ := right.known isOpen
   refine agrees.update isAt rfl without rfl about.elsewhere
     ⟨about.opened right.opened, ?_, right.sent, ?_⟩
   · refine Nat.le_trans right.credit ?_
