@@ -32,9 +32,10 @@ open github_com.iasakura.wandler.h2 (slice_to_word)
 
 /-! ## The ends of streams -/
 
-/-- `reset` ends a stream. -/
+/-- `reset` ends a stream. It does not say that the server refuses a stream whose response has begun. -/
 theorem wp_h2Conn_reset (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : KeepsStream v kept)
-    (code : w64) (isCode : uint.nat code < 2 ^ 32) (streams : GoSlice)
+    (code : w64) (isCode : uint.nat code < 2 ^ 32)
+    (notRefused : uint.nat code = 7 → ¬ kept.progress.Past) (streams : GoSlice)
     (receiving : Option H2.Unfinished) (octets : Bytes)
     (heard : List (Nat × Except Refusal Wandler.Request)) (front back : List H2.Kept) :
     {{ httpInvAllAt config.words H2.hpack γ C ∗
@@ -57,7 +58,7 @@ theorem wp_h2Conn_reset (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Ke
   icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
   iunfold ownConn at Hp
   icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
-  obtain ⟨server, maySend, next⟩ := agrees.sendReset isAll isCode
+  obtain ⟨server, maySend, next⟩ := agrees.sendReset isAll isCode notRefused
   have isStream := agrees.isStream (kept := kept) (by rw [isAll]; simp)
   wp_apply h2.wp_Encode_plain (.rstStream kept.stream (uint.nat code)) trivial
     ⟨isStream.1, isStream.2, isCode⟩ rfl (by
@@ -82,35 +83,32 @@ theorem wp_h2Conn_reset (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Ke
 
 /-- `grant` lets the client send more content. -/
 theorem wp_h2Conn_grant (p : Loc) (id octets' : w64) (isStream : uint.nat id < 2 ^ 31)
-    (isIncrement : octets' ≠ W64 0 ∧ uint.nat octets' < 2 ^ 31) (pv : h2Conn)
+    (isIncrement : uint.nat octets' ≠ 0 ∧ uint.nat octets' < 2 ^ 31) (pv : h2Conn)
     (number : pv.number' = c) (seen : H2.Reading H2.hpack.Table) (octets : Bytes)
-    (heard : List (Nat × Except Refusal Wandler.Request)) (serial : H2.Serial H2.hpack.Table)
-    (agrees : serial.Agrees seen.state)
-    (opened : uint.nat id = 0 ∨ H2.byClient (uint.nat id) ∧ uint.nat id ≤ serial.last) :
+    (heard : List (Nat × Except Refusal Wandler.Request)) (server : H2.ServerSide H2.hpack.Table)
+    (maySend : H2.MaySendAll H2.hpack seen.state
+      (H2.Frame.windowUpdate (uint.nat id) (uint.nat octets')).encode server []) :
     {{ httpInvAllAt config.words H2.hpack γ C ∗
         ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ pv }}
       (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"grant")) (Val #id))
         (Val #octets'))
     {{ (ok : Bool), RET #ok; p ↦ pv ∗
-        if ok then ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard
+        if ok then
+          ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (seen.withServer server) octets heard
         else True }} := by
   wp_start as ⟨#Hinv, Hc, Hp⟩
   wp_auto
-  have isIncrement : uint.nat octets' ≠ 0 ∧ uint.nat octets' < 2 ^ 31 :=
-    ⟨fun h => isIncrement.1 (by word), isIncrement.2⟩
   wp_apply h2.wp_Encode_plain (.windowUpdate (uint.nat id) (uint.nat octets')) trivial
     ⟨isStream, isIncrement.1, isIncrement.2⟩ rfl (by
       unfold H2.Frame.toGo
       dsimp only
       rw [word_nat, word_nat]
       rfl)
-  wp_apply wp_h2Conn_write config C γ c p pv number seen octets heard _ seen.state.server []
-    (agrees.sendWindow isStream isIncrement opened) $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
+  wp_apply wp_h2Conn_write config C γ c p pv number seen octets heard _ server [] maySend
+    $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
   · iapply BigSepL.bigSepL_nil.2; itrivial
   iapply HΦ
-  iframe Hp
-  rw [show seen.withServer seen.state.server = seen from rfl]
-  iexact Hc
+  iframe Hp Hc
 
 /-- `finish` ends a stream after the last frame of its response. -/
 theorem wp_h2Conn_finish (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : KeepsStream v kept)
@@ -132,7 +130,6 @@ theorem wp_h2Conn_finish (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
   iunfold ownConn at Hp
   icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
   wp_auto
-  wp_apply wp_SetReadDeadline
   ihave Hserial : (ownSerial config C γ c p streams receiving octets heard
       (front ++ { kept with progress := .discarding } :: back) : IProp GF)
     $$ [Hc Hp Hdecoder Hdates]
@@ -148,7 +145,7 @@ theorem wp_h2Conn_finish (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
   | false =>
     wp_auto
     wp_apply wp_h2Conn_reset config C γ c p st v { kept with progress := .discarding }
-      { keeps with } (W64 0) (by decide) streams receiving octets heard front back
+      { keeps with } (W64 0) (by decide) (fun refused => absurd refused (by decide)) streams receiving octets heard front back
       $$ [$Hinv $Hserial $Hst]
       as %ok Hafter
     iapply HΦ $$ Hafter
@@ -292,7 +289,7 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
     iapply ownKept_intro config C c keeps
     iframe
   rw [decide_true_of isSending, loop_true]
-  obtain ⟨stream, credit, sent, progress⟩ := kept
+  obtain ⟨stream, credit, sent, consumed, progress⟩ := kept
   cases progress with
   | receiving fields content =>
     unfold ownProgress
@@ -348,7 +345,7 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
   obtain ⟨server, maySend, next⟩ := agrees.sendData isAll rfl isPart fits window
     (streamWindow positive)
   have isStream := agrees.isStream
-    (kept := ⟨stream, credit, sent, .sending request response v.rest'⟩) (by rw [isAll]; simp)
+    (kept := ⟨stream, credit, sent, consumed, .sending request response v.rest'⟩) (by rw [isAll]; simp)
   dsimp only at maySend isStream
   have maxFrame := agrees.sizes.2
   wp_apply h2.wp_Encode_plain
@@ -382,24 +379,24 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
   simp only [↓reduceIte]
   have right : KeepsStream
       { v with sent' := v.sent' + size, rest' := v.rest'.drop (uint.nat size) }
-      ⟨stream, credit, sent + uint.nat size,
+      ⟨stream, credit, sent + uint.nat size, consumed,
         H2.leftover request response (v.rest'.drop (uint.nat size))⟩ := by
     have isSent := keeps.sent
     have sentSmall := keeps.sentSmall
     have creditSmall := keeps.creditSmall
     dsimp only at isSent sentSmall creditSmall
-    exact ⟨keeps.id, keeps.stream, keeps.credit, by dsimp only; word, by dsimp only; omega,
-      by dsimp only; omega⟩
+    exact ⟨keeps.id, keeps.stream, keeps.credit, by dsimp only; word, keeps.consumed,
+      by dsimp only; omega, by dsimp only; omega⟩
   have after : Keeps config c { pv with window' := pv.window' - size } streams
       { serial with
         window := serial.window - uint.nat size
-        streams := front ++ ⟨stream, credit, sent + uint.nat size,
+        streams := front ++ ⟨stream, credit, sent + uint.nat size, consumed,
           H2.leftover request response (v.rest'.drop (uint.nat size))⟩ :: back } := by
     have isWindow := same.window
     have windowSmall := same.windowSmall
     exact { same with window := by dsimp only; word, windowSmall := by dsimp only; omega }
   ihave Hserial : (ownSerial config C γ c p streams receiving octets heard
-      (front ++ ⟨stream, credit, sent + uint.nat size,
+      (front ++ ⟨stream, credit, sent + uint.nat size, consumed,
         H2.leftover request response (v.rest'.drop (uint.nat size))⟩ :: back) : IProp GF)
     $$ [Hc Hp Hdecoder Hdates]
   · iapply ownSerial_intro config C γ c (seen := seen.withServer server) after next isReceiving rfl
@@ -629,7 +626,7 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
     at isResponse ⊢
   obtain ⟨server, maySend, next⟩ := agrees.sendHead isAll arrived
     (Hpack.encode_ok seen.state.peer.headerTableSize seen.state.server.encoder
-      (H2.datedSection (uint.nat now) response)) isResponse
+      (H2.datedSection (uint.nat now) response)) (Hpack.encode_signals _ _ _) isResponse
   have isStream := agrees.isStream (kept := kept) (by rw [isAll]; simp)
   wp_auto
   ihave Hst : (st ↦ (⟨v.id', W64 1, v.ended', v.credit', v.sent', v.consumed', slice.nil,

@@ -182,7 +182,7 @@ larger than that must begin with a change (RFC 9113, 4.3.1), so the first rule h
 
 The RFC says that a sender needs at most two changes, but not that a receiver refuses more. A
 receiver that lowers its limit and raises it again between two blocks must also see a change to the
-lower one (4.2). That is not in this relation: the limit of Wandler's decoder never changes. -/
+lower one (4.2): `Signals`. The limit of Wandler's decoder never changes. -/
 inductive IsFieldBlock (limit : Nat) : Table → Bytes → List Field → Table → Prop
   | fields {before after : Table} {block : Bytes} {fields : List Field} :
       before.maxSize ≤ limit →
@@ -193,6 +193,15 @@ inductive IsFieldBlock (limit : Nat) : Table → Bytes → List Field → Table 
       maxSize ≤ limit →
       IsFieldBlock limit (before.resize maxSize) rest fields after →
       IsFieldBlock limit before (first ++ rest) fields after
+
+/-- 4.2: "In the case that this size is changed more than once in this interval, the smallest maximum
+table size that occurs in that interval MUST be signaled in a dynamic table size update." `lowest` is
+the smallest limit of the receiver since the last block. A block begins with a change to at most that
+size, if the table may be larger. -/
+def Signals (lowest : Nat) (before : Table) (block : Bytes) : Prop :=
+  before.maxSize ≤ lowest ∨
+    ∃ (first rest : Bytes) (maxSize : Nat),
+      block = first ++ rest ∧ IsInteger 5 0b001_00000 first maxSize ∧ maxSize ≤ lowest
 
 /-! ## What Wandler's decoder reads
 

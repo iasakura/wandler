@@ -408,13 +408,134 @@ func TestHTTP2Stop(t *testing.T) {
 	busy.expect(hello, "settings ack")
 	time.Sleep(50 * time.Millisecond)
 	tcp.CloseListener(number)
-	idle.expect("closed")
+	idle.expect("goaway 0 0", "closed")
 	select {
 	case <-returned:
 		t.Fatal("ServeAll has returned before the last response")
 	case <-time.After(50 * time.Millisecond):
 	}
-	busy.send(data(1, true, "x"))
-	busy.expect("head 1 200", `data 1 "POST /a x" end`, "closed")
+	busy.send(headers(3, true, "GET", "/"), data(1, true, "x"))
+	busy.expect("reset 3 7", "head 1 200", `data 1 "POST /a x" end`, "goaway 3 0", "closed")
+	<-returned
+}
+
+// The client can send more of the oldest request only. When that is over, the next one gets what the
+// client has used of its window meanwhile.
+func TestHTTP2Windows(t *testing.T) {
+	addr := serveAllWith(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		w.Write(fmt.Sprint(r.Target, len(r.Body)))
+	}, wandler.Config{MaxBody: 200000})
+	part := strings.Repeat("x", 16384)
+	half := func(stream uint64) string { return data(stream, false, part) + data(stream, false, part) }
+
+	p := dialH2(t, addr, settings, headers(1, false, "POST", "/a"), headers(3, false, "POST", "/b"),
+		headers(5, false, "POST", "/c"), headers(7, false, "POST", "/d"))
+	p.expect(hello, "settings ack")
+	p.send(half(3))
+	p.expect("window 0 32768")
+	p.send(half(5))
+	p.expect("window 0 32768")
+	p.send(data(3, false, part))
+	p.send(half(1))
+	p.expect("window 0 32768", "window 1 32768")
+	p.send(data(1, true, "x"))
+	p.expect("head 1 200", `data 1 "/a32769" end`, "window 3 49152")
+	p.send(rst(3))
+	p.expect("window 5 32768")
+	p.send(half(5))
+	p.expect("window 0 32769", "window 5 32768")
+	p.send(data(5, true, ""), data(7, true, ""))
+	p.expect("head 5 200", `data 5 "/c65536" end`, "head 7 200", `data 7 "/d0" end`)
+
+	// A client that sends more than it may ends its request, and not the others.
+	p.send(headers(9, false, "POST", "/e"), headers(11, false, "POST", "/f"), half(11))
+	p.expect("window 0 32768")
+	p.send(half(11))
+	p.expect("window 0 32768", "reset 11 3")
+	p.send(data(9, true, "x"))
+	p.expect("head 9 200", `data 9 "/e1" end`)
+}
+
+// until sends what frames returns again and again, until the server ends the connection. It returns
+// the last frame.
+func (p *h2Peer) until(frames func() string) string {
+	p.t.Helper()
+	done := make(chan struct{})
+	var group sync.WaitGroup
+	group.Add(1)
+	go func() {
+		defer group.Done()
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(50 * time.Millisecond):
+				p.send(frames())
+			}
+		}
+	}()
+	defer group.Wait()
+	defer close(done)
+	last := ""
+	for {
+		got := p.next()
+		if got == "closed" || got == "timeout" {
+			return last + " " + got
+		}
+		last = got
+	}
+}
+
+// A client that holds back the oldest request cannot keep the others waiting for ever, whatever else
+// it sends.
+func TestHTTP2Stall(t *testing.T) {
+	t.Parallel()
+	addr := serveAllWith(t, echo, wandler.Config{RequestSeconds: 1})
+	p := dialH2(t, addr, settings, headers(1, false, "POST", "/a"), headers(3, false, "POST", "/b"))
+	stream := uint64(3)
+	last := p.until(func() string {
+		stream += 2
+		return headers(stream, true, "GET", "/")
+	})
+	if !strings.HasPrefix(last, "goaway ") || !strings.HasSuffix(last, " 0 closed") {
+		t.Errorf("the server has ended with %s", last)
+	}
+}
+
+// The limit of time is for requests that arrive, not for the responses and not between requests.
+func TestHTTP2Slow(t *testing.T) {
+	t.Parallel()
+	addr := serveAllWith(t, echo, wandler.Config{RequestSeconds: 1})
+	p := dialH2(t, addr, setting(4, 3), headers(1, true, "GET", "/a"))
+	p.expect(hello, "settings ack", "head 1 200", `data 1 "GET"`)
+	time.Sleep(1500 * time.Millisecond)
+	p.send(window(1, 100))
+	p.expect(`data 1 " /a " end`)
+	time.Sleep(1500 * time.Millisecond)
+	p.send(headers(3, true, "GET", "/b"), window(3, 100))
+	p.expect("head 3 200", `data 3 "GET"`, `data 3 " /b " end`)
+}
+
+// A client that does not read its response cannot keep the server from stopping.
+func TestHTTP2StopLimit(t *testing.T) {
+	t.Parallel()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	number := tcp.AddListener(l)
+	returned := make(chan struct{})
+	go func() {
+		wandler.ServeAll(number, wandler.HandlerFunc(echo), wandler.Config{RequestSeconds: 1})
+		close(returned)
+	}()
+	p := dialH2(t, l.Addr().String(), setting(4, 3), headers(1, true, "GET", "/a"))
+	p.expect(hello, "settings ack", "head 1 200", `data 1 "GET"`)
+	tcp.CloseListener(number)
+	if last := p.until(func() string {
+		return h2.Encode(h2.Frame{Type: h2.PingFrame, Data: "12345678"})
+	}); last != "goaway 1 0 closed" {
+		t.Errorf("the server has ended with %s", last)
+	}
 	<-returned
 }

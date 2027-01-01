@@ -5,11 +5,12 @@ The server reads the frames of the client one after the other. Between two frame
 keeps of the connection is right (`ownServed`): `H2.Serial` says what the program knows, and
 `H2.Serial.Agrees` that the state of RFC 9113 allows all that the server does next. The methods that
 read a frame are in `Wandler/Proof/H2Conn/Receive.lean` and `Message.lean`, those that send in
-`Send.lean`, and what the program keeps in `Keep.lean`.
+`Send.lean`, what the server does between two frames in `Advance.lean`, and what the program keeps
+in `Keep.lean`.
 -/
 module
 
-public import Wandler.Proof.H2Conn.Message
+public import Wandler.Proof.H2Conn.Advance
 
 @[expose] public section
 
@@ -126,8 +127,8 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p 
   | false =>
     rw [isStarted, started]
     wp_auto
-    wp_apply wp_h2Conn_goaway config C.onWire γ c p pv same.number (by word) _ (by decide) seen
-      octets heard serial agrees $$ [$Hinv $Hc $Hp]
+    wp_apply wp_h2Conn_goaway config C.onWire γ c p pv same.number _ (by decide) seen
+      octets heard serial agrees same.last $$ [$Hinv $Hc $Hp]
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     iframe HR
@@ -201,8 +202,8 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p 
     icases Hp with ⟨%pv, Hp, %same, -, -⟩
     have isLast := same.last
     wp_auto
-    wp_apply wp_h2Conn_goaway config C.onWire γ c p pv same.number (by word) _ (by decide) seen
-      octets heard serial agrees $$ [$Hinv $Hc $Hp]
+    wp_apply wp_h2Conn_goaway config C.onWire γ c p pv same.number _ (by decide) seen
+      octets heard serial agrees same.last $$ [$Hinv $Hc $Hp]
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     iframe HR
@@ -335,6 +336,8 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) (γs : ServerNames) (s conn : Loc) (
   wp_auto
   wp_apply wp_RemoteAddr as %addr -
   wp_apply hpack.wp_NewDecoder as %decoder Hdecoder
+  unfold noDeadline
+  wp_apply wp_SetReadDeadline
   wp_apply wp_slice_literal
   isplitr
   · ipureintro; rfl
@@ -361,10 +364,13 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) (γs : ServerNames) (s conn : Loc) (
   have keeps : Keeps config c
       { number' := c, addr' := addr, maxHead' := config.MaxHead', maxBody' := config.MaxBody',
         requestSeconds' := config.RequestSeconds', decoder' := decoder, dates' := «$v6_ptr»,
-        started' := false, last' := 0, window' := W64 65535, consumed' := 0, initial' := W64 65535,
-        maxFrame' := W64 16384, streams' := slice.nil } slice.nil (H2.Serial.new H2.hpack) :=
+        stopping' := false, oldest' := 0, started' := false, last' := 0, window' := W64 65535,
+        consumed' := 0, initial' := W64 65535, maxFrame' := W64 16384, streams' := slice.nil }
+      slice.nil (H2.Serial.new H2.hpack) :=
     { number := rfl, maxHead := rfl, maxBody := rfl, started := rfl, last := rfl, window := rfl
-      windowSmall := by decide, consumed := (by decide : uint.nat (W64 0) < 32768)
+      windowSmall := by decide
+      consumed := (by decide : (uint.nat (W64 0) : Int) ≤ 0)
+      consumedSmall := (by decide : uint.nat (W64 0) < 32768)
       initial := rfl, maxFrame := rfl
       streams := rfl }
   wp_apply wp_h2Conn_write config C.onWire γ c _ _ keeps.number (H2.Reading.start H2.hpack) octets
@@ -428,6 +434,15 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) (γs : ServerNames) (s conn : Loc) (
     cases ok with
     | false =>
       wp_auto
+      ihave Hc : (∃ octets, ownHttp2 config.words H2.hpack C.onWire γ (tcpConn GF c) seen octets
+          heard : IProp GF) $$ [Hread]
+      · simp only [Bool.false_eq_true, ↓reduceIte]
+        icases Hread with (⟨-, Hc⟩ | ⟨%d, %ok, Hc⟩)
+        · iexists octets; iexact Hc
+        · iexists _; iexact Hc
+      icases Hc with ⟨%read, Hc⟩
+      wp_apply wp_h2Conn_goaway config C.onWire γ c _ pv keeps.number _ (by decide) seen read
+        heard serial agrees keeps.last $$ [$Hinv $Hc $Hp]
       wp_for_post
       iapply HΦ
       iframe
@@ -435,11 +450,40 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) (γs : ServerNames) (s conn : Loc) (
       simp only [↓reduceIte]
       wp_auto
       wp_apply h2.wp_Reader_Add $$ Hreader as Hreader
+      wp_bind (If _ _ _)
+      iapply wp_wand (Φ := fun answer => iprop(∃ stopping : Bool, ⌜answer = executeVal⌝ ∗
+        p_ptr ↦ «$r0_ptr» ∗ s_ptr ↦ s ∗ «$r0_ptr» ↦ { pv with stopping' := stopping }))
+        $$ [p s Hp]
+      · cases already : pv.stopping' with
+        | true =>
+          wp_auto
+          iexists pv.stopping'
+          iframe
+          itrivial
+        | false =>
+          wp_auto
+          wp_apply wp_server_isStopping γs R s $$ [$Hserver] as %stopping -
+          cases stopping with
+          | true =>
+            wp_auto
+            wp_apply wp_h2Conn_limit $$ Hp as Hp
+            iexists true
+            iframe
+            itrivial
+          | false =>
+            wp_auto
+            iexists pv.stopping'
+            iframe
+            itrivial
+      iintro %answer ⟨%stopping, %isAnswer, p, s, Hp⟩
+      subst isAnswer
+      wp_auto
       wp_for_post
       iframe
       iexists pv.streams', receiving, octets ++ d, heard, all
       iframe
-      iapply ownSerial_intro config C.onWire γ c keeps agrees isReceiving isAll
+      iapply ownSerial_intro config C.onWire γ c (v := { pv with stopping' := stopping })
+        { keeps with } agrees isReceiving isAll
       iframe
   | part receiving' rest =>
     iunfold h2.stepped at Hstep
@@ -483,6 +527,16 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) (γs : ServerNames) (s conn : Loc) (
     | true =>
       simp only [↓reduceIte]
       wp_auto
+      wp_apply wp_h2Conn_advance config C.onWire γ c _ rest $$ [$Hinv $Hafter] as %ok Hafter
+      cases ok with
+      | false =>
+        wp_auto
+        wp_for_post
+        iapply HΦ
+        iframe
+      | true =>
+      simp only [↓reduceIte]
+      wp_auto
       wp_for_post
       iunfold ownServed at Hafter
       icases Hafter with ⟨%streams, %heard, %all, Hserial, Hstreams⟩
@@ -522,11 +576,19 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) (γs : ServerNames) (s conn : Loc) (
     | true =>
       simp only [↓reduceIte]
       wp_auto
+      wp_apply wp_h2Conn_advance config C.onWire γ c _ rest $$ [$Hinv $Hafter] as %ok Hafter
+      cases ok with
+      | false =>
+        wp_auto
+        wp_for_post
+        iapply HΦ
+        iframe
+      | true =>
+      simp only [↓reduceIte]
+      wp_auto
+      wp_for_post
       iunfold ownServed at Hafter
       icases Hafter with ⟨%streams, %heard, %all, Hserial, Hstreams⟩
-      wp_apply wp_h2Conn_forget config C.onWire γ c _ streams none rest heard all
-        $$ [$Hserial $Hstreams] as %streams %all ⟨Hserial, Hstreams⟩
-      wp_for_post
       iframe
       iexists streams, none, rest, heard, all
       iframe
