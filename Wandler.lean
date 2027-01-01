@@ -41,6 +41,7 @@ import Wandler.Service.Adequacy
 import Wandler.Service.Example
 import Wandler.Examples.GateServer
 import Wandler.Examples.GateNodes
+import Wandler.Examples.ShopOrderProof
 import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.shop
 import Wandler.Examples.ShopExample
 import Wandler.Examples.ShopStores
