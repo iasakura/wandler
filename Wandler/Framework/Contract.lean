@@ -171,10 +171,11 @@ open github_com.iasakura (wandler.Field wandler.Request wandler.ResponseWriter)
 
 def Field.toGo (f : Field) : wandler.Field := wandler.Field.mk f.name f.value
 
-/-- `p` points to the request `r`. -/
+/-- `p` points to the request `r`. The address of the client is not in `r`, which is a function of
+the bytes received. It may be any string. -/
 def ownRequest (p : Loc) (r : Request) : IProp GF :=
-  iprop(∃ fields : GoSlice,
-    p ↦ wandler.Request.mk r.method r.target fields r.body ∗
+  iprop(∃ (fields : GoSlice) (addr : GoString),
+    p ↦ wandler.Request.mk r.method r.target fields r.body addr ∗
     fields ↦* r.fields.map Field.toGo)
 
 /-- `p` points to a writer that holds the response `v`. The owner may add fields and bytes to it. -/

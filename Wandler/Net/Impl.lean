@@ -12,6 +12,7 @@ This is a specification of what `tcp/tcp.go` may do, for one server process:
 * `Write` sends its data in pieces. Each piece is a step of its own, so another connection may
   act, and a client may see the first half of a response, before the second half is sent. It
   can fail at any point.
+* `RemoteAddr` returns any string: nothing is known of the address of a client.
 * `Close` closes. After it nothing is received or sent on the connection.
 
 Failure needs no reason. So the model says nothing about liveness, and holds for a network that
@@ -56,6 +57,7 @@ def TcpStep (op : String) (v : val) (h : List NetEvent) (e' : Expr) (h' : List N
        ∃ now later : GoString, data = now ++ later ∧ now ≠ [] ∧ IsOpen h c ∧
          h' = h ++ [.send c now] ∧
          e' = ExternalOp tcpExt.name "Write" (Val (PairV #c #later)))
+  | "RemoteAddr" => ∃ c : w64, v = #c ∧ h' = h ∧ ∃ addr : GoString, e' = Val #addr
   | "Close" => ∃ c : w64, v = #c ∧ e' = Val #() ∧
       h' = if IsOpen h c then h ++ [.close c] else h
   | _ => False

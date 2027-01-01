@@ -630,7 +630,7 @@ theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) :
   | true =>
     simp only [↓reduceIte, Option.map_some]
     unfold ownRequest
-    icases Hr with ⟨%fields, Hr, Hfields⟩
+    icases Hr with ⟨%fields, %addr, Hr, Hfields⟩
     wp_auto
     wp_apply wp_login $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
@@ -650,7 +650,7 @@ theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) :
   generalize Docs.tokenOf request = token
   unfold Docs.tokenProcedure
   unfold ownRequest
-  icases Hr with ⟨%fields, Hr, Hfields⟩
+  icases Hr with ⟨%fields, %addr, Hr, Hfields⟩
   wp_auto
   rw [show ascii "POST" = go!"POST" from rfl, show ascii "/logout" = go!"/logout" from rfl]
   wp_join (v := #(decide (request.method = go!"POST" ∧ request.target = go!"/logout"))) at
@@ -674,7 +674,7 @@ theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) :
   rw [decide_false_of Hlogout, ite_eq_right Hlogout]
   ihave Hr : ownRequest r request $$ [Hr Hfields]
   · unfold ownRequest
-    iexists fields
+    iexists fields, addr
     iframe
   wp_auto
   wp_apply wp_Request_Match $$ [$Hr] as %doc %found ⟨Hr, %Hmatch⟩
@@ -694,7 +694,7 @@ theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) :
   | true =>
     simp only [↓reduceIte]
     unfold ownRequest
-    icases Hr with ⟨%fields, Hr, Hfields⟩
+    icases Hr with ⟨%fields, %addr, Hr, Hfields⟩
     wp_auto
     wp_apply wp_share $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
@@ -707,7 +707,7 @@ theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) :
   | true =>
     simp only [↓reduceIte]
     unfold ownRequest
-    icases Hr with ⟨%fields, Hr, Hfields⟩
+    icases Hr with ⟨%fields, %addr, Hr, Hfields⟩
     wp_auto
     wp_apply wp_unshare $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
