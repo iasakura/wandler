@@ -1,0 +1,12 @@
+# What a server shows its operators is trusted: the functions are modelled as doing nothing
+# (Wandler/TrustedCode/github_com/iasakura/wandler/observe.lean), and nothing of them is translated.
+translate = ["!*"]
+imports = ["!*", "github.com/iasakura/wandler"]
+trusted = ["Count", "Print", "Serve"]
+
+[[skip]]
+names = ["bounds", "responses", "refused", "cut", "sent", "times", "total"]
+reason = """
+The counters, used only by this package's trusted functions. They start as zero, and the bounds are
+constants, so initializing them terminates, cannot panic, and nothing else can observe it.
+"""

@@ -33,10 +33,27 @@ def limitsOf (config : github_com.iasakura.wandler.Config) : Limits where
 theorem limitsOf_zero :
     limitsOf (zero_val github_com.iasakura.wandler.Config) = Limits.default := rfl
 
+/-- What the server needs of `config.Log`, the function that hears of each response. It may be nil.
+Otherwise a call of it needs nothing and promises nothing, whatever it gets: it does not panic, and if
+it returns, all that the caller knows still holds. So it changes nothing that anybody else relies on,
+such as the memory of the handlers, and sends nothing on the connections of the server. -/
+def isLog (log : GoFunc) : IProp GF :=
+  iprop(⌜log = func.nil⌝ ∨
+    □ ∀ e : github_com.iasakura.wandler.LogEntry,
+      {{ True }} (App (Val #log) (Val #e)) {{ RET #(); True }})
+
+instance isLog_persistent (log : GoFunc) : Persistent (isLog (GF := GF) log) := by
+  unfold isLog; infer_instance
+
+/-- A program that sets no `Log` has nothing to prove. -/
+theorem isLog_nil : ⊢ isLog (GF := GF) func.nil := by
+  unfold isLog; ileft; ipureintro; rfl
+
 /-- `Serve(l, h, config)`, for any application `C` that `h` implements, keeps
 `httpInv (limitsOf config) C.onWire`: at every step while it runs, and also after it has returned,
 as `httpInv` is an invariant. `limitsOf config` says which requests the server refuses because they
-are too long. The other fields of `config` say how many connections and how much time there are, and
+are too long. `isLog` is what the function `config.Log` has to satisfy, and nothing is said of what
+it hears. The other fields of `config` say how many connections and how much time there are, and
 nothing here is about them.
 
 `C` is about what the handlers answer, and `C.onWire` is `C` for the history that clients see: the
@@ -54,7 +71,7 @@ returns. -/
 abbrev github_com.iasakura.wandler.Serve.spec : Prop :=
   ∀ (C : OrderedContract GF) (l : w64) (h : GoInterfaceOk) (config : Config),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        isHandler C.pre C.post h ∗ httpInv (limitsOf config) C.onWire }}
+        isHandler C.pre C.post h ∗ isLog config.Log' ∗ httpInv (limitsOf config) C.onWire }}
       (App (App (App (Val (@! Serve)) (Val #l)) (Val #(interface.ok h))) (Val #config))
     {{ RET #(); True }}
 
@@ -88,7 +105,8 @@ abbrev github_com.iasakura.wandler.Serve.returns_spec : Prop :=
   ∀ (R : Qp → IProp GF) [Fractional R] (C : OrderedContract GF) (l : w64) (h : GoInterfaceOk)
       (config : Config),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        isHandlerUsing R C.pre C.post h ∗ httpInv (limitsOf config) C.onWire ∗ R 1 }}
+        isHandlerUsing R C.pre C.post h ∗ isLog config.Log' ∗ httpInv (limitsOf config) C.onWire ∗
+        R 1 }}
       (App (App (App (Val (@! Serve)) (Val #l)) (Val #(interface.ok h))) (Val #config))
     {{ RET #(); R 1 }}
 
@@ -109,7 +127,8 @@ abbrev github_com.iasakura.wandler.Serve.stream_spec : Prop :=
   ∀ (R : Qp → IProp GF) [Fractional R] (C : StreamContract GF) (l : w64) (h : GoInterfaceOk)
       (config : Config),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        isStreamHandler R C.pre C.mayGive h ∗ streamInv (limitsOf config) C ∗ R 1 }}
+        isStreamHandler R C.pre C.mayGive h ∗ isLog config.Log' ∗ streamInv (limitsOf config) C ∗
+        R 1 }}
       (App (App (App (Val (@! Serve)) (Val #l)) (Val #(interface.ok h))) (Val #config))
     {{ RET #(); R 1 }}
 

@@ -132,11 +132,12 @@ theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : PartsContract 
     (γs : ServerNames) (s conn : Loc) (c : w64) (q : Qp) (h : GoInterfaceOk) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
         httpInvAllAt config.words H2.hpack γ C ∗ isStreamHandler R C.pre C.toStream.mayGive h ∗
-        isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗ ownOctets γ (tcpConn GF c) [] }}
+        isLog config.Log' ∗ isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
+        ownOctets γ (tcpConn GF c) [] }}
       (App (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveAnyConn"))
         (Val #conn)) (Val #(interface.ok h))) (Val #config))
     {{ RET #(); (True : IProp GF) }} := by
-  wp_start as ⟨#Hinv, #Hhandler, #Hserver, Hstarted, HR, Hc⟩
+  wp_start as ⟨#Hinv, #Hhandler, #Hlog, #Hserver, Hstarted, HR, Hc⟩
   unfold undecided http1 http2
   ihave #Hnumber : isConn conn c $$ [Hstarted]
   · unfold ownStarted; icases Hstarted with ⟨#H, -⟩; iexact H
@@ -237,7 +238,7 @@ theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : PartsContract 
     rw [Http1Conn.ofAll_inv, Http1Conn.ofAll_own, List.nil_append,
       show C.toStream.pre = C.pre from rfl] at serves
     rw [List.nil_append]
-    wp_apply serves $$ [$Hinv $Hhandler $Hserver $Hstarted $HR $Hreader $Hpending Hc]
+    wp_apply serves $$ [$Hinv $Hhandler $Hlog $Hserver $Hstarted $HR $Hreader $Hpending Hc]
       as ⟨Hstarted, HR⟩
     · unfold ownHttp1
       iexists own
@@ -261,7 +262,7 @@ theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : PartsContract 
     rw [ite_eq_left (by refine ⟨?_, ?_, ?_⟩ <;> word), all]
     wp_auto
     wp_apply wp_serveHTTP2 config C γ c R γs s conn q h
-      $$ [$Hinv $Hhandler $Hserver $Hstarted $HR $Hc] as ⟨Hstarted, HR⟩
+      $$ [$Hinv $Hhandler $Hlog $Hserver $Hstarted $HR $Hc] as ⟨Hstarted, HR⟩
     wp_apply wp_server_finish γs R _ s conn c q (wp_Close_all config.words H2.hpack C γ c)
       $$ [$Hinv $Hserver $Hstarted $HR]
     iapply HΦ; itrivial
@@ -271,7 +272,7 @@ theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : PartsContract 
 /-- `ServeAll` keeps the contract, whatever the application, for handlers that may call `Flush`. -/
 theorem wp_ServeAll_stream : ServeAll.stream_spec (GF := GF) := by
   intro R _ C l h config
-  wp_start as ⟨#Hh, #Hinv, HR⟩
+  wp_start as ⟨#Hh, #Hlog, #Hinv, HR⟩
   unfold streamInvAll
   icases Hinv with ⟨%γ, #Hinv⟩
   rw [← words_full]
@@ -293,8 +294,9 @@ theorem wp_ServeAll_stream : ServeAll.stream_spec (GF := GF) := by
     wp_auto
     wp_apply wp_server_start γs R s c $$ [$Hserver $Hserving] as %conn %q ⟨Hserving, Hstarted, HR⟩
     wp_apply wp_fork $$ [Hc Hstarted HR]
-    · wp_apply wp_serveAnyConn R C config.full γ γs s conn c q h
-        $$ [$Hinv $Hh $Hserver $Hstarted $HR $Hc]
+    · have serves := wp_serveAnyConn R C config.full γ γs s conn c q h
+      rw [show config.full.Log' = config.Log' from rfl] at serves
+      wp_apply serves $$ [$Hinv $Hh $Hlog $Hserver $Hstarted $HR $Hc]
       ipureintro; simp
     wp_for_post
     iframe
@@ -302,7 +304,7 @@ theorem wp_ServeAll_stream : ServeAll.stream_spec (GF := GF) := by
 /-- `ServeAll` keeps the contract, whatever the application, and returns when no handler runs. -/
 theorem wp_ServeAll_returns : ServeAll.returns_spec (GF := GF) := by
   intro R _ C l h config
-  iintro %Φ ⟨#Hpkg, #Hh, #Hinv, HR⟩ HΦ
+  iintro %Φ ⟨#Hpkg, #Hh, #Hlog, #Hinv, HR⟩ HΦ
   unfold httpInvAll
   iapply wp_ServeAll_stream R C.onWire.toParts l h config $$ [HR] HΦ
   have streams : isHandlerUsing R C.pre C.post h ⊢
@@ -315,7 +317,7 @@ theorem wp_ServeAll_returns : ServeAll.returns_spec (GF := GF) := by
 /-- `ServeAll` keeps the contract, whatever the application. -/
 theorem wp_ServeAll : ServeAll.spec (GF := GF) := by
   intro C l h config
-  iintro %Φ ⟨#Hpkg, #Hh, #Hinv⟩ HΦ
+  iintro %Φ ⟨#Hpkg, #Hh, #Hlog, #Hinv⟩ HΦ
   iapply wp_ServeAll_returns (fun _ => iprop(True)) C l h config $$ [] HΦ
   ihave #Hh' := isHandler_using C.pre C.post h $$ Hh
   iframe #

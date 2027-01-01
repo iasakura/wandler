@@ -92,6 +92,12 @@ func Accept(l uint64, max uint64) (uint64, bool) {
 	}
 }
 
+// CountConns returns how many connections that Accept has returned are open. It is for package observe,
+// and not part of the model.
+func CountConns() uint64 {
+	return conns.Len()
+}
+
 // Read waits for data on c and returns some of it: at least one byte, at most max, and never more than
 // 64 KiB. It returns false when there will be no more data, the client takes too long (SetIdleTimeout
 // and SetReadDeadline), or the connection failed or is closed.

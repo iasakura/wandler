@@ -182,8 +182,11 @@ func (s *server) serveRequests(c *conn, h Handler, config Config, reader *reques
 			continue
 		}
 		if verdict != complete {
-			tcp.Write(c.number, renderResponse(verdict, nil, []byte(refusal(verdict)), true, false,
+			e := refusedEntry(config.Log, "")
+			text := refusal(verdict)
+			sent := tcp.Write(c.number, renderResponse(verdict, nil, []byte(text), true, false,
 				dates.at(unixTime())))
+			conclude(config.Log, e, verdict, sentBytes(sent, verdict, uint64(len(text)), false), !sent)
 			break
 		}
 		// The request belongs to the handler from its call on. A HEAD request is answered as any
@@ -191,6 +194,7 @@ func (s *server) serveRequests(c *conn, h Handler, config Config, reader *reques
 		closing := wantsClose(r)
 		r.RemoteAddr = addr
 		headOnly := r.Method == "HEAD"
+		e := startEntry(config.Log, r.Method, r.Target, r.Proto)
 		w := &ResponseWriter{status: 200}
 		stream.start(closing)
 		if !headOnly && r.Proto == "HTTP/1.1" {
@@ -198,7 +202,9 @@ func (s *server) serveRequests(c *conn, h Handler, config Config, reader *reques
 		}
 		returned := callHandler(h, w, r)
 		if stream.started {
-			if !returned || !stream.finish(w) || closing || s.isStopping() {
+			finished := returned && stream.finish(w)
+			conclude(config.Log, e, stream.status, stream.sent, !finished)
+			if !finished || closing || s.isStopping() {
 				break
 			}
 			checked = false
@@ -206,13 +212,17 @@ func (s *server) serveRequests(c *conn, h Handler, config Config, reader *reques
 			continue
 		}
 		if !returned {
-			tcp.Write(c.number, renderResponse(500, nil, []byte("Internal Server Error\n"), true, headOnly,
+			text := "Internal Server Error\n"
+			sent := tcp.Write(c.number, renderResponse(500, nil, []byte(text), true, headOnly,
 				dates.at(unixTime())))
+			conclude(config.Log, e, 500, sentBytes(sent, 500, uint64(len(text)), headOnly), !sent)
 			break
 		}
 		closing = closing || s.isStopping()
 		response := renderResponse(w.status, w.fields, w.body, closing, headOnly, dates.at(unixTime()))
-		if !tcp.Write(c.number, response) || closing {
+		sent := tcp.Write(c.number, response)
+		conclude(config.Log, e, w.status, sentBytes(sent, w.status, uint64(len(w.body)), headOnly), !sent)
+		if !sent || closing {
 			break
 		}
 		checked = false

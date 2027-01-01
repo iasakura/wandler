@@ -49,7 +49,7 @@ theorem ownServed_ignored {p : Loc} {v : h2Conn} {streams : GoSlice}
     (keeps : Keeps config c v streams serial) (agrees : serial.Agrees seen.state)
     (started : serial.started = true) :
     ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
-        hpack.ownDecoder v.decoder' serial.decoder ∗ ownDateCache v.dates' ∗
+        hpack.ownDecoder v.decoder' serial.decoder ∗ ownNotes v.dates' v.log' ∗
         ownStreams config C c heard streams serial.streams ⊢
       ownServed config C γ c p rest := by
   iintro ⟨Hc, Hp, Hdecoder, Hdates, Hstreams⟩
@@ -559,17 +559,18 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
     (h : GoInterfaceOk) (octets : Bytes) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
         httpInvAllAt config.words H2.hpack γ C ∗ isStreamHandler R C.pre C.toStream.mayGive h ∗
-        isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
+        isLog config.Log' ∗ isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
         ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (H2.Reading.start H2.hpack)
           octets [] }}
       (App (App (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveHTTP2"))
         (Val #conn)) (Val #(interface.ok h))) (Val #config)) (Val #(octets : GoString)))
     {{ RET #(); ownStarted γs conn c q ∗ R q }} := by
-  wp_start as ⟨#Hinv, #Hhandler, #Hserver, Hstarted, HR, Hc⟩
+  wp_start as ⟨#Hinv, #Hhandler, #Hlog, #Hserver, Hstarted, HR, Hc⟩
   ihave #Hnumber : isConn conn c $$ [Hstarted]
   · unfold ownStarted; icases Hstarted with ⟨#H, -⟩; iexact H
   unfold isConn maxStreams
   wp_auto
+  wp_apply wp_newH2Log $$ [$Hlog] as %log #Hrecord
   wp_apply wp_RemoteAddr as %addr -
   wp_apply hpack.wp_NewDecoder as %decoder Hdecoder
   unfold noDeadline
@@ -598,9 +599,11 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
     iexists _, _
     iframe
     ipureintro; exact .inl rfl
+  ihave Hdates := ownNotes_intro $$ [$Hdates $Hrecord]
   have keeps : Keeps config c
       { number' := c, addr' := addr, maxHead' := config.MaxHead', maxBody' := config.MaxBody',
         requestSeconds' := config.RequestSeconds', decoder' := decoder, dates' := «$v6_ptr»,
+        log' := log,
         stopping' := false, patient' := false, oldest' := 0, started' := false, last' := 0,
         window' := W64 65535, consumed' := 0, initial' := W64 65535, maxFrame' := W64 16384,
         streams' := slice.nil }
@@ -635,12 +638,13 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
   generalize «$r0_ptr» = l at *
   icases typedPointsto_split _ _ _ $$ Hl with Hl
   simp only [TypedPointsto.typedPointstoDef]
-  icases Hl with ⟨server, c, number, conn, mu, dead, jobs, ended, -⟩
+  icases Hl with ⟨server, c, number, conn, recorder, mu, dead, jobs, ended, -⟩
   wp_apply sync.wp_NewCond as %ended #Hended
   ipersist server
   ipersist c
   ipersist number
   ipersist conn
+  ipersist recorder
   ipersist jobs
   ipersist ended
   imod ghost_map_alloc_empty (GF := GF) (K := Loc) (V := Qp × Wandler.Request)
@@ -681,6 +685,8 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
   ihave #Hlink : (isLink config C γ c R q mu l s conn p reader jobs ended maxBlock :
       IProp GF) $$ []
   · unfold isLink
+    iframe #
+    iexists log
     iframe #
   ihave #Hhandle : (isHandle R C c h l : IProp GF) $$ []
   · unfold isHandle
@@ -738,7 +744,7 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
     · iexfalso
       iapply ownReading_exclusive $$ Hreading Hended
     wp_for_post
-    iframe HΦ p l Hstarted
+    iframe HΦ p l log Hstarted
     iexists dead'
     iframe
   · rw [Hnone, show decide (sint.Z (W64 0) < sint.Z (W64 ((0 : Nat) : Int))) = false from rfl,
@@ -758,6 +764,7 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
         iright
         iframe
         ipureintro; rfl
+      wp_apply wp_h2Log_endAll $$ Hrecord
       imodintro
       iapply HΦ
       iframe
@@ -782,6 +789,7 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
         iright
         iframe
         ipureintro; rfl
+      wp_apply wp_h2Log_endAll $$ Hrecord
       imodintro
       iapply HΦ
       iframe

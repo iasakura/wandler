@@ -96,6 +96,7 @@ type h2Link struct {
 	c      *conn
 	number uint64 // for package tcp
 	conn   *h2Conn
+	log    *h2Log
 	mu     sync.Mutex
 	// mu protects conn and what follows.
 	//
@@ -117,6 +118,7 @@ type h2Conn struct {
 	requestSeconds uint64
 	decoder        *hpack.Decoder
 	dates          *dateCache
+	log            *h2Log
 	stopping       bool   // the server stops, and answers only the requests that have begun
 	patient        bool   // the client may send nothing for as long as it likes (allowSilence)
 	oldest         uint64 // the stream of the request that has to arrive in time (advance), or 0
@@ -140,6 +142,7 @@ type h2Conn struct {
 // If the server stops, it goes on with the requests that have begun, and ends the connection when there
 // are none. They have config.RequestSeconds together to arrive. Handlers have no limit.
 func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) {
+	log := newH2Log(config.Log)
 	p := &h2Conn{
 		number:         c.number,
 		addr:           tcp.RemoteAddr(c.number),
@@ -148,6 +151,7 @@ func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) 
 		requestSeconds: config.RequestSeconds,
 		decoder:        hpack.NewDecoder(),
 		dates:          &dateCache{},
+		log:            log,
 		window:         firstWindow,
 		initial:        firstWindow,
 		maxFrame:       16384,
@@ -161,7 +165,7 @@ func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) 
 	}
 	reader := h2.NewReader(config.MaxHead)
 	reader.Add(received)
-	l := &h2Link{server: s, c: c, number: c.number, conn: p, jobs: make(map[*h2Job]bool)}
+	l := &h2Link{server: s, c: c, number: c.number, conn: p, log: log, jobs: make(map[*h2Job]bool)}
 	l.ended = sync.NewCond(&l.mu)
 	l.mu.Lock()
 	l.frames(reader, h)
@@ -177,6 +181,7 @@ func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) 
 		l.dead = true
 	}
 	l.mu.Unlock()
+	log.endAll()
 }
 
 // frames reads the frames of the client and does what they demand, until the server reads no more of
@@ -258,11 +263,12 @@ func (l *h2Link) isIdle() bool {
 // handle calls the handler for the request r of job, and sends the response if the stream still waits
 // for it. It is the goroutine of a handler.
 func (l *h2Link) handle(job *h2Job, h Handler, r *Request) {
+	e := startEntry(l.log.log, r.Method, r.Target, r.Proto)
 	w := &ResponseWriter{status: 200}
 	returned := callHandler(h, w, r)
 	l.mu.Lock()
 	delete(l.jobs, job)
-	l.conclude(job, w, returned)
+	l.conclude(job, w, returned, e)
 	if len(l.jobs) == 0 {
 		l.ended.Signal()
 	}
@@ -270,9 +276,15 @@ func (l *h2Link) handle(job *h2Job, h Handler, r *Request) {
 }
 
 // conclude sends the response of a handler that has returned, unless nothing is sent on the connection
-// any more. Its caller holds l.mu.
-func (l *h2Link) conclude(job *h2Job, w *ResponseWriter, returned bool) {
+// any more. e is what startEntry has returned for the request. Its caller holds l.mu.
+func (l *h2Link) conclude(job *h2Job, w *ResponseWriter, returned bool, e LogEntry) {
+	status := w.status
+	if !returned {
+		status = 500
+	}
+	l.log.begin(job.stream, e, status)
 	if l.dead {
+		l.log.end(job.stream, true)
 		return
 	}
 	if !l.conn.deliver(job, w, returned) {
@@ -291,6 +303,7 @@ func (l *h2Link) conclude(job *h2Job, w *ResponseWriter, returned bool) {
 func (p *h2Conn) deliver(job *h2Job, w *ResponseWriter, returned bool) bool {
 	st := p.find(job.stream)
 	if st == nil || st.progress != handling || st.job != job {
+		p.log.end(job.stream, true)
 		return true
 	}
 	if !returned {
@@ -325,6 +338,7 @@ func (p *h2Conn) reset(st *h2Stream, code uint64) bool {
 // drop ends what the server does with a stream. It forgets the stream if the client cannot send
 // anything more on it.
 func (p *h2Conn) drop(st *h2Stream) {
+	p.log.end(st.id, true) // unless finish has said that the whole response has been sent
 	st.fields = nil
 	st.content = nil
 	st.rest = ""
@@ -737,6 +751,7 @@ func (p *h2Conn) answer(st *h2Stream, l *h2Link, h Handler) bool {
 
 // refuse answers a message that is no request that the server serves. verdict is the status.
 func (p *h2Conn) refuse(st *h2Stream, verdict uint64) bool {
+	p.log.begin(st.id, refusedEntry(p.log.log, "HTTP/2.0"), verdict)
 	return p.respond(st, verdict, nil, []byte(refusal(verdict)), false)
 }
 
@@ -766,6 +781,7 @@ func (p *h2Conn) respond(st *h2Stream, status uint64, fields []Field, body []byt
 // finish ends st after the last frame of its response. If the client has not ended its message, the
 // server asks it to stop (section 8.1).
 func (p *h2Conn) finish(st *h2Stream) bool {
+	p.log.end(st.id, false)
 	if st.ended {
 		p.drop(st)
 		return true
@@ -798,6 +814,7 @@ func (p *h2Conn) send(st *h2Stream) bool {
 		if !p.write(h2.Encode(h2.Frame{Type: h2.DataFrame, Stream: st.id, EndStream: last, Data: data})) {
 			return false
 		}
+		p.log.sent(st.id, size)
 		if last && !p.finish(st) {
 			return false
 		}

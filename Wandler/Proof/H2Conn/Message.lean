@@ -120,8 +120,8 @@ theorem wp_h2Conn_ignore (p st : Loc) (streams : GoSlice) (endStream : Bool) (oc
       ihave %same := ownProgress_discarding config C c heard v kept kept.progress isDiscarding
         $$ Hmessage
       wp_auto
-      wp_apply wp_h2Conn_drop config C c p st { v with ended' := endStream } kept { keeps with }
-        heard $$ [$Hst] as Hst
+      wp_apply wp_h2Conn_drop config C γ c p st { v with ended' := endStream } kept { keeps with }
+        streams none octets heard _ $$ [$Hserial $Hst] as ⟨Hserial, Hst⟩
       rw [show ({ kept with progress := .discarding } : H2.Kept) = kept by rw [← same]]
       iapply HΦ $$ %true
       simp only [↓reduceIte]
@@ -602,7 +602,7 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInte
     {{ httpInvAllAt config.words H2.hpack γ C ∗ isHandle R C c h l ∗
         structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
         ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ pv ∗
-        hpack.ownDecoder pv.decoder' decoder ∗ ownDateCache pv.dates' ∗
+        hpack.ownDecoder pv.decoder' decoder ∗ ownNotes pv.dates' pv.log' ∗
         ownStreams config C c heard pv.streams' serial.streams ∗
         section' ↦* (if long then [] else fields).map Wandler.Field.toHpack ∗ ownJobs R q jobs }}
       (App (App (App (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"open"))

@@ -32,6 +32,10 @@ type responseStream struct {
 	closing bool // the connection is closed after the response
 	started bool // the head has left, and the body follows in chunks
 	lost    bool // not all of a part was sent, so nothing may follow it
+	// What Config.Log hears of a response that has started: its status, and how much of its body has
+	// been sent.
+	status uint64
+	sent   uint64
 }
 
 // start makes st ready for the response to the next request.
@@ -39,6 +43,7 @@ func (st *responseStream) start(closing bool) {
 	st.closing = closing
 	st.started = false
 	st.lost = false
+	st.sent = 0
 }
 
 // sendPart sends what w has, and takes the body out of it. It returns false if the client is gone.
@@ -51,8 +56,10 @@ func (st *responseStream) sendPart(w *ResponseWriter) bool {
 		part = renderHead(w.status, w.fields, "\r\nTransfer-Encoding: chunked", st.closing,
 			st.dates.at(unixTime())) + "\r\n\r\n"
 		st.started = true
+		st.status = w.status
 	}
-	if len(w.body) != 0 {
+	size := uint64(len(w.body))
+	if size != 0 {
 		part = part + hexDigits(uint64(len(w.body))) + "\r\n" + string(w.body) + "\r\n"
 		w.body = nil
 	}
@@ -63,6 +70,7 @@ func (st *responseStream) sendPart(w *ResponseWriter) bool {
 		st.lost = true
 		return false
 	}
+	st.sent = st.sent + size
 	return true
 }
 
@@ -72,10 +80,15 @@ func (st *responseStream) finish(w *ResponseWriter) bool {
 		return false
 	}
 	rest := lastChunk
-	if len(w.body) != 0 {
+	size := uint64(len(w.body))
+	if size != 0 {
 		rest = hexDigits(uint64(len(w.body))) + "\r\n" + string(w.body) + "\r\n" + lastChunk
 	}
-	return tcp.Write(st.conn, rest)
+	if !tcp.Write(st.conn, rest) {
+		return false
+	}
+	st.sent = st.sent + size
+	return true
 }
 
 // lastChunk ends a chunked body: a chunk without content, and no trailer fields.

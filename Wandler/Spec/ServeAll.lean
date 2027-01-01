@@ -32,7 +32,7 @@ returned, as `httpInvAll` is an invariant. By `httpInvAll_good`, every history o
 which each connection is read in the version that its client speaks (`historyOf`), is then
 well-formed and is the history on the wire of one that `C.inv` accepts.
 
-`C` and `C.onWire` are as for `Serve`. But `C` is a `Contract`: on a connection of HTTP/2 the
+`C`, `C.onWire` and `isLog` are as for `Serve`. But `C` is a `Contract`: on a connection of HTTP/2 the
 responses may leave in any order, so an application may not rely on the order of HTTP/1.1.
 
 It is a safety property. It does not say that a request is ever answered, or that `ServeAll` ever
@@ -40,7 +40,7 @@ returns. -/
 abbrev github_com.iasakura.wandler.ServeAll.spec : Prop :=
   ∀ (C : Contract GF) (l : w64) (h : GoInterfaceOk) (config : Config),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        isHandler C.pre C.post h ∗ httpInvAll (limitsOf config) C.onWire }}
+        isHandler C.pre C.post h ∗ isLog config.Log' ∗ httpInvAll (limitsOf config) C.onWire }}
       (App (App (App (Val (@! ServeAll)) (Val #l)) (Val #(interface.ok h))) (Val #config))
     {{ RET #(); True }}
 
@@ -50,7 +50,8 @@ abbrev github_com.iasakura.wandler.ServeAll.returns_spec : Prop :=
   ∀ (R : Qp → IProp GF) [Fractional R] (C : Contract GF) (l : w64) (h : GoInterfaceOk)
       (config : Config),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        isHandlerUsing R C.pre C.post h ∗ httpInvAll (limitsOf config) C.onWire ∗ R 1 }}
+        isHandlerUsing R C.pre C.post h ∗ isLog config.Log' ∗
+        httpInvAll (limitsOf config) C.onWire ∗ R 1 }}
       (App (App (App (Val (@! ServeAll)) (Val #l)) (Val #(interface.ok h))) (Val #config))
     {{ RET #(); R 1 }}
 
@@ -65,7 +66,8 @@ abbrev github_com.iasakura.wandler.ServeAll.stream_spec : Prop :=
   ∀ (R : Qp → IProp GF) [Fractional R] (C : PartsContract GF) (l : w64) (h : GoInterfaceOk)
       (config : Config),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        isStreamHandler R C.pre C.toStream.mayGive h ∗ streamInvAll (limitsOf config) C ∗ R 1 }}
+        isStreamHandler R C.pre C.toStream.mayGive h ∗ isLog config.Log' ∗
+        streamInvAll (limitsOf config) C ∗ R 1 }}
       (App (App (App (Val (@! ServeAll)) (Val #l)) (Val #(interface.ok h))) (Val #config))
     {{ RET #(); R 1 }}
 

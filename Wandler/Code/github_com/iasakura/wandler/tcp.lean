@@ -65,6 +65,9 @@ noncomputable def CloseListener [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Accept [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Accept"
 
+noncomputable def CountConns [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.CountConns"
+
 noncomputable def Read [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Read"
 

@@ -45,3 +45,13 @@ func (t *Table[T]) Remove(n uint64) *T {
 	}
 	return value.(*T)
 }
+
+// Len returns how many entries t has. It looks at each of them.
+func (t *Table[T]) Len() uint64 {
+	n := uint64(0)
+	t.entries.Range(func(any, any) bool {
+		n++
+		return true
+	})
+	return n
+}

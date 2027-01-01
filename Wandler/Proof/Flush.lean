@@ -101,11 +101,26 @@ instance isResponseStream_persistent (st : Loc) (c : w64) (dates : Loc) :
     Persistent (isResponseStream (GF := GF) st c dates) := by
   unfold isResponseStream named; infer_instance
 
+/-- What `st` has for `Config.Log`. Nothing is said of it. -/
+def ownCount (st : Loc) : IProp GF :=
+  iprop(∃ status sent : w64, structFieldRef responseStream go!"status" st ↦ status ∗
+    structFieldRef responseStream go!"sent" st ↦ sent)
+
+omit package_sem [HasExt tcpExt] in
+theorem ownCount_intro (st : Loc) (status sent : w64) :
+    structFieldRef responseStream go!"status" st ↦ status ∗
+      structFieldRef responseStream go!"sent" st ↦ sent ⊢ (ownCount st : IProp GF) := by
+  unfold ownCount
+  iintro H
+  iexists status, sent
+  iexact H
+
 /-- What `st` says of the response that is being sent. -/
 def ownResponseStream (st dates : Loc) (closing started lost : Bool) : IProp GF :=
   iprop("Hclosing" ∷ structFieldRef responseStream go!"closing" st ↦ closing ∗
     "Hstarted" ∷ structFieldRef responseStream go!"started" st ↦ started ∗
     "Hlost" ∷ structFieldRef responseStream go!"lost" st ↦ lost ∗
+    "Hcount" ∷ ownCount st ∗
     "Hdates" ∷ ownDateCache dates)
 
 /-- `st` between two responses. -/
@@ -120,7 +135,10 @@ theorem wp_responseStream_start (st dates : Loc) (closing : Bool) (closing₀ st
   wp_start as Hst
   unfold ownResponseStream
   iNamed Hst
+  iunfold ownCount at Hcount
+  icases Hcount with ⟨%said, %count, Hsaid, Hcount⟩
   wp_auto
+  ihave Hcount := ownCount_intro $$ [$Hsaid $Hcount]
   iapply HΦ
   iframe
 
@@ -150,6 +168,8 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
   unfold isResponseStream ownResponseStream ownWriterAfter
   iNamed Hst
   iNamed Hstream
+  iunfold ownCount at Hcount
+  icases Hcount with ⟨%said, %count, Hsaid, Hcount⟩
   iNamed Hw
   obtain ⟨⟨notHead, version⟩, hasBody⟩ :
       (r.method ≠ ascii "HEAD" ∧ r.proto = ascii "HTTP/1.1") ∧ v.noBody = false := by
@@ -159,7 +179,7 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
   wp_auto
   generalize Hnew : (!started) = new
   -- the head
-  wp_join iprop(∃ (head sent' : Bytes), "part" ∷ part_ptr ↦ (head : GoString) ∗
+  wp_join iprop(∃ (head sent' : Bytes) (said : w64), "part" ∷ part_ptr ↦ (head : GoString) ∗
       "%Hsent'" ∷ ⌜sent' = sent ++ head ∧ PartsSent v closing true before sent' ∧
         (head = [] → started = true)⌝ ∗
       "Hstarted" ∷ structFieldRef responseStream go!"started" st ↦ true ∗
@@ -167,10 +187,11 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
       "w" ∷ w_ptr ↦ w ∗ "st" ∷ st_ptr ↦ st ∗
       "Hstatus" ∷ structFieldRef ResponseWriter go!"status" w ↦ W64 v.status ∗
       "HfieldsAt" ∷ structFieldRef ResponseWriter go!"fields" w ↦ fields ∗
-      "Hclosing" ∷ structFieldRef responseStream go!"closing" st ↦ closing)
-    with [part Hstarted Hdates Hfields w st Hstatus HfieldsAt Hclosing] as Hhead
+      "Hclosing" ∷ structFieldRef responseStream go!"closing" st ↦ closing ∗
+      "Hsaid" ∷ structFieldRef responseStream go!"status" st ↦ said)
+    with [part Hstarted Hdates Hfields w st Hstatus HfieldsAt Hclosing Hsaid] as Hhead
   · obtain rfl : started = true := by cases started <;> simp_all
-    iexists [], sent
+    iexists [], sent, said
     iframe
     ipureintro; exact ⟨by simp, hsent, fun _ => rfl⟩
   · obtain rfl : started = false := by cases started <;> simp_all
@@ -180,7 +201,7 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
       Hstatus $$ Hfields as Hfields
     isplitr
     · ipureintro; rfl
-    iexists v.renderChunkedHead (uint.nat now) closing, _
+    iexists v.renderChunkedHead (uint.nat now) closing, _, _
     rw [Response.renderChunkedHead_eq]
     iframe
     ipureintro
@@ -188,8 +209,9 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
     · rw [← Response.renderChunkedHead_eq]; exact hsent.start _
     · intro h; simp [ascii] at h
   clear Hnew new
-  icases Hhead with ⟨%head, %sent', part, ⟨%Hsent', %Hhead, %Hempty⟩, Hstarted, Hdates, Hfields, w,
-    st, Hstatus, HfieldsAt, Hclosing⟩
+  clear said
+  icases Hhead with ⟨%head, %sent', %said, part, ⟨%Hsent', %Hhead, %Hempty⟩, Hstarted, Hdates,
+    Hfields, w, st, Hstatus, HfieldsAt, Hclosing, Hsaid⟩
   wp_auto
   -- the content
   have Hzero : decide (body.len = W64 0) = decide (rest = []) := by
@@ -228,6 +250,7 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
     wp_auto
     obtain rfl : started = true := Hempty (List.append_eq_nil_iff.1 nothing).1
     rw [Hsent', List.append_assoc, nothing, List.append_nil] at Hsent
+    ihave Hcount := ownCount_intro $$ [$Hsaid $Hcount]
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     iframe
@@ -245,6 +268,7 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
   cases ok with
   | false =>
     wp_auto
+    ihave Hcount := ownCount_intro $$ [$Hsaid $Hcount]
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     iframe
@@ -253,6 +277,7 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
     icases Hwritten with ⟨Hc, (%h | Hprogress)⟩
     · exact absurd h (by decide)
     wp_auto
+    ihave Hcount := ownCount_intro $$ [$Hsaid $Hcount]
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     unfold StreamContract.owed
@@ -278,6 +303,8 @@ theorem wp_finish (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (to
   unfold isResponseStream ownResponseStream ownWriterAfter
   iNamed Hst
   iNamed Hstream
+  iunfold ownCount at Hcount
+  icases Hcount with ⟨%said, %count, Hsaid, Hcount⟩
   iNamed Hw
   obtain ⟨⟨notHead, version⟩, hasBody⟩ :
       (r.method ≠ ascii "HEAD" ∧ r.proto = ascii "HTTP/1.1") ∧ v.noBody = false := by
@@ -310,11 +337,18 @@ theorem wp_finish (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (to
     (v.onWire r.method) true (fun _ => rfl) hss Hrenders hm hbuf
     $$ [$Hinv $Hc Hprogress] as %ok Hwritten
   · unfold StreamContract.owed; iexact Hprogress
-  iapply HΦ $$ %ok
-  iframe
   cases ok with
-  | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
+  | false =>
+    wp_auto
+    ihave Hcount := ownCount_intro $$ [$Hsaid $Hcount]
+    iapply HΦ $$ %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    iframe
   | true =>
+    wp_auto
+    ihave Hcount := ownCount_intro $$ [$Hsaid $Hcount]
+    iapply HΦ $$ %true
+    iframe
     simp only [↓reduceIte]
     icases Hwritten with ⟨Hc, -⟩
     rw [List.append_nil] at Hrenders

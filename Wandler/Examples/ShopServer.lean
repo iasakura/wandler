@@ -294,6 +294,7 @@ theorem wp_main (asks : providerOf (nodeSettings GF) = provider)
     (Contract.ofApp (Shop.app settings provider initial) names.calls.app).toOrdered l
     (interface.mk (go.PointerType examples.shop.Server.ty) #s) _ $$ []
   · rw [limitsOf_zero]
+    ihave #Hlog := isLog_nil
     iframe #
     rw [Contract.toOrdered_pre, Contract.toOrdered_post]
     iapply examples.shop.isServer_isHandler settings provider initial names s $$ [] Hserver

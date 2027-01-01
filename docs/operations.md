@@ -535,9 +535,9 @@ that `log_lock_waits` writes, and the size of the table.
 **Orders that stay `placed`**, [see above](#orders-that-stay-placed). If there are more and more of
 them, the provider does not answer.
 
-There is no record of requests in the nodes yet, and there are no metrics (issue #112). The proxy
-can write such a record. The path of a login has the name of a user, and the cookie has the token:
-do not write the cookie.
+`cmd/shop` keeps no record of requests and has no metrics. The proxy can write such a record. The path of
+a login has the name of a user, and the cookie has the token: do not write the cookie. A service of your
+own can keep a record itself: see [`Config.Log`](#services-that-use-more-than-the-shop).
 
 ## Who makes the assumptions true
 
@@ -589,6 +589,12 @@ them at the same time. So a proxy that speaks HTTP/2 to the nodes needs few conn
 **Responses in parts (`Flush`).** The client gets a part when the handler sends it, if the proxy
 does not hold it back. For such a service, the limits of time of the proxy are about the pause
 between two parts. Only HTTP/1.1 has this.
+
+**A record of responses and metrics (`Config.Log`, `observe`).** The server calls the function `Log` for
+each response. `observe.Print` writes a line to the standard error, so the log is not empty any more.
+The line has the path without what follows a `?`, and no header fields, bodies or addresses of
+clients. `observe.Serve("localhost:9464")` answers `GET /metrics` for Prometheus, on a port of its own and
+without TLS: let nobody reach it but those who collect the metrics. `cmd/docs` uses both.
 
 **Calls to servers with TLS (`tcp.DialTLS`, `Ask`).** The computer of the node has to trust the
 authority of the other server. `SSL_CERT_FILE` names a file with others. A server that is not

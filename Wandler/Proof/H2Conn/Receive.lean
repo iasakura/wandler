@@ -88,7 +88,7 @@ theorem ownSerial_piece {p : Loc} {v : h2Conn} {streams : GoSlice}
     {after : H2.Serial H2.hpack.Table} (keeps : Keeps config c v streams after)
     (agrees : after.Agrees { seen.state with client }) :
     ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
-        hpack.ownDecoder v.decoder' after.decoder ∗ ownDateCache v.dates' ⊢
+        hpack.ownDecoder v.decoder' after.decoder ∗ ownNotes v.dates' v.log' ⊢
       ownSerial config C γ c p streams none rest (arrived.toList ++ heard) after.streams ∗
         [∗list] _k ↦ request ∈ arrived.toList,
           C.arrival (H2.arrivedEvent (tcpConn GF c) request) := by
@@ -601,8 +601,8 @@ theorem wp_h2Conn_receiveReset (p : Loc) (streams s : GoSlice) (stream code : Na
   icases ownSerial_piece config C γ c next receives (same.keep config c _) after
     $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, -⟩
   rw [Option.toList_none, List.nil_append, same.streams]
-  wp_apply wp_h2Conn_drop config C c p st { v with ended' := true } kept { keeps with } heard
-    $$ [$Hst] as Hst
+  wp_apply wp_h2Conn_drop config C γ c p st { v with ended' := true } kept { keeps with } streams
+    none rest heard _ $$ [$Hserial $Hst] as ⟨Hserial, Hst⟩
   iapply HΦ $$ %true
   simp only [↓reduceIte]
   iapply ownServed_put config C γ c p st rest streams heard front back _

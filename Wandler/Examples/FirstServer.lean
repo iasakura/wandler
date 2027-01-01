@@ -167,6 +167,7 @@ theorem wp_main :
   wp_apply wandler.wp_ServeAll (Contract.ofApp firstApp names) l
     (interface.mk (go.PointerType door.ty) #d) _ $$ []
   · rw [limitsOf_zero]
+    ihave #Hlog := isLog_nil
     iframe #
     iapply isDoor_isHandler names d $$ [] Hdoor
     iPkgInit

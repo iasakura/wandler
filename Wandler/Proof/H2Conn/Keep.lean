@@ -12,6 +12,7 @@ module
 
 public import Wandler.Http.H2.Hpack
 public import Wandler.Proof.Date
+public import Wandler.Proof.Log
 public import Wandler.Proof.H2
 public import Wandler.Proof.Hpack
 public import Wandler.Proof.TcpH2
@@ -71,10 +72,26 @@ theorem Keeps.keep {v : h2Conn} {streams : GoSlice} {serial : H2.Serial H2.hpack
     (keeps : Keeps config c v streams serial) (all : List H2.Kept) :
     Keeps config c v streams (serial.keep all) := { keeps with }
 
+/-- What the connection has beside the protocol: the value of the field `Date`, and the record for
+`Config.Log`, of which nothing is said. -/
+def ownNotes (dates log : Loc) : IProp GF :=
+  iprop(ownDateCache dates ∗ isH2Log log)
+
+omit [HasExt tcpExt] names in
+theorem ownNotes_intro (dates log : Loc) :
+    ownDateCache dates ∗ isH2Log log ⊢ (ownNotes dates log : IProp GF) := by
+  unfold ownNotes; exact .rfl
+
+omit [HasExt tcpExt] names in
+theorem ownNotes_log (dates log : Loc) : ownNotes dates log ⊢ (isH2Log log : IProp GF) := by
+  unfold ownNotes
+  iintro ⟨-, #Hlog⟩
+  iexact Hlog
+
 /-- The `h2Conn` at `p`, but for the streams, which are in the slice `streams`. -/
 def ownConn (p : Loc) (streams : GoSlice) (serial : H2.Serial H2.hpack.Table) : IProp GF :=
   iprop(∃ v : h2Conn, p ↦ v ∗ ⌜Keeps config c v streams serial⌝ ∗
-    hpack.ownDecoder v.decoder' serial.decoder ∗ ownDateCache v.dates')
+    hpack.ownDecoder v.decoder' serial.decoder ∗ ownNotes v.dates' v.log')
 
 omit [GooseSemantics] [GooseInterp] in
 /-- `v` has what the program keeps of a stream, but for the progress. The windows have at most 31
@@ -144,7 +161,7 @@ theorem ownSerial_intro {p : Loc} {streams : GoSlice} {receiving : Option H2.Unf
     (keeps : Keeps config c v streams serial) (agrees : serial.Agrees seen.state)
     (isReceiving : seen.receiving = receiving) (isAll : serial.streams = all) :
     ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
-        hpack.ownDecoder v.decoder' serial.decoder ∗ ownDateCache v.dates' ⊢
+        hpack.ownDecoder v.decoder' serial.decoder ∗ ownNotes v.dates' v.log' ⊢
       ownSerial config C γ c p streams receiving octets heard all := by
   unfold ownSerial ownConn
   iintro ⟨Hc, Hp, Hdecoder, Hdates⟩
@@ -743,17 +760,30 @@ theorem wp_h2Conn_forget (p : Loc) (streams : GoSlice) (receiving : Option H2.Un
 
 /-- `drop` leaves nothing of a stream but that the client may still send on it. -/
 theorem wp_h2Conn_drop (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : KeepsStream v kept)
-    (heard : List (Nat × Except Refusal Wandler.Request)) :
-    {{ (st ↦ v : IProp GF) }}
+    (streams : GoSlice) (receiving : Option H2.Unfinished) (octets : Bytes)
+    (heard : List (Nat × Except Refusal Wandler.Request)) (all : List H2.Kept) :
+    {{ ownSerial config C γ c p streams receiving octets heard all ∗ st ↦ v }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"drop")) (Val #st))
-    {{ RET #(); ownKept config C c heard st { kept with progress := .discarding } }} := by
-  wp_start as Hst
+    {{ RET #(); ownSerial config C γ c p streams receiving octets heard all ∗
+        ownKept config C c heard st { kept with progress := .discarding } }} := by
+  wp_start as ⟨Hserial, Hst⟩
   unfold closed discarding
+  iunfold ownSerial at Hserial
+  icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
+  iunfold ownConn at Hp
+  icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
+  ihave #Hlog := ownNotes_log $$ Hdates
   wp_auto
+  wp_apply wp_h2Log_end $$ Hlog
+  ihave Hserial : (ownSerial config C γ c p streams receiving octets heard all : IProp GF)
+    $$ [Hc Hp Hdecoder Hdates]
+  · iapply ownSerial_intro config C γ c same agrees isReceiving isAll
+    iframe
   cases isEnded : v.ended' with
   | true =>
     wp_auto
     iapply HΦ
+    iframe Hserial
     unfold ownKept ownProgress
     iexists _
     iframe Hst
@@ -763,6 +793,7 @@ theorem wp_h2Conn_drop (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Kee
   | false =>
     wp_auto
     iapply HΦ
+    iframe Hserial
     unfold ownKept ownProgress
     iexists _
     iframe Hst

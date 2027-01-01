@@ -222,3 +222,19 @@ func BenchmarkDate(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkLog is what the record of one response costs the server, without the function that gets it.
+func BenchmarkLog(b *testing.B) {
+	for _, c := range []struct {
+		name string
+		log  func(LogEntry)
+	}{{"log=none", nil}, {"log=empty", func(LogEntry) {}}} {
+		b.Run(c.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				e := startEntry(c.log, "GET", "/documents/plan?x=1", "HTTP/1.1")
+				conclude(c.log, e, 200, sentBytes(true, 200, 5, false), false)
+			}
+		})
+	}
+}

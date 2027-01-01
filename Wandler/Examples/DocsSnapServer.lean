@@ -185,6 +185,7 @@ theorem wp_main (store : SnapStore) (names : AppNames) :
   wp_apply wandler.wp_Serve (Contract.ofApp (serverApp store) names).toOrdered l
     (interface.mk (go.PointerType examples.docssnap.Server.ty) #s) _ $$ []
   · rw [limitsOf_zero]
+    ihave #Hlog := isLog_nil
     iframe #
     rw [Contract.toOrdered_pre, Contract.toOrdered_post]
     iapply examples.docssnap.isServer_isHandler store names s $$ [] Hserver

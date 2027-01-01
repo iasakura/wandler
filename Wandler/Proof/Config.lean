@@ -52,6 +52,7 @@ def Config.full (config : Config) : Config where
   MaxOverhead' := if config.MaxOverhead' = W64 0 then W64 1048576 else config.MaxOverhead'
   MaxConns' := if config.MaxConns' = W64 0 then W64 1000 else config.MaxConns'
   RequestSeconds' := if config.RequestSeconds' = W64 0 then W64 300 else config.RequestSeconds'
+  Log' := config.Log'
 
 theorem wp_withDefaults (config : Config) :
     {{ (True : IProp GF) }} (App (Val (config @!! Config.ty @!! go!"withDefaults")) (Val #()))
@@ -63,7 +64,7 @@ theorem wp_withDefaults (config : Config) :
   wp_apply wp_orDefault
   wp_apply wp_orDefault
   wp_apply wp_orDefault
-  rw [show Config.mk _ _ _ _ _ = config.full from rfl]
+  rw [show Config.mk _ _ _ _ _ _ = config.full from rfl]
   iapply HΦ
   itrivial
 

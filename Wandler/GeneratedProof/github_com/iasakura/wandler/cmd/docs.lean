@@ -5,6 +5,7 @@ public import Perennial.Proof.ProofPrelude
 public import Wandler.ManualProof.github_com.iasakura.wandler.cmd.docs
 public import Wandler.GeneratedProof.github_com.iasakura.wandler
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.docs
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.observe
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.tcp
 public import Perennial.Golang.Theory
 public import Wandler.Code.github_com.iasakura.wandler.cmd.docs
