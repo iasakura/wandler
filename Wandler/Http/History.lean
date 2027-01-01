@@ -108,19 +108,19 @@ theorem parseRequest_stable : Stable parseRequest where
     split at h
     · cases h
     · cases h
-    · next hp => cases h; exact parse_rest_lt hp
+    · next hp => cases h; exact parse_rest_lt readBody_stable hp
   bad {bs} x h := by
     unfold parseRequest at h ⊢
     split at h
     · cases h
-    · next hp => rw [parse_append_bad x hp]
+    · next hp => rw [parse_append_bad readBody_stable x hp]
     · cases h
   done {bs a rest} x h := by
     unfold parseRequest at h ⊢
     split at h
     · cases h
     · cases h
-    · next hp => cases h; rw [parse_append_done x hp]
+    · next hp => cases h; rw [parse_append_done readBody_stable x hp]
 
 theorem parseResponse_stable (method : Bytes) : Stable (parseResponse method) where
   lt {bs a rest} h := by
@@ -128,19 +128,19 @@ theorem parseResponse_stable (method : Bytes) : Stable (parseResponse method) wh
     split at h
     · cases h
     · cases h
-    · next hp => cases h; exact parse_rest_lt hp
+    · next hp => cases h; exact parse_rest_lt readLength_stable hp
   bad {bs} x h := by
     unfold parseResponse at h ⊢
     split at h
     · cases h
-    · next hp => rw [parse_append_bad x hp]
+    · next hp => rw [parse_append_bad readLength_stable x hp]
     · cases h
   done {bs a rest} x h := by
     unfold parseResponse at h ⊢
     split at h
     · cases h
     · cases h
-    · next hp => cases h; rw [parse_append_done x hp]
+    · next hp => cases h; rw [parse_append_done readLength_stable x hp]
 
 section messages
 variable {α : Type} {p : Bytes → Parse α} (S : Stable p)

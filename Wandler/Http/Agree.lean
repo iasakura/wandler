@@ -17,7 +17,7 @@ So the functions need no review: the relations do, with `Supported` and `Underst
 -/
 module
 
-public import Wandler.Http.FieldAgree
+public import Wandler.Http.ChunkAgree
 public import Wandler.Http.Supported
 
 @[expose] public section
@@ -277,13 +277,14 @@ theorem FieldLines.plain {lines : List Bytes} {fields : List Field} (h : FieldLi
     · exact h1.plain
     · exact ih l hl
 
-/-- What `parse` finds: a head before the first empty line, and a body of the length that the head
-gives. -/
-theorem parse_done_iff {α : Type} {limit : Option Nat} {f : Bytes → Option (α × Nat)}
-    {bs rest body : Bytes} {a : α} :
-    parse limit f bs = .done (a, body) rest ↔
-      ∃ head, splitHead bs = some (head, body ++ rest) ∧
-        limit.any (· < head.length + 4) = false ∧ f head = some (a, body.length) := by
+/-- What `parse` finds: a head before the first empty line, and after it a body that is delimited
+as the head says. -/
+theorem parse_done_iff {α β : Type} {limit : Option Nat} {f : Bytes → Option (α × β)}
+    {g : β → Bytes → Parse Bytes} {bs rest body : Bytes} {a : α} :
+    parse limit f g bs = .done (a, body) rest ↔
+      ∃ head after kind, splitHead bs = some (head, after) ∧
+        limit.any (· < head.length + 4) = false ∧ f head = some (a, kind) ∧
+        g kind after = .done body rest := by
   constructor
   · intro h
     unfold parse at h
@@ -295,17 +296,49 @@ theorem parse_done_iff {α : Type} {limit : Option Nat} {f : Bytes → Option (�
       · next hlim =>
         split at h
         · cases h
-        · next a' n hf =>
-          split at h
-          · next hn =>
+        · next a' kind hf =>
+          cases hg : g kind r with
+          | more => rw [hg] at h; cases h
+          | bad => rw [hg] at h; cases h
+          | done body' rest' =>
+            rw [hg] at h
             cases h
-            refine ⟨head, by rw [hs, List.take_append_drop], by simpa using hlim, ?_⟩
-            rw [hf, List.length_take, Nat.min_eq_left hn]
-          · cases h
-  · rintro ⟨head, hs, hlim, hf⟩
+            exact ⟨head, r, kind, hs, by simpa using hlim, hf, hg⟩
+  · rintro ⟨head, after, kind, hs, hlim, hf, hg⟩
     unfold parse
     rw [hs]
-    simp [hlim, hf]
+    simp [hlim, hf, hg]
+
+theorem readLength_iff {n : Nat} {bs body rest : Bytes} :
+    readLength n bs = .done body rest ↔ bs = body ++ rest ∧ body.length = n := by
+  unfold readLength
+  constructor
+  · intro h
+    split at h
+    · next hn =>
+      cases h
+      exact ⟨(List.take_append_drop n bs).symm, by rw [List.length_take]; omega⟩
+    · cases h
+  · rintro ⟨rfl, rfl⟩
+    simp
+
+/-- The first empty line is the earliest. -/
+theorem splitHead_first {h r h0 r0 : Bytes} (e : splitHead (h ++ crlf2 ++ r) = some (h0, r0)) :
+    h0.length ≤ h.length := by
+  induction h generalizing h0 with
+  | nil =>
+    rw [List.nil_append, splitHead_crlf2] at e
+    cases e
+    simp
+  | cons b h ih =>
+    rw [List.cons_append, List.cons_append, splitHead] at e
+    split at e
+    · cases e; simp
+    · obtain ⟨⟨h', r'⟩, e', e⟩ := Option.map_eq_some_iff.1 e
+      cases e
+      have := ih e'
+      simp only [List.length_cons]
+      omega
 
 theorem readRequestHead_eq' (head : Bytes) :
     readRequestHead head = (readLines head).bind fun x =>
@@ -323,43 +356,154 @@ theorem readRequestHead_eq' (head : Bytes) :
       cases readRequestLine line <;> rfl
 
 theorem requestWith_iff {method target proto : Bytes} {fields : List Field} {r : Request}
-    {n : Nat} :
-    requestWith method target proto fields = some (r, n) ↔
-      r = ⟨method, target, fields, [], proto⟩ ∧ Fields.bodyLength fields = some n ∧ n ≤ maxBody ∧
-        hostOk proto (Fields.values fields (ascii "host")) = true := by
+    {kind : BodyKind} :
+    requestWith method target proto fields = some (r, kind) ↔
+      r = ⟨method, target, fields, [], proto⟩ ∧ Fields.bodyKind fields = some kind ∧
+        kind.ok proto = true ∧ hostOk proto (Fields.values fields (ascii "host")) = true := by
+  unfold requestWith shortBodyKind
+  cases hb : Fields.bodyKind fields with
+  | none => simp
+  | some k =>
+    cases k with
+    | length n =>
+      by_cases hn : n ≤ maxBody
+      · simp only [Option.filter_some, hn, decide_true, ↓reduceIte, reduceCtorEq, false_imp_iff,
+          and_true]
+        constructor
+        · intro h
+          split at h
+          · next hh => cases h; exact ⟨rfl, rfl, by simp [BodyKind.ok, hn], hh⟩
+          · cases h
+        · rintro ⟨rfl, hk, -, hh⟩
+          cases hk
+          rw [ite_eq_left hh]
+      · simp only [Option.filter_some, hn, decide_false, Bool.false_eq_true, ↓reduceIte,
+          reduceCtorEq, false_iff, not_and]
+        rintro - hk hok
+        cases hk
+        simp [BodyKind.ok, hn] at hok
+    | chunked =>
+      simp only [Option.filter_some, ↓reduceIte, forall_const]
+      constructor
+      · intro h
+        split at h
+        · next hh => cases h; exact ⟨rfl, rfl, by simp [BodyKind.ok, hh.2], hh.1⟩
+        · cases h
+      · rintro ⟨rfl, hk, hok, hh⟩
+        cases hk
+        rw [ite_eq_left ⟨hh, by simpa [BodyKind.ok] using hok⟩]
+
+/-- What the parser makes of the framing of a request: a length of at most `maxBody`, or the
+chunked coding. -/
+def KindOf (framing : Framing) : BodyKind → Prop
+  | .length n => framing.length? = some n ∧ n ≤ maxBody
+  | .chunked => framing = .chunked
+
+/-- The transfer codings that the parser reads: none, or `chunked` alone, without a
+`Content-Length`. This is `Supported.coding`. -/
+def Coded (fields : List Field) : Prop :=
+  Fields.values fields (ascii "transfer-encoding") = [] ∨
+    ((∃ value, Fields.values fields (ascii "transfer-encoding") = [value] ∧
+        Bytes.toLower value = ascii "chunked") ∧
+      Fields.values fields (ascii "content-length") = [])
+
+/-- The one coding `chunked` is a list of transfer codings whose last is `chunked`. -/
+theorem finalChunked {fields : List Field} {value : Bytes}
+    (hte : Fields.values fields (ascii "transfer-encoding") = [value])
+    (hvalue : Bytes.toLower value = ascii "chunked") : FinalChunked fields := by
+  have letters : ∀ b : Byte, Byte.toLower b ∈ ascii "chunked" → Byte.isToken b = true := by decide
+  have htoken : token value := by
+    refine (token_iff value).2 ⟨?_, List.all_eq_true.2 fun b hb => letters b ?_⟩
+    · rintro rfl; revert hvalue; decide
+    · rw [← hvalue]; exact List.mem_map.2 ⟨b, hb, rfl⟩
+  have hcoding : transferCoding value := ⟨value, [], by simp, htoken, many_nil _⟩
+  refine ⟨[value], value, ?_, rfl, ?_⟩
+  · unfold TransferCodings
+    rw [hte, show combined [value] = value ++ [] by simp [combined]]
+    exact .element hcoding .nil
+  · show Bytes.toLower value = Bytes.toLower (ascii "chunked")
+    rw [hvalue]; decide
+
+theorem framing_chunked {version : Version} {fields : List Field}
+    (h : RequestFraming version fields .chunked) :
+    Fields.values fields (ascii "transfer-encoding") ≠ [] ∧ version ≠ .http10 := by
+  cases h with
+  | chunked hte hv _ => exact ⟨hte, hv⟩
+
+/-- `Fields.bodyKind` reads the framing that the rules of RFC 9112, 6.3 give a request, for the
+transfer codings that Wandler supports. -/
+theorem bodyKind_iff {version : Version} (hversion : version = .http11 ∨ version = .http10)
+    {fields : List Field} {kind : BodyKind} :
+    (Fields.bodyKind fields = some kind ∧ kind.ok version.bytes = true) ↔
+      Coded fields ∧ ∃ framing, RequestFraming version fields framing ∧ KindOf framing kind := by
+  have h10 : version = .http10 → version.bytes ≠ ascii "HTTP/1.1" := by rintro rfl; decide
+  have h11 : version = .http11 → version.bytes = ascii "HTTP/1.1" := by rintro rfl; decide
   constructor
-  · intro h
-    unfold requestWith at h
-    cases hs : shortBodyLength fields with
-    | none => rw [hs] at h; cases h
-    | some k =>
-      rw [hs] at h
-      simp only at h
-      split at h
-      · next hh =>
-        cases h
-        obtain ⟨hb, hk⟩ := Option.filter_eq_some_iff.1 hs
-        exact ⟨rfl, hb, by simpa using hk, hh⟩
-      · cases h
-  · rintro ⟨rfl, hb, hk, hh⟩
-    unfold requestWith
-    have hs : shortBodyLength fields = some n :=
-      Option.filter_eq_some_iff.2 ⟨hb, by simpa using hk⟩
-    rw [hs]
-    simp only
-    rw [ite_eq_left hh]
+  · rintro ⟨hkind, hok⟩
+    unfold Fields.bodyKind at hkind
+    cases hte : Fields.values fields (ascii "transfer-encoding") with
+    | nil =>
+      rw [hte] at hkind
+      obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.1 hkind
+      obtain ⟨-, framing, hframing, hlen⟩ := (bodyLength_iff (version := version)).1 hn
+      exact ⟨.inl hte, framing, hframing, hlen, by simpa [BodyKind.ok] using hok⟩
+    | cons value values =>
+      cases values with
+      | cons _ _ => rw [hte] at hkind; cases hkind
+      | nil =>
+        rw [hte] at hkind
+        simp only at hkind
+        split at hkind
+        · next hc =>
+          cases hkind
+          have hv : version = .http11 := by
+            rcases hversion with h | h
+            · exact h
+            · exact absurd (by simpa [BodyKind.ok] using hok) (h10 h)
+          exact ⟨.inr ⟨⟨value, hte, hc.1⟩, hc.2⟩, .chunked,
+            .chunked (by simp [hte]) (by rw [hv]; decide) (finalChunked hte hc.1), rfl⟩
+        · cases hkind
+  · rintro ⟨hcoded, framing, hframing, hkind⟩
+    rcases hcoded with hte | ⟨⟨value, hte, hvalue⟩, hcl⟩
+    · cases kind with
+      | length n =>
+        obtain ⟨hlen, hn⟩ := hkind
+        refine ⟨?_, by simp [BodyKind.ok, hn]⟩
+        rw [Fields.bodyKind, hte]
+        simp only
+        rw [bodyLength_iff.2 ⟨hte, framing, hframing, hlen⟩]
+        rfl
+      | chunked =>
+        cases hkind
+        exact absurd hte (framing_chunked hframing).1
+    · have hne : Fields.values fields (ascii "transfer-encoding") ≠ [] := by simp [hte]
+      have hchunked : framing = .chunked := by
+        cases hframing with
+        | chunked _ _ _ => rfl
+        | length h _ _ => exact absurd h hne
+        | none h _ => exact absurd h hne
+      subst hchunked
+      cases kind with
+      | length n => cases hkind.1
+      | chunked =>
+        have hv : version = .http11 := by
+          rcases hversion with h | h
+          · exact h
+          · exact absurd h (framing_chunked hframing).2
+        refine ⟨?_, by simp [BodyKind.ok, h11 hv]⟩
+        rw [Fields.bodyKind, hte]
+        simp [hvalue, hcl]
 
 /-- The head of a request that Wandler supports: its lines, by the rules of the RFC. -/
-theorem readRequestHead_iff {head : Bytes} {r : Request} {n : Nat} :
-    readRequestHead head = some (r, n) ↔
+theorem readRequestHead_iff {head : Bytes} {r : Request} {kind : BodyKind} :
+    readRequestHead head = some (r, kind) ↔
       ∃ (start : Bytes) (lines : List Bytes) (target : Target) (version : Version)
         (framing : Framing),
         head = joinLines start lines ∧ FieldLines lines r.fields ∧
         IsRequestLine start ⟨r.method, target, version⟩ ∧ target.bytes = r.target ∧
         version.bytes = r.proto ∧ (version = .http11 ∨ version = .http10) ∧ r.body = [] ∧
         r.method ≠ ascii "CONNECT" ∧ (91 : Byte) ∉ r.target ∧
-        Fields.values r.fields (ascii "transfer-encoding") = [] ∧
-        RequestFraming version r.fields framing ∧ framing.length? = some n ∧ n ≤ maxBody ∧
+        Coded r.fields ∧ RequestFraming version r.fields framing ∧ KindOf framing kind ∧
         HostValid version r.fields ∧
         ∀ value ∈ Fields.values r.fields (ascii "host"), ¬ ascii "[" ⊆ value := by
   rw [readRequestHead_eq']
@@ -371,25 +515,32 @@ theorem readRequestHead_iff {head : Bytes} {r : Request} {n : Nat} :
     obtain ⟨lines, rfl, -, hfl⟩ := readLines_iff.1 hlines
     obtain ⟨tree, version, hrl, hbytes, hproto, hversion, hconnect, hno⟩ :=
       readRequestLine_iff.1 hline
-    obtain ⟨hte, framing, hframing, hlen⟩ := (bodyLength_iff (version := version)).1 hb
     subst hproto
+    obtain ⟨hcoded, framing, hframing, hkind⟩ := (bodyKind_iff hversion).1 ⟨hb, hk⟩
     obtain ⟨hhv, hnb⟩ := (hostValid_iff hversion).2 hhost
     exact ⟨start, lines, tree, version, framing, rfl, hfl, hrl, hbytes, rfl, hversion, rfl,
-      hconnect, hno, hte, hframing, hlen, hk, hhv, hnb⟩
+      hconnect, hno, hcoded, hframing, hkind, hhv, hnb⟩
   · rintro ⟨start, lines, target, version, framing, rfl, hfl, hrl, hbytes, hproto, hversion, hbody,
-      hconnect, hno, hte, hframing, hlen, hk, hhv, hnb⟩
+      hconnect, hno, hcoded, hframing, hkind, hhv, hnb⟩
     have hline : readRequestLine start = some (r.method, r.target, r.proto) :=
       readRequestLine_iff.2 ⟨target, version, hrl, hbytes, hproto, hversion, hconnect, hno⟩
     have hlines : readLines (joinLines start lines) = some (start, r.fields) :=
       readLines_iff.2 ⟨lines, rfl, readRequestLine_plain hline, hfl⟩
     rw [hlines]
     simp only [Option.bind_some, hline]
-    refine requestWith_iff.2 ⟨?_, bodyLength_iff.2 ⟨hte, framing, hframing, hlen⟩, hk,
-      hproto ▸ (hostValid_iff hversion).1 ⟨hhv, hnb⟩⟩
+    obtain ⟨hb, hk⟩ := (bodyKind_iff hversion).2 ⟨hcoded, framing, hframing, hkind⟩
+    refine requestWith_iff.2 ⟨?_, hb, hproto ▸ hk, hproto ▸ (hostValid_iff hversion).1 ⟨hhv, hnb⟩⟩
     cases r
     dsimp only at hbody
     subst hbody
     rfl
+
+/-- A chunked body has the tree of one. -/
+theorem isChunkedBody_chunked {bytes : Bytes} {body : Body} (h : IsChunkedBody bytes body) :
+    ∃ chunks last trailers, body = .chunked chunks last trailers := by
+  cases h with
+  | last _ _ => exact ⟨_, _, _, rfl⟩
+  | chunk _ _ => exact ⟨_, _, _, rfl⟩
 
 /-- A request is read exactly where the bytes start with a request of RFC 9112 that Wandler
 supports. It is the request that the tree of those bytes stands for, and `rest` is what follows
@@ -402,7 +553,7 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
   constructor
   · intro h
     unfold parseRequest at h
-    cases hp : parse (some maxHead) readRequestHead bs with
+    cases hp : parse (some maxHead) readRequestHead readBody bs with
     | more => rw [hp] at h; cases h
     | bad => rw [hp] at h; cases h
     | done a rest' =>
@@ -410,45 +561,74 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
       rw [hp] at h
       simp only [Parse.done.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      obtain ⟨head, hs, hlim, hf⟩ := parse_done_iff.1 hp
+      obtain ⟨head, after, kind, hs, hlim, hf, hg⟩ := parse_done_iff.1 hp
       obtain ⟨start, lines, target, version, framing, rfl, hfl, hrl, hbytes, hproto, hversion,
-        hbody, hconnect, hno, hte, hframing, hlen, hk, hhv, hnb⟩ := readRequestHead_iff.1 hf
-      refine ⟨joinLines start lines ++ crlf2 ++ body,
-        ⟨⟨r0.method, target, version⟩, r0.fields, .plain body⟩, ?_, ?_, ?_, ?_⟩
-      · rw [splitHead_eq hs]; simp
-      · rw [← section_eq]
-        exact IsRequest.mk hrl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩) hhv hframing
-          ((isBody_iff hlen).2 ⟨rfl, rfl⟩)
-      · refine ⟨?_, hk, hversion, hconnect, hte, ?_, hnb⟩
-        · simp only [Option.any_some, decide_eq_false_iff_not] at hlim
-          simp only [List.length_append, show crlf2.length = 4 from rfl, Body.data]
-          omega
-        · rw [bracket_iff]
-          show (91 : Byte) ∉ target.bytes
-          rw [hbytes]
-          exact hno
-      · cases r0
-        dsimp only at hbytes hproto
-        simp [Rfc9112.Request.toRequest, hbytes, hproto, Body.data]
+        hbody, hconnect, hno, hcoded, hframing, hkind, hhv, hnb⟩ := readRequestHead_iff.1 hf
+      simp only [Option.any_some, decide_eq_false_iff_not] at hlim
+      have hbs := splitHead_eq hs
+      have hbracket : ¬ ascii "[" ⊆ target.bytes := by
+        rw [bracket_iff, hbytes]; exact hno
+      have hreq : ∀ {t : Target} {b : Bytes}, t.bytes = r0.target →
+          ({ r0 with body := b } : Request) =
+            ⟨r0.method, t.bytes, r0.fields, b, version.bytes⟩ := by
+        intro t b ht
+        cases r0
+        dsimp only at ht hproto
+        rw [ht, hproto]
+      cases kind with
+      | length n =>
+        obtain ⟨rfl, rfl⟩ := readLength_iff.1 hg
+        refine ⟨joinLines start lines ++ crlf2 ++ body,
+          ⟨⟨r0.method, target, version⟩, r0.fields, .plain body⟩, by rw [hbs]; simp, ?_,
+          ⟨⟨_, _, rfl, by omega⟩, hkind.2, hversion, hconnect, hcoded, ?_, hbracket, hnb⟩,
+          (hreq hbytes).symm⟩
+        · rw [← section_eq]
+          exact IsRequest.mk hrl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩) hhv hframing
+            ((isBody_iff hkind.1).2 ⟨rfl, rfl⟩)
+        · intro chunks last trailers e
+          cases e
+      | chunked =>
+        obtain ⟨bytes, chunks, last, rfl, hchunked, hplain, rfl, hsize⟩ := readChunks_iff.1 hg
+        cases hkind
+        refine ⟨joinLines start lines ++ crlf2 ++ bytes,
+          ⟨⟨r0.method, target, version⟩, r0.fields, .chunked chunks last []⟩, by rw [hbs]; simp,
+          ?_, ⟨⟨_, _, rfl, by omega⟩, hsize, hversion, hconnect, hcoded, ?_, hbracket, hnb⟩,
+          (hreq hbytes).symm⟩
+        · rw [← section_eq]
+          exact IsRequest.mk hrl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩) hhv hframing
+            (.chunked hchunked)
+        · intro chunks' last' trailers' e
+          cases e
+          exact ⟨hplain.1, hplain.2.1, hplain.2.2, rfl⟩
   · rintro ⟨message, tree, rfl, hreq, hsup, rfl⟩
     cases hreq with
     | @mk startLine fieldLines bodyBytes line fields framing body hline hsection hhost hframing
         hbody =>
       obtain ⟨lines, rfl, hfl⟩ := isFieldSection_iff.1 hsection
-      obtain ⟨hhead, hbodylen, hv, hnc, hte, hnbt, hnbh⟩ := hsup
+      obtain ⟨⟨head', rest', hsplit, hheadlen⟩, hbodylen, hv, hnc, hcoded, hchunks, hnbt, hnbh⟩ :=
+        hsup
       obtain ⟨method, target, version⟩ := line
-      dsimp only at hv hnc hte hnbt hnbh hhost hframing hhead hbodylen
-      obtain ⟨n, hlen⟩ : ∃ n, framing.length? = some n := by
-        cases hframing with
-        | chunked hte' => exact absurd hte hte'
-        | length => exact ⟨_, rfl⟩
-        | none => exact ⟨_, rfl⟩
-      obtain ⟨rfl, rfl⟩ := (isBody_iff hlen).1 hbody
+      dsimp only at hv hnc hcoded hchunks hnbt hnbh hhost hframing hbodylen
       have hno : (91 : Byte) ∉ target.bytes := (bracket_iff _).1 hnbt
+      -- what the parser makes of the framing, and what it reads of the body
+      have key : ∃ kind, KindOf framing kind ∧
+          readBody kind (bodyBytes ++ rest) = .done body.data rest := by
+        cases hbody with
+        | none =>
+          exact ⟨.length 0, ⟨rfl, Nat.zero_le _⟩, readLength_iff.2 ⟨rfl, rfl⟩⟩
+        | length =>
+          exact ⟨.length bodyBytes.length, ⟨rfl, hbodylen⟩, readLength_iff.2 ⟨rfl, rfl⟩⟩
+        | chunked hchunked =>
+          obtain ⟨chunks, last, trailers, rfl⟩ := isChunkedBody_chunked hchunked
+          obtain ⟨hall, hext, hzeros, rfl⟩ := hchunks chunks last trailers rfl
+          exact ⟨.chunked, rfl, readChunks_iff.2
+            ⟨bodyBytes, chunks, last, rfl, hchunked, ⟨hall, hext, hzeros⟩, rfl, hbodylen⟩⟩
+        | close => cases hframing
+      obtain ⟨kind, hkind, hread⟩ := key
       have hf : readRequestHead (joinLines startLine lines) =
-          some (⟨method, target.bytes, fields, [], version.bytes⟩, bodyBytes.length) :=
+          some (⟨method, target.bytes, fields, [], version.bytes⟩, kind) :=
         readRequestHead_iff.2 ⟨startLine, lines, target, version, framing, rfl, hfl, hline, rfl,
-          rfl, hv, rfl, hnc, hno, hte, hframing, hlen, hbodylen, hhost, hnbh⟩
+          rfl, hv, rfl, hnc, hno, hcoded, hframing, hkind, hhost, hnbh⟩
       have hstart : Plain startLine :=
         readRequestLine_plain
           (readRequestLine_iff.2 ⟨target, version, hline, rfl, rfl, hv, hnc, hno⟩)
@@ -457,12 +637,13 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
         rw [section_eq, List.append_assoc]
         exact splitHead_joinLines hstart hfl.plain _
       have hlim : (some maxHead).any (· < (joinLines startLine lines).length + 4) = false := by
-        rw [section_eq, show (Body.plain bodyBytes).data = bodyBytes from rfl] at hhead
-        simp only [List.length_append, show crlf2.length = 4 from rfl] at hhead
+        have hs' := hs
+        rw [hsplit, List.append_assoc] at hs'
+        have := splitHead_first hs'
         simp only [Option.any_some, decide_eq_false_iff_not]
         omega
       unfold parseRequest
-      rw [parse_done_iff.2 ⟨_, hs, hlim, hf⟩]
+      rw [parse_done_iff.2 ⟨_, _, kind, hs, hlim, hf, hread⟩]
       rfl
 
 /-- Bytes that are refused do not start with a request that Wandler supports, whatever follows
@@ -477,7 +658,7 @@ theorem parseRequest_bad {bs later message rest : Bytes} {tree : Rfc9112.Request
     unfold parseRequest at refused ⊢
     split at refused
     · cases refused
-    · next hp => rw [parse_append_bad later hp]
+    · next hp => rw [parse_append_bad readBody_stable later hp]
     · cases refused
   rw [bad] at done
   cases done
@@ -647,7 +828,7 @@ theorem parseResponse_done {method bs rest : Bytes} {v : Response}
   constructor
   · intro h
     unfold parseResponse at h
-    cases hp : parse none (readResponseHead method) bs with
+    cases hp : parse none (readResponseHead method) readLength bs with
     | more => rw [hp] at h; cases h
     | bad => rw [hp] at h; cases h
     | done a rest' =>
@@ -655,7 +836,8 @@ theorem parseResponse_done {method bs rest : Bytes} {v : Response}
       rw [hp] at h
       simp only [Parse.done.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      obtain ⟨head, hs, -, hf⟩ := parse_done_iff.1 hp
+      obtain ⟨head, after, n, hs, -, hf, hg⟩ := parse_done_iff.1 hp
+      obtain ⟨rfl, rfl⟩ := readLength_iff.1 hg
       obtain ⟨start, lines, fields, code, reason, rfl, hfl, hsl, rfl, hfinal, hte, hcase⟩ :=
         readResponseHead_iff.1 hf
       have hnt : ¬ Tunnel method (decimal code) := fun ht => notConnect ht.1
@@ -724,7 +906,7 @@ theorem parseResponse_done {method bs rest : Bytes} {v : Response}
         rw [section_eq, List.append_assoc]
         exact splitHead_joinLines hstart hfl.plain _
       unfold parseResponse
-      rw [parse_done_iff.2 ⟨_, hs, rfl, hf⟩]
+      rw [parse_done_iff.2 ⟨_, _, _, hs, rfl, hf, readLength_iff.2 ⟨rfl, rfl⟩⟩]
       rfl
 
 /-- What the server writes for a response that a handler may give, in answer to a request with the

@@ -386,12 +386,13 @@ theorem parseResponse_render (method : Bytes) (close : Bool) {v : Response} (hv 
     (rest : Bytes) :
     parseResponse method (v.render close (method = ascii "HEAD") ++ rest) =
       .done (v.onWire method) rest := by
-  have : parse none (readResponseHead method) (v.render close (method = ascii "HEAD") ++ rest) =
+  have : parse none (readResponseHead method) readLength
+        (v.render close (method = ascii "HEAD") ++ rest) =
       .done (⟨v.status, v.fields, []⟩, sentBody v (method = ascii "HEAD")) rest := by
     unfold parse
     rw [render_eq close v (decide (method = ascii "HEAD")), List.append_assoc,
       splitHead_renderHead (statusLine_plain v) (renderedFields_wellFormed close hv)]
-    simp [readResponseHead_render method close hv]
+    simp [readResponseHead_render method close hv, readLength]
   rw [parseResponse, this]
   by_cases hm : method = ascii "HEAD"
   · simp [Response.onWire, hm, sentBody]
