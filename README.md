@@ -97,7 +97,7 @@ token tells nothing about the document (`login_may_return_content`).
 
 | Path | |
 |---|---|
-| `wandler.go`, `message.go` | the server and the HTTP/1.1 parser |
+| `wandler.go`, `message.go`, `address.go` | the server and the HTTP/1.1 parser |
 | `tcp/` | the network, trusted |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
@@ -124,7 +124,7 @@ last section of `Wandler/Examples/DocsServer.lean`.
 ## Limits
 
 The HTTP is a subset of HTTP/1.1, and of HTTP/1.0 without `Connection: keep-alive`: the body of a request has a
-`Content-Length` or is chunked, and chunk extensions, trailer fields, any other `Transfer-Encoding`, `CONNECT` and hosts in brackets (IPv6 addresses, in `Host` or in the target) get a 400. `Supported`
+`Content-Length` or is chunked, and chunk extensions, trailer fields, any other `Transfer-Encoding` and `CONNECT` get a 400. `Supported`
 in `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers cannot stream a response, and `Content-Length` and `Connection`
 are the server's to write. There are no timeouts. All theorems are about safety: a server that never answers satisfies them.
 

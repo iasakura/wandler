@@ -228,8 +228,8 @@ theorem isBody_iff {framing : Framing} {n : Nat} (h : framing.length? = some n) 
 
 /-! ## Host -/
 
-/-- The parser's check of `Host` is the rule of RFC 9112, 3.2, without brackets: in HTTP/1.0 a
-request need not have the field. -/
+/-- The parser's check of `Host` is the rule of RFC 9112, 3.2: in HTTP/1.0 a request need not have
+the field. -/
 theorem hostValid_iff {version : Version} (hversion : version = .http11 ∨ version = .http10)
     {fields : List Field} :
     HostValid version fields ↔

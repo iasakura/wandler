@@ -386,8 +386,7 @@ func isOriginForm(s string) bool {
 	return isEncoded(path, ":@/") && isEncoded(query, ":@/?")
 }
 
-// isAbsoluteURI says whether s is an absolute URI (RFC 3986, section 4.3) whose host, if it has
-// one, is not in brackets.
+// isAbsoluteURI says whether s is an absolute URI (RFC 3986, section 4.3).
 func isAbsoluteURI(s string) bool {
 	scheme, rest, found := cutByte(s, ':')
 	if !found || !isScheme(scheme) {

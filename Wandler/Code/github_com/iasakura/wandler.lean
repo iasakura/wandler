@@ -2768,10 +2768,9 @@ noncomputable def isOriginForm.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- isAbsoluteURI says whether s is an absolute URI (RFC 3986, section 4.3) whose host, if it has
-    one, is not in brackets.
+/-- isAbsoluteURI says whether s is an absolute URI (RFC 3986, section 4.3).
 
-    go: message.go:391:6 -/
+    go: message.go:390:6 -/
 noncomputable def isAbsoluteURI.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -2854,7 +2853,7 @@ noncomputable def isAbsoluteURI.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isHierPart says whether s is what an absolute URI has between its scheme and its query: "//",
     an authority and a path, or a path alone.
 
-    go: message.go:405:6 -/
+    go: message.go:404:6 -/
 noncomputable def isHierPart.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -2921,7 +2920,7 @@ noncomputable def isHierPart.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isAuthority says whether s is user information, a host and a port, of which only the host is
     required.
 
-    go: message.go:418:6 -/
+    go: message.go:417:6 -/
 noncomputable def isAuthority.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -2973,7 +2972,7 @@ noncomputable def isAuthority.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isHostPort says whether s is a host with or without a port: a valid value of Host (RFC 9110,
     section 7.2). The host may be an address in brackets.
 
-    go: message.go:428:6 -/
+    go: message.go:427:6 -/
 noncomputable def isHostPort.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3071,7 +3070,7 @@ noncomputable def isHostPort.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isScheme says whether s is the scheme of a URI: a letter, then letters, digits, "+", "-" and ".".
 
-    go: message.go:444:6 -/
+    go: message.go:443:6 -/
 noncomputable def isScheme.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3118,7 +3117,7 @@ noncomputable def isScheme.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: message.go:456:6 -/
+/-- go: message.go:455:6 -/
 noncomputable def isSchemeByte.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3134,7 +3133,7 @@ noncomputable def isSchemeByte.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: message.go:460:6 -/
+/-- go: message.go:459:6 -/
 noncomputable def isDigits.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3174,7 +3173,7 @@ noncomputable def isDigits.impl [GooseExts] [GoGlobalContext] : val :=
     percent-encoded bytes ("%" and two hexadecimal digits). The parts of a URI are such strings
     (RFC 3986).
 
-    go: message.go:472:6 -/
+    go: message.go:471:6 -/
 noncomputable def isEncoded.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "extra"
@@ -3247,7 +3246,7 @@ noncomputable def isEncoded.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
-/-- go: message.go:492:6 -/
+/-- go: message.go:491:6 -/
 noncomputable def hasByte.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "b"
@@ -3284,7 +3283,7 @@ noncomputable def hasByte.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0")))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
-/-- go: message.go:501:6 -/
+/-- go: message.go:500:6 -/
 noncomputable def isDigit.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3298,7 +3297,7 @@ noncomputable def isDigit.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: message.go:505:6 -/
+/-- go: message.go:504:6 -/
 noncomputable def isAlpha.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3312,7 +3311,7 @@ noncomputable def isAlpha.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: message.go:509:6 -/
+/-- go: message.go:508:6 -/
 noncomputable def isHex.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3329,7 +3328,7 @@ noncomputable def isHex.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isUnreserved says whether b is an unreserved byte of a URI.
 
-    go: message.go:514:6 -/
+    go: message.go:513:6 -/
 noncomputable def isUnreserved.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3347,7 +3346,7 @@ noncomputable def isUnreserved.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isSubDelim says whether b is a sub-delim of a URI.
 
-    go: message.go:519:6 -/
+    go: message.go:518:6 -/
 noncomputable def isSubDelim.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3361,7 +3360,7 @@ noncomputable def isSubDelim.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: message.go:524:6 -/
+/-- go: message.go:523:6 -/
 noncomputable def isFieldValue.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3399,7 +3398,7 @@ noncomputable def isFieldValue.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isFraming says whether name is a field that delimits messages or manages the connection. The
     server writes those itself.
 
-    go: message.go:535:6 -/
+    go: message.go:534:6 -/
 noncomputable def isFraming.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3422,7 +3421,7 @@ noncomputable def isFraming.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isAddable says whether a handler may add f to its response: the client reads back the same
     field, and it does not change where the response ends.
 
-    go: message.go:542:6 -/
+    go: message.go:541:6 -/
 noncomputable def isAddable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "f"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3443,7 +3442,7 @@ noncomputable def isAddable.impl [GooseExts] [GoGlobalContext] : val :=
 /-- noBody says whether a response with this status has no body, whatever the handler wrote
     (RFC 9112, section 6.3).
 
-    go: message.go:548:6 -/
+    go: message.go:547:6 -/
 noncomputable def noBody.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "status"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -3461,7 +3460,7 @@ noncomputable def noBody.impl [GooseExts] [GoGlobalContext] : val :=
     connection after it. A response that has no body has no Content-Length either. With headOnly,
     the bytes answer a HEAD request: the body is not sent, and Content-Length is its length.
 
-    go: message.go:555:6 -/
+    go: message.go:554:6 -/
 noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "status"
   (Lam "fields"
@@ -3534,7 +3533,7 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- decimal writes n in decimal.
 
-    go: message.go:573:6 -/
+    go: message.go:572:6 -/
 noncomputable def decimal.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))

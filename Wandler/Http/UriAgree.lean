@@ -1,6 +1,5 @@
 /-
-The functions of `Wandler/Http/Uri.lean` decide the rules of RFC 3986 (`Wandler/Http/Rfc3986.lean`),
-for hosts that are not in brackets.
+The functions of `Wandler/Http/Uri.lean` decide the rules of RFC 3986 (`Wandler/Http/Rfc3986.lean`).
 
 The results that the proofs about messages use are at the end: `isHostPort_iff` and
 `isTarget_iff`.
@@ -866,7 +865,7 @@ theorem not_mem_of_class {e : Bytes} {b : Byte} (he : uriClass e b = false) {bs 
     (h : ∀ b ∈ bs, uriClass e b = true) : b ∉ bs :=
   fun hm => by rw [h b hm] at he; cases he
 
-/-- A host that is not in brackets is a string that `isEncoded []` accepts. -/
+/-- A host is an address in brackets or a string that `isEncoded []` accepts. -/
 theorem host_iff (bs : Bytes) : host bs ↔ ipLiteral bs ∨ isEncoded [] bs = true := by
   rw [show host bs ↔ (ipLiteral bs ∨ ipv4address bs) ∨ regName bs from Iff.rfl, regName_iff]
   constructor
