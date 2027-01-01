@@ -21,6 +21,7 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
+variable [names : LinkNames]
 variable (config : Config) (C : Contract GF) (γ : GName) (c : w64)
 
 namespace github_com.iasakura.wandler
@@ -40,6 +41,29 @@ theorem ownProgress_receiving (heard : List (Nat × Except Refusal Wandler.Reque
     ihave %not := ownProgress_past config C c heard v kept kept.progress past $$ H
     exact absurd isReceiving not
 
+theorem ownProgress_handling (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2Stream)
+    (kept : H2.Kept) (isHandling : v.progress' = W64 4) :
+    ownProgress config C c heard v kept kept.progress ⊢
+      ⌜∃ request, kept.progress = .handling request⌝ := by
+  generalize kept.progress = progress
+  unfold ownProgress
+  cases progress with
+  | receiving fields content =>
+    iintro ⟨%right, -⟩
+    rw [isHandling] at right
+    exact absurd right.1 (by decide)
+  | arrived request => iintro H; iexfalso; iexact H
+  | handling request => exact BI.pure_intro ⟨request, rfl⟩
+  | sending request response rest =>
+    iintro ⟨%right, -⟩
+    rw [isHandling] at right
+    exact absurd right.1 (by decide)
+  | discarding =>
+    iintro %right
+    rw [isHandling] at right
+    exact absurd right (by cases v.ended' <;> decide)
+
+omit names in
 /-- `limit` changes nothing that the proofs speak of. -/
 theorem wp_h2Conn_limit (p : Loc) (v : h2Conn) (seconds : w64) :
     {{ (p ↦ v : IProp GF) }}
@@ -56,7 +80,32 @@ theorem wp_h2Conn_limit (p : Loc) (v : h2Conn) (seconds : w64) :
     wp_apply wp_SetReadDeadline
     iapply HΦ $$ Hp
 
-/-- `first` returns a stream whose request is arriving, if there is one. -/
+omit names in
+/-- `allowSilence` changes nothing that the proofs speak of. -/
+theorem wp_h2Conn_allowSilence (p : Loc) (v : h2Conn) (long : Bool) :
+    {{ (p ↦ v : IProp GF) }}
+      (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"allowSilence")) (Val #long))
+    {{ (patient : Bool), RET #(); p ↦ { v with patient' := patient } }} := by
+  wp_start as Hp
+  unfold noDeadline idleSeconds
+  wp_auto
+  by_cases same : long = v.patient'
+  · rw [decide_true_of same]
+    wp_auto
+    iapply HΦ $$ %v.patient' Hp
+  · rw [decide_false_of same]
+    wp_auto
+    cases long with
+    | true =>
+      wp_auto
+      wp_apply wp_SetIdleTimeout
+      iapply HΦ $$ %true Hp
+    | false =>
+      wp_auto
+      wp_apply wp_SetIdleTimeout
+      iapply HΦ $$ %false Hp
+
+/-- `first` returns a stream whose request is arriving or with a handler, if there is one. -/
 theorem wp_h2Conn_first (p : Loc) (v : h2Conn) (all : List H2.Kept)
     (heard : List (Nat × Except Refusal Wandler.Request)) :
     {{ p ↦ v ∗ ownStreams config C c heard v.streams' all }}
@@ -65,13 +114,14 @@ theorem wp_h2Conn_first (p : Loc) (v : h2Conn) (all : List H2.Kept)
         ((⌜st = null⌝ ∗ ownStreams config C c heard v.streams' all) ∨
           ∃ front kept back,
             ⌜st ≠ null ∧ all = front ++ kept :: back ∧
-              ∃ fields content, kept.progress = .receiving fields content⌝ ∗
+              ((∃ fields content, kept.progress = .receiving fields content) ∨
+                ∃ request, kept.progress = .handling request)⌝ ∗
             ownKept config C c heard st kept ∗
             ownOthers config C c heard v.streams' st front back) }} := by
   wp_start as ⟨Hp, Hstreams⟩
   unfold ownStreams
   icases Hstreams with ⟨%pointers, Hs, Hcap, Hall⟩
-  unfold receiving
+  unfold receiving handling
   wp_auto
   ihave %Hlen := ownSlice_len $$ Hs
   ihave %Hsame := BigSepL2.bigSepL2_length $$ Hall
@@ -117,9 +167,28 @@ theorem wp_h2Conn_first (p : Loc) (v : h2Conn) (all : List H2.Kept)
     iunfold ownKept at Hst
     icases Hst with ⟨%sv, Hst, %keeps, Hmessage⟩
     wp_auto
-    by_cases here : sv.progress' = W64 0
-    · rw [decide_true_of here]
-      ihave %isReceiving := ownProgress_receiving config C c heard sv kept here $$ Hmessage
+    by_cases here : sv.progress' = W64 0 ∨ sv.progress' = W64 4
+    · ihave %which : ⌜(∃ fields content, kept.progress = .receiving fields content) ∨
+          ∃ request, kept.progress = .handling request⌝ $$ [Hmessage]
+      · rcases here with arriving | handled
+        · ihave %isReceiving := ownProgress_receiving config C c heard sv kept arriving $$ Hmessage
+          ipureintro; exact .inl isReceiving
+        · ihave %isHandling := ownProgress_handling config C c heard sv kept handled $$ Hmessage
+          ipureintro; exact .inr isHandling
+      wp_bind (If _ (Val #true) _)
+      iapply wp_wand (Φ := fun answer => iprop(⌜answer = #true⌝ ∗ st_ptr ↦ l ∗ l ↦ sv))
+        $$ [st Hst]
+      · rcases here with arriving | handled
+        · rw [decide_true_of arriving]
+          wp_auto
+          iframe
+          itrivial
+        · rw [handled, decide_false_of (show ¬ W64 4 = W64 0 by decide)]
+          wp_auto
+          iframe
+          itrivial
+      iintro %answer ⟨%isAnswer, st, Hst⟩
+      subst isAnswer
       wp_auto
       wp_for_post
       icases typedPointsto_not_null_dup _ _ _ $$ Hst with ⟨Hst, %Hnull⟩
@@ -128,7 +197,7 @@ theorem wp_h2Conn_first (p : Loc) (v : h2Conn) (all : List H2.Kept)
       iright
       iexists front, kept, back
       isplitr
-      · ipureintro; exact ⟨Hnull, rfl, isReceiving⟩
+      · ipureintro; exact ⟨Hnull, rfl, which⟩
       isplitl [Hst Hmessage]
       · unfold ownKept
         iexists sv
@@ -137,7 +206,16 @@ theorem wp_h2Conn_first (p : Loc) (v : h2Conn) (all : List H2.Kept)
       · unfold ownOthers
         iexists before, after
         iframe
-    · rw [decide_false_of here]
+    · wp_bind (If _ (Val #true) _)
+      iapply wp_wand (Φ := fun answer => iprop(⌜answer = #false⌝ ∗ st_ptr ↦ l ∗ l ↦ sv))
+        $$ [st Hst]
+      · rw [decide_false_of (fun is => here (.inl is))]
+        wp_auto
+        rw [decide_false_of (fun is => here (.inr is))]
+        iframe
+        itrivial
+      iintro %answer ⟨%isAnswer, st, Hst⟩
+      subst isAnswer
       wp_auto
       wp_for_post
       iframe Hp Hcap Hs HΦ
@@ -157,16 +235,44 @@ theorem wp_h2Conn_first (p : Loc) (v : h2Conn) (all : List H2.Kept)
       ipureintro
       exact ⟨by simp, by simp, by simp [same]⟩
 
-/-- `advance` keeps what the program has of the connection right. -/
-theorem wp_h2Conn_advance (p : Loc) (octets : Bytes) :
-    {{ httpInvAllAt config.words H2.hpack γ C ∗ ownServed config C γ c p octets }}
+/-! ## Between two frames, or in a field block -/
+
+/-- `ownServed`, also for a program that has read a part `receiving` of a field block. The goroutine
+of a handler sends its response whatever the goroutine that reads has read last. -/
+def ownKeeping (receiving : Option H2.Unfinished) (p : Loc) (octets : Bytes) : IProp GF :=
+  iprop(∃ (streams : GoSlice) (heard : List (Nat × Except Refusal Wandler.Request))
+      (all : List H2.Kept),
+    ownSerial config C γ c p streams receiving octets heard all ∗
+    ownStreams config C c heard streams all)
+
+theorem ownKeeping_put (receiving : Option H2.Unfinished) (p st : Loc) (octets : Bytes)
+    (streams : GoSlice) (heard : List (Nat × Except Refusal Wandler.Request))
+    (front back : List H2.Kept) (kept : H2.Kept) :
+    ownSerial config C γ c p streams receiving octets heard (front ++ kept :: back) ∗
+        ownKept config C c heard st kept ∗ ownOthers config C c heard streams st front back ⊢
+      ownKeeping config C γ c receiving p octets := by
+  iintro ⟨Hserial, Hst, Hothers⟩
+  unfold ownKeeping
+  iexists streams, heard, front ++ kept :: back
+  iframe Hserial
+  iapply ownOthers_put config C c heard streams st front back kept
+  iframe
+
+/-- Between two frames, what the program keeps is `ownServed`. -/
+theorem ownServed_keeping (p : Loc) (octets : Bytes) :
+    ownServed config C γ c p octets ⊣⊢ ownKeeping config C γ c none p octets := .rfl
+
+/-- `advance` keeps what the program has of the connection right. It is called between two frames of
+the client, and after a response, which may be in the middle of a field block of the client. -/
+theorem wp_h2Conn_advance (p : Loc) (receiving : Option H2.Unfinished) (octets : Bytes) :
+    {{ httpInvAllAt config.words H2.hpack γ C ∗ ownKeeping config C γ c receiving p octets }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"advance")) (Val #()))
-    {{ (ok : Bool), RET #ok; if ok then ownServed config C γ c p octets else True }} := by
+    {{ (ok : Bool), RET #ok; if ok then ownKeeping config C γ c receiving p octets else True }} := by
   wp_start as ⟨#Hinv, Hserved⟩
-  iunfold ownServed at Hserved
+  iunfold ownKeeping at Hserved
   icases Hserved with ⟨%streams, %heard, %all, Hserial, Hstreams⟩
   wp_auto
-  wp_apply wp_h2Conn_forget config C γ c p streams none octets heard all
+  wp_apply wp_h2Conn_forget config C γ c p streams receiving octets heard all
     $$ [$Hserial $Hstreams] as %streams %all ⟨Hserial, Hstreams⟩
   iunfold ownSerial at Hserial
   icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
@@ -175,33 +281,77 @@ theorem wp_h2Conn_advance (p : Loc) (octets : Bytes) :
   obtain rfl := same.streams
   have number := same.number
   have bounds := agrees.bounds
-  unfold noDeadline grantAfter
+  unfold noDeadline grantAfter handling
   wp_apply wp_h2Conn_first config C c p pv all heard $$ [$Hp $Hstreams] as %st ⟨Hp, Hfound⟩
+  -- What is left to do when the client cannot go on with any request.
+  have idle : ∀ (oldest : w64) (patient : Bool),
+      ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗
+        hpack.ownDecoder pv.decoder' serial.decoder ∗ ownDateCache pv.dates' ∗
+        ownStreams config C c heard pv.streams' all ∗
+        p ↦ { pv with oldest' := oldest, patient' := patient } ⊢
+      ownKeeping config C γ c receiving p octets := fun oldest patient => by
+    iintro ⟨Hc, Hdecoder, Hdates, Hstreams, Hp⟩
+    unfold ownKeeping
+    iexists pv.streams', heard, all
+    iframe Hstreams
+    iapply ownSerial_intro config C γ c (v := { pv with oldest' := oldest, patient' := patient })
+      { same with } agrees isReceiving isAll
+    iframe
   icases Hfound with (⟨%isNull, Hstreams⟩ | ⟨%front, %kept, %back, %found, Hst, Hothers⟩)
   · subst isNull
-    ihave Hafter : (∀ oldest : w64, p ↦ { pv with oldest' := oldest } -∗
-        ownServed config C γ c p octets : IProp GF) $$ [Hc Hdecoder Hdates Hstreams]
-    · iintro %oldest Hp
-      unfold ownServed
-      iexists pv.streams', heard, all
-      iframe Hstreams
-      iapply ownSerial_intro config C γ c (v := { pv with oldest' := oldest }) { same with } agrees
-        isReceiving isAll
+    wp_auto
+    by_cases none : pv.oldest' = W64 0
+    · rw [decide_true_of none]
+      wp_auto
+      wp_apply wp_h2Conn_allowSilence p pv _ $$ Hp as %patient Hp
+      iapply HΦ $$ %true
+      simp only [↓reduceIte]
+      iapply idle pv.oldest' patient
+      iframe
+    · rw [decide_false_of none]
+      wp_auto
+      wp_apply wp_h2Conn_limit $$ Hp as Hp
+      wp_apply wp_h2Conn_allowSilence p _ _ $$ Hp as %patient Hp
+      iapply HΦ $$ %true
+      simp only [↓reduceIte]
+      iapply idle (W64 0) patient
+      iframe
+  obtain ⟨notNull, rfl, ⟨fields, content, isArriving⟩ | ⟨request, isHandling⟩⟩ := found
+  rotate_left
+  · -- A handler has the request: the client waits for it.
+    iunfold ownKept at Hst
+    icases Hst with ⟨%v, Hst, %keeps, Hmessage⟩
+    ihave %right : ⌜v.progress' = W64 4⌝ $$ [Hmessage]
+    · rw [isHandling]
+      iunfold ownProgress at Hmessage
+      icases Hmessage with ⟨%right, -⟩
+      ipureintro; exact right.1
+    rw [decide_false_of notNull]
+    wp_auto
+    rw [right]
+    ihave Hstreams : (ownStreams config C c heard pv.streams' (front ++ kept :: back) : IProp GF)
+      $$ [Hothers Hst Hmessage]
+    · iapply ownOthers_put config C c heard pv.streams' st front back kept
+      iframe Hothers
+      iapply ownKept_intro config C c keeps
       iframe
     wp_auto
     by_cases none : pv.oldest' = W64 0
     · rw [decide_true_of none]
       wp_auto
+      wp_apply wp_h2Conn_allowSilence p pv _ $$ Hp as %patient Hp
       iapply HΦ $$ %true
       simp only [↓reduceIte]
-      iapply Hafter $$ %pv.oldest' Hp
+      iapply idle pv.oldest' patient
+      iframe
     · rw [decide_false_of none]
       wp_auto
       wp_apply wp_h2Conn_limit $$ Hp as Hp
+      wp_apply wp_h2Conn_allowSilence p _ _ $$ Hp as %patient Hp
       iapply HΦ $$ %true
       simp only [↓reduceIte]
-      iapply Hafter $$ %(W64 0) Hp
-  obtain ⟨notNull, rfl, fields, content, isArriving⟩ := found
+      iapply idle (W64 0) patient
+      iframe
   iunfold ownKept at Hst
   icases Hst with ⟨%v, Hst, %keeps, Hmessage⟩
   rw [isArriving]
@@ -209,9 +359,13 @@ theorem wp_h2Conn_advance (p : Loc) (octets : Bytes) :
   icases Hmessage with ⟨%right, Hmessage⟩
   rw [decide_false_of notNull]
   wp_auto
+  rw [right.1]
+  wp_auto
+  wp_apply wp_h2Conn_allowSilence p pv false $$ Hp as %patient Hp
   wp_bind (If _ _ _)
   iapply wp_wand (Φ := fun answer => iprop(∃ oldest : w64, ⌜answer = executeVal⌝ ∗ p_ptr ↦ p ∗
-    st_ptr ↦ st ∗ st ↦ v ∗ p ↦ { pv with oldest' := oldest })) $$ [p st Hst Hp]
+    st_ptr ↦ st ∗ st ↦ v ∗ p ↦ { pv with oldest' := oldest, patient' := patient }))
+    $$ [p st Hst Hp]
   · by_cases already : v.id' = pv.oldest'
     · rw [decide_true_of already]
       wp_auto
@@ -227,16 +381,18 @@ theorem wp_h2Conn_advance (p : Loc) (octets : Bytes) :
   iintro %answer ⟨%oldest, %isAnswer, p, st, Hst, Hp⟩
   subst isAnswer
   wp_auto
-  have same' : Keeps config c { pv with oldest' := oldest } pv.streams' serial := { same with }
+  have same' : Keeps config c { pv with oldest' := oldest, patient' := patient } pv.streams' serial :=
+    { same with }
   ihave Hafter : (∀ (server : H2.ServerSide H2.hpack.Table) (read : Nat) (consumed : w64),
       ⌜uint.nat consumed ≤ 65535 ∧ uint.nat consumed ≤ read ∧
         (serial.keep (front ++ { kept with consumed := read } :: back)).Agrees
           { seen.state with server }⌝ -∗
       ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (seen.withServer server) octets heard -∗
-      p ↦ { pv with oldest' := oldest } -∗ st ↦ { v with consumed' := consumed } -∗
-      ownServed config C γ c p octets : IProp GF) $$ [Hdecoder Hdates Hothers Hmessage]
+      p ↦ { pv with oldest' := oldest, patient' := patient } -∗
+      st ↦ { v with consumed' := consumed } -∗
+      ownKeeping config C γ c receiving p octets : IProp GF) $$ [Hdecoder Hdates Hothers Hmessage]
   · iintro %server %read %consumed %few Hc Hp Hst
-    iapply ownServed_put config C γ c p st octets pv.streams' heard front back
+    iapply ownKeeping_put config C γ c receiving p st octets pv.streams' heard front back
       { kept with consumed := read }
     iframe Hothers
     isplitl [Hc Hp Hdecoder Hdates]

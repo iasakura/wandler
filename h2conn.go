@@ -1,21 +1,29 @@
 package wandler
 
 import (
+	"sync"
+
 	"github.com/iasakura/wandler/h2"
 	"github.com/iasakura/wandler/hpack"
 	"github.com/iasakura/wandler/tcp"
 )
 
-// The connections of HTTP/2 (RFC 9113). One goroutine serves a connection: it reads the frames of the
-// client one after the other, and calls the handler when the last frame of a request has arrived. So
-// at most one handler runs for each connection. While it runs, the server reads nothing.
+// The connections of HTTP/2 (RFC 9113). One goroutine reads a connection: it reads the frames of the
+// client one after the other, and when the last frame of a request has arrived, it starts a goroutine
+// that calls the handler and sends the response (handle). So the handlers of a connection run at the
+// same time, and the server goes on reading while they run.
+//
+// These goroutines share the connection under a lock (h2Link). Whoever holds it sends whole frames.
+// The goroutine that reads waits for octets without the lock (tcp.Wait), and takes them with it. Only
+// this goroutine refuses a stream or ends the connection (RST_STREAM with REFUSED_STREAM, GOAWAY), and
+// never a stream whose request a handler has got.
 //
 // What the server keeps of a connection is Serial in Wandler/Http/H2/Serial.lean.
 //
 // Requests may arrive at the same time, each on its stream. The client can send the first firstWindow
-// octets of the content of each. It can send more of the oldest one only (advance). So a connection
-// keeps at most maxBody octets for that request, and firstWindow for each of the others, and the client
-// never has to wait before it can send the rest of the oldest request.
+// octets of the content of each. It can send more of one of them only: the oldest of those whose
+// content the server still keeps, because it is arriving or a handler has it (advance). So a connection
+// keeps at most maxBody octets for that request, and firstWindow for each of the others.
 
 // maxStreams is how many streams a client may have open at a time. The server announces it as
 // SETTINGS_MAX_CONCURRENT_STREAMS, and resets a stream that is one too many.
@@ -37,6 +45,10 @@ const grantAfter uint64 = 32768
 // noDeadline stands for no limit: package tcp makes over a century of it.
 const noDeadline uint64 = 1 << 32
 
+// idleSeconds is for how long a client may send nothing: the limit of package tcp on a connection for
+// which SetIdleTimeout was not called.
+const idleSeconds uint64 = 60
+
 // How far the server is with a stream: Progress in Wandler/Http/H2/Serial.lean.
 const (
 	// The request is arriving.
@@ -47,6 +59,8 @@ const (
 	discarding uint64 = 2
 	// The server forgets the stream.
 	closed uint64 = 3
+	// A handler has got the request, and nothing of the response has left.
+	handling uint64 = 4
 )
 
 // An h2Stream is a stream that the client or the server has not ended.
@@ -62,6 +76,32 @@ type h2Stream struct {
 	content []byte
 	// What has not left of the content of the response, while progress is sending.
 	rest string
+	// The request that a handler is answering, while progress is handling.
+	job *h2Job
+}
+
+// An h2Job is a request that a handler is answering. It does not change.
+type h2Job struct {
+	stream   uint64 // on which the response goes
+	headOnly bool   // the request is a HEAD request, whose response is sent without its content
+}
+
+// An h2Link is what the goroutines of a connection of HTTP/2 share: the one that reads it, and those
+// of its handlers.
+type h2Link struct {
+	server *server
+	c      *conn
+	number uint64 // for package tcp
+	conn   *h2Conn
+	mu     sync.Mutex
+	// mu protects conn and what follows.
+	//
+	// dead says that nothing is sent on the connection any more: a write has failed, or the server has
+	// sent GOAWAY.
+	dead bool
+	// jobs are the requests whose handlers have not returned, also those of streams that are over.
+	jobs  map[*h2Job]bool
+	ended *sync.Cond // signalled when jobs becomes empty
 }
 
 // An h2Conn is a connection of HTTP/2. Its methods return false if the server has to close the
@@ -75,7 +115,8 @@ type h2Conn struct {
 	decoder        *hpack.Decoder
 	dates          *dateCache
 	stopping       bool   // the server stops, and answers only the requests that have begun
-	oldest         uint64 // the stream of the oldest request that is arriving, or 0
+	patient        bool   // the client may send nothing for as long as it likes (allowSilence)
+	oldest         uint64 // the stream of the request that has to arrive in time (advance), or 0
 	started        bool   // the client's first SETTINGS frame has arrived
 	last           uint64 // the greatest stream that the client has opened
 	window         uint64 // how many octets of DATA the client allows on the connection
@@ -87,13 +128,14 @@ type h2Conn struct {
 
 // serveHTTP2 answers the requests that arrive on c, until the client or the server ends the
 // connection. received is what has arrived after clientPreface, and nothing was sent. The caller closes
-// c.
+// c. When serveHTTP2 returns, no handler of the connection is running.
 //
-// The oldest request that is arriving has to arrive within config.RequestSeconds (advance). If there is
-// none, only the limit of package tcp on a client that sends nothing holds.
+// The request that advance lets the client go on with has to arrive within config.RequestSeconds. If
+// there is none, only the limit of package tcp on a client that sends nothing holds, and not even that
+// while the client waits for a handler.
 //
 // If the server stops, it goes on with the requests that have begun, and ends the connection when there
-// are none. They have config.RequestSeconds together.
+// are none. They have config.RequestSeconds together to arrive. Handlers have no limit.
 func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) {
 	p := &h2Conn{
 		number:         c.number,
@@ -116,20 +158,34 @@ func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) 
 	}
 	reader := h2.NewReader(config.MaxHead)
 	reader.Add(received)
-	for {
+	l := &h2Link{server: s, c: c, number: c.number, conn: p, jobs: make(map[*h2Job]bool)}
+	l.ended = sync.NewCond(&l.mu)
+	l.mu.Lock()
+	l.frames(reader, h)
+	// The server reads no more. The handlers that run can still send their responses, unless the
+	// connection is dead.
+	for len(l.jobs) > 0 {
+		l.ended.Wait()
+	}
+	if !l.dead {
+		// The server stops, or the client takes too long, or is gone. The client can send the requests
+		// again whose streams are after p.last (section 6.8).
+		p.goaway(h2.NoError)
+		l.dead = true
+	}
+	l.mu.Unlock()
+}
+
+// frames reads the frames of the client and does what they demand, until the server reads no more of
+// the connection: the client sends no more, or takes too long, or the server stops, or the connection
+// is dead. Its caller holds l.mu.
+func (l *h2Link) frames(reader *h2.Reader, h Handler) {
+	p := l.conn
+	for !l.dead {
 		verdict, frame, why := reader.Next()
 		if verdict == h2.NeedMore {
-			data, ok := s.read(c, p.active() == 0)
-			if !ok {
-				// The server stops, or the client takes too long, or is gone. The client can send the
-				// requests again whose streams are after p.last (section 6.8).
-				p.goaway(h2.NoError)
+			if !l.read(reader) {
 				break
-			}
-			reader.Add(data)
-			if !p.stopping && s.isStopping() {
-				p.limit(p.requestSeconds)
-				p.stopping = true
 			}
 			continue
 		}
@@ -138,14 +194,112 @@ func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) 
 		}
 		if verdict == h2.Failed {
 			if !p.fail(why) || !p.advance() {
-				break
+				l.dead = true
 			}
 			continue
 		}
-		if !p.receive(frame, h) || !p.advance() {
-			break
+		if !p.receive(frame, l, h) || !p.advance() {
+			l.dead = true
 		}
 	}
+}
+
+// read waits for octets of the client and gives them to reader. It returns false if the server reads
+// no more. Its caller holds l.mu, and read gives it up while it waits.
+func (l *h2Link) read(reader *h2.Reader) bool {
+	if l.isIdle() && !l.server.setIdle(l.c, true) {
+		return false // the server stops, and the connection has nothing to do
+	}
+	l.mu.Unlock()
+	tcp.Wait(l.number, readSize)
+	l.mu.Lock()
+	running := l.server.setIdle(l.c, false)
+	if l.dead {
+		return false // a handler could not send its response
+	}
+	if !running {
+		// The server stops. If the connection has nothing to do, what has arrived meanwhile is not read,
+		// and the client can send it again.
+		if l.isIdle() {
+			return false
+		}
+		l.conn.noteStop()
+	}
+	return l.take(reader)
+}
+
+// take gives reader the octets that have arrived. tcp.Wait has returned, so tcp.Read does not wait.
+func (l *h2Link) take(reader *h2.Reader) bool {
+	data, ok := tcp.Read(l.number, readSize)
+	if !ok {
+		return false
+	}
+	reader.Add(data)
+	return true
+}
+
+// noteStop has the connection end when the requests that have begun are answered: the server stops.
+// They have requestSeconds together to arrive.
+func (p *h2Conn) noteStop() {
+	if !p.stopping {
+		p.limit(p.requestSeconds)
+		p.stopping = true
+	}
+}
+
+// isIdle says that no request is arriving or being answered, and that no handler is running.
+func (l *h2Link) isIdle() bool {
+	return l.conn.active() == 0 && len(l.jobs) == 0
+}
+
+// handle calls the handler for the request r of job, and sends the response if the stream still waits
+// for it. It is the goroutine of a handler.
+func (l *h2Link) handle(job *h2Job, h Handler, r *Request) {
+	w := &ResponseWriter{status: 200}
+	returned := callHandler(h, w, r)
+	l.mu.Lock()
+	delete(l.jobs, job)
+	l.conclude(job, w, returned)
+	if len(l.jobs) == 0 {
+		l.ended.Signal()
+	}
+	l.mu.Unlock()
+}
+
+// conclude sends the response of a handler that has returned, unless nothing is sent on the connection
+// any more. Its caller holds l.mu.
+func (l *h2Link) conclude(job *h2Job, w *ResponseWriter, returned bool) {
+	if l.dead {
+		return
+	}
+	if !l.conn.deliver(job, w, returned) {
+		l.dead = true
+		tcp.SetReadDeadline(l.number, 0) // the goroutine that reads ends the connection
+		return
+	}
+	if l.isIdle() && !l.server.settle(l.c) {
+		tcp.SetReadDeadline(l.number, 0) // the server stops, and the connection has nothing to do
+	}
+}
+
+// deliver sends the response of the handler of job, which is what w holds, or 500 if the handler has
+// panicked. It sends nothing if the stream does not wait for the handler any more: the client or the
+// server has reset it.
+func (p *h2Conn) deliver(job *h2Job, w *ResponseWriter, returned bool) bool {
+	st := p.find(job.stream)
+	if st == nil || st.progress != handling || st.job != job {
+		return true
+	}
+	if !returned {
+		if !p.respond(st, 500, nil, []byte("Internal Server Error\n"), job.headOnly) {
+			return false
+		}
+		return p.advance()
+	}
+	if !p.respond(st, w.status, w.fields, w.body, job.headOnly) {
+		return false
+	}
+	return p.advance()
 }
 
 func (p *h2Conn) write(octets string) bool {
@@ -171,6 +325,7 @@ func (p *h2Conn) drop(st *h2Stream) {
 	st.fields = nil
 	st.content = nil
 	st.rest = ""
+	st.job = nil
 	if st.ended {
 		st.progress = closed
 	} else {
@@ -188,7 +343,8 @@ func (p *h2Conn) find(id uint64) *h2Stream {
 	return nil
 }
 
-// active is how many requests are arriving or being answered.
+// active is how many requests are arriving, or have a response of which a part has not left. Those
+// that handlers have are not among them.
 func (p *h2Conn) active() uint64 {
 	n := uint64(0)
 	for _, st := range p.streams {
@@ -199,22 +355,26 @@ func (p *h2Conn) active() uint64 {
 	return n
 }
 
-// advance does what is due between two frames. It forgets the streams that are over, and lets the
-// client send more of the oldest request that is arriving.
+// advance does what is due after a frame of the client, and after a response. It forgets the streams
+// that are over, and lets the client send more of one request: the oldest of those whose content the
+// server still keeps (first). If a handler has that one, the client has to wait with the others until
+// the handler returns.
 //
-// The other requests wait for their turn. A client could hold back the oldest one for ever, and have
-// small ones answered all the time. So the oldest request has requestSeconds from when it became the
-// oldest, and if it has not arrived by then, the server ends the connection.
+// A client could hold back that request for ever, and have small ones answered all the time. So it has
+// requestSeconds from when it is the one that advance lets the client go on with, and if it has not
+// arrived by then, the server ends the connection.
 func (p *h2Conn) advance() bool {
 	p.forget()
 	st := p.first()
-	if st == nil {
+	if st == nil || st.progress == handling {
 		if p.oldest != 0 {
 			p.oldest = 0
 			p.limit(noDeadline)
 		}
+		p.allowSilence(st != nil)
 		return true
 	}
+	p.allowSilence(false)
 	if st.id != p.oldest {
 		p.oldest = st.id
 		p.limit(p.requestSeconds)
@@ -227,6 +387,22 @@ func (p *h2Conn) advance() bool {
 	return p.grant(st.id, octets)
 }
 
+// allowSilence says whether the client may send nothing for as long as it likes. It may while it
+// cannot go on with any request before a handler returns: it has nothing to send, and the response is
+// the server's to send. Otherwise package tcp ends a connection whose client sends nothing for
+// idleSeconds.
+func (p *h2Conn) allowSilence(long bool) {
+	if long == p.patient {
+		return
+	}
+	p.patient = long
+	if long {
+		tcp.SetIdleTimeout(p.number, noDeadline)
+	} else {
+		tcp.SetIdleTimeout(p.number, idleSeconds)
+	}
+}
+
 // limit has the server read for seconds more, and then end the connection. If the server stops, the
 // limit that it set then stays.
 func (p *h2Conn) limit(seconds uint64) {
@@ -235,10 +411,11 @@ func (p *h2Conn) limit(seconds uint64) {
 	}
 }
 
-// first returns the stream of the oldest request that is arriving, or nil if there is none.
+// first returns the stream of the oldest request whose content the server still keeps: the request is
+// arriving, or a handler has it. It returns nil if there is none.
 func (p *h2Conn) first() *h2Stream {
 	for _, st := range p.streams {
-		if st.progress == receiving {
+		if st.progress == receiving || st.progress == handling {
 			return st
 		}
 	}
@@ -290,7 +467,7 @@ func (p *h2Conn) fail(why h2.Error) bool {
 }
 
 // receive does what a frame of the client demands.
-func (p *h2Conn) receive(f h2.Frame, h Handler) bool {
+func (p *h2Conn) receive(f h2.Frame, l *h2Link, h Handler) bool {
 	if f.Type == h2.SettingsFrame && !f.Ack {
 		return p.receiveSettings(f.Settings)
 	}
@@ -298,10 +475,10 @@ func (p *h2Conn) receive(f h2.Frame, h Handler) bool {
 		return p.goaway(h2.ProtocolError) // the first frame must be SETTINGS (section 3.4)
 	}
 	if f.Type == h2.HeadersFrame {
-		return p.receiveHeaders(f, h)
+		return p.receiveHeaders(f, l, h)
 	}
 	if f.Type == h2.DataFrame {
-		return p.receiveData(f, h)
+		return p.receiveData(f, l, h)
 	}
 	if f.Type == h2.WindowUpdateFrame {
 		return p.receiveWindowUpdate(f)
@@ -364,7 +541,7 @@ func applySettings(settings []h2.Setting, initial uint64, maxFrame uint64) (uint
 }
 
 // receiveHeaders reads a header section: one that opens a stream, or the trailers of a request.
-func (p *h2Conn) receiveHeaders(f h2.Frame, h Handler) bool {
+func (p *h2Conn) receiveHeaders(f h2.Frame, l *h2Link, h Handler) bool {
 	// The block is decoded whatever its stream is, as the next blocks need the table (section 4.3).
 	fields, long, ok := p.decoder.Decode(f.Data, p.maxHead)
 	if !ok {
@@ -374,7 +551,7 @@ func (p *h2Conn) receiveHeaders(f h2.Frame, h Handler) bool {
 		return p.goaway(h2.ProtocolError) // section 5.1.1
 	}
 	if f.Stream > p.last {
-		return p.open(f, fields, long, h)
+		return p.open(f, fields, long, l, h)
 	}
 	st := p.find(f.Stream)
 	if st == nil {
@@ -395,7 +572,7 @@ func (p *h2Conn) receiveHeaders(f h2.Frame, h Handler) bool {
 	if !isH2Trailer(fields) {
 		return p.refuse(st, malformed)
 	}
-	return p.answer(st, h)
+	return p.answer(st, l, h)
 }
 
 // ignore reads a header section or content on a stream whose request the server does not wait for. All
@@ -412,8 +589,10 @@ func (p *h2Conn) ignore(st *h2Stream, endStream bool) bool {
 }
 
 // open opens the stream of f, whose header section has the fields that Decode has returned.
-func (p *h2Conn) open(f h2.Frame, fields []hpack.Field, long bool, h Handler) bool {
-	count := p.active()
+func (p *h2Conn) open(f h2.Frame, fields []hpack.Field, long bool, l *h2Link, h Handler) bool {
+	// The handlers of streams that the client has reset count until they return: the client cannot
+	// have more of them run by opening streams and resetting them.
+	count := p.active() + uint64(len(l.jobs))
 	st := &h2Stream{id: f.Stream, progress: receiving, ended: f.EndStream, fields: fields}
 	p.last = f.Stream
 	p.streams = append(p.streams, st)
@@ -424,7 +603,7 @@ func (p *h2Conn) open(f h2.Frame, fields []hpack.Field, long bool, h Handler) bo
 		return p.refuse(st, headTooLong)
 	}
 	if f.EndStream {
-		return p.answer(st, h)
+		return p.answer(st, l, h)
 	}
 	if h2ExpectsContinue(fields) {
 		// 100 Continue (RFC 9110, section 10.1.1)
@@ -435,7 +614,7 @@ func (p *h2Conn) open(f h2.Frame, fields []hpack.Field, long bool, h Handler) bo
 }
 
 // receiveData reads content.
-func (p *h2Conn) receiveData(f h2.Frame, h Handler) bool {
+func (p *h2Conn) receiveData(f h2.Frame, l *h2Link, h Handler) bool {
 	if p.isIdle(f.Stream) {
 		return p.goaway(h2.ProtocolError)
 	}
@@ -466,7 +645,7 @@ func (p *h2Conn) receiveData(f h2.Frame, h Handler) bool {
 	}
 	st.content = append(st.content, f.Data...)
 	if f.EndStream {
-		return p.answer(st, h)
+		return p.answer(st, l, h)
 	}
 	return true
 }
@@ -512,21 +691,24 @@ func (p *h2Conn) receiveReset(f h2.Frame) bool {
 	return true
 }
 
-// answer answers the request of st, which is complete.
-func (p *h2Conn) answer(st *h2Stream, h Handler) bool {
+// answer has the request of st answered, which is complete: it starts a goroutine for the handler. If
+// the message is no request that the server serves, it refuses it.
+func (p *h2Conn) answer(st *h2Stream, l *h2Link, h Handler) bool {
 	verdict, r := readH2Request(st.fields, false, string(st.content), p.maxBody)
 	if verdict != complete {
 		return p.refuse(st, verdict)
 	}
-	// The request belongs to the handler from its call on. A HEAD request is answered as any other, and
-	// the response is sent without its content.
+	// The request belongs to the handler from here on, and the server does not refuse it any more. A
+	// HEAD request is answered as any other, and the response is sent without its content.
 	r.RemoteAddr = p.addr
-	headOnly := r.Method == "HEAD"
-	w := &ResponseWriter{status: 200}
-	if !callHandler(h, w, r) {
-		return p.respond(st, 500, nil, []byte("Internal Server Error\n"), headOnly)
-	}
-	return p.respond(st, w.status, w.fields, w.body, headOnly)
+	job := &h2Job{stream: st.id, headOnly: r.Method == "HEAD"}
+	st.progress = handling
+	st.fields = nil
+	st.content = nil
+	st.job = job
+	l.jobs[job] = true
+	go l.handle(job, h, r)
+	return true
 }
 
 // refuse answers a message that is no request that the server serves. verdict is the status.
@@ -545,6 +727,7 @@ func (p *h2Conn) respond(st *h2Stream, status uint64, fields []Field, body []byt
 	st.fields = nil
 	st.content = nil
 	st.rest = content
+	st.job = nil
 	if !p.write(h2.EncodeBlock(st.id, content == "", block, p.maxFrame)) {
 		return false
 	}
