@@ -22,6 +22,9 @@ end pkg_id
 
 namespace github_com.iasakura.wandler.observe
 
+noncomputable def Event [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/observe.Event"
+
 noncomputable def Count [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/observe.Count"
 
@@ -42,36 +45,48 @@ goose config): no Lean name, allocation or initialization step, so no translated
 them. Trusted: not running each one's Go initializer is unobservable (it terminates, cannot
 panic, and has no effect beyond the variable), for the reason given.
 
-- `bounds` (`var bounds = [...]uint64{ 100_000, 250_000, 500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000, 25_000_000, 50_000_000 … [sha256:62cbb1505d29652e]`): The counters, used only by this package's trusted functions. They start as zero, and the bounds are
-constants, so initializing them terminates, cannot panic, and nothing else can observe it.
+- `bounds` (`var bounds = [...]uint64{ 100_000, 250_000, 500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000, 25_000_000, 50_000_000 … [sha256:62cbb1505d29652e]`): The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and
+label never change, so initializing them terminates, cannot panic, and nothing else can observe it.
 
-- `responses` (`var responses [600]atomic.Uint64 // by status`): The counters, used only by this package's trusted functions. They start as zero, and the bounds are
-constants, so initializing them terminates, cannot panic, and nothing else can observe it.
+- `responses` (`var responses [600]atomic.Uint64 // by status`): The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and
+label never change, so initializing them terminates, cannot panic, and nothing else can observe it.
 
-- `refused` (`var refused atomic.Uint64`): The counters, used only by this package's trusted functions. They start as zero, and the bounds are
-constants, so initializing them terminates, cannot panic, and nothing else can observe it.
+- `refused` (`var refused atomic.Uint64`): The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and
+label never change, so initializing them terminates, cannot panic, and nothing else can observe it.
 
-- `cut` (`var cut atomic.Uint64`): The counters, used only by this package's trusted functions. They start as zero, and the bounds are
-constants, so initializing them terminates, cannot panic, and nothing else can observe it.
+- `cut` (`var cut atomic.Uint64`): The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and
+label never change, so initializing them terminates, cannot panic, and nothing else can observe it.
 
-- `sent` (`var sent atomic.Uint64 // bytes of bodies`): The counters, used only by this package's trusted functions. They start as zero, and the bounds are
-constants, so initializing them terminates, cannot panic, and nothing else can observe it.
+- `sent` (`var sent atomic.Uint64 // bytes of bodies`): The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and
+label never change, so initializing them terminates, cannot panic, and nothing else can observe it.
 
-- `times` (`var times [len(bounds) + 1]atomic.Uint64`): The counters, used only by this package's trusted functions. They start as zero, and the bounds are
-constants, so initializing them terminates, cannot panic, and nothing else can observe it.
+- `times` (`var times [len(bounds) + 1]atomic.Uint64`): The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and
+label never change, so initializing them terminates, cannot panic, and nothing else can observe it.
 
-- `total` (`var total atomic.Uint64 // nanoseconds`): The counters, used only by this package's trusted functions. They start as zero, and the bounds are
-constants, so initializing them terminates, cannot panic, and nothing else can observe it.
+- `total` (`var total atomic.Uint64 // nanoseconds`): The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and
+label never change, so initializing them terminates, cannot panic, and nothing else can observe it.
+
+- `eventsMu` (`var eventsMu sync.Mutex`): The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and
+label never change, so initializing them terminates, cannot panic, and nothing else can observe it.
+
+- `events` (`var events = map[string]uint64{}`): The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and
+label never change, so initializing them terminates, cannot panic, and nothing else can observe it.
+
+- `label` (`var label = strings.NewReplacer('\', '\\', '"', '\"', "\n", '\n')`): The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and
+label never change, so initializing them terminates, cannot panic, and nothing else can observe it.
 
 -/
 noncomputable def skipped' : List go.SkippedVar := [
-  ⟨"github.com/iasakura/wandler/observe.bounds", "The counters, used only by this package's trusted functions. They start as zero, and the bounds are\nconstants, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var bounds = [...]uint64{ 100_000, 250_000, 500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000, 25_000_000, 50_000_000 … [sha256:62cbb1505d29652e]"⟩,
-  ⟨"github.com/iasakura/wandler/observe.responses", "The counters, used only by this package's trusted functions. They start as zero, and the bounds are\nconstants, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var responses [600]atomic.Uint64 // by status"⟩,
-  ⟨"github.com/iasakura/wandler/observe.refused", "The counters, used only by this package's trusted functions. They start as zero, and the bounds are\nconstants, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var refused atomic.Uint64"⟩,
-  ⟨"github.com/iasakura/wandler/observe.cut", "The counters, used only by this package's trusted functions. They start as zero, and the bounds are\nconstants, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var cut atomic.Uint64"⟩,
-  ⟨"github.com/iasakura/wandler/observe.sent", "The counters, used only by this package's trusted functions. They start as zero, and the bounds are\nconstants, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var sent atomic.Uint64 // bytes of bodies"⟩,
-  ⟨"github.com/iasakura/wandler/observe.times", "The counters, used only by this package's trusted functions. They start as zero, and the bounds are\nconstants, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var times [len(bounds) + 1]atomic.Uint64"⟩,
-  ⟨"github.com/iasakura/wandler/observe.total", "The counters, used only by this package's trusted functions. They start as zero, and the bounds are\nconstants, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var total atomic.Uint64 // nanoseconds"⟩]
+  ⟨"github.com/iasakura/wandler/observe.bounds", "The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and\nlabel never change, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var bounds = [...]uint64{ 100_000, 250_000, 500_000, 1_000_000, 2_500_000, 5_000_000, 10_000_000, 25_000_000, 50_000_000 … [sha256:62cbb1505d29652e]"⟩,
+  ⟨"github.com/iasakura/wandler/observe.responses", "The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and\nlabel never change, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var responses [600]atomic.Uint64 // by status"⟩,
+  ⟨"github.com/iasakura/wandler/observe.refused", "The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and\nlabel never change, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var refused atomic.Uint64"⟩,
+  ⟨"github.com/iasakura/wandler/observe.cut", "The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and\nlabel never change, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var cut atomic.Uint64"⟩,
+  ⟨"github.com/iasakura/wandler/observe.sent", "The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and\nlabel never change, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var sent atomic.Uint64 // bytes of bodies"⟩,
+  ⟨"github.com/iasakura/wandler/observe.times", "The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and\nlabel never change, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var times [len(bounds) + 1]atomic.Uint64"⟩,
+  ⟨"github.com/iasakura/wandler/observe.total", "The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and\nlabel never change, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var total atomic.Uint64 // nanoseconds"⟩,
+  ⟨"github.com/iasakura/wandler/observe.eventsMu", "The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and\nlabel never change, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var eventsMu sync.Mutex"⟩,
+  ⟨"github.com/iasakura/wandler/observe.events", "The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and\nlabel never change, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var events = map[string]uint64{}"⟩,
+  ⟨"github.com/iasakura/wandler/observe.label", "The counters, used only by this package's trusted functions. They start as zero or empty, and bounds and\nlabel never change, so initializing them terminates, cannot panic, and nothing else can observe it.\n", "var label = strings.NewReplacer(`\\`, `\\\\`, `\"`, `\\\"`, \"\\n\", `\\n`)"⟩]
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.observe where
   pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler]
@@ -86,12 +101,14 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (App (Val _root_.Perennial.github_com.iasakura.wandler.initialize') (Val #())))))))
 
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  Event_unfold : FuncUnfold Event [] Event.impl
   Count_unfold : FuncUnfold Count [] Count.impl
   Print_unfold : FuncUnfold Print [] Print.impl
   Serve_unfold : FuncUnfold Serve [] Serve.impl
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
 
-attribute [instance] Assumptions.Count_unfold
+attribute [instance] Assumptions.Event_unfold
+  Assumptions.Count_unfold
   Assumptions.Print_unfold
   Assumptions.Serve_unfold
   Assumptions.import_wandler_Assumption

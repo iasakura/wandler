@@ -356,7 +356,9 @@ theorem wp_h2Conn_part (p st w : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
         back) : IProp GF) $$ [Hc Hp Hdecoder Hdates]
   · iapply ownSerial_intro config C γ c (same.keep config c _) next isReceiving rfl
     iframe
-  wp_apply wp_h2Conn_send config C γ c p st streams receiving octets heard front back _
+  ihave Hserial := (ownAhead_nothing config C γ c p streams receiving octets heard _ { kept with
+      progress := .streaming request (response.onWire request.method) rest }).1 $$ Hserial
+  wp_apply wp_h2Conn_send config C γ c p st streams receiving octets heard front back _ _
     $$ [$Hinv $Hserial Hst Hturn Howed] as %ok Hafter
   · iapply ownKept_intro config C c (kept := { kept with
       progress := .streaming request (response.onWire request.method) rest })
@@ -1140,6 +1142,7 @@ theorem wp_h2Link_flush (mu : internal.sync.LockNames) (l s conn p reader jobs e
   · iexact Hlink
   iunfold isLink at Hfields
   iNamed Hfields
+  icases Hrecord with ⟨%log, #log, #Hlog⟩
   wp_auto
   wp_apply sync.Mutex.wp_Lock $$ [$Hmu] as ⟨Hlocked, Hinside⟩
   iunfold linkInv at Hinside
@@ -1179,7 +1182,9 @@ theorem wp_h2Link_flush (mu : internal.sync.LockNames) (l s conn p reader jobs e
     simp only [Bool.false_eq_true, ↓reduceIte]
     icases Hafter with ⟨%status, %begun', Hstatus, Hbegun⟩
     wp_auto
+    wp_apply wp_h2Log_take $$ Hlog as %over Hover
     wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked $Hinside]
+    wp_apply wp_h2Log_tell $$ [$Hlog $Hover]
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     unfold partsLost
@@ -1194,7 +1199,9 @@ theorem wp_h2Link_flush (mu : internal.sync.LockNames) (l s conn p reader jobs e
     $$ [$Hinv $Hlink $HisJob $Hhanded $Hlocked $Hinside $Hturn] as %ok ⟨Hlocked, Hinside, Hafter⟩
   cases ok with
   | false =>
+    wp_apply wp_h2Log_take $$ Hlog as %over Hover
     wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked $Hinside]
+    wp_apply wp_h2Log_tell $$ [$Hlog $Hover]
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     unfold partsLost ownWriterAfter
@@ -1203,7 +1210,9 @@ theorem wp_h2Link_flush (mu : internal.sync.LockNames) (l s conn p reader jobs e
     iframe
   | true =>
     simp only [↓reduceIte]
+    wp_apply wp_h2Log_take $$ Hlog as %over Hover
     wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked $Hinside]
+    wp_apply wp_h2Log_tell $$ [$Hlog $Hover]
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     iframe
@@ -1396,7 +1405,9 @@ theorem wp_h2Conn_end (p st w : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Ke
         IProp GF) $$ [Hc Hp Hdecoder Hdates]
     · iapply ownSerial_intro config C γ c (same.keep config c _) next isReceiving rfl
       iframe
-    wp_apply wp_h2Conn_send config C γ c p st streams receiving octets heard front back _
+    ihave Hserial := (ownAhead_nothing config C γ c p streams receiving octets heard _
+      { kept with progress := .sending (.ok request) (response.onWire request.method) rest }).1 $$ Hserial
+    wp_apply wp_h2Conn_send config C γ c p st streams receiving octets heard front back _ _
       $$ [$Hinv $Hserial Hst Howed] as %ok Hafter
     · iapply ownKept_intro config C c (kept := { kept with
         progress := .sending (.ok request) (response.onWire request.method) rest })

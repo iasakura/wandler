@@ -10,6 +10,7 @@ What the Go program keeps of a connection of HTTP/2 (`h2conn.go`), as `Serial` o
 module
 
 public import Wandler.Http.H2.Hpack
+public import Wandler.Http.H2.SerialHead
 public import Wandler.Proof.Date
 public import Wandler.Proof.Log
 public import Wandler.Proof.H2

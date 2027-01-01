@@ -83,6 +83,8 @@ type h2Stream struct {
 	// large says that the server has let the client send more of the content of the request than
 	// firstWindow octets.
 	large bool
+	// malformed says that the request is malformed, and the response a 400.
+	malformed bool
 }
 
 // An h2Job is a request that a handler is answering. It does not change.
@@ -236,7 +238,9 @@ func (l *h2Link) read(reader *h2.Reader) bool {
 	if l.isIdle() && !l.server.setIdle(l.c, true) {
 		return false // the server stops, and the connection has nothing to do
 	}
+	over := l.log.take()
 	l.mu.Unlock()
+	l.log.tell(over)
 	tcp.Wait(l.number, readSize)
 	l.mu.Lock()
 	running := l.server.setIdle(l.c, false)
@@ -288,11 +292,21 @@ func (l *h2Link) handle(job *h2Job, h Handler, r *Request) {
 	}
 	returned := callHandler(h, w, r)
 	l.mu.Lock()
-	delete(l.jobs, job)
 	l.conclude(job, w, returned)
-	if len(l.jobs) == 0 {
-		l.ended.Signal()
+	over := l.log.take()
+	if len(over) > 0 {
+		// The job is among the others until Config.Log has returned, so that the connection does not
+		// end before that. But it does not count as a request (open), as the client has the response.
+		if l.log.enter() {
+			l.mu.Unlock()
+			l.log.tell(over)
+			l.mu.Lock()
+			l.log.leave()
+		} else {
+			l.log.tell(over)
+		}
 	}
+	l.leave(job)
 	l.mu.Unlock()
 }
 
@@ -312,9 +326,16 @@ func (l *h2Link) conclude(job *h2Job, w *ResponseWriter, returned bool) {
 	}
 	if !l.conn.deliver(job, w, returned) {
 		l.fail()
-		return
 	}
-	if l.isIdle() && !l.server.settle(l.c) {
+}
+
+// leave notes that the goroutine of job ends. Its caller holds l.mu.
+func (l *h2Link) leave(job *h2Job) {
+	delete(l.jobs, job)
+	if len(l.jobs) == 0 {
+		l.ended.Signal()
+	}
+	if !l.dead && l.isIdle() && !l.server.settle(l.c) {
 		tcp.SetReadDeadline(l.number, 0) // the server stops, and the connection has nothing to do
 	}
 }
@@ -660,8 +681,9 @@ func (p *h2Conn) ignore(st *h2Stream, endStream bool) bool {
 // open opens the stream of f, whose header section has the fields that Decode has returned.
 func (p *h2Conn) open(f h2.Frame, fields []hpack.Field, long bool, l *h2Link, h Handler) bool {
 	// The handlers of streams that the client has reset count until they return: the client cannot
-	// have more of them run by opening streams and resetting them.
-	count := p.active() + uint64(len(l.jobs))
+	// have more of them run by opening streams and resetting them. Those that have returned, and only
+	// wait for Config.Log, do not count.
+	count := p.active() + uint64(len(l.jobs)) - p.log.inside()
 	st := &h2Stream{id: f.Stream, progress: receiving, ended: f.EndStream, fields: fields}
 	p.last = f.Stream
 	p.streams = append(p.streams, st)
@@ -744,7 +766,7 @@ func (p *h2Conn) receiveWindowUpdate(f h2.Frame) bool {
 		return p.reset(st, h2.FlowControlError)
 	}
 	st.credit = st.credit + f.Increment
-	return p.send(st)
+	return p.send(st, "")
 }
 
 // receiveReset ends a stream (section 6.4).
@@ -785,6 +807,7 @@ func (p *h2Conn) answer(st *h2Stream, l *h2Link, h Handler) bool {
 // refuse answers a message that is no request that the server serves. verdict is the status.
 func (p *h2Conn) refuse(st *h2Stream, verdict uint64) bool {
 	p.log.begin(st.id, refusedEntry(p.log.log, "HTTP/2.0"), verdict)
+	st.malformed = verdict == malformed
 	return p.respond(st, verdict, nil, refusal(verdict), false)
 }
 
@@ -802,22 +825,27 @@ func (p *h2Conn) respond(st *h2Stream, status uint64, fields []Field, body strin
 	st.content = nil
 	st.rest = content
 	st.job = nil
-	if !p.write(h2.EncodeBlock(st.id, content == "", block, p.maxFrame)) {
+	head := h2.EncodeBlock(st.id, content == "", block, p.maxFrame)
+	if content != "" {
+		return p.send(st, head)
+	}
+	if !p.write(head) {
 		return false
 	}
-	if content == "" {
-		return p.finish(st)
-	}
-	return p.send(st)
+	return p.finish(st)
 }
 
 // finish ends st after the last frame of its response. If the client has not ended its message, the
-// server asks it to stop (section 8.1).
+// server asks it to stop (section 8.1). That a message is malformed is an error of the stream, also if it got a
+// response (section 8.1.1).
 func (p *h2Conn) finish(st *h2Stream) bool {
 	p.log.end(st.id, false)
 	if st.ended {
 		p.drop(st)
 		return true
+	}
+	if st.malformed {
+		return p.reset(st, h2.ProtocolError)
 	}
 	return p.reset(st, h2.NoError)
 }
@@ -825,7 +853,7 @@ func (p *h2Conn) finish(st *h2Stream) bool {
 // sendAll sends as much of all responses as the windows allow.
 func (p *h2Conn) sendAll() bool {
 	for _, st := range p.streams {
-		if !p.send(st) {
+		if !p.send(st, "") {
 			return false
 		}
 	}
@@ -833,8 +861,9 @@ func (p *h2Conn) sendAll() bool {
 }
 
 // send sends as much of the response of st as the windows allow, or of the part of it that the handler
-// has given to Flush. It does nothing if there is none.
-func (p *h2Conn) send(st *h2Stream) bool {
+// has given to Flush. It does nothing if there is none. head is the header section of the response, if
+// that has not left yet, or "". It leaves in one write with the first content, if the windows allow any.
+func (p *h2Conn) send(st *h2Stream, head string) bool {
 	for st.progress == sending || st.progress == handling {
 		size := p.sendable(st)
 		if size == 0 {
@@ -846,9 +875,11 @@ func (p *h2Conn) send(st *h2Stream) bool {
 		p.window = p.window - size
 		st.sent = st.sent + size
 		st.rest = st.rest[size:]
-		if !p.write(h2.Encode(h2.Frame{Type: h2.DataFrame, Stream: st.id, EndStream: last, Data: data})) {
+		frame := h2.Encode(h2.Frame{Type: h2.DataFrame, Stream: st.id, EndStream: last, Data: data})
+		if !p.write(head + frame) {
 			return false
 		}
+		head = ""
 		p.log.sent(st.id, size)
 		if last && !p.finish(st) {
 			return false
@@ -856,6 +887,9 @@ func (p *h2Conn) send(st *h2Stream) bool {
 		if all && !last {
 			p.moved.Broadcast() // the handler goes on
 		}
+	}
+	if head != "" {
+		return p.write(head)
 	}
 	return true
 }

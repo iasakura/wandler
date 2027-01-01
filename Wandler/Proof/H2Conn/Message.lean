@@ -625,6 +625,8 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInte
   icases ownJobs_running R q jobs $$ HR with ⟨%running, Hrunning, Hclose⟩
   wp_apply wp_map_len $$ Hrunning as Hrunning
   ihave HR := Hclose $$ Hrunning
+  ihave #Hlog := ownNotes_log _ _ _ $$ Hdates
+  wp_apply wp_h2Log_inside $$ Hlog as %calls -
   iunfold ownStreams at Hstreams
   icases Hstreams with ⟨%pointers, Hs, Hcap, Hall⟩
   wp_apply wp_slice_literal
@@ -643,11 +645,11 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInte
     { same with last := rfl, streams := rfl }
   have keeps (progress : H2.Progress) : KeepsStream
       (⟨W64 (stream : Int), W64 0, endStream, W64 0, W64 0, W64 0, section', slice.nil, [], null,
-        false⟩ :
+        false, false⟩ :
         h2Stream) (H2.Kept.new stream progress) :=
     ⟨rfl, small, rfl, rfl, Nat.le_refl _, Nat.zero_le _, by show 0 < 2 ^ 63; decide⟩
   ihave Hst : («$r0_ptr» ↦ (⟨W64 (stream : Int), W64 0, endStream, W64 0, W64 0, W64 0, section',
-    slice.nil, [], null, false⟩ : h2Stream) : IProp GF) $$ [«$r0»]
+    slice.nil, [], null, false, false⟩ : h2Stream) : IProp GF) $$ [«$r0»]
   · rw [show (0 : w64) = W64 0 by decide]
     iexact «$r0»
   ihave Hp : (p ↦ { pv with last' := W64 (stream : Int), streams' := streams } : IProp GF) $$ [Hp]

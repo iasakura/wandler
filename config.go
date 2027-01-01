@@ -38,8 +38,10 @@ type Config struct {
 	// resets because there are too many.
 	//
 	// The server calls it on the goroutine that sends the response, so for several responses at the same
-	// time, and waits until it returns. Nothing else happens on the connection meanwhile, so Log should
-	// be quick. It must not panic. Package observe has functions for it.
+	// time, and waits until it returns. Nothing else happens on a connection of HTTP/1.1 meanwhile.
+	// On one of HTTP/2 the others go on, until 100 calls have not returned. But if the response has ended
+	// because of a frame of the client, the server reads the next frame only when Log has returned. So Log
+	// should be quick. It must not panic. Package observe has functions for it.
 	Log func(LogEntry)
 }
 
