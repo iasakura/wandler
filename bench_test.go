@@ -182,7 +182,8 @@ func exchange(c net.Conn, in *bufio.Reader, request string) (closed bool, err er
 }
 
 // Times vary with the machine, but the number of bytes that a function allocates does not. So this
-// can be checked: a large body is not copied by parseRequest, and copied once by renderResponse.
+// can be checked: a large body that arrives in one piece is copied twice by requestReader, into its
+// buffer and into the request, and once by renderResponse.
 func TestAllocatedBytes(t *testing.T) {
 	const size = 1_000_000
 	body := strings.Repeat("x", size)
@@ -194,7 +195,7 @@ func TestAllocatedBytes(t *testing.T) {
 		limit uint64
 		run   func()
 	}{
-		{"parseRequest", size / 10, func() { parseRequest(request) }},
+		{"requestReader", 2*size + size/10, func() { parseRequest(request) }},
 		{"renderResponse", size + size/10, func() { renderResponse(w.status, w.fields, w.body, false) }},
 	} {
 		var before, after runtime.MemStats

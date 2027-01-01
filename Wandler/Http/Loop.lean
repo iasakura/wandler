@@ -1,5 +1,5 @@
 /-
-What the loop of `serveConn` keeps in its buffer: the bytes received after the messages that it
+What the loop of `serveConn` has in its reader: the bytes received after the messages that it
 has dealt with.
 -/
 module
