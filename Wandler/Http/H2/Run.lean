@@ -2,14 +2,12 @@
 The HTTP history of connections that speak HTTP/2, as a program.
 
 `h2Of hpack` (`Wandler/Http/H2/History.lean`) is defined from the rules of a connection, and three
-of its parts are no programs: the header compression is an argument, the request of a header
-section and what a piece of the server does are taken from relations with the axiom of choice, and
-one rule asks a question of every stream.
+of its parts are no programs: the header compression is an argument, and the request of a header
+section and what a piece of the server does are taken from relations with the axiom of choice.
 
 `h2Run` is the same function with a program for each part: the decoder of HPACK
-(`Hpack.decode`), `readRequest`, `sendPiece`, and a search of the streams that the client has
-opened. `h2Run_eq` says that it is `h2Of hpack`. So `h2Of hpack` can be run on octets, as `httpOf`
-can for HTTP/1.1.
+(`Hpack.decode`), `readRequest` and `sendPiece`. `h2Run_eq` says that it is `h2Of hpack`. So
+`h2Of hpack` can be run on octets, as `httpOf` can for HTTP/1.1.
 
 The functions here are those of `ConnectionFacts.lean` and `History.lean` again, with these parts
 in place of the others. They need no review.
@@ -26,28 +24,6 @@ variable {Table : Type}
 
 /-! ## Decisions -/
 
-instance (goaway : Option Nat) (stream : Nat) :
-    Decidable (∃ last, goaway = some last ∧ last < stream) :=
-  match goaway with
-  | none => .isFalse (by rintro ⟨_, h, _⟩; cases h)
-  | some last =>
-    if below : last < stream then .isTrue ⟨last, rfl, below⟩
-    else .isFalse (by rintro ⟨_, same, isBelow⟩; cases same; exact below isBelow)
-
-instance (state : State Table) (stream : Nat) : Decidable (state.Discards stream) := by
-  unfold State.Discards; infer_instance
-
-/-- The piece is a SETTINGS frame. -/
-def isSettings : Piece → Bool
-  | .frame (.settings _) => true
-  | _ => false
-
-instance (piece : Piece) : Decidable (∀ settings, piece ≠ .frame (.settings settings)) :=
-  decidable_of_iff (isSettings piece = false) (by
-    cases piece with
-    | block => simp [isSettings]
-    | frame frame => cases frame <;> simp [isSettings])
-
 instance : (padding : Option Bytes) → Decidable (ZeroPadding padding)
   | none => .isTrue trivial
   | some padding =>
@@ -59,156 +35,75 @@ instance (frame : Frame) : Decidable frame.Sendable := by
 instance (state : State Table) (frame : Frame) : Decidable (MaySend state frame) := by
   unfold MaySend; infer_instance
 
-/-- `Receives.badSettings`: a stream whose window the new settings of the client make too large.
-The streams up to the last one that the client has opened are all that a connection has. -/
-def windowTooLarge (state : State Table) (client : Settings) : Bool :=
-  (List.range (state.lastStream + 1)).any fun identifier =>
-    match state.streams identifier with
-    | some stream =>
-      decide (maxWindow <
-        stream.window + ((client.initialWindowSize : Int) - state.client.initialWindowSize))
-    | none => false
-
-theorem windowTooLarge_iff {state : State Table} {client : Settings}
-    (known : ∀ identifier stream, state.streams identifier = some stream →
-      identifier ≤ state.lastStream) :
-    windowTooLarge state client = true ↔
-      ∃ identifier stream, state.streams identifier = some stream ∧
-        maxWindow <
-          stream.window + ((client.initialWindowSize : Int) - state.client.initialWindowSize) := by
-  unfold windowTooLarge
-  rw [List.any_eq_true]
-  constructor
-  · rintro ⟨identifier, -, tooLarge⟩
-    split at tooLarge
-    · next stream isStream => exact ⟨identifier, stream, isStream, of_decide_eq_true tooLarge⟩
-    · cases tooLarge
-  · rintro ⟨identifier, stream, isStream, tooLarge⟩
-    refine ⟨identifier, List.mem_range.2 (Nat.lt_succ_of_le (known identifier stream isStream)),
-      ?_⟩
-    rw [isStream]
-    exact decide_eq_true tooLarge
-
 /-! ## What the client sends -/
 
 /-- What a field block does. -/
 def receiveBlock (state : State hpack.Table) (stream : Nat) (endStream : Bool) (block : Bytes) :
     Outcome hpack.Table :=
-  match Hpack.decode serverSettings.headerTableSize state.decoder block with
+  match Hpack.decode serverSettings.headerTableSize state.client.decoder block with
   | none => .error .compressionError
   | some (fields, decoder) =>
-    match state.streams stream with
-    | none =>
-      if state.Idle stream then
-        if byClient stream then
-          if ∃ last, state.goaway = some last ∧ last < stream then
-            .next { state with decoder, lastStream := stream } none
-          else if endStream = true then
-            .next
-              ({ state with decoder, lastStream := stream }.setStream stream
-                (some ⟨.arrived (readRequest fields []), .none,
-                  state.client.initialWindowSize⟩))
-              (some (stream, readRequest fields []))
-          else
-            .next
-              ({ state with decoder, lastStream := stream }.setStream stream
-                (some ⟨.started fields [], .none, state.client.initialWindowSize⟩))
-              none
-        else .error .protocolError
-      else if state.Discards stream then .next { state with decoder } none
-      else .error .protocolError
-    | some found =>
-      match found.request with
-      | .started requestFields content =>
+    if ¬ byClient stream then .error .protocolError
+    else if state.client.lastStream < stream then
+      if endStream = true then
+        .next
+          ({ state.client with decoder, lastStream := stream }.setRequest stream
+            (.arrived (readRequest fields [])))
+          (state.server.hears stream (readRequest fields []))
+      else
+        .next
+          ({ state.client with decoder, lastStream := stream }.setRequest stream
+            (.started fields []))
+          none
+    else
+      match state.client.requests stream with
+      | none => .error .protocolError
+      | some (.started requestFields content) =>
         if endStream = true then
           .next
-            ({ state with decoder }.setStream stream
-              { found with
-                request :=
-                  .arrived (if IsTrailerSection fields then readRequest requestFields content
-                    else none) }.closedIfEnded)
-            (some (stream,
-              if IsTrailerSection fields then readRequest requestFields content else none))
+            ({ state.client with decoder }.setRequest stream
+              (.arrived
+                (if IsTrailerSection fields then readRequest requestFields content else none)))
+            (state.server.hears stream
+              (if IsTrailerSection fields then readRequest requestFields content else none))
         else
-          .next
-            ({ state with decoder }.setStream stream (some { found with request := .refused }))
-            (some (stream, none))
-      | _ => .next { state with decoder } none
+          .next ({ state.client with decoder }.setRequest stream .refused)
+            (state.server.hears stream none)
+      | some _ => .next { state.client with decoder } none
 
 /-- What a DATA frame does. -/
 def receiveData (state : State Table) (stream : Nat) (endStream : Bool) (data : Bytes) :
     Outcome Table :=
-  if state.Idle stream then .error .protocolError
+  if state.client.Idle stream then .error .protocolError
   else
-    match state.streams stream with
-    | none => .next state none
-    | some found =>
-      match found.request with
-      | .started fields content =>
-        if endStream = true then
-          .next
-            (state.setStream stream
-              { found with
-                request := .arrived (readRequest fields (content ++ data)) }.closedIfEnded)
-            (some (stream, readRequest fields (content ++ data)))
-        else
-          .next
-            (state.setStream stream
-              (some { found with request := .started fields (content ++ data) }))
-            none
-      | _ => .next state none
-
-/-- What a SETTINGS frame does. -/
-def receiveSettings (state : State Table) (settings : List (Nat × Nat)) : Outcome Table :=
-  match state.client.setAll settings with
-  | .error code => .error code
-  | .ok client =>
-    if windowTooLarge state client = true then .error .flowControlError
-    else
-      .next
-        ({ state with
-            clientStarted := true, client,
-            unacknowledged := state.unacknowledged ++ [client.headerTableSize] }.adjustWindows
-          ((client.initialWindowSize : Int) - state.client.initialWindowSize))
-        none
-
-/-- What a WINDOW_UPDATE frame does. -/
-def receiveWindowUpdate (state : State Table) (stream increment : Nat) : Outcome Table :=
-  if stream = 0 then
-    if state.window + increment ≤ maxWindow then
-      .next { state with window := state.window + increment } none
-    else .error .flowControlError
-  else if state.Idle stream then .error .protocolError
-  else
-    match state.streams stream with
-    | none => .next state none
-    | some found =>
-      if found.window + increment ≤ maxWindow then
-        .next (state.setStream stream (some { found with window := found.window + increment }))
-          none
-      else .next (state.setStream stream (some { found with request := .failed })) none
+    match state.client.requests stream with
+    | some (.started fields content) =>
+      if endStream = true then
+        .next (state.client.setRequest stream (.arrived (readRequest fields (content ++ data))))
+          (state.server.hears stream (readRequest fields (content ++ data)))
+      else .next (state.client.setRequest stream (.started fields (content ++ data))) none
+    | _ => .next state.client none
 
 /-- What a frame that is a piece does. -/
 def receiveFrame (state : State Table) : Frame → Outcome Table
   | .data stream endStream data _ => receiveData state stream endStream data
-  | .rstStream stream _ =>
-    if state.Idle stream then .error .protocolError else .next (state.setStream stream none) none
+  | .rstStream stream _ => receiveReset state stream
   | .settings settings => receiveSettings state settings
-  | .settingsAck => .next state none
+  | .settingsAck => .next state.client none
   | .pushPromise .. => .error .protocolError
   | .ping ack data =>
-    if ack = true then .next state none
-    else .next { state with pings := state.pings ++ [data] } none
-  | .goaway .. => .next state none
+    if ack = true then .next state.client none
+    else .next { state.client with pings := state.client.pings ++ [data] } none
+  | .goaway .. => .next state.client none
   | .windowUpdate stream increment => receiveWindowUpdate state stream increment
-  | .priority .. => .next state none
-  | .unknown .. => .next state none
+  | .priority .. => .next state.client none
+  | .unknown .. => .next state.client none
   | .headers .. => .error .protocolError
   | .continuation .. => .error .protocolError
 
 /-- What a piece of the client does. -/
 def receive (state : State hpack.Table) (piece : Piece) : Outcome hpack.Table :=
-  if state.clientStarted = false ∧ ∀ settings, piece ≠ .frame (.settings settings) then
+  if state.client.started = false ∧ ∀ settings, piece ≠ .frame (.settings settings) then
     .error .protocolError
   else
     match piece with
@@ -232,7 +127,8 @@ def receiveRaw (reading : Reading hpack.Table) (raw : RawFrame) :
       | .ok (receiving, some piece) =>
         match receive reading.state piece with
         | .error _ => ({ reading with receiving, failed := true }, none)
-        | .next state arrived => ({ reading with receiving, state }, arrived)
+        | .next client arrived =>
+          ({ reading with receiving, state := { reading.state with client } }, arrived)
 
 /-- What frames of the client do, one after the other, until a connection error. -/
 def receiveFrames (reading : Reading hpack.Table) :
@@ -259,21 +155,22 @@ def receiveOctets (reading : Reading hpack.Table) (octets : Bytes) :
 
 /-! ## What the server sends -/
 
-/-- What a frame of the server does, and the response that it completes. -/
+/-- What a frame of the server does, and the parts of responses that it shows to the client. -/
 def sendRaw (reading : Reading hpack.Table) (raw : RawFrame) (octets : Bytes) :
-    Reading hpack.Table × Option (Nat × Response) :=
+    Reading hpack.Table × List (Nat × Part) :=
   match readFrame raw with
-  | .error _ => ({ reading with junk := true }, none)
+  | .error _ => ({ reading with junk := true }, [])
   | .ok frame =>
     if frame.encode = octets ∧ MaySend reading.state frame then
       match assemble reading.sending frame with
-      | .error _ => ({ reading with junk := true }, none)
-      | .ok (sending, none) => ({ reading with sending }, none)
+      | .error _ => ({ reading with junk := true }, [])
+      | .ok (sending, none) => ({ reading with sending }, [])
       | .ok (sending, some piece) =>
         match sendPiece reading.state piece with
-        | none => ({ reading with junk := true }, none)
-        | some (state, response) => ({ reading with sending, state }, response)
-    else ({ reading with junk := true }, none)
+        | none => ({ reading with junk := true }, [])
+        | some (server, parts) =>
+          ({ reading with sending, state := { reading.state with server } }, parts)
+    else ({ reading with junk := true }, [])
 
 /-- What frames of the server do, one after the other, until one that it may not send. -/
 def sendFrames (connection : Conn) (reading : Reading hpack.Table) :
@@ -282,9 +179,9 @@ def sendFrames (connection : Conn) (reading : Reading hpack.Table) :
   | (raw, octets) :: frames =>
     if reading.junk then (reading, [])
     else
-      let (next, response) := sendRaw reading raw octets
+      let (next, parts) := sendRaw reading raw octets
       let (last, more) := sendFrames connection next frames
-      (last, sentEvent connection next.junk response ++ more)
+      (last, sentEvent connection next.junk parts ++ more)
 
 /-- What octets of the server do, and what they add to the history. -/
 def sendOctets (connection : Conn) (reading : Reading hpack.Table) (octets : Bytes) :
@@ -333,19 +230,9 @@ theorem receiveBlock_eq (state : State hpack.Table) (stream : Nat) (endStream : 
       H2.receiveBlock hpack state stream endStream block := by
   unfold receiveBlock H2.receiveBlock
   simp only [decode_hpack, arrival_eq_readRequest]
-  cases Hpack.decode serverSettings.headerTableSize state.decoder block with
+  cases Hpack.decode serverSettings.headerTableSize state.client.decoder block with
   | none => rfl
-  | some result =>
-    obtain ⟨fields, decoder⟩ := result
-    dsimp only
-    cases state.streams stream with
-    | none =>
-      dsimp only
-      by_cases idle : state.Idle stream <;> by_cases client : byClient stream <;>
-        by_cases goaway : ∃ last, state.goaway = some last ∧ last < stream <;>
-        by_cases discards : state.Discards stream <;>
-        simp only [idle, client, goaway, discards, ↓reduceIte] <;> rfl
-    | some found => rfl
+  | some result => rfl
 
 theorem receiveData_eq (state : State Table) (stream : Nat) (endStream : Bool) (data : Bytes) :
     receiveData state stream endStream data = H2.receiveData state stream endStream data := by
@@ -353,49 +240,22 @@ theorem receiveData_eq (state : State Table) (stream : Nat) (endStream : Bool) (
   simp only [arrival_eq_readRequest]
   rfl
 
-theorem receiveSettings_eq {state : State Table}
-    (known : ∀ identifier stream, state.streams identifier = some stream →
-      identifier ≤ state.lastStream) (settings : List (Nat × Nat)) :
-    receiveSettings state settings = H2.receiveSettings state settings := by
-  unfold receiveSettings H2.receiveSettings
-  cases state.client.setAll settings with
-  | error code => rfl
-  | ok client =>
-    dsimp only
-    by_cases tooLarge : windowTooLarge state client = true
-    · have found := (windowTooLarge_iff known).1 tooLarge
-      simp only [tooLarge, found, ↓reduceIte]
-    · rw [ite_eq_right tooLarge,
-        ite_eq_right fun found => tooLarge ((windowTooLarge_iff known).2 found)]
-
-theorem receiveWindowUpdate_eq (state : State Table) (stream increment : Nat) :
-    receiveWindowUpdate state stream increment = H2.receiveWindowUpdate state stream increment :=
-  rfl
-
-theorem receiveFrame_eq {state : State Table}
-    (known : ∀ identifier stream, state.streams identifier = some stream →
-      identifier ≤ state.lastStream) (frame : Frame) :
+theorem receiveFrame_eq (state : State Table) (frame : Frame) :
     receiveFrame state frame = H2.receiveFrame state frame := by
-  cases frame <;>
-    simp only [receiveFrame, H2.receiveFrame, receiveData_eq, receiveSettings_eq known,
-      receiveWindowUpdate_eq]
+  cases frame <;> simp only [receiveFrame, H2.receiveFrame, receiveData_eq]
 
-/-- The program does what `receive` does, on a state whose streams the client has opened. -/
-theorem receive_eq {state : State hpack.Table}
-    (known : ∀ identifier stream, state.streams identifier = some stream →
-      identifier ≤ state.lastStream) (piece : Piece) :
+/-- The program does what `receive` does. -/
+theorem receive_eq (state : State hpack.Table) (piece : Piece) :
     receive state piece = H2.receive hpack state piece := by
   unfold receive H2.receive
-  by_cases first : state.clientStarted = false ∧ ∀ settings, piece ≠ .frame (.settings settings)
+  by_cases first : state.client.started = false ∧ ∀ settings, piece ≠ .frame (.settings settings)
   · rw [ite_eq_left first, ite_eq_left first]
   · rw [ite_eq_right first, ite_eq_right first]
     cases piece with
     | block stream endStream block => exact receiveBlock_eq state stream endStream block
-    | frame frame => exact receiveFrame_eq known frame
+    | frame frame => exact receiveFrame_eq state frame
 
-theorem receiveRaw_eq {reading : Reading hpack.Table}
-    (known : ∀ identifier stream, reading.state.streams identifier = some stream →
-      identifier ≤ reading.state.lastStream) (raw : RawFrame) :
+theorem receiveRaw_eq (reading : Reading hpack.Table) (raw : RawFrame) :
     receiveRaw reading raw = H2.receiveRaw hpack reading raw := by
   unfold receiveRaw H2.receiveRaw
   by_cases large : serverSettings.maxFrameSize < raw.payload.length
@@ -413,39 +273,32 @@ theorem receiveRaw_eq {reading : Reading hpack.Table}
         | none => rfl
         | some piece =>
           dsimp only
-          rw [receive_eq known]
+          rw [receive_eq]
           cases H2.receive hpack reading.state piece <;> rfl
 
-theorem receiveFrames_eq {connection : Conn} (frames : List (RawFrame × Bytes)) :
-    ∀ {reading : Reading hpack.Table} {H : List Event}, Tracks connection reading.state H →
+theorem receiveFrames_eq (frames : List (RawFrame × Bytes)) :
+    ∀ reading : Reading hpack.Table,
       receiveFrames reading frames = H2.receiveFrames hpack reading frames := by
   induction frames with
   | nil => exact fun _ => rfl
   | cons frame frames ih =>
-    intro reading H tracked
+    intro reading
     obtain ⟨raw, octets⟩ := frame
     unfold receiveFrames H2.receiveFrames
-    rw [receiveRaw_eq tracked.known]
     by_cases failed : reading.failed = true
     · rw [ite_eq_left failed, ite_eq_left failed]
     · rw [ite_eq_right failed, ite_eq_right failed]
       dsimp only
-      rw [ih (tracked.receiveRaw raw).1]
+      rw [receiveRaw_eq, ih]
 
-theorem receiveOctets_eq {connection : Conn} {reading : Reading hpack.Table} {H : List Event}
-    (tracked : Tracks connection reading.state H) (octets : Bytes) :
+theorem receiveOctets_eq (reading : Reading hpack.Table) (octets : Bytes) :
     receiveOctets reading octets = reading.receive hpack octets := by
   unfold receiveOctets Reading.receive
   by_cases failed : reading.failed = true
   · rw [ite_eq_left failed, ite_eq_left failed]
   · rw [ite_eq_right failed, ite_eq_right failed]
     dsimp only
-    have prefaced : Tracks connection
-        ({ reading with received := reading.received ++ octets }.afterPreface).state H := by
-      rw [afterPreface_state]; exact tracked
-    split
-    · rfl
-    · exact receiveFrames_eq _ prefaced
+    rw [receiveFrames_eq]
 
 theorem sendRaw_eq (reading : Reading hpack.Table) (raw : RawFrame) (octets : Bytes) :
     sendRaw reading raw octets = H2.sendRaw hpack reading raw octets := by
@@ -496,37 +349,16 @@ theorem sendOctets_eq (connection : Conn) (reading : Reading hpack.Table) (octet
 
 theorem h2From_eq (history : List NetEvent) :
     ∀ readings : Conn → Reading hpack.Table,
-      (∀ connection, ∃ H, Tracks connection (readings connection).state H) →
       h2From readings history = H2.h2From hpack readings history := by
   induction history with
-  | nil => exact fun _ _ => rfl
+  | nil => exact fun _ => rfl
   | cons event history ih =>
-    intro readings tracked
+    intro readings
     cases event with
-    | accept connection => exact ih readings tracked
-    | close connection => exact ih readings tracked
-    | recv connection octets =>
-      obtain ⟨H, here⟩ := tracked connection
-      simp only [h2From, H2.h2From, receiveOctets_eq here]
-      rw [ih]
-      intro other
-      by_cases same : other = connection
-      · subst same
-        rw [ite_eq_left rfl]
-        exact ⟨_, (here.receive octets).1⟩
-      · rw [ite_eq_right same]
-        exact tracked other
-    | send connection octets =>
-      obtain ⟨H, here⟩ := tracked connection
-      simp only [h2From, H2.h2From, sendOctets_eq]
-      rw [ih]
-      intro other
-      by_cases same : other = connection
-      · subst same
-        rw [ite_eq_left rfl]
-        exact ⟨_, (here.send octets).1⟩
-      · rw [ite_eq_right same]
-        exact tracked other
+    | accept connection => exact ih readings
+    | close connection => exact ih readings
+    | recv connection octets => simp only [h2From, H2.h2From, receiveOctets_eq, ih]
+    | send connection octets => simp only [h2From, H2.h2From, sendOctets_eq, ih]
 
 end Wandler.H2.Run
 
@@ -534,6 +366,6 @@ namespace Wandler.H2
 
 /-- The program computes the HTTP history of connections that speak HTTP/2 with HPACK. -/
 theorem h2Run_eq (history : List NetEvent) : h2Run history = h2Of hpack history :=
-  Run.h2From_eq history _ fun connection => ⟨[], tracks_initial hpack connection⟩
+  Run.h2From_eq history _
 
 end Wandler.H2
