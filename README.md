@@ -176,6 +176,8 @@ token tells nothing about the document (`login_may_return_content`).
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
 | `examples/docssnap/`, `cmd/docssnap/` | the same application on a database with snapshot isolation, and a program that serves it |
+| `examples/shop/`, `cmd/shop/` | an application where users of several tenants place orders that another server charges, with all its data in the database, and a program that serves it. Nothing is proved about it yet. `scripts/demo-shop.sh` runs two of these servers on one PostgreSQL, and kills one |
+| `cmd/provider/` | a stand-in for the payment provider of `cmd/shop`, for tests and demonstrations |
 | `cmd/expiry/` | a program that shows a document for an hour |
 | `cmd/first/` | a program that tells one request that it is the first, for clients that speak HTTP/1.1 or HTTP/2 |
 | `cmd/gate/` | a program that shows a document to those whom another server approves |
@@ -332,8 +334,10 @@ reflection that Go's package `time` uses, and for `cmd/tickets` the models of `r
 its `main.go`.
 
 For a program that uses the database, also: that `kv/` and the database behind it do nothing
-that `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb` the models of `random`, `fail`,
-`halt` and `connect` in its `main.go`. The model of `kv/` asks the database to be strict
+that `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb` and `cmd/shop` the models of
+`random`, `fail`, `halt` and `connect` in their `main.go`. `cmd/shop` built with the tag `pgx` also
+has the driver [pgx](https://github.com/jackc/pgx) for PostgreSQL, which is trusted as the database is;
+without the tag, nothing here needs another module. The model of `kv/` asks the database to be strict
 serializable and to keep what it has committed; `kv/store/sql.go` says which settings of which
 databases do. The model has no crash of the database, no other program that writes to it, and no
 weaker isolation.
