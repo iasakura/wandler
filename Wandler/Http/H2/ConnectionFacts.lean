@@ -243,7 +243,7 @@ noncomputable def receiveBlock (hpack : Compression) (state : State hpack.Table)
           else if endStream = true then
             .next
               ({ state with decoder, lastStream := stream }.setStream stream
-                (some ⟨if (arrival fields []).isSome then .ended else .failed, .none,
+                (some ⟨if (arrival fields []).isSome then .ended else .refused, .none,
                   state.client.initialWindowSize⟩))
               (some (stream, arrival fields []))
           else
@@ -263,11 +263,11 @@ noncomputable def receiveBlock (hpack : Compression) (state : State hpack.Table)
               { found with
                 request :=
                   if (if IsTrailerSection fields then arrival requestFields content
-                    else none).isSome then .ended else .failed }.closedIfEnded)
+                    else none).isSome then .ended else .refused }.closedIfEnded)
             (some (stream, if IsTrailerSection fields then arrival requestFields content else none))
         else
           .next
-            ({ state with decoder }.setStream stream (some { found with request := .failed }))
+            ({ state with decoder }.setStream stream (some { found with request := .refused }))
             (some (stream, none))
       | _ => .next { state with decoder } none
 
@@ -290,7 +290,7 @@ noncomputable def receiveData (state : State Table) (stream : Nat) (endStream : 
               { found with
                 request :=
                   if (arrival fields (content ++ data)).isSome then .ended
-                  else .failed }.closedIfEnded)
+                  else .refused }.closedIfEnded)
             (some (stream, arrival fields (content ++ data)))
         else
           .next
@@ -444,7 +444,8 @@ theorem receiveBlock_receives {state : State hpack.Table} (started : state.clien
         refine .headersAfterEnd started isBlock isStream ?_
         cases request : found.request with
         | started requestFields content => exact (notStarted requestFields content request).elim
-        | ended => exact .inl rfl
+        | ended => exact .inl (.inl rfl)
+        | refused => exact .inl (.inr rfl)
         | failed => exact .inr rfl
 
 theorem receiveData_receives {state : State hpack.Table} (started : state.clientStarted = true)
@@ -628,8 +629,9 @@ theorem Receives.eq_receive (unique : hpack.Unique) {state : State hpack.Table} 
     rfl
   | headersAfterEnd started isBlock isStream ended =>
     simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock, isStream]
-    rcases ended with ended | failed
+    rcases ended with (ended | refused) | failed
     · simp only [ended]
+    · simp only [refused]
     · simp only [failed]
   | dataOnIdle started idle =>
     simp only [receive_started started, receiveFrame, receiveData]
@@ -747,32 +749,32 @@ theorem Sends.unique (unique : hpack.Unique) {state next next' : State hpack.Tab
       rw [isOldest] at isOldest'
       cases isOldest'
       exact ⟨rfl, rfl⟩
-  | responseHead started isStream isNone isBlock isResponse =>
+  | responseHead started isStream isNone arrived isBlock isResponse =>
     cases h' with
-    | responseHead started' isStream' isNone' isBlock' isResponse' =>
+    | responseHead started' isStream' isNone' arrived' isBlock' isResponse' =>
       obtain ⟨rfl, rfl⟩ := unique isBlock isBlock'
       rw [isStream] at isStream'
       cases isStream'
       exact ⟨rfl, rfl⟩
-  | responseWithoutContent started isStream isNone isBlock isResponse =>
+  | responseWithoutContent started isStream isNone arrived isBlock isResponse =>
     cases h' with
-    | responseWithoutContent started' isStream' isNone' isBlock' isResponse' =>
+    | responseWithoutContent started' isStream' isNone' arrived' isBlock' isResponse' =>
       obtain ⟨rfl, rfl⟩ := unique isBlock isBlock'
       rw [isStream] at isStream'
       cases isStream'
       cases isResponse.unique isResponse'
       exact ⟨rfl, rfl⟩
-  | content started isStream isOpen fitsStream fits =>
+  | content started isStream isOpen arrived fitsStream fits =>
     cases h' with
-    | content started' isStream' isOpen' fitsStream' fits' =>
+    | content started' isStream' isOpen' arrived' fitsStream' fits' =>
       rw [isStream] at isStream'
       cases isStream'
       rw [isOpen] at isOpen'
       cases isOpen'
       exact ⟨rfl, rfl⟩
-  | lastContent started isStream isOpen fits isResponse =>
+  | lastContent started isStream isOpen arrived fits isResponse =>
     cases h' with
-    | lastContent started' isStream' isOpen' fits' isResponse' =>
+    | lastContent started' isStream' isOpen' arrived' fits' isResponse' =>
       rw [isStream] at isStream'
       cases isStream'
       rw [isOpen] at isOpen'
