@@ -128,7 +128,7 @@ of these relations that Wandler supports.
 | What clients of a shop with several tenants can rely on, in the model of the example `shop`, which uses a database and asks a payment provider (`Wandler/Examples/Shop.lean`): orders only after a login and not after a logout, one amount and one outcome for each order, `paid` only if the provider said so, and no call of the provider that is not for an order (`Wandler/Examples/ShopHistory.lean`); and that a tenant cannot tell from the answers that there are others (`Wandler/Examples/ShopTenants.lean`) | proved, for the model |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | The handlers of the same application with all its data in a database (`examples/docsdb/`) follow the same model, for any database and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
-| The handlers of an application that uses a database and asks another server (`examples/shop/`) follow its model (`Wandler/Examples/Shop.lean`), for any database that holds a state of the model and any source of tokens: a shop where users of several tenants place orders, which a payment provider is asked to charge. Each transaction is one action of the model, and each connection to the provider one call (`isServer_isHandler`, `wp_New` in `Wandler/Examples/ShopOrderProof.lean`) | proved |
+| The handlers of an application that uses a database and asks another server (`examples/shop/`) follow its model (`Wandler/Examples/Shop.lean`), for any database that holds a state of the model and any source of tokens: a shop where users of several tenants place orders, which a payment provider is asked to charge. Each transaction is one action of the model, however often it is tried, and each connection to the provider one call (`isServer_isHandler`, `wp_New` in `Wandler/Examples/ShopOrderProof.lean`) | proved |
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model, with a `Content-Type` where its responses have none, and the responses to `HEAD` requests sent without their bodies (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` and `App.adequacy_snapshot` in `Wandler/SnapKv/Adequacy.lean` for a program that also uses a database, and `App.adequacy_clock` in `Wandler/App/ClockAdequacy.lean` for one that uses the clock) | proved |
 | The same for a server that crashes and starts again, if the state of its model is in the database: the history of all its runs together is what clients see of one of the model (`App.adequacy_database_crash`, from `goose_crash_invariance` in `Wandler/App/CrashInvariance.lean`) | proved |
 | The same for several servers that all use one database, each of which may crash and start again: the history of all of them together is what clients see of one of the model (`App.adequacy_database_nodes` in `Wandler/Kv/Nodes.lean`, from `goose_dist_crash_invariance` in `Wandler/App/NodesInvariance.lean`) | proved |
@@ -611,9 +611,11 @@ database behind it do nothing that `Wandler/SnapKv/Impl.lean` does not allow, an
 that was made before, and to refuse a commit when a transaction that committed since has written one
 of the same keys. `snapkv/store` has only a database in memory: one on `database/sql` is not written.
 
-`cmd/docsdb` and `cmd/docssnap` answer 403 when the database fails, the second after it has tried
-four times, and stop when the database cannot say whether it committed a transaction: the model of
-the application has no response for a request whose action may or may not have happened.
+When the database fails, or refuses a transaction because another one has changed what it has read,
+`cmd/docsdb` does the transaction up to three times, and `cmd/docssnap` and `cmd/shop` up to four times.
+If each try fails, the first two answer 403, and `cmd/shop` 503. No theorem says how often that
+is. All three stop when the database cannot say whether it committed a transaction: the models have no
+response for a request whose action may or may not have happened.
 
 ## Building
 
