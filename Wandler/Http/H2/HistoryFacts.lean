@@ -116,7 +116,7 @@ theorem responded_append {H H' : List Event} {i : ReqId} :
     · exact ⟨v, .inr h⟩
 
 theorem not_arrived_nil {i : ReqId} : ¬ Arrived [] i := by
-  rintro (⟨_, h⟩ | h) <;> cases h
+  rintro (⟨_, h⟩ | ⟨_, h⟩) <;> cases h
 
 theorem not_responded_nil {i : ReqId} : ¬ Responded [] i := by
   rintro ⟨_, h⟩
@@ -742,7 +742,7 @@ theorem arrived_map_arrivedEvent {connection : Conn} {arrived : List (Nat × Opt
         cases request <;> cases same
         exact .inr rfl
       · exact .inl mem
-  rcases h with ⟨r, mem⟩ | mem
+  rcases h with ⟨r, mem⟩ | ⟨why, mem⟩
   · exact (about r).resolve_left fun absent => absent mem
   · obtain ⟨⟨stream, request⟩, _, same⟩ := List.mem_map.1 mem
     cases request <;> cases same
@@ -832,7 +832,7 @@ theorem tracks_h2Of (history : List NetEvent) :
         exact ((ih connection).send octets).1
       · rw [ite_eq_right here]
         refine (ih connection).elsewhere (fun identifier arrived => ?_) (fun identifier sent => ?_)
-        · rcases arrived with ⟨r, mem⟩ | mem
+        · rcases arrived with ⟨r, mem⟩ | ⟨why, mem⟩
           · rcases send_events _ _ _ mem with ⟨_, _, same⟩ | same <;> cases same
           · rcases send_events _ _ _ mem with ⟨_, _, same⟩ | same <;> cases same
         · obtain ⟨v, mem⟩ := sent

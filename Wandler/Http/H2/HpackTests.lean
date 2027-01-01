@@ -64,9 +64,9 @@ def c51Table : Hpack.Table :=
 theorem c51_isFieldBlock : Hpack.IsFieldBlock 4096 ⟨[], 4096⟩ c51 c51Fields c51Table :=
   Hpack.decode_iff.1 (by decide +kernel)
 
+/-- Without the date, which is the framework's to write. -/
 def found : Response :=
-  ⟨302, [field "cache-control" "private", field "date" "Mon, 21 Oct 2013 20:13:21 GMT",
-    field "location" "https://www.example.com"], []⟩
+  ⟨302, [field "cache-control" "private", field "location" "https://www.example.com"], []⟩
 
 theorem c51_isResponse : IsResponse (ascii "GET") c51Fields [] found := by
   have h := @IsResponse.response (ascii "GET") c51Fields
@@ -250,11 +250,11 @@ def post : List Field :=
 #guard h2Run
     [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 false post ++
       (Frame.data 1 true (ascii "hello") none).encode)] =
-  [.bad ⟨7, 1⟩]
+  [.bad ⟨7, 1⟩ .malformed]
 -- What Wandler refuses (`Supported`): a request without a host.
 #guard h2Run
     [.recv 7 (clientPreface ++ settingsOctets ++ headers 1 true (asks "GET" "/" none []))] =
-  [.bad ⟨7, 1⟩]
+  [.bad ⟨7, 1⟩ .malformed]
 
 def ok (body : String) : List Field :=
   responseSection ⟨200, [], ascii body⟩
@@ -265,10 +265,11 @@ def oneRequest (method : String) : Bytes :=
 
 -- 8.1.1, RFC 9110, 9.3.2: the response to HEAD is the response to GET without its content. The
 -- server writes the header section of the response with the content "hello", and no DATA frame.
--- The history has the response without the content (`Response.onWire` for HTTP/1.1).
+-- The history has the response without the content, and with its type (`Response.onWire`, as for
+-- HTTP/1.1).
 #guard h2Run [.recv 7 (oneRequest "HEAD"), .send 7 (settingsOctets ++ headers 1 true (ok "hello"))] =
   [.req ⟨7, 1⟩ ⟨ascii "HEAD", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩,
-    .resp ⟨7, 1⟩ ⟨200, [], []⟩]
+    .resp ⟨7, 1⟩ ⟨200, [defaultType], []⟩]
 -- The same octets are no response to GET: the content is missing.
 #guard (h2Run
     [.recv 7 (oneRequest "GET"), .send 7 (settingsOctets ++ headers 1 true (ok "hello"))]
@@ -303,7 +304,7 @@ def twoRequests : Bytes :=
         (Frame.data 3 true (ascii "b") none).encode ++ headers 1 true (ok ""))] =
   [.req ⟨7, 1⟩ ⟨ascii "GET", ascii "/a", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩,
     .req ⟨7, 3⟩ ⟨ascii "GET", ascii "/b", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩,
-    .resp ⟨7, 3⟩ ⟨200, [], ascii "b"⟩, .resp ⟨7, 1⟩ ⟨200, [], []⟩]
+    .resp ⟨7, 3⟩ ⟨200, [defaultType], ascii "b"⟩, .resp ⟨7, 1⟩ ⟨200, [defaultType], []⟩]
 
 -- What the server may not send is junk: a response before its SETTINGS frame, a response on a
 -- stream without a request, a second response on a stream, and octets that are no frame that a
@@ -324,7 +325,7 @@ def twoRequests : Bytes :=
 -- may not have read the RST_STREAM frame yet ("Where the rules are lenient" in `Connection.lean`).
 #guard (h2Run [.recv 7 (twoRequests ++ (Frame.rstStream 1 8).encode),
     .send 7 (settingsOctets ++ headers 1 true (ok ""))]).getLast? =
-  some (.resp ⟨7, 1⟩ ⟨200, [], []⟩)
+  some (.resp ⟨7, 1⟩ ⟨200, [defaultType], []⟩)
 -- A stream that the client resets before its request is complete has no request. A response on
 -- it is junk.
 #guard h2Run
@@ -348,7 +349,7 @@ def noWindow : Bytes := (Frame.settings [(4, 0)]).encode
     [.recv 7 (oneRequest "GET" ++ noWindow),
       .send 7 (settingsOctets ++ headers 1 false (ok "b") ++
         (Frame.data 1 true (ascii "b") none).encode)]).getLast? =
-  some (.resp ⟨7, 1⟩ ⟨200, [], ascii "b"⟩)
+  some (.resp ⟨7, 1⟩ ⟨200, [defaultType], ascii "b"⟩)
 -- After the acknowledgement of both SETTINGS frames of the client, content is junk.
 #guard (h2Run
     [.recv 7 (oneRequest "GET" ++ noWindow),

@@ -25,7 +25,7 @@ func stoppable(t *testing.T, h wandler.HandlerFunc) (addr string, stop func(), r
 	}
 	n := tcp.AddListener(l)
 	returned = make(chan struct{})
-	go func() { wandler.Serve(n, h); close(returned) }()
+	go func() { wandler.Serve(n, h, wandler.Config{}); close(returned) }()
 	return l.Addr().String(), func() { tcp.CloseListener(n) }, returned
 }
 
@@ -53,11 +53,12 @@ func (c client) send(s string) {
 	}
 }
 
-// expect reads want, and then the end of the connection if last is true.
+// expect reads want with a date in each response, and then the end of the connection if last is true.
 func (c client) expect(want string, last bool) {
 	c.t.Helper()
-	got := make([]byte, len(want))
-	if n, err := io.ReadFull(c, got); err != nil || string(got) != want {
+	const date = "\r\nDate: Sun, 06 Nov 1994 08:49:37 GMT"
+	got := make([]byte, len(want)+strings.Count(want, "HTTP/1.1 ")*len(date))
+	if n, err := io.ReadFull(c, got); err != nil || undated(c.t, string(got)) != want {
 		c.t.Fatalf("got %q, %v, not %q", got[:n], err, want)
 	}
 	if last {
@@ -77,8 +78,8 @@ func isDone(done chan struct{}, wait time.Duration) bool {
 }
 
 const (
-	closing = "HTTP/1.1 200 \r\nContent-Length: 7\r\nConnection: close\r\n\r\n"
-	open    = "HTTP/1.1 200 \r\nContent-Length: 7\r\n\r\n"
+	closing = "HTTP/1.1 200 \r\nContent-Length: 7\r\n" + textType + "Connection: close\r\n\r\n"
+	open    = "HTTP/1.1 200 \r\nContent-Length: 7\r\n" + textType + "\r\n"
 )
 
 // Serve closes the connections that wait for a request at once, answers the requests that have

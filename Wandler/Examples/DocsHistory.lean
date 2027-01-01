@@ -265,7 +265,7 @@ theorem document_needs_login_environment (issues : IssuesNoToken environment)
     {before after : List Event} {requestId : ReqId} {response : Response}
     (produces : (docApp settings docProcedure environment).Produces
       (before ++ .resp requestId response :: after))
-    (notFixed : response.body ∉ fixedBodies) (notRefused : response ≠ .badRequest) :
+    (notFixed : response.body ∉ fixedBodies) (notRefused : ∀ why, response ≠ .refusal why) :
     ∃ doc, response.body = settings.initial.content doc ∧
       ∃ (loginId : ReqId) (loginRequest : Request) (user : UserName) (password : Password),
         user ∈ settings.initial.readersOf doc ∧ settings.passwordOf user = some password ∧
@@ -276,8 +276,8 @@ theorem document_needs_login_environment (issues : IssuesNoToken environment)
   obtain ⟨_, _, run⟩ := run.prefix
   rcases run.response_explained requestId response
       (mem_httpEvents.2 (List.mem_append_right _ (List.mem_singleton.2 rfl))) with
-    ⟨-, refused⟩ | ⟨request, -, reaches⟩
-  · exact absurd refused notRefused
+    ⟨why, -, refused⟩ | ⟨request, -, reaches⟩
+  · exact absurd refused (notRefused why)
   rcases body_explained reaches with fixed | ⟨doc, bytes, ⟨stateAtRead, read⟩, shown⟩
   · exact absurd fixed notFixed
   have read : .action requestId (.read (tokenOf request) doc) (.content bytes) stateAtRead
@@ -303,7 +303,7 @@ theorem document_needs_login (login : settings.loginOf = loginOf) (token : setti
     {before after : List Event} {requestId : ReqId} {response : Response}
     (produces : (docApp settings docProcedure).Produces
       (before ++ .resp requestId response :: after))
-    (notFixed : response.body ∉ fixedBodies) (notRefused : response ≠ .badRequest) :
+    (notFixed : response.body ∉ fixedBodies) (notRefused : ∀ why, response ≠ .refusal why) :
     ∃ doc, response.body = settings.initial.content doc ∧
       ∃ (loginId : ReqId) (loginRequest : Request) (user : UserName) (password : Password),
         user ∈ settings.initial.readersOf doc ∧ settings.passwordOf user = some password ∧
@@ -346,8 +346,8 @@ theorem no_get_after_logout_environment (keeps : KeepsLogouts environment)
   obtain ⟨_, revoked⟩ : ∃ s, .action logoutId (.logout (tokenOf logout)) .done s ∈
       t1 ++ .http (.resp logoutId loggedOut) :: (t2 ++ .http (.req getId get) :: t3) := by
     rcases run.response_explained logoutId loggedOut (mem_httpEvents.2 (by simp)) with
-      ⟨bad, -⟩ | ⟨request, arrived, reaches⟩
-    · exact absurd bad (not_bad_of_req wf (inTrace (.inl asked)))
+      ⟨why, bad, -⟩ | ⟨request, arrived, reaches⟩
+    · exact absurd bad (not_bad_of_req wf (inTrace (.inl asked)) why)
     · obtain rfl := req_unique wf (inTrace (.inl asked)) arrived
       exact logout_explained isLogout.2 reaches succeeded
   -- the read acted, after its request arrived
@@ -356,8 +356,8 @@ theorem no_get_after_logout_environment (keeps : KeepsLogouts environment)
         t1 ++ .http (.resp logoutId loggedOut) :: (t2 ++ .http (.req getId get) :: t3) := by
     rcases run.response_explained getId response
         (inTrace (.inr (sent ▸ List.mem_append_right _ List.mem_cons_self))) with
-      ⟨bad, -⟩ | ⟨request, arrived, reaches⟩
-    · exact absurd bad (not_bad_of_req wf getArrived)
+      ⟨why, bad, -⟩ | ⟨request, arrived, reaches⟩
+    · exact absurd bad (not_bad_of_req wf getArrived why)
     · obtain rfl := req_unique wf getArrived arrived
       exact get_explained isGet reaches ok
   rw [show t1 ++ .http (.resp logoutId loggedOut) :: (t2 ++ .http (.req getId get) :: t3) =

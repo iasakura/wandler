@@ -166,7 +166,8 @@ theorem wp_waitForSignal :
 
 theorem wp_main (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docs ∗
-        httpInv (Contract.ofApp docsApp names).toOrdered.onWire ∗ docsApp.isApp names ∗
+        httpInv Limits.default (Contract.ofApp docsApp names).toOrdered.onWire ∗
+        docsApp.isApp names ∗
         docsApp.modelState names settings.initial }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -195,8 +196,9 @@ theorem wp_main (names : AppNames) :
   · iframe # ∗
     iapply newToken_isTokenSource
   wp_apply wandler.wp_Serve (Contract.ofApp docsApp names).toOrdered l
-    (interface.mk (go.PointerType examples.docs.Server.ty) #s) $$ []
-  · iframe #
+    (interface.mk (go.PointerType examples.docs.Server.ty) #s) _ $$ []
+  · rw [limitsOf_zero]
+    iframe #
     rw [Contract.toOrdered_pre, Contract.toOrdered_post,
       show (Contract.ofApp docsApp names : Contract GF) =
         Docs.docContract settings Docs.docProcedure names from rfl]
@@ -282,7 +284,8 @@ def program : Expr :=
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
 theorem wp_program (names : AppNames) :
-    ⊢@{IProp GF} httpInv (Contract.ofApp docsApp names).toOrdered.onWire -∗ docsApp.isApp names -∗
+    ⊢@{IProp GF} httpInv Limits.default (Contract.ofApp docsApp names).toOrdered.onWire -∗
+      docsApp.isApp names -∗
       docsApp.modelState names settings.initial -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ Hstate Hgs
@@ -311,21 +314,24 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : Execution program history threads machine) :
-    (Wf (httpOf history) ∧ docsApp.ProducesOnWire (httpOf history)) ∧
+    (Wf (httpOf Limits.default history) ∧ docsApp.ProducesOnWire (httpOf Limits.default history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
-  refine docsApp.adequacy program (fun {hG} names sameContext => ?_) execution
+  refine docsApp.adequacy Limits.default program (fun {hG} names sameContext => ?_) execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
   cases sameContext
   letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
   exact wp_program names
 
 /-- What clients see is what the framework promises to every application (`Wf`), the order of
-HTTP/1.1 (`InOrder`) and what the model allows: the history of what the model answers, with the
-responses to `HEAD` requests sent without their bodies (`App.ProducesOnWire`). The model does not
-say how many responses a request gets, or in which order they leave. -/
+HTTP/1.1 (`InOrder`) and what the model allows: the history of what the model answers, with the type
+`text/plain` where it says none, and the responses to `HEAD` requests sent without their bodies
+(`App.ProducesOnWire`). The model does not say how many responses a request gets, or in which order
+they leave. -/
 theorem program_correct (execution : Execution program history threads machine) :
-    Wf (httpOf history) ∧ InOrder (httpOf history) ∧ docsApp.ProducesOnWire (httpOf history) :=
-  ⟨(program_adequate execution).1.1, inOrder_httpOf history, (program_adequate execution).1.2⟩
+    Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧
+      docsApp.ProducesOnWire (httpOf Limits.default history) :=
+  ⟨(program_adequate execution).1.1, inOrder_httpOf Limits.default history,
+    (program_adequate execution).1.2⟩
 
 theorem program_safe (execution : Execution program history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
@@ -334,7 +340,7 @@ theorem program_safe (execution : Execution program history threads machine) :
 /-- Before a response shows the document, a request with Alice's password arrived. -/
 theorem plan_needs_alice (execution : Execution program history threads machine)
     {before after : List Event} {requestId : ReqId} {response : Response}
-    (sent : httpOf history = before ++ .resp requestId response :: after)
+    (sent : httpOf Limits.default history = before ++ .resp requestId response :: after)
     (shown : response.body = ascii "The plan is secret.\n") :
     ∃ (loginId : ReqId) (login : Wandler.Request), .req loginId login ∈ before ∧
       login.method = ascii "POST" ∧
@@ -345,7 +351,8 @@ theorem plan_needs_alice (execution : Execution program history threads machine)
   obtain ⟨doc, content, i, login, user, password, reader, right, arrived, asks⟩ :=
     Docs.document_needs_login_onWire rfl rfl (fun token user h => by
         simp [settings, Docs.DocState.tokenStatus] at h) produces
-      (by rw [shown]; decide) (fun h => absurd (shown.symm.trans (congrArg _ h)) (by decide))
+      (by rw [shown]; decide)
+      (fun why h => absurd (shown.symm.trans (congrArg _ h)) (by cases why <;> decide))
       (fun h => absurd (shown.symm.trans h) (by decide))
   obtain ⟨post, path, body⟩ := Docs.loginOf_some asks
   -- the only document with this content is "plan", and only Alice may read it
@@ -362,7 +369,8 @@ does not succeed. -/
 theorem logout_works (execution : Execution program history threads machine)
     {beforeResponse between afterArrival later : List Event}
     {logoutId getId : ReqId} {logout get : Wandler.Request} {loggedOut response : Response}
-    (order : httpOf history = beforeResponse ++ .resp logoutId loggedOut :: (between ++
+    (order : httpOf Limits.default history = beforeResponse ++ .resp logoutId loggedOut ::
+      (between ++
       .req getId get :: (afterArrival ++ .resp getId response :: later)))
     (asked : .req logoutId logout ∈ beforeResponse)
     (isLogout : logout.method = ascii "POST" ∧ logout.pathSegments = some [ascii "logout"])

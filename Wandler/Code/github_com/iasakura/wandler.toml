@@ -1,6 +1,6 @@
-# Logging the panic of a handler is not translated
+# Logging the panic of a handler and reading the computer's clock are not translated
 # (Wandler/TrustedCode/github_com/iasakura/wandler.lean). Of the standard library, the rest uses only
 # sync, which Perennial translates.
-translate = ["*", "!logPanic"]
-trusted = ["logPanic"]
+translate = ["*", "!logPanic", "!unixTime"]
+trusted = ["logPanic", "unixTime"]
 imports = ["!*", "github.com/iasakura/wandler/tcp", "sync"]

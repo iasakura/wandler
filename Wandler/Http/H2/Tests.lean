@@ -254,15 +254,21 @@ def asks (method path : String) (authority : Option String) (regular : List Fiel
 #guard responseSection ⟨204, [], []⟩ = [field ":status" "204"]
 #guard responseSection ⟨304, [field "ETag" "x"], []⟩ = [field ":status" "304", field "etag" "x"]
 -- What Wandler writes is read as what a client gets of the response
--- (`isResponse_responseSection`): for HEAD, the response without its content.
+-- (`isResponse_responseSection`): with its type, and for HEAD without its content.
 #guard readResponse (ascii "HEAD") (responseSection ⟨200, [field "etag" "x"], ascii "hello"⟩) [] =
-  some ⟨200, [field "etag" "x"], []⟩
+  some ⟨200, [field "etag" "x", defaultType], []⟩
 #guard readResponse (ascii "GET") (responseSection ⟨200, [field "etag" "x"], ascii "hello"⟩)
     (ascii "hello") =
-  some ⟨200, [field "etag" "x"], ascii "hello"⟩
+  some ⟨200, [field "etag" "x", defaultType], ascii "hello"⟩
+-- The date is the framework's to write, so it is not among the fields of the response.
+#guard readResponse (ascii "GET")
+    [field ":status" "200", field "date" "Sun, 06 Nov 1994 08:49:37 GMT", field "etag" "x"] [] =
+  some ⟨200, [field "etag" "x"], []⟩
 
 #guard responseSection ⟨200, [field "Set-Cookie" "a=1"], ascii "hi"⟩ =
-  [field ":status" "200", field "content-length" "2", field "set-cookie" "a=1"]
+  [field ":status" "200", field "content-length" "2", field "set-cookie" "a=1", defaultType]
+#guard responseSection ⟨200, [field "Content-Type" "text/html"], ascii "hi"⟩ =
+  [field ":status" "200", field "content-length" "2", field "content-type" "text/html"]
 
 /-! ## A connection (sections 5 and 8.1)
 

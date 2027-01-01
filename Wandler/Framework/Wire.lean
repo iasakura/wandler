@@ -1,15 +1,16 @@
 /-
 What clients see of what handlers answer.
 
-A handler is called for a `HEAD` request as for any other, and gives a response with a body. The
-server sends that response without its body (RFC 9110, 9.3.2). So the history that is read off the
-bytes on the network, the history on the wire, is not the history of what the handlers answered:
-it is that history without the bodies of the responses to `HEAD` requests. `wire` is this function
-on histories.
+A handler gives a response, and the server sends it with two changes. If the handler has not said
+the type of the body, the server adds the field `defaultType`. And a handler is called for a `HEAD`
+request as for any other, and gives a response with a body, which the server does not send (RFC 9110,
+9.3.2). So the history that is read off the bytes on the network, the history on the wire, is not the
+history of what the handlers answered: it is that history with what clients get of each response
+(`Response.onWire`). `wire` is this function on histories.
 
 `C.onWire` is the contract `C`, which speaks of what handlers answer, as a contract about the
 history on the wire. `Serve` keeps `httpInv C.onWire` for handlers that implement `C`
-(`Wandler/Spec/Serve.lean`). So an application and its handlers need not know of `HEAD`: by
+(`Wandler/Spec/Serve.lean`). So an application and its handlers need not know of this: by
 `onWire_inv`, the history on the wire is `wire H` for a history `H` that the application accepts.
 -/
 module
@@ -62,7 +63,7 @@ theorem wire_nil : wire [] = [] := rfl
 /-- The same kind of event, about the same request. -/
 def sameKind : Event → Event → Prop
   | .req i r, .req j r' => i = j ∧ r = r'
-  | .bad i, .bad j => i = j
+  | .bad i why, .bad j why' => i = j ∧ why = why'
   | .resp i _, .resp j _ => i = j
   | .junk i, .junk j => i = j
   | _, _ => False
@@ -104,7 +105,8 @@ theorem mem_wire_req {H : List Event} {i : ReqId} {r : Request} :
     rw [wire_snoc, List.mem_append, List.mem_append, ih]
     cases e <;> simp [wireEvent]
 
-theorem mem_wire_bad {H : List Event} {i : ReqId} : .bad i ∈ wire H ↔ .bad i ∈ H := by
+theorem mem_wire_bad {H : List Event} {i : ReqId} {why : Refusal} :
+    .bad i why ∈ wire H ↔ .bad i why ∈ H := by
   induction H using snocInduction with
   | nil => exact Iff.rfl
   | snoc H e ih =>
@@ -181,24 +183,26 @@ theorem methodIn_req {H : List Event} (wf : Wf H) {i : ReqId} {r : Request} (h :
     simp only
     rw [req_unique wf h hmem]
 
-theorem methodIn_bad {H : List Event} (wf : Wf H) {i : ReqId} (h : .bad i ∈ H) :
+theorem methodIn_bad {H : List Event} (wf : Wf H) {i : ReqId} {why : Refusal} (h : .bad i why ∈ H) :
     methodIn H i = [] := by
   rw [methodIn_eq]
   cases hf : requestIn H i with
   | none => rfl
   | some e =>
     obtain ⟨r', rfl, hmem⟩ := requestIn_some hf
-    exact absurd h (not_bad_of_req wf hmem)
+    exact absurd h (not_bad_of_req wf hmem why)
 
 /-- The response to a request, on the wire. -/
 theorem wire_resp {H : List Event} (wf : Wf H) {i : ReqId} {r : Request} (h : .req i r ∈ H)
     (v : Response) : wire (H ++ [.resp i v]) = wire H ++ [.resp i (v.onWire r.method)] := by
   rw [wire_snoc, wireEvent, methodIn_req wf h]
 
-/-- The answer to bytes that are not a request, on the wire. -/
-theorem wire_refuse {H : List Event} (wf : Wf H) {i : ReqId} (h : .bad i ∈ H) (v : Response) :
-    wire (H ++ [.resp i v]) = wire H ++ [.resp i v] := by
-  rw [wire_snoc, wireEvent, methodIn_bad wf h, Response.onWire_of_ne (by decide)]
+/-- The answer to bytes that are refused, on the wire. -/
+theorem wire_refuse {H : List Event} (wf : Wf H) {i : ReqId} {why : Refusal}
+    (h : .bad i why ∈ H) :
+    wire (H ++ [.resp i (.refusal why)]) = wire H ++ [.resp i (.refusal why)] := by
+  rw [wire_snoc, wireEvent, methodIn_bad wf h,
+    show (Response.refusal why).onWire [] = .refusal why by cases why <;> decide]
 
 /-! ### From the history on the wire back to what handlers answered -/
 
@@ -239,12 +243,12 @@ theorem wireEvent_eq_resp {past : List Event} {e : Event} {i : ReqId} {v : Respo
   | junk j => simp [wireEvent] at h
 
 theorem Response.onWire_status (method : Bytes) (v : Response) :
-    (v.onWire method).status = v.status := by
-  unfold Response.onWire; split <;> rfl
+    (v.onWire method).status = v.status := rfl
 
-/-- A response that has a body on the wire is the response that the handler gave. -/
+/-- A response that has a body on the wire is the response that the handler gave, with the fields
+that are sent for it. -/
 theorem Response.onWire_of_body {method : Bytes} {v : Response} (h : (v.onWire method).body ≠ []) :
-    v.onWire method = v := by
+    v.onWire method = { v with fields := v.sentFields } := by
   by_cases hm : method = ascii "HEAD"
   · simp [Response.onWire, hm] at h
   · simp [Response.onWire, hm]
@@ -262,9 +266,15 @@ theorem wire_split {H before after : List Event} {i : ReqId} {v : Response}
 
 /-! ### Without `HEAD` -/
 
-/-- Without `HEAD` requests, clients see what the handlers answered. -/
-theorem wire_eq_self {H : List Event} (noHead : ∀ i r, .req i r ∈ H → r.method ≠ ascii "HEAD") :
-    wire H = H := by
+/-- An event as clients see it, if no request is a `HEAD` request. -/
+def typedEvent : Event → Event
+  | .resp i v => .resp i { v with fields := v.sentFields }
+  | e => e
+
+/-- Without `HEAD` requests, clients see what the handlers answered, with the default type where the
+handler has not said one. -/
+theorem wire_of_no_head {H : List Event}
+    (noHead : ∀ i r, .req i r ∈ H → r.method ≠ ascii "HEAD") : wire H = H.map typedEvent := by
   have method (past : List Event) (sub : ∀ e ∈ past, e ∈ H) (i : ReqId) :
       methodIn past i ≠ ascii "HEAD" := by
     rw [methodIn_eq]
@@ -274,17 +284,17 @@ theorem wire_eq_self {H : List Event} (noHead : ∀ i r, .req i r ∈ H → r.me
       obtain ⟨r, rfl, arrived⟩ := requestIn_some found
       exact noHead i r (sub _ arrived)
   have go (past rest : List Event) (sub : ∀ e ∈ past ++ rest, e ∈ H) :
-      wireFrom past rest = rest := by
+      wireFrom past rest = rest.map typedEvent := by
     induction rest generalizing past with
     | nil => rfl
     | cons e rest ih =>
-      have same : wireEvent past e = e := by
+      have same : wireEvent past e = typedEvent e := by
         cases e with
         | resp i v =>
           rw [wireEvent, Response.onWire_of_ne
-            (method past (fun e he => sub e (List.mem_append_left _ he)) i)]
+            (method past (fun e he => sub e (List.mem_append_left _ he)) i), typedEvent]
         | _ => rfl
-      rw [wireFrom, same, ih (past ++ [e]) (by simpa using sub)]
+      rw [wireFrom, same, ih (past ++ [e]) (by simpa using sub), List.map_cons]
   exact go [] H fun _ h => h
 
 /-! ## The contract on the wire -/
@@ -336,25 +346,25 @@ def OrderedContract.onWire (C : OrderedContract GF) : OrderedContract GF where
     iexists H' ++ [.resp i v']
     iframe HC
     ipureintro; rfl
-  on_bad H i wf order := by
+  on_bad H i why wf order := by
     iintro ⟨%H', HC, %e⟩
     subst e
-    have snoc : wire (H' ++ [.bad i]) = wire H' ++ [.bad i] := wire_snoc _ _
+    have snoc : wire (H' ++ [.bad i why]) = wire H' ++ [.bad i why] := wire_snoc _ _
     rw [← snoc] at wf order ⊢
-    imod C.on_bad H' i ((wf_wire _).1 wf) ((inOrder_wire _).1 order) $$ HC with HC
+    imod C.on_bad H' i why ((wf_wire _).1 wf) ((inOrder_wire _).1 order) $$ HC with HC
     imodintro
-    iexists H' ++ [.bad i]
+    iexists H' ++ [.bad i why]
     iframe HC
     ipureintro; rfl
-  on_refuse H i wf order hm := by
+  on_refuse H i why wf order hm := by
     iintro ⟨%H', HC, %e⟩
     subst e
-    have hm' : .bad i ∈ H' := mem_wire_bad.1 hm
-    have snoc := wire_refuse ((wf_wire _).1 ((wf_snoc _ _).1 wf).1) hm' .badRequest
+    have hm' : .bad i why ∈ H' := mem_wire_bad.1 hm
+    have snoc := wire_refuse ((wf_wire _).1 ((wf_snoc _ _).1 wf).1) hm'
     rw [← snoc] at wf order ⊢
-    imod C.on_refuse H' i ((wf_wire _).1 wf) ((inOrder_wire _).1 order) hm' $$ HC with HC
+    imod C.on_refuse H' i why ((wf_wire _).1 wf) ((inOrder_wire _).1 order) hm' $$ HC with HC
     imodintro
-    iexists H' ++ [.resp i .badRequest]
+    iexists H' ++ [.resp i (.refusal why)]
     iframe HC
     ipureintro; rfl
 

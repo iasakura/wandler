@@ -15,30 +15,47 @@ that `parseRequest` reads exactly the requests of the RFC that Wandler supports 
 module
 
 public import Wandler.Http.ChunkExt
-public import Wandler.Http.Abnf
+public import Wandler.Http.Date
 
 @[expose] public section
 
 namespace Wandler
 
-/-- The longest head (start line, fields and the blank line) a request may have. -/
-def maxHead : Nat := 65536
+/-- The limits that a server keeps on requests. A request that exceeds one of them is refused. The
+program chooses them (`wandler.Config`). The values here are those of a program that does not. -/
+structure Limits where
+  /-- The longest head, in bytes: the start line, the fields and the empty line after them. -/
+  head : Nat := 65536
+  /-- The longest body, in bytes, without its transfer coding. -/
+  body : Nat := 1048576
+  /-- The most bytes of a chunked body that are not its data. -/
+  overhead : Nat := 1048576
+deriving Repr, DecidableEq
 
-/-- The longest request body. -/
-def maxBody : Nat := 1048576
-
-/-- The most bytes of a chunked body that are not its data. A longer one is refused. -/
-def maxOverhead : Nat := 1048576
+/-- The limits of a program that does not choose any. -/
+def Limits.default : Limits := {}
 
 def crlf : Bytes := [13, 10]
 def crlf2 : Bytes := [13, 10, 13, 10]
 
 /-! ## Where a message ends -/
 
-/-- What a prefix of a byte stream starts with. -/
+/-- Why a server refuses what a client sent in the place of a request. -/
+inductive Refusal where
+  /-- It is not a request that the server supports, whatever its limits are. -/
+  | malformed
+  /-- The start line and the fields are longer than `Limits.head`. -/
+  | headTooLong
+  /-- The body has more data than `Limits.body`, or more bytes that are not its data than
+  `Limits.overhead`. -/
+  | bodyTooLong
+deriving Repr, DecidableEq
+
+/-- What a prefix of a byte stream starts with: a message (`done`), or what is no message whatever
+follows it (`bad`), or neither is decided yet (`more`). -/
 inductive Parse (α : Type) where
   | more
-  | bad
+  | bad (why : Refusal)
   | done (a : α) (rest : Bytes)
 deriving Repr, DecidableEq
 
@@ -55,15 +72,15 @@ start of the bytes after the head. -/
 def parse {α β : Type} (limit : Option Nat) (readHead : Bytes → Option (α × β))
     (readBody : β → Bytes → Parse Bytes) (bs : Bytes) : Parse (α × Bytes) :=
   match splitHead bs with
-  | none => if limit.any (· ≤ bs.length) then .bad else .more
+  | none => if limit.any (· < bs.length) then .bad .headTooLong else .more
   | some (h, r) =>
-    if limit.any (· < h.length + 4) then .bad
+    if limit.any (· < h.length + 4) then .bad .headTooLong
     else match readHead h with
-      | none => .bad
+      | none => .bad .malformed
       | some (a, kind) =>
         match readBody kind r with
         | .more => .more
-        | .bad => .bad
+        | .bad why => .bad why
         | .done body rest => .done (a, body) rest
 
 /-- A body of `n` bytes. -/
@@ -73,7 +90,7 @@ def readLength (n : Nat) (bs : Bytes) : Parse Bytes :=
 /-- A way to read bodies whose decisions stand when more bytes arrive. -/
 structure StableBody {β : Type} (readBody : β → Bytes → Parse Bytes) : Prop where
   le : ∀ {kind bs body rest}, readBody kind bs = .done body rest → rest.length ≤ bs.length
-  bad : ∀ {kind bs} x, readBody kind bs = .bad → readBody kind (bs ++ x) = .bad
+  bad : ∀ {kind bs why} x, readBody kind bs = .bad why → readBody kind (bs ++ x) = .bad why
   done : ∀ {kind bs body rest} x, readBody kind bs = .done body rest →
     readBody kind (bs ++ x) = .done body (rest ++ x)
 
@@ -83,7 +100,7 @@ theorem readLength_stable : StableBody readLength where
     split at h
     · cases h; simp
     · cases h
-  bad {n bs} x h := by
+  bad {n bs why} x h := by
     unfold readLength at h
     split at h <;> cases h
   done {n bs body rest} x h := by
@@ -187,13 +204,14 @@ theorem parse_append_done {bs rest : Bytes} {a : α × Bytes} (x : Bytes)
           cases e
           rw [hg.done x hb]
 
-theorem parse_append_bad {bs : Bytes} (x : Bytes) (e : parse limit f g bs = .bad) :
-    parse limit f g (bs ++ x) = .bad := by
+theorem parse_append_bad {bs : Bytes} {why : Refusal} (x : Bytes)
+    (e : parse limit f g bs = .bad why) : parse limit f g (bs ++ x) = .bad why := by
   unfold parse at e ⊢
   split at e
   · next hs =>
     split at e
     · next hm =>
+      cases e
       obtain ⟨m, rfl, hm⟩ := (Option.any_eq_true _ _).1 hm
       have hm := of_decide_eq_true hm
       split
@@ -205,15 +223,15 @@ theorem parse_append_bad {bs : Bytes} (x : Bytes) (e : parse limit f g bs = .bad
   · next h r hs =>
     rw [splitHead_append x hs]
     split at e
-    · next hm => simp only [ite_eq_left hm]
+    · next hm => cases e; simp only [ite_eq_left hm]
     · next hm =>
       simp only [ite_eq_right hm]
       split at e
-      · rfl
+      · cases e; rfl
       · next a' kind hf =>
         cases hb : g kind r with
         | more => rw [hb] at e; cases e
-        | bad => rw [hg.bad x hb]
+        | bad why => rw [hb] at e; cases e; rw [hg.bad x hb]
         | done body rest' => rw [hb] at e; cases e
 
 /-- A message is not empty: parsing one makes progress. -/
@@ -302,10 +320,9 @@ def Fields.bodyKind (fs : List Field) : Option BodyKind :=
     else none
   | _ => none
 
-/-- A body of this kind is read, in a request with this version: its declared length is at most
-`maxBody`, and only HTTP/1.1 has chunked bodies. -/
+/-- A request with this version may have a body of this kind: only HTTP/1.1 has chunked bodies. -/
 def BodyKind.ok (version : Bytes) : BodyKind → Bool
-  | .length n => n ≤ maxBody
+  | .length _ => true
   | .chunked => version = ascii "HTTP/1.1"
 
 /-! ## Chunked bodies
@@ -318,8 +335,8 @@ a body that has more is refused. -/
 `left` bytes. The answer is `more` if the line may still end within them. -/
 def readLine (left : Nat) (bs : Bytes) : Parse Bytes :=
   match cutCrlf bs with
-  | some (line, rest) => if line.length + 2 ≤ left then .done line rest else .bad
-  | none => if left ≤ bs.length then .bad else .more
+  | some (line, rest) => if line.length + 2 ≤ left then .done line rest else .bad .bodyTooLong
+  | none => if left ≤ bs.length then .bad .bodyTooLong else .more
 
 /-- The size that the first line of a chunk gives: hexadecimal digits. Chunk extensions may follow
 them, and are ignored. -/
@@ -334,12 +351,12 @@ def readTrailersFuel : Nat → Nat → Bytes → Bytes → Parse Bytes
   | fuel + 1, left, body, bs =>
     match readLine left bs with
     | .more => .more
-    | .bad => .bad
+    | .bad why => .bad why
     | .done line rest =>
       if line = [] then .done body rest
       else if (readField line).isSome then
         readTrailersFuel fuel (left - (line.length + 2)) body rest
-      else .bad
+      else .bad .malformed
 
 /-- The end of a chunked body after its last chunk: trailer fields, which are dropped, and an empty
 line. `body` is the data of the chunks. -/
@@ -348,29 +365,30 @@ def readTrailers (left : Nat) (body bs : Bytes) : Parse Bytes :=
 
 /-- `readChunks` with a bound on the number of chunks, to recur on. A chunk has two bytes that are
 not data after its data, and they are counted with its first line. -/
-def readChunksFuel : Nat → Nat → Bytes → Bytes → Parse Bytes
+def readChunksFuel (maxBody : Nat) : Nat → Nat → Bytes → Bytes → Parse Bytes
   | 0, _, _, _ => .more
   | fuel + 1, left, body, bs =>
     match readLine left bs with
     | .more => .more
-    | .bad => .bad
+    | .bad why => .bad why
     | .done line rest =>
       match readChunkSize line with
-      | none => .bad
+      | none => .bad .malformed
       | some n =>
         if n = 0 then readTrailers (left - (line.length + 2)) body rest
-        else if maxBody < body.length + n then .bad
+        else if maxBody < body.length + n then .bad .bodyTooLong
         else if rest.length < n + 2 then .more
         else if (rest.drop n).take 2 = crlf then
-          readChunksFuel fuel (left - (line.length + 4)) (body ++ rest.take n) (rest.drop (n + 2))
-        else .bad
+          readChunksFuel maxBody fuel (left - (line.length + 4)) (body ++ rest.take n)
+            (rest.drop (n + 2))
+        else .bad .malformed
 
 /-- The data of the chunks at the start of `bs`, after the data `body` of the chunks before them,
 and what follows the chunked body. The data has at most `maxBody` bytes, and the chunked body has at
 most `left` bytes that are not data. A chunk has more than one byte, so there are fewer chunks than
 bytes. -/
-def readChunks (left : Nat) (body bs : Bytes) : Parse Bytes :=
-  readChunksFuel (bs.length + 1) left body bs
+def readChunks (maxBody left : Nat) (body bs : Bytes) : Parse Bytes :=
+  readChunksFuel maxBody (bs.length + 1) left body bs
 
 /-! ### More bytes never change what is read of a body -/
 
@@ -459,17 +477,18 @@ theorem readLine_done {left : Nat} {bs line rest : Bytes} (x : Bytes)
     · cases h
   · split at h <;> cases h
 
-theorem readLine_bad {left : Nat} {bs : Bytes} (x : Bytes) (h : readLine left bs = .bad) :
-    readLine left (bs ++ x) = .bad := by
+theorem readLine_bad {left : Nat} {bs : Bytes} {why : Refusal} (x : Bytes)
+    (h : readLine left bs = .bad why) : readLine left (bs ++ x) = .bad why := by
   unfold readLine at h ⊢
   split at h
   · next hc =>
     split at h
     · cases h
-    · next hlen => rw [cutCrlf_append x hc]; exact ite_eq_right hlen
+    · next hlen => cases h; rw [cutCrlf_append x hc]; exact ite_eq_right hlen
   · next hc =>
     split at h
     · next hlen =>
+      cases h
       cases hc' : cutCrlf (bs ++ x) with
       | none => exact ite_eq_left (by simp; omega)
       | some y =>
@@ -506,9 +525,9 @@ theorem readTrailersFuel_done {fuel left : Nat} {body bs data rest : Bytes} (x :
           exact ⟨h1, by omega⟩
         · cases h
 
-theorem readTrailersFuel_bad {fuel left : Nat} {body bs : Bytes} (x : Bytes)
-    (h : readTrailersFuel fuel left body bs = .bad) {fuel' : Nat} (hf : fuel ≤ fuel') :
-    readTrailersFuel fuel' left body (bs ++ x) = .bad := by
+theorem readTrailersFuel_bad {fuel left : Nat} {body bs : Bytes} {why : Refusal} (x : Bytes)
+    (h : readTrailersFuel fuel left body bs = .bad why) {fuel' : Nat} (hf : fuel ≤ fuel') :
+    readTrailersFuel fuel' left body (bs ++ x) = .bad why := by
   induction fuel generalizing left bs fuel' with
   | zero => cases h
   | succ fuel ih =>
@@ -516,7 +535,7 @@ theorem readTrailersFuel_bad {fuel left : Nat} {body bs : Bytes} (x : Bytes)
     rw [readTrailersFuel] at h ⊢
     cases hl : readLine left bs with
     | more => rw [hl] at h; cases h
-    | bad => rw [readLine_bad x hl]
+    | bad why => rw [hl] at h; cases h; rw [readLine_bad x hl]
     | done line r =>
       rw [hl] at h
       rw [readLine_done x hl]
@@ -527,11 +546,12 @@ theorem readTrailersFuel_bad {fuel left : Nat} {body bs : Bytes} (x : Bytes)
         rw [ite_eq_right he]
         split at h
         · next hfield => rw [ite_eq_left hfield]; exact ih h (by omega)
-        · next hfield => rw [ite_eq_right hfield]
+        · next hfield => cases h; rw [ite_eq_right hfield]
 
-theorem readChunksFuel_done {fuel left : Nat} {body bs data rest : Bytes} (x : Bytes)
-    (h : readChunksFuel fuel left body bs = .done data rest) {fuel' : Nat} (hf : fuel ≤ fuel') :
-    readChunksFuel fuel' left body (bs ++ x) = .done data (rest ++ x) ∧
+theorem readChunksFuel_done {maxBody fuel left : Nat} {body bs data rest : Bytes} (x : Bytes)
+    (h : readChunksFuel maxBody fuel left body bs = .done data rest)
+    {fuel' : Nat} (hf : fuel ≤ fuel') :
+    readChunksFuel maxBody fuel' left body (bs ++ x) = .done data (rest ++ x) ∧
       rest.length ≤ bs.length := by
   induction fuel generalizing left body bs fuel' with
   | zero => cases h
@@ -584,9 +604,9 @@ theorem readChunksFuel_done {fuel left : Nat} {body bs data rest : Bytes} (x : B
               omega
             · cases h
 
-theorem readChunksFuel_bad {fuel left : Nat} {body bs : Bytes} (x : Bytes)
-    (h : readChunksFuel fuel left body bs = .bad) {fuel' : Nat} (hf : fuel ≤ fuel') :
-    readChunksFuel fuel' left body (bs ++ x) = .bad := by
+theorem readChunksFuel_bad {maxBody fuel left : Nat} {body bs : Bytes} {why : Refusal} (x : Bytes)
+    (h : readChunksFuel maxBody fuel left body bs = .bad why) {fuel' : Nat} (hf : fuel ≤ fuel') :
+    readChunksFuel maxBody fuel' left body (bs ++ x) = .bad why := by
   induction fuel generalizing left body bs fuel' with
   | zero => cases h
   | succ fuel ih =>
@@ -594,13 +614,13 @@ theorem readChunksFuel_bad {fuel left : Nat} {body bs : Bytes} (x : Bytes)
     rw [readChunksFuel] at h ⊢
     cases hl : readLine left bs with
     | more => rw [hl] at h; cases h
-    | bad => rw [readLine_bad x hl]
+    | bad why => rw [hl] at h; cases h; rw [readLine_bad x hl]
     | done line r =>
     rw [hl] at h
     rw [readLine_done x hl]
     simp only at h ⊢
     cases hs : readChunkSize line with
-    | none => rfl
+    | none => rw [hs] at h; cases h; rfl
     | some n =>
       rw [hs] at h
       simp only at h ⊢
@@ -611,7 +631,7 @@ theorem readChunksFuel_bad {fuel left : Nat} {body bs : Bytes} (x : Bytes)
       · next hn =>
         rw [ite_eq_right hn]
         split at h
-        · next hmax => rw [ite_eq_left hmax]
+        · next hmax => cases h; rw [ite_eq_left hmax]
         · next hmax =>
           rw [ite_eq_right hmax]
           split at h
@@ -631,25 +651,38 @@ theorem readChunksFuel_bad {fuel left : Nat} {body bs : Bytes} (x : Bytes)
             · next hc =>
               rw [ite_eq_left hc, e3, e4]
               exact ih h (by omega)
-            · next hc => rw [ite_eq_right hc]
+            · next hc => cases h; rw [ite_eq_right hc]
 
-/-- The body of a request, delimited in one of the two ways. -/
-def readBody : BodyKind → Bytes → Parse Bytes
-  | .length n, bs => readLength n bs
-  | .chunked, bs => readChunks maxOverhead [] bs
+/-- The body of a request, delimited in one of the two ways. A declared length that exceeds the
+limit is refused before the body arrives. -/
+def readBody (limits : Limits) : BodyKind → Bytes → Parse Bytes
+  | .length n, bs => if limits.body < n then .bad .bodyTooLong else readLength n bs
+  | .chunked, bs => readChunks limits.body limits.overhead [] bs
 
-theorem readBody_stable : StableBody readBody where
+theorem readBody_stable {limits : Limits} : StableBody (readBody limits) where
   le {kind bs body rest} h := by
     cases kind with
-    | length n => exact readLength_stable.le h
+    | length n =>
+      simp only [readBody] at h
+      split at h
+      · cases h
+      · exact readLength_stable.le h
     | chunked => exact (readChunksFuel_done [] h (Nat.le_refl _)).2
-  bad {kind bs} x h := by
+  bad {kind bs why} x h := by
     cases kind with
-    | length n => exact readLength_stable.bad x h
+    | length n =>
+      simp only [readBody] at h ⊢
+      split at h
+      · next hlong => cases h; exact ite_eq_left hlong
+      · next hshort => rw [ite_eq_right hshort]; exact readLength_stable.bad x h
     | chunked => exact readChunksFuel_bad x h (by simp)
   done {kind bs body rest} x h := by
     cases kind with
-    | length n => exact readLength_stable.done x h
+    | length n =>
+      simp only [readBody] at h ⊢
+      split at h
+      · cases h
+      · next hshort => rw [ite_eq_right hshort]; exact readLength_stable.done x h
     | chunked => exact (readChunksFuel_done x h (by simp)).1
 
 /-- The start line and the fields of a head. -/
@@ -677,6 +710,13 @@ def Request.wantsClose (r : Request) : Bool :=
   r.proto = ascii "HTTP/1.0" ||
     (Fields.values r.fields (ascii "connection")).any (Bytes.toLower · = ascii "close")
 
+/-- The client may wait for `continueResponse` before it sends the body: the request has the field
+`Expect: 100-continue`, whose value may be in any case. "A server that receives a 100-continue
+expectation in an HTTP/1.0 request MUST ignore that expectation" (RFC 9110, 10.1.1). -/
+def Request.expectsContinue (r : Request) : Bool :=
+  r.proto = ascii "HTTP/1.1" &&
+    (Fields.values r.fields (ascii "expect")).any (Bytes.toLower · = ascii "100-continue")
+
 /-- The parser's check of `Host`, for a request with the version `version`: one field at most, with
 a valid value, and one at least unless the version is HTTP/1.0. -/
 def hostOk (version : Bytes) (hosts : List Bytes) : Bool :=
@@ -699,24 +739,38 @@ def readRequestHead (head : Bytes) : Option (Request × BodyKind) :=
       else none
     | _, _ => none
 
-def parseRequest (bs : Bytes) : Parse Request :=
-  match parse (some maxHead) readRequestHead readBody bs with
+/-- The request at the start of `bs`, for a server with the limits `limits`. -/
+def parseRequest (limits : Limits) (bs : Bytes) : Parse Request :=
+  match parse (some limits.head) readRequestHead (readBody limits) bs with
   | .more => .more
-  | .bad => .bad
+  | .bad why => .bad why
   | .done (r, body) rest => .done { r with body } rest
+
+/-- `bs` starts with the whole head of a request that a server with the limits `limits` reads, and
+the client may wait for `continueResponse` before it sends the body. -/
+def expectsContinue (limits : Limits) (bs : Bytes) : Bool :=
+  match splitHead bs with
+  | none => false
+  | some (head, _) =>
+    head.length + 4 ≤ limits.head &&
+      match readRequestHead head with
+      | none => false
+      | some (r, _) => r.expectsContinue
 
 /-! ## Responses -/
 
-/-- The fields that delimit messages or manage the connection, in lower case. -/
-def framingNames : List Bytes :=
-  [ascii "content-length", ascii "transfer-encoding", ascii "connection"]
+/-- The fields that the framework writes itself, in lower case: those that delimit messages or manage
+the connection, and the date. -/
+def reservedNames : List Bytes :=
+  [ascii "content-length", ascii "transfer-encoding", ascii "connection", ascii "date"]
 
-def Field.isFraming (f : Field) : Bool := framingNames.contains (Bytes.toLower f.name)
+def Field.isReserved (f : Field) : Bool := reservedNames.contains (Bytes.toLower f.name)
 
-/-- A response. The framework writes the framing fields itself, so they are not in `fields`. -/
+/-- A response, without the fields that the framework writes itself (`reservedNames`). -/
 structure Response where
   status : Nat
-  /-- The header fields that the handler added, in order. -/
+  /-- The header fields, in order. Of a response that a handler gave, they are those that it added. A
+  client may get one more (`Response.onWire`). -/
   fields : List Field := []
   body : Bytes
 deriving Repr, DecidableEq
@@ -726,8 +780,18 @@ def Field.WellFormed (f : Field) : Prop :=
   f.name ≠ [] ∧ f.name.all Byte.isToken ∧ f.value.all Byte.isFieldValue ∧
     Bytes.trim f.value = f.value
 
-/-- The fields a handler may add: well-formed, and not the framework's own. -/
-def Field.Addable (f : Field) : Prop := f.WellFormed ∧ f.isFraming = false
+/-- Names of other fields about one connection (RFC 9110, 7.6.1), in lower case. The framework does
+not write them. HTTP/2 forbids them in a response (RFC 9113, 8.2.2), as it does `connection` and
+`transfer-encoding`. -/
+def connectionNames : List Bytes :=
+  [ascii "keep-alive", ascii "proxy-connection", ascii "te", ascii "upgrade"]
+
+def Field.isOfConnection (f : Field) : Bool := connectionNames.contains (Bytes.toLower f.name)
+
+/-- The fields a handler may add: well-formed, not the framework's own, and not about the connection,
+so that a response is the same in every version of HTTP. -/
+def Field.Addable (f : Field) : Prop :=
+  f.WellFormed ∧ (f.isReserved || f.isOfConnection) = false
 
 /-- A response with this status has no body, whatever its fields say (RFC 9112, 6.3, rule 1). The
 other statuses of that rule, 1xx, are not final. -/
@@ -748,23 +812,46 @@ instance (v : Response) : Decidable v.Valid := by unfold Response.Valid; infer_i
 /-- A field line, without its CRLF. -/
 def Field.render (f : Field) : Bytes := f.name ++ ascii ": " ++ f.value
 
-/-- What a client gets of the response `v` to a request with the method `method`. For `HEAD` it is
-the response without its body: "The HEAD method is identical to GET except that the server MUST NOT
-send content in the response" (RFC 9110, 9.3.2). -/
-def Response.onWire (method : Bytes) (v : Response) : Response :=
-  if method = ascii "HEAD" then { v with body := [] } else v
+/-- What the framework says of a body whose type the handler has not said. -/
+def defaultType : Field := ⟨ascii "content-type", ascii "text/plain; charset=utf-8"⟩
 
-/-- The bytes of a response. `close` announces that the server closes the connection. A response
-that has no body has no `Content-Length` either: "A server MUST NOT send a Content-Length header
-field in any response with a status code of 1xx (Informational) or 204 (No Content)" (RFC 9110,
-8.6), and in a 304 it would have to be the length of the response to a `GET`.
+/-- The fields of `v` that a client gets: those that the handler added and, if it has not said the type
+of the body, `defaultType`. "A sender that generates a message containing content SHOULD generate a
+Content-Type header field in that message unless the intended media type of the enclosed
+representation is unknown to the sender" (RFC 9110, 8.3). Without one, a browser guesses, and may take
+text for a page with scripts.
+
+A response with the status 204 or 304 has no content, so nothing is added to it. To a 304 nothing may
+be: a cache takes its fields for the stored response (RFC 9111, 3.2), whose type may be another. -/
+def Response.sentFields (v : Response) : List Field :=
+  if v.noBody || Fields.values v.fields (ascii "content-type") ≠ [] then v.fields
+  else v.fields ++ [defaultType]
+
+/-- What a client gets of the response `v` to a request with the method `method`. Its fields are
+`v.sentFields`. For `HEAD` it has no body: "The HEAD method is identical to GET except that the server
+MUST NOT send content in the response" (RFC 9110, 9.3.2). -/
+def Response.onWire (method : Bytes) (v : Response) : Response :=
+  ⟨v.status, v.sentFields, if method = ascii "HEAD" then [] else v.body⟩
+
+/-- The bytes of a response that is sent at the time `now` (`httpDate`). `close` announces that the
+server closes the connection. A response that has no body has no `Content-Length` either: "A server
+MUST NOT send a Content-Length header field in any response with a status code of 1xx (Informational)
+or 204 (No Content)" (RFC 9110, 8.6), and in a 304 it would have to be the length of the response to a
+`GET`.
+
+"An origin server with a clock (as defined in Section 5.6.7) MUST generate a Date header field in all
+2xx (Successful), 3xx (Redirection), and 4xx (Client Error) responses, and MAY generate a Date header
+field in 1xx (Informational) and 5xx (Server Error) responses. An origin server without a clock MUST
+NOT generate a Date header field" (RFC 9110, 6.6.1). A clock that shows no time that a date can say
+counts as none.
 
 With `head`, the bytes answer a `HEAD` request: the body is not sent, and `Content-Length` is the
 length that it has. -/
-def Response.render (close : Bool) (v : Response) (head : Bool := false) : Bytes :=
+def Response.render (now : Nat) (close : Bool) (v : Response) (head : Bool := false) : Bytes :=
   ascii "HTTP/1.1 " ++ Bytes.ofNat v.status ++ ascii " " ++
     (if v.noBody then [] else ascii "\r\nContent-Length: " ++ Bytes.ofNat v.body.length) ++
-    v.fields.flatMap (crlf ++ ·.render) ++
+    (if now < endOfDates then ascii "\r\nDate: " ++ httpDate now else []) ++
+    v.sentFields.flatMap (crlf ++ ·.render) ++
     (if close then ascii "\r\nConnection: close" else []) ++ crlf2 ++
     (if v.noBody || head then [] else v.body)
 
@@ -795,9 +882,9 @@ def readResponseHead (method : Bytes) (head : Bytes) : Option (Response × Nat) 
       if (100 ≤ status ∧ status ≤ 199) ∨ Fields.values fields (ascii "transfer-encoding") ≠ [] then
         none
       else if method = ascii "HEAD" ∨ status = 204 ∨ status = 304 then
-        some (⟨status, fields.filter (!·.isFraming), []⟩, 0)
+        some (⟨status, fields.filter (!·.isReserved), []⟩, 0)
       else match Fields.values fields (ascii "content-length") with
-        | [value] => (Bytes.toNat? value).map fun n => (⟨status, fields.filter (!·.isFraming), []⟩, n)
+        | [value] => (Bytes.toNat? value).map fun n => (⟨status, fields.filter (!·.isReserved), []⟩, n)
         | _ => none
 
 /-- The response at the start of `bs`, in answer to a request with the method `method`: where a
@@ -806,10 +893,18 @@ so none is too long here. -/
 def parseResponse (method : Bytes) (bs : Bytes) : Parse Response :=
   match parse none (readResponseHead method) readLength bs with
   | .more => .more
-  | .bad => .bad
+  | .bad why => .bad why
   | .done (v, body) rest => .done { v with body } rest
 
-/-- What the framework answers to bytes that are not a request. -/
-def Response.badRequest : Response := { status := 400, body := ascii "Bad Request\n" }
+/-- The response that asks a client for the body of its request (RFC 9110, 15.2.1). It is an interim
+response: the answer to the request comes after it. -/
+def continueResponse : Bytes := ascii "HTTP/1.1 100 Continue\r\n\r\n"
+
+/-- What the framework answers to what it refuses: 400 (Bad Request), 431 (Request Header Fields Too
+Large; RFC 6585, 5) or 413 (Content Too Large). It closes the connection after this answer. -/
+def Response.refusal : Refusal → Response
+  | .malformed => ⟨400, [defaultType], ascii "Bad Request\n"⟩
+  | .headTooLong => ⟨431, [defaultType], ascii "Request Header Fields Too Large\n"⟩
+  | .bodyTooLong => ⟨413, [defaultType], ascii "Content Too Large\n"⟩
 
 end Wandler

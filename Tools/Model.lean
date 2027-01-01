@@ -4,10 +4,12 @@ Go parser is proved to compute `parseRequest`, this is what connects the two.
 
 It reads one query per line, with byte strings in hex, and answers each on one line:
 
-* `parse <bytes>`: `more`, `bad`, or
+* `parse <head> <body> <overhead> <bytes>`, with the limits of the server, where 0 is the default:
+  `more`, `bad <status>`, or
   `done <method> <target> <name>:<value>,... <body> <rest> <wantsClose> <proto>`
-* `render <status> <name>:<value>,... <body> <closing> <head>`: `invalid` if a handler may not give
-  the response, or its bytes, in answer to a `HEAD` request if `<head>` is `true`
+* `render <now> <status> <name>:<value>,... <body> <closing> <head>`: `invalid` if a handler may not
+  give the response, or its bytes at the time `<now>`, in answer to a `HEAD` request if `<head>` is
+  `true`
 * `segments <target>`: `none`, or `some <segment>,...`
 * `query <target>` and `form <Content-Type> <body>`: `none`, or `some <name>:<value>,...`
 * `route <method>:<pattern>,... <method> <target>`: `invalid` if a `Mux` may not have these routes, or
@@ -94,6 +96,17 @@ def answerHpack (table : Hpack.Table) : List String → List String
           answerHpack table blocks
       else ["bad"]
 
+/-- The limits of a `Config` with these fields, as `limitsOf` in `Wandler/Spec/Serve.lean`. -/
+def readLimits (head body overhead : List Char) : Limits where
+  head := orDefault head Limits.default.head
+  body := orDefault body Limits.default.body
+  overhead := orDefault overhead Limits.default.overhead
+where
+  orDefault (digits : List Char) (byDefault : Nat) : Nat :=
+    match (String.ofList digits).toNat? with
+    | none | some 0 => byDefault
+    | some n => n
+
 def answer (line : String) : String :=
   let words := line.splitOn " "
   if ["segments", "query", "form"].contains (words.headD "") then
@@ -102,16 +115,17 @@ def answer (line : String) : String :=
   else if let "hpack" :: blocks := words then
     " ".intercalate (answerHpack ⟨[], Hpack.maxTable⟩ blocks)
   else match words.map String.toList with
-  | [_, bs] =>
-    match parseRequest (ofHex bs) with
+  | [_, head, body, overhead, bs] =>
+    match parseRequest (readLimits head body overhead) (ofHex bs) with
     | .more => "more"
-    | .bad => "bad"
+    | .bad why => s!"bad {(Response.refusal why).status}"
     | .done r rest =>
       let fields := ",".intercalate (r.fields.map fun f => s!"{toHex f.name}:{toHex f.value}")
       s!"done {toHex r.method} {toHex r.target} {fields} {toHex r.body} {toHex rest} {r.wantsClose} {toHex r.proto}"
-  | [_, status, fields, body, closing, head] =>
+  | [_, now, status, fields, body, closing, head] =>
     let v : Response := ⟨(String.ofList status).toNat?.getD 0, readFields fields, ofHex body⟩
-    if v.Valid then toHex (v.render (closing == "true".toList) (head == "true".toList))
+    let now := (String.ofList now).toNat?.getD 0
+    if v.Valid then toHex (v.render now (closing == "true".toList) (head == "true".toList))
     else "invalid"
   | _ => "?"
 

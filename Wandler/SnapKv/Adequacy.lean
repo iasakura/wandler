@@ -95,18 +95,19 @@ theorem snapStart {GF : BundledGFunctors} [G : GooseGlobalGS .hasLC GF]
 when the program starts, then in each of its executions the HTTP history is what clients see of a
 history that `A` produces (`App.ProducesOnWire`), no thread has panicked, and none is stuck. -/
 theorem App.adequacy_snapshot (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
-    (program : Expr) (store : SnapStore)
+    (limits : Limits) (program : Expr) (store : SnapStore)
     (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
       hG.goose_localGS.goose_go_local_context = lctx →
-      ⊢@{IProp serverGF} httpInv (Contract.ofApp A names).toOrdered.onWire -∗ A.isApp names -∗
+      ⊢@{IProp serverGF} httpInv limits (Contract.ofApp A names).toOrdered.onWire -∗
+        A.isApp names -∗
         A.modelState names A.initial -∗ snapStored { store := store, commits := [] } -∗
         ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
     {history : List NetEvent} {threads : List Expr} {machine : CfgState}
     (execution : SnapExecution program store history threads machine) :
-    (Wf (httpOf history) ∧ A.ProducesOnWire (httpOf history)) ∧
+    (Wf (httpOf limits history) ∧ A.ProducesOnWire (httpOf limits history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, start, steps, rfl⟩ := execution
-  refine A.adequacy_on (GF := serverGF) program σ g ⟨trivial, trivial, trivial⟩
+  refine A.adequacy_on (GF := serverGF) limits program σ g ⟨trivial, trivial, trivial⟩
     ⟨trivial, trivial, trivial⟩ start.goLctx start.threads start.packageState
     (fun {_} => snapStored { store := store, commits := [] }) ?_
     (fun {hG} names sameContext => ?_) steps
