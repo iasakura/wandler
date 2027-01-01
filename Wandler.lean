@@ -13,6 +13,7 @@ import Wandler.Http.H2.HistoryFacts
 import Wandler.Http.H2.Stable
 import Wandler.Http.H2.Why
 import Wandler.Http.H2.HpackTests
+import Wandler.Http.VersionsTests
 import Wandler.Framework.Order
 import Wandler.Framework.Prod
 import Wandler.Framework.Pure
