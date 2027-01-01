@@ -168,6 +168,7 @@ variable [HasExt dialExt]
 variable {State Action Result : Type} [Pos.Countable State] [Pos.Countable Result]
 variable {initial : State} {step : State → Action → Result → State → Prop}
   {procedure : Request → Procedure (CallAction Action) (CallResult Result)}
+  {environment : WithCalls State → WithCalls State → Prop}
 variable (names : CallNames)
 
 /-- A transaction as one action of the application itself. If `Commit` fails, the model has taken no
@@ -177,13 +178,13 @@ theorem App.wp_tryCommitOwnTxn (Stores : KvStore → State → Prop) (requestId 
     (next : CallResult Result → Procedure (CallAction Action) (CallResult Result))
     (t : w64) (txn : KvTxn) (result : Result)
     (commits : CommitsOwn step Stores txn action result) (Φ : val → IProp GF) :
-    ⊢ ownInDatabase initial step procedure names Stores -∗ callsInv State names -∗
-      (App.withCalls initial step procedure).isApp names.app -∗ kvTxn t txn -∗
-      (App.withCalls initial step procedure).remaining names.app requestId
+    ⊢ ownInDatabase initial step procedure names Stores environment -∗ callsInv State names -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗ kvTxn t txn -∗
+      (App.withCalls initial step procedure environment).remaining names.app requestId
         (.perform (.own action) next) -∗
-      (((App.withCalls initial step procedure).remaining names.app requestId
+      (((App.withCalls initial step procedure environment).remaining names.app requestId
             (next (.own result)) -∗ Φ #kvCommitted) ∧
-       ((App.withCalls initial step procedure).remaining names.app requestId
+       ((App.withCalls initial step procedure environment).remaining names.app requestId
             (.perform (.own action) next) -∗ Φ #kvFailed) ∧
        Φ #kvUnknown) -∗
       WP (ExternalOp kvExt.name "Commit" (Val #t)) {{ Φ }} := by
@@ -237,7 +238,7 @@ theorem App.wp_tryCommitOwnTxn (Stores : KvStore → State → Prop) (requestId 
       · ipureintro; exact stores'
       iapply BigSepL.bigSepL_snoc.2
       iframe Hdoubt
-      iapply (ownInDoubt_iff initial step procedure names Stores txn).mpr
+      iapply (ownInDoubt_iff initial step procedure names Stores environment txn).mpr
       iexists requestId, action, next, result
       iframe Hleft
       ipureintro; exact commits
@@ -250,14 +251,14 @@ theorem App.commitsTo_ownTxn (Stores : KvStore → State → Prop) (requestId : 
     (next : CallResult Result → Procedure (CallAction Action) (CallResult Result))
     (t : w64) (txn : KvTxn) (result : Result)
     (commits : CommitsOwn step Stores txn action result) (kept : IProp GF) :
-    ⊢ ownInDatabase initial step procedure names Stores -∗ callsInv State names -∗
-      (App.withCalls initial step procedure).isApp names.app -∗ kvTxn t txn -∗
-      (App.withCalls initial step procedure).remaining names.app requestId
+    ⊢ ownInDatabase initial step procedure names Stores environment -∗ callsInv State names -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗ kvTxn t txn -∗
+      (App.withCalls initial step procedure environment).remaining names.app requestId
         (.perform (.own action) next) -∗ kept -∗
       commitsTo t
-        iprop((App.withCalls initial step procedure).remaining names.app requestId
+        iprop((App.withCalls initial step procedure environment).remaining names.app requestId
           (next (.own result)) ∗ kept)
-        iprop((App.withCalls initial step procedure).remaining names.app requestId
+        iprop((App.withCalls initial step procedure environment).remaining names.app requestId
           (.perform (.own action) next) ∗ kept) := by
   iintro #Hdb #Hcalls #Happ Ht Hleft Hkept
   unfold commitsTo

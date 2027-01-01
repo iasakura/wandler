@@ -234,14 +234,15 @@ application itself. -/
 theorem wp_DoOwn [HasExt dialExt] {State Action Result : Type} [Pos.Countable State]
     [Pos.Countable Result] {initial : State} {step : State → Action → Result → State → Prop}
     {procedure : Wandler.Request → Procedure (CallAction Action) (CallResult Result)}
+    {environment : WithCalls State → WithCalls State → Prop}
     (names : CallNames) (Stores : KvStore → State → Prop) (requestId : ReqId) (action : Action)
     (next : CallResult Result → Procedure (CallAction Action) (CallResult Result))
     (tries : w64) (f : GoFunc) (before : IProp GF) (after : Result → IProp GF)
     (again : ∀ result : Result, after result ⊢ before) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv.retry ∗
-        ownInDatabase initial step procedure names Stores ∗ callsInv State names ∗
-        (App.withCalls initial step procedure).isApp names.app ∗
-        (App.withCalls initial step procedure).remaining names.app requestId
+        ownInDatabase initial step procedure names Stores environment ∗ callsInv State names ∗
+        (App.withCalls initial step procedure environment).isApp names.app ∗
+        (App.withCalls initial step procedure environment).remaining names.app requestId
           (.perform (.own action) next) ∗ before ∗
         □ (∀ t : w64, {{ before ∗ kvTxn t {} }} (App (Val #f) (Val #t))
           {{ (ok : Bool) (txn : KvTxn), RET #ok; kvTxn t txn ∗
@@ -250,19 +251,21 @@ theorem wp_DoOwn [HasExt dialExt] {State Action Result : Type} [Pos.Countable St
       (App (App (Val (@! Do)) (Val #tries)) (Val #f))
     {{ (outcome : w64), RET #outcome;
         (⌜outcome = kvCommitted⌝ ∗
-          ∃ result : Result, (App.withCalls initial step procedure).remaining names.app requestId
-            (next (.own result)) ∗ after result) ∨
+          ∃ result : Result,
+            (App.withCalls initial step procedure environment).remaining names.app requestId
+              (next (.own result)) ∗ after result) ∨
         (⌜outcome = kvFailed ∨ outcome = retryRefused⌝ ∗
-          (App.withCalls initial step procedure).remaining names.app requestId
+          (App.withCalls initial step procedure environment).remaining names.app requestId
             (.perform (.own action) next) ∗ before) ∨
         ⌜outcome = kvUnknown⌝ }} := by
   iintro %Φ ⟨#Hpkg, #Hdb, #Hcalls, #Happ, Hleft, Hbefore, #Hf⟩ HΦ
   wp_apply wp_Do_commitsTo tries f
-    iprop((App.withCalls initial step procedure).remaining names.app requestId
+    iprop((App.withCalls initial step procedure environment).remaining names.app requestId
       (.perform (.own action) next) ∗ before)
-    iprop(∃ result : Result, (App.withCalls initial step procedure).remaining names.app requestId
-      (next (.own result)) ∗ after result)
-    iprop((App.withCalls initial step procedure).remaining names.app requestId
+    iprop(∃ result : Result,
+      (App.withCalls initial step procedure environment).remaining names.app requestId
+        (next (.own result)) ∗ after result)
+    iprop((App.withCalls initial step procedure environment).remaining names.app requestId
       (.perform (.own action) next) ∗ before)
     $$ [$Hpkg $Hleft $Hbefore] as %outcome Hout
   · iintro !> %t %Ψ !> ⟨⟨Hleft, Hbefore⟩, Ht⟩ HΨ
