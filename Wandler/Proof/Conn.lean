@@ -125,20 +125,20 @@ theorem Http1Conn.wp_Write (c : w64) (rs buf ss a d b : Bytes) (n : Nat) (told :
   iintro %ok H
   iapply HΦ $$ H
 
-/-- The piece of the response is `head ++ body`. -/
-theorem Http1Conn.wp_WriteBoth (c : w64) (rs buf ss a : Bytes) (head body : GoString) (b : Bytes)
+/-- The piece of the response is `head ++ body ++ tail`. -/
+theorem Http1Conn.wp_WriteParts (c : w64) (rs buf ss a : Bytes) (head body tail : GoString) (b : Bytes)
     (n : Nat) (told : Bool) (m : Except Refusal Wandler.Request) (v : Response) (ended : Bool)
     (last : b = [] → ended = true) (hss : Sent limits rs buf ss n told)
-    (hr : Renders (questionOf m) v (a ++ (head ++ body) ++ b))
+    (hr : Renders (questionOf m) v (a ++ (head ++ body ++ tail) ++ b))
     (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m) :
     {{ K.inv ∗ K.own c rs (ss ++ a) ∗ C.owed ⟨tcpConn GF c, n⟩ v ended m }}
-      (App (App (App (Val (@! tcp.WriteBoth)) (Val #c)) (Val #head)) (Val #body))
+      (App (App (App (App (Val (@! tcp.WriteParts)) (Val #c)) (Val #head)) (Val #body)) (Val #tail))
     {{ (ok : Bool), RET #ok;
-        if ok then K.own c rs (ss ++ a ++ (head ++ body)) ∗
+        if ok then K.own c rs (ss ++ a ++ (head ++ body ++ tail)) ∗
           (⌜b = []⌝ ∨ C.owed ⟨tcpConn GF c, n⟩ v ended m)
         else True }} := by
   wp_start as ⟨#Hinv, Hc, Howed⟩
-  iapply K.write c rs buf ss a (head ++ body) b n told m v ended last hss hr hm hbuf Φ
+  iapply K.write c rs buf ss a (head ++ body ++ tail) b n told m v ended last hss hr hm hbuf Φ
     $$ Hinv Hc Howed
   iintro %ok H
   iapply HΦ $$ H

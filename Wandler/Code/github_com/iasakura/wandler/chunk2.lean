@@ -6305,7 +6305,13 @@ noncomputable def responseStream.sendPart.impl [GooseExts] [GoGlobalContext] : v
   (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val #(go!""))
-  (Let "part" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "$r1" (Val #(go!""))
+  (Let "$r2" (Val #(go!""))
+  (Let "tail" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "data" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "head" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType ResponseWriter.ty) go!"size"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Val #()))
@@ -6325,8 +6331,10 @@ noncomputable def responseStream.sendPart.impl [GooseExts] [GoGlobalContext] : v
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"sent"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "st"))) (Var "$r0"))))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"conn"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "st"))))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "part"))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1")))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "head"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "data"))
+  (Let "$a3" (App (Val (GoInstruction (GoLoad go.string))) (Var "tail"))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.WriteParts []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")))))))
   (Let "$r0" (Val #true)
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val #false)
@@ -6339,7 +6347,7 @@ noncomputable def responseStream.sendPart.impl [GooseExts] [GoGlobalContext] : v
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"lost"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "st"))) (Var "$r0"))))))
   (App (Val doExecute)
   (Val #()))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "part")) (Val #(go!"")))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "head")) (Val #(go!"")))))
   (Let "$r0" (Val #true)
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -6349,10 +6357,18 @@ noncomputable def responseStream.sendPart.impl [GooseExts] [GoGlobalContext] : v
   (App (Val doExecute)
   (Val #()))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size")) (Val #(W64 0))))))
-  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "part")) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size"))
-  (App (App (Val (GoInstruction (FuncResolve hexDigits []))) (Val #())) (Var "$a0"))))) (Val #(go!"\r\n")))) (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType ResponseWriter.ty) go!"take"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Val #())))) (Val #(go!"\r\n"))))
+  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "head")) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size"))
+  (App (App (Val (GoInstruction (FuncResolve hexDigits []))) (Val #())) (Var "$a0"))))) (Val #(go!"\r\n"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType ResponseWriter.ty) go!"take"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Val #()))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #(go!"\r\n"))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "part") (Var "$r0")))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "tail") (Var "$r0")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "data") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "head") (Var "$r0"))))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
@@ -6374,11 +6390,15 @@ noncomputable def responseStream.sendPart.impl [GooseExts] [GoGlobalContext] : v
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"started"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "st"))) (Var "$r0"))))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "part") (Var "$r0"))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "head") (Var "$r0"))))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "part") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "tail") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "data") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "head") (Var "$r0")))))))))))))
   (If (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"lost"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "st"))))
   (Let "$r0" (Val #false)
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -6392,7 +6412,7 @@ noncomputable def responseStream.sendPart.impl [GooseExts] [GoGlobalContext] : v
 
 /-- finish sends the rest of a response that has started. It returns false if the client is gone.
 
-    go: stream.go:83:27 -/
+    go: stream.go:85:27 -/
 noncomputable def responseStream.finish.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "st"
   (Lam "w"
@@ -6401,8 +6421,14 @@ noncomputable def responseStream.finish.impl [GooseExts] [GoGlobalContext] : val
   (Let "st" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType responseStream.ty)))) (Var "st"))
   (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedString go.string))) (Val lastChunk))
-  (Let "rest" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "$r0" (Val #(go!""))
+  (Let "$r1" (Val #(go!""))
+  (Let "$r2" (App (Val (GoInstruction (Convert go.untypedString go.string))) (Val lastChunk))
+  (Let "tail" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "data" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "head" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType ResponseWriter.ty) go!"size"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Val #()))
   (Let "size" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -6420,8 +6446,10 @@ noncomputable def responseStream.finish.impl [GooseExts] [GoGlobalContext] : val
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"sent"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "st"))) (Var "$r0"))))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"conn"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "st"))))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "rest"))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Write []))) (Val #())) (Var "$a0")) (Var "$a1")))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "head"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "data"))
+  (Let "$a3" (App (Val (GoInstruction (GoLoad go.string))) (Var "tail"))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.WriteParts []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")))))))
   (Let "$r0" (Val #false)
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -6431,16 +6459,28 @@ noncomputable def responseStream.finish.impl [GooseExts] [GoGlobalContext] : val
   (App (Val doExecute)
   (Val #()))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size")) (Val #(W64 0))))))
-  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size"))
-  (App (App (Val (GoInstruction (FuncResolve hexDigits []))) (Val #())) (Var "$a0"))) (Val #(go!"\r\n")))) (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType ResponseWriter.ty) go!"content"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Val #())))) (Val #(go!"\r\n")))) (App (Val (GoInstruction (Convert go.untypedString go.string))) (Val lastChunk))))
+  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size"))
+  (App (App (Val (GoInstruction (FuncResolve hexDigits []))) (Val #())) (Var "$a0"))) (Val #(go!"\r\n"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType ResponseWriter.ty) go!"content"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Val #()))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #(go!"\r\n0\r\n\r\n"))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "rest") (Var "$r0")))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "tail") (Var "$r0")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "data") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "head") (Var "$r0"))))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "size") (Var "$r0")))))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "rest") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "tail") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "data") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "head") (Var "$r0")))))))))))))
   (If (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"lost"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "st"))))
   (Let "$r0" (Val #false)
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -6454,7 +6494,7 @@ noncomputable def responseStream.finish.impl [GooseExts] [GoGlobalContext] : val
 
 /-- hexDigits writes n in hexadecimal.
 
-    go: stream.go:103:6 -/
+    go: stream.go:107:6 -/
 noncomputable def hexDigits.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))

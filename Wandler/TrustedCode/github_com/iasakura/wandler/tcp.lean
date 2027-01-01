@@ -69,11 +69,10 @@ def SetIdleTimeout.impl : val := λ: "c" "seconds", #()
 /-- Type: func(uint64, string) bool -/
 def Write.impl : val := λ: "c" "data", ExternalOp tcpExt.name "Write" ("c", "data")
 
-/-- `Write` of the two strings as one: what leaves of them may end at any place, also between the
-two.
-Type: func(uint64, string, string) bool -/
-def WriteBoth.impl : val := λ: "c" "head" "body",
-  ExternalOp tcpExt.name "Write" ("c", "head" +⟨go.string⟩ "body")
+/-- `Write` of the three strings as one: what leaves of them may end at any place.
+Type: func(uint64, string, string, string) bool -/
+def WriteParts.impl : val := λ: "c" "head" "body" "tail",
+  ExternalOp tcpExt.name "Write" ("c", "head" +⟨go.string⟩ "body" +⟨go.string⟩ "tail")
 
 /-- Type: func(uint64) string -/
 def RemoteAddr.impl : val := λ: "c", ExternalOp tcpExt.name "RemoteAddr" "c"

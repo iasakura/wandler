@@ -223,7 +223,7 @@ func (s *server) serveRequests(c *conn, h Handler, config Config, reader *reques
 			e := refusedEntry(config.Log, "")
 			text := refusal(verdict)
 			head, body := renderResponse(verdict, nil, text, true, false, dates.at(unixTime()))
-			sent := tcp.WriteBoth(c.number, head, body)
+			sent := tcp.WriteParts(c.number, head, body, "")
 			conclude(config.Log, e, verdict, sentBytes(sent, verdict, uint64(len(text)), false), !sent)
 			break
 		}
@@ -252,13 +252,13 @@ func (s *server) serveRequests(c *conn, h Handler, config Config, reader *reques
 		if !returned {
 			text := "Internal Server Error\n"
 			head, body := renderResponse(500, nil, text, true, headOnly, dates.at(unixTime()))
-			sent := tcp.WriteBoth(c.number, head, body)
+			sent := tcp.WriteParts(c.number, head, body, "")
 			conclude(config.Log, e, 500, sentBytes(sent, 500, uint64(len(text)), headOnly), !sent)
 			break
 		}
 		closing = closing || s.isStopping()
 		head, body := renderResponse(w.status, w.fields, w.content(), closing, headOnly, dates.at(unixTime()))
-		sent := tcp.WriteBoth(c.number, head, body)
+		sent := tcp.WriteParts(c.number, head, body, "")
 		conclude(config.Log, e, w.status, sentBytes(sent, w.status, w.size(), headOnly), !sent)
 		if !sent || closing {
 			break

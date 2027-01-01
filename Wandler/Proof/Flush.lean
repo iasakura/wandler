@@ -178,7 +178,7 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
   wp_auto
   generalize Hnew : (!started) = new
   -- the head
-  wp_join iprop(∃ (head sent' : Bytes) (said : w64), "part" ∷ part_ptr ↦ (head : GoString) ∗
+  wp_join iprop(∃ (head sent' : Bytes) (said : w64), "head" ∷ head_ptr ↦ (head : GoString) ∗
       "%Hsent'" ∷ ⌜sent' = sent ++ head ∧ PartsSent v closing true before sent' ∧
         (head = [] → started = true)⌝ ∗
       "Hstarted" ∷ structFieldRef responseStream go!"started" st ↦ true ∗
@@ -188,7 +188,7 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
       "HfieldsAt" ∷ structFieldRef ResponseWriter go!"fields" w ↦ fields ∗
       "Hclosing" ∷ structFieldRef responseStream go!"closing" st ↦ closing ∗
       "Hsaid" ∷ structFieldRef responseStream go!"status" st ↦ said)
-    with [part Hstarted Hdates Hfields w st Hstatus HfieldsAt Hclosing Hsaid] as Hhead
+    with [head Hstarted Hdates Hfields w st Hstatus HfieldsAt Hclosing Hsaid] as Hhead
   · obtain rfl : started = true := by cases started <;> simp_all
     iexists [], sent, said
     iframe
@@ -209,7 +209,7 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
     · intro h; simp [ascii] at h
   clear Hnew new
   clear said
-  icases Hhead with ⟨%head, %sent', %said, part, ⟨%Hsent', %Hhead, %Hempty⟩, Hstarted, Hdates,
+  icases Hhead with ⟨%head, %sent', %said, Hhead_ptr, ⟨%Hsent', %Hhead, %Hempty⟩, Hstarted, Hdates,
     Hfields, w, st, Hstatus, HfieldsAt, Hclosing, Hsaid⟩
   wp_auto
   -- the content
@@ -218,25 +218,34 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
     rw [decide_eq_decide, ← List.length_eq_zero_iff]
     constructor <;> intro h <;> word
   rw [Hzero]
-  wp_join iprop("part" ∷ part_ptr ↦ (head ++ nextChunk rest : GoString) ∗
+  wp_join iprop(∃ first data tail : GoString, "head" ∷ head_ptr ↦ first ∗
+      "data" ∷ data_ptr ↦ data ∗ "tail" ∷ tail_ptr ↦ tail ∗
+      "%Hpart" ∷ ⌜first ++ data ++ tail = head ++ nextChunk rest ∧
+        (first = [] → head ++ nextChunk rest = [])⌝ ∗
       "size" ∷ size_ptr ↦ W64 (rest.length : Int) ∗ "Hbody" ∷ ownBody w [] ∗ "w" ∷ w_ptr ↦ w)
-    with [part size Hbody w] as ⟨part, size, Hbody, w⟩
-  · rw [nextChunk, ite_eq_left rfl, List.append_nil]
+    with [Hhead_ptr data tail size Hbody w]
+    as ⟨%first, %data, %tail, Hhead_ptr, data, tail, ⟨%Hpart, %Hnone⟩, size, Hbody, w⟩
+  · iexists head, [], []
+    rw [nextChunk, ite_eq_left rfl]
     iframe
+    ipureintro; simp
   · have more : rest ≠ [] := by assumption
     wp_apply wp_hexDigits
     wp_apply wp_ResponseWriter_take $$ Hbody as Hbody
     isplitr
     · ipureintro; rfl
+    iexists _, rest, go!"\r\n"
+    iframe
+    ipureintro
     rw [show uint.nat (W64 (rest.length : Int)) = rest.length by word, nextChunk, ite_eq_right more,
       chunk, show crlf = go!"\r\n" by decide]
-    simp only [← List.append_assoc]
-    iframe
+    exact ⟨by simp only [List.append_assoc], fun h => by simp at h⟩
   have Hsent := Hhead.more rest
   rw [← whole] at Hsent
-  by_cases nothing : head ++ nextChunk rest = []
+  by_cases Hfirst : first = []
   · -- the handler has written nothing since the last call
-    rw [decide_true_of nothing]
+    have nothing := Hnone Hfirst
+    rw [decide_true_of Hfirst]
     wp_auto
     obtain rfl : started = true := Hempty (List.append_eq_nil_iff.1 nothing).1
     rw [Hsent', List.append_assoc, nothing, List.append_nil] at Hsent
@@ -245,13 +254,14 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
     simp only [↓reduceIte]
     iframe
     ipureintro; exact Hsent
-  rw [decide_false_of nothing]
+  rw [decide_false_of Hfirst]
   wp_auto
   have Hrenders : Renders (questionOf (.ok r)) (v.onWire r.method)
-      (sent ++ (head ++ nextChunk rest) ++ Wandler.lastChunk) := by
+      (sent ++ (first ++ data ++ tail) ++ Wandler.lastChunk) := by
+    rw [Hpart]
     have := Hsent.renders (question := questionOf (.ok r)) valid hasBody notHead version
     rwa [Hsent', List.append_assoc sent] at this
-  wp_apply K.wp_Write c rs buf ss sent (head ++ nextChunk rest) Wandler.lastChunk n told (.ok r)
+  wp_apply K.wp_WriteParts c rs buf ss sent first data tail Wandler.lastChunk n told (.ok r)
     (v.onWire r.method) ended (fun h => absurd h (by decide)) hss Hrenders hm hbuf
     $$ [$Hinv $Hc Hprogress] as %ok Hwritten
   · unfold StreamContract.owed; iexact Hprogress
@@ -271,7 +281,7 @@ theorem wp_sendPart (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     unfold StreamContract.owed
-    rw [List.append_assoc]
+    rw [List.append_assoc, Hpart]
     iframe
     ipureintro; rwa [Hsent', List.append_assoc sent] at Hsent
 
@@ -306,24 +316,36 @@ theorem wp_finish (st dates w : Loc) (c : w64) (rs buf ss : Bytes) (n : Nat) (to
     rw [decide_eq_decide, ← List.length_eq_zero_iff]
     constructor <;> intro h <;> word
   rw [Hzero]
-  wp_join iprop("rest" ∷ rest_ptr ↦ (nextChunk rest ++ Wandler.lastChunk : GoString) ∗
+  wp_join iprop(∃ head data tail : GoString, "head" ∷ head_ptr ↦ head ∗
+      "data" ∷ data_ptr ↦ data ∗ "tail" ∷ tail_ptr ↦ tail ∗
+      "%Hpart" ∷ ⌜head ++ data ++ tail = nextChunk rest ++ Wandler.lastChunk⌝ ∗
       "size" ∷ size_ptr ↦ W64 (rest.length : Int))
-    with [rest size Hbody w] as ⟨rest, size⟩
+    with [head data tail size Hbody w]
+    as ⟨%head, %data, %tail, Hhead_ptr, data, tail, %Hpart, size⟩
+  · iexists [], [], Wandler.lastChunk
+    rw [nextChunk, ite_eq_left rfl]
+    iframe
+    ipureintro; rfl
   · have more : rest ≠ [] := by assumption
     wp_apply wp_hexDigits
     wp_apply wp_ResponseWriter_content $$ Hbody as -
     isplitr
     · ipureintro; rfl
+    iexists _, rest, _
+    iframe
+    ipureintro
     rw [show uint.nat (W64 (rest.length : Int)) = rest.length by word, nextChunk, ite_eq_right more,
       chunk, show crlf = go!"\r\n" by decide, show Wandler.lastChunk = go!"0\r\n\r\n" by decide]
-    iframe
+    simp only [List.append_assoc]
+    rfl
   have Hsent := hsent.more rest
   rw [← whole] at Hsent
   have Hrenders : Renders (questionOf (.ok r)) (v.onWire r.method)
-      (sent ++ (nextChunk rest ++ Wandler.lastChunk) ++ []) := by
+      (sent ++ (head ++ data ++ tail) ++ []) := by
+    rw [Hpart]
     have := Hsent.renders (question := questionOf (.ok r)) valid hasBody notHead version
     rwa [List.append_nil, ← List.append_assoc]
-  wp_apply K.wp_Write c rs buf ss sent (nextChunk rest ++ Wandler.lastChunk) [] n told (.ok r)
+  wp_apply K.wp_WriteParts c rs buf ss sent head data tail [] n told (.ok r)
     (v.onWire r.method) true (fun _ => rfl) hss Hrenders hm hbuf
     $$ [$Hinv $Hc Hprogress] as %ok Hwritten
   · unfold StreamContract.owed; iexact Hprogress

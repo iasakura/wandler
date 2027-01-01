@@ -57,21 +57,23 @@ func (st *responseStream) sendPart(w *ResponseWriter) bool {
 	if st.lost {
 		return false
 	}
-	part := ""
+	head, data, tail := "", "", ""
 	if !st.started {
-		part = renderHead(w.status, w.fields, "\r\nTransfer-Encoding: chunked", st.closing,
+		head = renderHead(w.status, w.fields, "\r\nTransfer-Encoding: chunked", st.closing,
 			st.dates.at(unixTime())) + "\r\n\r\n"
 		st.started = true
 		st.status = w.status
 	}
 	size := w.size()
 	if size != 0 {
-		part = part + hexDigits(size) + "\r\n" + w.take() + "\r\n"
+		head = head + hexDigits(size) + "\r\n"
+		data = w.take()
+		tail = "\r\n"
 	}
-	if part == "" {
+	if head == "" {
 		return true
 	}
-	if !tcp.Write(st.conn, part) {
+	if !tcp.WriteParts(st.conn, head, data, tail) {
 		st.lost = true
 		return false
 	}
@@ -84,12 +86,14 @@ func (st *responseStream) finish(w *ResponseWriter) bool {
 	if st.lost {
 		return false
 	}
-	rest := lastChunk
+	head, data, tail := "", "", lastChunk
 	size := w.size()
 	if size != 0 {
-		rest = hexDigits(size) + "\r\n" + w.content() + "\r\n" + lastChunk
+		head = hexDigits(size) + "\r\n"
+		data = w.content()
+		tail = "\r\n" + lastChunk
 	}
-	if !tcp.Write(st.conn, rest) {
+	if !tcp.WriteParts(st.conn, head, data, tail) {
 		return false
 	}
 	st.sent = st.sent + size

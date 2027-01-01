@@ -350,11 +350,11 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config :
       (by cases why <;> decide) $$ Hnil as %head %body ⟨%Hbytes, -⟩
     have Hrefused : bare.render (uint.nat now) true =
         (Response.refusal why).render (uint.nat now) true := by cases why <;> rfl
-    rw [Hrefused] at Hbytes
+    rw [Hrefused, ← List.append_nil (_ ++ _)] at Hbytes
     have Hmsg : (requests config.words buf)[0]? = some (.error why) := by
       rw [show requests config.words buf = [.error why] from
         messages_bad parseRequest_stable Hparse]; rfl
-    wp_apply K.wp_WriteBoth c rs buf ss [] head body [] n told
+    wp_apply K.wp_WriteParts c rs buf ss [] head body go!"" [] n told
       (.error why) (.refusal why) true (fun _ => rfl) Hss
       (by rw [List.append_nil, Hbytes]; exact renders_refusal why _) (Hnext.trans Hmsg) Hmsg
       $$ [$Hinv Hc] as %ok -
@@ -572,11 +572,12 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config :
       wp_apply wp_dateCache_at $$ Hdates as Hdates
       wp_apply wp_renderResponse (uint.nat now) v fields _ closing
         (decide (r.method = go!"HEAD")) Hstatus $$ Hfields as %head %body ⟨%Hbytes, -⟩
+      rw [← List.append_nil (_ ++ _)] at Hbytes
       have Hrenders := renders_render (questionOf (.ok r)) (uint.nat now) closing Hvalid
       rw [show (questionOf (.ok r)).method = r.method from rfl] at Hrenders
       rw [show ascii "HEAD" = go!"HEAD" by decide] at Hrenders
       rw [← Hbytes] at Hrenders
-      wp_apply K.wp_WriteBoth c rs buf ss [] head body [] n told (.ok r)
+      wp_apply K.wp_WriteParts c rs buf ss [] head body go!"" [] n told (.ok r)
         (v.onWire r.method) true (fun _ => rfl) Hss (by rw [List.append_nil]; exact Hrenders)
         (Hnext.trans Hmsg) Hmsg $$ [$Hinv $Hc Hprogress] as %ok Hc
       · unfold StreamContract.owed StreamContract.mayGive
@@ -605,7 +606,7 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config :
       wp_apply wp_SetReadDeadline
       wp_for_post
       iframe
-      iexists rest, rs, ss ++ (head ++ body), n + 1,
+      iexists rest, rs, ss ++ (head ++ body ++ go!""), n + 1,
         false, false
       iframe
       unfold ownAnyStream ownResponseStream

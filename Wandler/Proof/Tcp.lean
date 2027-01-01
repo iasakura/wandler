@@ -112,7 +112,7 @@ theorem wp_SetIdleTimeout (c seconds : w64) :
 
 /-- `d` is a piece of the bytes `a ++ d ++ b` of a response, and the whole of it if `a` and `b` are
 empty. What is owed for the response is taken with the last piece. This is the operation `Write` of
-the model, which `tcp.Write` and `tcp.WriteBoth` are. -/
+the model, which `tcp.Write` and `tcp.WriteParts` are. -/
 theorem wp_writeOp (limits : Limits) (C : StreamContract GF) (γ : GName) (c : w64)
     (rs buf ss a d b : Bytes) (n : Nat) (told : Bool) (m : Except Refusal Wandler.Request)
     (v : Response) (ended : Bool) (last : b = [] → ended = true)

@@ -3,7 +3,7 @@
 translate = ["!*"]
 imports = ["!*"]
 trusted = ["Listen", "ListenTLS", "CloseListener", "Accept", "Read", "ReadFull", "Wait", "SetReadDeadline",
-  "SetIdleTimeout", "Write", "WriteBoth", "RemoteAddr", "Close", "Dial", "DialTLS", "DialKept",
+  "SetIdleTimeout", "Write", "WriteParts", "RemoteAddr", "Close", "Dial", "DialTLS", "DialKept",
   "ReadDialed", "EndedDialed", "LostDialed", "LimitDialed", "WriteDialed", "CloseDialed",
   "KeepDialed"]
 

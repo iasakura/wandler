@@ -8,8 +8,8 @@ import (
 	"github.com/iasakura/wandler/tcp"
 )
 
-// The client gets head and then body, whether WriteBoth joins them or not, and without TLS and with it.
-func TestWriteBoth(t *testing.T) {
+// The client gets head, body and tail, whether WriteParts joins them or not, and without TLS and with it.
+func TestWriteParts(t *testing.T) {
 	check := func(t *testing.T, n uint64, client net.Conn, err error) {
 		if err != nil {
 			t.Fatal(err)
@@ -20,17 +20,18 @@ func TestWriteBoth(t *testing.T) {
 			t.Fatal("Accept failed")
 		}
 		defer tcp.Close(c)
-		for i, sizes := range [][2]int{{100, 0}, {0, 0}, {0, 100}, {100, 4096}, {100, 4097}, {0, 5000}, {100, 16_384},
-			{20_000, 20_000}, {100, 16_284}, {100, 16_285}, {100, 1_000_000}} {
-			head, body := randomText(2*i, sizes[0]), randomText(2*i+1, sizes[1])
+		for i, sizes := range [][3]int{{100, 0, 0}, {0, 0, 0}, {0, 100, 7}, {100, 4096, 0}, {100, 4097, 2},
+			{0, 5000, 0}, {100, 16_384, 0}, {100, 16_384, 7}, {20_000, 20_000, 20_000}, {100, 16_284, 0}, {100, 16_284, 7},
+			{100, 16_285, 7}, {100, 1_000_000, 0}, {0, 1_000_000, 7}} {
+			head, body, tail := randomText(3*i, sizes[0]), randomText(3*i+1, sizes[1]), randomText(3*i+2, sizes[2])
 			sent := make(chan bool)
-			go func() { sent <- tcp.WriteBoth(c, head, body) }()
-			got := make([]byte, len(head)+len(body))
-			if _, err := io.ReadFull(client, got); err != nil || string(got) != head+body {
+			go func() { sent <- tcp.WriteParts(c, head, body, tail) }()
+			got := make([]byte, len(head)+len(body)+len(tail))
+			if _, err := io.ReadFull(client, got); err != nil || string(got) != head+body+tail {
 				t.Errorf("sizes %d: not what was sent, %v", sizes, err)
 			}
 			if !<-sent {
-				t.Errorf("sizes %d: WriteBoth failed", sizes)
+				t.Errorf("sizes %d: WriteParts failed", sizes)
 			}
 		}
 	}

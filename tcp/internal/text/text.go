@@ -146,24 +146,30 @@ func (c *Conn) Write(data string) error {
 // record is how many bytes TLS puts into one record at most (RFC 8446, 5.1).
 const record = 16 << 10
 
-// WriteBoth is Write(head + body). It does not copy a large body.
-func (c *Conn) WriteBoth(head string, body string) error {
+// WriteParts is Write(head + body + tail). It does not copy a large body.
+func (c *Conn) WriteParts(head string, body string, tail string) error {
 	if len(body) <= joined {
-		return c.Write(head + body)
+		return c.Write(head + body + tail)
 	}
 	if conn, ok := c.Conn.(interface{ WriteBuffers(net.Buffers) error }); ok {
-		return conn.WriteBuffers(net.Buffers{bytesOf(head), bytesOf(body)})
+		return conn.WriteBuffers(net.Buffers{bytesOf(head), bytesOf(body), bytesOf(tail)})
 	}
 	// TLS copies the data anyway when it encrypts it, and makes at least one record for each Write. So
-	// the first record gets as much of body as it can hold.
-	n := min(len(body), max(record-len(head), 0))
-	if err := c.Write(head + body[:n]); err != nil || n == len(body) {
-		return err
+	// the first record gets as much of body as it can hold, and tail is in one with the end of body.
+	first := min(len(body), max(record-len(head), 0))
+	last := first + (len(body)-first)/record*record
+	for _, part := range []string{head + body[:first], body[first:last], body[last:] + tail} {
+		if part == "" {
+			continue
+		}
+		if err := c.Write(part); err != nil {
+			return err
+		}
 	}
-	return c.Write(body[n:])
+	return nil
 }
 
-// joined is the length of the longest body that WriteBoth copies. Without TLS, sending up to 16 KiB took
+// joined is the length of the longest body that WriteParts copies. Without TLS, sending up to 16 KiB took
 // about the same time with the copy and without it. With TLS, the copy saves a record.
 const joined = 4 << 10
 

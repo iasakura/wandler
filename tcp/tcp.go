@@ -180,14 +180,14 @@ func Write(c uint64, data string) bool {
 	return conn.Write(data) == nil
 }
 
-// WriteBoth sends head and then body on c. It is Write(c, head+body), also in the model, but it does not join
-// them if body is large.
-func WriteBoth(c uint64, head string, body string) bool {
+// WriteParts sends head, body and tail on c, one after the other. It is Write(c, head+body+tail), also in
+// the model, but it does not copy a large body to join them.
+func WriteParts(c uint64, head string, body string, tail string) bool {
 	conn := conns.Get(c)
 	if conn == nil {
-		return head == "" && body == ""
+		return head == "" && body == "" && tail == ""
 	}
-	return conn.WriteBoth(head, body) == nil
+	return conn.WriteParts(head, body, tail) == nil
 }
 
 // RemoteAddr returns the address of the client on c ("host:port"), or "" if it is not known. The
