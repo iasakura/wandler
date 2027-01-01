@@ -42,6 +42,7 @@ import Wandler.Service.Adequacy
 import Wandler.Service.Example
 import Wandler.Service.Jobs
 import Wandler.Service.JobsDatabase
+import Wandler.Service.JobsKv
 import Wandler.Service.JobsAdequacy
 import Wandler.Examples.GateServer
 import Wandler.Examples.GateNodes
