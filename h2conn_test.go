@@ -354,6 +354,22 @@ func TestHTTP2Frames(t *testing.T) {
 	}
 }
 
+// The preface and the frames may arrive octet by octet.
+func TestHTTP2Octets(t *testing.T) {
+	conn, err := net.Dial("tcp", serveAllWith(t, echo, wandler.Config{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	p := &h2Peer{t, conn, h2.NewReader(1 << 20), hpack.NewDecoder()}
+	for _, octet := range []byte(preface + settings + headers(1, true, "GET", "/a")) {
+		p.send(string([]byte{octet}))
+		time.Sleep(100 * time.Microsecond)
+	}
+	p.expect(hello, "settings ack", "head 1 200", `data 1 "GET /a " end`)
+}
+
 // The server resets the streams that are more than it has announced, and serves the others.
 func TestHTTP2ManyStreams(t *testing.T) {
 	addr := serveAllWith(t, echo, wandler.Config{})
