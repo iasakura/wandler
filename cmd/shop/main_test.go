@@ -15,3 +15,23 @@ func TestHex(t *testing.T) {
 		t.Errorf("tokens %q, %q", a, b)
 	}
 }
+
+func TestUnknown(t *testing.T) {
+	for _, c := range []struct {
+		arguments []string
+		want      string
+	}{
+		{nil, ""},
+		{[]string{"-listen=localhost:1", "--provider=localhost:2", "-dsn="}, ""},
+		{[]string{"-listen=localhost:1", "-driver", "pgx"}, "-driver"},
+		{[]string{"driver=pgx"}, "driver=pgx"},
+		{[]string{"-dirver=pgx"}, "-dirver=pgx"},
+		{[]string{"---driver=pgx"}, "---driver=pgx"},
+		{[]string{""}, ""},
+	} {
+		got, found := unknown(c.arguments, []string{"listen", "provider", "driver", "dsn"})
+		if got != c.want || found != (c.want != "" || len(c.arguments) == 1) {
+			t.Errorf("unknown(%q) = %q, %v", c.arguments, got, found)
+		}
+	}
+}
