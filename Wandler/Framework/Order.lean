@@ -64,16 +64,16 @@ def OrderedContract.withEarlierDone (C : OrderedContract GF) (γ : GName) : Orde
     imod monoListAuthOwn_update_app [.resp i v] $$ Hl with ⟨Hl, -⟩
     imodintro
     iframe Hl HC
-  on_bad H i wf order := by
+  on_bad H i why wf order := by
     iintro ⟨Hl, HC⟩
-    imod C.on_bad H i wf order $$ HC with HC
-    imod monoListAuthOwn_update_app [.bad i] $$ Hl with ⟨Hl, -⟩
+    imod C.on_bad H i why wf order $$ HC with HC
+    imod monoListAuthOwn_update_app [.bad i why] $$ Hl with ⟨Hl, -⟩
     imodintro
     iframe Hl HC
-  on_refuse H i wf order hb := by
+  on_refuse H i why wf order hb := by
     iintro ⟨Hl, HC⟩
-    imod C.on_refuse H i wf order hb $$ HC with HC
-    imod monoListAuthOwn_update_app [.resp i .badRequest] $$ Hl with ⟨Hl, -⟩
+    imod C.on_refuse H i why wf order hb $$ HC with HC
+    imod monoListAuthOwn_update_app [.resp i (.refusal why)] $$ Hl with ⟨Hl, -⟩
     imodintro
     iframe Hl HC
 

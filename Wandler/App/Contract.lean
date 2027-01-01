@@ -306,11 +306,11 @@ def Contract.ofApp : Contract GF where
     imod Hdone with ⟨HC, -⟩
     imodintro
     iexact HC
-  on_bad H i wf := by
+  on_bad H i why wf := by
     iintro HC
-    ihave Hdone : iprop(|={⊤ ∖ ↑httpN}=> (ghostVar names.history (1 : Qp).half (H ++ [.bad i]) ∗
+    ihave Hdone : iprop(|={⊤ ∖ ↑httpN}=> (ghostVar names.history (1 : Qp).half (H ++ [.bad i why]) ∗
       A.isApp names) ∗ True) $$ [HC]
-    · iapply A.event names H (.bad i) iprop(True) iprop(True) ?_ $$ HC []
+    · iapply A.event names H (.bad i why) iprop(True) iprop(True) ?_ $$ HC []
       · intro log Hdom
         iintro HM -
         imodintro
@@ -319,17 +319,17 @@ def Contract.ofApp : Contract GF where
         isplitr
         · itrivial
         ipureintro
-        exact ⟨fun trace state run _ => .malformedArrives i run, fun j hj =>
+        exact ⟨fun trace state run _ => .refusedArrives i why run, fun j hj =>
           let ⟨r', h'⟩ := Hdom j hj; ⟨r', List.mem_append_left _ h'⟩⟩
       · itrivial
     imod Hdone with ⟨HC, -⟩
     imodintro
     iexact HC
-  on_refuse H i wf hb := by
+  on_refuse H i why wf hb := by
     iintro HC
     ihave Hdone : iprop(|={⊤ ∖ ↑httpN}=> (ghostVar names.history (1 : Qp).half
-      (H ++ [.resp i .badRequest]) ∗ A.isApp names) ∗ True) $$ [HC]
-    · iapply A.event names H (.resp i .badRequest) iprop(True) iprop(True) ?_ $$ HC []
+      (H ++ [.resp i (.refusal why)]) ∗ A.isApp names) ∗ True) $$ [HC]
+    · iapply A.event names H (.resp i (.refusal why)) iprop(True) iprop(True) ?_ $$ HC []
       · intro log Hdom
         iintro HM -
         imodintro
@@ -338,7 +338,7 @@ def Contract.ofApp : Contract GF where
         isplitr
         · itrivial
         ipureintro
-        exact ⟨fun trace state run hT => .malformedRefused run (by rw [hT]; exact hb), fun j hj =>
+        exact ⟨fun trace state run hT => .refusalLeaves run (by rw [hT]; exact hb), fun j hj =>
           let ⟨r', h'⟩ := Hdom j hj; ⟨r', List.mem_append_left _ h'⟩⟩
       · itrivial
     imod Hdone with ⟨HC, -⟩
@@ -376,13 +376,13 @@ theorem App.start :
 
 /-- The main theorem: at any moment, the HTTP history computed from the network's record is
 well-formed, and the model `A` produces it. -/
-theorem ofApp_good (networkHistory : List NetEvent) :
-    ⊢ httpInv (GF := GF) (Contract.ofApp A names).toOrdered -∗
+theorem ofApp_good (limits : Limits) (networkHistory : List NetEvent) :
+    ⊢ httpInv (GF := GF) limits (Contract.ofApp A names).toOrdered -∗
       A.isApp names -∗
       tcpHalf (extGlobalGS tcpExt) networkHistory ={⊤, ∅}=∗
-      ⌜Wf (httpOf networkHistory) ∧ A.Produces (httpOf networkHistory)⌝ := by
+      ⌜Wf (httpOf limits networkHistory) ∧ A.Produces (httpOf limits networkHistory)⌝ := by
   iintro #Hinv #Happ Hnet
-  iapply httpInv_good _ A.Produces ∅ networkHistory $$ Hinv [] Hnet
+  iapply httpInv_good limits _ A.Produces ∅ networkHistory $$ Hinv [] Hnet
   rw [Contract.toOrdered_inv, ofApp_inv]
   iintro ⟨>Hh, -⟩
   unfold App.isApp

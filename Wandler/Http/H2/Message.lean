@@ -166,8 +166,8 @@ structure Supported (request : Request) : Prop where
   without either, with several `Host` fields, or with one that is no host. HTTP/1.1 does not (RFC
   9112, 3.2), and a handler relies on it. -/
   host : ∃ value, Fields.values request.fields (ascii "host") = [value] ∧ Rfc9110.host value
-  /-- The content has at most `maxBody` octets. -/
-  body : request.body.length ≤ maxBody
+  /-- The content has at most `Limits.default.body` octets. -/
+  body : request.body.length ≤ Limits.default.body
 
 /-- 8.1: "Trailers MUST NOT include pseudo-header fields (Section 8.3). An endpoint that receives
 pseudo-header fields in trailers MUST treat the request or response as malformed". A server may

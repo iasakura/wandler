@@ -17,7 +17,7 @@ if !ok {
 }
 wandler.Serve(l, wandler.HandlerFunc(func(w *wandler.ResponseWriter, r *wandler.Request) {
 	w.Write("Hello from " + r.Target + "\n")
-}))
+}), wandler.Config{})
 ```
 
 ## The idea
@@ -69,6 +69,7 @@ of these relations that Wandler supports.
 |---|---|
 | Where a message ends does not depend on how TCP cuts the stream (`parse_append_done`, `parse_append_bad`) | proved |
 | The parsers read exactly the requests of RFC 9112 that Wandler supports, and the responses that the specification understands (`parseRequest_done`, `parseRequest_bad`, `parseResponse_done` in `Wandler/Http/Agree.lean`); what the server writes for a response is that response, by the RFC (`render_isResponse`) | proved |
+| A request that a server with larger limits would serve is refused with 431 or 413, and only if one of the limits that the answer names is in its way (`parseRequest_why` in `Wandler/Http/Agree.lean`) | proved |
 | A message of RFC 9112 is read in one way: its bytes have one syntax tree, and a message that says where it ends is not the start of another (`isRequest_unique`, `isRequest_prefix`, `isResponse_unique`, `isResponse_prefix` in `Wandler/Http/Unique.lean`) | proved |
 | A response the framework writes, with the header fields the handler added, reads back as itself, with a `Content-Type` where the handler chose none (`parseResponse_render`) | proved |
 | A response has one `Date` field, the time that the clock showed, in the format of RFC 9110 (`render_date` in `Wandler/Http/DateAgree.lean`, `httpDate_imfFixdate` in `Wandler/Http/DateFacts.lean`) | proved |
@@ -126,7 +127,7 @@ operational semantics of Go, `httpOf` reads the HTTP history off the bytes recei
 ```lean
 theorem plan_needs_alice (execution : Execution program history threads machine)
     {before after : List Event} {requestId : ReqId} {response : Response}
-    (sent : httpOf history = before ++ .resp requestId response :: after)
+    (sent : httpOf Limits.default history = before ++ .resp requestId response :: after)
     (shown : response.body = ascii "The plan is secret.\n") :
     ∃ (loginId : ReqId) (login : Wandler.Request), .req loginId login ∈ before ∧
       login.method = ascii "POST" ∧
@@ -195,14 +196,27 @@ section of `Wandler/Examples/DocsSnapServer.lean`. For the clock, read `Wandler/
 
 The HTTP is a subset of HTTP/1.1, and of HTTP/1.0 without `Connection: keep-alive`: the body of a
 request has a `Content-Length` or is chunked, and any other `Transfer-Encoding` and `CONNECT` get a
-400. Chunk extensions and trailer fields are checked and dropped: a handler does not see them. A
-chunked body has at most 1 MiB of data and 1 MiB of everything else. `Supported` in
-`Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers cannot stream a
-response, and `Content-Length`, `Connection` and `Date` are the server's to write. A handler cannot
-add `Keep-Alive`, `Proxy-Connection`, `TE` or `Upgrade` either, which HTTP/2 does not allow in a
-response: so there is no change to another protocol, and no complete 426. The names of the fields
-that a handler adds are kept and sent in lower case. A `Mux` answers 405 to a `HEAD` request where
-there is only a route for `GET`.
+400. Chunk extensions and trailer fields are checked and dropped: a handler does not see them.
+`Supported` in `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers
+cannot stream a response, and `Content-Length`, `Connection` and `Date` are the server's to write. A
+handler cannot add `Keep-Alive`, `Proxy-Connection`, `TE` or `Upgrade` either, which HTTP/2 does not
+allow in a response: so there is no change to another protocol, and no complete 426. The names of the
+fields that a handler adds are kept and sent in lower case. A `Mux` answers 405 to a `HEAD` request
+where there is only a route for `GET`.
+
+The third argument of `Serve` is a `wandler.Config` (`config.go`), in which a program may choose
+limits. `wandler.Config{}` has the defaults: a head of at most 64 KiB, a body of at most 1 MiB, and at
+most 1 MiB of a chunked body that is not its data. A longer head is answered with 431, a longer body
+with 413, and bytes that are not a request with 400, and then the connection is closed. A handler does
+not see them. Which bytes are a request that is served depends on these three limits, so they are an
+argument of `httpOf` (`Limits` in `Wandler/Http/Message.lean`), and the theorems about a program name
+its limits.
+
+A client of HTTP/1.1 that sends `Expect: 100-continue` may wait before it sends the body. The server
+tells it to go on, with `100 Continue`, when it has read the head and the body has not arrived. This
+is not the answer to the request, so it is no event of `httpOf`; at any other place it is bytes that
+the server may not send. That the server does send it is tested, not proved. Any other expectation is
+ignored, and a handler cannot answer before the body has arrived.
 
 A response has the type `text/plain; charset=utf-8` if the handler adds no `Content-Type`, and is not
 a 204 or a 304: the server does not guess the type from the body. A handler that writes HTML has to
@@ -214,10 +228,10 @@ of the theorems do not have the date. A clock that shows a time before 1970 or a
 The server disconnects a client that sends nothing for a minute, or takes no data of a response for
 a minute, or has not sent a whole request five minutes after it connected or after the response
 before. It serves 1000 connections at once, and other clients wait until one of them ends, so 1000
-clients that send nothing can keep others waiting for a minute. These limits are constants, in
-`wandler.go` and `tcp/internal/limit/`. All theorems are about safety: a server that never answers
-satisfies them. So they hold whatever the limits are, and none says that the server keeps them;
-tests do.
+clients that send nothing can keep others waiting for a minute. The five minutes and the 1000
+connections are defaults, and a `Config` may have others. The limits of a minute are constants
+(`tcp/internal/limit/`). All theorems are about safety: a server that never answers satisfies them.
+So they hold whatever these limits are, and none says that the server keeps them; tests do.
 
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
 request, answers the requests that have begun to arrive, and returns. The limits above hold for the

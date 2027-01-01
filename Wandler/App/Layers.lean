@@ -288,14 +288,14 @@ theorem Simulation.run {trace : List (TraceItem lower)} {state : lower.State}
         trivial⟩
     rw [httpEvents_append, httpEvents_append, events]
     rfl
-  | malformedArrives requestId _ ih =>
+  | refusedArrives requestId why _ ih =>
     obtain ⟨upperTrace, upperState, upperPending, upperRun, states, events, pending⟩ := ih coming
-    refine ⟨_, _, _, upperRun.malformedArrives requestId, states, ?_, pending⟩
+    refine ⟨_, _, _, upperRun.refusedArrives requestId why, states, ?_, pending⟩
     rw [httpEvents_append, httpEvents_append, events]
     rfl
-  | malformedRefused _ arrived ih =>
+  | refusalLeaves _ arrived ih =>
     obtain ⟨upperTrace, upperState, upperPending, upperRun, states, events, pending⟩ := ih coming
-    refine ⟨_, _, _, upperRun.malformedRefused (events ▸ arrived), states, ?_, pending⟩
+    refine ⟨_, _, _, upperRun.refusalLeaves (events ▸ arrived), states, ?_, pending⟩
     rw [httpEvents_append, httpEvents_append, events]
     rfl
   | environmentActs _ change ih =>

@@ -1,13 +1,5 @@
 package wandler
 
-// Limits on a request; larger ones are refused. They are maxHead, maxBody and maxOverhead in
-// Wandler/Http/Message.lean.
-const (
-	maxHead     uint64 = 65536
-	maxBody     uint64 = 1048576
-	maxOverhead uint64 = 1048576 // the bytes of a chunked body that are not its data
-)
-
 // A Field is a header field.
 type Field struct {
 	Name  string
@@ -27,47 +19,61 @@ type Request struct {
 	RemoteAddr string
 }
 
-// Verdicts of requestReader.
+// Verdicts of requestReader. Those that refuse what has arrived, whatever follows it, are the status
+// of the response.
 const (
-	needMore uint64 = 0 // undecided: a prefix of a request
-	refused  uint64 = 1 // not a request, whatever follows
-	complete uint64 = 2
+	needMore    uint64 = 0 // undecided: a prefix of a request
+	complete    uint64 = 2
+	malformed   uint64 = 400 // not a request
+	bodyTooLong uint64 = 413 // the body exceeds MaxBody or MaxOverhead
+	headTooLong uint64 = 431 // the head exceeds MaxHead
 )
 
+// refusal is the body of the response with this verdict as its status.
+func refusal(verdict uint64) string {
+	if verdict == headTooLong {
+		return "Request Header Fields Too Large\n"
+	}
+	if verdict == bodyTooLong {
+		return "Content Too Large\n"
+	}
+	return "Bad Request\n"
+}
+
 // parseHead reads the start line and the fields. It returns a request without a body, and how
-// the body is delimited: by its length, or by the chunked transfer coding.
-func parseHead(head string) (*Request, uint64, bool, bool) {
+// the body is delimited, as bodyLength does.
+func parseHead(head string) (*Request, string, bool, bool) {
 	line, rest, more, ok := cutLine(head)
 	if !ok {
-		return nil, 0, false, false
+		return nil, "", false, false
 	}
 	method, target, proto, ok := parseRequestLine(line)
 	if !ok {
-		return nil, 0, false, false
+		return nil, "", false, false
 	}
 	var fields []Field
 	for more {
 		line, rest, more, ok = cutLine(rest)
 		if !ok {
-			return nil, 0, false, false
+			return nil, "", false, false
 		}
 		f, ok := parseField(line)
 		if !ok {
-			return nil, 0, false, false
+			return nil, "", false, false
 		}
 		fields = append(fields, f)
 	}
 	// Only HTTP/1.1 has transfer codings.
-	length, chunked, ok := bodyLength(fields)
+	digits, chunked, ok := bodyLength(fields)
 	if !ok || chunked && proto != "HTTP/1.1" {
-		return nil, 0, false, false
+		return nil, "", false, false
 	}
 	// One Host at most, and in HTTP/1.1 one at least. Without a Host, host is "", which is valid.
 	host, hosts := lookup(fields, "host")
 	if hosts > 1 || !isHostPort(host) || hosts == 0 && proto != "HTTP/1.0" {
-		return nil, 0, false, false
+		return nil, "", false, false
 	}
-	return &Request{Method: method, Target: target, Fields: fields, Proto: proto}, length, chunked, true
+	return &Request{Method: method, Target: target, Fields: fields, Proto: proto}, digits, chunked, true
 }
 
 // cutLine cuts s at the first CRLF. more says whether there was one; ok is false if the line
@@ -155,52 +161,63 @@ func lookup(fields []Field, name string) (string, uint64) {
 }
 
 // bodyLength says how the body is delimited: by its length, from Content-Length, or, if chunked
-// is true, by the one transfer coding "chunked". Fields that could disagree are refused, not
-// reconciled: two Content-Length fields, or a Content-Length with a Transfer-Encoding.
-func bodyLength(fields []Field) (uint64, bool, bool) {
+// is true, by the one transfer coding "chunked". The length is in decimal digits, and "" if there is
+// no body. Fields that could disagree are refused, not reconciled: two Content-Length fields, or a
+// Content-Length with a Transfer-Encoding.
+func bodyLength(fields []Field) (string, bool, bool) {
 	coding, codings := lookup(fields, "transfer-encoding")
 	value, lengths := lookup(fields, "content-length")
 	if codings != 0 {
 		if codings != 1 || !equalLower(coding, "chunked") || lengths != 0 {
-			return 0, false, false
+			return "", false, false
 		}
-		return 0, true, true
+		return "", true, true
 	}
 	if lengths == 0 {
-		return 0, false, true
+		return "", false, true
 	}
-	if lengths != 1 || value == "" {
-		return 0, false, false
+	if lengths != 1 || value == "" || !isDigits(value) {
+		return "", false, false
 	}
-	n := uint64(0)
-	for i := uint64(0); i < uint64(len(value)); i++ {
-		if value[i] < '0' || value[i] > '9' {
-			return 0, false, false
-		}
-		n = n*10 + uint64(value[i]-'0')
-		if n > maxBody {
-			return 0, false, false
-		}
-	}
-	return n, false, true
+	return value, false, true
 }
 
-// chunkSize returns the size in the first line of a chunk (RFC 9112, section 7.1): hexadecimal
-// digits, possibly with chunk extensions after them. It returns false if the line is not valid, or
-// the size is more than maxBody.
-func chunkSize(line string) (uint64, bool) {
-	end := uint64(len(line))
+// parseLength returns the number with these decimal digits, or false if it is more than limit.
+func parseLength(digits string, limit uint64) (uint64, bool) {
 	n := uint64(0)
+	for i := uint64(0); i < uint64(len(digits)); i++ {
+		digit := uint64(digits[i] - '0')
+		if digit > limit || n > (limit-digit)/10 {
+			return 0, false // n*10 + digit is more than limit, and may be more than a uint64 can hold
+		}
+		n = n*10 + digit
+	}
+	return n, true
+}
+
+// chunkSize returns the size in the first line of a chunk (RFC 9112, section 7.1), in hexadecimal
+// digits. Chunk extensions may follow it. It returns false if the line is not valid.
+func chunkSize(line string) (string, bool) {
+	end := uint64(len(line))
 	i := uint64(0)
 	for i < end && isHex(line[i]) {
-		n = n*16 + hexValue(line[i])
-		if n > maxBody {
-			return 0, false
-		}
 		i++
 	}
 	if i == 0 || !isChunkExt(line[i:]) {
-		return 0, false
+		return "", false
+	}
+	return line[:i], true
+}
+
+// parseSize returns the number with these hexadecimal digits, or false if it is more than limit.
+func parseSize(digits string, limit uint64) (uint64, bool) {
+	n := uint64(0)
+	for i := uint64(0); i < uint64(len(digits)); i++ {
+		digit := hexValue(digits[i])
+		if digit > limit || n > (limit-digit)/16 {
+			return 0, false // as in parseLength
+		}
+		n = n*16 + digit
 	}
 	return n, true
 }
@@ -229,6 +246,23 @@ func wantsClose(r *Request) bool {
 	}
 	return false
 }
+
+// expectsContinue says whether the client may wait for continueResponse before it sends the body of
+// r. In HTTP/1.0 no client may, whatever its fields say (RFC 9110, section 10.1.1).
+func expectsContinue(r *Request) bool {
+	if r.Proto != "HTTP/1.1" {
+		return false
+	}
+	for _, f := range r.Fields {
+		if equalLower(f.Name, "expect") && equalLower(f.Value, "100-continue") {
+			return true
+		}
+	}
+	return false
+}
+
+// continueResponse asks the client for the body of its request. The response comes after it.
+const continueResponse = "HTTP/1.1 100 Continue\r\n\r\n"
 
 // equalLower says whether s in lower case is lower.
 func equalLower(s string, lower string) bool {

@@ -53,7 +53,7 @@ func main() {
 		waitAnHour()
 		d.expire()
 	}()
-	wandler.Serve(l, d)
+	wandler.Serve(l, d, wandler.Config{})
 }
 
 // The rest is trusted: its model is in Wandler/TrustedCode.

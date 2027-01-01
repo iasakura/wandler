@@ -35,7 +35,7 @@ func main() {
 		waitForSignal()
 		tcp.CloseListener(l)
 	}()
-	wandler.Serve(l, docs.New(newToken, passwords, contents, readers))
+	wandler.Serve(l, docs.New(newToken, passwords, contents, readers), wandler.Config{})
 }
 
 // newToken returns 128 random bits in hexadecimal.

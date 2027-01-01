@@ -189,7 +189,8 @@ theorem wp_waitAnHour :
 
 theorem wp_main :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.expiry ∗
-        httpInv (Contract.ofApp documentApp names).toOrdered.onWire ∗ documentApp.isApp names ∗
+        httpInv Limits.default (Contract.ofApp documentApp names).toOrdered.onWire ∗
+        documentApp.isApp names ∗
         documentApp.modelState names .shown }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -225,8 +226,9 @@ theorem wp_main :
     wp_apply wp_expire names d $$ [$Hpkg $Hdocument]
     itrivial
   wp_apply wandler.wp_Serve (Contract.ofApp documentApp names).toOrdered l
-    (interface.mk (go.PointerType document.ty) #d) $$ []
-  · iframe #
+    (interface.mk (go.PointerType document.ty) #d) _ $$ []
+  · rw [limitsOf_zero]
+    iframe #
     rw [Contract.toOrdered_pre, Contract.toOrdered_post]
     iapply isDocument_isHandler names d $$ [] Hdocument
     iPkgInit
@@ -291,7 +293,7 @@ def program : Expr :=
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
 theorem wp_program :
-    ⊢@{IProp GF} httpInv (Contract.ofApp documentApp names).toOrdered.onWire -∗
+    ⊢@{IProp GF} httpInv Limits.default (Contract.ofApp documentApp names).toOrdered.onWire -∗
       documentApp.isApp names -∗ documentApp.modelState names .shown -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ Hstate Hgs
@@ -320,9 +322,10 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : Execution program history threads machine) :
-    (Wf (httpOf history) ∧ documentApp.ProducesOnWire (httpOf history)) ∧
+    (Wf (httpOf Limits.default history) ∧
+      documentApp.ProducesOnWire (httpOf Limits.default history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
-  refine documentApp.adequacy program (fun {hG} names sameContext => ?_) execution
+  refine documentApp.adequacy Limits.default program (fun {hG} names sameContext => ?_) execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
   cases sameContext
   letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
@@ -331,8 +334,10 @@ theorem program_adequate (execution : Execution program history threads machine)
 /-- What clients see is what the framework promises to every application (`Wf`), the order of
 HTTP/1.1 (`InOrder`) and what the model allows (`App.ProducesOnWire`). -/
 theorem program_correct (execution : Execution program history threads machine) :
-    Wf (httpOf history) ∧ InOrder (httpOf history) ∧ documentApp.ProducesOnWire (httpOf history) :=
-  ⟨(program_adequate execution).1.1, inOrder_httpOf history, (program_adequate execution).1.2⟩
+    Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧
+      documentApp.ProducesOnWire (httpOf Limits.default history) :=
+  ⟨(program_adequate execution).1.1, inOrder_httpOf Limits.default history,
+    (program_adequate execution).1.2⟩
 
 theorem program_safe (execution : Execution program history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
@@ -344,7 +349,7 @@ body. -/
 theorem gone_for_good (execution : Execution program history threads machine)
     {beforeResponse between afterArrival later : List Event}
     {goneId laterId : ReqId} {laterRequest : Wandler.Request} {gone response : Response}
-    (order : httpOf history = beforeResponse ++ .resp goneId gone :: (between ++
+    (order : httpOf Limits.default history = beforeResponse ++ .resp goneId gone :: (between ++
       .req laterId laterRequest :: (afterArrival ++ .resp laterId response :: later)))
     (isGone : gone.status = 410) :
     response = Response.onWire laterRequest.method { status := 410, body := ascii "Gone\n" } := by
@@ -372,10 +377,10 @@ theorem gone_for_good (execution : Execution program history threads machine)
 one that the server adds (`defaultType`): the handler says none. -/
 theorem gone_for_good_of_no_head (execution : Execution program history threads machine)
     (noHead : ∀ (i : ReqId) (request : Wandler.Request),
-      .req i request ∈ httpOf history → request.method ≠ ascii "HEAD")
+      .req i request ∈ httpOf Limits.default history → request.method ≠ ascii "HEAD")
     {beforeResponse between afterArrival later : List Event}
     {goneId laterId : ReqId} {laterRequest : Wandler.Request} {gone response : Response}
-    (order : httpOf history = beforeResponse ++ .resp goneId gone :: (between ++
+    (order : httpOf Limits.default history = beforeResponse ++ .resp goneId gone :: (between ++
       .req laterId laterRequest :: (afterArrival ++ .resp laterId response :: later)))
     (isGone : gone.status = 410) :
     response = { status := 410, fields := [Wandler.defaultType], body := ascii "Gone\n" } := by

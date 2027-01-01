@@ -79,7 +79,7 @@ func start(t *testing.T, newToken func() string, stop func()) (*flaky, func(meth
 	db.Set("contents", "plan", "the plan")
 	db.Set("readers/plan", "alice", "")
 	kv.Use(db)
-	go wandler.Serve(tcp.AddListener(l), docsdb.New(newToken, stop))
+	go wandler.Serve(tcp.AddListener(l), docsdb.New(newToken, stop), wandler.Config{})
 	return db, func(method, path, token, body string) (int, string, string) {
 		t.Helper()
 		req, err := http.NewRequest(method, "http://"+l.Addr().String()+path, strings.NewReader(body))

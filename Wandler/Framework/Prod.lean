@@ -34,16 +34,16 @@ def Contract.prod (C D : Contract GF) : Contract GF where
     imod D.on_resp H i r v wf hr $$ HD Hp' with HD
     imodintro
     iframe HC HD
-  on_bad H i wf := by
+  on_bad H i why wf := by
     iintro ⟨HC, HD⟩
-    imod C.on_bad H i wf $$ HC with HC
-    imod D.on_bad H i wf $$ HD with HD
+    imod C.on_bad H i why wf $$ HC with HC
+    imod D.on_bad H i why wf $$ HD with HD
     imodintro
     iframe HC HD
-  on_refuse H i wf hb := by
+  on_refuse H i why wf hb := by
     iintro ⟨HC, HD⟩
-    imod C.on_refuse H i wf hb $$ HC with HC
-    imod D.on_refuse H i wf hb $$ HD with HD
+    imod C.on_refuse H i why wf hb $$ HC with HC
+    imod D.on_refuse H i why wf hb $$ HD with HD
     imodintro
     iframe HC HD
 
@@ -71,16 +71,16 @@ def OrderedContract.prod (C D : OrderedContract GF) : OrderedContract GF where
     imod D.on_resp H i r v wf order hr $$ HD Hp' with HD
     imodintro
     iframe HC HD
-  on_bad H i wf order := by
+  on_bad H i why wf order := by
     iintro ⟨HC, HD⟩
-    imod C.on_bad H i wf order $$ HC with HC
-    imod D.on_bad H i wf order $$ HD with HD
+    imod C.on_bad H i why wf order $$ HC with HC
+    imod D.on_bad H i why wf order $$ HD with HD
     imodintro
     iframe HC HD
-  on_refuse H i wf order hb := by
+  on_refuse H i why wf order hb := by
     iintro ⟨HC, HD⟩
-    imod C.on_refuse H i wf order hb $$ HC with HC
-    imod D.on_refuse H i wf order hb $$ HD with HD
+    imod C.on_refuse H i why wf order hb $$ HC with HC
+    imod D.on_refuse H i why wf order hb $$ HD with HD
     imodintro
     iframe HC HD
 

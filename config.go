@@ -1,0 +1,58 @@
+package wandler
+
+// A Config holds what a program chooses for a server. A field that is 0 stands for its default, so
+// Config{} is a server with all defaults.
+type Config struct {
+	// Limits on a request. A request that exceeds one of them is refused.
+
+	// MaxHead is the length of the longest head, in bytes: the start line, the header fields and the
+	// empty line after them. The default is 65536 (64 KiB).
+	MaxHead uint64
+	// MaxBody is the length of the longest body, in bytes, without its transfer coding. The default is
+	// 1048576 (1 MiB). A handler is called when the whole body has arrived, and until then the server
+	// keeps it in memory.
+	MaxBody uint64
+	// MaxOverhead is the largest number of bytes of a chunked body that are not its data: the sizes of
+	// the chunks, chunk extensions, trailer fields and CRLFs. The default is 1048576 (1 MiB). The
+	// server does not keep them, except for the line that is arriving.
+	MaxOverhead uint64
+
+	// Limits on clients, which package tcp keeps. Package limit in tcp/internal has those on a single
+	// Read or Write, which are constants.
+
+	// MaxConns is how many connections of one call of Serve are open at most. Other clients wait
+	// until one of them ends. The default is 1000. Each connection may hold a request of the size that
+	// MaxHead, MaxBody and MaxOverhead allow.
+	MaxConns uint64
+	// RequestSeconds is how many seconds the server waits for a whole request, from the start of the
+	// connection or the end of the response before it. The default is 300.
+	RequestSeconds uint64
+}
+
+// The defaults of the limits on a request are those of Limits in Wandler/Http/Message.lean.
+const (
+	defaultMaxHead        uint64 = 65536
+	defaultMaxBody        uint64 = 1048576
+	defaultMaxOverhead    uint64 = 1048576
+	defaultMaxConns       uint64 = 1000
+	defaultRequestSeconds uint64 = 300
+)
+
+// withDefaults returns config with each 0 replaced by the default that it stands for.
+func (config Config) withDefaults() Config {
+	return Config{
+		MaxHead:        orDefault(config.MaxHead, defaultMaxHead),
+		MaxBody:        orDefault(config.MaxBody, defaultMaxBody),
+		MaxOverhead:    orDefault(config.MaxOverhead, defaultMaxOverhead),
+		MaxConns:       orDefault(config.MaxConns, defaultMaxConns),
+		RequestSeconds: orDefault(config.RequestSeconds, defaultRequestSeconds),
+	}
+}
+
+// orDefault returns value, or byDefault if value is 0.
+func orDefault(value uint64, byDefault uint64) uint64 {
+	if value == 0 {
+		return byDefault
+	}
+	return value
+}

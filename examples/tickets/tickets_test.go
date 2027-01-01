@@ -21,7 +21,7 @@ func start(t *testing.T, newTicket func() string, lifetime time.Duration) func(m
 	if err != nil {
 		t.Fatal(err)
 	}
-	go wandler.Serve(tcp.AddListener(l), tickets.New(newTicket, lifetime))
+	go wandler.Serve(tcp.AddListener(l), tickets.New(newTicket, lifetime), wandler.Config{})
 	return func(method, path, ticket string) (int, string) {
 		t.Helper()
 		req, err := http.NewRequest(method, "http://"+l.Addr().String()+path, nil)

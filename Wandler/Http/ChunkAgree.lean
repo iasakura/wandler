@@ -1,6 +1,6 @@
 /-
-The parser's reading of a chunked body is that of RFC 9112, 7.1, for bodies within the limits
-`maxBody` and `maxOverhead`: `readChunks_iff`.
+The parser's reading of a chunked body is that of RFC 9112, 7.1, for bodies within
+the limits: `readChunks_iff`.
 -/
 module
 
@@ -198,8 +198,9 @@ theorem readTrailersFuel_iff {fuel left : Nat} {body bs data rest : Bytes} (hf :
 
 /-- `readChunksFuel` reads the chunked bodies of RFC 9112 whose data, with the data `body` of the
 chunks before, has at most `maxBody` bytes, and that have at most `left` other bytes. -/
-theorem readChunksFuel_iff {fuel left : Nat} {body bs data rest : Bytes} (hf : bs.length < fuel) :
-    readChunksFuel fuel left body bs = .done data rest ↔
+theorem readChunksFuel_iff {maxBody fuel left : Nat} {body bs data rest : Bytes}
+    (hf : bs.length < fuel) :
+    readChunksFuel maxBody fuel left body bs = .done data rest ↔
       ∃ (bytes : Bytes) (chunks : List Chunk) (last : LastChunk) (trailers : List Field),
         bs = bytes ++ rest ∧ IsChunkedBody bytes (.chunked chunks last trailers) ∧
         data = body ++ chunks.flatMap Chunk.data ∧ (chunks = [] ∨ data.length ≤ maxBody) ∧
@@ -336,8 +337,8 @@ theorem readChunksFuel_iff {fuel left : Nat} {body bs data rest : Bytes} (hf : b
 
 /-- `readChunks` reads the chunked bodies of RFC 9112 with at most `maxBody` bytes of data and at
 most `left` other bytes. -/
-theorem readChunks_iff {left : Nat} {bs data rest : Bytes} :
-    readChunks left [] bs = .done data rest ↔
+theorem readChunks_iff {maxBody left : Nat} {bs data rest : Bytes} :
+    readChunks maxBody left [] bs = .done data rest ↔
       ∃ (bytes : Bytes) (body : Body),
         bs = bytes ++ rest ∧ IsChunkedBody bytes body ∧ body.data = data ∧
         data.length ≤ maxBody ∧ bytes.length ≤ data.length + left := by

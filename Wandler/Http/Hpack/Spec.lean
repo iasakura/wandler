@@ -203,7 +203,7 @@ def maxTable : Nat := 4096
 
 /-- The largest size of the fields of one block, together. The length of the block is no limit for
 it: one octet can stand for an entry of the table with 4064 octets, so a block of 16 KB could have
-more than 60 MB of fields. The number is that of `maxHead`, the limit for HTTP/1.1. -/
+more than 60 MB of fields. The number is that of `Limits.default.head`, for HTTP/1.1. -/
 def maxList : Nat := 65536
 
 /-- What the decoder accepts: every block that the RFC allows, if its fields are not too large.

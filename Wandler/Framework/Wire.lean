@@ -63,7 +63,7 @@ theorem wire_nil : wire [] = [] := rfl
 /-- The same kind of event, about the same request. -/
 def sameKind : Event → Event → Prop
   | .req i r, .req j r' => i = j ∧ r = r'
-  | .bad i, .bad j => i = j
+  | .bad i why, .bad j why' => i = j ∧ why = why'
   | .resp i _, .resp j _ => i = j
   | .junk i, .junk j => i = j
   | _, _ => False
@@ -105,7 +105,8 @@ theorem mem_wire_req {H : List Event} {i : ReqId} {r : Request} :
     rw [wire_snoc, List.mem_append, List.mem_append, ih]
     cases e <;> simp [wireEvent]
 
-theorem mem_wire_bad {H : List Event} {i : ReqId} : .bad i ∈ wire H ↔ .bad i ∈ H := by
+theorem mem_wire_bad {H : List Event} {i : ReqId} {why : Refusal} :
+    .bad i why ∈ wire H ↔ .bad i why ∈ H := by
   induction H using snocInduction with
   | nil => exact Iff.rfl
   | snoc H e ih =>
@@ -182,25 +183,26 @@ theorem methodIn_req {H : List Event} (wf : Wf H) {i : ReqId} {r : Request} (h :
     simp only
     rw [req_unique wf h hmem]
 
-theorem methodIn_bad {H : List Event} (wf : Wf H) {i : ReqId} (h : .bad i ∈ H) :
+theorem methodIn_bad {H : List Event} (wf : Wf H) {i : ReqId} {why : Refusal} (h : .bad i why ∈ H) :
     methodIn H i = [] := by
   rw [methodIn_eq]
   cases hf : requestIn H i with
   | none => rfl
   | some e =>
     obtain ⟨r', rfl, hmem⟩ := requestIn_some hf
-    exact absurd h (not_bad_of_req wf hmem)
+    exact absurd h (not_bad_of_req wf hmem why)
 
 /-- The response to a request, on the wire. -/
 theorem wire_resp {H : List Event} (wf : Wf H) {i : ReqId} {r : Request} (h : .req i r ∈ H)
     (v : Response) : wire (H ++ [.resp i v]) = wire H ++ [.resp i (v.onWire r.method)] := by
   rw [wire_snoc, wireEvent, methodIn_req wf h]
 
-/-- The answer to bytes that are not a request, on the wire. -/
-theorem wire_refuse {H : List Event} (wf : Wf H) {i : ReqId} (h : .bad i ∈ H) :
-    wire (H ++ [.resp i .badRequest]) = wire H ++ [.resp i .badRequest] := by
+/-- The answer to bytes that are refused, on the wire. -/
+theorem wire_refuse {H : List Event} (wf : Wf H) {i : ReqId} {why : Refusal}
+    (h : .bad i why ∈ H) :
+    wire (H ++ [.resp i (.refusal why)]) = wire H ++ [.resp i (.refusal why)] := by
   rw [wire_snoc, wireEvent, methodIn_bad wf h,
-    show Response.badRequest.onWire [] = .badRequest by decide]
+    show (Response.refusal why).onWire [] = .refusal why by cases why <;> decide]
 
 /-! ### From the history on the wire back to what handlers answered -/
 
@@ -344,25 +346,25 @@ def OrderedContract.onWire (C : OrderedContract GF) : OrderedContract GF where
     iexists H' ++ [.resp i v']
     iframe HC
     ipureintro; rfl
-  on_bad H i wf order := by
+  on_bad H i why wf order := by
     iintro ⟨%H', HC, %e⟩
     subst e
-    have snoc : wire (H' ++ [.bad i]) = wire H' ++ [.bad i] := wire_snoc _ _
+    have snoc : wire (H' ++ [.bad i why]) = wire H' ++ [.bad i why] := wire_snoc _ _
     rw [← snoc] at wf order ⊢
-    imod C.on_bad H' i ((wf_wire _).1 wf) ((inOrder_wire _).1 order) $$ HC with HC
+    imod C.on_bad H' i why ((wf_wire _).1 wf) ((inOrder_wire _).1 order) $$ HC with HC
     imodintro
-    iexists H' ++ [.bad i]
+    iexists H' ++ [.bad i why]
     iframe HC
     ipureintro; rfl
-  on_refuse H i wf order hm := by
+  on_refuse H i why wf order hm := by
     iintro ⟨%H', HC, %e⟩
     subst e
-    have hm' : .bad i ∈ H' := mem_wire_bad.1 hm
+    have hm' : .bad i why ∈ H' := mem_wire_bad.1 hm
     have snoc := wire_refuse ((wf_wire _).1 ((wf_snoc _ _).1 wf).1) hm'
     rw [← snoc] at wf order ⊢
-    imod C.on_refuse H' i ((wf_wire _).1 wf) ((inOrder_wire _).1 order) hm' $$ HC with HC
+    imod C.on_refuse H' i why ((wf_wire _).1 wf) ((inOrder_wire _).1 order) hm' $$ HC with HC
     imodintro
-    iexists H' ++ [.resp i .badRequest]
+    iexists H' ++ [.resp i (.refusal why)]
     iframe HC
     ipureintro; rfl
 
