@@ -1,9 +1,10 @@
 /-
 The transactions of examples/shop/shop.go, as actions of the model of `Wandler/Examples/Shop.lean`.
 
-For each transaction there is a theorem that it `CommitsOwn` an action: if what it has read is still
-so in the database when it commits, the model permits the action then, with the result that the server
-goes on with, and the database holds the state after it. They are in plain Lean.
+For each transaction there is a theorem that it commits an action (`CommitsOwn`): if what it has
+read is still so in the database when it commits, the model permits the action then, with the result
+that the server goes on with, and the database holds the state after it. The proofs are in plain
+Lean.
 -/
 module
 
@@ -115,8 +116,8 @@ theorem commits_logout {token : Token} {session : Option (Option GoString)} {val
 
 /-! ## The tenant of a session -/
 
-/-- The transaction `txn` has written nothing, and has read that `tenant` is the tenant of the user who
-has the session `token`, if there is one. -/
+/-- The transaction `txn` has written nothing, and has read that `tenant` is the tenant of the user
+who has the session `token`, if there is one. -/
 structure ReadsTenant (settings : Settings) (txn : KvTxn) (token : Token)
     (tenant : Option TenantName) : Prop where
   writes : txn.writes = []
@@ -164,7 +165,8 @@ theorem Stores.order_of {store : KvStore} {state : State} (stores : Stores setti
     (stored : store !! (ascii "amounts/" ++ tenant, key) = some amount) :
     ∃ orderState : OrderState, state.orders !! (tenant, key) = some ⟨amount, orderState⟩ ∧
       store !! (ascii "states/" ++ tenant, key) = some orderState.text := by
-  obtain ⟨orderState, isText⟩ := stores.hasState (tenant := tenant) (key := key) (by rw [stored]; rfl)
+  obtain ⟨orderState, isText⟩ :=
+    stores.hasState (tenant := tenant) (key := key) (by rw [stored]; rfl)
   exact ⟨orderState, stores.order stored isText, isText⟩
 
 /-- The result of the action `read`, from what its transaction has read of the order. -/

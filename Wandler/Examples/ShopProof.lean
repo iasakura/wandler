@@ -4,10 +4,11 @@ invariant of the server, and the routes that only use the database.
 
 The server keeps nothing in memory. Nobody owns the state of the model: it is in an invariant with
 what the database holds (`ownInDatabase`), and `Shop.Stores` says how the two agree. Each handler
-takes its action at the step at which its transaction commits (`wp_commit`). A transaction that fails
-is an action with the result `unavailable`.
+takes its action at the step at which its transaction commits (`wp_commit`). If the transaction
+fails, the action has the result `unavailable`.
 
-The route `PUT /orders/{key}`, and the server as a whole, are in `Wandler/Examples/ShopOrderProof.lean`.
+The route `PUT /orders/{key}`, and the server as a whole, are in
+`Wandler/Examples/ShopOrderProof.lean`.
 -/
 module
 
@@ -121,9 +122,13 @@ theorem response_valid (result : Shop.Result)
     result.response.Valid := by
   cases result with
   | issued token => exact examples.docs.loggedIn_valid token (isToken token rfl)
-  | order found => exact ⟨⟨(by decide : 200 ≤ 200), (by decide : 200 ≤ 599), fun h => nomatch h⟩, fun _ h => nomatch h⟩
+  | order found =>
+    exact ⟨⟨(by decide : 200 ≤ 200), (by decide : 200 ≤ 599), fun h => nomatch h⟩,
+      fun _ h => nomatch h⟩
   | settled outcome => cases outcome <;> decide
-  | charge _ => exact ⟨⟨(by decide : 200 ≤ 202), (by decide : 202 ≤ 599), fun h => nomatch h⟩, fun _ h => nomatch h⟩
+  | charge _ =>
+    exact ⟨⟨(by decide : 200 ≤ 202), (by decide : 202 ≤ 599), fun h => nomatch h⟩,
+      fun _ h => nomatch h⟩
   | _ => decide
 
 theorem wp_forbid (w : Loc) :
@@ -133,7 +138,8 @@ theorem wp_forbid (w : Loc) :
   wp_auto
   wp_apply wp_ResponseWriter_WriteHeader w _ 403 (by omega) $$ [$Hw] as Hw
   wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-  rw [show Shop.Result.refused.response = { status := 403, body := [] ++ go!"Forbidden\n" } from rfl]
+  rw [show Shop.Result.refused.response =
+    { status := 403, body := [] ++ go!"Forbidden\n" } from rfl]
   iapply HΦ $$ Hw
 
 theorem wp_reject (w : Loc) :
@@ -153,7 +159,8 @@ theorem wp_unavailable (w : Loc) :
   wp_auto
   wp_apply wp_ResponseWriter_WriteHeader w _ 503 (by omega) $$ [$Hw] as Hw
   wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-  rw [show Shop.Result.unavailable.response = { status := 503, body := [] ++ go!"Service Unavailable\n" } from rfl]
+  rw [show Shop.Result.unavailable.response =
+    { status := 503, body := [] ++ go!"Service Unavailable\n" } from rfl]
   iapply HΦ $$ Hw
 
 /-! ## Transactions -/

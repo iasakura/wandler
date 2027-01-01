@@ -2,9 +2,9 @@
 The handlers of examples/shop/shop.go follow the model of `Wandler/Examples/Shop.lean`: the route
 `PUT /orders/{key}`, and the server as a whole.
 
-A `PUT` is up to three steps, as in the model. `wp_place` places the order in a transaction. `wp_ask` is
-a whole call of the payment provider, from `Dial` to `CloseDialed`. `wp_settle` settles the order in a
-second transaction, which may find that another request has settled it before.
+A `PUT` is up to three steps, as in the model. `wp_place` places the order in a transaction.
+`wp_ask` is a whole call of the payment provider, from `Dial` to `CloseDialed`. `wp_settle` settles
+the order in a second transaction, which may find that another request has settled it before.
 
 `isServer_isHandler` says that the server is a handler for the contract of the model, and `wp_New`
 that `New` makes such a server.
@@ -37,8 +37,8 @@ variable [package_sem : github_com.iasakura.wandler.examples.shop.Assumptions]
 
 /-! ## The checks of a key and an amount -/
 
-omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] go_gctx
-  hG sem package_sem in
+omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
+  go_gctx hG sem package_sem in
 /-- The bytes of a key, as the comparisons in `isKeyByte`. -/
 theorem isKeyByte_iff (b : w8) : (Byte.isAlpha b ∨ Byte.isDigit b ∨ b ∈ ascii "-_") ↔
     (uint.Z (W8 65) ≤ uint.Z b ∧ uint.Z b ≤ uint.Z (W8 90)) ∨
@@ -407,8 +407,8 @@ theorem wp_settle (s w : Loc) (tenant key : GoString) (outcome : Shop.Outcome) :
       iframe
       ipureintro; exact response_valid _ fun _ h => absurd h (Shop.settledResult_ne_issued _ _)
 
-/-- `place` places the order. If it then waits for the provider, the provider is to be asked, and there
-is no response yet. Otherwise the request is answered. -/
+/-- `place` places the order. If the order then waits for the provider, the provider is to be asked,
+and there is no response yet. Otherwise the request is answered. -/
 theorem wp_place (s w : Loc) (requestId : ReqId) (token key amount : GoString) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
         isServer settings initial names s ∗ ownWriter w .initial ∗
@@ -813,8 +813,8 @@ theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) :
   wp_apply Hhandler $$ [$Hr $Hw $Hleft] as %response Hanswer
   iapply HΦ $$ Hanswer
 
-/-- `New` makes a server for a database that holds the state of the model. Its provider is the server
-to which the model makes its calls. -/
+/-- `New` makes a server for a database that holds the state of the model. Its provider is the
+server to which the model makes its calls. -/
 theorem wp_New (newToken stop : GoFunc) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
         examples.docs.isTokenSource newToken ∗ isStop stop ∗
