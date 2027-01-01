@@ -402,10 +402,9 @@ theorem not_connectionSpecific_of_addable {field : Field} (addable : field.Addab
   have names : ∀ name ∈ ascii "te" :: connectionSpecific,
       Field.isReserved ⟨name, []⟩ = true ∨ Field.isOfConnection ⟨name, []⟩ = true := by decide
   have notIn : field.name ∉ ascii "te" :: connectionSpecific := fun mem => by
-    obtain ⟨-, notReserved, notConnection⟩ := addable
     rcases names field.name mem with reserved | connection
-    · exact absurd (notReserved.symm.trans reserved) (by decide)
-    · exact absurd (notConnection.symm.trans connection) (by decide)
+    · exact absurd (addable.not_reserved.symm.trans reserved) (by decide)
+    · exact absurd (addable.not_ofConnection.symm.trans connection) (by decide)
   exact ⟨fun mem => notIn (List.mem_cons_of_mem _ mem), fun isTe => notIn (isTe ▸ List.mem_cons_self)⟩
 
 /-- What Wandler writes for the response `v` of a handler (`responseSection`) is read as what a
@@ -434,7 +433,7 @@ theorem isResponse_responseSection {method : Bytes} {v : Response} (valid : v.Va
   have noLength : Fields.values v.sentFields (ascii "content-length") = [] :=
     values_addable addable (by decide)
   have kept : v.sentFields.filter (!·.isReserved) = v.sentFields :=
-    List.filter_eq_self.2 fun field mem => by simp [(addable field mem).2.1]
+    List.filter_eq_self.2 fun field mem => by simp [(addable field mem).not_reserved]
   have plain : ∀ field ∈ v.sentFields, isPseudo field = false := fun field mem =>
     isPseudo_wellFormed (addable field mem).1
   have validFields : ∀ field ∈ v.sentFields, ValidField field := fun field mem =>

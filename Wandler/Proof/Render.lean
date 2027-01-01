@@ -212,7 +212,7 @@ theorem wp_isAddable (field : Wandler.Field) :
       decide (Bytes.trim field.value = field.value)) := by
     rw [Bool.eq_iff_iff]
     simp only [Wandler.Field.Addable, Wandler.Field.WellFormed, decide_eq_true_eq, Bool.and_eq_true,
-      Bool.not_eq_true', decide_eq_false_iff_not, ne_eq]
+      Bool.not_eq_true', Bool.or_eq_false_iff, decide_eq_false_iff_not, ne_eq]
     grind
   rw [Hadd]
   cases (!decide (field.name = []) && field.name.all Byte.isToken && !field.isReserved &&

@@ -739,7 +739,7 @@ def Field.isOfConnection (f : Field) : Bool := connectionNames.contains (Bytes.t
 /-- The fields a handler may add: well-formed, not the framework's own, and not about the connection,
 so that a response is the same in every version of HTTP. -/
 def Field.Addable (f : Field) : Prop :=
-  f.WellFormed ∧ f.isReserved = false ∧ f.isOfConnection = false
+  f.WellFormed ∧ (f.isReserved || f.isOfConnection) = false
 
 /-- A response with this status has no body, whatever its fields say (RFC 9112, 6.3, rule 1). The
 other statuses of that rule, 1xx, are not final. -/
