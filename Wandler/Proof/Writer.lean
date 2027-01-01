@@ -32,8 +32,8 @@ theorem wp_ResponseWriter_WriteHeader (w : Loc) (v : Response) (status : Nat)
         (Val #(W64 (status : Int))))
     {{ RET #(); ownWriter w { v with status := status } }} := by
   wp_start as Hw
-  unfold ownWriter
-  icases Hw with ⟨%fields, %body, Hw, Hrest⟩
+  unfold ownWriter ownWriterAfter
+  iNamed Hw
   wp_auto
   rw [decide_false_of (by word)]
   wp_auto
@@ -67,8 +67,8 @@ theorem wp_ResponseWriter_AddHeader (w : Loc) (v : Response) (field : Wandler.Fi
         ownWriter w
           { v with fields := v.fields ++ [⟨Bytes.toLower field.name, field.value⟩] } }} := by
   wp_start as Hw
-  unfold ownWriter
-  icases Hw with ⟨%fields, %body, Hw, Hfields, Hcap, Hbody⟩
+  unfold ownWriter ownWriterAfter
+  iNamed Hw
   wp_auto
   wp_apply wp_lower
   rw [show github_com.iasakura.wandler.Field.mk (Bytes.toLower field.name) field.value =
@@ -81,25 +81,32 @@ theorem wp_ResponseWriter_AddHeader (w : Loc) (v : Response) (field : Wandler.Fi
   · ipureintro; rfl
   iintro %s1 ⟨Hs1, -⟩
   wp_auto
-  wp_apply wp_slice_append $$ [$Hfields $Hcap $Hs1] as %fields' ⟨Hfields, Hcap, -⟩
+  wp_apply wp_slice_append $$ [$Hfields $HfieldsCap $Hs1] as %fields' ⟨Hfields, HfieldsCap, -⟩
   iapply HΦ
   iexists fields', body
   rw [List.map_append]
   iframe
 
-theorem wp_ResponseWriter_Write (w : Loc) (v : Response) (p : GoString) :
-    {{ (ownWriter w v : IProp GF) }}
+/-- A handler may write after `Flush` too. -/
+theorem wp_ResponseWriter_Write_after (flushed : Bool) (w : Loc) (v : Response) (p : GoString) :
+    {{ (ownWriterAfter flushed w v : IProp GF) }}
       (App (Val (w @!! go.GoType.PointerType ResponseWriter.ty @!! go!"Write")) (Val #p))
-    {{ RET #(); ownWriter w { v with body := v.body ++ p } }} := by
+    {{ RET #(); ownWriterAfter flushed w { v with body := v.body ++ p } }} := by
   wp_start as Hw
-  unfold ownWriter
-  icases Hw with ⟨%fields, %body, Hw, Hfields, Hcap, Hbody, Hbodycap⟩
+  unfold ownWriterAfter
+  iNamed Hw
   wp_auto
   wp_apply wp_string_to_bytes as %bytes ⟨Hbytes, -⟩
-  wp_apply wp_slice_append $$ [$Hbody $Hbodycap $Hbytes] as %body' ⟨Hbody, Hbodycap, -⟩
+  wp_apply wp_slice_append $$ [$Hbody $HbodyCap $Hbytes] as %body' ⟨Hbody, HbodyCap, -⟩
   iapply HΦ
   iexists fields, body'
   iframe
+
+theorem wp_ResponseWriter_Write (w : Loc) (v : Response) (p : GoString) :
+    {{ (ownWriter w v : IProp GF) }}
+      (App (Val (w @!! go.GoType.PointerType ResponseWriter.ty @!! go!"Write")) (Val #p))
+    {{ RET #(); ownWriter w { v with body := v.body ++ p } }} :=
+  wp_ResponseWriter_Write_after false w v p
 
 /-! ## A function as a handler -/
 

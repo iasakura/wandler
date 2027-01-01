@@ -148,7 +148,7 @@ theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : Contract GF) (
       "version" ∷ version_ptr ↦ versionWord (Wandler.versionOf first) ∗
       "Hstarted" ∷ ownStarted γs conn c q ∗
       "Hpending" ∷ (⌜Wandler.versionOf first = .http1⌝ -∗
-        pending config.words C.toOrdered.onWire (tcpConn GF c) first 0) ∗
+        pending config.words C.toOrdered.onWire.toStream (tcpConn GF c) first 0) ∗
       "Hc" ∷ (if Wandler.versionOf first = .http2 then
         ownHttp2 config.words H2.hpack C.onWire γ (tcpConn GF c) (H2.Reading.start H2.hpack)
           (first.drop H2.clientPreface.length) []
@@ -191,7 +191,7 @@ theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : Contract GF) (
       iexists first ++ d, own ++ [.recv (tcpConn GF c) d]
       iframe
       ihave Hafter : ((⌜Wandler.versionOf (first ++ d) = .http1⌝ -∗
-            pending config.words C.toOrdered.onWire (tcpConn GF c) (first ++ d) 0) ∗
+            pending config.words C.toOrdered.onWire.toStream (tcpConn GF c) (first ++ d) 0) ∗
           (if Wandler.versionOf (first ++ d) = .http2 then
             ownHttp2 config.words H2.hpack C.onWire γ (tcpConn GF c) (H2.Reading.start H2.hpack)
               ((first ++ d).drop H2.clientPreface.length) []
@@ -213,7 +213,7 @@ theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : Contract GF) (
             (by rw [Hfirst]; exact decided), Hfirst]
           have shift : inEvent (tcpConn GF c) = fun k m => inEvent (tcpConn GF c) (0 + k) m := by
             funext k m; rw [Nat.zero_add]
-          rw [shift, pending, ← Contract.onWire_toOrdered]
+          rw [shift, pending, OrderedContract.toStream_given, ← Contract.onWire_toOrdered]
           iapply arrivals_given C.onWire (tcpConn GF c) _ 0 $$ Harrived
       icases Hafter with ⟨Hpending, Hc⟩
       iframe
@@ -232,12 +232,15 @@ theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : Contract GF) (
     wp_auto
     wp_apply wp_newReader as %p Hreader
     wp_apply wp_requestReader_add config $$ Hreader as Hreader
-    have serves := wp_serveRequests R C.toOrdered config
+    have serves := wp_serveRequests R C.onWire.toOrdered.toStream config
       (Http1Conn.ofAll config.words H2.hpack C.onWire γ) γs s conn c q h p ([] ++ first)
-    rw [Http1Conn.ofAll_inv, Http1Conn.ofAll_own, Contract.toOrdered_pre, Contract.toOrdered_post,
-      List.nil_append] at serves
+    rw [Http1Conn.ofAll_inv, Http1Conn.ofAll_own, List.nil_append, Contract.onWire_toOrdered]
+      at serves
     rw [List.nil_append]
-    wp_apply serves $$ [$Hinv $Hhandler $Hserver $Hstarted $HR $Hreader $Hpending Hc]
+    have streams := OrderedContract.isStreamHandler R C.toOrdered h
+    rw [Contract.toOrdered_pre, Contract.toOrdered_post] at streams
+    ihave #Hhandler' := streams $$ Hhandler
+    wp_apply serves $$ [$Hinv $Hhandler' $Hserver $Hstarted $HR $Hreader $Hpending Hc]
       as ⟨Hstarted, HR⟩
     · unfold ownHttp1
       iexists own

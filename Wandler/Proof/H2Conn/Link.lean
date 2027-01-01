@@ -188,8 +188,9 @@ theorem wp_h2Conn_deliver (p job w : Loc) (stream : w64) (request : Wandler.Requ
   · iapply ownSerial_intro config C.onWire γ c (same'.keep config c _)
       (agrees'.handled isAll' isRequest) isReceiving' rfl
     iframe
-  iunfold ownWriter at Hw
-  icases Hw with ⟨%responseFields, %body, Hw, HresponseFields, -, Hbody, -⟩
+  unfold ownWriter ownWriterAfter
+  icases Hw with
+    ⟨%responseFields, %body, Hstatus, HfieldsAt, HbodyAt, -, HresponseFields, -, Hbody, -⟩
   wp_auto
   wp_apply wp_h2Conn_respond config C.onWire γ c p st v
     { kept with progress := .arrived (.ok request') } { keeps with } pv.streams' receiving octets
@@ -379,7 +380,9 @@ theorem wp_h2Link_handle (γs : ServerNames) (h : GoInterfaceOk) (mu : internal.
   iNamed Hfields
   wp_auto
   ihave Hw : (ownWriter «$r0_ptr» .initial : IProp GF) $$ [«$r0»]
-  · unfold ownWriter Response.initial
+  · irename «$r0» => Hw
+    iStructNamed Hw
+    unfold ownWriter ownWriterAfter Response.initial
     iexists slice.nil, slice.nil
     iframe
     rw [List.map_nil]

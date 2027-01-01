@@ -115,6 +115,11 @@ noncomputable def conn.ty [GooseExts] [GoGlobalContext] : go.GoType :=
 
 attribute [irreducible] conn.ty
 
+noncomputable def responseStream.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler.responseStream" [])
+
+attribute [irreducible] responseStream.ty
+
 noncomputable def Param.ty [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.Named go!"github.com/iasakura/wandler.Param" [])
 
@@ -216,6 +221,9 @@ attribute [irreducible] ResponseWriter.ty
 
 @[reducible] noncomputable def defaultType [GooseExts] [GoGlobalContext] : val :=
   #(go!"text/plain; charset=utf-8")
+
+@[reducible] noncomputable def lastChunk [GooseExts] [GoGlobalContext] : val :=
+  #(go!"0\r\n\r\n")
 
 @[reducible] noncomputable def clientPreface [GooseExts] [GoGlobalContext] : val :=
   #(go!"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
@@ -532,6 +540,9 @@ noncomputable def noBody [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def renderResponse [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.renderResponse"
 
+noncomputable def renderHead [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.renderHead"
+
 noncomputable def decimal [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.decimal"
 
@@ -594,6 +605,9 @@ noncomputable def lineEnd [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def newServer [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.newServer"
+
+noncomputable def hexDigits [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.hexDigits"
 
 noncomputable def Lookup [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.Lookup"
@@ -1176,6 +1190,34 @@ noncomputable instance equals_unfold_conn [GooseExts] [GoGlobalContext] :
 @[reducible] noncomputable def conn.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.StructType conn.fields)
 
+structure responseStream [GooseExts] where
+  mk ::
+  conn' : w64
+  dates' : Loc
+  closing' : Bool
+  started' : Bool
+  lost' : Bool
+
+noncomputable instance responseStream.zero_val [GooseExts] : ZeroVal responseStream :=
+  ⟨responseStream.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def responseStream.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"conn" go.uint64),
+(go.field_decl.FieldDecl go!"dates" (go.GoType.PointerType dateCache.ty)),
+(go.field_decl.FieldDecl go!"closing" go.bool),
+(go.field_decl.FieldDecl go!"started" go.bool),
+(go.field_decl.FieldDecl go!"lost" go.bool)]
+
+@[irreducible] noncomputable def responseStream.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  responseStream.fieldsUnsealed
+
+noncomputable instance equals_unfold_responseStream [GooseExts] [GoGlobalContext] :
+    EqualsUnfold responseStream.fields responseStream.fieldsUnsealed :=
+  ⟨by unfold responseStream.fields; rfl⟩
+
+@[reducible] noncomputable def responseStream.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType responseStream.fields)
+
 structure Param [GooseExts] where
   mk ::
   Name' : GoString
@@ -1213,14 +1255,18 @@ structure ResponseWriter [GooseExts] where
   status' : w64
   fields' : GoSlice
   body' : GoSlice
+  flushed' : Bool
+  stream' : Loc
 
 noncomputable instance ResponseWriter.zero_val [GooseExts] : ZeroVal ResponseWriter :=
-  ⟨ResponseWriter.mk zeroValDef zeroValDef zeroValDef⟩
+  ⟨ResponseWriter.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def ResponseWriter.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"status" go.uint64),
 (go.field_decl.FieldDecl go!"fields" (go.GoType.SliceType Field.ty)),
-(go.field_decl.FieldDecl go!"body" (go.GoType.SliceType go.byte))]
+(go.field_decl.FieldDecl go!"body" (go.GoType.SliceType go.byte)),
+(go.field_decl.FieldDecl go!"flushed" go.bool),
+(go.field_decl.FieldDecl go!"stream" (go.GoType.PointerType responseStream.ty))]
 
 @[irreducible] noncomputable def ResponseWriter.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
   ResponseWriter.fieldsUnsealed
