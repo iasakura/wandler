@@ -1,6 +1,6 @@
 /-
 The reader of values in the steps of the Go code, which makes the value while it reads the text. For
-`Wandler/Proof/Json/Parse.lean`.
+`Wandler/Proof/Json/Lists.lean` and `Wandler/Proof/Json/Parse.lean`.
 -/
 module
 
