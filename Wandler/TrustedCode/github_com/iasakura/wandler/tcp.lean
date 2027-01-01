@@ -3,8 +3,12 @@ Trusted Go model of `github.com/iasakura/wandler/tcp`: each function is the oper
 extension (`Wandler/Net/Impl.lean`) with its name, except `CloseListener`, `Wait`, `SetReadDeadline`
 and `SetIdleTimeout`.
 `tcp/tcp.go` must do nothing that this model does not allow; its header says what that leaves it.
-The last four functions, of `tcp/dial.go`, are the operations of another extension
-(`Wandler/Dial/Impl.lean`).
+The functions of `tcp/dial.go` are the operations of another extension (`Wandler/Dial/Impl.lean`),
+except `EndedDialed` and `LimitDialed`.
+
+Connections inside TLS (`tcp/tls.go`) are connections as any other: the history has the data inside TLS.
+It does not say which connections these are, and nothing here says that others cannot read or change
+what is sent on them.
 -/
 module
 
@@ -25,6 +29,11 @@ variable [GooseExts] [GoGlobalContext]
 
 /-- Type: func(string) (uint64, bool) -/
 def Listen.impl : val := λ: "addr", ExternalOp tcpExt.name "Listen" "addr"
+
+/-- `Listen` for clients that speak TLS. The files have the certificate and the key. It may fail as `Listen`
+may, whatever they have. Type: func(string, string, string) (uint64, bool) -/
+def ListenTLS.impl : val := λ: "addr" "certificateFile" "keyFile",
+  ExternalOp tcpExt.name "Listen" "addr"
 
 /-- It does nothing that the model could show: `Accept` may fail and may wait, whether the listener is
 closed or not. Type: func(uint64) -/
@@ -62,8 +71,20 @@ def Close.impl : val := λ: "c", ExternalOp tcpExt.name "Close" "c"
 /-- Type: func(string) (uint64, bool) -/
 def Dial.impl : val := λ: "addr", ExternalOp dialExt.name "Dial" "addr"
 
+/-- `Dial` for a server that speaks TLS and has a certificate for the host of the address. The model
+says neither. Type: func(string) (uint64, bool) -/
+def DialTLS.impl : val := λ: "addr", ExternalOp dialExt.name "Dial" "addr"
+
 /-- Type: func(uint64, uint64) (string, bool) -/
 def ReadDialed.impl : val := λ: "c" "max", ExternalOp dialExt.name "Read" ("c", "max")
+
+/-- Any answer: the history does not have the end of what the other server sends.
+Type: func(uint64) bool -/
+def EndedDialed.impl : val := λ: "c", ArbitraryInt =⟨go.uint64⟩ #(W64 0)
+
+/-- It does nothing that the model could show: `ReadDialed` and `WriteDialed` may fail at any time.
+Type: func(uint64, uint64) -/
+def LimitDialed.impl : val := λ: "c" "seconds", #()
 
 /-- Type: func(uint64, string) bool -/
 def WriteDialed.impl : val := λ: "c" "data", ExternalOp dialExt.name "Write" ("c", "data")

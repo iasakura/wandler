@@ -194,12 +194,12 @@ theorem all_accept :
 owner gets what the handlers of the requests among them are given. If the read fails, nothing
 happens. -/
 theorem all_recv (c : Conn) (own : List NetEvent) :
-    ⊢ httpInvAllAt limits hpack γ C -∗ ownOctets γ c own -∗ £ 1 ={⊤,∅}=∗ ∃ h, tcpHist h ∗
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownOctets γ c own ={⊤,∅}=∗ ∃ h, tcpHist h ∗
       ((tcpHist h ={∅,⊤}=∗ ownOctets γ c own) ∧
-       (∀ d, tcpHist (h ++ [.recv c d]) ={∅,⊤}=∗ ownOctets γ c (own ++ [.recv c d]) ∗
+       (∀ d, £ 1 -∗ tcpHist (h ++ [.recv c d]) ={∅,⊤}=∗ ownOctets γ c (own ++ [.recv c d]) ∗
          [∗list] _k ↦ e ∈ versionEventsAt limits hpack own (.recv c d), C.arrival e)) := by
   unfold httpInvAllAt httpStateAll ownOctets
-  iintro #Hinv Hc Hlc
+  iintro #Hinv Hc
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
     with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
@@ -218,7 +218,7 @@ theorem all_recv (c : Conn) (own : List NetEvent) :
       ipureintro; exact ⟨Ht, Hwf⟩
     imodintro
     iexact Hc
-  · iintro %d Hh
+  · iintro %d Hlc Hh
     imod Hmask
     imod lc_fupd_elim_later $$ Hlc HC with HC
     have Hwf' := wf_historyOf_recv (hpack := hpack) c d Hwf
@@ -333,16 +333,16 @@ theorem inv_response_any {H : List Event} {c : Conn} {n : Nat} {v : Response}
 
 /-- Receiving on a connection of HTTP/1.1: `http_recv`. -/
 theorem all1_recv (c : Conn) (rs ss : Bytes) :
-    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ c rs ss -∗ £ 1 ={⊤,∅}=∗ ∃ h, tcpHist h ∗
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ c rs ss ={⊤,∅}=∗ ∃ h, tcpHist h ∗
       ((tcpHist h ={∅,⊤}=∗ ownHttp1 γ c rs ss) ∧
-       (∀ d, tcpHist (h ++ [.recv c d]) ={∅,⊤}=∗ ownHttp1 γ c (rs ++ d) ss ∗
+       (∀ d, £ 1 -∗ tcpHist (h ++ [.recv c d]) ={∅,⊤}=∗ ownHttp1 γ c (rs ++ d) ss ∗
          [∗list] k ↦ m ∈ newRequests limits rs d,
            C.toOrdered.given
              ⟨c, (messages (parseRequest limits) parseRequest_stable.lt rs).length + k⟩ m)) := by
   unfold ownHttp1
-  iintro #Hinv ⟨%own, Hc, %known⟩ Hlc
+  iintro #Hinv ⟨%own, Hc, %known⟩
   obtain ⟨hrs, hss, version⟩ := known
-  imod all_recv limits hpack C γ c own $$ Hinv Hc Hlc with ⟨%h, Hh, Hdone⟩
+  imod all_recv limits hpack C γ c own $$ Hinv Hc with ⟨%h, Hh, Hdone⟩
   imodintro
   iexists h
   iframe Hh
@@ -354,9 +354,9 @@ theorem all1_recv (c : Conn) (rs ss : Bytes) :
     iexists own
     iframe Hc
     ipureintro; exact ⟨hrs, hss, version⟩
-  · iintro %d Hh
+  · iintro %d Hlc Hh
     icases Hdone with ⟨-, Hdone⟩
-    imod Hdone $$ %d Hh with ⟨Hc, Hgiven⟩
+    imod Hdone $$ %d Hlc Hh with ⟨Hc, Hgiven⟩
     have adds := httpOf_recv limits own c d
     unfold requestsOn at adds
     rw [hrs] at adds
@@ -523,22 +523,29 @@ theorem wp_allAccept (l : w64) (Φ : val → IProp GF) :
       WP (ExternalOp tcpExt.name "Accept" (Val #l)) {{ Φ }} := by
   iintro #Hinv HΦ
   iapply wp_tcpAccept
-  iintro -
+  rw [Std.LawfulSet.diff_empty]
+  inext
   imod all_accept limits hpack C γ $$ Hinv with ⟨%h, Hh, Hdone⟩
   imodintro
   iexists h
   iframe Hh
-  isplit
-  · iintro Hh
+  iintro %c %ok ⟨-, Hh⟩
+  cases ok with
+  | false =>
+    rw [ite_eq_right (by decide)]
+    icases Hh with ⟨%zero, Hh⟩
+    subst zero
     icases Hdone with ⟨Hdone, -⟩
     imod Hdone $$ Hh with -
-    imodintro
+    iintro !> -
     icases HΦ with ⟨HΦ, -⟩
     iexact HΦ
-  · iintro %c %Hc Hh
+  | true =>
+    rw [ite_eq_left rfl]
+    icases Hh with ⟨%fresh, Hh⟩
     icases Hdone with ⟨-, Hdone⟩
-    imod Hdone $$ %(tcpConn GF c) %Hc Hh with Hc
-    imodintro
+    imod Hdone $$ %(tcpConn GF c) %fresh Hh with Hc
+    iintro !> -
     icases HΦ with ⟨-, HΦ⟩
     iapply HΦ $$ Hc
 
@@ -552,22 +559,29 @@ theorem wp_allRead (c max : w64) (own : List NetEvent) (Φ : val → IProp GF) :
       WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) {{ Φ }} := by
   iintro #Hinv Hc HΦ
   iapply wp_tcpRead
-  iintro Hlc
-  imod all_recv limits hpack C γ (tcpConn GF c) own $$ Hinv Hc Hlc with ⟨%h, Hh, Hdone⟩
+  rw [Std.LawfulSet.diff_empty]
+  inext
+  imod all_recv limits hpack C γ (tcpConn GF c) own $$ Hinv Hc with ⟨%h, Hh, Hdone⟩
   imodintro
   iexists h
   iframe Hh
-  isplit
-  · iintro Hh
+  iintro %d %ok ⟨Hlc, Hh⟩
+  cases ok with
+  | false =>
+    rw [ite_eq_right (by decide)]
+    icases Hh with ⟨%nothing, Hh⟩
+    subst nothing
     icases Hdone with ⟨Hdone, -⟩
     imod Hdone $$ Hh with Hc
-    imodintro
+    iintro !> -
     icases HΦ with ⟨HΦ, -⟩
     iapply HΦ $$ Hc
-  · iintro %d - Hh
+  | true =>
+    rw [ite_eq_left rfl]
+    icases Hh with ⟨-, Hh⟩
     icases Hdone with ⟨-, Hdone⟩
-    imod Hdone $$ %d Hh with ⟨Hc, Hgiven⟩
-    imodintro
+    imod Hdone $$ %d Hlc Hh with ⟨Hc, Hgiven⟩
+    iintro !> -
     icases HΦ with ⟨-, HΦ⟩
     iapply HΦ $$ %d Hc Hgiven
 
@@ -576,13 +590,15 @@ theorem wp_allClose (c : w64) (Φ : val → IProp GF) :
       WP (ExternalOp tcpExt.name "Close" (Val #c)) {{ Φ }} := by
   iintro #Hinv HΦ
   iapply wp_tcpClose
+  rw [Std.LawfulSet.diff_empty]
+  inext
   imod all_close limits hpack C γ (tcpConn GF c) $$ Hinv with ⟨%h, Hh, Hdone⟩
   imodintro
   iexists h
   iframe Hh
-  iintro Hh
+  iintro ⟨-, Hh⟩
   imod Hdone $$ Hh with -
-  imodintro
+  iintro !> -
   iexact HΦ
 
 theorem wp_all1Read (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
@@ -596,22 +612,29 @@ theorem wp_all1Read (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
       WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) {{ Φ }} := by
   iintro #Hinv Hc HΦ
   iapply wp_tcpRead
-  iintro Hlc
-  imod all1_recv limits hpack C γ (tcpConn GF c) rs ss $$ Hinv Hc Hlc with ⟨%h, Hh, Hdone⟩
+  rw [Std.LawfulSet.diff_empty]
+  inext
+  imod all1_recv limits hpack C γ (tcpConn GF c) rs ss $$ Hinv Hc with ⟨%h, Hh, Hdone⟩
   imodintro
   iexists h
   iframe Hh
-  isplit
-  · iintro Hh
+  iintro %d %ok ⟨Hlc, Hh⟩
+  cases ok with
+  | false =>
+    rw [ite_eq_right (by decide)]
+    icases Hh with ⟨%nothing, Hh⟩
+    subst nothing
     icases Hdone with ⟨Hdone, -⟩
     imod Hdone $$ Hh with Hc
-    imodintro
+    iintro !> -
     icases HΦ with ⟨HΦ, -⟩
     iapply HΦ $$ Hc
-  · iintro %d - Hh
+  | true =>
+    rw [ite_eq_left rfl]
+    icases Hh with ⟨-, Hh⟩
     icases Hdone with ⟨-, Hdone⟩
-    imod Hdone $$ %d Hh with ⟨Hc, Hgiven⟩
-    imodintro
+    imod Hdone $$ %d Hlc Hh with ⟨Hc, Hgiven⟩
+    iintro !> -
     icases HΦ with ⟨-, HΦ⟩
     iapply HΦ $$ %d Hc Hgiven
 

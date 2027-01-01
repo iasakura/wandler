@@ -34,6 +34,16 @@ theorem wp_Listen (addr : GoString) :
   iapply HΦ
   itrivial
 
+theorem wp_ListenTLS (addr certificateFile keyFile : GoString) :
+    {{ (True : IProp GF) }}
+      (App (App (App (Val (@! tcp.ListenTLS)) (Val #addr)) (Val #certificateFile)) (Val #keyFile))
+    {{ (l : w64) (ok : Bool), RET (PairV #l #ok); True }} := by
+  wp_start
+  iapply wp_tcpListen
+  iintro %l %ok
+  iapply HΦ
+  itrivial
+
 theorem wp_CloseListener (l : w64) :
     {{ (True : IProp GF) }} (App (Val (@! tcp.CloseListener)) (Val #l)) {{ RET #(); True }} := by
   wp_start

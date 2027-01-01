@@ -14,8 +14,9 @@
 //	readers/DOC    NAME     anything, if the user NAME may read DOC
 //	sessions       TOKEN    "+" and the name of the user, or "" after a logout
 //
-// A request that changes or shows anything does so in one transaction. If the transaction
-// fails, the request is denied: the answer to a database that is down is 403.
+// A request that changes or shows anything does so in one transaction. If the transaction fails, because
+// another one changed what it has read, the request tries again, three times in all. Then it is
+// denied: the answer to a database that is down is 403.
 //
 // Its handlers are proved to follow the model in Wandler/Examples/Docs.lean, which is that of
 // examples/docs, for any database and source of tokens.
@@ -24,6 +25,7 @@ package docsdb
 import (
 	"github.com/iasakura/wandler"
 	"github.com/iasakura/wandler/kv"
+	"github.com/iasakura/wandler/kv/retry"
 )
 
 // A Server is the application. It is a wandler.Handler. It keeps nothing in memory.
@@ -105,10 +107,14 @@ func forbid(w *wandler.ResponseWriter) {
 	w.Write("Forbidden\n")
 }
 
-// commit ends the transaction t and says whether it was committed. If the database cannot say,
-// it does not return.
-func (s *Server) commit(t uint64) bool {
-	outcome := kv.Commit(t)
+// tries is how many times a request does its transaction, if it fails because another one changed what it
+// has read.
+const tries uint64 = 3
+
+// transact does the transaction f, and says whether it was committed: see retry.Do. If the database cannot
+// say, it does not return.
+func (s *Server) transact(f func(t uint64) bool) bool {
+	outcome := retry.Do(tries, f)
 	if outcome == kv.Unknown {
 		s.stop()
 	}
@@ -117,21 +123,19 @@ func (s *Server) commit(t uint64) bool {
 
 func (s *Server) login(w *wandler.ResponseWriter, user string, password string) {
 	token := s.newToken()
-	t := kv.Begin()
-	expected, isUser := kv.Get(t, "passwords", user)
-	if !isUser || password != expected {
-		kv.Abort(t)
-		forbid(w)
-		return
-	}
-	_, isUsed := kv.Get(t, "sessions", token)
-	if isUsed {
-		kv.Abort(t)
-		forbid(w)
-		return
-	}
-	kv.Put(t, "sessions", token, "+"+user)
-	if !s.commit(t) {
+	committed := s.transact(func(t uint64) bool {
+		expected, isUser := kv.Get(t, "passwords", user)
+		if !isUser || password != expected {
+			return false
+		}
+		_, isUsed := kv.Get(t, "sessions", token)
+		if isUsed {
+			return false
+		}
+		kv.Put(t, "sessions", token, "+"+user)
+		return true
+	})
+	if !committed {
 		forbid(w)
 		return
 	}
@@ -140,15 +144,15 @@ func (s *Server) login(w *wandler.ResponseWriter, user string, password string) 
 }
 
 func (s *Server) logout(w *wandler.ResponseWriter, token string) {
-	t := kv.Begin()
-	session, found := kv.Get(t, "sessions", token)
-	if !found || session == "" {
-		kv.Abort(t)
-		forbid(w)
-		return
-	}
-	kv.Put(t, "sessions", token, "")
-	if !s.commit(t) {
+	committed := s.transact(func(t uint64) bool {
+		session, found := kv.Get(t, "sessions", token)
+		if !found || session == "" {
+			return false
+		}
+		kv.Put(t, "sessions", token, "")
+		return true
+	})
+	if !committed {
 		forbid(w)
 		return
 	}
@@ -166,14 +170,15 @@ func mayRead(t uint64, token string, doc string) bool {
 }
 
 func (s *Server) read(w *wandler.ResponseWriter, token string, doc string) {
-	t := kv.Begin()
-	if !mayRead(t, token, doc) {
-		kv.Abort(t)
-		forbid(w)
-		return
-	}
-	content, _ := kv.Get(t, "contents", doc)
-	if !s.commit(t) {
+	content := ""
+	committed := s.transact(func(t uint64) bool {
+		if !mayRead(t, token, doc) {
+			return false
+		}
+		content, _ = kv.Get(t, "contents", doc)
+		return true
+	})
+	if !committed {
 		forbid(w)
 		return
 	}
@@ -181,14 +186,14 @@ func (s *Server) read(w *wandler.ResponseWriter, token string, doc string) {
 }
 
 func (s *Server) share(w *wandler.ResponseWriter, token string, doc string, user string) {
-	t := kv.Begin()
-	if !mayRead(t, token, doc) {
-		kv.Abort(t)
-		forbid(w)
-		return
-	}
-	kv.Put(t, "readers/"+doc, user, "")
-	if !s.commit(t) {
+	committed := s.transact(func(t uint64) bool {
+		if !mayRead(t, token, doc) {
+			return false
+		}
+		kv.Put(t, "readers/"+doc, user, "")
+		return true
+	})
+	if !committed {
 		forbid(w)
 		return
 	}
@@ -196,14 +201,14 @@ func (s *Server) share(w *wandler.ResponseWriter, token string, doc string, user
 }
 
 func (s *Server) unshare(w *wandler.ResponseWriter, token string, doc string, user string) {
-	t := kv.Begin()
-	if !mayRead(t, token, doc) {
-		kv.Abort(t)
-		forbid(w)
-		return
-	}
-	kv.Delete(t, "readers/"+doc, user)
-	if !s.commit(t) {
+	committed := s.transact(func(t uint64) bool {
+		if !mayRead(t, token, doc) {
+			return false
+		}
+		kv.Delete(t, "readers/"+doc, user)
+		return true
+	})
+	if !committed {
 		forbid(w)
 		return
 	}

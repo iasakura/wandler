@@ -10,7 +10,7 @@ answers. Two theorems follow about every run of the model, from what the calls w
 * `asks_only_tokens`: the checker is asked nothing but the tokens of requests that arrived, and no
   other server is asked anything.
 
-`Wandler/Examples/GateServer.lean` has them about the program, where a call is what the network
+`Wandler/Examples/GateNodes.lean` has them about the program, where a call is what the network
 carried for it.
 -/
 module

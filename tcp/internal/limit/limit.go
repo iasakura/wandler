@@ -99,13 +99,20 @@ type Conn struct {
 	answered bool
 	// closing says that Close has begun. Then the deadlines are its own.
 	closing bool
+	// writeDeadline is that of SetWriteDeadline, or zero.
+	writeDeadline time.Time
+}
 
-	// ahead is what Wait has read and Read has not returned yet. It is a part of buf, which Wait uses
-	// again when ahead is empty. reading protects all three.
-	ahead []byte
-	buf   []byte
-	// failed says that Wait found that the next Read fails.
-	failed error
+// SetWriteDeadline sets a time after which Write fails. The limit on the time in which the client takes no
+// data holds as well.
+//
+// It is for crypto/tls. That calls it when it begins to close the connection, writes that to the client,
+// and then calls Close. What it writes is no answer, so it does not make Close wait for the client.
+func (c *Conn) SetWriteDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.writeDeadline = t
+	return c.Conn.SetWriteDeadline(t)
 }
 
 // Close closes the connection. If data has come that nobody has read, or comes later, the operating
@@ -171,58 +178,9 @@ func (c *Conn) limitRead() error {
 	return c.Conn.SetReadDeadline(end)
 }
 
-// Wait waits until Read does not have to wait: until data has come, of which Wait reads at most max
-// bytes, or until a Read would fail. The next Read returns that data, or fails, at once.
-//
-// It is for a caller that must not wait while it holds a lock. The limits on Read are limits on Wait.
-func (c *Conn) Wait(max int) {
-	c.reading.Lock()
-	defer c.reading.Unlock()
-	if len(c.ahead) > 0 || c.failed != nil || max <= 0 {
-		return
-	}
-	if len(c.buf) < max {
-		c.buf = make([]byte, max)
-	}
-	n, err := c.fill(c.buf[:max])
-	c.ahead = c.buf[:n]
-	if n == 0 {
-		c.failed = err
-	}
-}
-
-// Ahead returns at most max bytes of what Wait has read, and whether there is any. Read returns the
-// rest.
-func (c *Conn) Ahead(max int) (string, bool) {
-	c.reading.Lock()
-	defer c.reading.Unlock()
-	n := min(max, len(c.ahead))
-	if n <= 0 {
-		return "", false
-	}
-	data := string(c.ahead[:n])
-	c.ahead = c.ahead[n:]
-	return data, true
-}
-
 func (c *Conn) Read(p []byte) (int, error) {
 	c.reading.Lock()
 	defer c.reading.Unlock()
-	if len(c.ahead) > 0 {
-		n := copy(p, c.ahead)
-		c.ahead = c.ahead[n:]
-		return n, nil
-	}
-	if c.failed != nil {
-		err := c.failed
-		c.failed = nil
-		return 0, err
-	}
-	return c.fill(p)
-}
-
-// fill reads from the connection. Its caller has locked reading.
-func (c *Conn) fill(p []byte) (int, error) {
 	c.mu.Lock()
 	err := c.limitRead()
 	c.mu.Unlock()
@@ -231,27 +189,40 @@ func (c *Conn) fill(p []byte) (int, error) {
 	}
 	n, err := c.Conn.Read(p)
 	if err != nil {
-		c.setAnswered(false)
+		c.mu.Lock()
+		c.answered = false
+		c.mu.Unlock()
 	}
 	return n, err
 }
 
-func (c *Conn) setAnswered(answered bool) {
+// limitWrite sets the deadline for a Write that starts now.
+func (c *Conn) limitWrite() {
 	c.mu.Lock()
-	c.answered = answered
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	end := time.Now().Add(c.write)
+	if !c.writeDeadline.IsZero() && c.writeDeadline.Before(end) {
+		end = c.writeDeadline
+	}
+	c.Conn.SetWriteDeadline(end)
 }
 
 func (c *Conn) Write(p []byte) (int, error) {
 	written := 0
 	for {
-		c.Conn.SetWriteDeadline(time.Now().Add(c.write))
+		c.limitWrite()
 		n, err := c.Conn.Write(p[written:])
 		written += n
 		if timeout, ok := err.(net.Error); n > 0 && ok && timeout.Timeout() {
 			continue // the client is slow, but it took some data
 		}
-		c.setAnswered(err == nil)
+		c.mu.Lock()
+		if err != nil {
+			c.answered = false
+		} else if c.writeDeadline.IsZero() {
+			c.answered = true
+		}
+		c.mu.Unlock()
 		return written, err
 	}
 }

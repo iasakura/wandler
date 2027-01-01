@@ -232,8 +232,8 @@ func readHuffman(encoded string) (string, bool) {
 }
 
 // readInteger reads the integer at the start of s (5.1). mask is the largest value of the prefix. It
-// returns the integer and what is after it. It also returns false for integers from 2^63, which are
-// too large wherever an integer can stand.
+// returns the integer and what is after it. It also returns false for integers from 2^63 + mask,
+// which are too large wherever an integer can stand.
 func readInteger(s string, mask uint64) (uint64, string, bool) {
 	if s == "" {
 		return 0, "", false
