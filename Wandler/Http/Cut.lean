@@ -335,6 +335,31 @@ def requestWith (method target version : Bytes) (fields : List Field) :
       some (⟨method, target, fields, [], version⟩, kind)
     else none
 
+/-- `requestWith`, in the order of the Go code: the transfer coding first, then the host. -/
+theorem requestWith_eq (method target version : Bytes) (fields : List Field) :
+    requestWith method target version fields = match shortBodyKind fields with
+      | none => none
+      | some kind =>
+        if kind = .chunked ∧ ¬ version = ascii "HTTP/1.1" then none
+        else if hostOk version (Fields.values fields (ascii "host")) = true then
+          some (⟨method, target, fields, [], version⟩, kind)
+        else none := by
+  unfold requestWith
+  cases shortBodyKind fields with
+  | none => rfl
+  | some kind =>
+    dsimp only
+    by_cases hv : kind = .chunked ∧ ¬ version = ascii "HTTP/1.1"
+    · rw [ite_eq_left hv, ite_eq_right fun h => hv.2 (h.2 hv.1)]
+    · rw [ite_eq_right hv]
+      by_cases hh : hostOk version (Fields.values fields (ascii "host")) = true
+      · rw [ite_eq_left hh, ite_eq_left ⟨hh, fun hk => Decidable.byContradiction fun h => hv ⟨hk, h⟩⟩]
+      · rw [ite_eq_right hh, ite_eq_right fun h => hh h.1]
+
+theorem shortBodyKind_le {fields : List Field} {n : Nat}
+    (h : shortBodyKind fields = some (.length n)) : n ≤ maxBody := by
+  simpa using (Option.filter_eq_some_iff.1 h).2
+
 /-- A request's head, step by step. -/
 theorem readRequestHead_eq (head : Bytes) :
     readRequestHead head = match cutLine head with

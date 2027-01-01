@@ -384,8 +384,7 @@ theorem wp_bodyLength (s : GoSlice) (fields : List Wandler.Field) (dq : DFrac) :
         ⌜shortBodyKind fields =
           if ok then some (if chunked then .chunked else .length n) else none⌝ }} := by
   wp_start as Hs
-  rw [shortBodyKind_eq, shortBodyLength_eq,
-    show ascii "transfer-encoding" = go!"transfer-encoding" by decide,
+  rw [shortBodyKind_eq, show ascii "transfer-encoding" = go!"transfer-encoding" by decide,
     show ascii "content-length" = go!"content-length" by decide,
     show ascii "chunked" = go!"chunked" by decide]
   wp_auto
@@ -393,8 +392,8 @@ theorem wp_bodyLength (s : GoSlice) (fields : List Wandler.Field) (dq : DFrac) :
   wp_apply wp_lookup s fields go!"content-length" dq $$ [$Hs] as ⟨Hs, -⟩
   have Hencodings := values_length fields go!"transfer-encoding"
   have Hlengths := values_length fields go!"content-length"
-  generalize Fields.values fields go!"transfer-encoding" = encodings at *
-  generalize Fields.values fields go!"content-length" = lengths at *
+  generalize Hte : Fields.values fields go!"transfer-encoding" = encodings at *
+  generalize Hcl : Fields.values fields go!"content-length" = lengths at *
   cases encodings with
   | cons encoding encodings =>
     rw [decide_false_of (by simp only [List.length_cons] at Hencodings ⊢; word)]
@@ -432,13 +431,7 @@ theorem wp_bodyLength (s : GoSlice) (fields : List Wandler.Field) (dq : DFrac) :
   rw [decide_true_of (show W64 (([] : List Bytes).length : Int) = W64 0 from rfl)]
   wp_auto
   ihave HΦ : (∀ (n : Nat) (ok : Bool), s ↦*{dq} fields.map Wandler.Field.toGo ∗
-      ⌜(match (generalizing := false) lengths with
-        | [] => some 0
-        | [value] =>
-          if value ≠ [] ∧ value.all Byte.isDigit ∧ digitsFrom 0 value ≤ Wandler.maxBody then
-            some (digitsFrom 0 value)
-          else none
-        | _ => none) = if ok then some n else none⌝ -∗
+      ⌜shortBodyLength fields = if ok then some n else none⌝ -∗
       Φ (PairV (PairV #(W64 (n : Int)) #false) #ok) : IProp GF) $$ [HΦ]
   · iintro %n %ok ⟨Hs, %H⟩
     iapply HΦ $$ %n
@@ -446,6 +439,8 @@ theorem wp_bodyLength (s : GoSlice) (fields : List Wandler.Field) (dq : DFrac) :
     ipureintro
     rw [ite_eq_right (by simp), H]
     cases ok <;> rfl
+  rw [shortBodyLength_eq, show ascii "transfer-encoding" = go!"transfer-encoding" by decide,
+    show ascii "content-length" = go!"content-length" by decide, Hte, Hcl]
   match lengths, Hlengths with
   | [], _ =>
     rw [decide_true_of (show W64 (([] : List Bytes).length : Int) = W64 0 from rfl)]
@@ -544,7 +539,7 @@ theorem wp_bodyLength (s : GoSlice) (fields : List Wandler.Field) (dq : DFrac) :
             show digitsFrom 0 (pre ++ [b] ++ post) =
               digitsFrom (digitsFrom 0 (pre ++ [b])) post from List.foldl_append]
           exact le_digitsFrom _ _
-        rw [ite_eq_right (fun h => by omega)]
+        rw [ite_eq_right (by simp), ite_eq_right (fun h => by omega)]
         rfl
       · rw [decide_false_of (by unfold Wandler.maxBody at Hmax; clear Hnext Hword; word)]
         wp_auto
@@ -656,8 +651,10 @@ theorem wp_wantsClose (p : Loc) (r : Wandler.Request) :
 
 theorem wp_parseHead (head : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! parseHead)) (Val #head))
-    {{ (p : Loc) (n : Nat) (ok : Bool), RET (PairV (PairV #p #(W64 (n : Int))) #ok);
-        if ok then ∃ r, ⌜readRequestHead head = some (r, n) ∧ n ≤ Wandler.maxBody⌝ ∗ ownRequest p r
+    {{ (p : Loc) (n : Nat) (chunked ok : Bool),
+        RET (PairV (PairV (PairV #p #(W64 (n : Int))) #chunked) #ok);
+        if ok then ∃ r, ⌜readRequestHead head = some (r, if chunked then .chunked else .length n) ∧
+            (chunked = false → n ≤ Wandler.maxBody)⌝ ∗ ownRequest p r
         else ⌜readRequestHead head = none⌝ }} := by
   wp_start
   rw [readRequestHead_eq]
@@ -666,7 +663,7 @@ theorem wp_parseHead (head : GoString) :
   rw [Hcut]
   cases ok with
   | false =>
-    wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false
+    wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     ipureintro; trivial
   | true =>
@@ -675,7 +672,7 @@ theorem wp_parseHead (head : GoString) :
   simp only [↓reduceIte, Hline]
   cases ok with
   | false =>
-    wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false
+    wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     ipureintro; trivial
   | true =>
@@ -703,17 +700,38 @@ theorem wp_parseHead (head : GoString) :
     simp only [Bool.false_eq_true, ↓reduceIte, readFields, Option.bind_some]
     wp_auto
     clear Hread Hcut Hline
-    unfold requestWith
-    rw [show ascii "host" = go!"host" by decide]
-    wp_apply wp_bodyLength s done $$ [$Hs] as %n %ok ⟨Hs, %Hlength⟩
-    rw [Hlength]
+    rw [requestWith_eq, show ascii "host" = go!"host" by decide,
+      show ascii "HTTP/1.1" = go!"HTTP/1.1" by decide]
+    wp_apply wp_bodyLength s done $$ [$Hs] as %n %chunked %ok ⟨Hs, %Hkind⟩
+    rw [Hkind]
     cases ok with
     | false =>
-      wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false
+      wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false %false
       simp only [Bool.false_eq_true, ↓reduceIte]
       ipureintro; trivial
     | true =>
+    simp only [↓reduceIte]
     wp_auto
+    wp_join (v := #(chunked && !decide (proto = go!"HTTP/1.1"))) at (if: _ then _ else #false)
+      with [chunked proto]
+    · cases chunked with
+      | false => wp_auto; iframe; ipureintro; rfl
+      | true => wp_auto; iframe; ipureintro; rfl
+    cases Hv : (chunked && !decide (proto = go!"HTTP/1.1")) with
+    | true =>
+      wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false %false
+      have Hc : chunked = true ∧ ¬ proto = go!"HTTP/1.1" := by simpa using Hv
+      simp only [Hc.1, Hc.2, Bool.false_eq_true, ↓reduceIte, not_false_eq_true, and_self]
+      ipureintro; trivial
+    | false =>
+    wp_auto
+    have Hpass : ¬ ((if chunked = true then BodyKind.chunked else BodyKind.length n) =
+        BodyKind.chunked ∧ ¬ proto = go!"HTTP/1.1") := by
+      rintro ⟨h1, h2⟩
+      cases chunked
+      · simp at h1
+      · simp [h2] at Hv
+    rw [ite_eq_right Hpass]
     wp_apply wp_lookup s done go!"host" $$ [$Hs] as ⟨Hs, %Hdone⟩
     have Hhosts := values_length done go!"host"
     generalize Fields.values done go!"host" = hosts at *
@@ -722,7 +740,7 @@ theorem wp_parseHead (head : GoString) :
         decide (hosts.length = 0 → proto = go!"HTTP/1.0")) := rfl
     by_cases Hmany : 1 < hosts.length
     · rw [decide_true_of (by word)]
-      wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false
+      wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false %false
       rw [Hok, show decide (hosts.length ≤ 1) = false from _root_.decide_eq_false (by omega)]
       simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]
       ipureintro; trivial
@@ -731,7 +749,7 @@ theorem wp_parseHead (head : GoString) :
     wp_apply wp_isHostPort
     cases Hhost : Wandler.isHostPort (hosts.headD []) with
     | false =>
-      wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false
+      wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false %false
       rw [Hok, Hhost]
       simp only [Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
       ipureintro; trivial
@@ -744,31 +762,31 @@ theorem wp_parseHead (head : GoString) :
       by_cases Hold : proto = go!"HTTP/1.0"
       · rw [decide_true_of Hold]
         wp_auto
-        iapply HΦ $$ %_ %n %true
+        iapply HΦ $$ %_ %n %chunked %true
         rw [Hok, Hhost, Hle, show decide (hosts.length = 0 → proto = go!"HTTP/1.0") = true from
           _root_.decide_eq_true (fun _ => Hold)]
         simp only [↓reduceIte, Bool.and_self]
         iexists _
         isplitr
-        · ipureintro; exact ⟨rfl, shortBodyLength_le Hlength⟩
+        · ipureintro; exact ⟨rfl, fun h => shortBodyKind_le (by rw [Hkind, h]; rfl)⟩
         · unfold ownRequest
           iexists s
           iframe
       · rw [decide_false_of Hold]
-        wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false
+        wp_auto; iapply HΦ $$ %_ %(0 : Nat) %false %false
         rw [Hok, show decide (hosts.length = 0 → proto = go!"HTTP/1.0") = false from
           _root_.decide_eq_false (fun h => Hold (h Hzero))]
         simp only [Bool.and_false, Bool.false_eq_true, ↓reduceIte]
         ipureintro; trivial
     · rw [decide_false_of (by word)]
       wp_auto
-      iapply HΦ $$ %_ %n %true
+      iapply HΦ $$ %_ %n %chunked %true
       rw [Hok, Hhost, Hle, show decide (hosts.length = 0 → proto = go!"HTTP/1.0") = true from
         _root_.decide_eq_true (fun h => absurd h Hzero)]
       simp only [↓reduceIte, Bool.and_self]
       iexists _
       isplitr
-      · ipureintro; exact ⟨rfl, shortBodyLength_le Hlength⟩
+      · ipureintro; exact ⟨rfl, fun h => shortBodyKind_le (by rw [Hkind, h]; rfl)⟩
       · unfold ownRequest
         iexists s
         iframe
@@ -782,7 +800,7 @@ theorem wp_parseHead (head : GoString) :
     | false =>
       wp_auto
       wp_for_post
-      iapply HΦ $$ %_ %(0 : Nat) %false
+      iapply HΦ $$ %_ %(0 : Nat) %false %false
       simp only [Bool.false_eq_true, ↓reduceIte]
       ipureintro; trivial
     | true =>
@@ -795,7 +813,7 @@ theorem wp_parseHead (head : GoString) :
       rw [Hfield]
       wp_auto
       wp_for_post
-      iapply HΦ $$ %_ %(0 : Nat) %false
+      iapply HΦ $$ %_ %(0 : Nat) %false %false
       simp only [Bool.false_eq_true, ↓reduceIte]
       ipureintro; trivial
     | true =>
@@ -869,7 +887,7 @@ theorem wp_parseRequest (buf : GoString) :
   rw [decide_false_of (by unfold Wandler.maxHead at Hlong; word)]
   wp_auto
   rw [slice_to Hl]
-  wp_apply wp_parseHead as %p %n %ok Hr
+  wp_apply wp_parseHead as %p %n %chunked %ok Hr
   cases ok with
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
@@ -883,12 +901,50 @@ theorem wp_parseRequest (buf : GoString) :
   simp only [↓reduceIte]
   icases Hr with ⟨%r, ⟨%Hread, %Hn⟩, Hr⟩
   rw [Hread] at Hparse
-  unfold Wandler.maxBody at Hn
   wp_auto
   wp_apply wp_string_len as -
   rw [slice_from_word (k := List.length head + 4) (r := rest) Hl (by clear Hl; word)
     (by simp only [List.length_append, show crlf2.length = 4 from rfl]; omega)
     (by rw [← List.append_assoc]; exact List.drop_left' (by simp [crlf2]))]
+  wp_auto
+  cases chunked with
+  | true =>
+    simp only [↓reduceIte, readBody] at Hparse
+    wp_auto
+    wp_apply wp_readChunked as %verdict %body %after %Hchunks
+    cases Hc : Wandler.readChunks [] rest with
+    | more =>
+      rw [Hc] at Hchunks Hparse
+      obtain rfl : verdict = W64 0 := Hchunks
+      wp_auto
+      iapply HΦ
+      subst Hparse
+      ipureintro; rfl
+    | bad =>
+      rw [Hc] at Hchunks Hparse
+      obtain rfl : verdict = W64 1 := Hchunks
+      wp_auto
+      iapply HΦ
+      subst Hparse
+      ipureintro; rfl
+    | done body' after' =>
+      rw [Hc] at Hchunks Hparse
+      obtain ⟨rfl, rfl, rfl⟩ := Hchunks
+      dsimp only at Hparse
+      subst Hparse
+      wp_auto
+      unfold ownRequest
+      icases Hr with ⟨%s, Hp, Hs⟩
+      wp_auto
+      iapply HΦ
+      isplitr
+      · ipureintro; exact ⟨rfl, rfl⟩
+      · iexists s
+        iframe
+  | false =>
+  have Hn := Hn rfl
+  unfold Wandler.maxBody at Hn
+  simp only [Bool.false_eq_true, ↓reduceIte, readBody, readLength] at Hparse
   wp_auto
   wp_apply wp_string_len as %Hrest
   by_cases Henough : n ≤ List.length rest
