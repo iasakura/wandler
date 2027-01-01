@@ -21,6 +21,7 @@ public import Wandler.App.Adequacy
 public import Wandler.Examples.DocsProof
 public import Wandler.Examples.DocsWire
 public import Wandler.Proof.Init
+public import Wandler.Proof.Observe
 public import Wandler.Proof.Serve
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.docs
 
@@ -164,6 +165,20 @@ theorem wp_waitForSignal :
   wp_start
   iapply HΦ; itrivial
 
+omit [HasExt tcpExt] in
+/-- `record` satisfies `isLog`, what `Serve` needs of the function that hears of each response. This
+is where the trusted models of `observe.Count` and `observe.Print` are used. -/
+theorem record_isLog : ⊢ isLog (GF := GF) (functions record []) := by
+  unfold isLog
+  iright
+  iintro !> %e %Φ !> - HΦ
+  wp_func_call
+  wp_call
+  wp_auto
+  wp_apply observe.wp_Count
+  wp_apply observe.wp_Print
+  iapply HΦ; itrivial
+
 theorem wp_main (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docs ∗
         httpInv Limits.default (Contract.ofApp docsApp names).toOrdered.onWire ∗
@@ -180,6 +195,12 @@ theorem wp_main (names : AppNames) :
     iapply HΦ; itrivial
   wp_auto
   ipersist l
+  wp_apply observe.wp_Serve as %ok -
+  cases ok
+  · wp_auto
+    wp_apply wp_fail
+    iapply HΦ; itrivial
+  wp_auto
   wp_apply (wp_map_make1 (K := GoString) (V := GoString)) with %passwordsMap Hpasswords
   wp_apply wp_mapInsert $$ Hpasswords with Hpasswords
   wp_apply wp_mapInsert $$ Hpasswords with Hpasswords
@@ -197,8 +218,8 @@ theorem wp_main (names : AppNames) :
     iapply newToken_isTokenSource
   wp_apply wandler.wp_Serve (Contract.ofApp docsApp names).toOrdered l
     (interface.mk (go.PointerType examples.docs.Server.ty) #s) _ $$ []
-  · rw [limitsOf_zero]
-    ihave #Hlog := isLog_nil
+  · rw [show limitsOf _ = Limits.default from rfl]
+    ihave #Hlog := record_isLog
     iframe #
     rw [Contract.toOrdered_pre, Contract.toOrdered_post,
       show (Contract.ofApp docsApp names : Contract GF) =
@@ -236,7 +257,8 @@ theorem wp_initialize' (table : GoString → IProp GF)
   iframe Hown
   iintro Hown
   wp_auto
-  wp_apply wandler.tcp.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
+  wp_apply wandler.tcp.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
+  wp_apply wandler.observe.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hobserve⟩
   wp_apply examples_docs_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hdocs⟩
   wp_apply wandler.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
   iframe Hown
@@ -250,6 +272,8 @@ def table (package : GoString) : IProp GF :=
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docs
   else if package = pkg_id.github_com.iasakura.wandler then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler
+  else if package = pkg_id.github_com.iasakura.wandler.observe then
+    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.observe
   else if package = pkg_id.github_com.iasakura.wandler.tcp then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.tcp
   else if package = pkg_id.github_com.iasakura.wandler.hpack then
@@ -273,6 +297,7 @@ theorem table_ok :
   have h1 : table (GF := GF) pkg_id.github_com.iasakura.wandler.cmd.docs = isPkgInit _ := rfl
   have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.examples.docs = isPkgInit _ := rfl
   have h3 : table (GF := GF) pkg_id.github_com.iasakura.wandler = isPkgInit _ := rfl
+  have hobserve : table (GF := GF) pkg_id.github_com.iasakura.wandler.observe = isPkgInit _ := rfl
   have h4 : table (GF := GF) pkg_id.github_com.iasakura.wandler.tcp = isPkgInit _ := rfl
   have hpack : table (GF := GF) pkg_id.github_com.iasakura.wandler.hpack = isPkgInit _ := rfl
   have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.h2 = isPkgInit _ := rfl

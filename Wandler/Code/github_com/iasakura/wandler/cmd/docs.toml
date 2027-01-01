@@ -1,7 +1,7 @@
 # The source of randomness, signals, and the end of the program are trusted
 # (Wandler/TrustedCode/github_com/iasakura/wandler/cmd/docs.lean). They are all that uses the
 # standard library.
-translate = ["!*", "main", "newToken", "hex"]
+translate = ["!*", "main", "newToken", "hex", "record"]
 trusted = ["random", "waitForSignal", "fail"]
 imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/examples/docs",
-  "github.com/iasakura/wandler/tcp"]
+  "github.com/iasakura/wandler/observe", "github.com/iasakura/wandler/tcp"]
