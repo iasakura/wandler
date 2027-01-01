@@ -134,6 +134,25 @@ func (p *pipes) dial() net.Conn {
 	return client
 }
 
+// halves is one end of a connection in memory whose two directions end separately, as in TCP.
+type halves struct {
+	net.Conn          // to read
+	out      net.Conn // to write
+}
+
+func (c halves) Write(p []byte) (int, error)        { return c.out.Write(p) }
+func (c halves) SetWriteDeadline(t time.Time) error { return c.out.SetWriteDeadline(t) }
+func (c halves) CloseWrite() error                  { return c.out.Close() }
+func (c halves) Close() error                       { c.out.Close(); return c.Conn.Close() }
+
+// dialHalves is dial for a connection that the server can close for writing only.
+func (p *pipes) dialHalves() halves {
+	toServer, atServer := net.Pipe()
+	fromServer, ofServer := net.Pipe()
+	p.accept <- halves{atServer, ofServer}
+	return halves{fromServer, toServer}
+}
+
 // Accept waits while as many connections are open as it was told, and no longer.
 func TestAcceptLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -321,4 +340,122 @@ func TestSetIdleTimeout(t *testing.T) {
 			})
 		})
 	}
+}
+
+// Close waits for a client that may still be sending, but not longer than half a second. The client has
+// the whole answer and the end of the connection before that. The connection counts for Accept until
+// Close returns.
+func TestClose(t *testing.T) {
+	const atMost = time.Second / 2
+	answer := func(c uint64) { tcp.Write(c, "answer") }
+	idle := func(c uint64) { tcp.SetReadDeadline(c, 0); tcp.Read(c, 100) }
+	for _, test := range []struct {
+		name   string
+		before []func(c uint64)
+		client time.Duration // how long it goes on sending after that, before it closes
+		waits  time.Duration
+	}{
+		{"client closes at once", []func(uint64){answer}, 0, 0},
+		{"client sends", []func(uint64){answer}, atMost / 2, atMost / 2},
+		{"client sends for ever", []func(uint64){answer}, time.Hour, atMost},
+		{"nothing written", nil, time.Hour, 0},
+		{"Read has failed", []func(uint64){answer, idle}, time.Hour, 0},
+		{"answer after Read has failed", []func(uint64){idle, answer}, time.Hour, atMost},
+		{"deadline", []func(uint64){answer, func(c uint64) { tcp.SetReadDeadline(c, 1<<40); tcp.SetIdleTimeout(c, 1<<40) }},
+			time.Hour, atMost},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := newPipes()
+				n := tcp.AddListener(p)
+				dialled := make(chan halves, 1)
+				go func() { dialled <- p.dialHalves() }()
+				c, _ := tcp.Accept(n, 1)
+				client := <-dialled
+				var got []byte
+				received := make(chan struct{})
+				go func() {
+					defer close(received)
+					var err error
+					if got, err = io.ReadAll(client); err != nil {
+						t.Error(err)
+					}
+				}()
+				want := ""
+				for _, step := range test.before {
+					step(c)
+				}
+				if len(test.before) > 0 {
+					want = "answer"
+				}
+				stopped := make(chan struct{})
+				go func() {
+					defer close(stopped)
+					defer func() { <-received; client.Close() }()
+					for end := time.Now().Add(test.client); time.Now().Before(end); {
+						if _, err := client.Write([]byte("more")); err != nil {
+							return
+						}
+						time.Sleep(atMost / 50)
+					}
+				}()
+				synctest.Wait()
+				start := time.Now()
+				closed := make(chan struct{})
+				go func() { tcp.Close(c); close(closed) }()
+				<-received
+				if string(got) != want || time.Since(start) != 0 {
+					t.Errorf("the client received %q after %v", got, time.Since(start))
+				}
+				if _, ok := tcp.Read(c, 100); ok || tcp.Write(c, "x") {
+					t.Error("the connection is open after Close was called")
+				}
+				go p.dial()
+				other, _ := tcp.Accept(n, 1)
+				if d := time.Since(start); d != test.waits {
+					t.Errorf("Accept had room after %v, not %v", d, test.waits)
+				}
+				<-closed
+				if d := time.Since(start); d != test.waits {
+					t.Errorf("Close returned after %v, not %v", d, test.waits)
+				}
+				<-stopped
+				tcp.Close(other)
+				tcp.CloseListener(n)
+			})
+		})
+	}
+}
+
+// Close ends a Read of another goroutine at once, and a deadline does too.
+func TestCloseWhileReading(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPipes()
+		n := tcp.AddListener(p)
+		for _, end := range []func(c uint64){tcp.Close, func(c uint64) { tcp.SetReadDeadline(c, 0) }} {
+			dialled := make(chan halves, 1)
+			go func() { dialled <- p.dialHalves() }()
+			c, _ := tcp.Accept(n, 1)
+			client := <-dialled
+			go io.Copy(io.Discard, client)
+			tcp.Write(c, "answer")
+			read := make(chan bool)
+			go func() {
+				_, ok := tcp.Read(c, 100)
+				tcp.Close(c)
+				read <- ok
+			}()
+			synctest.Wait()
+			start := time.Now()
+			end(c)
+			if <-read {
+				t.Error("Read returned data")
+			}
+			if d := time.Since(start); d != 0 {
+				t.Errorf("it took %v", d)
+			}
+			client.Close()
+		}
+		tcp.CloseListener(n)
+	})
 }
