@@ -5,13 +5,20 @@
 //
 // For each request, gate connects to localhost:8081 and sends the token and a newline. It shows the
 // document if the answer is the line "yes".
-// Wandler/Examples/GateServer.lean has theorems about every run of this program.
+//
+// The two addresses are settings (package settings):
+//
+//	gate -listen=localhost:8082 -checker=auth.example:9000
+//
+// Wandler/Examples/GateNodes.lean has theorems about every run of this program, on several
+// computers, for the checker that they are started with.
 package main
 
 import (
 	"log"
 
 	"github.com/iasakura/wandler"
+	"github.com/iasakura/wandler/settings"
 	"github.com/iasakura/wandler/tcp"
 )
 
@@ -79,12 +86,20 @@ func readLine(c uint64) (string, bool) {
 }
 
 func main() {
-	l, ok := tcp.Listen("localhost:8080")
+	listen := settings.Get("listen")
+	if listen == "" {
+		listen = "localhost:8080"
+	}
+	l, ok := tcp.Listen(listen)
 	if !ok {
-		fail("cannot listen on localhost:8080")
+		fail("cannot listen on " + listen)
 		return
 	}
-	g := &gate{checker: "localhost:8081", content: "The plan is secret.\n"}
+	checker := settings.Get("checker")
+	if checker == "" {
+		checker = "localhost:8081"
+	}
+	g := &gate{checker: checker, content: "The plan is secret.\n"}
 	wandler.Serve(l, g, wandler.Config{})
 }
 

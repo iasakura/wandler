@@ -51,6 +51,7 @@ import Wandler.Proof.Clock
 import Wandler.Proof.Dial
 import Wandler.Proof.Mux
 import Wandler.Proof.Serve
+import Wandler.Proof.Settings
 import Wandler.Proof.H2
 import Wandler.Proof.H2Message
 import Wandler.Proof.H2Message.Expect

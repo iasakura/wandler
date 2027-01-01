@@ -1,0 +1,12 @@
+# The settings are trusted: Get is modelled in terms of the settings extension
+# (Wandler/TrustedCode/github_com/iasakura/wandler/settings.lean) and nothing of it is translated.
+translate = ["!*"]
+imports = ["!*"]
+trusted = ["Get"]
+
+[[skip]]
+names = ["arguments", "environment"]
+reason = """
+The tables that Get reads, made once from the arguments and the environment of the process.
+Initializing them terminates, cannot panic, and nothing else can observe it.
+"""

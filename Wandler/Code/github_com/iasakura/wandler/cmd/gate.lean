@@ -2,6 +2,7 @@
 module
 
 public import Wandler.Code.github_com.iasakura.wandler
+public import Wandler.Code.github_com.iasakura.wandler.settings
 public import Wandler.Code.github_com.iasakura.wandler.tcp
 public import Perennial.Golang.Defn
 public import Wandler.TrustedCode.github_com.iasakura.wandler.cmd.gate
@@ -43,7 +44,7 @@ noncomputable def fail [GooseExts] [GoGlobalContext] : GoString :=
 /-- ServeHTTP answers with the document if the checker says yes to the token of the request, and with
     403 if it says something else, 502 if it does not answer, and 401 if the request has no token.
 
-    go: main.go:27:16 -/
+    go: main.go:34:16 -/
 noncomputable def gate.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "g"
   (Lam "w"
@@ -131,7 +132,7 @@ noncomputable def gate.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
 /-- ask sends message to the server at address, and returns its answer, a line. It returns false if
     there is none.
 
-    go: main.go:50:6 -/
+    go: main.go:57:6 -/
 noncomputable def ask.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "address"
   (Lam "message"
@@ -220,7 +221,7 @@ noncomputable def ask.impl [GooseExts] [GoGlobalContext] : val :=
 /-- readLine receives from c until a newline is the last byte, and returns all that it received. It
     gives up after 100 bytes.
 
-    go: main.go:66:6 -/
+    go: main.go:73:6 -/
 noncomputable def readLine.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "c"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -296,11 +297,16 @@ noncomputable def readLine.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "line") (Var "$r0")))))))))
   (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))
 
-/-- go: main.go:81:6 -/
+/-- go: main.go:88:6 -/
 noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Seq (App (Val exceptionDo)
-  (Let "__p" (Let "$a0" (Val #(go!"localhost:8080"))
+  (Let "$r0" (Let "$a0" (Val #(go!"listen"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.settings.Get []))) (Val #())) (Var "$a0")))
+  (Let "listen" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "listen"))
   (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Listen []))) (Val #())) (Var "$a0")))
   (Let "$ret0" (Fst (Var "__p"))
   (Let "$ret1" (Snd (Var "__p"))
@@ -311,7 +317,12 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoAlloc gate.ty))) (Let "$v0" (Val #(go!"localhost:8081"))
+  (Let "$r0" (Let "$a0" (Val #(go!"checker"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.settings.Get []))) (Val #())) (Var "$a0")))
+  (Let "checker" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoAlloc gate.ty))) (Let "$v0" (App (Val (GoInstruction (GoLoad go.string))) (Var "checker"))
   (Let "$v1" (Val #(go!"The plan is secret.\n"))
   (App (Val (GoInstruction (CompositeLiteral gate.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"checker")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"content")) (ElementExpression go.string (Var "$v1")))])))))
   (Let "g" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType gate.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType gate.ty)))) (Val #())))
@@ -323,23 +334,39 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Serve []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType gate.ty)))) (Pair (Var "g") (Var "$r0")))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "checker")) (Val #(go!"")))))
+  (Let "$r0" (Val #(go!"localhost:8081"))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "checker") (Var "$r0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "checker") (Var "$r0")))))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
-  (Let "$a0" (Val #(go!"cannot listen on localhost:8080"))
+  (Let "$a0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"cannot listen on ")) (App (Val (GoInstruction (GoLoad go.string))) (Var "listen"))))
   (App (App (Val (GoInstruction (FuncResolve fail []))) (Val #())) (Var "$a0")))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "l") (Var "$r0")))))))))))))
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "l") (Var "$r0"))))))))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "listen")) (Val #(go!"")))))
+  (Let "$r0" (Val #(go!"localhost:8080"))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "listen") (Var "$r0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "listen") (Var "$r0"))))))))
   (Val #())))
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.cmd.gate where
-  pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.tcp]
+  pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.settings, pkg_id.github_com.iasakura.wandler.tcp]
 
 opaque «_».init [GooseExts] [GoGlobalContext] : val
 
@@ -348,8 +375,11 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (App (Val (package.init pkg_id.github_com.iasakura.wandler.cmd.gate)) (Lam BAnon
   (App (Val exceptionDo)
   (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.initialize') (Val #())))))
+  (App (Val doExecute)
+  (App (Val _root_.Perennial.github_com.iasakura.wandler.settings.initialize') (Val #()))))))
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.tcp.initialize') (Val #()))))))))
 
@@ -403,6 +433,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   main_unfold : FuncUnfold main [] main.impl
   fail_unfold : FuncUnfold fail [] fail.impl
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
+  import_settings_Assumption : _root_.Perennial.github_com.iasakura.wandler.settings.Assumptions
   import_tcp_Assumption : _root_.Perennial.github_com.iasakura.wandler.tcp.Assumptions
 
 attribute [instance] Assumptions.gate_instance
@@ -411,6 +442,7 @@ attribute [instance] Assumptions.gate_instance
   Assumptions.main_unfold
   Assumptions.fail_unfold
   Assumptions.import_wandler_Assumption
+  Assumptions.import_settings_Assumption
   Assumptions.import_tcp_Assumption
 
 end github_com.iasakura.wandler.cmd.gate
