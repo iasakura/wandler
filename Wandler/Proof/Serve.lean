@@ -338,7 +338,8 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : OrderedContract GF) (config 
     wp_apply wp_dateCache_at $$ Hdates as Hdates
     wp_apply wp_renderResponse (uint.nat now) v fields body _ _ closing
       (decide (r.method = go!"HEAD")) Hstatus $$ [$Hfields $Hbody] as -
-    have Hrenders := renders_render r.method (uint.nat now) closing Hvalid
+    have Hrenders := renders_render (questionOf (.ok r)) (uint.nat now) closing Hvalid
+    rw [show (questionOf (.ok r)).method = r.method from rfl] at Hrenders
     rw [show ascii "HEAD" = go!"HEAD" by decide] at Hrenders
     wp_apply K.write c rs buf ss n told (.ok r) (v.onWire r.method)
       _ Hss Hrenders (Hnext.trans Hmsg) Hmsg

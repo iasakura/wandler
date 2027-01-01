@@ -54,18 +54,18 @@ theorem turns_more {bs : Bytes} (h : parseRequest limits bs = .more) :
   rw [turns]; split <;> simp_all
 
 theorem turns_bad {bs : Bytes} {why : Refusal} (h : parseRequest limits bs = .bad why) :
-    turns limits bs = [.answer (methodOf (.error why)) (expectsContinue limits bs)] := by
+    turns limits bs = [.answer (questionOf (.error why)) (expectsContinue limits bs)] := by
   rw [turns]; split <;> simp_all
 
 theorem turns_done {bs rest : Bytes} {r : Request} (h : parseRequest limits bs = .done r rest) :
     turns limits bs =
-      .answer (methodOf (.ok r)) (expectsContinue limits bs) :: turns limits rest := by
+      .answer (questionOf (.ok r)) (expectsContinue limits bs) :: turns limits rest := by
   rw [turns]; split <;> simp_all
 
 /-- The first turn is for the first message. -/
 theorem turns_head {bs : Bytes} {m : Except Refusal Request}
     (h : (messages (parseRequest limits) parseRequest_stable.lt bs)[0]? = some m) :
-    ∃ l, turns limits bs = .answer (methodOf m) (expectsContinue limits bs) :: l := by
+    ∃ l, turns limits bs = .answer (questionOf m) (expectsContinue limits bs) :: l := by
   cases hp : parseRequest limits bs with
   | more => rw [messages_more parseRequest_stable hp] at h; cases h
   | bad why => rw [messages_bad parseRequest_stable hp] at h; cases h; exact ⟨_, turns_bad hp⟩
@@ -74,12 +74,12 @@ theorem turns_head {bs : Bytes} {m : Except Refusal Request}
 
 /-! ## Reading responses -/
 
-theorem parseResponse_nil (method : Bytes) : parseResponse method [] = .more := by
+theorem parseResponse_nil (question : Question) : parseResponse question [] = .more := by
   simp [parseResponse, parse, splitHead]
 
 /-- `continueResponse` is not read as the response to a request. -/
-theorem parseResponse_continue (method x : Bytes) :
-    parseResponse method (continueResponse ++ x) = .bad .malformed := by
+theorem parseResponse_continue (question : Question) (x : Bytes) :
+    parseResponse question (continueResponse ++ x) = .bad .malformed := by
   have split : splitHead continueResponse = some (ascii "HTTP/1.1 100 Continue", []) := by decide
   have lines : readLines (ascii "HTTP/1.1 100 Continue") =
     some (ascii "HTTP/1.1 100 Continue", []) := by decide
@@ -101,55 +101,55 @@ theorem splitHead_partContinue {bs : Bytes} (h : bs <+: continueResponse)
   rwa [← h, List.take_left] at this
 
 /-- Nor is it a response if only a part of it has been sent. -/
-theorem parseResponse_partContinue (method : Bytes) {bs : Bytes} (h : bs <+: continueResponse)
-    (part : bs ≠ continueResponse) : parseResponse method bs = .more := by
+theorem parseResponse_partContinue (question : Question) {bs : Bytes} (h : bs <+: continueResponse)
+    (part : bs ≠ continueResponse) : parseResponse question bs = .more := by
   simp [parseResponse, parse, splitHead_partContinue h part]
 
-theorem parseAnswer_skip (method x : Bytes) :
-    parseAnswer method true (continueResponse ++ x) = parseResponse method x := by
+theorem parseAnswer_skip (question : Question) (x : Bytes) :
+    parseAnswer question true (continueResponse ++ x) = parseResponse question x := by
   rw [parseAnswer, ite_eq_left ⟨rfl, List.prefix_append _ _⟩, List.drop_left]
 
 /-- Until the response begins, nothing is read. -/
-theorem parseAnswer_wait (method : Bytes) {bs : Bytes} (h : bs <+: continueResponse) :
-    parseAnswer method true bs = .more := by
+theorem parseAnswer_wait (question : Question) {bs : Bytes} (h : bs <+: continueResponse) :
+    parseAnswer question true bs = .more := by
   by_cases whole : bs = continueResponse
-  · have := parseAnswer_skip method []
+  · have := parseAnswer_skip question []
     rwa [List.append_nil, parseResponse_nil, ← whole] at this
-  · rw [parseAnswer, ite_eq_right, parseResponse_partContinue method h whole]
+  · rw [parseAnswer, ite_eq_right, parseResponse_partContinue question h whole]
     rintro ⟨-, h'⟩
     exact whole (h.eq_of_length_le h'.length_le)
 
-theorem parseAnswer_nil (method : Bytes) (expects : Bool) :
-    parseAnswer method expects [] = .more := by
+theorem parseAnswer_nil (question : Question) (expects : Bool) :
+    parseAnswer question expects [] = .more := by
   rw [parseAnswer, ite_eq_right (fun h => absurd h.2 (by decide)), parseResponse_nil]
 
 /-- What `parseAnswer` skips, it skips also when more bytes arrive. -/
-theorem parseAnswer_append {method : Bytes} {expects : Bool} {bs : Bytes} (x : Bytes)
-    (h : parseAnswer method expects bs ≠ .more) :
-    ∃ bs', parseAnswer method expects bs = parseResponse method bs' ∧
-      parseAnswer method expects (bs ++ x) = parseResponse method (bs' ++ x) ∧
+theorem parseAnswer_append {question : Question} {expects : Bool} {bs : Bytes} (x : Bytes)
+    (h : parseAnswer question expects bs ≠ .more) :
+    ∃ bs', parseAnswer question expects bs = parseResponse question bs' ∧
+      parseAnswer question expects (bs ++ x) = parseResponse question (bs' ++ x) ∧
       bs'.length ≤ bs.length := by
   by_cases skip : expects ∧ continueResponse <+: bs
   · obtain ⟨rfl, y, rfl⟩ := skip
-    exact ⟨y, parseAnswer_skip method y, by rw [List.append_assoc, parseAnswer_skip], by simp⟩
+    exact ⟨y, parseAnswer_skip question y, by rw [List.append_assoc, parseAnswer_skip], by simp⟩
   · refine ⟨bs, by rw [parseAnswer, ite_eq_right skip], ?_, Nat.le_refl _⟩
     rw [parseAnswer, ite_eq_right]
     rintro ⟨rfl, long⟩
     rcases List.prefix_or_prefix_of_prefix long (List.prefix_append bs x) with h' | h'
     · exact skip ⟨rfl, h'⟩
-    · exact h (parseAnswer_wait method h')
+    · exact h (parseAnswer_wait question h')
 
-theorem parseAnswer_stable (method : Bytes) (expects : Bool) :
-    Stable (parseAnswer method expects) where
+theorem parseAnswer_stable (question : Question) (expects : Bool) :
+    Stable (parseAnswer question expects) where
   lt {bs a rest} h := by
     obtain ⟨bs', e, -, le⟩ := parseAnswer_append [] (by rw [h]; simp)
-    exact Nat.lt_of_lt_of_le ((parseResponse_stable method).lt (e.symm.trans h)) le
+    exact Nat.lt_of_lt_of_le ((parseResponse_stable question).lt (e.symm.trans h)) le
   bad {bs why} x h := by
     obtain ⟨bs', e, e', -⟩ := parseAnswer_append x (by rw [h]; simp)
-    exact e'.trans ((parseResponse_stable method).bad x (e.symm.trans h))
+    exact e'.trans ((parseResponse_stable question).bad x (e.symm.trans h))
   done {bs a rest} x h := by
     obtain ⟨bs', e, e', -⟩ := parseAnswer_append x (by rw [h]; simp)
-    exact e'.trans ((parseResponse_stable method).done x (e.symm.trans h))
+    exact e'.trans ((parseResponse_stable question).done x (e.symm.trans h))
 
 theorem responses_nil (ts : List Turn) : responses ts [] = [] := by
   rcases ts with _ | ⟨_ | _, ts⟩ <;> simp [responses, parseAnswer_nil]
@@ -226,7 +226,7 @@ theorem responses_recv {rs ss : Bytes} (d : Bytes) (all : none ∉ responses (tu
       rw [turns_done (parseRequest_stable.done d hp),
         expectsContinue_decided d (by rw [hp]; simp)]
       simp only [responses] at all ⊢
-      cases ha : parseAnswer (methodOf (.ok r)) (expectsContinue limits rs) ss with
+      cases ha : parseAnswer (questionOf (.ok r)) (expectsContinue limits rs) ss with
       | more => rfl
       | bad _ => rfl
       | done v ss' =>
@@ -522,10 +522,9 @@ theorem httpOf_recv (limits : Limits) (h : List NetEvent) (c : Conn) (d : Bytes)
 
 /-! ## Sending -/
 
-/-- The bytes `bytes` are the response `v` to a request with the method `method`, whatever follows
-them. -/
-def Renders (method : Bytes) (v : Response) (bytes : Bytes) : Prop :=
-  ∀ rest, parseResponse method (bytes ++ rest) = .done v rest
+/-- The bytes `bytes` are the response `v` to a request with `question`, whatever follows them. -/
+def Renders (question : Question) (v : Response) (bytes : Bytes) : Prop :=
+  ∀ rest, parseResponse question (bytes ++ rest) = .done v rest
 
 /-- A response to anything but a `HEAD` request is sent with its body. -/
 theorem Response.onWire_of_ne {method : Bytes} (h : method ≠ ascii "HEAD") (v : Response) :
@@ -533,20 +532,21 @@ theorem Response.onWire_of_ne {method : Bytes} (h : method ≠ ascii "HEAD") (v 
   simp [Response.onWire, h]
 
 /-- What the server writes for a response that a handler may give is what a client gets of it. -/
-theorem renders_render (method : Bytes) (now : Nat) (closing : Bool) {v : Response}
+theorem renders_render (question : Question) (now : Nat) (closing : Bool) {v : Response}
     (hv : v.Valid) :
-    Renders method (v.onWire method) (v.render now closing (method = ascii "HEAD")) :=
-  parseResponse_render method now closing hv
+    Renders question (v.onWire question.method)
+      (v.render now closing (question.method = ascii "HEAD")) :=
+  parseResponse_render question now closing hv
 
 /-- What the server has sent for the next message: `continueResponse` if `told`. -/
 def interim (told : Bool) : Bytes := if told then continueResponse else []
 
 /-- The bytes of a response are read as the response also after `continueResponse`, if the client
 may have waited for that. -/
-theorem Renders.answer {method : Bytes} {v : Response} {bytes : Bytes}
-    (h : Renders method v bytes) {told expects : Bool} (may : told = true → expects = true)
+theorem Renders.answer {question : Question} {v : Response} {bytes : Bytes}
+    (h : Renders question v bytes) {told expects : Bool} (may : told = true → expects = true)
     (rest : Bytes) :
-    parseAnswer method expects (interim told ++ (bytes ++ rest)) = .done v rest := by
+    parseAnswer question expects (interim told ++ (bytes ++ rest)) = .done v rest := by
   cases told with
   | true => rw [may rfl, interim, ite_eq_left rfl, parseAnswer_skip]; exact h rest
   | false =>
@@ -586,9 +586,9 @@ theorem Sent.after {rs buf ss : Bytes} {n : Nat} {told : Bool} {m : Except Refus
     (h : Sent limits rs buf ss n told)
     (hm : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m) :
     ∃ read : List Response, read.length = n ∧
-      (∀ a, parseAnswer (methodOf m) (expectsContinue limits buf) (interim told ++ a) = .more →
+      (∀ a, parseAnswer (questionOf m) (expectsContinue limits buf) (interim told ++ a) = .more →
         responses (turns limits rs) (ss ++ a) = read.map some) ∧
-      ∀ a v, parseAnswer (methodOf m) (expectsContinue limits buf) (interim told ++ a) =
+      ∀ a v, parseAnswer (questionOf m) (expectsContinue limits buf) (interim told ++ a) =
           .done v [] →
         responses (turns limits rs) (ss ++ a) = read.map some ++ [some v] := by
   obtain ⟨⟨read, hn, h, -⟩, -⟩ := h
@@ -615,17 +615,18 @@ theorem Sent.length {rs buf ss : Bytes} {n : Nat} {told : Bool}
 /-- A whole response is sent. -/
 theorem Sent.next {rs buf rest ss : Bytes} {n : Nat} {told : Bool} {r : Request} {v : Response}
     {bytes : Bytes} (h : Sent limits rs buf ss n told)
-    (hbuf : parseRequest limits buf = .done r rest) (hr : Renders r.method v bytes) :
+    (hbuf : parseRequest limits buf = .done r rest)
+    (hr : Renders (questionOf (.ok r)) v bytes) :
     Sent limits rs rest (ss ++ bytes) (n + 1) false := by
   obtain ⟨⟨read, hn, h, parts⟩, may⟩ := h
   refine ⟨⟨read ++ [v], by simp [hn], fun later x => ?_, fun later x => ?_⟩, by simp⟩
   · rw [List.append_assoc, h, turns_done (parseRequest_stable.done later hbuf),
       expectsContinue_decided later (by rw [hbuf]; simp), responses,
-      show methodOf (.ok r) = r.method from rfl, hr.answer may x]
+      hr.answer may x]
     simp [interim]
   · rw [List.append_assoc, parts, turns_done (parseRequest_stable.done later hbuf),
       expectsContinue_decided later (by rw [hbuf]; simp), seenAll,
-      show methodOf (.ok r) = r.method from rfl, hr.answer may x]
+      hr.answer may x]
     simp [interim]
 
 /-- `continueResponse` is sent. -/
@@ -638,8 +639,8 @@ theorem Sent.tell {rs buf ss : Bytes} {n : Nat} (h : Sent limits rs buf ss n fal
 
 /-- The answer to bytes that are refused. -/
 theorem renders_refusal (why : Refusal) (now : Nat) :
-    Renders (methodOf (.error why)) (.refusal why) ((Response.refusal why).render now true) := by
-  have := renders_render [] now true (v := .refusal why) (by cases why <;> decide)
+    Renders (questionOf (.error why)) (.refusal why) ((Response.refusal why).render now true) := by
+  have := renders_render ⟨[], []⟩ now true (v := .refusal why) (by cases why <;> decide)
   rwa [show (Response.refusal why).onWire [] = .refusal why by cases why <;> decide,
     show decide (([] : Bytes) = ascii "HEAD") = false from by decide] at this
 
@@ -651,11 +652,11 @@ theorem responsesOn_sent (hs : sent c h = ss ++ a)
     (hsent : Sent limits (received c h) buf ss n told)
     (hm : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m) :
     ∃ read : List Response, read.length = n ∧
-      (parseAnswer (methodOf m) (expectsContinue limits buf) (interim told ++ a) = .more →
+      (parseAnswer (questionOf m) (expectsContinue limits buf) (interim told ++ a) = .more →
         responsesOn limits c h = read.map some) ∧
-      (parseAnswer (methodOf m) (expectsContinue limits buf) (interim told ++ (a ++ d)) = .more →
+      (parseAnswer (questionOf m) (expectsContinue limits buf) (interim told ++ (a ++ d)) = .more →
         responsesOn limits c (h ++ [.send c d]) = read.map some) ∧
-      ∀ v, parseAnswer (methodOf m) (expectsContinue limits buf) (interim told ++ (a ++ d)) =
+      ∀ v, parseAnswer (questionOf m) (expectsContinue limits buf) (interim told ++ (a ++ d)) =
           .done v [] →
         responsesOn limits c (h ++ [.send c d]) = read.map some ++ [some v] := by
   obtain ⟨read, hn, hmore, hdone⟩ := hsent.after hm
@@ -668,16 +669,16 @@ theorem responsesOn_sent (hs : sent c h = ss ++ a)
   · unfold responsesOn; rw [hreq, hs']; exact hdone _ v ha
 
 /-- A proper prefix of a response is not a message yet, also after `continueResponse`. -/
-theorem Renders.part {method : Bytes} {a b : Bytes} (h : Renders method v (a ++ b))
+theorem Renders.part {question : Question} {a b : Bytes} (h : Renders question v (a ++ b))
     (hne : b ≠ []) {expects : Bool} (may : told = true → expects = true) :
-    parseAnswer method expects (interim told ++ a) = .more := by
+    parseAnswer question expects (interim told ++ a) = .more := by
   have hr := h.answer may []
   rw [List.append_nil, ← List.append_assoc] at hr
-  cases ha : parseAnswer method expects (interim told ++ a) with
+  cases ha : parseAnswer question expects (interim told ++ a) with
   | more => rfl
-  | bad _ => rw [(parseAnswer_stable method expects).bad b ha] at hr; cases hr
+  | bad _ => rw [(parseAnswer_stable question expects).bad b ha] at hr; cases hr
   | done m rest =>
-    rw [(parseAnswer_stable method expects).done b ha] at hr
+    rw [(parseAnswer_stable question expects).done b ha] at hr
     simp only [Parse.done.injEq, List.append_eq_nil_iff] at hr
     exact absurd hr.2.2 hne
 
@@ -685,7 +686,7 @@ theorem Renders.part {method : Bytes} {a b : Bytes} (h : Renders method v (a ++ 
 theorem responsesOn_length {b : Bytes} (hs : sent c h = ss ++ a)
     (hsent : Sent limits (received c h) buf ss n told)
     (hm : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m)
-    (hr : Renders (methodOf m) v (a ++ b)) (hne : b ≠ []) :
+    (hr : Renders (questionOf m) v (a ++ b)) (hne : b ≠ []) :
     (responsesOn limits c h).length = n := by
   obtain ⟨read, hn, h1, -, -⟩ := responsesOn_sent (d := []) hs hsent hm
   rw [h1 (hr.part hne hsent.may), List.length_map, hn]
@@ -694,7 +695,7 @@ theorem responsesOn_length {b : Bytes} (hs : sent c h = ss ++ a)
 theorem httpOf_send_part {b : Bytes} (hs : sent c h = ss ++ a)
     (hsent : Sent limits (received c h) buf ss n told)
     (hm : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m)
-    (hr : Renders (methodOf m) v (a ++ d ++ b)) (hne : b ≠ []) :
+    (hr : Renders (questionOf m) v (a ++ d ++ b)) (hne : b ≠ []) :
     httpOf limits (h ++ [.send c d]) = httpOf limits h := by
   obtain ⟨read, hn, h1, h2, -⟩ := responsesOn_sent (d := d) hs hsent hm
   have h1 := h1 (Renders.part (b := d ++ b) (by simpa using hr) (by simp [hne]) hsent.may)
@@ -706,7 +707,7 @@ theorem httpOf_send_part {b : Bytes} (hs : sent c h = ss ++ a)
 theorem httpOf_send_last (hs : sent c h = ss ++ a)
     (hsent : Sent limits (received c h) buf ss n told)
     (hm : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m)
-    (hr : Renders (methodOf m) v (a ++ d)) (hd : d ≠ []) (wf : Wf (httpOf limits h)) :
+    (hr : Renders (questionOf m) v (a ++ d)) (hd : d ≠ []) (wf : Wf (httpOf limits h)) :
     httpOf limits (h ++ [.send c d]) = httpOf limits h ++ [.resp ⟨c, n⟩ v] := by
   obtain ⟨read, hn, h1, -, h2⟩ := responsesOn_sent (d := d) hs hsent hm
   have h1 := h1 (hr.part hd hsent.may)

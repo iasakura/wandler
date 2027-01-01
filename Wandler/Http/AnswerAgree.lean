@@ -370,13 +370,14 @@ Wandler makes what any client gets of that response. -/
 theorem readAnswer_render (method : Bytes) (hconnect : method ≠ ascii "CONNECT") (now : Nat)
     (closing : Bool) {v : Response} (valid : v.Valid) :
     readAnswer method (v.render now closing (method = ascii "HEAD")) = some (v.onWire method) := by
-  have hdone := parseResponse_render method now closing valid []
+  have hdone := parseResponse_render { method } now closing valid []
   rw [List.append_nil] at hdone
   obtain ⟨message, tree, e, hm, hunderstood, htree⟩ := (parseResponse_done hconnect).1 hdone
   rw [List.append_nil] at e
   rw [readAnswer_iff hconnect]
   refine ⟨tree, ?_, htree⟩
-  have := IsAnswer.final (rest := []) hm ⟨.inl hunderstood.http11, .inr (.inl hunderstood.notCoded)⟩
+  have := IsAnswer.final (rest := []) hm
+    ⟨.inl hunderstood.http11, .inr (hunderstood.coding.imp_right fun h => ⟨h.1, h.2.1⟩)⟩
     hunderstood.final hunderstood.delimited
   rwa [List.append_nil, ← e] at this
 

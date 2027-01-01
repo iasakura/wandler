@@ -10,9 +10,10 @@ Histories: what a server has done, first as bytes, then as HTTP.
   an HTTP history is computed from bytes, never declared by ghost code. A request happens when its
   last byte is received, a response when its last byte is sent. Which bytes are too long to be a
   request depends on the limits of the server. Where a response ends depends on the method of the
-  request that it answers (RFC 9112, 6.3), so a response is read with the requests that were
-  received on its connection (`turns`). The interim response `100 Continue` is not the answer to a
-  request, so it is no event where a client may wait for it. Anywhere else it is `junk`.
+  request that it answers (RFC 9112, 6.3), and only a client of HTTP/1.1 may get chunks (6.1), so a
+  response is read with the requests that were received on its connection (`turns`). The interim
+  response `100 Continue` is not the answer to a request, so it is no event where a client may wait
+  for it. Anywhere else it is `junk`.
 * `Wf` is what every HTTP history of a correct server satisfies, whatever the application and
   whatever the version of HTTP. `InOrder` is what HTTP/1.1 adds: the name of a message is its
   position. `wf_recv` in `Wandler/Http/InOrder.lean` says the clients cannot break `Wf`: only what
@@ -138,25 +139,25 @@ theorem parseRequest_stable {limits : Limits} : Stable (parseRequest limits) whe
 theorem parseRequest_nil {limits : Limits} : parseRequest limits [] = .more := by
   simp [parseRequest, parse, splitHead]
 
-theorem parseResponse_stable (method : Bytes) : Stable (parseResponse method) where
+theorem parseResponse_stable (question : Question) : Stable (parseResponse question) where
   lt {bs a rest} h := by
     unfold parseResponse at h
     split at h
     · cases h
     · cases h
-    · next hp => cases h; exact parse_rest_lt readLength_stable hp
+    · next hp => cases h; exact parse_rest_lt readResponseBody_stable hp
   bad {bs why} x h := by
     unfold parseResponse at h ⊢
     split at h
     · cases h
-    · next hp => cases h; rw [parse_append_bad readLength_stable x hp]
+    · next hp => cases h; rw [parse_append_bad readResponseBody_stable x hp]
     · cases h
   done {bs a rest} x h := by
     unfold parseResponse at h ⊢
     split at h
     · cases h
     · cases h
-    · next hp => cases h; rw [parse_append_done readLength_stable x hp]
+    · next hp => cases h; rw [parse_append_done readResponseBody_stable x hp]
 
 section messages
 variable {α : Type} {p : Bytes → Parse α} (S : Stable p)
@@ -216,17 +217,18 @@ def requestsOn (limits : Limits) (c : Conn) (h : List NetEvent) :
     List (Except Refusal Request) :=
   messages (parseRequest limits) parseRequest_stable.lt (received c h)
 
-/-- The method of a message that was received: that of a request, and none for bytes that are
-refused. A response is read in the light of the method of the request that it answers. -/
-def methodOf : Except Refusal Request → Bytes
-  | .ok r => r.method
-  | .error _ => []
+/-- What a response to a message that was received depends on (`Question`): the method and the
+version of a request, and none for bytes that are refused. -/
+def questionOf : Except Refusal Request → Question
+  | .ok r => ⟨r.method, r.proto⟩
+  | .error _ => ⟨[], []⟩
 
 /-- What a server may send because of a message, or of the start of one. -/
 inductive Turn where
-  /-- The whole message has arrived, and the server may send its response. `method` is its method.
-  If `expects`, the server may send `continueResponse` once before the response. -/
-  | answer (method : Bytes) (expects : Bool)
+  /-- The whole message has arrived, and the server may send its response, which is read as the
+  answer to `question`. If `expects`, the server may send `continueResponse` once before the
+  response. -/
+  | answer (question : Question) (expects : Bool)
   /-- Only the head of the message has arrived, and the client may wait for `continueResponse`
   before it sends the rest. The server may send `continueResponse`, and nothing else. -/
   | waits
@@ -237,17 +239,17 @@ for each message of `messages`, in order, and one for a message whose client may
 def turns (limits : Limits) (bs : Bytes) : List Turn :=
   match h : parseRequest limits bs with
   | .more => if expectsContinue limits bs then [.waits] else []
-  | .bad why => [.answer (methodOf (.error why)) (expectsContinue limits bs)]
-  | .done r rest => .answer (methodOf (.ok r)) (expectsContinue limits bs) :: turns limits rest
+  | .bad why => [.answer (questionOf (.error why)) (expectsContinue limits bs)]
+  | .done r rest => .answer (questionOf (.ok r)) (expectsContinue limits bs) :: turns limits rest
 termination_by bs.length
 decreasing_by exact parseRequest_stable.lt h
 
 /-- The response at the start of `bs`, as `parseResponse` reads it. If `expects`, `continueResponse`
 may come before it, once. It is not the response, so it is skipped. -/
-def parseAnswer (method : Bytes) (expects : Bool) (bs : Bytes) : Parse Response :=
+def parseAnswer (question : Question) (expects : Bool) (bs : Bytes) : Parse Response :=
   if expects ∧ continueResponse <+: bs then
-    parseResponse method (bs.drop continueResponse.length)
-  else parseResponse method bs
+    parseResponse question (bs.drop continueResponse.length)
+  else parseResponse question bs
 
 /-- The responses at the start of a stream, where `turns` say what the server may send, in order.
 `none` stands for bytes that the server may not send: they are not a response, or no message was
@@ -255,8 +257,8 @@ left to answer. Nothing after them is read. -/
 def responses : List Turn → Bytes → List (Option Response)
   | [], bs => if bs = [] then [] else [none]
   | .waits :: _, bs => if bs <+: continueResponse then [] else [none]
-  | .answer method expects :: turns, bs =>
-    match parseAnswer method expects bs with
+  | .answer question expects :: turns, bs =>
+    match parseAnswer question expects bs with
     | .more => []
     | .bad _ => [none]
     | .done v rest => some v :: responses turns rest
