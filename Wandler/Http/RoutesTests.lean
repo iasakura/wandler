@@ -63,7 +63,9 @@ def routes : List (Route String) :=
 
 /-- The route and the values, or the status and the header fields. -/
 def ask (routes : List (Route String)) (method target : String) : String ⊕ Nat × List Field :=
-  match routing routes ⟨ascii method, ascii target, [], []⟩ with
+  let request : Request :=
+    { method := ascii method, target := ascii target, fields := [], body := [] }
+  match routing routes request with
   | .found handler values => .inl (handler ++ String.join (values.map fun p =>
       " " ++ toText p.name ++ "=" ++ toText p.value))
   | .refused response => .inr (response.status, response.fields)

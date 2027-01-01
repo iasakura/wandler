@@ -119,6 +119,26 @@ func TestRemoteAddr(t *testing.T) {
 	}
 }
 
+// A client that speaks HTTP/1.0 need not send Host, and the server closes the connection after
+// the response: the client reads until then.
+func TestHTTP10(t *testing.T) {
+	addr := serve(t, echo)
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(conn, "GET /a HTTP/1.0\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(conn)
+	want := "HTTP/1.1 200 \r\nContent-Length: 7\r\nConnection: close\r\n\r\nGET /a "
+	if err != nil || string(got) != want {
+		t.Errorf("%q %v", got, err)
+	}
+}
+
 // The answer to a HEAD request is the head of the handler's response, with the Content-Length of
 // its body, and the connection goes on after it.
 func TestHead(t *testing.T) {

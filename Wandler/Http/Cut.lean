@@ -92,8 +92,8 @@ theorem cutByte_eq_while (sep : Byte) (bs : Bytes) :
 theorem splitAt_ne_nil (sep : Byte) (bs : Bytes) : Bytes.splitAt sep bs ≠ [] := by
   rw [splitAt_eq_cutByte]; split <;> simp
 
-/-- The method and the target of a request line. -/
-def readRequestLine (line : Bytes) : Option (Bytes × Bytes) :=
+/-- The method, the target and the version of a request line. -/
+def readRequestLine (line : Bytes) : Option (Bytes × Bytes × Bytes) :=
   match cutByte 32 line with
   | none => none
   | some (method, rest) =>
@@ -101,8 +101,8 @@ def readRequestLine (line : Bytes) : Option (Bytes × Bytes) :=
     | none => none
     | some (target, version) =>
       if (method ≠ [] ∧ method.all Byte.isToken ∧ method ≠ ascii "CONNECT") ∧
-          isTarget method target ∧ version = ascii "HTTP/1.1" then
-        some (method, target)
+          isTarget method target ∧ (version = ascii "HTTP/1.1" ∨ version = ascii "HTTP/1.0") then
+        some (method, target, version)
       else none
 
 theorem readField_eq (line : Bytes) :
@@ -219,8 +219,10 @@ def Field.wantsClose (field : Field) : Bool :=
   decide (Bytes.toLower field.name = ascii "connection") &&
     decide (Bytes.toLower field.value = ascii "close")
 
-theorem wantsClose_eq (r : Request) : r.wantsClose = r.fields.any Field.wantsClose := by
+theorem wantsClose_eq (r : Request) :
+    r.wantsClose = (decide (r.proto = ascii "HTTP/1.0") || r.fields.any Field.wantsClose) := by
   rw [Request.wantsClose]
+  congr 1
   induction r.fields with
   | nil => rfl
   | cons field fields ih =>
@@ -290,13 +292,12 @@ theorem shortBodyLength_le {fields : List Field} {n : Nat} (h : shortBodyLength 
   simpa using (Option.filter_eq_some_iff.1 h).2
 
 /-- The request with these fields and no body, and the length of its body. -/
-def requestWith (method target : Bytes) (fields : List Field) : Option (Request × Nat) :=
+def requestWith (method target version : Bytes) (fields : List Field) : Option (Request × Nat) :=
   match shortBodyLength fields with
   | none => none
   | some n =>
-    if (Fields.values fields (ascii "host")).length = 1 ∧
-        isHostPort ((Fields.values fields (ascii "host")).headD []) then
-      some (⟨method, target, fields, []⟩, n)
+    if hostOk version (Fields.values fields (ascii "host")) then
+      some (⟨method, target, fields, [], version⟩, n)
     else none
 
 /-- A request's head, step by step. -/
@@ -306,8 +307,8 @@ theorem readRequestHead_eq (head : Bytes) :
       | some (line, rest) =>
         match readRequestLine line with
         | none => none
-        | some (method, target) =>
-          (readFields [] rest).bind (requestWith method target) := by
+        | some (method, target, version) =>
+          (readFields [] rest).bind (requestWith method target version) := by
   rw [readRequestHead, readLines_eq]
   cases cutLine head with
   | none => rfl
@@ -333,10 +334,13 @@ theorem readRequestHead_eq (head : Bytes) :
           cases hv : cutByte 32 version with
           | some x =>
             obtain ⟨word, more⟩ := x
-            have hv : version ≠ ascii "HTTP/1.1" := by
+            have hv1 : version ≠ ascii "HTTP/1.1" := by
               rintro rfl
               rw [show cutByte 32 (ascii "HTTP/1.1") = none by decide] at hv; cases hv
-            simp only [hv, and_false, ↓reduceIte]
+            have hv0 : version ≠ ascii "HTTP/1.0" := by
+              rintro rfl
+              rw [show cutByte 32 (ascii "HTTP/1.0") = none by decide] at hv; cases hv
+            simp only [hv1, hv0, or_self, and_false, ↓reduceIte]
             cases h : Bytes.splitAt 32 more with
             | nil => exact absurd h (splitAt_ne_nil 32 more)
             | cons _ _ => rfl

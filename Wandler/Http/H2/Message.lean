@@ -4,9 +4,9 @@ HTTP/2 messages: which fields and content are a request or a response (RFC 9113,
 In HTTP/2 a message is a list of fields and the octets of its DATA frames. What HTTP/1.1 has in its
 first line is in fields whose names begin with a colon. `IsRequest fields content request` and
 `IsResponse fields content response` say which messages are well-formed, and which `Request` or
-`Response` they are: the same types as for HTTP/1.1, so a handler does not see the version. A
-message that is neither is malformed (8.1.1). `Supported` lists the requests that are well-formed
-and that Wandler refuses.
+`Response` they are: the same types as for HTTP/1.1, so a handler sees the version only in
+`Request.proto`. A message that is neither is malformed (8.1.1). `Supported` lists the requests that
+are well-formed and that Wandler refuses.
 
 The method, the scheme, the authority and the path of a request have the grammar that they have in
 HTTP/1.1, so the rules for them are those of `Wandler/Http/Rfc3986.lean`, `Rfc9110.lean` and
@@ -145,7 +145,8 @@ def handlerFields (authority : Option Bytes) (regular : List Field) : List Field
     | none => regular
 
 /-- 8.1, 8.1.1: a request: a header section and the content of its DATA frames. A message that is
-no request, for any `request`, is malformed. The scheme is not kept. -/
+no request, for any `request`, is malformed. The scheme is not kept. RFC 9110, 2.5: "When a major
+version of HTTP does not define any minor versions, the minor version "0" is implied". -/
 inductive IsRequest : (fields : List Field) → (content : Bytes) → Request → Prop
   | request {fields regular : List Field} {method path content : Bytes} {authority : Option Bytes} :
       IsRequestSection fields method path authority regular →
@@ -153,7 +154,8 @@ inductive IsRequest : (fields : List Field) → (content : Bytes) → Request �
       NoConnectionFields regular →
       HostAgrees authority regular →
       ContentLengthIs regular content.length →
-      IsRequest fields content ⟨method, path, handlerFields authority regular, content⟩
+      IsRequest fields content
+        ⟨method, path, handlerFields authority regular, content, ascii "HTTP/2.0"⟩
 
 /-- The requests of HTTP/2 that Wandler serves. Every other request is refused: it does not reach
 a handler. Each condition is one kind of request that is well-formed and refused, and to support
