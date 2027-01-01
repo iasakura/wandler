@@ -323,9 +323,10 @@ theorem program_adequate (execution : Execution program history threads machine)
   exact wp_program names
 
 /-- What clients see is what the framework promises to every application (`Wf`), the order of
-HTTP/1.1 (`InOrder`) and what the model allows: the history of what the model answers, with the
-responses to `HEAD` requests sent without their bodies (`App.ProducesOnWire`). The model does not
-say how many responses a request gets, or in which order they leave. -/
+HTTP/1.1 (`InOrder`) and what the model allows: the history of what the model answers, with the type
+`text/plain` where it says none, and the responses to `HEAD` requests sent without their bodies
+(`App.ProducesOnWire`). The model does not say how many responses a request gets, or in which order
+they leave. -/
 theorem program_correct (execution : Execution program history threads machine) :
     Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧
       docsApp.ProducesOnWire (httpOf Limits.default history) :=

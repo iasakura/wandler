@@ -98,7 +98,52 @@ theorem issue_explained {ticket : Ticket}
       congrArg Response.body (Procedure.respond.inj (Procedure.Follows.of_respond reaches)))
       (by decide)
 
+/-- The app gives a ticket, or adds no field. -/
+theorem response_fields (reaches : (ticketProcedure request).Reaches possible response) :
+    (∃ ticket, response = issuedResponse ticket) ∨ response.fields = [] := by
+  have explain {action : TicketAction} (reaches : (answer action).Reaches possible response) :
+      (∃ ticket, response = issuedResponse ticket) ∨ response.fields = [] := by
+    obtain ⟨⟨since, result⟩, -, rfl⟩ := answer_reaches reaches
+    cases result with
+    | issued ticket => exact .inl ⟨ticket, rfl⟩
+    | welcome => exact .inr rfl
+    | refused => exact .inr rfl
+  unfold ticketProcedure at reaches
+  split at reaches
+  · exact explain reaches
+  split at reaches
+  · exact explain reaches
+  · cases Procedure.Follows.of_respond reaches
+    exact .inr rfl
+
 end responses
+
+/-- What a client gets with a ticket comes from a response that gave this ticket. -/
+theorem issued_of_onWire {lifetime : Time} {history : List Event}
+    (produces : (ticketApp lifetime).Produces history) {requestId : ReqId} {answer : Response}
+    (sent : .resp requestId answer ∈ history) {method : Bytes} {ticket : Ticket}
+    (same : answer.onWire method = (issuedResponse ticket).onWire (ascii "POST")) :
+    answer = issuedResponse ticket := by
+  have same : answer.sentFields = (issuedResponse ticket).sentFields := congrArg Response.fields same
+  have given (ticket : Ticket) : (issuedResponse ticket).sentFields =
+      (issuedResponse ticket).fields ++ [defaultType] := by
+    unfold Response.sentFields
+    rw [ite_eq_right]
+    simp [issuedResponse, Response.noBody, Fields.values,
+      show Bytes.toLower (ascii "set-cookie") ≠ ascii "content-type" by decide]
+  obtain ⟨trace, state, pending, run, rfl⟩ := produces
+  rcases run.response_explained requestId answer sent with ⟨why, -, rfl⟩ | ⟨_, -, reaches⟩
+  · rw [given, show (Response.refusal why).sentFields = [defaultType] by cases why <;> decide]
+      at same
+    simpa [issuedResponse] using congrArg List.length same
+  rcases response_fields reaches with ⟨other, rfl⟩ | none
+  · rw [given, given] at same
+    simp only [issuedResponse, List.cons_append, List.nil_append, List.cons.injEq, Field.mk.injEq,
+      true_and, and_true, List.append_cancel_left_eq, List.append_cancel_right_eq] at same
+    rw [same]
+  · rw [given, Response.sentFields, none] at same
+    have := congrArg List.length same
+    split at this <;> simp [issuedResponse] at this
 
 /-- Once a ticket that was issued has been refused, every later request with it is refused.
 

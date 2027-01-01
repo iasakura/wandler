@@ -1,7 +1,7 @@
 /-
-The theorems of `Wandler/Examples/DocsHistory.lean` for the history that clients see, which is
-without the bodies of the responses to `HEAD` requests (`App.ProducesOnWire`). The theorems about
-the programs that serve this application use them.
+The theorems of `Wandler/Examples/DocsHistory.lean` for the history that clients see, which has the
+types that the server adds, and is without the bodies of the responses to `HEAD` requests
+(`App.ProducesOnWire`). The theorems about the programs that serve this application use them.
 -/
 module
 
@@ -32,8 +32,8 @@ theorem document_needs_login_onWire (login : settings.loginOf = loginOf)
         .req loginId loginRequest ∈ before ∧ loginOf loginRequest = some (user, password) := by
   obtain ⟨answers, produces, onWire⟩ := produces
   obtain ⟨before', answer, after', rfl, rfl, sentAs, -⟩ := wire_split onWire
-  -- the response is the one that the model gave
-  obtain rfl : answer = response := by
+  -- the response has the body that the model gave, and the fields that are sent for it
+  have sent : response = { answer with fields := answer.sentFields } := by
     by_cases body : response.body = []
     · rw [← sentAs, Response.onWire_of_ne]
       rw [methodIn_eq]
@@ -44,8 +44,9 @@ theorem document_needs_login_onWire (login : settings.loginOf = loginOf)
         exact notHead body request (mem_wire_req.2 arrived)
     · rw [← sentAs, Response.onWire_of_body (by rw [sentAs]; exact body)]
   obtain ⟨doc, content, loginId, loginRequest, user, password, reader, right, arrived, asks⟩ :=
-    document_needs_login login token noTokens produces notFixed notRefused
-  exact ⟨doc, content, loginId, loginRequest, user, password, reader, right,
+    document_needs_login login token noTokens produces (by rwa [sent] at notFixed)
+      (by rintro why rfl; exact notRefused why (by rw [sent]; cases why <;> decide))
+  exact ⟨doc, by rw [sent]; exact content, loginId, loginRequest, user, password, reader, right,
     mem_wire_req.2 arrived, asks⟩
 
 /-- `no_get_after_logout`, for what clients see. -/

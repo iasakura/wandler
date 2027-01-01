@@ -27,11 +27,10 @@ def isPath (method path : Bytes) : Bool :=
   (method ≠ ascii "CONNECT" && isOriginForm path) ||
     (method = ascii "OPTIONS" && path = ascii "*")
 
-/-- `Supported.host` and `Supported.noBracket`, as a function: exactly one `host`, which is a host
-without brackets. -/
+/-- `Supported.host`, as a function: exactly one `host`, which is a host. -/
 def hostSupported (fields : List Field) : Bool :=
   match Fields.values fields (ascii "host") with
-  | [value] => isHostPort value && !value.contains 91
+  | [value] => isHostPort value
   | _ => false
 
 /-- The request that a header section and content are, if Wandler serves it. -/
@@ -49,14 +48,22 @@ def readRequest (fields : List Field) (content : Bytes) : Option Request :=
         (∀ field ∈ regular, ValidField field) ∧ NoConnectionFields regular ∧
         HostAgrees authority regular ∧ ContentLengthIs regular content.length ∧
         hostSupported (handlerFields authority regular) = true ∧
-        content.length ≤ Limits.default.body ∧
-        method ≠ ascii "HEAD" then
+        content.length ≤ Limits.default.body then
       some ⟨method, path, handlerFields authority regular, content, ascii "HTTP/2.0"⟩
     else none
   | _, _, _ => none
 
-/-- The response that a header section and content are. -/
-def readResponse (fields : List Field) (content : Bytes) : Option Response :=
+/-- 8.1.1: the content of a response: none, if the response is defined to have none, and else as
+long as `content-length` says. This is the condition of `IsResponse`, with a name. -/
+def ContentFits (method : Bytes) (status : Nat) (regular : List Field) (content : Bytes) : Prop :=
+  if WithoutContent method status then content = [] else ContentLengthIs regular content.length
+
+instance (method : Bytes) (status : Nat) (regular : List Field) (content : Bytes) :
+    Decidable (ContentFits method status regular content) := by
+  unfold ContentFits; infer_instance
+
+/-- The response that a header section and content are, to a request with the method `method`. -/
+def readResponse (method : Bytes) (fields : List Field) (content : Bytes) : Option Response :=
   match fields with
   | [] => none
   | first :: regular =>
@@ -67,8 +74,9 @@ def readResponse (fields : List Field) (content : Bytes) : Option Response :=
           (∀ field ∈ regular, isPseudo field = false) ∧ 200 ≤ status ∧
           (∀ field ∈ regular, ValidField field) ∧ NoConnectionFields regular ∧
           (∀ field ∈ regular, field.name ≠ ascii "te") ∧
-          ContentLengthIs regular content.length then
-        some ⟨status, regular.filter (!·.isFraming), content⟩
+          ContentFits method status regular content ∧
+          (status = 204 → Fields.values regular (ascii "content-length") = []) then
+        some ⟨status, regular.filter (!·.isReserved), content⟩
       else none
 
 /-! ## The header section of a request -/
@@ -211,26 +219,16 @@ theorem isAuthority_of_host {scheme value : Bytes} (h : Rfc9110.host value) :
 
 theorem hostSupported_iff {fields : List Field} :
     hostSupported fields = true ↔
-      (∃ value, Fields.values fields (ascii "host") = [value] ∧ Rfc9110.host value) ∧
-        ∀ value ∈ Fields.values fields (ascii "host"), ¬ ascii "[" ⊆ value := by
+      ∃ value, Fields.values fields (ascii "host") = [value] ∧ Rfc9110.host value := by
   unfold hostSupported
   constructor
   · intro h
     split at h
-    · next value isValue =>
-      obtain ⟨isHost, noBracket⟩ := Bool.and_eq_true_iff.1 h
-      rw [isValue]
-      exact ⟨⟨value, rfl, (isHostPort_iff value).1 isHost⟩, fun other mem => by
-        cases List.mem_singleton.1 mem
-        have absent : (91 : Byte) ∉ value := by simpa using noBracket
-        exact fun bracket => absent (bracket (List.mem_singleton.2 rfl))⟩
+    · next value isValue => exact ⟨value, isValue, (isHostPort_iff value).1 h⟩
     · cases h
-  · rintro ⟨⟨value, isValue, isHost⟩, noBracket⟩
+  · rintro ⟨value, isValue, isHost⟩
     rw [isValue]
-    have absent : (91 : Byte) ∉ value := fun mem =>
-      noBracket value (by rw [isValue]; exact List.mem_singleton.2 rfl)
-        fun b isBracket => by rwa [List.mem_singleton.1 isBracket]
-    exact Bool.and_eq_true_iff.2 ⟨(isHostPort_iff value).2 isHost, by simpa using absent⟩
+    exact (isHostPort_iff value).2 isHost
 
 /-! ## The `host` of the fields that a handler sees -/
 
@@ -312,14 +310,14 @@ theorem readRequest_iff {fields : List Field} {content : Bytes} {request : Reque
       split at read
       · next ok =>
         obtain ⟨perm, plain, token, schemeOk, pathOk, valid, noConnection, agrees, length, host,
-          small, notHead⟩ := ok
+          small⟩ := ok
         cases read
-        obtain ⟨isHost, noBracket⟩ := hostSupported_iff.1 host
+        have isHost := hostSupported_iff.1 host
         refine ⟨.request ⟨fields.takeWhile isPseudo, scheme,
             List.takeWhile_append_dropWhile.symm, plain, List.isPerm_iff.1 perm,
             (token_iff method).2 token, (scheme_iff scheme).2 schemeOk, isPath_iff.1 pathOk,
             fun value isValue => ?_⟩ valid noConnection agrees length,
-          ⟨isHost, noBracket, small, notHead⟩⟩
+          ⟨isHost, small⟩⟩
         obtain ⟨found, isFound, foundHost⟩ := isHost
         rw [Option.mem_def.1 isValue, hostValues_handlerFields valid] at isFound
         cases isFound
@@ -327,7 +325,7 @@ theorem readRequest_iff {fields : List Field} {content : Bytes} {request : Reque
       · cases read
     · cases read
   · rintro ⟨⟨⟨pseudo, scheme, split, plain, perm, token, schemeOk, pathOk, -⟩, valid,
-      noConnection, agrees, length⟩, ⟨isHost, noBracket, small, notHead⟩⟩
+      noConnection, agrees, length⟩, ⟨isHost, small⟩⟩
     have isPseudo : ∀ field ∈ pseudo, isPseudo field = true := fun field mem =>
       controlData_isPseudo field (perm.subset mem)
     obtain ⟨taken, dropped⟩ := takeWhile_split H2.isPseudo isPseudo plain
@@ -338,7 +336,7 @@ theorem readRequest_iff {fields : List Field} {content : Bytes} {request : Reque
     dsimp only
     rw [ite_eq_left ⟨List.isPerm_iff.2 perm, plain, (token_iff _).1 token,
       (scheme_iff _).1 schemeOk, isPath_iff.2 pathOk, valid, noConnection, agrees, length,
-      hostSupported_iff.2 ⟨isHost, noBracket⟩, small, notHead⟩]
+      hostSupported_iff.2 isHost, small⟩]
 
 /-- `arrival`, which `receive` reads a request with, is the function `readRequest`. -/
 theorem arrival_eq_readRequest (fields : List Field) (content : Bytes) :
@@ -353,8 +351,10 @@ theorem arrival_eq_readRequest (fields : List Field) (content : Bytes) :
     cases read
 
 /-- `readResponse` reads exactly the responses. -/
-theorem readResponse_iff {fields : List Field} {content : Bytes} {response : Response} :
-    readResponse fields content = some response ↔ IsResponse fields content response := by
+theorem readResponse_iff {method : Bytes} {fields : List Field} {content : Bytes}
+    {response : Response} :
+    readResponse method fields content = some response ↔
+      IsResponse method fields content response := by
   constructor
   · intro read
     unfold readResponse at read
@@ -366,17 +366,158 @@ theorem readResponse_iff {fields : List Field} {content : Bytes} {response : Res
       · next status isStatus =>
         split at read
         · next ok =>
-          obtain ⟨name, three, plain, final, valid, noConnection, noTe, length⟩ := ok
+          obtain ⟨name, three, plain, final, valid, noConnection, noTe, length, noLength⟩ := ok
           cases read
           obtain ⟨firstName, code⟩ := first
           cases name
           exact .response ⟨code, rfl, three, isStatus, plain⟩ final valid noConnection noTe length
+            noLength
         · cases read
-  · rintro ⟨⟨code, rfl, three, isStatus, plain⟩, final, valid, noConnection, noTe, length⟩
+  · rintro ⟨⟨code, rfl, three, isStatus, plain⟩, final, valid, noConnection, noTe, length,
+      noLength⟩
     unfold readResponse
     dsimp only
     rw [isStatus]
     dsimp only
-    rw [ite_eq_left ⟨rfl, three, plain, final, valid, noConnection, noTe, length⟩]
+    rw [ite_eq_left ⟨rfl, three, plain, final, valid, noConnection, noTe, length, noLength⟩]
+
+/-! ## What Wandler writes for a response -/
+
+/-- The name of a well-formed field does not begin with a colon. -/
+theorem isPseudo_wellFormed {field : Field} (h : field.WellFormed) : isPseudo field = false := by
+  obtain ⟨notEmpty, tokens, -⟩ := h
+  unfold isPseudo
+  cases name : field.name with
+  | nil => exact absurd name notEmpty
+  | cons first rest =>
+    rw [name] at tokens
+    have isToken : Byte.isToken first = true := (List.all_eq_true.1 tokens) first List.mem_cons_self
+    have notColon : first ≠ 0x3a := fun same => by rw [same] at isToken; revert isToken; decide
+    simp only [List.head?_cons, Option.some.injEq, decide_eq_false_iff_not]
+    exact notColon
+
+/-- A field that a handler may add is one that HTTP/2 allows in a response: it is not about the
+connection (8.2.2), and it is not `te`. -/
+theorem not_connectionSpecific_of_addable {field : Field} (addable : field.Addable) :
+    field.name ∉ connectionSpecific ∧ field.name ≠ ascii "te" := by
+  have names : ∀ name ∈ ascii "te" :: connectionSpecific,
+      Field.isReserved ⟨name, []⟩ = true ∨ Field.isOfConnection ⟨name, []⟩ = true := by decide
+  have notIn : field.name ∉ ascii "te" :: connectionSpecific := fun mem => by
+    rcases names field.name mem with reserved | connection
+    · exact absurd (addable.not_reserved.symm.trans reserved) (by decide)
+    · exact absurd (addable.not_ofConnection.symm.trans connection) (by decide)
+  exact ⟨fun mem => notIn (List.mem_cons_of_mem _ mem),
+    fun isTe => notIn (isTe ▸ List.mem_cons_self)⟩
+
+/-- What Wandler writes for the response `v` of a handler (`responseSection`) is read as what a
+client gets of `v` (`Response.onWire`, as in HTTP/1.1): with its type, and without its content if the
+request was HEAD. -/
+theorem isResponse_responseSection {method : Bytes} {v : Response} (valid : v.Valid) :
+    IsResponse method (responseSection v) (v.onWire method).body (v.onWire method) := by
+  have addable : ∀ field ∈ v.sentFields, field.Addable := sentFields_addable valid
+  have sent : ∀ field ∈ v.sentFields, field ∈ v.fields ∨ field = defaultType := fun field mem => by
+    unfold Response.sentFields at mem
+    split at mem
+    · exact .inl mem
+    · simpa using mem
+  have noTe : ∀ field ∈ v.sentFields, field.name ≠ ascii "te" := fun field mem =>
+    (not_connectionSpecific_of_addable (addable field mem)).2
+  have noConnection : NoConnectionFields v.sentFields := fun field mem =>
+    ⟨(not_connectionSpecific_of_addable (addable field mem)).1,
+      fun isTe => absurd isTe (noTe field mem)⟩
+  have status : (Bytes.ofNat v.status).length = 3 := status_length valid
+  obtain ⟨⟨final, bounded, empty⟩, fields⟩ := valid
+  have lowerCase : ∀ field ∈ v.sentFields, Bytes.toLower field.name = field.name := fun field mem =>
+    (sent field mem).elim (fun mem => (fields field mem).2) (by rintro rfl; decide)
+  have lower : (v.sentFields.map fun field => (⟨Bytes.toLower field.name, field.value⟩ : Field)) =
+      v.sentFields := by
+    conv => rhs; rw [← List.map_id v.sentFields]
+    exact List.map_congr_left fun field mem => by rw [lowerCase field mem]; rfl
+  have noLength : Fields.values v.sentFields (ascii "content-length") = [] :=
+    values_addable addable (by decide)
+  have kept : v.sentFields.filter (!·.isReserved) = v.sentFields :=
+    List.filter_eq_self.2 fun field mem => by simp [(addable field mem).not_reserved]
+  have plain : ∀ field ∈ v.sentFields, isPseudo field = false := fun field mem =>
+    isPseudo_wellFormed (addable field mem).1
+  have validFields : ∀ field ∈ v.sentFields, ValidField field := fun field mem =>
+    ⟨(addable field mem).1, lowerCase field mem⟩
+  unfold responseSection
+  rw [lower]
+  by_cases noBody : v.noBody = true
+  · -- No content, and no `content-length`.
+    rw [ite_eq_left noBody, List.nil_append]
+    have isEmpty : (v.onWire method).body = [] := by
+      unfold Response.onWire
+      split
+      · rfl
+      · exact empty noBody
+    have same : v.onWire method = ⟨v.status, v.sentFields.filter (!·.isReserved), []⟩ := by
+      rw [kept, ← isEmpty]
+      rfl
+    rw [isEmpty, same]
+    exact .response ⟨_, rfl, status, Bytes.toNat?_ofNat _, plain⟩ final validFields noConnection
+      noTe (by rw [ite_eq_left (.inr noBody)]) (fun _ => noLength)
+  · -- `content-length` is the length of the handler's content.
+    rw [ite_eq_right noBody]
+    have length : (lengthField v).WellFormed := lengthField_wellFormed v
+    have lowerName : Bytes.toLower (ascii "content-length") = ascii "content-length" := by decide
+    have notTe : ascii "content-length" ≠ ascii "te" := by decide
+    have isLength : ValidField ⟨ascii "content-length", Bytes.ofNat v.body.length⟩ :=
+      ⟨⟨(show ascii "content-length" ≠ [] from by decide),
+        (show (ascii "content-length").all Byte.isToken = true from by decide), length.2.2.1,
+        length.2.2.2⟩, lowerName⟩
+    have values :
+        Fields.values
+          ([(⟨ascii "content-length", Bytes.ofNat v.body.length⟩ : Field)] ++ v.sentFields)
+          (ascii "content-length") = [Bytes.ofNat v.body.length] := by
+      rw [values_append, noLength]
+      simp [Fields.values, lowerName]
+    have same : v.onWire method =
+        ⟨v.status,
+          ([(⟨ascii "content-length", Bytes.ofNat v.body.length⟩ : Field)] ++ v.sentFields).filter
+            (!·.isReserved), (v.onWire method).body⟩ := by
+      have dropped : ([(⟨ascii "content-length", Bytes.ofNat v.body.length⟩ : Field)] ++
+          v.sentFields).filter (!·.isReserved) = v.sentFields := by
+        rw [List.filter_append, kept]
+        simp [Field.isReserved, reservedNames, lowerName]
+      rw [dropped]
+      rfl
+    have notStatus : v.status ≠ 204 := fun is204 => noBody (by simp [Response.noBody, is204])
+    conv => rhs; rw [same]
+    refine .response ⟨_, rfl, status, Bytes.toNat?_ofNat _, fun field mem => ?_⟩ final
+      (fun field mem => ?_) (fun field mem => ?_) (fun field mem => ?_) ?_
+      (fun is204 => absurd is204 notStatus)
+    · rcases List.mem_append.1 mem with first | rest
+      · cases List.mem_singleton.1 first
+        exact isPseudo_wellFormed isLength.1
+      · exact plain field rest
+    · rcases List.mem_append.1 mem with first | rest
+      · cases List.mem_singleton.1 first
+        exact isLength
+      · exact validFields field rest
+    · rcases List.mem_append.1 mem with first | rest
+      · cases List.mem_singleton.1 first
+        exact ⟨(show ascii "content-length" ∉ connectionSpecific from by decide),
+          fun isTe => absurd isTe notTe⟩
+      · exact noConnection field rest
+    · rcases List.mem_append.1 mem with first | rest
+      · cases List.mem_singleton.1 first
+        exact notTe
+      · exact noTe field rest
+    · by_cases head : method = ascii "HEAD"
+      · rw [ite_eq_left (.inl head)]
+        unfold Response.onWire
+        rw [ite_eq_left head]
+      · have hasContent : ¬ WithoutContent method v.status := fun without =>
+          without.elim head (fun isNone => noBody isNone)
+        rw [ite_eq_right hasContent]
+        intro value mem
+        rw [values] at mem
+        cases List.mem_singleton.1 mem
+        have whole : (v.onWire method).body = v.body := by
+          unfold Response.onWire
+          rw [ite_eq_right head]
+        rw [whole]
+        exact Bytes.toNat?_ofNat _
 
 end Wandler.H2

@@ -110,7 +110,7 @@ func TestRequestDeadlineStartsAgain(t *testing.T) {
 			w.Write("ok")
 		})
 		c := p.dial()
-		answer := make([]byte, len("HTTP/1.1 200 \r\nContent-Length: 2\r\n\r\nok"))
+		answer := make([]byte, len(renderResponse(200, nil, []byte("ok"), false, false, dateLine(0))))
 		for i := range 3 {
 			// the second request begins in the same packet as the end of the first
 			data, rest := request, ""

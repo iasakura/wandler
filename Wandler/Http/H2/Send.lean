@@ -15,14 +15,15 @@ public import Wandler.Http.H2.ReadMessage
 namespace Wandler.H2
 
 /-- `Sends.responseHead`: "with some content the fields are a response", as a function. The content
-has the length that `content-length` says, or none. -/
-def startsResponse (fields : List Field) : Bool :=
-  match Fields.values fields.tail (ascii "content-length") with
-  | [] => (readResponse fields []).isSome
-  | value :: _ =>
-    match Bytes.toNat? value with
-    | some length => (readResponse fields (List.replicate length 0)).isSome
-    | none => false
+is empty, or it has the length that `content-length` says. -/
+def startsResponse (method : Bytes) (fields : List Field) : Bool :=
+  (readResponse method fields []).isSome ||
+    match Fields.values fields.tail (ascii "content-length") with
+    | value :: _ =>
+      match Bytes.toNat? value with
+      | some length => (readResponse method fields (List.replicate length 0)).isSome
+      | none => false
+    | [] => false
 
 /-- What a piece of the server does, if the server may send it. -/
 def sendPiece (state : State hpack.Table) :
@@ -37,10 +38,10 @@ def sendPiece (state : State hpack.Table) :
           | none => none
           | some (fields, encoder) =>
             if endStream = true then
-              (readResponse fields []).map fun response =>
+              (readResponse stream.request.method fields []).map fun response =>
                 ({ state with encoder }.setStream identifier
                   { stream with response := .ended }.closedIfEnded, some (identifier, response))
-            else if startsResponse fields = true then
+            else if startsResponse stream.request.method fields = true then
               some ({ state with encoder }.setStream identifier
                 (some { stream with response := .started fields [] }), none)
             else none
@@ -66,7 +67,7 @@ def sendPiece (state : State hpack.Table) :
               if ((dataLength data padding : Int) ≤ stream.window ∧
                   (dataLength data padding : Int) ≤ state.window) ∨
                   dataLength data padding = 0 then
-                (readResponse fields (content ++ data)).map fun response =>
+                (readResponse stream.request.method fields (content ++ data)).map fun response =>
                   ({ state with window := state.window - dataLength data padding }.setStream
                     identifier
                     { stream with
@@ -107,32 +108,48 @@ def sendPiece (state : State hpack.Table) :
 
 /-! ## The function computes the rules -/
 
-theorem startsResponse_iff {fields : List Field} :
-    startsResponse fields = true ↔ ∃ content response, IsResponse fields content response := by
+theorem startsResponse_iff {method : Bytes} {fields : List Field} :
+    startsResponse method fields = true ↔
+      ∃ content response, IsResponse method fields content response := by
   unfold startsResponse
+  rw [Bool.or_eq_true]
   constructor
-  · intro h
-    split at h
-    · obtain ⟨response, read⟩ := Option.isSome_iff_exists.1 h
+  · rintro (empty | sized)
+    · obtain ⟨response, read⟩ := Option.isSome_iff_exists.1 empty
       exact ⟨[], response, readResponse_iff.1 read⟩
-    · split at h
-      · obtain ⟨response, read⟩ := Option.isSome_iff_exists.1 h
-        exact ⟨_, response, readResponse_iff.1 read⟩
-      · cases h
-  · rintro ⟨content, response, ⟨code, rfl, three, isStatus, plain⟩, final, valid, noConnection,
-      noTe, length⟩
-    dsimp only [List.tail_cons]
-    split
-    · next none =>
-      exact Option.isSome_iff_exists.2 ⟨_, readResponse_iff.2
+    · split at sized
+      · split at sized
+        · obtain ⟨response, read⟩ := Option.isSome_iff_exists.1 sized
+          exact ⟨_, response, readResponse_iff.1 read⟩
+        · cases sized
+      · cases sized
+  · rintro ⟨content, response, isResponse⟩
+    cases isResponse with
+    | @response regular status _ isSection final valid noConnection noTe length noLength => ?_
+    obtain ⟨code, rfl, three, isStatus, plain⟩ := isSection
+    rw [List.tail_cons]
+    by_cases without : WithoutContent method status
+    · rw [ite_eq_left without] at length
+      cases length
+      exact .inl (Option.isSome_iff_exists.2 ⟨_, readResponse_iff.2
         (.response ⟨code, rfl, three, isStatus, plain⟩ final valid noConnection noTe
-          fun value mem => by rw [none] at mem; cases mem)⟩
-    · next value rest isValues =>
-      rw [length value (by rw [isValues]; exact List.mem_cons_self)]
-      dsimp only
-      exact Option.isSome_iff_exists.2 ⟨_, readResponse_iff.2
-        (.response ⟨code, rfl, three, isStatus, plain⟩ final valid noConnection noTe
-          (by rw [List.length_replicate]; exact length))⟩
+          (by rw [ite_eq_left without]) noLength)⟩)
+    · rw [ite_eq_right without] at length
+      split
+      · next value rest isValues =>
+        rw [length value (by rw [isValues]; exact List.mem_cons_self)]
+        dsimp only
+        exact .inr (Option.isSome_iff_exists.2 ⟨_, readResponse_iff.2
+          (.response ⟨code, rfl, three, isStatus, plain⟩ final valid noConnection noTe
+            (by rw [ite_eq_right without, List.length_replicate]; exact length) noLength)⟩)
+      · next none =>
+        exact .inl (Option.isSome_iff_exists.2 ⟨_, readResponse_iff.2
+          (.response ⟨code, rfl, three, isStatus, plain⟩ final valid noConnection noTe
+            (by
+              rw [ite_eq_right without]
+              intro value mem
+              rw [none] at mem
+              cases mem) noLength)⟩)
 
 /-- `sendPiece` gives exactly what `Sends` allows. -/
 theorem sendPiece_iff {state next : State hpack.Table} {piece : Piece}
@@ -158,7 +175,7 @@ theorem sendPiece_iff {state next : State hpack.Table} {piece : Piece}
               split at h
               · next ends =>
                 cases ends
-                cases read : readResponse fields [] with
+                cases read : readResponse stream.request.method fields [] with
                 | none => rw [read] at h; cases h
                 | some found =>
                   rw [read] at h
@@ -208,7 +225,7 @@ theorem sendPiece_iff {state next : State hpack.Table} {piece : Piece}
                   cases ends
                   split at h
                   · next fits =>
-                    cases read : readResponse fields (content ++ data) with
+                    cases read : readResponse stream.request.method fields (content ++ data) with
                     | none => rw [read] at h; cases h
                     | some found =>
                       rw [read] at h

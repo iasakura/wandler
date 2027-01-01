@@ -153,6 +153,17 @@ def threeBytes : Bytes := ascii (chunked ++ "3\r\nabc\r\n0\r\n\r\n")
 #guard refused "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n"
 #guard refused "POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
 
+/-! Dates: `now` is the example of RFC 9110, 5.6.7. -/
+
+def now : Nat := 784111777
+
+#guard httpDate now = ascii "Sun, 06 Nov 1994 08:49:37 GMT"
+#guard httpDate 0 = ascii "Thu, 01 Jan 1970 00:00:00 GMT"
+-- 2000 is a leap year, 2100 is not
+#guard httpDate 951782400 = ascii "Tue, 29 Feb 2000 00:00:00 GMT"
+#guard httpDate 4107542400 = ascii "Mon, 01 Mar 2100 00:00:00 GMT"
+#guard httpDate (endOfDates - 1) = ascii "Fri, 31 Dec 9999 23:59:59 GMT"
+
 /-! Responses: a handler's fields are read back, the framework's are not among them. -/
 
 def cookie : Response where
@@ -161,10 +172,26 @@ def cookie : Response where
   body := ascii "hi"
 
 #guard cookie.Valid
-#guard cookie.render true = ascii ("HTTP/1.1 200 \r\nContent-Length: 2\r\nset-cookie: a=1\r\n" ++
-  "set-cookie: b=2; Path=/\r\nConnection: close\r\n\r\nhi")
-#guard parseResponse (ascii "GET") (cookie.render true ++ ascii "rest") =
-  .done cookie (ascii "rest")
+#guard cookie.render now true = ascii ("HTTP/1.1 200 \r\nContent-Length: 2\r\n" ++
+  "Date: Sun, 06 Nov 1994 08:49:37 GMT\r\nset-cookie: a=1\r\nset-cookie: b=2; Path=/\r\n" ++
+  "content-type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nhi")
+#guard parseResponse (ascii "GET") (cookie.render now true ++ ascii "rest") =
+  .done { cookie with fields := cookie.fields ++ [defaultType] } (ascii "rest")
+-- a clock that shows no time that a date can say: no `Date`
+#guard cookie.render endOfDates true = ascii ("HTTP/1.1 200 \r\nContent-Length: 2\r\n" ++
+  "set-cookie: a=1\r\nset-cookie: b=2; Path=/\r\n" ++
+  "content-type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nhi")
+
+/-- A response whose handler says the type. -/
+def page : Response where
+  status := 200
+  fields := [⟨ascii "Content-Type", ascii "text/html"⟩]
+  body := ascii "<p>"
+
+#guard page.onWire (ascii "GET") = page
+#guard page.onWire (ascii "HEAD") = { page with body := [] }
+#guard ∀ why ∈ [Refusal.malformed, .headTooLong, .bodyTooLong],
+  (Response.refusal why).onWire [] = .refusal why
 
 /-! Responses, as RFC 9112 delimits them. -/
 
@@ -182,8 +209,9 @@ def response (s : String) : Parse Response := parseResponse (ascii "GET") (ascii
 
 /-! What the framework answers to what it refuses. -/
 
-#guard (Response.refusal .malformed).render true =
-  ascii "HTTP/1.1 400 \r\nContent-Length: 12\r\nConnection: close\r\n\r\nBad Request\n"
+#guard (Response.refusal .malformed).render endOfDates true =
+  ascii ("HTTP/1.1 400 \r\nContent-Length: 12\r\ncontent-type: text/plain; charset=utf-8\r\n" ++
+    "Connection: close\r\n\r\nBad Request\n")
 #guard (Response.refusal .headTooLong).status = 431
 #guard (Response.refusal .bodyTooLong).status = 413
 
@@ -192,8 +220,8 @@ def response (s : String) : Parse Response := parseResponse (ascii "GET") (ascii
 def notModified : Response := { status := 304, fields := [⟨ascii "etag", ascii "\"1\""⟩], body := [] }
 
 #guard notModified.Valid
-#guard notModified.render false = ascii "HTTP/1.1 304 \r\netag: \"1\"\r\n\r\n"
-#guard parseResponse (ascii "GET") (notModified.render true ++ ascii "rest") =
+#guard notModified.render endOfDates false = ascii "HTTP/1.1 304 \r\netag: \"1\"\r\n\r\n"
+#guard parseResponse (ascii "GET") (notModified.render now true ++ ascii "rest") =
   .done notModified (ascii "rest")
 -- a handler may not give them a body
 #guard ¬ ({ status := 204, body := ascii "x" } : Response).Valid
@@ -205,18 +233,19 @@ def head : Bytes := ascii "HEAD /a HTTP/1.1\r\nHost: x\r\n\r\n"
 def headReq : Request := { getReq with method := ascii "HEAD" }
 
 #guard parseRequest .default head = .done headReq []
-#guard ok.render false true = ascii "HTTP/1.1 200 \r\nContent-Length: 2\r\n\r\n"
-#guard ok.onWire (ascii "HEAD") = { ok with body := [] }
-#guard ok.onWire (ascii "GET") = ok
+#guard ok.render endOfDates false true =
+  ascii "HTTP/1.1 200 \r\nContent-Length: 2\r\ncontent-type: text/plain; charset=utf-8\r\n\r\n"
+#guard ok.onWire (ascii "HEAD") = ⟨200, [defaultType], []⟩
+#guard ok.onWire (ascii "GET") = ⟨200, [defaultType], ok.body⟩
 -- the same bytes are a whole response to HEAD, and the start of a response to GET
-#guard parseResponse (ascii "HEAD") (ok.render false true) = .done (ok.onWire (ascii "HEAD")) []
-#guard parseResponse (ascii "GET") (ok.render false true) = .more
+#guard parseResponse (ascii "HEAD") (ok.render now false true) = .done (ok.onWire (ascii "HEAD")) []
+#guard parseResponse (ascii "GET") (ok.render now false true) = .more
 
 def addable (name value : String) : Bool := (⟨ascii name, ascii value⟩ : Field).Addable
 
 #guard addable "WWW-Authenticate" "Basic realm=\"x\""
 #guard addable "X-Empty" ""
--- response splitting, a name that is no token, a value that would be trimmed, and framing
+-- response splitting, a name that is no token, a value that would be trimmed, and the framework's own
 #guard !addable "X" "a\r\nSet-Cookie: b"
 #guard !addable "X Y" "a"
 #guard !addable "" "a"
@@ -224,26 +253,35 @@ def addable (name value : String) : Bool := (⟨ascii name, ascii value⟩ : Fie
 #guard !addable "CONTENT-LENGTH" "3"
 #guard !addable "Transfer-Encoding" "chunked"
 #guard !addable "connection" "close"
+#guard !addable "Date" "Sun, 06 Nov 1994 08:49:37 GMT"
+-- fields about the connection, which HTTP/2 does not allow
+#guard !addable "Keep-Alive" "timeout=5"
+#guard !addable "proxy-connection" "close"
+#guard !addable "TE" "trailers"
+#guard !addable "Upgrade" "h2c"
 
 /-! Histories. -/
+
+/-- What a client gets of `ok`. -/
+def sent : Response := ok.onWire (ascii "GET")
 
 /-- In these tests a number is the connection of that number in the first run. -/
 instance (n : Nat) : OfNat Conn n := ⟨⟨0, BitVec.ofNat 64 n⟩⟩
 
 /-- One request cut into two reads, and its response. -/
 def simple : List NetEvent :=
-  [.accept 1, .recv 1 (get.take 9), .recv 1 (get.drop 9), .send 1 (ok.render false), .close 1]
+  [.accept 1, .recv 1 (get.take 9), .recv 1 (get.drop 9), .send 1 (ok.render now false), .close 1]
 
-#guard httpOf .default simple = [.req ⟨1, 0⟩ getReq, .resp ⟨1, 0⟩ ok]
+#guard httpOf .default simple = [.req ⟨1, 0⟩ getReq, .resp ⟨1, 0⟩ sent]
 #guard Wf (httpOf .default simple)
 #guard InOrder (httpOf .default simple)
 
 /-- Two requests in one read are two events, and are answered in order. -/
 def pipelined : List NetEvent :=
-  [.accept 1, .recv 1 (get ++ get), .send 1 (ok.render false), .send 1 (ok.render false)]
+  [.accept 1, .recv 1 (get ++ get), .send 1 (ok.render now false), .send 1 (ok.render now false)]
 
 #guard httpOf .default pipelined =
-  [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ ok, .resp ⟨1, 1⟩ ok]
+  [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ sent, .resp ⟨1, 1⟩ sent]
 #guard Wf (httpOf .default pipelined)
 #guard InOrder (httpOf .default pipelined)
 
@@ -254,47 +292,49 @@ def pipelined : List NetEvent :=
 #guard ¬ InTurn (httpOf .default (pipelined.take 3)) ⟨1, 0⟩
 
 -- A server that answers before the request is complete, or twice, or with junk, is caught.
-#guard ¬ Wf (httpOf .default [.accept 1, .recv 1 (get.take 9), .send 1 (ok.render false)])
-#guard ¬ Wf (httpOf .default [.accept 1, .recv 1 get, .send 1 (ok.render false),
-  .send 1 (ok.render false)])
+#guard ¬ Wf (httpOf .default [.accept 1, .recv 1 (get.take 9), .send 1 (ok.render now false)])
+#guard ¬ Wf (httpOf .default [.accept 1, .recv 1 get, .send 1 (ok.render now false),
+  .send 1 (ok.render now false)])
 #guard ¬ Wf (httpOf .default [.accept 1, .recv 1 get, .send 1 (ascii "hello\r\n\r\n")])
 
 -- What is read is in order also then: the order is how HTTP/1.1 names messages.
-#guard InOrder (httpOf .default [.accept 1, .recv 1 (get.take 9), .send 1 (ok.render false)])
+#guard InOrder (httpOf .default [.accept 1, .recv 1 (get.take 9), .send 1 (ok.render now false)])
 #guard InOrder (httpOf .default [.accept 1, .recv 1 get, .send 1 (ascii "hello\r\n\r\n")])
 
 /-- A history that HTTP/1.1 cannot have, and HTTP/2 can: the requests are named by stream
 identifiers, and the second is answered first. -/
 def interleaved : List Event :=
-  [.req ⟨1, 1⟩ getReq, .req ⟨1, 3⟩ getReq, .resp ⟨1, 3⟩ ok, .resp ⟨1, 1⟩ ok]
+  [.req ⟨1, 1⟩ getReq, .req ⟨1, 3⟩ getReq, .resp ⟨1, 3⟩ sent, .resp ⟨1, 1⟩ sent]
 
 #guard Wf interleaved
 #guard ¬ InOrder interleaved
 
 -- A name is used once, and a request gets one response.
 #guard ¬ Wf (interleaved ++ [.req ⟨1, 3⟩ getReq])
-#guard ¬ Wf (interleaved ++ [.resp ⟨1, 1⟩ ok])
+#guard ¬ Wf (interleaved ++ [.resp ⟨1, 1⟩ sent])
 -- A response without a body is a response: the next one answers the next request.
 #guard httpOf .default [.accept 1, .recv 1 (get ++ get),
-    .send 1 (notModified.render false ++ ok.render false)] =
-  [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ notModified, .resp ⟨1, 1⟩ ok]
+    .send 1 (notModified.render now false ++ ok.render now false)] =
+  [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ notModified, .resp ⟨1, 1⟩ sent]
 
 -- The response to a HEAD request ends with its head, so the bytes after it answer the next request.
 #guard httpOf .default [.accept 1, .recv 1 (head ++ get),
-    .send 1 (ok.render false true ++ ok.render false)] =
-  [.req ⟨1, 0⟩ headReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ (ok.onWire (ascii "HEAD")), .resp ⟨1, 1⟩ ok]
+    .send 1 (ok.render now false true ++ ok.render now false)] =
+  [.req ⟨1, 0⟩ headReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ (ok.onWire (ascii "HEAD")), .resp ⟨1, 1⟩ sent]
 -- Bytes that are sent when every request has its response are not a response.
-#guard ¬ Wf (httpOf .default [.accept 1, .recv 1 get, .send 1 (ok.render false ++ ascii "HTTP")])
+#guard ¬ Wf (httpOf .default
+  [.accept 1, .recv 1 get, .send 1 (ok.render now false ++ ascii "HTTP")])
 
 -- Nothing is read of what the server sends after it has sent what it may not send. So a response
 -- that it began before the request arrived is not read again as the answer to that request.
-#guard httpOf .default [.accept 1, .send 1 ((ok.render false).take 9), .recv 1 get,
-    .send 1 ((ok.render false).drop 9)] = [.junk ⟨1, 0⟩, .req ⟨1, 0⟩ getReq]
+#guard httpOf .default [.accept 1, .send 1 ((ok.render now false).take 9), .recv 1 get,
+    .send 1 ((ok.render now false).drop 9)] = [.junk ⟨1, 0⟩, .req ⟨1, 0⟩ getReq]
 #guard httpOf .default [.accept 1, .recv 1 (get ++ get), .send 1 (ascii "hello\r\n\r\n"),
-    .send 1 (ok.render false)] = [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .junk ⟨1, 0⟩]
+    .send 1 (ok.render now false)] = [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .junk ⟨1, 0⟩]
 
 -- The order between connections is kept: the response on 1 precedes the request on 2.
-#guard httpOf .default [.accept 1, .accept 2, .recv 1 get, .send 1 (ok.render true), .recv 2 get] =
-  [.req ⟨1, 0⟩ getReq, .resp ⟨1, 0⟩ ok, .req ⟨2, 0⟩ getReq]
+#guard httpOf .default
+    [.accept 1, .accept 2, .recv 1 get, .send 1 (ok.render now true), .recv 2 get] =
+  [.req ⟨1, 0⟩ getReq, .resp ⟨1, 0⟩ sent, .req ⟨2, 0⟩ getReq]
 
 end Wandler.Tests

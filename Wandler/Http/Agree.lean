@@ -748,7 +748,7 @@ theorem readResponseHead_iff {method head : Bytes} {v : Response} {n : Nat} :
       ∃ (start : Bytes) (lines : List Bytes) (fields : List Field) (code reason : Bytes),
         head = joinLines start lines ∧ FieldLines lines fields ∧
         IsStatusLine start ⟨.http11, code, reason⟩ ∧
-        v = ⟨decimal code, fields.filter (!·.isFraming), []⟩ ∧
+        v = ⟨decimal code, fields.filter (!·.isReserved), []⟩ ∧
         ¬ (100 ≤ decimal code ∧ decimal code ≤ 199) ∧
         Fields.values fields (ascii "transfer-encoding") = [] ∧
         (((method = ascii "HEAD" ∨ decimal code = 204 ∨ decimal code = 304) ∧ n = 0) ∨
@@ -887,7 +887,7 @@ theorem parseResponse_done {method bs rest : Bytes} {v : Response}
         | close hnb hnt hte' hcl => exact absurd (.close hnb hnt hte' hcl) hdelim
       obtain ⟨n, rfl, rfl, hcase⟩ := key
       have hf : readResponseHead method (joinLines startLine lines) =
-          some (⟨decimal code, fields.filter (!·.isFraming), []⟩, bodyBytes.length) :=
+          some (⟨decimal code, fields.filter (!·.isReserved), []⟩, bodyBytes.length) :=
         readResponseHead_iff.2 ⟨startLine, lines, fields, code, reason, rfl, hfl, hline, rfl,
           hfinal, hte, hcase⟩
       have hstart : Plain startLine :=
@@ -901,14 +901,14 @@ theorem parseResponse_done {method bs rest : Bytes} {v : Response}
       rfl
 
 /-- What the server writes for a response that a handler may give, in answer to a request with the
-method `method`, is by the RFC a response to such a request, and it stands for what a client gets
-of the handler's response: for `HEAD`, the response without its body. -/
-theorem render_isResponse {method : Bytes} {v : Response} {closing : Bool} (valid : v.Valid)
-    (notConnect : method ≠ ascii "CONNECT") :
+method `method` and at the time `now`, is by the RFC a response to such a request, and it stands for
+what a client gets of the handler's response (`Response.onWire`). -/
+theorem render_isResponse {method : Bytes} {v : Response} {now : Nat} {closing : Bool}
+    (valid : v.Valid) (notConnect : method ≠ ascii "CONNECT") :
     ∃ tree : ResponseTree,
-      IsResponse method (v.render closing (method = ascii "HEAD")) tree ∧
+      IsResponse method (v.render now closing (method = ascii "HEAD")) tree ∧
         Understood method tree ∧ tree.toResponse = v.onWire method := by
-  have h := parseResponse_render method closing valid []
+  have h := parseResponse_render method now closing valid []
   rw [List.append_nil] at h
   obtain ⟨message, tree, e, hresp, hund, htree⟩ := (parseResponse_done notConnect).1 h
   rw [List.append_nil] at e

@@ -109,7 +109,8 @@ theorem readChunksFuel_refused {maxBody maxBody' fuel left left' : Nat} {body bs
 theorem readBody_refused {limits other : Limits} {kind : BodyKind} {bs : Bytes} {why : Refusal}
     (h : readBody limits kind bs = .bad why) (notLifted : ¬ why.LiftedBy limits other) :
     ∃ why', readBody other kind bs = .bad why' := by
-  have small : why = .bodyTooLong → other.body ≤ limits.body ∧ other.overhead ≤ limits.overhead := by
+  have small : why = .bodyTooLong →
+      other.body ≤ limits.body ∧ other.overhead ≤ limits.overhead := by
     rintro rfl
     simp only [Refusal.LiftedBy] at notLifted
     omega

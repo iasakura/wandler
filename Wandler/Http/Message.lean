@@ -15,7 +15,7 @@ that `parseRequest` reads exactly the requests of the RFC that Wandler supports 
 module
 
 public import Wandler.Http.ChunkExt
-public import Wandler.Http.Abnf
+public import Wandler.Http.Date
 
 @[expose] public section
 
@@ -741,16 +741,18 @@ def parseRequest (limits : Limits) (bs : Bytes) : Parse Request :=
 
 /-! ## Responses -/
 
-/-- The fields that delimit messages or manage the connection, in lower case. -/
-def framingNames : List Bytes :=
-  [ascii "content-length", ascii "transfer-encoding", ascii "connection"]
+/-- The fields that the framework writes itself, in lower case: those that delimit messages or manage
+the connection, and the date. -/
+def reservedNames : List Bytes :=
+  [ascii "content-length", ascii "transfer-encoding", ascii "connection", ascii "date"]
 
-def Field.isFraming (f : Field) : Bool := framingNames.contains (Bytes.toLower f.name)
+def Field.isReserved (f : Field) : Bool := reservedNames.contains (Bytes.toLower f.name)
 
-/-- A response. The framework writes the framing fields itself, so they are not in `fields`. -/
+/-- A response, without the fields that the framework writes itself (`reservedNames`). -/
 structure Response where
   status : Nat
-  /-- The header fields that the handler added, in order. -/
+  /-- The header fields, in order. Of a response that a handler gave, they are those that it added. A
+  client may get one more (`Response.onWire`). -/
   fields : List Field := []
   body : Bytes
 deriving Repr, DecidableEq
@@ -760,8 +762,18 @@ def Field.WellFormed (f : Field) : Prop :=
   f.name ≠ [] ∧ f.name.all Byte.isToken ∧ f.value.all Byte.isFieldValue ∧
     Bytes.trim f.value = f.value
 
-/-- The fields a handler may add: well-formed, and not the framework's own. -/
-def Field.Addable (f : Field) : Prop := f.WellFormed ∧ f.isFraming = false
+/-- Names of other fields about one connection (RFC 9110, 7.6.1), in lower case. The framework does
+not write them. HTTP/2 forbids them in a response (RFC 9113, 8.2.2), as it does `connection` and
+`transfer-encoding`. -/
+def connectionNames : List Bytes :=
+  [ascii "keep-alive", ascii "proxy-connection", ascii "te", ascii "upgrade"]
+
+def Field.isOfConnection (f : Field) : Bool := connectionNames.contains (Bytes.toLower f.name)
+
+/-- The fields a handler may add: well-formed, not the framework's own, and not about the connection,
+so that a response is the same in every version of HTTP. -/
+def Field.Addable (f : Field) : Prop :=
+  f.WellFormed ∧ (f.isReserved || f.isOfConnection) = false
 
 /-- A response with this status has no body, whatever its fields say (RFC 9112, 6.3, rule 1). The
 other statuses of that rule, 1xx, are not final. -/
@@ -782,23 +794,46 @@ instance (v : Response) : Decidable v.Valid := by unfold Response.Valid; infer_i
 /-- A field line, without its CRLF. -/
 def Field.render (f : Field) : Bytes := f.name ++ ascii ": " ++ f.value
 
-/-- What a client gets of the response `v` to a request with the method `method`. For `HEAD` it is
-the response without its body: "The HEAD method is identical to GET except that the server MUST NOT
-send content in the response" (RFC 9110, 9.3.2). -/
-def Response.onWire (method : Bytes) (v : Response) : Response :=
-  if method = ascii "HEAD" then { v with body := [] } else v
+/-- What the framework says of a body whose type the handler has not said. -/
+def defaultType : Field := ⟨ascii "content-type", ascii "text/plain; charset=utf-8"⟩
 
-/-- The bytes of a response. `close` announces that the server closes the connection. A response
-that has no body has no `Content-Length` either: "A server MUST NOT send a Content-Length header
-field in any response with a status code of 1xx (Informational) or 204 (No Content)" (RFC 9110,
-8.6), and in a 304 it would have to be the length of the response to a `GET`.
+/-- The fields of `v` that a client gets: those that the handler added and, if it has not said the type
+of the body, `defaultType`. "A sender that generates a message containing content SHOULD generate a
+Content-Type header field in that message unless the intended media type of the enclosed
+representation is unknown to the sender" (RFC 9110, 8.3). Without one, a browser guesses, and may take
+text for a page with scripts.
+
+A response with the status 204 or 304 has no content, so nothing is added to it. To a 304 nothing may
+be: a cache takes its fields for the stored response (RFC 9111, 3.2), whose type may be another. -/
+def Response.sentFields (v : Response) : List Field :=
+  if v.noBody || Fields.values v.fields (ascii "content-type") ≠ [] then v.fields
+  else v.fields ++ [defaultType]
+
+/-- What a client gets of the response `v` to a request with the method `method`. Its fields are
+`v.sentFields`. For `HEAD` it has no body: "The HEAD method is identical to GET except that the server
+MUST NOT send content in the response" (RFC 9110, 9.3.2). -/
+def Response.onWire (method : Bytes) (v : Response) : Response :=
+  ⟨v.status, v.sentFields, if method = ascii "HEAD" then [] else v.body⟩
+
+/-- The bytes of a response that is sent at the time `now` (`httpDate`). `close` announces that the
+server closes the connection. A response that has no body has no `Content-Length` either: "A server
+MUST NOT send a Content-Length header field in any response with a status code of 1xx (Informational)
+or 204 (No Content)" (RFC 9110, 8.6), and in a 304 it would have to be the length of the response to a
+`GET`.
+
+"An origin server with a clock (as defined in Section 5.6.7) MUST generate a Date header field in all
+2xx (Successful), 3xx (Redirection), and 4xx (Client Error) responses, and MAY generate a Date header
+field in 1xx (Informational) and 5xx (Server Error) responses. An origin server without a clock MUST
+NOT generate a Date header field" (RFC 9110, 6.6.1). A clock that shows no time that a date can say
+counts as none.
 
 With `head`, the bytes answer a `HEAD` request: the body is not sent, and `Content-Length` is the
 length that it has. -/
-def Response.render (close : Bool) (v : Response) (head : Bool := false) : Bytes :=
+def Response.render (now : Nat) (close : Bool) (v : Response) (head : Bool := false) : Bytes :=
   ascii "HTTP/1.1 " ++ Bytes.ofNat v.status ++ ascii " " ++
     (if v.noBody then [] else ascii "\r\nContent-Length: " ++ Bytes.ofNat v.body.length) ++
-    v.fields.flatMap (crlf ++ ·.render) ++
+    (if now < endOfDates then ascii "\r\nDate: " ++ httpDate now else []) ++
+    v.sentFields.flatMap (crlf ++ ·.render) ++
     (if close then ascii "\r\nConnection: close" else []) ++ crlf2 ++
     (if v.noBody || head then [] else v.body)
 
@@ -829,9 +864,9 @@ def readResponseHead (method : Bytes) (head : Bytes) : Option (Response × Nat) 
       if (100 ≤ status ∧ status ≤ 199) ∨ Fields.values fields (ascii "transfer-encoding") ≠ [] then
         none
       else if method = ascii "HEAD" ∨ status = 204 ∨ status = 304 then
-        some (⟨status, fields.filter (!·.isFraming), []⟩, 0)
+        some (⟨status, fields.filter (!·.isReserved), []⟩, 0)
       else match Fields.values fields (ascii "content-length") with
-        | [value] => (Bytes.toNat? value).map fun n => (⟨status, fields.filter (!·.isFraming), []⟩, n)
+        | [value] => (Bytes.toNat? value).map fun n => (⟨status, fields.filter (!·.isReserved), []⟩, n)
         | _ => none
 
 /-- The response at the start of `bs`, in answer to a request with the method `method`: where a
@@ -846,8 +881,8 @@ def parseResponse (method : Bytes) (bs : Bytes) : Parse Response :=
 /-- What the framework answers to what it refuses: 400 (Bad Request), 431 (Request Header Fields Too
 Large; RFC 6585, 5) or 413 (Content Too Large). It closes the connection after this answer. -/
 def Response.refusal : Refusal → Response
-  | .malformed => { status := 400, body := ascii "Bad Request\n" }
-  | .headTooLong => { status := 431, body := ascii "Request Header Fields Too Large\n" }
-  | .bodyTooLong => { status := 413, body := ascii "Content Too Large\n" }
+  | .malformed => ⟨400, [defaultType], ascii "Bad Request\n"⟩
+  | .headTooLong => ⟨431, [defaultType], ascii "Request Header Fields Too Large\n"⟩
+  | .bodyTooLong => ⟨413, [defaultType], ascii "Content Too Large\n"⟩
 
 end Wandler

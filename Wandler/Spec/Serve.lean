@@ -40,7 +40,8 @@ are too long. The other fields of `config` say how many connections and how much
 nothing here is about them.
 
 `C` is about what the handlers answer, and `C.onWire` is `C` for the history that clients see: the
-server sends the response to a `HEAD` request without its body (`Wandler/Framework/Wire.lean`). By
+server adds the type `text/plain` to a response without one, and sends the response to a `HEAD`
+request without its body (`Wandler/Framework/Wire.lean`). By
 `httpInv_good`, every history of the server is then well-formed and is the history on the wire of
 one that `C.inv` accepts.
 
