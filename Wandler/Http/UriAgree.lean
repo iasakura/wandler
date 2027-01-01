@@ -713,7 +713,7 @@ theorem cat_empty (a : Rule) : a ++ empty = a := by
 theorem ipv6address_iff (bs : Bytes) : ipv6address bs ↔ isIPv6 bs = true := by
   have h16_left (l : Bytes) : opt h16 l ↔ ∃ n ≤ 1, countPart false l = some n := by
     rw [← countPart_left 0, show upTo 0 group ++ h16 = times 0 group ++ h16 from rfl, times_zero_cat]
-  have l1 : (times 6 (h16 ++ ":") ++ ls32) bs ↔ countPart true bs = some 8 := countPart_ls32 6 bs
+  have l1 : (times 6 (h16 ++ ":") ++ ls32) bs ↔ countH16 true bs = some 8 := countH16_ls32 6 bs
   have l2 : (("::" : Rule) ++ times 5 (h16 ++ ":") ++ ls32) bs ↔ Sides 0 7 bs := by
     rw [cat_assoc_eq, ← empty_cat (_ ++ _)]
     exact sides_iff countPart_zero (countPart_ls32 5) bs
@@ -754,12 +754,7 @@ theorem ipv6address_iff (bs : Bytes) : ipv6address bs ↔ isIPv6 bs = true := by
     omega
   constructor
   · rintro ((((((((h | h) | h) | h) | h) | h) | h) | h) | h)
-    · have hc : cutColons bs = none := by
-        rw [countPart] at h
-        split at h
-        · cases h
-        · exact cutColons_none h
-      rw [isIPv6, hc]
+    · rw [isIPv6, cutColons_none h]
       simp [h]
     all_goals exact double (by decide) h
   · intro h

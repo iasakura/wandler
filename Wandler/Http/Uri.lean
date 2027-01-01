@@ -116,7 +116,7 @@ def cutColons : Bytes → Option (Bytes × Bytes)
 /-- `IPv6address`: 128 bits, of which one `::` may stand for 16 or more that are zero. -/
 def isIPv6 (bs : Bytes) : Bool :=
   match cutColons bs with
-  | none => countPart true bs = some 8
+  | none => countH16 true bs = some 8
   | some (left, right) =>
     match countPart false left, countPart true right with
     | some a, some b => a + b ≤ 7
