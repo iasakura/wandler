@@ -435,15 +435,27 @@ func isAddable(f Field) bool {
 	return isToken(f.Name) && !isFraming(f.Name) && isFieldValue(f.Value) && trim(f.Value) == f.Value
 }
 
+// noBody says whether a response with this status has no body, whatever the handler wrote
+// (RFC 9112, section 6.3).
+func noBody(status uint64) bool {
+	return status == 204 || status == 304
+}
+
 // renderResponse is the bytes of a response. closing announces that the server closes the
-// connection after it.
+// connection after it. A response that has no body has no Content-Length either.
 func renderResponse(status uint64, fields []Field, body []byte, closing bool) string {
-	head := []byte("HTTP/1.1 " + decimal(status) + " \r\nContent-Length: " + decimal(uint64(len(body))))
+	head := []byte("HTTP/1.1 " + decimal(status) + " ")
+	if !noBody(status) {
+		head = append(head, "\r\nContent-Length: "+decimal(uint64(len(body)))...)
+	}
 	for _, f := range fields {
 		head = append(head, "\r\n"+f.Name+": "+f.Value...)
 	}
 	if closing {
 		head = append(head, "\r\nConnection: close"...)
+	}
+	if noBody(status) {
+		return string(head) + "\r\n\r\n"
 	}
 	return string(head) + "\r\n\r\n" + string(body)
 }

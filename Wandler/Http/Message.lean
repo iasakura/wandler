@@ -296,9 +296,14 @@ def Field.WellFormed (f : Field) : Prop :=
 /-- The fields a handler may add: well-formed, and not the framework's own. -/
 def Field.Addable (f : Field) : Prop := f.WellFormed ∧ f.isFraming = false
 
-/-- The responses a handler may give: the status is a final one that carries a body. -/
+/-- A response with this status has no body, whatever its fields say (RFC 9112, 6.3, rule 1). The
+other statuses of that rule, 1xx, are not final. -/
+def Response.noBody (v : Response) : Bool := v.status = 204 || v.status = 304
+
+/-- The responses a handler may give: the status is a final one, and there is a body only if the
+status allows one. -/
 def Response.Valid (v : Response) : Prop :=
-  (200 ≤ v.status ∧ v.status ≤ 599 ∧ v.status ≠ 204 ∧ v.status ≠ 304) ∧
+  (200 ≤ v.status ∧ v.status ≤ 599 ∧ (v.noBody = true → v.body = [])) ∧
     ∀ f ∈ v.fields, f.Addable
 
 instance (f : Field) : Decidable f.WellFormed := by unfold Field.WellFormed; infer_instance
@@ -308,11 +313,16 @@ instance (v : Response) : Decidable v.Valid := by unfold Response.Valid; infer_i
 /-- A field line, without its CRLF. -/
 def Field.render (f : Field) : Bytes := f.name ++ ascii ": " ++ f.value
 
-/-- The bytes of a response. `close` announces that the server closes the connection. -/
+/-- The bytes of a response. `close` announces that the server closes the connection. A response
+that has no body has no `Content-Length` either: "A server MUST NOT send a Content-Length header
+field in any response with a status code of 1xx (Informational) or 204 (No Content)" (RFC 9110,
+8.6), and in a 304 it would have to be the length of the response to a `GET`. -/
 def Response.render (close : Bool) (v : Response) : Bytes :=
-  ascii "HTTP/1.1 " ++ Bytes.ofNat v.status ++ ascii " \r\nContent-Length: " ++
-    Bytes.ofNat v.body.length ++ v.fields.flatMap (crlf ++ ·.render) ++
-    (if close then ascii "\r\nConnection: close" else []) ++ crlf2 ++ v.body
+  ascii "HTTP/1.1 " ++ Bytes.ofNat v.status ++ ascii " " ++
+    (if v.noBody then [] else ascii "\r\nContent-Length: " ++ Bytes.ofNat v.body.length) ++
+    v.fields.flatMap (crlf ++ ·.render) ++
+    (if close then ascii "\r\nConnection: close" else []) ++ crlf2 ++
+    (if v.noBody then [] else v.body)
 
 /-- The status code of a status line: `HTTP/1.1`, three digits, and a reason that may be empty. -/
 def readStatusLine (line : Bytes) : Option Nat :=
