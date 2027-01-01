@@ -14,7 +14,9 @@ state that the nodes share. The transactions that a node is building are its own
 
 * `Begin` returns a number that no open transaction has.
 * `Get` returns the value that the key has at that step, or fails, or waits. A failed `Get`
-  returns what it does for a key without a value, and its transaction is never committed.
+  returns what it does for a key without a value, and its transaction is never committed. The
+  Go function `GetForUpdate` is the same operation: the lock that it takes makes others wait, which
+  they may do at any time here.
 * `Commit` has the database commit the transaction at that step, if the check holds, or fails
   and the transaction is never committed, or waits. Failure needs no reason.
 * `Commit` may also answer that it does not know (`kvUnknown`). Then the transaction is in doubt

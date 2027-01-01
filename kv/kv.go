@@ -68,6 +68,25 @@ func Get(t uint64, table string, key string) (string, bool) {
 	return client.Get(t, table, key)
 }
 
+// GetForUpdate is Get for a key that the transaction will change, or that many others change at the same time.
+//
+// With Get, all but one of the transactions that have read the same value of a key and change it fail. GetForUpdate
+// locks the key until the transaction ends, if the database can do that (store.Postgres): others who want to lock or
+// change the key wait, and then see the new value. So they seldom fail, which matters for a counter or a
+// stock. Proofs know nothing of the lock. It is the same as Get in the model, and Commit may fail
+// after it as well, so a caller has to be ready to do the transaction again (package retry).
+//
+// Some things to keep in mind:
+//
+//   - Two transactions that lock the same two keys in different orders wait for each other. The database ends one
+//     of them, which fails, but only after a second or so. So lock keys in the same order everywhere.
+//   - A transaction that has locked a key has a connection to the database until it ends. It must end, by Commit or
+//     Abort, and soon: no requests to other servers, and no other transactions, in between. If it does nothing for
+//     10 seconds the database ends it, and it will not commit.
+func GetForUpdate(t uint64, table string, key string) (string, bool) {
+	return client.GetForUpdate(t, table, key)
+}
+
 // Put makes the transaction t set key in table to value when it commits.
 func Put(t uint64, table string, key string, value string) {
 	client.Write(t, store.Write{Table: table, Key: key, Value: value})

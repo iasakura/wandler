@@ -50,7 +50,7 @@ jobs:
       # of cmd/shop that use it.
       - name: Go tests with PostgreSQL
         run: |
-          go vet -tags pgx ./kv/store ./kv/retry ./cmd/docsdb ./cmd/shop
+          go vet -tags pgx ./kv/store ./kv/retry ./cmd/docsdb ./cmd/shop ./cmd/shopv1
           go test -race -tags pgx -v -run Postgres ./kv/store ./kv/retry ./cmd/shop
         env:
           WANDLER_MODEL: ${{ github.workspace }}/.lake/build/bin/model

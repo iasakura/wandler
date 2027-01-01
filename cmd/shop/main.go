@@ -17,9 +17,9 @@
 //	driver         the database/sql driver; without it, a database in memory
 //	dsn            the data source name for the driver
 //	table          the table; kv if it is not set
-//	numbered       true if parameters are written $1, $2, not ?
-//	postgres       true if the database is PostgreSQL: lock the keys of a transaction. Servers that use one
-//	               table must all have this setting, or none
+//	numbered       true if the database is PostgreSQL, and its level SERIALIZABLE is to find conflicts
+//	postgres       true if the database is PostgreSQL, and the keys of a transaction are to be locked. A server
+//	               does not start while others use the table without this setting, and the other way round
 //	connections    how many connections to the database may be open; 20 if it is not set
 //	drain          on SIGTERM, how long to answer 503 to GET /healthz before the listener closes, such as
 //	               10s; 0s if it is not set
@@ -178,20 +178,34 @@ func connect() {
 	if err != nil {
 		log.Fatal("connections: ", err)
 	}
-	db, err := sql.Open(driver, settings.Get("dsn"))
-	if err != nil {
-		log.Fatal(err)
+	table := setting("table", "kv")
+	var db *sql.DB
+	switch {
+	case postgres:
+		s, err := store.OpenPostgres(driver, settings.Get("dsn"), table)
+		if err != nil {
+			log.Fatal(err)
+		}
+		db = s.DB
+		kv.Use(s)
+	case numbered:
+		s, err := store.OpenSerializable(driver, settings.Get("dsn"), table)
+		if err != nil {
+			log.Fatal(err)
+		}
+		db = s.DB
+		kv.Use(s)
+	default:
+		var err error
+		if db, err = sql.Open(driver, settings.Get("dsn")); err != nil {
+			log.Fatal(err)
+		}
+		kv.Use(&store.SQL{DB: db, Table: table})
 	}
 	// Without these, database/sql opens a connection for every transaction that runs, keeps two, and
 	// gets errors when the database has no more.
 	db.SetMaxOpenConns(connections)
 	db.SetMaxIdleConns(connections)
-	table := setting("table", "kv")
-	if postgres {
-		kv.Use(&store.Postgres{DB: db, Table: table})
-	} else {
-		kv.Use(&store.SQL{DB: db, Table: table, Numbered: numbered})
-	}
 }
 
 // unknown returns an argument that does not set one of names, if there is one. Package settings would
