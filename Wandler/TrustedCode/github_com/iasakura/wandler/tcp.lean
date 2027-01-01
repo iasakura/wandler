@@ -4,7 +4,8 @@ extension (`Wandler/Net/Impl.lean`) with its name, except `CloseListener`, `SetR
 `SetIdleTimeout`.
 `tcp/tcp.go` must do nothing that this model does not allow; its header says what that leaves it.
 The functions of `tcp/dial.go` are the operations of another extension (`Wandler/Dial/Impl.lean`),
-except `EndedDialed` and `LimitDialed`.
+except `EndedDialed`, `LostDialed` and `LimitDialed`. `DialTLS` and `DialKept` are its `Dial`, and
+`KeepDialed` is its `Close`.
 
 Connections inside TLS (`tcp/tls.go`) are connections as any other: the history has the data inside TLS.
 It does not say which connections these are, and nothing here says that others cannot read or change
@@ -70,12 +71,20 @@ def Dial.impl : val := λ: "addr", ExternalOp dialExt.name "Dial" "addr"
 says neither. Type: func(string) (uint64, bool) -/
 def DialTLS.impl : val := λ: "addr", ExternalOp dialExt.name "Dial" "addr"
 
+/-- `Dial` on a TCP connection that `KeepDialed` has kept. The model says neither that there was one, nor
+that an earlier connection of the history was on it (`DialEvent` in `Wandler/Dial/History.lean`).
+Type: func(string, bool) (uint64, bool) -/
+def DialKept.impl : val := λ: "addr" "tls", ExternalOp dialExt.name "Dial" "addr"
+
 /-- Type: func(uint64, uint64) (string, bool) -/
 def ReadDialed.impl : val := λ: "c" "max", ExternalOp dialExt.name "Read" ("c", "max")
 
 /-- Any answer: the history does not have the end of what the other server sends.
 Type: func(uint64) bool -/
 def EndedDialed.impl : val := λ: "c", ArbitraryInt =⟨go.uint64⟩ #(W64 0)
+
+/-- Any answer, as for `EndedDialed`. Type: func(uint64) bool -/
+def LostDialed.impl : val := λ: "c", ArbitraryInt =⟨go.uint64⟩ #(W64 0)
 
 /-- It does nothing that the model could show: `ReadDialed` and `WriteDialed` may fail at any time.
 Type: func(uint64, uint64) -/
@@ -86,6 +95,16 @@ def WriteDialed.impl : val := λ: "c" "data", ExternalOp dialExt.name "Write" ("
 
 /-- Type: func(uint64) -/
 def CloseDialed.impl : val := λ: "c", ExternalOp dialExt.name "Close" "c"
+
+/-- `CloseDialed`, as far as the connection `c` of the history goes: nothing is sent or received on it any
+more. That its TCP connection goes on, for `DialKept`, is not in the model.
+
+So the model allows a program to call it at any time. But then the history may mean less than it seems to:
+if the server sends more on that TCP connection than the program has read, a later connection of the
+history has this as the first that it received, though the server sent it for an earlier one. A program is
+to call this function only when that cannot be. `tcp.wp_KeepDialed` in `Wandler/Proof/Keep.lean` is the
+rule for it, and has this as a condition. Type: func(uint64) -/
+def KeepDialed.impl : val := λ: "c", ExternalOp dialExt.name "Close" "c"
 
 end tcp
 end github_com.iasakura.wandler.tcp

@@ -97,6 +97,12 @@ func TestAskTLS(t *testing.T) {
 		}
 	})
 
+	t.Run("kept", func(t *testing.T) {
+		s := httptest.NewUnstartedServer(nil)
+		s.TLS = tlsFor(t, authority, "127.0.0.1")
+		testAskKeeps(t, s, s.StartTLS, over)
+	})
+
 	// A response without a length is whole only if TLS has ended (RFC 9112, 9.8). One with a length may
 	// come from a server that just closes the connection.
 	t.Run("end", func(t *testing.T) {

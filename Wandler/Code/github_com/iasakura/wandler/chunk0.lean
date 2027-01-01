@@ -340,11 +340,20 @@ noncomputable def parseAnswerHead [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def parseStatusLine [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.parseStatusLine"
 
+noncomputable def staysOpen [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.staysOpen"
+
 noncomputable def otherFields [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.otherFields"
 
 noncomputable def Ask [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.Ask"
+
+noncomputable def isIdempotent [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.isIdempotent"
+
+noncomputable def askNew [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.askNew"
 
 noncomputable def connect [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.connect"

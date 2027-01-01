@@ -40,9 +40,10 @@ def Request.saysLength (request : Request) : Bool :=
   request.body ≠ [] || request.method = ascii "POST" || request.method = ascii "PUT" ||
     request.method = ascii "PATCH"
 
-/-- The request that the server at `address` gets when a program asks with `request`. It has three fields
-more: `host`, unless the program has chosen one, the length of the body, and `connection: close`, since
-a connection is for one request. -/
+/-- The request that the server at `address` gets when a program asks with `request`. It has two fields
+more: `host`, unless the program has chosen one, and the length of the body. It does not say
+`connection: close`, so the server may go on with the TCP connection after the response
+(`Wandler/Http/KeepAlive.lean`). -/
 def Request.asSent (address : Bytes) (request : Request) : Request where
   method := request.method
   target := request.target
@@ -50,8 +51,7 @@ def Request.asSent (address : Bytes) (request : Request) : Request where
     (if Fields.values request.fields (ascii "host") = [] then [⟨ascii "host", address⟩] else []) ++
     request.fields ++
     (if request.saysLength then
-      [⟨ascii "content-length", Bytes.ofNat request.body.length⟩] else []) ++
-    [⟨ascii "connection", ascii "close"⟩]
+      [⟨ascii "content-length", Bytes.ofNat request.body.length⟩] else [])
   body := request.body
   proto := ascii "HTTP/1.1"
 
