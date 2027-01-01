@@ -65,7 +65,7 @@ func readValue(s string, depth uint64) (Value, string, bool) {
 // readArray reads the elements of an array and the bracket after them. Each of them is a value with this
 // depth.
 func readArray(s string, depth uint64) (Value, string, bool) {
-	if s != "" && s[0] == ']' {
+	if startsWith(s, ']') {
 		return Array(nil), skipSpace(s[1:]), true
 	}
 	var elements []Value
@@ -87,7 +87,7 @@ func readArray(s string, depth uint64) (Value, string, bool) {
 
 // readObject reads the members of an object and the brace after them.
 func readObject(s string, depth uint64) (Value, string, bool) {
-	if s != "" && s[0] == '}' {
+	if startsWith(s, '}') {
 		return Object(nil), skipSpace(s[1:]), true
 	}
 	var members []Member
@@ -109,11 +109,11 @@ func readObject(s string, depth uint64) (Value, string, bool) {
 
 // readMember reads a name, a colon and a value.
 func readMember(s string, depth uint64) (Member, string, bool) {
-	if s == "" || s[0] != '"' {
+	if !startsWith(s, '"') {
 		return Member{}, "", false
 	}
 	name, rest, ok := readString(s[1:])
-	if !ok || rest == "" || rest[0] != ':' {
+	if !ok || !startsWith(rest, ':') {
 		return Member{}, "", false
 	}
 	value, rest, ok := readValue(skipSpace(rest[1:]), depth)
@@ -146,37 +146,51 @@ func distinct(members []Member) bool {
 // readNumber reads a number, and returns it as it is written.
 func readNumber(s string) (string, string, bool) {
 	rest := s
-	if rest != "" && rest[0] == '-' {
+	if startsWith(rest, '-') {
 		rest = rest[1:]
 	}
-	if rest != "" && rest[0] == '0' { // no other digit can follow
-		rest = rest[1:]
-	} else {
-		after, ok := skipDigits(rest)
-		if !ok {
-			return "", "", false
-		}
-		rest = after
+	rest, ok := skipInt(rest)
+	if !ok {
+		return "", "", false
 	}
-	if rest != "" && rest[0] == '.' {
-		after, ok := skipDigits(rest[1:])
-		if !ok {
-			return "", "", false
-		}
-		rest = after
+	rest, ok = skipFrac(rest)
+	if !ok {
+		return "", "", false
 	}
-	if rest != "" && (rest[0] == 'e' || rest[0] == 'E') {
-		rest = rest[1:]
-		if rest != "" && (rest[0] == '+' || rest[0] == '-') {
-			rest = rest[1:]
-		}
-		after, ok := skipDigits(rest)
-		if !ok {
-			return "", "", false
-		}
-		rest = after
+	rest, ok = skipExp(rest)
+	if !ok {
+		return "", "", false
 	}
 	return s[:uint64(len(s))-uint64(len(rest))], skipSpace(rest), true
+}
+
+// skipInt returns what is after the integer part of a number: a zero, or digits that do not start with
+// one.
+func skipInt(s string) (string, bool) {
+	if startsWith(s, '0') {
+		return s[1:], true
+	}
+	return skipDigits(s)
+}
+
+// skipFrac returns what is after the fraction of a number, if it has one.
+func skipFrac(s string) (string, bool) {
+	if startsWith(s, '.') {
+		return skipDigits(s[1:])
+	}
+	return s, true
+}
+
+// skipExp returns what is after the exponent of a number, if it has one.
+func skipExp(s string) (string, bool) {
+	if !startsWith(s, 'e') && !startsWith(s, 'E') {
+		return s, true
+	}
+	s = s[1:]
+	if startsWith(s, '+') || startsWith(s, '-') {
+		s = s[1:]
+	}
+	return skipDigits(s)
 }
 
 // skipDigits returns what is after the digits at the start of s. It returns false if there are none.
@@ -320,6 +334,10 @@ func hexDigit(b byte) (uint64, bool) {
 		return uint64(b-'a') + 10, true
 	}
 	return 0, false
+}
+
+func startsWith(s string, b byte) bool {
+	return s != "" && s[0] == b
 }
 
 // cutPrefix returns what is after prefix in s. It returns false if s does not start with it.
