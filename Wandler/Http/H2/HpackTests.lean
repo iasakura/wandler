@@ -214,8 +214,9 @@ example (connection : Conn) :
 `h2Run` is `h2Of` with HPACK as a program (`h2Run_eq`). So these lines say what `h2Of` is for
 some octets. -/
 
-/-- In these tests a number is the connection of that number in the first run. -/
-local instance (n : Nat) : OfNat Conn n := ⟨⟨0, BitVec.ofNat 64 n⟩⟩
+/-- In these tests a number is the connection of that number in the first run of the first
+node. -/
+local instance (n : Nat) : OfNat Conn n := ⟨⟨⟨0, 0⟩, BitVec.ofNat 64 n⟩⟩
 
 -- The exchange above. How the octets are cut into network events does not matter: here all
 -- octets of the client arrive at once, and those of the server are cut in the middle of a frame.

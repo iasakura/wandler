@@ -314,6 +314,35 @@ theorem program_safe (execution : DbCrashExecution program store history threads
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
   (program_adequate execution).2
 
+omit [GoGlobalContext] lctx sem [Assumptions] in
+/-- `content_needs_login`, of any history that the model produces for the database `store`. -/
+theorem content_needs_login_of_produces
+    (noSessions : ∀ token : Docs.Token, store !! (ascii "sessions", token) = none)
+    {before after : List Event} {requestId : ReqId} {response : Response}
+    (produces : (docsApp store).ProducesOnWire (before ++ .resp requestId response :: after))
+    (notFixed : response.body ∉ Docs.fixedBodies) (notRefused : ∀ why, response ≠ .refusal why)
+    (notHead : response.body = [] → ∀ request : Wandler.Request,
+      .req requestId request ∈ before → request.method ≠ ascii "HEAD") :
+    ∃ doc : Docs.DocName, response.body = (store !! (ascii "contents", doc)).getD [] ∧
+      ∃ (loginId : ReqId) (login : Wandler.Request) (user : Docs.UserName)
+        (password : Docs.Password),
+        (store !! (ascii "readers/" ++ doc, user)).isSome ∧
+        store !! (ascii "passwords", user) = some password ∧
+        .req loginId login ∈ before ∧
+        login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user] ∧
+        login.body = password := by
+  obtain ⟨doc, content, loginId, login, user, password, reader, right, arrived, asks⟩ :=
+    Docs.document_needs_login_onWire (settings := Docs.settingsOf store) rfl rfl
+      (fun token user h => by
+        have status := (Docs.stores_stateOf store).token token
+        rw [noSessions token] at status
+        exact absurd (h.symm.trans status) (by simp [Docs.sessionStatus])) produces notFixed
+      notRefused notHead
+  obtain ⟨post, path, body⟩ := Docs.loginOf_some asks
+  exact ⟨doc, content.trans ((Docs.stores_stateOf store).content doc), loginId, login, user,
+    password, ((Docs.stores_stateOf store).reader doc user).1 reader, right, arrived, post, path,
+    body⟩
+
 /-- Before a response shows the content of a document, a request arrived that logs in, with the
 password that the database had for them, a user whom the database named as a reader of the
 document. The database had no session when the program first started. The response to a `HEAD`
@@ -335,17 +364,7 @@ theorem content_needs_login (execution : DbCrashExecution program store history 
         login.body = password := by
   obtain ⟨⟨_, produces⟩, -⟩ := program_adequate execution
   rw [sent] at produces
-  obtain ⟨doc, content, loginId, login, user, password, reader, right, arrived, asks⟩ :=
-    Docs.document_needs_login_onWire (settings := Docs.settingsOf store) rfl rfl
-      (fun token user h => by
-        have status := (Docs.stores_stateOf store).token token
-        rw [noSessions token] at status
-        exact absurd (h.symm.trans status) (by simp [Docs.sessionStatus])) produces notFixed
-      notRefused notHead
-  obtain ⟨post, path, body⟩ := Docs.loginOf_some asks
-  exact ⟨doc, content.trans ((Docs.stores_stateOf store).content doc), loginId, login, user,
-    password, ((Docs.stores_stateOf store).reader doc user).1 reader, right, arrived, post, path,
-    body⟩
+  exact content_needs_login_of_produces noSessions produces notFixed notRefused notHead
 
 /-- `content_needs_login` asks nothing more of a client that sends no `HEAD` request: then it holds
 of every response, with or without a body. -/
