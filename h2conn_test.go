@@ -274,82 +274,101 @@ func rst(stream uint64) string {
 
 const hello = "settings [{3 100}]"
 
+// turn is a step of a test with an h2Peer: the client sends frames, and waits for those of the server.
+type turn struct {
+	sent     []string
+	received []string
+}
+
 // What the server answers to some frames, frame by frame. After the last one it waits, or it has
 // closed the connection.
+//
+// The handlers of a connection run while the server reads on, so a test that needs a response before
+// the next frame waits for it.
 func TestHTTP2Frames(t *testing.T) {
 	addr := serveAllWith(t, echo, wandler.Config{MaxBody: 50000})
 	const ack = "settings ack"
 	ping := h2.Encode(h2.Frame{Type: h2.PingFrame, Data: "12345678"})
-	for name, test := range map[string]struct {
-		sent     []string
-		received []string
-	}{
-		"a request": {[]string{settings, headers(1, true, "GET", "/a")},
-			[]string{hello, ack, "head 1 200", `data 1 "GET /a " end`}},
-		"ping": {[]string{settings, ping}, []string{hello, ack, "ping true 12345678"}},
-		"interleaved streams": {[]string{settings, headers(1, false, "POST", "/a"),
-			headers(3, false, "POST", "/b"), data(1, false, "1"), data(3, true, "3"), data(1, true, "2")},
-			[]string{hello, ack, "head 3 200", `data 3 "POST /b 3" end`, "head 1 200",
-				`data 1 "POST /a 12" end`}},
-		"trailers": {[]string{settings, headers(1, false, "POST", "/a"), data(1, false, "1"),
+	for name, test := range map[string][]turn{
+		"a request": {{[]string{settings, headers(1, true, "GET", "/a")},
+			[]string{hello, ack, "head 1 200", `data 1 "GET /a " end`}}},
+		"ping": {{[]string{settings, ping}, []string{hello, ack, "ping true 12345678"}}},
+		"interleaved streams": {
+			{[]string{settings, headers(1, false, "POST", "/a"), headers(3, false, "POST", "/b"),
+				data(1, false, "1"), data(3, true, "3")},
+				[]string{hello, ack, "head 3 200", `data 3 "POST /b 3" end`}},
+			{[]string{data(1, true, "2")}, []string{"head 1 200", `data 1 "POST /a 12" end`}}},
+		"trailers": {{[]string{settings, headers(1, false, "POST", "/a"), data(1, false, "1"),
 			section(1, true, hpack.Field{Name: "x", Value: "y"})},
-			[]string{hello, ack, "head 1 200", `data 1 "POST /a 1" end`}},
-		"a client that waits for 100 Continue": {[]string{settings, headers(1, false, "POST", "/a",
+			[]string{hello, ack, "head 1 200", `data 1 "POST /a 1" end`}}},
+		"a client that waits for 100 Continue": {{[]string{settings, headers(1, false, "POST", "/a",
 			hpack.Field{Name: "expect", Value: "100-continue"}), data(1, true, "1")},
-			[]string{hello, ack, "head 1 100", "head 1 200", `data 1 "POST /a 1" end`}},
-		"small windows": {[]string{setting(4, 3), headers(1, true, "GET", "/a"), window(1, 2), window(1, 1),
-			window(1, 100)},
-			[]string{hello, ack, "head 1 200", `data 1 "GET"`, `data 1 " /"`, `data 1 "a"`, `data 1 " " end`}},
-		"a window that SETTINGS opens": {[]string{setting(4, 0), headers(1, true, "GET", "/a"),
-			headers(3, true, "GET", "/b"), setting(4, 4)},
-			[]string{hello, ack, "head 1 200", "head 3 200", ack, `data 1 "GET "`, `data 3 "GET "`}},
-		"a reset while sending": {[]string{setting(4, 1), headers(1, true, "GET", "/a"), rst(1), window(1, 9),
-			ping}, []string{hello, ack, "head 1 200", `data 1 "G"`, "ping true 12345678"}},
-		"malformed": {[]string{settings, headers(1, true, "GET", "a"), headers(3, true, "GET", "/b")},
+			[]string{hello, ack, "head 1 100", "head 1 200", `data 1 "POST /a 1" end`}}},
+		"small windows": {
+			{[]string{setting(4, 3), headers(1, true, "GET", "/a")},
+				[]string{hello, ack, "head 1 200", `data 1 "GET"`}},
+			{[]string{window(1, 2), window(1, 1), window(1, 100)},
+				[]string{`data 1 " /"`, `data 1 "a"`, `data 1 " " end`}}},
+		"a window that SETTINGS opens": {
+			{[]string{setting(4, 0), headers(1, true, "GET", "/a")}, []string{hello, ack, "head 1 200"}},
+			{[]string{headers(3, true, "GET", "/b")}, []string{"head 3 200"}},
+			{[]string{setting(4, 4)}, []string{ack, `data 1 "GET "`, `data 3 "GET "`}}},
+		"a reset while sending": {
+			{[]string{setting(4, 1), headers(1, true, "GET", "/a")},
+				[]string{hello, ack, "head 1 200", `data 1 "G"`}},
+			{[]string{rst(1), window(1, 9), ping}, []string{"ping true 12345678"}}},
+		"malformed": {{[]string{settings, headers(1, true, "GET", "a"), headers(3, true, "GET", "/b")},
 			[]string{hello, ack, "head 1 400", `data 1 "Bad Request\n" end`, "head 3 200",
-				`data 3 "GET /b " end`}},
-		"refused before the end": {[]string{settings, headers(1, false, "POST", "/"),
+				`data 3 "GET /b " end`}}},
+		"refused before the end": {{[]string{settings, headers(1, false, "POST", "/"),
 			section(1, false, hpack.Field{Name: "x", Value: "y"}), data(1, false, "later"), data(1, true, ""), ping},
-			[]string{hello, ack, "head 1 400", `data 1 "Bad Request\n" end`, "reset 1 0", "ping true 12345678"}},
-		"a long upload": {[]string{settings, headers(1, false, "POST", "/"), data(1, false, strings.Repeat("x", 16384)),
+			[]string{hello, ack, "head 1 400", `data 1 "Bad Request\n" end`, "reset 1 0", "ping true 12345678"}}},
+		"a long upload": {{[]string{settings, headers(1, false, "POST", "/"), data(1, false, strings.Repeat("x", 16384)),
 			data(1, false, strings.Repeat("x", 16384)), data(1, false, strings.Repeat("x", 16384)),
 			data(1, false, strings.Repeat("x", 16384))},
 			[]string{hello, ack, "window 0 32768", "window 1 32768", "window 0 32768", "head 1 413",
-				`data 1 "Content Too Large\n" end`, "reset 1 0"}},
-		"data after the end": {[]string{settings, headers(1, true, "GET", "/a"), data(1, true, "x"), ping},
-			[]string{hello, ack, "head 1 200", `data 1 "GET /a " end`, "reset 1 5", "ping true 12345678"}},
-		"a window that is too large": {[]string{settings, headers(1, false, "POST", "/a"),
-			window(1, 1<<31-1), ping}, []string{hello, ack, "reset 1 3", "ping true 12345678"}},
-		"an unknown frame": {[]string{settings, "\x00\x00\x01\x40\x00\x00\x00\x00\x00x", ping},
-			[]string{hello, ack, "ping true 12345678"}},
+				`data 1 "Content Too Large\n" end`, "reset 1 0"}}},
+		"data after the end": {
+			{[]string{settings, headers(1, true, "GET", "/a")},
+				[]string{hello, ack, "head 1 200", `data 1 "GET /a " end`}},
+			{[]string{data(1, true, "x"), ping}, []string{"reset 1 5", "ping true 12345678"}}},
+		"a window that is too large": {{[]string{settings, headers(1, false, "POST", "/a"),
+			window(1, 1<<31-1), ping}, []string{hello, ack, "reset 1 3", "ping true 12345678"}}},
+		"an unknown frame": {{[]string{settings, "\x00\x00\x01\x40\x00\x00\x00\x00\x00x", ping},
+			[]string{hello, ack, "ping true 12345678"}}},
 
-		"no settings":            {[]string{ping}, []string{hello, "goaway 0 1", "closed"}},
-		"wrong settings":         {[]string{setting(5, 1)}, []string{hello, "goaway 0 1", "closed"}},
-		"a wrong window setting": {[]string{setting(4, 1<<31)}, []string{hello, "goaway 0 3", "closed"}},
-		"a connection window that is too large": {[]string{settings, window(0, 1<<31-1)},
-			[]string{hello, ack, "goaway 0 3", "closed"}},
-		"a wrong block": {[]string{settings, h2.EncodeBlock(1, true, "\xff\xff\xff\xff\xff\xff", 16384)},
-			[]string{hello, ack, "goaway 0 9", "closed"}},
-		"an even stream": {[]string{settings, headers(2, true, "GET", "/")},
-			[]string{hello, ack, "goaway 0 1", "closed"}},
-		"a stream that was skipped": {[]string{settings, headers(3, true, "GET", "/"), headers(1, true, "GET", "/")},
-			[]string{hello, ack, "head 3 200", `data 3 "GET / " end`, "goaway 3 5", "closed"}},
-		"data on an idle stream": {[]string{settings, data(1, true, "x")},
-			[]string{hello, ack, "goaway 0 1", "closed"}},
-		"a reset of an idle stream": {[]string{settings, rst(1)}, []string{hello, ack, "goaway 0 1", "closed"}},
-		"push": {[]string{settings, "\x00\x00\x04\x05\x04\x00\x00\x00\x01\x00\x00\x00\x02"},
-			[]string{hello, ack, "goaway 0 1", "closed"}},
+		"no settings":            {{[]string{ping}, []string{hello, "goaway 0 1", "closed"}}},
+		"wrong settings":         {{[]string{setting(5, 1)}, []string{hello, "goaway 0 1", "closed"}}},
+		"a wrong window setting": {{[]string{setting(4, 1<<31)}, []string{hello, "goaway 0 3", "closed"}}},
+		"a connection window that is too large": {{[]string{settings, window(0, 1<<31-1)},
+			[]string{hello, ack, "goaway 0 3", "closed"}}},
+		"a wrong block": {{[]string{settings, h2.EncodeBlock(1, true, "\xff\xff\xff\xff\xff\xff", 16384)},
+			[]string{hello, ack, "goaway 0 9", "closed"}}},
+		"an even stream": {{[]string{settings, headers(2, true, "GET", "/")},
+			[]string{hello, ack, "goaway 0 1", "closed"}}},
+		"a stream that was skipped": {
+			{[]string{settings, headers(3, true, "GET", "/")},
+				[]string{hello, ack, "head 3 200", `data 3 "GET / " end`}},
+			{[]string{headers(1, true, "GET", "/")}, []string{"goaway 3 5", "closed"}}},
+		"data on an idle stream": {{[]string{settings, data(1, true, "x")},
+			[]string{hello, ack, "goaway 0 1", "closed"}}},
+		"a reset of an idle stream": {{[]string{settings, rst(1)}, []string{hello, ack, "goaway 0 1", "closed"}}},
+		"push": {{[]string{settings, "\x00\x00\x04\x05\x04\x00\x00\x00\x01\x00\x00\x00\x02"},
+			[]string{hello, ack, "goaway 0 1", "closed"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			dialH2(t, addr, test.sent...).expect(test.received...)
-			p := dialH2(t, addr) // and however the octets are cut
-			for _, frame := range test.sent {
-				half := len(frame) / 2
-				p.send(frame[:half])
-				p.send(frame[half:])
+			whole, cut := dialH2(t, addr), dialH2(t, addr)
+			for _, turn := range test {
+				whole.send(turn.sent...)
+				whole.expect(turn.received...)
+				for _, frame := range turn.sent { // and however the octets are cut
+					half := len(frame) / 2
+					cut.send(frame[:half])
+					cut.send(frame[half:])
+				}
+				cut.expect(turn.received...)
 			}
-			p.expect(test.received...)
 		})
 	}
 }
@@ -444,8 +463,10 @@ func TestHTTP2Windows(t *testing.T) {
 	p.expect("window 5 32768")
 	p.send(half(5))
 	p.expect("window 0 32769", "window 5 32768")
-	p.send(data(5, true, ""), data(7, true, ""))
-	p.expect("head 5 200", `data 5 "/c65536" end`, "head 7 200", `data 7 "/d0" end`)
+	p.send(data(5, true, ""))
+	p.expect("head 5 200", `data 5 "/c65536" end`)
+	p.send(data(7, true, ""))
+	p.expect("head 7 200", `data 7 "/d0" end`)
 
 	// A client that sends more than it may ends its request, and not the others.
 	p.send(headers(9, false, "POST", "/e"), headers(11, false, "POST", "/f"), half(11))
@@ -512,8 +533,10 @@ func TestHTTP2Slow(t *testing.T) {
 	p.send(window(1, 100))
 	p.expect(`data 1 " /a " end`)
 	time.Sleep(1500 * time.Millisecond)
-	p.send(headers(3, true, "GET", "/b"), window(3, 100))
-	p.expect("head 3 200", `data 3 "GET"`, `data 3 " /b " end`)
+	p.send(headers(3, true, "GET", "/b"))
+	p.expect("head 3 200", `data 3 "GET"`)
+	p.send(window(3, 100))
+	p.expect(`data 3 " /b " end`)
 }
 
 // A client that does not read its response cannot keep the server from stopping.

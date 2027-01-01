@@ -25,8 +25,13 @@ const smallest = 4 << 10
 // doubles when a read fills it.
 type Conn struct {
 	net.Conn
-	mu  sync.Mutex // protects buf, from the start of a read until the data is copied
+	mu  sync.Mutex // protects buf, ahead and failed, from the start of a read until the data is copied
 	buf []byte
+	// ahead is what Wait has read and Read has not returned yet. It is a part of a buffer that nothing
+	// else writes to.
+	ahead []byte
+	// failed is the error that Wait has found, which the next Read returns.
+	failed error
 
 	state sync.Mutex // protects what follows
 	end   time.Time  // that of SetEnd, or zero
@@ -41,28 +46,60 @@ func NewConn(c net.Conn) *Conn {
 // not 0. The string is a copy, so the next Read, which writes into the same buffer, does not change it.
 //
 // Data that comes together with an error is returned without the error. The next Read gets the error.
+// What Wait has read comes first.
 func (c *Conn) Read(max uint64) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if len(c.ahead) == 0 && c.failed == nil {
+		c.fill(max)
+	}
+	if len(c.ahead) > 0 {
+		n := min(max, uint64(len(c.ahead)))
+		data := string(c.ahead[:n])
+		c.ahead = c.ahead[n:]
+		return data, nil
+	}
+	err := c.failed
+	c.failed = nil
+	if err == io.EOF {
+		c.state.Lock()
+		c.ended = true
+		c.state.Unlock()
+	}
+	return "", err
+}
+
+// Wait waits until Read does not have to wait: until data has come, of which Wait reads at most max
+// bytes and never more than largest, or until a Read would fail. The next Read returns that data, or
+// fails, at once. max is not 0.
+//
+// It is for a caller that must not wait while it holds a lock. The limits on Read are limits on Wait.
+func (c *Conn) Wait(max uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.ahead) == 0 && c.failed == nil {
+		c.fill(max)
+	}
+}
+
+// fill waits for data and reads it into ahead: at least one byte, at most max. If there will be none,
+// it sets failed. Its caller has locked mu, and ahead is empty.
+func (c *Conn) fill(max uint64) {
 	if c.buf == nil {
 		c.buf = make([]byte, smallest)
 	}
 	for {
 		n, err := c.Conn.Read(c.buf[:min(max, uint64(len(c.buf)))])
 		if n > 0 {
-			data := string(c.buf[:n])
+			c.ahead = c.buf[:n]
 			if n == len(c.buf) && n < largest {
-				c.buf = make([]byte, 2*n)
+				c.buf = make([]byte, 2*n) // ahead keeps the buffer that it is a part of
 			}
-			return data, nil
+			return
 		}
 		if err != nil {
-			if err == io.EOF {
-				c.state.Lock()
-				c.ended = true
-				c.state.Unlock()
-			}
-			return "", err
+			c.failed = err
+			return
 		}
 	}
 }

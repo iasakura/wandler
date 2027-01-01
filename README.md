@@ -90,7 +90,7 @@ of these relations that Wandler supports.
 | The rules of an HTTP/2 connection are made for a server that has not yet read what has arrived: what it may send does not become less when a frame of the client arrives (`Sends.stable`), whether a frame of the client is a connection error does not depend on what the server has sent, and a frame that the server reads after it has sent something completes the request that arrived, or none (`Receives.after_send` in `Wandler/Http/H2/Stable.lean`) | proved |
 | The HTTP history of connections that speak HTTP/2, read off the bytes received and sent, for a server with given limits (`h2Of` in `Wandler/Http/H2/History.lean`). A message that is too long is refused with the reason as soon as that is clear, as in HTTP/1.1. HTTP/2 has no bytes of a head, so the limit is on the size of the header fields as RFC 9113, 6.5.2 counts it, with 32 bytes for each field. A trailer section has the same limit, by itself | defined, for review |
 | The reason that a server gives for a refusal in HTTP/2 is right: if it is a limit, then only servers with a larger one get a request from the same bytes on that stream, and if it is not, none does (`h2Of_why` in `Wandler/Http/H2/Why.lean`) | proved |
-| A server of HTTP/2 that is behind its client, which is how a Go program reads a connection: what it may send by what it has read, it may send (`Behind.receive`, `Behind.step`, `Behind.send` in `Wandler/Http/H2/Behind.lean`). It need not remember all streams: some numbers, and what it has not finished, are enough (`Serial.Agrees` in `Wandler/Http/H2/Serial.lean`, `Wandler/Http/H2/SerialSend.lean`). Reading, taking a request and sending on such a connection keep the framework's invariant (`ownHttp2` in `Wandler/Framework/StepsH2.lean`, `Wandler/Proof/TcpH2.lean`) | proved |
+| A server of HTTP/2 that is behind its client, which is how a Go program reads a connection: what it may send by what it has read, it may send (`Behind.receive`, `Behind.step`, `Behind.send` in `Wandler/Http/H2/Behind.lean`). It need not remember all streams: some numbers, and what it has not finished, are enough (`Serial.Agrees` in `Wandler/Http/H2/Serial.lean`, `Wandler/Http/H2/SerialSend.lean`). Once a handler has got the request of a stream (`Progress.handling`), such a server does not refuse the stream any more (`Serial.Agrees.sendReset`). Reading, taking a request and sending on such a connection keep the framework's invariant (`ownHttp2` in `Wandler/Framework/StepsH2.lean`, `Wandler/Proof/TcpH2.lean`) | proved |
 | The history of HTTP/2 connections is well-formed exactly if the server has not sent what it may not send. No client can make it ill-formed, and a frame that `Sends` allows keeps it well-formed (`wf_recv`, `wf_send`, `wf_h2Of_iff`, `wf_send_frame` in `Wandler/Http/H2/HistoryFacts.lean`) | proved |
 | HPACK as the header compression of the HTTP/2 rules (`hpack`, `hpack_unique` in `Wandler/Http/H2/Hpack.lean`), and an exchange from octets to the HTTP history: the request of RFC 7541, C.3.1, and the response of C.5.1 (`exchange` in `Wandler/Http/H2/HpackTests.lean`) | proved |
 | The requests and the responses of HTTP/2 are read by functions that compute the relations (`readRequest_iff`, `readResponse_iff` in `Wandler/Http/H2/ReadMessage.lean`) | proved |
@@ -109,7 +109,7 @@ of these relations that Wandler supports.
 | The Go parser and printer compute the Lean ones, and the parser does so however the stream is cut into reads (`Wandler/Proof/Parse.lean`, `Wandler/Proof/Reader.lean`, `Wandler/Proof/Render.lean`) | proved |
 | **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`), and when it returns, no handler is running (`wp_Serve_returns`). The invariant is about what clients see: what the handlers answer, with a `Content-Type` where they chose none, and the responses to `HEAD` requests sent without their bodies (`OrderedContract.onWire` in `Wandler/Framework/Wire.lean`) | proved |
 | **A handler may send its response in parts** with `ResponseWriter.Flush`. `Serve` also meets a specification for such handlers (`Serve.stream_spec` in `Wandler/Spec/Serve.lean`, `wp_Serve_stream`): for every application, it keeps an invariant about the history with the parts of responses, so the application can say at any moment what clients may have of a response whose handler is still running (`StreamContract` and `streamInv_good` in `Wandler/Framework/Contract.lean`). `Serve` for handlers that do not call `Flush` is a case of it. There is no model of such an application yet | proved |
-| **`ServeAll` meets its specification** (`Wandler/Spec/ServeAll.lean`). It is `Serve` for clients that speak HTTP/1.1 or HTTP/2: for every application whose contract does not use the order of HTTP/1.1, it keeps the invariant about the history of both versions (`httpInvAll` in `Wandler/Framework/All.lean`) and does not panic (`wp_ServeAll`), and when it returns, no handler is running (`wp_ServeAll_returns`). On a connection of HTTP/2 it reads the frames and answers the requests one after the other (`h2conn.go`, `wp_serveHTTP2` in `Wandler/Proof/H2Conn.lean`) | proved |
+| **`ServeAll` meets its specification** (`Wandler/Spec/ServeAll.lean`). It is `Serve` for clients that speak HTTP/1.1 or HTTP/2: for every application whose contract does not use the order of HTTP/1.1, it keeps the invariant about the history of both versions (`httpInvAll` in `Wandler/Framework/All.lean`) and does not panic (`wp_ServeAll`), and when it returns, no handler is running (`wp_ServeAll_returns`). On a connection of HTTP/2 it reads the frames, and starts a goroutine for each request, which calls the handler and sends the response: the handlers of a connection run at the same time, and share it under a lock (`h2conn.go`, `wp_serveHTTP2` in `Wandler/Proof/H2Conn.lean`, `linkInv` in `Wandler/Proof/H2Conn/Link.lean`) | proved |
 | Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
 | Every target and every form has one reading or none (`Wandler/Http/Url.lean`), and whatever segments and parameters a client encodes, these are read (`read_encoded_target`, `read_encoded_form` in `Wandler/Http/UrlFacts.lean`) | proved |
 | `Header`, `PathSegments`, `Query`, `Form` and `Lookup` compute these readings (`Wandler/Proof/Url.lean`) | proved |
@@ -321,15 +321,28 @@ the server may not send. That the server does send it is tested, not proved. Any
 ignored, and a handler cannot answer before the body has arrived.
 
 `ServeAll` serves clients that speak HTTP/2 too, if they start with its preface: there is no change
-from HTTP/1.1 to HTTP/2 on a connection. Inside TLS (below) a client learns from the handshake that it
-may do so. The server calls the handler for one request of a
-connection after the other, and reads nothing from the connection while the handler runs. A client
-may have 100 requests open at a time. Of the body of each, it can send 65535 bytes, and more only of
-the oldest request that has not arrived yet. So a connection keeps at most 65535 bytes of each body,
-and one body of the size of the limit. In return, a client that sends several large bodies at a time
-sends them one after the other. A client that holds the oldest one back, and waits for the response to
-a later one first, can wait in vain, until the limit of time below ends the connection. That the
+from HTTP/1.1 to HTTP/2 on a connection. Inside TLS (below) a client learns from the handshake that
+it may do so. The server calls the handler for each request of such a connection on a goroutine of
+its own, and goes on reading the connection while handlers run: a handler that takes long does not
+keep the other requests of its connection waiting. So a handler is called for several requests at
+the same time, also for those of one client, as with `net/http`. A client may have 100 requests open
+at a time, and a request that it has reset counts until its handler has returned. Of the body of
+each request, it can send 65535 bytes, and more only of one of them: the oldest that is arriving,
+which is then the large one until its handler has returned. So a connection keeps at most 65535
+bytes of each body, and one body of the size of the limit. In return, a client that sends several
+large bodies at a time sends them one after the other, and each waits for the handler of the one
+before. A request whose body has at most 65535 bytes keeps nobody waiting once it has arrived,
+however long its handler takes. A client that holds the oldest one back, and waits for the response
+to a later one first, can wait in vain, until the limit of time below ends the connection. That the
 server keeps to this is tested, not proved.
+
+The goroutines of a connection of HTTP/2 share it under a lock. The one that reads waits for data
+without the lock (`tcp.Wait`), and takes the data with it (`tcp.Read`), so that all that happens on the
+connection happens in the order in which the lock is taken. Only this goroutine refuses a stream or
+ends the connection, and never a stream whose request a handler has got: a client that sends a refused
+request again does not have it handled twice. The history does not say which streams were refused, so
+no theorem about a program says this; it is proved of the server's code against the rules of the
+connection (`Progress.handling`).
 
 A response has the type `text/plain; charset=utf-8` if the handler adds no `Content-Type`, and is
 not a 204 or a 304: the server does not guess the type from the body. A handler that writes HTML has
@@ -342,9 +355,10 @@ of the theorems do not have the date. A clock that shows a time before 1970 or a
 
 The server disconnects a client that sends nothing for a minute, or takes no data of a response for
 a minute, or has not sent a whole request five minutes after it connected or after the response
-before. On a connection of HTTP/2, the five minutes are for the oldest request that is arriving,
-from when its header fields have arrived and it is the oldest. There is no such limit while no
-request arrives, so a client that sends a ping each minute keeps its connection. It serves 1000
+before. On a connection of HTTP/2, the five minutes are for the request that the client may send more
+of, from when it is that one. There is no such limit while no request arrives, so a client that sends
+a ping each minute keeps its connection. While a client waits for a handler, and no request arrives or
+the handler has the large one, it may also send nothing, for as long as the handler takes. It serves 1000
 connections at once, and other clients wait until one of them ends, so 1000 clients that send
 nothing can keep others waiting for a minute. The five minutes and the 1000 connections are
 defaults, and a `Config` may have others. The limits of a minute are constants
@@ -361,9 +375,9 @@ limits are, and none says that the server keeps them, or that the client gets th
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
 request, answers the requests that have begun to arrive, and returns. The limits above hold for the
 clients that it waits for. On a connection of HTTP/2, `ServeAll` refuses requests that begin after
-that, and the others have five minutes together. It ends such a connection with a GOAWAY frame, also
-when a client has taken too long, so that the client knows which requests it can send again. Handlers
-have no limit. The theorems do not say which connections it closes, or that it returns; tests do.
+that, and the others have five minutes together to arrive. It waits for the handlers that run, sends
+their responses, and then ends the connection with a GOAWAY frame, also when a client has taken too
+long, so that the client knows which requests it can send again. Handlers have no limit. The theorems do not say which connections it closes, or that it returns; tests do.
 
 `tcp.ListenTLS(address, certificateFile, keyFile)` is `tcp.Listen` for clients that speak TLS 1.2 or
 1.3 (`tcp/tls.go`). In the handshake the client chooses `h2` or `http/1.1` (ALPN), and `ServeAll`
@@ -410,8 +424,8 @@ inside TLS too, and the history does not have it. A model cannot tell either whe
 has got a request that has no response.
 
 The theorems are about handlers that are proved to follow a contract, which includes that they do not
-panic. When another handler panics, the server logs it, answers 500 and closes the connection, and
-other connections go on. A panic in a goroutine that a handler starts ends the program, as with
+panic. When another handler panics, the server logs it, answers 500 and closes the connection, unless
+it is a connection of HTTP/2, which goes on. Other connections go on. A panic in a goroutine that a handler starts ends the program, as with
 `net/http`.
 
 `cmd/docs`, `cmd/docsdb` and `cmd/docssnap` end on SIGTERM: they close the listener, answer the
@@ -436,12 +450,13 @@ model of the operating system's monotonic clock says that it never goes back whi
 not that it advances. Linux's stops while the computer sleeps, so what expires then lives longer.
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
-nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and
-`fail` in `cmd/docs/main.go` and `cmd/docstls/main.go`, of `waitAnHour` and `fail` in
-`cmd/expiry/main.go`, of `fail` in `cmd/first/main.go`, and of `waitAWhile` and `fail` in
-`cmd/news/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go` is
-not translated either, but nothing is trusted about it: the proofs show that a handler that follows
-a contract never leads to a call.
+nothing that `Wandler/Net/Impl.lean` does not allow, where what `tcp.Wait` has read ahead counts as
+received when `tcp.Read` returns it (in the model `tcp.Wait` does nothing), and the models of
+`random`, `waitForSignal` and `fail` in `cmd/docs/main.go` and `cmd/docstls/main.go`, of
+`waitAnHour` and `fail` in `cmd/expiry/main.go`, of `fail` in `cmd/first/main.go`, and of
+`waitAWhile` and `fail` in `cmd/news/main.go`. That tokens are hard to guess is not in the model.
+`logPanic` in `wandler.go` is not translated either, but nothing is trusted about it: the proofs
+show that a handler that follows a contract never leads to a call.
 
 For a program that connects to other servers, also: that `tcp/dial.go` does nothing that
 `Wandler/Dial/Impl.lean` does not allow, and for `cmd/gate` and `cmd/guard` the models of `fail` in

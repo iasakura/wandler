@@ -12,13 +12,15 @@ import (
 	"github.com/iasakura/wandler/tcp"
 )
 
-// A Handler answers requests. ServeHTTP is called once for each request, on the goroutine of
-// its connection. The response is sent after it returns, except what it sends before with Flush. The
-// handler may keep and change r, but not use w after it returns.
+// A Handler answers requests. ServeHTTP is called once for each request: on the goroutine of its
+// connection, or, for a request of a connection of HTTP/2, on a goroutine of its own. So it is called
+// for several requests at the same time, with ServeAll also for those of one connection. The response
+// is sent after it returns, except what it sends before with Flush. The handler may keep and change r,
+// but not use w after it returns.
 //
 // If ServeHTTP panics, the server logs the panic, answers 500 instead of what w holds, and closes
-// the connection. Other connections go on. A mutex that the handler has locked stays locked, unless
-// the handler unlocks it with defer.
+// the connection, unless it is one of HTTP/2, which goes on. Other connections go on. A mutex that
+// the handler has locked stays locked, unless the handler unlocks it with defer.
 type Handler interface {
 	ServeHTTP(w *ResponseWriter, r *Request)
 }

@@ -283,6 +283,55 @@ theorem wp_server_setIdle (s c : Loc) (number : w64) (q : Qp) (b : Bool) :
   iframe # ∗
 
 omit [HasExt tcpExt] in
+/-- `settle` is `setIdle` for a goroutine that does not know whether the connection has finished. -/
+theorem wp_server_settle (s c : Loc) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ isServer γ R s }}
+      (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"settle")) (Val #c))
+    {{ (running : Bool), RET #running; True }} := by
+  wp_start as #Hserver
+  unfold isServer
+  iNamed Hserver
+  wp_auto
+  wp_apply sync.Mutex.wp_Lock $$ [$Hmu] as ⟨Hlocked, Hinv⟩
+  iunfold serverInv at Hinv
+  iNamed Hinv
+  wp_apply wp_map_lookup2 $$ Hconns with Hconns
+  cases found : idle !! c with
+  | none =>
+    rw [show decide ((none : Option Bool).isSome = true) = false from rfl]
+    wp_auto
+    wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked Hstopping Hconns Hshares HR]
+    · inext
+      unfold serverInv
+      iexists stopping, idle, shares
+      iframe # ∗
+      ipureintro; exact Hsame
+    iapply HΦ
+    itrivial
+  | some before =>
+    rw [show decide ((some before).isSome = true) = true from rfl]
+    wp_auto
+    icases BigSepM.bigSepM_lookup found $$ Hnumbers with ⟨%number, #Hnumber⟩
+    wp_apply wp_mapInsert $$ Hconns with Hconns
+    wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked Hstopping Hconns Hshares HR]
+    · inext
+      unfold serverInv
+      iexists stopping, <[c := true]> idle, shares
+      iframe
+      isplitr
+      · iintro !>
+        iapply numbers_insert idle c true number
+        iframe #
+      ipureintro
+      intro c'
+      rw [← Hsame c', GMap.lookup_insert_eq_iff]
+      split
+      · next h => subst h; rw [found]; rfl
+      · rfl
+    iapply HΦ
+    itrivial
+
+omit [HasExt tcpExt] in
 theorem wp_server_isStopping (s : Loc) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ isServer γ R s }}
       (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"isStopping")) (Val #()))

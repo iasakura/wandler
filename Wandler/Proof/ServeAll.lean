@@ -127,7 +127,8 @@ theorem versionOf_http2 {received : Bytes} (isHttp2 : Wandler.versionOf received
 /-! ## A connection whose client chooses the version -/
 
 /-- `serveAnyConn` serves a connection on which nothing has arrived, and closes it. -/
-theorem wp_serveAnyConn (R : Qp → IProp GF) (C : Contract GF) (config : Config) (γ : GName)
+theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : Contract GF) (config : Config)
+    (γ : GName)
     (γs : ServerNames) (s conn : Loc) (c : w64) (q : Qp) (h : GoInterfaceOk) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
         httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandlerUsing R C.pre C.post h ∗
