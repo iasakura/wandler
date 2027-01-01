@@ -70,8 +70,7 @@ const (
 //
 // n may come from the client, who has to send nothing for it, and could open many connections. So ReadFull
 // never has a buffer that is larger than firstPart and than growth times what the client has sent. A buffer
-// that is full is copied into the next: with 4 times the size each time, all copies together are less than a
-// third of the largest buffer if that is full, and less than 4 thirds of what was sent.
+// that is full is copied into the next, and all these copies together are less than 4 thirds of what was sent.
 func (c *Conn) ReadFull(n uint64) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
