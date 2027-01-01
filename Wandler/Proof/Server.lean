@@ -408,12 +408,12 @@ theorem wp_server_finish (limits : Limits) (C : OrderedContract GF) (γhttp : GN
   itrivial
 
 /-- `stop` ends when all connections have given their shares back. -/
-theorem wp_server_stop (limits : Limits) (C : OrderedContract GF) (γhttp : GName) (s : Loc) :
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt limits γhttp C ∗
-        isServer γ R s ∗ ownServing γ }}
+theorem wp_server_stop (s : Loc) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ isServer γ R s ∗
+        ownServing γ }}
       (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"stop")) (Val #()))
     {{ RET #(); R 1 }} := by
-  wp_start as ⟨#Hhttp, #Hserver, Hserving⟩
+  wp_start as ⟨#Hserver, Hserving⟩
   unfold isServer
   iNamed Hserver
   wp_auto
@@ -434,7 +434,7 @@ theorem wp_server_stop (limits : Limits) (C : OrderedContract GF) (γhttp : GNam
     cases b with
     | true =>
       wp_auto
-      wp_apply wp_Close limits C γhttp number $$ Hhttp
+      wp_apply wp_SetReadDeadline number (W64 0)
       unfold forMapPostcondition
       iright; ileft
       isplitr
