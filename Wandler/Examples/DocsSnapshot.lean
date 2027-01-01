@@ -22,7 +22,9 @@ every key that they read. `share` and `unshare` read the token and change only t
 write the token back as it was. Without that, the server has a history that the model does not
 have (`Wandler/Examples/DocsWriteSkew.lean`).
 
-The code and its proof in Iris are not here.
+The keys and values here are those of the model, to show the argument. The code of
+examples/docssnap keeps the tables of examples/docsdb: its transactions are in
+`Wandler/Examples/DocsSnap.lean`.
 -/
 module
 
@@ -93,6 +95,9 @@ def stateOf (store : GMap DocKey DocValue) : DocState where
   tokens := table store .token DocKey.token? (fun _ => rfl) DocValue.token?
   readers := table store .readers DocKey.readers? (fun _ => rfl) DocValue.readers?
   contents := table store .content DocKey.content? (fun _ => rfl) DocValue.content?
+
+/-- `store` stands for the state `state` of the model. -/
+abbrev StandsFor (store : GMap DocKey DocValue) (state : DocState) : Prop := state = stateOf store
 
 /-! ## The transactions -/
 
@@ -245,80 +250,85 @@ section does
 variable (settings : DocSettings) (procedureOf : Request → Procedure DocAction DocResult)
 
 theorem readTransaction_does (token : Token) (doc : DocName) :
-    (readTransaction token doc).Does (docApp settings procedureOf) stateOf (.read token doc) where
-  done store outcome decided := by
-    unfold readTransaction at decided
-    split at decided <;> cases decided
-    · next user found =>
-      obtain ⟨valid, reader⟩ := readerOf_some found
-      exact .read ⟨user, valid, reader⟩
-    · exact .denied
-  write store writes outcome decided := by
-    unfold readTransaction at decided
-    split at decided <;> cases decided
+    (readTransaction token doc).Does (docApp settings procedureOf) StandsFor (.read token doc) :=
+  Transaction.does_of_stateOf
+    (done := fun store outcome decided => by
+      unfold readTransaction at decided
+      split at decided <;> cases decided
+      · next user found =>
+        obtain ⟨valid, reader⟩ := readerOf_some found
+        exact .read ⟨user, valid, reader⟩
+      · exact .denied)
+    (write := fun store writes outcome decided => by
+      unfold readTransaction at decided
+      split at decided <;> cases decided)
 
 theorem loginTransaction_does (user : UserName) (password : Password) (newToken : Token) :
-    (loginTransaction settings user password newToken).Does (docApp settings procedureOf) stateOf
-      (.login user password) where
-  done store outcome decided := by
-    unfold loginTransaction at decided
-    repeat' split at decided
-    all_goals cases decided
-    all_goals exact .denied
-  write store writes outcome decided := by
-    unfold loginTransaction at decided
-    repeat' split at decided
-    all_goals cases decided
-    next right _ unused =>
-      rw [← GMap.insert_union_singleton_l, stateOf_insert_token]
-      exact .login right unused
+    (loginTransaction settings user password newToken).Does (docApp settings procedureOf) StandsFor
+      (.login user password) :=
+  Transaction.does_of_stateOf
+    (done := fun store outcome decided => by
+      unfold loginTransaction at decided
+      repeat' split at decided
+      all_goals cases decided
+      all_goals exact .denied)
+    (write := fun store writes outcome decided => by
+      unfold loginTransaction at decided
+      repeat' split at decided
+      all_goals cases decided
+      next right _ unused =>
+        rw [← GMap.insert_union_singleton_l, stateOf_insert_token]
+        exact .login right unused)
 
 theorem logoutTransaction_does (token : Token) :
-    (logoutTransaction token).Does (docApp settings procedureOf) stateOf (.logout token) where
-  done store outcome decided := by
-    unfold logoutTransaction at decided
-    split at decided <;> cases decided
-    exact .denied
-  write store writes outcome decided := by
-    unfold logoutTransaction at decided
-    split at decided <;> cases decided
-    next user valid =>
-      rw [← GMap.insert_union_singleton_l, stateOf_insert_token]
-      exact .logout valid
+    (logoutTransaction token).Does (docApp settings procedureOf) StandsFor (.logout token) :=
+  Transaction.does_of_stateOf
+    (done := fun store outcome decided => by
+      unfold logoutTransaction at decided
+      split at decided <;> cases decided
+      exact .denied)
+    (write := fun store writes outcome decided => by
+      unfold logoutTransaction at decided
+      split at decided <;> cases decided
+      next user valid =>
+        rw [← GMap.insert_union_singleton_l, stateOf_insert_token]
+        exact .logout valid)
 
 theorem shareTransaction_does (token : Token) (doc : DocName) (user : UserName) :
-    (shareTransaction token doc user).Does (docApp settings procedureOf) stateOf
-      (.share token doc user) where
-  done store outcome decided := by
-    unfold shareTransaction at decided
-    split at decided <;> cases decided
-    exact .denied
-  write store writes outcome decided := by
-    unfold shareTransaction at decided
-    split at decided <;> cases decided
-    next owner found =>
-      obtain ⟨valid, reader⟩ := readerOf_some found
-      rw [← GMap.insert_union_l, ← GMap.insert_union_singleton_l,
-        stateOf_insert_same_token _ (by rw [stateOf_insert_readers]; exact valid),
-        stateOf_insert_readers]
-      exact .share ⟨owner, valid, reader⟩
+    (shareTransaction token doc user).Does (docApp settings procedureOf) StandsFor
+      (.share token doc user) :=
+  Transaction.does_of_stateOf
+    (done := fun store outcome decided => by
+      unfold shareTransaction at decided
+      split at decided <;> cases decided
+      exact .denied)
+    (write := fun store writes outcome decided => by
+      unfold shareTransaction at decided
+      split at decided <;> cases decided
+      next owner found =>
+        obtain ⟨valid, reader⟩ := readerOf_some found
+        rw [← GMap.insert_union_l, ← GMap.insert_union_singleton_l,
+          stateOf_insert_same_token _ (by rw [stateOf_insert_readers]; exact valid),
+          stateOf_insert_readers]
+        exact .share ⟨owner, valid, reader⟩)
 
 theorem unshareTransaction_does (token : Token) (doc : DocName) (user : UserName) :
-    (unshareTransaction token doc user).Does (docApp settings procedureOf) stateOf
-      (.unshare token doc user) where
-  done store outcome decided := by
-    unfold unshareTransaction at decided
-    split at decided <;> cases decided
-    exact .denied
-  write store writes outcome decided := by
-    unfold unshareTransaction at decided
-    split at decided <;> cases decided
-    next owner found =>
-      obtain ⟨valid, reader⟩ := readerOf_some found
-      rw [← GMap.insert_union_l, ← GMap.insert_union_singleton_l,
-        stateOf_insert_same_token _ (by rw [stateOf_insert_readers]; exact valid),
-        stateOf_insert_readers]
-      exact .unshare ⟨owner, valid, reader⟩
+    (unshareTransaction token doc user).Does (docApp settings procedureOf) StandsFor
+      (.unshare token doc user) :=
+  Transaction.does_of_stateOf
+    (done := fun store outcome decided => by
+      unfold unshareTransaction at decided
+      split at decided <;> cases decided
+      exact .denied)
+    (write := fun store writes outcome decided => by
+      unfold unshareTransaction at decided
+      split at decided <;> cases decided
+      next owner found =>
+        obtain ⟨valid, reader⟩ := readerOf_some found
+        rw [← GMap.insert_union_l, ← GMap.insert_union_singleton_l,
+          stateOf_insert_same_token _ (by rw [stateOf_insert_readers]; exact valid),
+          stateOf_insert_readers]
+        exact .unshare ⟨owner, valid, reader⟩)
 
 /-- `carryOut` carries out every action of the model. -/
 theorem carryOut_does (store : GMap DocKey DocValue)
@@ -329,9 +339,9 @@ theorem carryOut_does (store : GMap DocKey DocValue)
       Procedure (Atomic.Action DocKey DocValue DocResult) (Atomic.Result DocResult Token))
     (upperNext : DocResult → Procedure DocAction DocResult)
     (rest : ∀ result : DocResult,
-      Implements (Atomic.app store lowerProcedure) (docApp settings procedureOf) stateOf
+      Implements (Atomic.app store lowerProcedure) (docApp settings procedureOf) StandsFor
         (next result) (upperNext result)) :
-    Implements (Atomic.app store lowerProcedure) (docApp settings procedureOf) stateOf
+    Implements (Atomic.app store lowerProcedure) (docApp settings procedureOf) StandsFor
       (carryOut settings action next) (.perform action upperNext) := by
   have mayFail (action : DocAction) (state : DocState) :
       (docApp settings procedureOf).step state action .denied state := .denied
@@ -433,14 +443,16 @@ theorem transactions_writeWhatTheyRead (settings : DocSettings) (request : Reque
       cases result with
       | chosen newToken =>
         exact Atomic.run_allActions
-          (loginTransaction_writesWhatItReads settings user password newToken) rest
+          (loginTransaction_writesWhatItReads settings user password newToken) trivial rest
       | _ => exact rest _⟩
-  | logout token => exact Atomic.run_allActions (logoutTransaction_writesWhatItReads token) rest
-  | read token doc => exact Atomic.run_allActions (readTransaction_writesWhatItReads token doc) rest
+  | logout token =>
+    exact Atomic.run_allActions (logoutTransaction_writesWhatItReads token) trivial rest
+  | read token doc =>
+    exact Atomic.run_allActions (readTransaction_writesWhatItReads token doc) trivial rest
   | share token doc user =>
-    exact Atomic.run_allActions (shareTransaction_writesWhatItReads token doc user) rest
+    exact Atomic.run_allActions (shareTransaction_writesWhatItReads token doc user) trivial rest
   | unshare token doc user =>
-    exact Atomic.run_allActions (unshareTransaction_writesWhatItReads token doc user) rest
+    exact Atomic.run_allActions (unshareTransaction_writesWhatItReads token doc user) trivial rest
 
 /-! ## The theorems -/
 
@@ -452,10 +464,11 @@ if the database starts with what the model starts with. -/
 theorem snapshotDocs_produces (initial : stateOf store = settings.initial) {history : List Event}
     (produced : (snapshotDocs settings store retries).Produces history) :
     (docApp settings docProcedure).Produces history :=
-  produces_of_implements (lower := Atomic.app store (transactions settings)) stateOf initial
+  produces_of_implements (lower := Atomic.app store (transactions settings)) StandsFor initial.symm
     (fun request =>
       show Implements (Atomic.app store (transactions settings)) (docApp settings docProcedure)
-          stateOf ((docProcedure request).carryOut (carryOut settings)) (docProcedure request) from
+          StandsFor ((docProcedure request).carryOut (carryOut settings))
+          (docProcedure request) from
         carryOut_implements (lower := Atomic.app store (transactions settings))
           (upper := docApp settings docProcedure) (how := carryOut settings)
           (carryOut_does settings docProcedure store (transactions settings))
@@ -502,8 +515,9 @@ end theorems
 /-! ## What a request does with the database -/
 
 /-- A request for a document, written out: it starts a transaction, decides from the snapshot
-whether the token may read, and answers. It commits nothing. If the database refuses to start a
-transaction `retries + 1` times, the answer is that of a request that is denied. -/
+whether the token may read, commits no write, and answers. If the database refuses `retries + 1`
+times, the answer is that of a request that is denied. The procedure does not stop: the transaction
+writes nothing, and then `Snapshot.attempt` takes `unknown` as a refusal. -/
 theorem lower_readProcedure (settings : DocSettings) (retries : Nat) (token : Token)
     (doc : DocName) :
     Snapshot.lower retries ((readProcedure token doc).carryOut (carryOut settings)) =
@@ -511,8 +525,9 @@ theorem lower_readProcedure (settings : DocSettings) (retries : Nat) (token : To
         (fun
           | some (.content bytes) => .respond { status := 200, body := bytes }
           | _ => .respond forbidden)
+        (.perform .stop fun _ => .respond forbidden)
         retries := by
-  rw [readProcedure, Procedure.carryOut, carryOut, Atomic.run, Snapshot.lower_transaction]
+  rw [readProcedure, Procedure.carryOut, carryOut, Snapshot.lower_run]
   congr 1
   funext outcome
   rcases outcome with _ | _ | _ | _ | _ <;>

@@ -1,0 +1,13 @@
+# The database is trusted: its functions are modelled in terms of the extension
+# (Wandler/TrustedCode/github_com/iasakura/wandler/snapkv.lean) and nothing of it is translated.
+translate = ["!*"]
+imports = ["!*"]
+trusted = ["Begin", "Get", "Put", "Delete", "Commit", "Abort"]
+
+[[skip]]
+names = ["client"]
+reason = """
+The table from numbers to transactions and the choice of the database, used only by this
+package's trusted functions. Initializing it makes an empty map: it terminates, cannot panic,
+and nothing else can observe it.
+"""

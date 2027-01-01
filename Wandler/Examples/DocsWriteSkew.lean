@@ -121,7 +121,7 @@ theorem lower_unshareWithoutToken (token : Token) (doc : DocName) (user : UserNa
         (fun
           | some .done => .respond unshared
           | _ => .respond forbidden)
-        (.respond forbidden) := by
+        (.perform .stop fun _ => .respond forbidden) (.respond forbidden) := by
   rw [unshareProcedure, Procedure.carryOut, carryOutWithoutToken, Snapshot.lower_run,
     Snapshot.transact]
   congr 1
@@ -135,7 +135,7 @@ theorem lower_logout (token : Token) :
         (fun
           | some .done => .respond loggedOut
           | _ => .respond forbidden)
-        (.respond forbidden) := by
+        (.perform .stop fun _ => .respond forbidden) (.respond forbidden) := by
   rw [logoutProcedure, Procedure.carryOut, carryOutWithoutToken, carryOut, Snapshot.lower_run,
     Snapshot.transact]
   · congr 1
@@ -151,7 +151,7 @@ theorem lower_read (token : Token) (doc : DocName) :
         (fun
           | some (.content bytes) => .respond { status := 200, body := bytes }
           | _ => .respond forbidden)
-        (.respond forbidden) := by
+        (.perform .stop fun _ => .respond forbidden) (.respond forbidden) := by
   rw [readProcedure, Procedure.carryOut, carryOutWithoutToken, carryOut, Snapshot.lower_run,
     Snapshot.transact]
   · congr 1
@@ -241,31 +241,40 @@ theorem lateUnshare_under_snapshot (procedureOf : Request → Procedure DocActio
   have r5 := App.Run.actionHappens (A := server) (requestId := ⟨⟨0, 2⟩, 0⟩)
     (action := .commit 0 {[DocKey.token first := DocValue.token .revoked]})
     (result := .committed) r4
-    (by simp [App.Pending.set, logout_at_start]; rfl)
+    (by simp [App.Pending.set, Snapshot.attemptAfter, logout_at_start]; rfl)
     (Snapshot.Step.commit (by simp [Snapshot.NoConflict]))
   have r6 := App.Run.responseLeaves (requestId := ⟨⟨0, 2⟩, 0⟩) (response := loggedOut) r5
     (by simp [App.Pending.set])
-  -- the second token reads the document
+  -- the second token reads the document; its transaction commits no write
   have r7 := App.Run.requestArrives ⟨⟨0, 3⟩, 0⟩ readRequest r6
   rw [doesRead] at r7
   have r8 := App.Run.actionHappens (A := server) (requestId := ⟨⟨0, 3⟩, 0⟩) (action := .begin) r7
     (by simp [App.Pending.set]; rfl) Snapshot.Step.begin
+  have r8' := App.Run.actionHappens (A := server) (requestId := ⟨⟨0, 3⟩, 0⟩)
+    (action := .commit 1 ∅) (result := .committed) r8
+    (by simp [App.Pending.set, Snapshot.attemptAfter, Snapshot.State.commit,
+      read_after_logout _ _ _ _ _ differ]; rfl)
+    (Snapshot.Step.commit (by
+      intro other isLater key written
+      simp [GMap.mem_iff] at written))
   have r9 := App.Run.responseLeaves (requestId := ⟨⟨0, 3⟩, 0⟩)
-    (response := { status := 200, body := secret }) r8
-    (by simp [App.Pending.set, read_after_logout _ _ _ _ _ differ])
+    (response := { status := 200, body := secret }) r8'
+    (by simp [App.Pending.set])
   -- the removal commits: the logout wrote the token, and it writes the readers
   have r10 := App.Run.actionHappens (A := server) (requestId := ⟨⟨0, 1⟩, 0⟩)
     (action := .commit 0 {[DocKey.readers doc := DocValue.readers []]})
     (result := .committed) r9
-    (by simp [App.Pending.set, unshare_at_start]; rfl)
+    (by simp [App.Pending.set, Snapshot.attemptAfter, unshare_at_start]; rfl)
     (Snapshot.Step.commit (by
       intro other isLater key written
-      simp only [List.drop_zero, List.nil_append, List.mem_singleton] at isLater
-      subst isLater
+      simp only [Snapshot.State.commit, List.drop_zero, List.nil_append, List.cons_append,
+        List.mem_cons, List.not_mem_nil, or_false] at isLater
       simp only [GMap.mem_iff, GMap.lookup_singleton_iff] at written ⊢
-      split at written
-      · next same => subst same; simp
-      · cases written))
+      rcases isLater with rfl | rfl
+      · split at written
+        · next same => subst same; simp
+        · cases written
+      · simp))
   have r11 := App.Run.responseLeaves (requestId := ⟨⟨0, 1⟩, 0⟩) (response := unshared) r10
     (by simp [App.Pending.set])
   exact ⟨_, _, _, r11, rfl⟩
