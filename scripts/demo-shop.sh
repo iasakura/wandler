@@ -116,6 +116,12 @@ request() {
   echo " $(cat "$dir/body")"
 }
 
+# list PORT QUERY TOKEN: prints the status and a page of the orders, all in one line.
+list() {
+  curl -s -w '%{http_code}' -b "token=$3" -o "$dir/body" "localhost:$1/orders$2" || true
+  echo " $(tr '\n' ' ' < "$dir/body" | sed 's/ $//')"
+}
+
 say "alice logs in at the first server and orders at the second"
 alice=$(login 8080 alice)
 carol=$(login 8080 carol)
@@ -156,6 +162,12 @@ check "200 paid" request PUT 8082 k4 "$alice" 104
 check "200 paid 104" request GET 8080 k4 "$alice"
 check "1" grep -c "^charged north k4 " "$record"
 
+say "alice lists the orders of her tenant, three at a time; carol sees those of hers"
+check "200 /orders/k1 paid 100 /orders/k2 declined 101 /orders/k3 paid 102" list 8080 "?limit=3" "$alice"
+check "200 /orders/k4 paid 104" list 8082 "?after=k3&limit=3" "$alice"
+check "200 /orders/k1 paid 7" list 8082 "" "$carol"
+check "400 Bad Request" list 8082 "?limit=1001" "$alice"
+
 say "update the first server to this version, while the second goes on"
 kill -9 "$first"
 check "200 paid" request PUT 8082 k6 "$alice" 100
@@ -194,6 +206,7 @@ check "1" grep -c "^charged north k7 " "$record"
 say "after a logout at one server the token is good at neither"
 curl -s -X POST -b "token=$alice" localhost:8082/logout | sed 's/^/   /'
 check "403 Forbidden" request GET 8080 k1 "$alice"
+check "403 Forbidden" list 8080 "" "$alice"
 
 say "the database and the provider agree: no order is charged twice, and the paid ones are charged"
 sql -F ' ' -c "

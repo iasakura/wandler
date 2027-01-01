@@ -42,9 +42,9 @@ def LoggedInAt (history : List Event) (loginId : ReqId) (token : Token) (start :
     .req loginId login ∈ history ∧ IsLogin login user ∧ .resp loginId answer ∈ history ∧
       sessionCookie token ∈ answer.fields ∧ timeField start ∈ answer.fields
 
-/-- The request is one that needs a session: a logout, or a `PUT` or a `GET` of an order. -/
-def NeedsSession (request : Request) : Prop :=
-  IsLogout request ∨ ∃ key : OrderKey, IsPlace request key ∨ IsRead request key
+/-- The request is one that needs a session: a logout, or one that asks for an order or for a list
+of orders. -/
+def NeedsSession (request : Request) : Prop := IsLogout request ∨ AsksForOrders request
 
 /-- The request `requestId` needs a session and came with `token`, and the answer was 403. -/
 def TurnedAway (history : List Event) (requestId : ReqId) (token : Token) : Prop :=
@@ -104,7 +104,7 @@ theorem LoggedInAt.issued {loginId : ReqId} {token : Token} {start : Seconds}
 answer shows. -/
 theorem told_acts (run : (app settings provider).Run trace state pending)
     (wf : Wf (httpEvents trace)) (arrived : .req requestId request ∈ httpEvents trace)
-    {key : OrderKey} (asks : IsPlace request key ∨ IsRead request key)
+    (asks : AsksForOrders request)
     (sent : .resp requestId answer ∈ httpEvents trace)
     (told : answer.status ∉ [400, 403, 503]) :
     ∃ (action : Action) (result : Result) (stateBefore : State) (now : Seconds)
@@ -112,7 +112,7 @@ theorem told_acts (run : (app settings provider).Run trace state pending)
       stateBefore.tenantOf settings (tokenOf request) now = some tenant ∧
       timeField now ∈ answer.fields := by
   have notRefused : ¬ Refused answer := fun refused => told refused.status
-  rcases asks with ⟨method, path, nonempty⟩ | ⟨method, path, nonempty⟩
+  rcases asks with ⟨key, ⟨method, path, nonempty⟩ | ⟨method, path, nonempty⟩⟩ | ⟨method, path⟩
   · cases place_answered run wf arrived method path nonempty sent with
     | refused refused => exact absurd refused notRefused
     | conflict did acts => exact ⟨_, _, _, _, _, did, acts, List.mem_cons_self⟩
@@ -125,6 +125,9 @@ theorem told_acts (run : (app settings provider).Run trace state pending)
     | refused refused => exact absurd refused notRefused
     | missing did acts _ => exact ⟨_, _, _, _, _, did, acts, List.mem_cons_self⟩
     | shown did acts _ => exact ⟨_, _, _, _, _, did, acts, List.mem_cons_self⟩
+  · cases list_answered run wf arrived method path sent with
+    | refused refused => exact absurd refused notRefused
+    | shown _ did acts _ _ => exact ⟨_, _, _, _, _, did, acts, List.mem_cons_self⟩
 
 /-- A request that was accepted has found a session, which was not over at the time that the answer
 shows. -/
@@ -136,7 +139,7 @@ theorem accepted_acts (run : (app settings provider).Run trace state pending)
       (user : UserName), Did trace requestId action result stateBefore ∧
       stateBefore.sessions !! (tokenOf request) = some (.of user ends) ∧ now < ends ∧
       timeField now ∈ answer.fields := by
-  rcases needs with ⟨method, path⟩ | ⟨key, asks⟩
+  rcases needs with ⟨method, path⟩ | asks
   · have reaches := answer_explained run wf arrived sent
     rw [procedure_logout method path] at reaches
     unfold withToken at reaches
@@ -178,7 +181,8 @@ theorem turned_away_acts (run : (app settings provider).Run trace state pending)
     · cases status
     · cases refused_of_status status
       exact ⟨_, now, stateBefore, uses now, did⟩
-  rcases needs with ⟨method, path⟩ | ⟨key, ⟨method, path, nonempty⟩ | ⟨method, path, nonempty⟩⟩
+  rcases needs with ⟨method, path⟩ |
+    ⟨key, ⟨method, path, nonempty⟩ | ⟨method, path, nonempty⟩⟩ | ⟨method, path⟩
   · rw [procedure_logout method path] at reaches
     unfold withToken at reaches
     split at reaches
@@ -220,18 +224,27 @@ theorem turned_away_acts (run : (app settings provider).Run trace state pending)
     split at reaches
     case isFalse => cases Procedure.Follows.of_respond reaches; cases status
     exact .inr (once (fun _ => rfl) reaches)
+  · rw [procedure_list method path] at reaches
+    unfold withToken at reaches
+    split at reaches
+    · next isEmpty => exact .inl isEmpty
+    split at reaches
+    · exact .inr (once (fun _ => rfl) reaches)
+    · cases Procedure.Follows.of_respond reaches; cases status
 
 /-- A request about an order without a token gets 403. -/
 theorem refused_without_token (run : (app settings provider).Run trace state pending)
     (wf : Wf (httpEvents trace)) (arrived : .req requestId request ∈ httpEvents trace)
-    {key : OrderKey} (asks : IsPlace request key ∨ IsRead request key)
+    (asks : AsksForOrders request)
     (sent : .resp requestId answer ∈ httpEvents trace) (isEmpty : tokenOf request = []) :
     answer.status = 403 := by
   have reaches := answer_explained run wf arrived sent
-  rcases asks with ⟨method, path, nonempty⟩ | ⟨method, path, nonempty⟩
+  rcases asks with ⟨key, ⟨method, path, nonempty⟩ | ⟨method, path, nonempty⟩⟩ | ⟨method, path⟩
   · rw [procedure_place method path nonempty, withToken, ite_eq_left isEmpty] at reaches
     cases Procedure.Follows.of_respond reaches; rfl
   · rw [procedure_read method path nonempty, withToken, ite_eq_left isEmpty] at reaches
+    cases Procedure.Follows.of_respond reaches; rfl
+  · rw [procedure_list method path, withToken, ite_eq_left isEmpty] at reaches
     cases Procedure.Follows.of_respond reaches; rfl
 
 /-- The session of the token has ended, or its user has no tenant and so no orders. -/
@@ -307,10 +320,8 @@ theorem accepted_in_time (serves : Serves settings provider history exchanges)
   obtain ⟨wf, trace, state, pending, run, rfl, -⟩ := serves
   have wf := (wf_wire _).1 wf
   have arrived := mem_wire_req.1 arrived
-  have notHead : request.method ≠ ascii "HEAD" := by
-    rcases needs with isLogout | ⟨key, asks⟩
-    · exact isLogout.notHead
-    · exact asks.elim IsPlace.notHead IsRead.notHead
+  have notHead : request.method ≠ ascii "HEAD" :=
+    needs.elim IsLogout.notHead AsksForOrders.notHead
   obtain ⟨answer, sent, rfl⟩ := answer_of_sent wf arrived notHead answered
   obtain ⟨_, _, _, issued⟩ := loggedIn.issued run wf
   obtain ⟨_, _, _, now, _, _, did, session, notOver, time⟩ :=
@@ -319,27 +330,25 @@ theorem accepted_in_time (serves : Serves settings provider history exchanges)
   exact ⟨now, sent_of_field time, notOver⟩
 
 /-- Once a token is turned away, it is of no use. A user got the token, then a request with it was
-answered with 403, for example as the session was over by the clock of the node. If a `PUT` or a `GET`
-of an order with this token arrives after that, at any node, the answer is 400, 403 or 503. -/
+answered with 403, for example as the session was over by the clock of the node. If a request for an
+order or for a list of orders arrives with this token after that, at any node, the answer is 400,
+403 or 503. -/
 theorem no_order_after_refusal (serves : Serves settings provider history exchanges)
-    {loginId refusedId laterId : ReqId} {later : Request} {response : Response} {key : OrderKey}
+    {loginId refusedId laterId : ReqId} {later : Request} {response : Response}
     {start : Seconds} (loggedIn : LoggedInAt history loginId (tokenOf later) start)
     (afterLogin : ArrivesAfter history refusedId loginId)
     (refused : TurnedAway history refusedId (tokenOf later))
     (afterRefusal : ArrivesAfter history laterId refusedId)
-    (arrived : .req laterId later ∈ history) (asks : IsPlace later key ∨ IsRead later key)
+    (arrived : .req laterId later ∈ history) (asks : AsksForOrders later)
     (answered : .resp laterId response ∈ history) : response.status ∈ [400, 403, 503] := by
   obtain ⟨wf, trace, state, pending, run, rfl, -⟩ := serves
   have wf := (wf_wire _).1 wf
   have arrived := mem_wire_req.1 arrived
-  obtain ⟨answer, sent, rfl⟩ :=
-    answer_of_sent wf arrived (asks.elim IsPlace.notHead IsRead.notHead) answered
+  obtain ⟨answer, sent, rfl⟩ := answer_of_sent wf arrived asks.notHead answered
   obtain ⟨first, _, firstArrived, needs, sameToken, firstAnswered, status⟩ := refused
   have firstArrived := mem_wire_req.1 firstArrived
-  have notHead : first.method ≠ ascii "HEAD" := by
-    rcases needs with isLogout | ⟨key, asks⟩
-    · exact isLogout.notHead
-    · exact asks.elim IsPlace.notHead IsRead.notHead
+  have notHead : first.method ≠ ascii "HEAD" :=
+    needs.elim IsLogout.notHead AsksForOrders.notHead
   obtain ⟨refusal, firstSent, rfl⟩ := answer_of_sent wf firstArrived notHead firstAnswered
   rcases turned_away_acts run wf firstArrived needs firstSent status with
     isEmpty | ⟨action, now, stateBefore, uses, did⟩

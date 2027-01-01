@@ -246,14 +246,16 @@ def IsOurs (settings : Settings) (tenant : TenantName) (issued : Token → UserN
 def Ours (settings : Settings) (tenant : TenantName) (issued : Token → UserName → Prop) :
     Action → Prop
   | .login user _ _ => settings.tenantOf user = some tenant
-  | .logout token _ | .place token _ _ _ | .read token _ _ => IsOurs settings tenant issued token
+  | .logout token _ | .place token _ _ _ | .read token _ _ | .list token _ _ =>
+    IsOurs settings tenant issued token
   | .settle tenant' _ _ | .find tenant' _ => tenant' = tenant
   | .clock | .health => True
 
 /-- To read the clock and to check the health is for nobody, whatever token comes with it. -/
 def ForNobody : Action → Prop
   | .clock | .health => True
-  | .login _ _ _ | .logout _ _ | .place _ _ _ _ | .settle _ _ _ | .find _ _ | .read _ _ _ => False
+  | .login _ _ _ | .logout _ _ | .place _ _ _ _ | .settle _ _ _ | .find _ _ | .read _ _ _
+    | .list _ _ _ => False
 
 theorem ForNobody.ours {action : Action} (forNobody : ForNobody action) :
     Ours settings tenant issued action := by
@@ -334,6 +336,14 @@ theorem Hides.setSession (hides : Hides settings tenant issued state state') {to
     · next same => subst same; exact sound user ends (Option.some.inj here)
     · exact hides.sound token' user ends here
 
+theorem Hides.isPage (hides : Hides settings tenant issued state state') {page : Page}
+    {rows : List (OrderKey × Order)} (isPage : state.IsPage tenant page rows) :
+    state'.IsPage tenant page rows where
+  isHere key order here := by rw [hides.orders]; exact isPage.isHere key order here
+  inOrder := isPage.inOrder
+  atMost := isPage.atMost
+  complete key order here := isPage.complete key order (by rw [← hides.orders]; exact here)
+
 /-- An action for `tenant` does without the others what it does with them. -/
 theorem Hides.same (hides : Hides settings tenant issued state state')
     (one : ∀ {token : Token} {user user' : UserName}, issued token user → issued token user' →
@@ -394,12 +404,15 @@ theorem Hides.same (hides : Hides settings tenant issued state state')
     cases hides.isTenant ours acts
     exact ⟨_, .readMissing (by rw [hides.tenantOf ours]; exact acts)
       (by rw [hides.orders]; exact none), hides⟩
+  | list acts here =>
+    cases hides.isTenant ours acts
+    exact ⟨_, .list (by rw [hides.tenantOf ours]; exact acts) (hides.isPage here), hides⟩
   | refused refuses =>
     refine ⟨_, .refused ?_, hides⟩
     cases action with
     | login _ _ _ => exact refuses
     | logout token _ => intro user ends; rw [hides.ours token ours]; exact refuses user ends
-    | place token _ _ _ | read token _ _ =>
+    | place token _ _ _ | read token _ _ | list token _ _ =>
       intro user ends; rw [hides.ours token ours]; exact refuses user ends
     | clock | settle _ _ _ | find _ _ | health => exact refuses
   | health => exact ⟨_, .health, hides⟩
@@ -456,7 +469,8 @@ theorem Hides.other (hides : Hides settings tenant issued state state')
 theorem ForNobody.same (forNobody : ForNobody action)
     (step : Step settings state action result stateAfter) : stateAfter = state := by
   cases step with
-  | expired uses _ _ => cases action <;> first | exact False.elim forNobody | cases uses
+  | @expired action _ _ _ _ uses _ _ =>
+    cases action <;> first | exact False.elim forNobody | cases uses
   | login _ _ | logout _ _ | place _ _ | settle _ => exact forNobody.elim
   | _ => rfl
 
@@ -975,6 +989,11 @@ theorem left_procedure {request : Request}
       obtain ⟨-, path, rfl, -⟩ := asks
       exact (keeps_token fun user isLogin => by
         have := path.symm.trans isLogin.2; simp [ascii] at this).symm
+    | list token page _ =>
+      refine .acts (ends_respondAt now) (Iff.trans ?_ keeps.symm)
+      obtain ⟨-, path, rfl, -⟩ := asks
+      exact (keeps_token fun user isLogin => by
+        have := path.symm.trans isLogin.2; simp at this).symm
     | place token key amount now' => exact absurd rfl (notPlace now' token key amount)
     | settle tenant' key outcome => exact absurd rfl (notSettle tenant' key outcome)
     | find _ _ => exact asks.elim

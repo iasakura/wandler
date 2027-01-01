@@ -5,6 +5,7 @@
 //	POST /logout          revokes the token
 //	PUT  /orders/KEY      places an order, with the amount in the body, and has it charged
 //	GET  /orders/KEY      the state and the amount of the order
+//	GET  /orders          the orders, a page at a time: GET /orders?after=KEY&limit=N
 //	GET  /healthz         200 if a load balancer should send requests here, and 503 if not
 //
 // The users belong to tenants. A user places and reads the orders of their own tenant only, and two
@@ -26,6 +27,16 @@
 //	202 pending     the order is placed, and the provider gave no answer: the shop asks it again
 //	402 declined    the provider has refused to charge it
 //	409 Conflict    there is an order with this key and another amount
+//
+// The answer to GET /orders has a line for each order, in the order of their keys:
+//
+//	/orders/KEY STATE AMOUNT
+//
+// The state is "placed", "paid" or "declined". The page has the first N orders whose keys come after the one in
+// the query, or the first N of all if the query has no "after". N is a number from 1 to 1000, and 100 if the query
+// has no "limit". To get the next page, send the last key of this one as "after". A page with fewer than N lines is
+// the last one. An order that was there before the first page was asked for is in one of the pages, and no key is
+// in two of them. An order that is placed in the meantime may be missing.
 //
 // A key is 1 to 64 letters, digits, "-" and "_", and an amount 1 to 18 digits. Everything else gets a
 // 400. A request without a valid token gets a 403, and one whose transaction failed a 503: then
@@ -88,6 +99,7 @@ func New(provider string, lifetime uint64, newToken func() string, stop func(), 
 	m.Handle("POST", "/logout", s.serveLogout)
 	m.Handle("PUT", "/orders/{key}", s.serveOrder)
 	m.Handle("GET", "/orders/{key}", s.serveRead)
+	m.Handle("GET", "/orders", s.serveList)
 	m.Handle("GET", "/healthz", s.serveHealth)
 	return s
 }
@@ -120,6 +132,19 @@ func (s *Server) serveRead(w *wandler.ResponseWriter, r *wandler.Request, values
 		return
 	}
 	s.read(w, token, key, look(w))
+}
+
+func (s *Server) serveList(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	token, ok := requireToken(w, r)
+	if !ok {
+		return
+	}
+	after, limit, isPage := pageOf(r)
+	if !isPage {
+		reject(w)
+		return
+	}
+	s.list(w, token, after, limit, look(w))
 }
 
 // serveOrder places the order, has it charged and settles it, each in a step of its own. The server
@@ -212,6 +237,28 @@ func requireToken(w *wandler.ResponseWriter, r *wandler.Request) (string, bool) 
 	return token, true
 }
 
+// pageOf returns the "after" and the "limit" in the query of r. It returns false if the limit is not a number from 1
+// to 1000, if one of the two was sent twice, or if the query cannot be decoded. Other names are ignored.
+func pageOf(r *wandler.Request) (string, uint64, bool) {
+	params, isQuery := r.Query()
+	if !isQuery {
+		return "", 0, false
+	}
+	after, afters := wandler.Lookup(params, "after")
+	digits, limits := wandler.Lookup(params, "limit")
+	if afters > 1 || limits > 1 {
+		return "", 0, false
+	}
+	if limits == 0 {
+		digits = "100"
+	}
+	limit, isNumber := wandler.ParseUint(digits, 1000)
+	if !isNumber || limit == 0 {
+		return "", 0, false
+	}
+	return after, limit, true
+}
+
 // isKey says whether key may be the key of an order.
 func isKey(key string) bool {
 	for i := uint64(0); i < uint64(len(key)); i++ {
@@ -254,8 +301,9 @@ func unavailable(w *wandler.ResponseWriter) {
 // tries is how many times a request does a transaction, if it fails because another one has changed what it
 // has read. What a transaction here reads changes three times at most while it is tried: an order is placed
 // once and settled once, and a session ends once. So the fourth try does not fail for that reason, although
-// many requests may be about the same order. This is also why no key is locked with kv.GetForUpdate. The
-// database may refuse a transaction for other reasons.
+// many requests may be about the same order. This is also why no key is locked with kv.GetForUpdate. Only list
+// reads more than one order, and can fail each time if orders of its page keep changing. The database may refuse a
+// transaction for other reasons.
 const tries uint64 = 4
 
 // transact does the transaction f, and says whether it was committed: see retry.Do. If not, nothing was
@@ -500,4 +548,54 @@ func (s *Server) read(w *wandler.ResponseWriter, token string, key string, now u
 		return
 	}
 	w.Write(state + " " + amount + "\n")
+}
+
+// list answers with a page of the orders of the user's tenant. Its transaction writes nothing, unless it ends a
+// session that is over, so nobody waits for it. It is tried again if an order of the page is placed or settled in
+// the meantime.
+func (s *Server) list(w *wandler.ResponseWriter, token string, after string, limit uint64, now uint64) {
+	found := false
+	var amounts []kv.Row
+	var states []kv.Row
+	committed := s.transact(func(t uint64) bool {
+		tenant, isUser := tenantOf(t, token, now)
+		found = isUser
+		if !found {
+			return true
+		}
+		amounts = kv.List(t, "amounts/"+tenant, after, limit)
+		states = kv.List(t, "states/"+tenant, after, limit)
+		return true
+	})
+	if !committed {
+		unavailable(w)
+		return
+	}
+	if !found {
+		forbid(w)
+		return
+	}
+	lines, fit := orderLines(amounts, states)
+	if !fit {
+		unavailable(w) // both tables have the same keys
+		return
+	}
+	w.Write(string(lines))
+}
+
+// orderLines makes the lines of a list from a page of the amounts and the same page of the states. It returns false
+// if they do not fit together: if their keys differ, or a state is none of the three.
+func orderLines(amounts []kv.Row, states []kv.Row) ([]byte, bool) {
+	var lines []byte
+	if len(amounts) != len(states) {
+		return lines, false
+	}
+	for at, row := range amounts {
+		state := states[at]
+		if state.Key != row.Key || state.Value != "placed" && state.Value != "paid" && state.Value != "declined" {
+			return lines, false
+		}
+		lines = append(lines, "/orders/"+row.Key+" "+state.Value+" "+row.Value+"\n"...)
+	}
+	return lines, true
 }

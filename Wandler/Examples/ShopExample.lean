@@ -23,7 +23,7 @@ So it is false that no answer after `paid` is `pending`. `settled_put_stays` and
 
 The second run (`job_example_serves`): the provider does not answer, and `ann` gets `pending`. She
 sends nothing more. The shop goes on with the order by itself, in a job, and when `ann` asks for the
-order with a `GET`, it is `paid`.
+order with a `GET`, it is `paid`. The list of the orders says so, too.
 -/
 module
 
@@ -55,6 +55,10 @@ def annPlaces : Request :=
 
 def annReads : Request :=
   { method := ascii "GET", target := ascii "/orders/o1"
+    fields := [⟨ascii "cookie", ascii "token=t1"⟩], body := [] }
+
+def annLists : Request :=
+  { method := ascii "GET", target := ascii "/orders?limit=10"
     fields := [⟨ascii "cookie", ascii "token=t1"⟩], body := [] }
 
 /-- The request with this number, each on a connection of its own. -/
@@ -138,6 +142,15 @@ theorem annReads_procedure : (app exampleSettings exampleProvider).procedure ann
   unfold withToken
   rw [token, ite_eq_right (by decide)]
   exact ite_eq_left (by decide)
+
+theorem annLists_procedure : (app exampleSettings exampleProvider).procedure annLists =
+    actOnce (.list (ascii "t1") ⟨[], 10⟩ ·) := by
+  have token : tokenOf annLists = ascii "t1" := by decide
+  have isPage : pageOf annLists = some ⟨[], 10⟩ := by rfl
+  refine (procedure_list (provider := exampleProvider) (request := annLists) (by rfl)
+    (by decide)).trans ?_
+  unfold withToken
+  rw [token, ite_eq_right (by decide), isPage]
 
 theorem afterEnd_refuses {now : Seconds} :
     Refuses exampleSettings afterEnd (.read (ascii "t1") (ascii "o1") now) :=
@@ -233,7 +246,10 @@ def jobExampleHistory : List Event := wire
       { status := 202, body := ascii "pending\n", fields := [timeField 1010] },
     .req (numbered 2) annReads,
     .resp (numbered 2)
-      { status := 200, body := ascii "paid 500\n", fields := [timeField 1050] } ]
+      { status := 200, body := ascii "paid 500\n", fields := [timeField 1050] },
+    .req (numbered 3) annLists,
+    .resp (numbered 3)
+      { status := 200, body := ascii "/orders/o1 paid 500\n", fields := [timeField 1060] } ]
 
 /-- The second connection is that of the job. -/
 def jobExampleExchanges : List Exchange :=
@@ -247,6 +263,19 @@ theorem afterSettle_tenant {now : Seconds} (notOver : now < 4600) :
 theorem afterSettle_order :
     afterSettle.orders !! (ascii "acme", ascii "o1") = some ⟨ascii "500", .settled .paid⟩ :=
   GMap.lookup_insert _ _ _
+
+theorem afterSettle_page : afterSettle.IsPage (ascii "acme") ⟨[], 10⟩
+    [(ascii "o1", ⟨ascii "500", .settled .paid⟩)] where
+  isHere key order here := by
+    cases List.mem_singleton.1 here
+    exact ⟨afterSettle_order, by decide⟩
+  inOrder := List.pairwise_singleton _ _
+  atMost := by decide
+  complete key order here _ := by
+    simp only [afterSettle, afterPlace, GMap.lookup_insert_eq_iff] at here
+    split at here
+    · next same => cases same; cases here; exact .inl (List.mem_singleton.2 rfl)
+    · cases here
 
 theorem job_example_serves :
     Serves exampleSettings exampleProvider jobExampleHistory jobExampleExchanges := by
@@ -286,6 +315,13 @@ theorem job_example_serves :
   replace run := run.actionHappens (requestId := numbered 2) (by next_is)
     (.own ⟨.read (afterSettle_tenant (by decide)) afterSettle_order, rfl⟩)
   replace run := run.responseLeaves (requestId := numbered 2) (by next_is)
+  replace run := run.requestArrives (numbered 3) annLists
+  rw [annLists_procedure] at run
+  replace run := run.actionHappens (requestId := numbered 3) (by next_is)
+    (.own ⟨.clock (now := 1060), rfl⟩)
+  replace run := run.actionHappens (requestId := numbered 3) (by next_is)
+    (.own ⟨.list (afterSettle_tenant (by decide)) afterSettle_page, rfl⟩)
+  replace run := run.responseLeaves (requestId := numbered 3) (by next_is)
   refine ⟨_, _, _, run, rfl, .cons ?_ (.cons ?_ .nil)⟩
   · exact ⟨rfl, List.prefix_rfl, fun _ h => by cases h⟩
   · exact ⟨rfl, List.prefix_rfl, fun _ h => by cases h; exact ⟨rfl, rfl⟩⟩

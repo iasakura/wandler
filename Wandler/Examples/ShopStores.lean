@@ -333,18 +333,19 @@ instance state_countable : Pos.Countable State :=
     cases s; cases t; cases h; rfl
 
 /-- A result in a type that is known to be countable. -/
-def Result.code : Result → Nat × Bytes × Option Order
-  | .time now => (10, Bytes.ofNat now, none)
-  | .issued token => (0, token, none)
-  | .loggedOut => (1, [], none)
-  | .charge tenant => (2, tenant, none)
-  | .settled outcome => (3, outcome.text, none)
-  | .conflict => (4, [], none)
-  | .order found => (5, [], some found)
-  | .missing => (6, [], none)
-  | .refused => (7, [], none)
-  | .unavailable => (8, [], none)
-  | .healthy => (9, [], none)
+def Result.code : Result → Nat × Bytes × List (OrderKey × Order)
+  | .time now => (10, Bytes.ofNat now, [])
+  | .issued token => (0, token, [])
+  | .loggedOut => (1, [], [])
+  | .charge tenant => (2, tenant, [])
+  | .settled outcome => (3, outcome.text, [])
+  | .conflict => (4, [], [])
+  | .order found => (5, [], [([], found)])
+  | .missing => (6, [], [])
+  | .refused => (7, [], [])
+  | .unavailable => (8, [], [])
+  | .healthy => (9, [], [])
+  | .page rows => (11, [], rows)
 
 instance result_countable : Pos.Countable Result :=
   .ofInjective (fun result => Pos.Countable.encode result.code) fun s t h => by
