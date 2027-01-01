@@ -347,24 +347,24 @@ the environment variable `SSL_CERT_FILE` names a file with other authorities (`c
 says what is sent to other servers if it is written with `App.withCalls`, where a call is one message
 and one answer on a connection of its own.
 
-`Ask` (`httpclient.go`) is for other servers that speak HTTP. It sends one request on a connection of its
-own, with `Connection: close`, and returns the response, with any status: it follows no redirects. If
-the field `TLS` of its `AskConfig` is set, the connection is one of `tcp.DialTLS`, so for `https` URLs. The
-model is the same for both, so no theorem says that something is sent inside TLS only. It
-speaks HTTP/1.1 only, and reads responses of HTTP/1.1 and HTTP/1.0. It drops interim
-responses, such as 103, and chunk extensions, trailer fields, and the fields `Content-Length`,
-`Transfer-Encoding`, `Connection` and `Date`. A `CONNECT` request, a field that a handler may not add to a
-response, and a line break in a field are refused before anything is sent. An `AskConfig` also has
-limits: the seconds from when the connection is open to the end of the response, by default 60, and the
-lengths of the head, of the body, and of what a chunked body has besides its data, with the same defaults
-as for requests. If a response is longer, late, cut off or not valid, `Ask` returns false.
-A server that answers before it has read the whole request, and then closes the connection, can be one of
-these cases. A model may always go on without a response, so the theorems hold whatever the limits are,
-and none says that the program gets a response, or that it keeps the limits; tests do. The theorems say
-that a response was in the bytes that came back. If nothing but the end of the connection ends the body,
-they do not say that the other server ended it on purpose: `tcp.EndedDialed` finds that out, inside TLS
-too, and the history does not have it. A model cannot tell either whether the other server has got a request that has
-no response.
+`Ask` (`httpclient.go`) is for other servers that speak HTTP. It sends one request on a connection of
+its own, with `Connection: close`, and returns the response, with any status: it follows no redirects.
+If the field `TLS` of its `AskConfig` is set, the connection is one of `tcp.DialTLS`, so for `https`
+URLs. The model is the same for both, so no theorem says that something is sent inside TLS only. It
+speaks HTTP/1.1 only, and reads responses of HTTP/1.1 and HTTP/1.0. It drops interim responses, such as
+103, and chunk extensions, trailer fields, and the fields `Content-Length`, `Transfer-Encoding`,
+`Connection` and `Date`. A `CONNECT` request, a field that a handler may not add to a response, and a
+line break in a field are refused before anything is sent. An `AskConfig` also has limits: the seconds
+from when the connection is open to the end of the response, by default 60, and the lengths of the
+head, of the body, and of what a chunked body has besides its data, with the same defaults as for
+requests. If a response is longer, late, cut off or not valid, `Ask` returns false. A server that
+answers before it has read the whole request, and then closes the connection, can be one of these
+cases. A model may always go on without a response, so the theorems hold whatever the limits are, and
+none says that the program gets a response, or that it keeps the limits; tests do. The theorems say
+that a response was in the bytes that came back. If nothing but the end of the connection ends the
+body, they do not say that the other server ended it on purpose: `tcp.EndedDialed` finds that out,
+inside TLS too, and the history does not have it. A model cannot tell either whether the other server
+has got a request that has no response.
 
 The theorems are about handlers that are proved to follow a contract, which includes that they do not
 panic. When another handler panics, the server logs it, answers 500 and closes the connection, and
