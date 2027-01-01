@@ -807,9 +807,10 @@ structure h2Stream [GooseExts] where
   rest' : GoString
   job' : Loc
   large' : Bool
+  malformed' : Bool
 
 noncomputable instance h2Stream.zero_val [GooseExts] : ZeroVal h2Stream :=
-  ⟨h2Stream.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨h2Stream.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def h2Stream.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"id" go.uint64),
@@ -822,7 +823,8 @@ noncomputable instance h2Stream.zero_val [GooseExts] : ZeroVal h2Stream :=
 (go.field_decl.FieldDecl go!"content" (go.GoType.SliceType go.byte)),
 (go.field_decl.FieldDecl go!"rest" go.string),
 (go.field_decl.FieldDecl go!"job" (go.GoType.PointerType h2Job.ty)),
-(go.field_decl.FieldDecl go!"large" go.bool)]
+(go.field_decl.FieldDecl go!"large" go.bool),
+(go.field_decl.FieldDecl go!"malformed" go.bool)]
 
 @[irreducible] noncomputable def h2Stream.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
   h2Stream.fieldsUnsealed
