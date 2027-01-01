@@ -329,8 +329,7 @@ func isOriginForm(s string) bool {
 	return isEncoded(path, ":@/") && isEncoded(query, ":@/?")
 }
 
-// isAbsoluteURI says whether s is an absolute URI (RFC 3986, section 4.3) whose host, if it has
-// one, is not in brackets.
+// isAbsoluteURI says whether s is an absolute URI (RFC 3986, section 4.3).
 func isAbsoluteURI(s string) bool {
 	scheme, rest, found := cutByte(s, ':')
 	if !found || !isScheme(scheme) {
@@ -366,9 +365,16 @@ func isAuthority(s string) bool {
 	return isEncoded(userinfo, ":") && isHostPort(rest)
 }
 
-// isHostPort says whether s is a host that is not in brackets, with or without a port: a valid
-// value of Host (RFC 9110, section 7.2).
+// isHostPort says whether s is a host with or without a port: a valid value of Host (RFC 9110,
+// section 7.2). The host may be an address in brackets.
 func isHostPort(s string) bool {
+	if s != "" && s[0] == '[' {
+		address, rest, found := cutByte(s[1:], ']')
+		if !found || !isIPv6(address) && !isIPvFuture(address) {
+			return false
+		}
+		return rest == "" || rest[0] == ':' && isDigits(rest[1:])
+	}
 	host, port, found := cutByte(s, ':')
 	if !found {
 		return isEncoded(s, "")

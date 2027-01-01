@@ -35,12 +35,12 @@ theorem c31_isRequest : IsRequest c31Fields [] get := by
       .origin (.origin (by decide) ((Rfc3986.absolutePath_iff _).2 (by decide))),
       fun value isAuthority => by
         cases isAuthority
-        exact ((isHostPort_iff _).1 (by decide)).1⟩
+        exact (isHostPort_iff _).1 (by decide)⟩
     (by decide) (by decide) (by decide) (by decide)
   exact h
 
 theorem get_supported : Supported get where
-  host := ⟨ascii "www.example.com", by decide, ((isHostPort_iff _).1 (by decide)).1⟩
+  host := ⟨ascii "www.example.com", by decide, (isHostPort_iff _).1 (by decide)⟩
   noBracket := by decide
   body := by decide
   notHead := by decide

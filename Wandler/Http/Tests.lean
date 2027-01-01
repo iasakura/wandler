@@ -42,8 +42,11 @@ def refused (s : String) : Bool := parseRequest (ascii s) = .bad
 #guard refused "GET foo HTTP/1.1\r\nHost: x\r\n\r\n"
 #guard refused "GET /%zz HTTP/1.1\r\nHost: x\r\n\r\n"
 #guard refused "GET * HTTP/1.1\r\nHost: x\r\n\r\n"
--- a host in brackets is valid, and not supported yet
-#guard refused "GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n"
+-- hosts in brackets that are no addresses, and brackets that are not around a host
+#guard refused "GET / HTTP/1.1\r\nHost: [::1\r\n\r\n"
+#guard refused "GET / HTTP/1.1\r\nHost: [1::2::3]\r\n\r\n"
+#guard refused "GET http://[::1]x/ HTTP/1.1\r\nHost: x\r\n\r\n"
+#guard refused "GET /[::1] HTTP/1.1\r\nHost: x\r\n\r\n"
 
 def accepted (s : String) : Bool :=
   match parseRequest (ascii s) with
@@ -56,6 +59,18 @@ def accepted (s : String) : Bool :=
 #guard accepted "GET http://user@example.com:8080/a?b=c HTTP/1.1\r\nHost: example.com:8080\r\n\r\n"
 #guard accepted "GET / HTTP/1.1\r\nHost:\r\n\r\n"
 #guard accepted "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+#guard accepted "GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n"
+#guard accepted "GET http://u@[2001:db8::1]:80/a HTTP/1.1\r\nHost: [2001:db8::1]:80\r\n\r\n"
+
+/-! Addresses in brackets (RFC 3986, 3.2.2). -/
+
+#guard ["::", "::1", "1::", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:1.2.3.4", "::ffff:127.0.0.1",
+  "1:2:3:4:5:6:7::", "::2:3:4:5:6:7:8", "ABCD::ef01"].all fun s => isIPv6 (ascii s)
+#guard ["", ":", ":::", "1::2::3", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1:2:3:4::5:6:7:8",
+  "1.2.3.4", "1.2.3.4::", "::1.2.3.256", "::01.2.3.4", "::1.2.3", "::12345", "::g",
+  "fe80::1%25en0"].all fun s => !isIPv6 (ascii s)
+#guard ["v1.a:b", "VF.x"].all fun s => isIPvFuture (ascii s)
+#guard ["v.a", "v1.", "v1", "v1.%41", "::1"].all fun s => !isIPvFuture (ascii s)
 
 /-- The theorem turns a run of the parser into a fact about the relation of the RFC. -/
 example : ∃ tree, Rfc9112.IsRequest get tree ∧ Supported get tree ∧ tree.toRequest = getReq := by
