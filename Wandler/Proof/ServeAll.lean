@@ -1,0 +1,267 @@
+/-
+`ServeAll` meets its specification (`Wandler/Spec/ServeAll.lean`).
+
+`serveAnyConn` reads until the bytes of the client say which version of HTTP it speaks. Until then
+the history says nothing about the connection. The bytes that decide for HTTP/1.1 bring all the
+requests among those received, and `serveRequests` goes on, as it does for `Serve`
+(`Wandler/Proof/Serve.lean`). If the client speaks HTTP/2, the connection is closed.
+-/
+module
+
+public import Wandler.Proof.Serve
+public import Wandler.Proof.TcpAll
+public import Wandler.Spec.ServeAll
+
+@[expose] public section
+
+noncomputable section
+
+namespace Perennial
+
+open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
+
+section proof
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
+variable [go_gctx : GoGlobalContext]
+variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
+variable [sem : go.Semantics]
+variable [package_sem : github_com.iasakura.wandler.Assumptions]
+
+namespace github_com.iasakura.wandler
+
+open github_com.mit_pdos.perennial.goose.model.strings (wp_string_len)
+
+/-! ## The version -/
+
+/-- The constant of `versions.go` for a version. -/
+def versionWord : Wandler.Version → w64
+  | .undecided => W64 0
+  | .http1 => W64 1
+  | .http2 => W64 2
+
+omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] go_gctx hG sem package_sem in
+theorem versionOf_short {received start rest : Bytes} (split : H2.clientPreface = start ++ rest)
+    (size : received.length = start.length) (short : received.length < H2.clientPreface.length) :
+    Wandler.versionOf received = if received = start then .undecided else .http1 := by
+  unfold Wandler.versionOf
+  rw [ite_eq_right (fun whole => by have := whole.length_le; omega)]
+  have same : received <+: H2.clientPreface ↔ received = start := by
+    rw [split, List.prefix_iff_eq_take, size, List.take_left]
+  by_cases h : received = start
+  · rw [ite_eq_left (same.2 h), ite_eq_left h]
+  · rw [ite_eq_right (fun part => h (same.1 part)), ite_eq_right h]
+
+omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] go_gctx hG sem package_sem in
+theorem versionOf_long {received : Bytes} (long : H2.clientPreface.length ≤ received.length) :
+    Wandler.versionOf received =
+      if received.take H2.clientPreface.length = H2.clientPreface then .http2 else .http1 := by
+  unfold Wandler.versionOf
+  have same : H2.clientPreface <+: received ↔
+      received.take H2.clientPreface.length = H2.clientPreface := by
+    rw [List.prefix_iff_eq_take, eq_comm]
+  by_cases h : received.take H2.clientPreface.length = H2.clientPreface
+  · rw [ite_eq_left (same.2 h), ite_eq_left h]
+  · rw [ite_eq_right (fun whole => h (same.1 whole)), ite_eq_right h, ite_eq_right]
+    intro part
+    have all := part.eq_of_length_le long
+    exact h (by rw [all, List.take_length])
+
+omit [HasExt tcpExt] in
+theorem wp_versionOf (received : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! versionOf)) (Val #received))
+    {{ RET #(versionWord (Wandler.versionOf received)); (True : IProp GF) }} := by
+  wp_start as -
+  unfold clientPreface undecided http1 http2
+  wp_auto
+  wp_apply wp_string_len as %Hlen
+  have whole : (go!"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" : GoString) = H2.clientPreface := by decide
+  have size : H2.clientPreface.length = 24 := by decide
+  rw [whole]
+  by_cases short : received.length < 24
+  · rw [decide_true_of (by word)]
+    wp_auto
+    obtain ⟨start, rest, split, same⟩ : ∃ start rest : GoString,
+        H2.clientPreface = start ++ rest ∧ received.length = start.length :=
+      ⟨H2.clientPreface.take received.length, H2.clientPreface.drop received.length, by simp,
+        by rw [List.length_take]; omega⟩
+    rw [versionOf_short split same (by omega), split,
+      slice_to (by rw [← split, size]; decide) same]
+    wp_auto
+    by_cases part : received = start
+    · rw [decide_true_of part, ite_eq_left part,
+        show versionWord .undecided = W64 0 from rfl]
+      wp_auto
+      iapply HΦ; itrivial
+    · rw [decide_false_of part, ite_eq_right part,
+        show versionWord .http1 = W64 1 from rfl]
+      wp_auto
+      iapply HΦ; itrivial
+  · rw [decide_false_of (by word)]
+    wp_auto
+    rw [ite_eq_left (by refine ⟨?_, ?_, ?_⟩ <;> word),
+      show List.take (24 - 0) (List.drop 0 received) = received.take H2.clientPreface.length by
+        rw [size]; rfl,
+      versionOf_long (by omega)]
+    wp_auto
+    by_cases starts : received.take H2.clientPreface.length = H2.clientPreface
+    · rw [decide_true_of starts, ite_eq_left starts,
+        show versionWord .http2 = W64 2 from rfl]
+      wp_auto
+      iapply HΦ; itrivial
+    · rw [decide_false_of starts, ite_eq_right starts,
+        show versionWord .http1 = W64 1 from rfl]
+      wp_auto
+      iapply HΦ; itrivial
+
+/-! ## A connection whose client chooses the version -/
+
+/-- `serveAnyConn` serves a connection on which nothing has arrived, and closes it. -/
+theorem wp_serveAnyConn (R : Qp → IProp GF) (C : Contract GF) (config : Config) (γ : GName)
+    (γs : ServerNames) (s conn : Loc) (c : w64) (q : Qp) (h : GoInterfaceOk) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
+        httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandlerUsing R C.pre C.post h ∗
+        isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗ ownOctets γ (tcpConn GF c) [] }}
+      (App (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveAnyConn"))
+        (Val #conn)) (Val #(interface.ok h))) (Val #config))
+    {{ RET #(); (True : IProp GF) }} := by
+  wp_start as ⟨#Hinv, #Hhandler, #Hserver, Hstarted, HR, Hc⟩
+  unfold undecided http1
+  ihave #Hnumber : isConn conn c $$ [Hstarted]
+  · unfold ownStarted; icases Hstarted with ⟨#H, -⟩; iexact H
+  unfold isConn
+  wp_apply wp_with_defer as %defer defer
+  wp_apply wp_SetReadDeadline
+  ihave HI : (∃ (first : GoString) (own : List NetEvent),
+      "received" ∷ received_ptr ↦ first ∗
+      "version" ∷ version_ptr ↦ versionWord (Wandler.versionOf first) ∗
+      "Hstarted" ∷ ownStarted γs conn c q ∗
+      "Hc" ∷ ownOctets γ (tcpConn GF c) own ∗
+      "Hpending" ∷ (⌜Wandler.versionOf first = .http1⌝ -∗
+        pending config.words C.toOrdered.onWire (tcpConn GF c) first 0) ∗
+      "%Hfirst" ∷ ⌜received (tcpConn GF c) own = first⌝ ∗
+      "%Hsingle" ∷ ⌜∀ e ∈ own, e.carries (tcpConn GF c) = true⌝ ∗
+      "%Hsilent" ∷ ⌜∀ data, .send (tcpConn GF c) data ∉ own⌝ : IProp GF)
+      $$ [received version Hstarted Hc]
+  · iexists [], []
+    iframe
+    isplitl []
+    · iintro %decided
+      exact absurd decided (by decide)
+    ipureintro
+    exact ⟨rfl, by simp, by simp⟩
+  wp_for HI
+  cases Hversion : Wandler.versionOf first with
+  | undecided =>
+    rw [decide_true_of (show versionWord .undecided = W64 0 from rfl), ite_eq_left rfl]
+    wp_auto
+    wp_apply wp_server_read γs R _ _ s conn c q _
+      (wp_Read_all config.words H2.hpack C.onWire γ c _ own)
+      $$ [$Hinv $Hserver $Hstarted $Hc] as %d %ok ⟨Hstarted, Hread⟩
+    cases ok with
+    | false =>
+      wp_auto
+      wp_for_post
+      wp_apply wp_server_finish γs R _ s conn c q (wp_Close_all config.words H2.hpack C.onWire γ c)
+        $$ [$Hinv $Hserver $Hstarted $HR]
+      iapply HΦ; itrivial
+    | true =>
+      simp only [↓reduceIte]
+      icases Hread with ⟨Hc, Harrived⟩
+      wp_auto
+      wp_apply wp_versionOf
+      wp_for_post
+      iframe
+      iexists first ++ d, own ++ [.recv (tcpConn GF c) d]
+      iframe
+      isplitl [Harrived]
+      · iintro %decided
+        rw [versionEventsAt_decided_http1 Hsingle Hsilent (by rw [Hfirst]; exact Hversion)
+          (by rw [Hfirst]; exact decided), Hfirst]
+        have shift : inEvent (tcpConn GF c) = fun k m => inEvent (tcpConn GF c) (0 + k) m := by
+          funext k m; rw [Nat.zero_add]
+        rw [shift, pending, ← Contract.onWire_toOrdered]
+        iapply arrivals_given C.onWire (tcpConn GF c) _ 0 $$ Harrived
+      ipureintro
+      refine ⟨by simp [received_append, received, Hfirst], fun e mem => ?_, fun data mem => ?_⟩
+      · rcases List.mem_append.1 mem with old | new
+        · exact Hsingle e old
+        · rw [List.mem_singleton.1 new]; simp [NetEvent.carries]
+      · rcases List.mem_append.1 mem with old | new
+        · exact Hsilent data old
+        · cases List.mem_singleton.1 new
+  | http1 =>
+    rw [decide_false_of (show versionWord .http1 ≠ W64 0 by decide), ite_eq_right (by simp),
+      ite_eq_right (by simp)]
+    ihave Hpending := Hpending $$ %rfl
+    wp_auto
+    wp_apply wp_newReader as %p Hreader
+    wp_apply wp_requestReader_add config $$ Hreader as Hreader
+    have serves := wp_serveRequests R C.toOrdered config
+      (Http1Conn.ofAll config.words H2.hpack C.onWire γ) γs s conn c q h p ([] ++ first)
+    rw [Http1Conn.ofAll_inv, Http1Conn.ofAll_own, Contract.toOrdered_pre, Contract.toOrdered_post,
+      List.nil_append] at serves
+    rw [List.nil_append]
+    wp_apply serves $$ [$Hinv $Hhandler $Hserver $Hstarted $HR $Hreader $Hpending Hc]
+      as ⟨Hstarted, HR⟩
+    · unfold ownHttp1
+      iexists own
+      iframe Hc
+      ipureintro
+      exact ⟨Hfirst, sent_of_no_send Hsilent, Hversion⟩
+    wp_apply wp_server_finish γs R _ s conn c q (wp_Close_all config.words H2.hpack C.onWire γ c)
+      $$ [$Hinv $Hserver $Hstarted $HR]
+    iapply HΦ; itrivial
+  | http2 =>
+    rw [decide_false_of (show versionWord .http2 ≠ W64 0 by decide), ite_eq_right (by simp),
+      ite_eq_right (by simp)]
+    wp_auto
+    wp_apply wp_server_finish γs R _ s conn c q (wp_Close_all config.words H2.hpack C.onWire γ c)
+      $$ [$Hinv $Hserver $Hstarted $HR]
+    iapply HΦ; itrivial
+
+/-! ## The server -/
+
+/-- `ServeAll` keeps the contract, whatever the application, and returns when no handler runs. -/
+theorem wp_ServeAll_returns : ServeAll.returns_spec (GF := GF) := by
+  intro R _ C l h config
+  wp_start as ⟨#Hh, #Hinv, HR⟩
+  unfold httpInvAll
+  icases Hinv with ⟨%γ, #Hinv⟩
+  rw [← words_full]
+  wp_auto
+  wp_apply wp_withDefaults
+  wp_apply wp_newServer R $$ [$HR] as %s %γs ⟨#Hserver, Hserving⟩
+  ihave HI : ("Hserving" ∷ ownServing γs : IProp GF) $$ [Hserving]
+  · iexact Hserving
+  wp_for HI
+  wp_apply wp_Accept_all config.full.words H2.hpack C.onWire γ l _ $$ Hinv as %c %ok Hc
+  cases ok with
+  | false =>
+    wp_auto
+    wp_for_post
+    wp_apply wp_server_stop γs R s $$ [$Hserver $Hserving] as HR
+    iapply HΦ $$ HR
+  | true =>
+    simp only [↓reduceIte]
+    wp_auto
+    wp_apply wp_server_start γs R s c $$ [$Hserver $Hserving] as %conn %q ⟨Hserving, Hstarted, HR⟩
+    wp_apply wp_fork $$ [Hc Hstarted HR]
+    · wp_apply wp_serveAnyConn R C config.full γ γs s conn c q h
+        $$ [$Hinv $Hh $Hserver $Hstarted $HR $Hc]
+      ipureintro; simp
+    wp_for_post
+    iframe
+
+/-- `ServeAll` keeps the contract, whatever the application. -/
+theorem wp_ServeAll : ServeAll.spec (GF := GF) := by
+  intro C l h config
+  iintro %Φ ⟨#Hpkg, #Hh, #Hinv⟩ HΦ
+  iapply wp_ServeAll_returns (fun _ => iprop(True)) C l h config $$ [] HΦ
+  ihave #Hh' := isHandler_using C.pre C.post h $$ Hh
+  iframe #
+
+end github_com.iasakura.wandler
+
+end proof
+
+end Perennial

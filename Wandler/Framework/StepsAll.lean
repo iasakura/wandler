@@ -1,0 +1,707 @@
+/-
+The framework's ghost steps for a server whose connections speak HTTP/1.1 or HTTP/2: what
+`httpInvAll` gives and takes at each operation of the network.
+
+The first part is for a connection of any version. Whoever accepts a connection owns the list of
+its octets, which is empty (`all_accept`). What a client sends brings requests, and the owner gets
+what their handlers are given (`all_recv`). Closing a connection changes nothing
+(`all_close`).
+
+The second part is for a connection of HTTP/1.1. `ownHttp1` is `ownConn` of
+`Wandler/Framework/Contract.lean` for this invariant, and `all1_recv`, `all1_send` and
+`all1_continue` are `http_recv`, `http_send` and `http_continue` of `Wandler/Framework/Steps.lean`.
+They follow from the theorems about one connection of HTTP/1.1, which `Wandler/Http/VersionsSteps.lean`
+carries over to `historyOf`. There is no step for the turn of a request: a `Contract` gives the
+handler the same at the arrival of the request.
+
+The last section applies the steps to the operations of the network, as that file does.
+-/
+module
+
+public import Wandler.Framework.All
+public import Wandler.Framework.Steps
+
+@[expose] public section
+
+noncomputable section
+
+namespace Wandler
+
+open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
+
+/-! ## The table of connections -/
+
+theorem fresh_snoc {h : List NetEvent} {e : NetEvent} {c : Conn} :
+    Fresh (h ++ [e]) c ↔ Fresh h c ∧ e.conn ≠ c := by
+  simp [Fresh, or_imp, forall_and]
+
+theorem octetsOn_of_fresh {h : List NetEvent} {c : Conn} (fresh : Fresh h c) : octetsOn c h = [] :=
+  List.filter_eq_nil_iff.2 fun e mem carries => fresh e mem (NetEvent.conn_of_carries carries)
+
+theorem octetsOn_snoc_other {c : Conn} (h : List NetEvent) {e : NetEvent}
+    (other : e.carries c = false) : octetsOn c (h ++ [e]) = octetsOn c h := by
+  rw [octetsOn_snoc, other]
+  rfl
+
+/-- Octets are received or sent on a connection. -/
+theorem TracksAll.octets {M : GMap Conn (List NetEvent)} {h : List NetEvent} {e : NetEvent}
+    (tracks : TracksAll M h) (carries : e.carries e.conn = true) :
+    TracksAll (M.insert e.conn (octetsOn e.conn h ++ [e])) (h ++ [e]) := by
+  intro c
+  have inserted : (M.insert e.conn (octetsOn e.conn h ++ [e])).lookup c =
+      if e.conn = c then some (octetsOn e.conn h ++ [e]) else M.lookup c :=
+    GMap.lookup_insert_eq_iff M e.conn c _
+  by_cases here : e.conn = c
+  · right
+    rw [inserted, ite_eq_left here]
+    subst here
+    refine ⟨fun fresh => (fresh_snoc.1 fresh).2 rfl, ?_⟩
+    rw [octetsOn_snoc, carries]
+    rfl
+  · rw [inserted, ite_eq_right here, fresh_snoc,
+      octetsOn_snoc_other h (by
+        cases carried : e.carries c
+        · rfl
+        · exact absurd (NetEvent.conn_of_carries carried) here)]
+    simpa [here] using tracks c
+
+/-- A connection is accepted, or closed: no octets. -/
+theorem TracksAll.noOctets {M : GMap Conn (List NetEvent)} {h : List NetEvent} {e : NetEvent}
+    (tracks : TracksAll M h) (known : ¬ Fresh h e.conn) (none : ∀ c, e.carries c = false) :
+    TracksAll M (h ++ [e]) := by
+  intro c
+  rw [fresh_snoc, octetsOn_snoc_other h (none c)]
+  by_cases here : e.conn = c
+  · subst here
+    rcases tracks e.conn with ⟨fresh, _⟩ | ⟨_, found⟩
+    · exact absurd fresh known
+    · exact .inr ⟨fun fresh => known fresh.1, found⟩
+  · simpa [here] using tracks c
+
+/-- The table agrees with the owner of `c`. -/
+theorem TracksAll.owned {M : GMap Conn (List NetEvent)} {h : List NetEvent} {c : Conn}
+    {own : List NetEvent} (tracks : TracksAll M h) (found : M.lookup c = some own) :
+    octetsOn c h = own := by
+  rcases tracks c with ⟨-, none⟩ | ⟨-, some⟩
+  · rw [none] at found; cases found
+  · rw [some] at found; exact (Option.some.inj found)
+
+section steps
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
+variable [go_gctx : GoGlobalContext]
+variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
+variable (limits : Limits) (hpack : H2.Compression) (C : Contract GF)
+
+/-! ## A connection of any version -/
+
+/-- What the owner of a connection gets for an event that its client adds: for a request, what the
+handler is given. -/
+def Contract.arrival : Event → IProp GF
+  | .req i r => C.pre i r
+  | _ => iprop(True)
+
+/-- The events that a client adds go into the application's invariant one by one. -/
+theorem inv_arrivals (H new : List Event) (arrivals : ∀ e ∈ new, e.IsArrival)
+    (wf : Wf (H ++ new)) :
+    ⊢ C.inv H ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ new) ∗ [∗list] _k ↦ e ∈ new, C.arrival e := by
+  induction new generalizing H with
+  | nil =>
+    iintro HC
+    imodintro
+    rw [List.append_nil]
+    iframe HC
+    iapply BigSepL.bigSepL_nil.2
+    itrivial
+  | cons e new ih =>
+    rw [List.append_cons] at wf ⊢
+    have wf1 : Wf (H ++ [e]) := ((wf_append _ _).1 wf).1
+    have ih := ih (H ++ [e]) (fun x mem => arrivals x (List.mem_cons_of_mem _ mem)) wf
+    have arrives := arrivals e (List.mem_cons_self ..)
+    iintro HC
+    ihave Hstep : iprop(|={⊤ ∖ ↑httpN}=> C.inv (H ++ [e]) ∗ C.arrival e) $$ [HC]
+    · cases e with
+      | req i r =>
+        iapply (show ⊢ C.inv H ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [.req i r]) ∗ C.arrival (.req i r)
+          from C.on_req H i r wf1) $$ HC
+      | bad i why =>
+        imod C.on_bad H i why wf1 $$ HC with HC
+        imodintro
+        iframe HC
+        unfold Contract.arrival; itrivial
+      | resp i v => exact arrives.elim
+      | junk i => exact arrives.elim
+    imod Hstep with ⟨HC, He⟩
+    imod ih $$ HC with ⟨HC, Hnew⟩
+    imodintro
+    iframe HC
+    iapply BigSepL.bigSepL_cons.2
+    iframe He Hnew
+
+variable (γ : GName)
+
+/-- Accepting a connection: whoever accepts it owns it. If it fails, nothing happens. -/
+theorem all_accept :
+    ⊢ httpInvAllAt limits hpack γ C ={⊤,∅}=∗ ∃ h, tcpHist h ∗
+      ((tcpHist h ={∅,⊤}=∗ True) ∧
+       (∀ c, ⌜Fresh h c⌝ -∗ tcpHist (h ++ [.accept c]) ={∅,⊤}=∗
+         ownOctets (GF := GF) γ c [])) := by
+  unfold httpInvAllAt httpStateAll
+  iintro #Hinv
+  imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hmask
+  iexists h
+  iframe Hh
+  isplit
+  · iintro Hh
+    imod Hmask
+    imod Hclose $$ [Hh HM HC] with -
+    · inext
+      iexists h, M
+      iframe Hh HM HC
+      ipureintro; exact ⟨Ht, Hwf⟩
+    imodintro
+    itrivial
+  iintro %c %Hc Hh
+  have hM : M.lookup c = none := by
+    rcases Ht c with ⟨-, h1⟩ | ⟨h1, -⟩
+    · exact h1
+    · exact absurd Hc h1
+  imod Hmask
+  imod Perennial.ghost_map_insert c ([] : List NetEvent) hM $$ HM with ⟨HM, Hc⟩
+  imod Hclose $$ [Hh HM HC] with -
+  · inext
+    iexists h ++ [.accept c], M.insert c []
+    iframe Hh HM
+    rw [historyOf_accept]
+    iframe HC
+    ipureintro
+    refine ⟨fun c' => ?_, Hwf⟩
+    have inserted : (M.insert c ([] : List NetEvent)).lookup c' =
+        if c = c' then some [] else M.lookup c' := GMap.lookup_insert_eq_iff M c c' _
+    rw [inserted, fresh_snoc, octetsOn_snoc_other h (by rfl)]
+    by_cases here : c = c'
+    · subst here
+      exact .inr ⟨fun fresh => fresh.2 rfl, by rw [ite_eq_left rfl, octetsOn_of_fresh Hc]⟩
+    · rw [ite_eq_right here]
+      simpa [NetEvent.conn, here] using Ht c'
+  imodintro
+  unfold ownOctets
+  iexact Hc
+
+/-- Receiving: the octets `d` bring what they add to the history, which are arrivals, and the
+owner gets what the handlers of the requests among them are given. If the read fails, nothing
+happens. -/
+theorem all_recv (c : Conn) (own : List NetEvent) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownOctets γ c own -∗ £ 1 ={⊤,∅}=∗ ∃ h, tcpHist h ∗
+      ((tcpHist h ={∅,⊤}=∗ ownOctets γ c own) ∧
+       (∀ d, tcpHist (h ++ [.recv c d]) ={∅,⊤}=∗ ownOctets γ c (own ++ [.recv c d]) ∗
+         [∗list] _k ↦ e ∈ versionEventsAt limits hpack own (.recv c d), C.arrival e)) := by
+  unfold httpInvAllAt httpStateAll ownOctets
+  iintro #Hinv Hc Hlc
+  imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+  icases Perennial.ghost_map_lookup $$ HM Hc with %HM
+  have hown := Ht.owned HM
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hmask
+  iexists h
+  iframe Hh
+  isplit
+  · iintro Hh
+    imod Hmask
+    imod Hclose $$ [Hh HM HC] with -
+    · inext
+      iexists h, M
+      iframe Hh HM HC
+      ipureintro; exact ⟨Ht, Hwf⟩
+    imodintro
+    iexact Hc
+  · iintro %d Hh
+    imod Hmask
+    imod lc_fupd_elim_later $$ Hlc HC with HC
+    have Hwf' := wf_historyOf_recv (hpack := hpack) c d Hwf
+    have heq : historyOf limits hpack (h ++ [.recv c d]) =
+        historyOf limits hpack h ++ versionEventsAt limits hpack own (.recv c d) := by
+      rw [historyOf_snoc, show (NetEvent.recv c d).conn = c from rfl, hown]
+    have arrivals : ∀ e ∈ versionEventsAt limits hpack own (.recv c d), e.IsArrival :=
+      versionEventsAt_recv_arrivals d (fun e mem => mem_octetsOn (hown ▸ mem))
+        (hown ▸ not_sentEarly_of_wf (limits := limits) (hpack := hpack)
+          ((wf_historyOf_iff h).1 Hwf c))
+    rw [heq] at Hwf'
+    imod inv_arrivals C _ _ arrivals Hwf' $$ HC with ⟨HC, Hgiven⟩
+    imod Perennial.ghost_map_update (own ++ [.recv c d] : List NetEvent) $$ HM Hc with ⟨HM, Hc⟩
+    imod Hclose $$ [Hh HM HC] with -
+    · inext
+      iexists h ++ [.recv c d], M.insert c (own ++ [.recv c d])
+      iframe Hh HM
+      rw [heq]
+      iframe HC
+      ipureintro
+      refine ⟨?_, Hwf'⟩
+      have tracks := Ht.octets (e := .recv c d) (by simp [NetEvent.carries, NetEvent.conn])
+      rwa [show (NetEvent.recv c d).conn = c from rfl, hown] at tracks
+    imodintro
+    iframe Hc Hgiven
+
+/-- Closing a connection changes nothing that the framework tracks. Its owner is not needed. -/
+theorem all_close (c : Conn) :
+    ⊢ httpInvAllAt limits hpack γ C ={⊤,∅}=∗ ∃ h, tcpHist (GF := GF) h ∗
+      (tcpHist (if IsOpen h c then h ++ [.close c] else h) ={∅,⊤}=∗ True) := by
+  unfold httpInvAllAt httpStateAll
+  iintro #Hinv
+  imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hmask
+  iexists h
+  iframe Hh
+  iintro Hh
+  imod Hmask
+  by_cases ho : IsOpen h c
+  · rw [ite_eq_left ho]
+    have Ht' : TracksAll M (h ++ [.close c]) :=
+      Ht.noOctets (e := .close c) (fun fresh => fresh _ ho.1 rfl) (fun _ => rfl)
+    imod Hclose $$ [Hh HM HC] with -
+    · inext
+      iexists h ++ [.close c], M
+      iframe Hh HM
+      rw [historyOf_close]
+      iframe HC
+      ipureintro; exact ⟨Ht', Hwf⟩
+    imodintro
+    itrivial
+  · rw [ite_eq_right ho]
+    imod Hclose $$ [Hh HM HC] with -
+    · inext
+      iexists h, M
+      iframe Hh HM HC
+      ipureintro; exact ⟨Ht, Hwf⟩
+    imodintro
+    itrivial
+
+/-! ## A connection of HTTP/1.1 -/
+
+/-- The bytes received on `c` are `rs`, those sent are `ss`, the client speaks HTTP/1.1, and only
+the owner of this can change any of it: `ownConn`, for this invariant. -/
+def ownHttp1 (γ : GName) (c : Conn) (rs ss : Bytes) : IProp GF :=
+  iprop(∃ own, ownOctets γ c own ∗
+    ⌜received c own = rs ∧ sent c own = ss ∧ versionOf rs = .http1⌝)
+
+/-- The arrivals that are the messages `l`, in the form that the code of HTTP/1.1 uses. -/
+theorem arrivals_given (c : Conn) (l : List (Except Refusal Request)) (n : Nat) :
+    ([∗list] _k ↦ e ∈ l.mapIdx (fun k m => inEvent c (n + k) m), C.arrival e) ⊢
+      [∗list] k ↦ m ∈ l, C.toOrdered.given ⟨c, n + k⟩ m := by
+  induction l generalizing n with
+  | nil =>
+    iintro -
+    iapply BigSepL.bigSepL_nil.2
+    itrivial
+  | cons m l ih =>
+    have shift : (l.mapIdx fun k m => inEvent c (n + (k + 1)) m) =
+        l.mapIdx fun k m => inEvent c (n + 1 + k) m := by
+      congr 1; funext k m; congr 1; omega
+    rw [List.mapIdx_cons, shift]
+    iintro Hall
+    icases BigSepL.bigSepL_cons.1 $$ Hall with ⟨Hm, Hl⟩
+    iapply BigSepL.bigSepL_cons.2
+    isplitl [Hm]
+    · cases m with
+      | ok r =>
+        iapply (show C.arrival (inEvent c (n + 0) (.ok r)) ⊢ C.toOrdered.given ⟨c, n + 0⟩ (.ok r)
+          from .rfl) $$ Hm
+      | error why =>
+        unfold OrderedContract.given; itrivial
+    · ihave Hl := ih (n + 1) $$ Hl
+      iapply BigSepL.bigSepL_mono (fun {k m'} _ => by
+        rw [show n + 1 + k = n + (k + 1) by omega]) $$ Hl
+
+/-- The response `v` to the message `m` leaves: `inv_response`, for a contract that does not rely
+on the order of HTTP/1.1. -/
+theorem inv_response_any {H : List Event} {c : Conn} {n : Nat} {v : Response}
+    (m : Except Refusal Request) (wf : Wf (H ++ [.resp ⟨c, n⟩ v])) (hm : inEvent c n m ∈ H) :
+    ⊢ C.inv H -∗ C.toOrdered.owed ⟨c, n⟩ v m ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [.resp ⟨c, n⟩ v]) := by
+  cases m with
+  | ok r => exact C.on_resp H ⟨c, n⟩ r v wf hm
+  | error why =>
+    iintro HC Howed
+    unfold OrderedContract.owed
+    icases Howed with %hv
+    subst hv
+    iapply C.on_refuse H ⟨c, n⟩ why wf hm $$ HC
+
+/-- Receiving on a connection of HTTP/1.1: `http_recv`. -/
+theorem all1_recv (c : Conn) (rs ss : Bytes) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ c rs ss -∗ £ 1 ={⊤,∅}=∗ ∃ h, tcpHist h ∗
+      ((tcpHist h ={∅,⊤}=∗ ownHttp1 γ c rs ss) ∧
+       (∀ d, tcpHist (h ++ [.recv c d]) ={∅,⊤}=∗ ownHttp1 γ c (rs ++ d) ss ∗
+         [∗list] k ↦ m ∈ newRequests limits rs d,
+           C.toOrdered.given
+             ⟨c, (messages (parseRequest limits) parseRequest_stable.lt rs).length + k⟩ m)) := by
+  unfold ownHttp1
+  iintro #Hinv ⟨%own, Hc, %known⟩ Hlc
+  obtain ⟨hrs, hss, version⟩ := known
+  imod all_recv limits hpack C γ c own $$ Hinv Hc Hlc with ⟨%h, Hh, Hdone⟩
+  imodintro
+  iexists h
+  iframe Hh
+  isplit
+  · iintro Hh
+    icases Hdone with ⟨Hdone, -⟩
+    imod Hdone $$ Hh with Hc
+    imodintro
+    iexists own
+    iframe Hc
+    ipureintro; exact ⟨hrs, hss, version⟩
+  · iintro %d Hh
+    icases Hdone with ⟨-, Hdone⟩
+    imod Hdone $$ %d Hh with ⟨Hc, Hgiven⟩
+    have adds := httpOf_recv limits own c d
+    unfold requestsOn at adds
+    rw [hrs] at adds
+    have hversion : versionOf (received (NetEvent.recv c d).conn own) = .http1 := by
+      rw [show (NetEvent.recv c d).conn = c from rfl, hrs]; exact version
+    rw [versionEventsAt_http1 hversion, eventsAt_of_httpOf adds]
+    imodintro
+    isplitl [Hc]
+    · iexists own ++ [.recv c d]
+      iframe Hc
+      ipureintro
+      exact ⟨by simp [received_append, received, hrs], by simp [sent_append, sent, hss],
+        versionOf_http1 d version⟩
+    · iapply arrivals_given C c _ _ $$ Hgiven
+
+/-- Sending the piece `d` of a response on a connection of HTTP/1.1: `http_send`. -/
+theorem all1_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
+    (m : Except Refusal Request) (v : Response)
+    (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v (a ++ d ++ b)) (hd : d ≠ [])
+    (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
+    (hbuf : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ c rs (ss ++ a) -∗
+      C.toOrdered.owed ⟨c, n⟩ v m -∗ £ 1 ={⊤,∅}=∗
+      ∃ h, tcpHist h ∗ (tcpHist (h ++ [.send c d]) ={∅,⊤}=∗
+        ownHttp1 γ c rs (ss ++ a ++ d) ∗ (⌜b = []⌝ ∨ C.toOrdered.owed ⟨c, n⟩ v m)) := by
+  unfold httpInvAllAt httpStateAll ownHttp1 ownOctets
+  iintro #Hinv ⟨%own, Hc, %known⟩ Howed Hlc
+  obtain ⟨hrs, hsent, version⟩ := known
+  imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+  icases Perennial.ghost_map_lookup $$ HM Hc with %HM
+  have hown : octetsOn c h = own := Ht.owned HM
+  have Ht' : TracksAll (M.insert c (own ++ [.send c d])) (h ++ [.send c d]) := by
+    have tracks := Ht.octets (e := .send c d) (by simp [NetEvent.carries, NetEvent.conn])
+    rwa [show (NetEvent.send c d).conn = c from rfl, hown] at tracks
+  have hversion : versionOf (received c own) = .http1 := by rw [hrs]; exact version
+  have Hwf1 : Wf (httpOf limits own) := by
+    rw [← hown]; exact wf_httpOf_of_wf Hwf (by rw [hown]; exact hversion)
+  have known' : received c (own ++ [.send c d]) = rs ∧
+      sent c (own ++ [.send c d]) = ss ++ a ++ d ∧ versionOf rs = .http1 :=
+    ⟨by simp [received_append, received, hrs], by simp [sent_append, sent, hsent], version⟩
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hmask
+  iexists h
+  iframe Hh
+  iintro Hh
+  imod Hmask
+  imod Perennial.ghost_map_update (own ++ [.send c d] : List NetEvent) $$ HM Hc with ⟨HM, Hc⟩
+  have hreq : requestsOn limits c own =
+      messages (parseRequest limits) parseRequest_stable.lt rs := by
+    unfold requestsOn; rw [hrs]
+  have hss' : Sent limits (received c own) buf ss n told := by rw [hrs]; exact hss
+  by_cases hlast : b = []
+  · -- the last piece
+    subst hlast
+    rw [List.append_nil] at hr
+    have adds := httpOf_send_last hsent hss' hbuf hr hd Hwf1
+    have hresp : (responsesOn limits c own).length = n :=
+      responsesOn_length hsent hss' hbuf hr hd
+    have hlt : (responsesOn limits c own).length < (requestsOn limits c own).length := by
+      rw [hresp, hreq]; exact (List.getElem?_eq_some_iff.1 hm).1
+    have Hwf1' := wf_resp (v := v) Hwf1 hlt
+    rw [hresp, ← adds] at Hwf1'
+    have heq : historyOf limits hpack (h ++ [.send c d]) =
+        historyOf limits hpack h ++ [.resp ⟨c, n⟩ v] := historyOf_snoc_http1 hown hversion adds
+    have Hwf' : Wf (historyOf limits hpack (h ++ [.send c d])) :=
+      wf_historyOf_snoc_http1 (e := .send c d) (by simp [NetEvent.carries, NetEvent.conn])
+        (by rw [show (NetEvent.send c d).conn = c from rfl, hown]; exact hversion) Hwf
+        (by rw [show (NetEvent.send c d).conn = c from rfl, hown]; exact Hwf1')
+    have hmem : inEvent c n m ∈ historyOf limits hpack h :=
+      mem_historyOf_of_http1 (c := c) Hwf (by rw [hown]; exact hversion)
+        (by rw [hown]; exact inEvent_mem limits c own n m (by rw [hreq]; exact hm))
+    rw [heq] at Hwf'
+    imod lc_fupd_elim_later $$ Hlc HC with HC
+    imod inv_response_any C m Hwf' hmem $$ HC Howed with HC
+    imod Hclose $$ [Hh HM HC] with -
+    · inext
+      iexists h ++ [.send c d], M.insert c (own ++ [.send c d])
+      iframe Hh HM
+      rw [heq]
+      iframe HC
+      ipureintro; exact ⟨Ht', Hwf'⟩
+    imodintro
+    isplitl [Hc]
+    · iexists own ++ [.send c d]
+      iframe Hc
+      ipureintro; exact known'
+    · ileft; ipureintro; rfl
+  · -- more to send
+    have adds : httpOf limits (own ++ [.send c d]) = httpOf limits own ++ [] := by
+      rw [List.append_nil]; exact httpOf_send_part hsent hss' hbuf hr hlast
+    have heq := historyOf_snoc_http1 (hpack := hpack) (e := .send c d) hown hversion adds
+    rw [List.append_nil] at heq
+    imod Hclose $$ [Hh HM HC] with -
+    · inext
+      iexists h ++ [.send c d], M.insert c (own ++ [.send c d])
+      iframe Hh HM
+      rw [heq]
+      iframe HC
+      ipureintro; exact ⟨Ht', Hwf⟩
+    imodintro
+    isplitl [Hc]
+    · iexists own ++ [.send c d]
+      iframe Hc
+      ipureintro; exact known'
+    · iright; iexact Howed
+
+/-- Sending the piece `d` of `continueResponse` on a connection of HTTP/1.1: `http_continue`. -/
+theorem all1_continue (c : Conn) (rs buf ss a d b : Bytes) (n : Nat)
+    (hss : Sent limits rs buf ss n false) (expects : expectsContinue limits buf = true)
+    (whole : a ++ d ++ b = continueResponse) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ c rs (ss ++ a) ={⊤,∅}=∗
+      ∃ h, tcpHist h ∗ (tcpHist (h ++ [.send c d]) ={∅,⊤}=∗ ownHttp1 γ c rs (ss ++ a ++ d)) := by
+  unfold httpInvAllAt httpStateAll ownHttp1 ownOctets
+  iintro #Hinv ⟨%own, Hc, %known⟩
+  obtain ⟨hrs, hsent, version⟩ := known
+  imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+  icases Perennial.ghost_map_lookup $$ HM Hc with %HM
+  have hown : octetsOn c h = own := Ht.owned HM
+  have Ht' : TracksAll (M.insert c (own ++ [.send c d])) (h ++ [.send c d]) := by
+    have tracks := Ht.octets (e := .send c d) (by simp [NetEvent.carries, NetEvent.conn])
+    rwa [show (NetEvent.send c d).conn = c from rfl, hown] at tracks
+  have adds : httpOf limits (own ++ [.send c d]) = httpOf limits own ++ [] := by
+    rw [List.append_nil]
+    exact httpOf_send_continue hsent (by rw [hrs]; exact hss) expects whole
+  have heq := historyOf_snoc_http1 (hpack := hpack) (e := .send c d) hown
+    (by rw [show (NetEvent.send c d).conn = c from rfl, hrs]; exact version) adds
+  rw [List.append_nil] at heq
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hmask
+  iexists h
+  iframe Hh
+  iintro Hh
+  imod Hmask
+  imod Perennial.ghost_map_update (own ++ [.send c d] : List NetEvent) $$ HM Hc with ⟨HM, Hc⟩
+  imod Hclose $$ [Hh HM HC] with -
+  · inext
+    iexists h ++ [.send c d], M.insert c (own ++ [.send c d])
+    iframe Hh HM
+    rw [heq]
+    iframe HC
+    ipureintro; exact ⟨Ht', Hwf⟩
+  imodintro
+  iexists own ++ [.send c d]
+  iframe Hc
+  ipureintro
+  exact ⟨by simp [received_append, received, hrs], by simp [sent_append, sent, hsent], version⟩
+
+end steps
+
+/-! ## At the operations of the network -/
+
+section ops
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
+variable [go_gctx : GoGlobalContext] [go.IntoValInj GoString] [go.IntoValInj w64]
+variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
+variable (limits : Limits) (hpack : H2.Compression) (C : Contract GF) (γ : GName)
+
+theorem wp_allAccept (l : w64) (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗
+      (Φ (PairV #(W64 0) #false) ∧
+       (∀ c : w64, ownOctets γ (tcpConn GF c) [] -∗ Φ (PairV #c #true))) -∗
+      WP (ExternalOp tcpExt.name "Accept" (Val #l)) {{ Φ }} := by
+  iintro #Hinv HΦ
+  iapply wp_tcpAccept
+  iintro -
+  imod all_accept limits hpack C γ $$ Hinv with ⟨%h, Hh, Hdone⟩
+  imodintro
+  iexists h
+  iframe Hh
+  isplit
+  · iintro Hh
+    icases Hdone with ⟨Hdone, -⟩
+    imod Hdone $$ Hh with -
+    imodintro
+    icases HΦ with ⟨HΦ, -⟩
+    iexact HΦ
+  · iintro %c %Hc Hh
+    icases Hdone with ⟨-, Hdone⟩
+    imod Hdone $$ %(tcpConn GF c) %Hc Hh with Hc
+    imodintro
+    icases HΦ with ⟨-, HΦ⟩
+    iapply HΦ $$ Hc
+
+theorem wp_allRead (c max : w64) (own : List NetEvent) (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownOctets γ (tcpConn GF c) own -∗
+      ((ownOctets γ (tcpConn GF c) own -∗ Φ (PairV #(go!"") #false)) ∧
+       (∀ d : GoString, ownOctets γ (tcpConn GF c) (own ++ [.recv (tcpConn GF c) d]) -∗
+         ([∗list] _k ↦ e ∈ versionEventsAt limits hpack own (.recv (tcpConn GF c) d),
+           C.arrival e) -∗
+         Φ (PairV #d #true))) -∗
+      WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) {{ Φ }} := by
+  iintro #Hinv Hc HΦ
+  iapply wp_tcpRead
+  iintro Hlc
+  imod all_recv limits hpack C γ (tcpConn GF c) own $$ Hinv Hc Hlc with ⟨%h, Hh, Hdone⟩
+  imodintro
+  iexists h
+  iframe Hh
+  isplit
+  · iintro Hh
+    icases Hdone with ⟨Hdone, -⟩
+    imod Hdone $$ Hh with Hc
+    imodintro
+    icases HΦ with ⟨HΦ, -⟩
+    iapply HΦ $$ Hc
+  · iintro %d - Hh
+    icases Hdone with ⟨-, Hdone⟩
+    imod Hdone $$ %d Hh with ⟨Hc, Hgiven⟩
+    imodintro
+    icases HΦ with ⟨-, HΦ⟩
+    iapply HΦ $$ %d Hc Hgiven
+
+theorem wp_allClose (c : w64) (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ Φ #() -∗
+      WP (ExternalOp tcpExt.name "Close" (Val #c)) {{ Φ }} := by
+  iintro #Hinv HΦ
+  iapply wp_tcpClose
+  imod all_close limits hpack C γ (tcpConn GF c) $$ Hinv with ⟨%h, Hh, Hdone⟩
+  imodintro
+  iexists h
+  iframe Hh
+  iintro Hh
+  imod Hdone $$ Hh with -
+  imodintro
+  iexact HΦ
+
+theorem wp_all1Read (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ (tcpConn GF c) rs ss -∗
+      ((ownHttp1 γ (tcpConn GF c) rs ss -∗ Φ (PairV #(go!"") #false)) ∧
+       (∀ d : GoString, ownHttp1 γ (tcpConn GF c) (rs ++ d) ss -∗
+         ([∗list] k ↦ m ∈ newRequests limits rs d,
+           C.toOrdered.given ⟨tcpConn GF c,
+             (messages (parseRequest limits) parseRequest_stable.lt rs).length + k⟩ m) -∗
+         Φ (PairV #d #true))) -∗
+      WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) {{ Φ }} := by
+  iintro #Hinv Hc HΦ
+  iapply wp_tcpRead
+  iintro Hlc
+  imod all1_recv limits hpack C γ (tcpConn GF c) rs ss $$ Hinv Hc Hlc with ⟨%h, Hh, Hdone⟩
+  imodintro
+  iexists h
+  iframe Hh
+  isplit
+  · iintro Hh
+    icases Hdone with ⟨Hdone, -⟩
+    imod Hdone $$ Hh with Hc
+    imodintro
+    icases HΦ with ⟨HΦ, -⟩
+    iapply HΦ $$ Hc
+  · iintro %d - Hh
+    icases Hdone with ⟨-, Hdone⟩
+    imod Hdone $$ %d Hh with ⟨Hc, Hgiven⟩
+    imodintro
+    icases HΦ with ⟨-, HΦ⟩
+    iapply HΦ $$ %d Hc Hgiven
+
+/-- Sending a whole response on a connection of HTTP/1.1: `wp_httpRespond`. -/
+theorem wp_all1Respond (c : w64) (rs buf ss : Bytes) (n : Nat) (told : Bool)
+    (m : Except Refusal Request) (v : Response) (bytes : Bytes)
+    (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v bytes)
+    (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
+    (hbuf : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m)
+    (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ (tcpConn GF c) rs ss -∗
+      C.toOrdered.owed ⟨tcpConn GF c, n⟩ v m -∗
+      ((ownHttp1 γ (tcpConn GF c) rs (ss ++ bytes) -∗ Φ #true) ∧ Φ #false) -∗
+      WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(bytes : GoString))))
+        {{ Φ }} := by
+  iintro #Hinv Hc Howed HΦ
+  iapply wp_tcpWrite c (bytes) (fun rest => iprop(∃ a, ⌜bytes = a ++ rest⌝ ∗
+    ownHttp1 γ (tcpConn GF c) rs (ss ++ a) ∗
+      (⌜rest = []⌝ ∨ C.toOrdered.owed ⟨tcpConn GF c, n⟩ v m))) Φ
+    $$ [] [Hc Howed] [HΦ]
+  · iintro !> %d₁ %d₂ %Hd ⟨%a, %Ha, Hc, Howed⟩ Hlc
+    icases Howed with (%Hnil | Howed)
+    · exact absurd (List.append_eq_nil_iff.1 Hnil).1 Hd
+    imod all1_send limits hpack C γ (tcpConn GF c) rs buf ss a d₁ d₂ n told m v hss
+      (by rw [List.append_assoc, ← Ha]; exact hr) Hd hm hbuf $$ Hinv Hc Howed Hlc
+      with ⟨%h, Hh, Hdone⟩
+    imodintro
+    iexists h
+    iframe Hh
+    iintro - Hh
+    imod Hdone $$ Hh with ⟨Hc, Howed⟩
+    imodintro
+    iexists a ++ d₁
+    rw [← List.append_assoc]
+    iframe Hc Howed
+    ipureintro; simpa using Ha
+  · iexists []
+    rw [List.append_nil]
+    iframe Hc
+    isplitr
+    · ipureintro; rfl
+    · iright; iexact Howed
+  · isplit
+    · iintro ⟨%a, %Ha, Hc, -⟩
+      icases HΦ with ⟨HΦ, -⟩
+      rw [List.append_nil] at Ha
+      rw [Ha]
+      iapply HΦ $$ Hc
+    · iintro %rest -
+      icases HΦ with ⟨-, HΦ⟩
+      iexact HΦ
+
+/-- Sending `continueResponse` on a connection of HTTP/1.1: `wp_httpContinue`. -/
+theorem wp_all1Continue (c : w64) (rs buf ss : Bytes) (n : Nat)
+    (hss : Sent limits rs buf ss n false) (expects : expectsContinue limits buf = true)
+    (Φ : val → IProp GF) :
+    ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ (tcpConn GF c) rs ss -∗
+      ((ownHttp1 γ (tcpConn GF c) rs (ss ++ continueResponse) -∗ Φ #true) ∧ Φ #false) -∗
+      WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(continueResponse : GoString))))
+        {{ Φ }} := by
+  iintro #Hinv Hc HΦ
+  iapply wp_tcpWrite c continueResponse (fun rest => iprop(∃ a, ⌜continueResponse = a ++ rest⌝ ∗
+    ownHttp1 γ (tcpConn GF c) rs (ss ++ a))) Φ $$ [] [Hc] [HΦ]
+  · iintro !> %d₁ %d₂ - ⟨%a, %Ha, Hc⟩ -
+    imod all1_continue limits hpack C γ (tcpConn GF c) rs buf ss a d₁ d₂ n hss expects
+      (by rw [List.append_assoc, ← Ha]) $$ Hinv Hc with ⟨%h, Hh, Hdone⟩
+    imodintro
+    iexists h
+    iframe Hh
+    iintro - Hh
+    imod Hdone $$ Hh with Hc
+    imodintro
+    iexists a ++ d₁
+    rw [← List.append_assoc]
+    iframe Hc
+    ipureintro; simpa using Ha
+  · iexists []
+    rw [List.append_nil]
+    iframe Hc
+    ipureintro; rfl
+  · isplit
+    · iintro ⟨%a, %Ha, Hc⟩
+      icases HΦ with ⟨HΦ, -⟩
+      rw [List.append_nil] at Ha
+      rw [Ha]
+      iapply HΦ $$ Hc
+    · iintro %rest -
+      icases HΦ with ⟨-, HΦ⟩
+      iexact HΦ
+
+end ops
+
+end Wandler

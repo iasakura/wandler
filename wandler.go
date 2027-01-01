@@ -139,13 +139,19 @@ func Serve(l uint64, h Handler, config Config) {
 // the server ends the connection.
 func (s *server) serveConn(c *conn, h Handler, config Config) {
 	defer s.finish(c)
+	tcp.SetReadDeadline(c.number, config.RequestSeconds)
+	s.serveRequests(c, h, config, newReader(config))
+}
+
+// serveRequests is serveConn for a connection on which bytes may have arrived: reader has them, and
+// nothing was sent. The time of the first request is running (tcp.SetReadDeadline). The caller
+// closes c.
+func (s *server) serveRequests(c *conn, h Handler, config Config, reader *requestReader) {
 	addr := tcp.RemoteAddr(c.number)
-	reader := newReader(config)
 	var dates dateCache
 	// checked says that the server has seen the head of the next request, and has sent
 	// continueResponse if the client expects it.
 	checked := false
-	tcp.SetReadDeadline(c.number, config.RequestSeconds)
 	for {
 		verdict, r := reader.next()
 		if verdict == needMore {
