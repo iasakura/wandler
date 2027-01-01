@@ -187,7 +187,8 @@ token tells nothing about the document (`login_may_return_content`).
 | `hpack/` | the compression of header fields for HTTP/2 |
 | `h2/` | the frames of HTTP/2 |
 | `settings/` | the settings that a process was started with, from its arguments and its environment, trusted |
-| `kv/` | a database of keys and values with transactions, trusted. `kv/store` has the interface to a database, and implementations in memory and on `database/sql` |
+| `kv/` | a database of keys and values with transactions, trusted. `kv/store` has the interface to a database, and implementations in memory, on PostgreSQL and on `database/sql` |
+| `kv/retry/` | transactions that are done again if they fail |
 | `snapkv/` | the same for a database with snapshot isolation, trusted. `snapkv/store` has the interface to a database, and an implementation in memory |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `cmd/docstls/` | a program that serves the same application to clients that speak HTTP/1.1 or HTTP/2 inside TLS |
@@ -210,7 +211,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Http/H2/` | HTTP/2: frames, messages and connections, next to RFC 9113. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Dial/` | the same for the connections that a program opens to other servers, and the rules for applications whose model has calls of other servers |
-| `Wandler/Kv/` | the model of the database, its Iris specifications, and the rule for applications that keep their state in it |
+| `Wandler/Kv/` | the model of the database, its Iris specifications, and the rules for applications that keep their state in it. `Replay.lean` checks histories of a real database against the model |
 | `Wandler/SnapKv/` | the model of the database with snapshot isolation, its Iris specifications, and its operations as actions of `Snapshot.app` |
 | `Wandler/Settings/` | the model of the settings of a process, and its Iris specification |
 | `Wandler/Service/` | services, which use the database and call other servers on several nodes: the machine, the rule for applications that keep their own state in the database, and what a proof in Iris says of executions |
@@ -444,11 +445,28 @@ its `main.go`.
 For a program that uses the database, also: that `kv/` and the database behind it do nothing that
 `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb`, `cmd/shop` and `cmd/shopv1` the models of
 `random`, `waitForSignal`, `fail`, `halt` and `connect` in their `main.go`, and for the last two that
-of `waitForBalancers`. `cmd/shop` and `cmd/shopv1` built with the tag `pgx` also have the driver
+of `waitForBalancers`. All three built with the tag `pgx` also have the driver
 [pgx](https://github.com/jackc/pgx) for PostgreSQL, which is trusted as the database is; without the
 tag, nothing here needs another module. The model of `kv/` asks the database to be strict serializable
-and to keep what it has committed; `kv/store/sql.go` says which settings of which databases do. The
-model has no crash of the database, no other program that writes to it, and no weaker isolation.
+and to keep what it has committed. The model has no crash of the database, no other program that writes
+to it, and no weaker isolation.
+
+There are two ways to get that from a real database, and what is trusted differs:
+
+* `store.SQL` (`kv/store/sql.go`, used with `-driver`) trusts that the database's isolation level
+  `SERIALIZABLE` is strict serializable. The file says which settings of which databases are. On
+  PostgreSQL, transactions on different keys can make each other fail.
+* `store.Postgres` (`kv/store/postgres.go`, used with `-postgres`) does not use that level. It trusts
+  PostgreSQL's advisory locks, that each statement at `READ COMMITTED` sees what was committed before it
+  started, that a commit is visible before its locks are free, and the argument in the file that
+  strict serializability follows. Every program that changes the table must take the same locks: servers with
+  `-postgres` and servers without it must not use one table at the same time.
+
+Neither is proved. `TestPostgresHistories` in `kv/store` looks for errors in both: several processes use one
+PostgreSQL at random, while connections are cut and processes are killed, and the model has to
+explain every answer. `Replay.isExplanation_explained` (`Wandler/Kv/ReplayFacts.lean`) proves that the
+program which decides this accepts only histories of the model. The test can find errors, not
+show that there are none.
 
 A crash of the server is in the models: the history and the database stay, the connections are
 gone, and a transaction that was being committed may still be committed later. The theorems

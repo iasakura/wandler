@@ -34,8 +34,9 @@ moment after its call, and before its return if it returns with another answer t
 nothing and never will; the database keeps what it has committed; and nothing but the nodes
 changes it. The moments are in one order for all nodes: the database must be strict serializable
 across its connections, not only on each. `kv/store/sql.go` says which settings of which databases
-give that. The model has no crash of the database, no other program that writes, and no weaker
-isolation.
+give that, and `kv/store/postgres.go` how locks give it on PostgreSQL. `Wandler/Kv/Replay.lean` checks
+histories of a real database against this model. The model has no crash of the database, no other
+program that writes, and no weaker isolation.
 
 When the nodes first start, the database may hold anything, and no transaction is in doubt.
 -/

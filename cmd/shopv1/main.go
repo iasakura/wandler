@@ -5,7 +5,7 @@
 // processes may run together.
 //
 //	go build -tags pgx ./cmd/shopv1
-//	./shopv1 -driver pgx -dsn postgres://localhost/shop -numbered -listen localhost:8080
+//	./shopv1 -driver pgx -dsn postgres://localhost/shop -postgres -listen localhost:8080
 //
 // The flags are the settings of cmd/shop, but for provider. cmd/shop says what they mean.
 package main
@@ -105,7 +105,9 @@ func connect() string {
 	driver := flag.String("driver", "", "the database/sql driver; without it, a database in memory")
 	dsn := flag.String("dsn", "", "the data source name for the driver")
 	table := flag.String("table", "kv", "the table")
-	numbered := flag.Bool("numbered", false, "parameters are written $1, $2 (PostgreSQL), not ?")
+	numbered := flag.Bool("numbered", false, "parameters are written $1, $2, not ?")
+	postgres := flag.Bool("postgres", false, "the database is PostgreSQL: lock the keys of a transaction. "+
+		"Servers that use one table must all have this flag, or none")
 	connections := flag.Int("connections", 20, "how many connections to the database may be open")
 	flag.DurationVar(&drain, "drain", 0, "on SIGTERM, how long to answer 503 to GET /healthz before the listener closes")
 	flag.Parse()
@@ -126,6 +128,10 @@ func connect() string {
 	// gets errors when the database has no more.
 	db.SetMaxOpenConns(*connections)
 	db.SetMaxIdleConns(*connections)
-	kv.Use(&store.SQL{DB: db, Table: *table, Numbered: *numbered})
+	if *postgres {
+		kv.Use(&store.Postgres{DB: db, Table: *table})
+	} else {
+		kv.Use(&store.SQL{DB: db, Table: *table, Numbered: *numbered})
+	}
 	return *listen
 }
