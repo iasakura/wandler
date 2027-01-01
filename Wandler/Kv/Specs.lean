@@ -7,8 +7,14 @@ may be written, so an application puts it in an invariant, with what it wants to
 database. The specs of the operations that look at the database are logically atomic: they borrow
 `kvDb` for the step at which the operation takes effect. At that step the database may first
 commit transactions in doubt (`KvDb.Settles`), so whoever owns `kvDb` has to be ready for these
-too. The specs also hand over the later credit of the step, to strip the later of what comes out
-of the invariant with it.
+too. In
+
+  `{{ P }} <<{ ∀∀ db, kvDb db }>> e @@ ∅ <<{ ∃∃ y, β }>> {{ RET v; Q }}`
+
+the caller gives `P` at the call and `kvDb db`, whatever `db` is, at the step; it gets `β` back at
+the same step, and `Q` when `e` returns `v`. The caller may open any invariant for the step (`∅`
+names those that it may not open). `β` also has the later credit of the step (`£ 1`), to strip the
+later of what came out of the invariant with `kvDb`.
 
 `kvTxn t txn` says that the transaction `t` is open and is `txn`: what it has read, and what it
 will write. It belongs to the thread that builds the transaction, and is gone after a crash.
@@ -20,6 +26,7 @@ public import Perennial.GooseLang.CrashAdequacy
 public import Perennial.Ghost.GhostVar
 public import Perennial.Ghost.GhostMap
 public import Perennial.Golang.Defn.PostLang
+public import Perennial.ProgramLogic.AtomicFupd
 public import Wandler.Kv.Impl
 
 @[expose] public section
@@ -213,17 +220,18 @@ theorem wp_kvBegin (Φ : val → IProp GF) :
 /-- `Get(t, table, key)` returns what the key has at one step, after the database has committed
 some of the transactions in doubt, and the transaction notes it. Or it fails, and the transaction
 notes that. -/
-theorem wp_kvGet (t : w64) (table key : GoString) (txn : KvTxn) (Φ : val → IProp GF) :
-    ⊢ kvTxn t txn -∗
-      ((kvTxn t (txn.read (table, key) none) -∗ Φ (PairV #(go!"") #false)) ∧
-       (£ 1 -∗ |={E,∅}=> ∃ db, kvDb db ∗
-          ∀ db' : KvDb, ⌜db.Settles db'⌝ -∗ kvDb db' ={∅,E}=∗
-            kvTxn t (txn.read (table, key) (some (db'.store !! (table, key)))) -∗
-            Φ (PairV #((db'.store !! (table, key)).getD (go!""))
-              #((db'.store !! (table, key)).isSome)))) -∗
-      WP (ExternalOp kvExt.name "Get" (Val (PairV (PairV #t #table) #key))) @ s; E {{ Φ }} := by
+theorem wp_kvGet (t : w64) (table key : GoString) (txn : KvTxn) :
+    {{ kvTxn (GF := GF) t txn }}
+    <<{ ∀∀ db, kvDb db }>>
+      (ExternalOp kvExt.name "Get" (Val (PairV (PairV #t #table) #key))) @@ ∅
+    <<{ ∃∃ (db' : KvDb) (seen : Option (Option GoString)), £ 1 ∗ kvDb db' ∗
+        ⌜(seen = none ∧ db' = db) ∨
+          (db.Settles db' ∧ seen = some (db'.store !! (table, key)))⌝ }>>
+    {{ RET (PairV #(seen.join.getD (go!"")) #seen.join.isSome);
+       kvTxn t (txn.read (table, key) seen) }} := by
+  iintro %Φ Ht HAU
+  rw [Std.LawfulSet.diff_empty]
   iloeb as IH
-  iintro Ht HAU
   iapply wp_extStep "Get" (PairV (PairV #t #table) #key) Φ (by simp [val.isPanic])
   iintro %σ %opened %db Hheap Hl Hg
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
@@ -241,28 +249,18 @@ theorem wp_kvGet (t : w64) (table key : GoString) (txn : KvTxn) (Φ : val → IP
   obtain rfl := go.intoVal_inj (V := GoString) Hkey
   icases kvOwn_lookup _ _ _ _ $$ Hl Ht with %isOpen
   imod Hclose
-  rcases Hst with ⟨rfl, rfl, rfl⟩ | ⟨seen, ⟨rfl, rfl⟩ | ⟨settles, rfl⟩, rfl, rfl⟩
+  rcases Hst with ⟨rfl, rfl, rfl⟩ | ⟨seen, effect, rfl, rfl⟩
   · imodintro
     iframe Hheap Hl Hg
     iapply IH $$ Ht HAU
   · rw [KvOpen.change_of_open isOpen]
-    simp only [Option.join_none, Option.getD_none, Option.isSome_none]
-    imod kvOwn_update _ _ _ _ (txn.read (table, key) none) $$ Hl Ht with ⟨Hl, Ht⟩
-    imodintro
-    iframe Hheap Hl Hg
-    iapply wp_value'
-    icases HAU with ⟨HΦ, -⟩
-    iapply HΦ $$ Ht
-  · rw [KvOpen.change_of_open isOpen]
-    simp only [Option.join_some]
-    icases HAU with ⟨-, HAU⟩
-    imod HAU $$ Hlc with ⟨%db₁, Hs, Hdone⟩
+    imod HAU with ⟨%db₁, Hs, Hdone⟩
     icases kvHalf_agree _ _ _ $$ Hg Hs with %Heq
     subst Heq
     imod kvHalf_update _ _ _ db' $$ Hg Hs with ⟨Hg, Hs⟩
-    imod Hdone $$ %db' %settles Hs with HΦ
-    imod kvOwn_update _ _ _ _ (txn.read (table, key) (some (db'.store !! (table, key)))) $$ Hl Ht
-      with ⟨Hl, Ht⟩
+    imod Hdone $$ %db' %seen [$Hlc $Hs] with HΦ
+    · ipureintro; exact effect
+    imod kvOwn_update _ _ _ _ (txn.read (table, key) seen) $$ Hl Ht with ⟨Hl, Ht⟩
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
@@ -329,17 +327,21 @@ theorem wp_kvWrite (op : String) (v : val) (t : w64) (table key : GoString)
 transactions in doubt, it commits this one: every key that the transaction read has what the
 transaction saw, and the database writes. Or it fails, and the transaction is never committed. Or
 it does not know: then the transaction is in doubt, and has writes. -/
-theorem wp_kvCommit (t : w64) (txn : KvTxn) (Φ : val → IProp GF) :
-    ⊢ kvTxn t txn -∗
-      (£ 1 -∗ |={E,∅}=> ∃ db, kvDb db ∗
-        ((∀ settled : KvDb, ⌜db.Settles settled ∧ txn.Current settled.store⌝ -∗
-            kvDb { settled with store := txn.apply settled.store } ={∅,E}=∗ Φ #kvCommitted) ∧
-         (kvDb db ={∅,E}=∗ Φ #kvFailed) ∧
-         (∀ settled : KvDb, ⌜db.Settles settled ∧ txn.writes ≠ []⌝ -∗
-            kvDb { settled with inDoubt := settled.inDoubt ++ [txn] } ={∅,E}=∗ Φ #kvUnknown))) -∗
-      WP (ExternalOp kvExt.name "Commit" (Val #t)) @ s; E {{ Φ }} := by
+theorem wp_kvCommit (t : w64) (txn : KvTxn) :
+    {{ kvTxn (GF := GF) t txn }}
+    <<{ ∀∀ db, kvDb db }>>
+      (ExternalOp kvExt.name "Commit" (Val #t)) @@ ∅
+    <<{ ∃∃ (db' : KvDb) (result : w64), £ 1 ∗ kvDb db' ∗
+        ⌜(result = kvFailed ∧ db' = db) ∨
+          ∃ settled : KvDb, db.Settles settled ∧
+            ((result = kvCommitted ∧ txn.Current settled.store ∧
+                db' = { settled with store := txn.apply settled.store }) ∨
+             (result = kvUnknown ∧ txn.writes ≠ [] ∧
+                db' = { settled with inDoubt := settled.inDoubt ++ [txn] }))⌝ }>>
+    {{ RET #result; True }} := by
+  iintro %Φ Ht HAU
+  rw [Std.LawfulSet.diff_empty]
   iloeb as IH
-  iintro Ht HAU
   iapply wp_extStep "Commit" #t Φ (by simp)
   iintro %σ %opened %db Hheap Hl Hg
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
@@ -358,34 +360,34 @@ theorem wp_kvCommit (t : w64) (txn : KvTxn) (Φ : val → IProp GF) :
     iframe Hheap Hl Hg
     iapply IH $$ Ht HAU
   imod kvOwn_end _ _ _ _ $$ Hl Ht with Hl
-  imod HAU $$ Hlc with ⟨%db₁, Hs, Hdone⟩
+  imod HAU with ⟨%db₁, Hs, Hdone⟩
   icases kvHalf_agree _ _ _ $$ Hg Hs with %Heq
   subst Heq
+  imod kvHalf_update _ _ _ db' $$ Hg Hs with ⟨Hg, Hs⟩
   rcases Hst with ⟨rfl, rfl⟩ | ⟨txn', settled, isOpen', settles, Hst⟩
-  · icases Hdone with ⟨-, Hdone, -⟩
-    imod Hdone $$ Hs with HΦ
+  · imod Hdone $$ %db' %kvFailed [$Hlc $Hs] with HΦ
+    · ipureintro; exact .inl ⟨rfl, rfl⟩
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
+    iapply HΦ
+    itrivial
   obtain rfl : txn' = txn := Option.some.inj (isOpen'.symm.trans isOpen)
   rcases Hst with ⟨current, rfl, rfl⟩ | ⟨writes, rfl, rfl⟩
-  · icases Hdone with ⟨Hdone, -⟩
-    imod kvHalf_update _ _ _ { settled with store := txn'.apply settled.store } $$ Hg Hs
-      with ⟨Hg, Hs⟩
-    imod Hdone $$ %settled %(⟨settles, current⟩ : _ ∧ _) Hs with HΦ
+  · imod Hdone $$ %_ %kvCommitted [$Hlc $Hs] with HΦ
+    · ipureintro; exact .inr ⟨settled, settles, .inl ⟨rfl, current, rfl⟩⟩
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
-  · icases Hdone with ⟨-, -, Hdone⟩
-    imod kvHalf_update _ _ _ { settled with inDoubt := settled.inDoubt ++ [txn'] } $$ Hg Hs
-      with ⟨Hg, Hs⟩
-    imod Hdone $$ %settled %(⟨settles, writes⟩ : _ ∧ _) Hs with HΦ
+    iapply HΦ
+    itrivial
+  · imod Hdone $$ %_ %kvUnknown [$Hlc $Hs] with HΦ
+    · ipureintro; exact .inr ⟨settled, settles, .inr ⟨rfl, writes, rfl⟩⟩
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
+    iapply HΦ
+    itrivial
 
 /-- `Abort(t)` ends the transaction. -/
 theorem wp_kvAbort (t : w64) (txn : KvTxn) (Φ : val → IProp GF) :

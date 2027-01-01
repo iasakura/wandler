@@ -301,7 +301,8 @@ theorem App.wp_startCall [HasExt tcpExt] (requestId : ReqId) (call : Call)
       WP (ExternalOp dialExt.name "Dial" (Val #(call.address : GoString))) {{ Φ }} := by
   iintro #Hcalls #Happ Hleft HΦ
   iapply wp_dialDial
-  iintro -
+  rw [Std.LawfulSet.diff_empty]
+  inext
   unfold callsInv
   imod inv_acc (E := ⊤) (N := callN) (fun _ _ => CoPset.mem_full) $$ Hcalls with ⟨>Hbody, Hclose⟩
   unfold callsBody
@@ -310,8 +311,12 @@ theorem App.wp_startCall [HasExt tcpExt] (requestId : ReqId) (call : Call)
   iintro Hmask
   iexists dialed
   iframe Hdial
-  isplit
-  · iintro Hdial
+  iintro %c %ok ⟨-, Hdial⟩
+  cases ok with
+  | false =>
+    rw [ite_eq_right (by decide)]
+    icases Hdial with ⟨%zero, Hdial⟩
+    subst zero
     imod Hmask
     imod (App.withCalls initial step procedure).commit names.app appN_sub_call requestId
       (.start call) next ⟨value, calls⟩ ⟨value, calls⟩ .failed .noConnection
@@ -323,10 +328,12 @@ theorem App.wp_startCall [HasExt tcpExt] (requestId : ReqId) (call : Call)
       unfold App.modelState
       iframe Hdial Hstate Hown HM
       ipureintro; exact agree
-    imodintro
+    iintro !> -
     icases HΦ with ⟨HΦ, -⟩
     iapply HΦ $$ Hleft
-  · iintro %c %fresh Hdial
+  | true =>
+    rw [ite_eq_left rfl]
+    icases Hdial with ⟨%fresh, Hdial⟩
     obtain ⟨unknown, agree⟩ := agree.dial fresh call
     imod Hmask
     imod Perennial.ghost_map_insert (dialConn GF c) (⟨calls.length, call, [], []⟩ : CallProgress)
@@ -341,7 +348,7 @@ theorem App.wp_startCall [HasExt tcpExt] (requestId : ReqId) (call : Call)
       unfold App.modelState
       iframe Hdial Hstate Hown HM
       ipureintro; exact agree
-    imodintro
+    iintro !> -
     icases HΦ with ⟨-, HΦ⟩
     unfold onCall
     iapply HΦ $$ Hcall Hleft
@@ -356,7 +363,8 @@ theorem wp_receiveCall (c max : w64) (call : Call) (number : Nat) (sent received
       WP (ExternalOp dialExt.name "Read" (Val (PairV #c #max))) {{ Φ }} := by
   iintro #Hcalls Hcall HΦ
   iapply wp_dialRead
-  iintro -
+  rw [Std.LawfulSet.diff_empty]
+  inext
   unfold callsInv onCall
   imod inv_acc (E := ⊤) (N := callN) (fun _ _ => CoPset.mem_full) $$ Hcalls with ⟨>Hbody, Hclose⟩
   unfold callsBody
@@ -365,18 +373,24 @@ theorem wp_receiveCall (c max : w64) (call : Call) (number : Nat) (sent received
   iintro Hmask
   iexists dialed
   iframe Hdial
-  isplit
-  · iintro Hdial
+  iintro %data %ok ⟨-, Hdial⟩
+  cases ok with
+  | false =>
+    rw [ite_eq_right (by decide)]
+    icases Hdial with ⟨%nothing, Hdial⟩
+    subst nothing
     imod Hmask
     imod Hclose $$ [Hdial Hstate Hown HM] with -
     · inext
       iexists value, calls, dialed, unfinished
       iframe Hdial Hstate Hown HM
       ipureintro; exact agree
-    imodintro
+    iintro !> -
     icases HΦ with ⟨HΦ, -⟩
     iapply HΦ $$ Hcall
-  · iintro %data %got Hdial
+  | true =>
+    rw [ite_eq_left rfl]
+    icases Hdial with ⟨%got, Hdial⟩
     icases Perennial.ghost_map_lookup $$ HM Hcall with %here
     imod Hmask
     imod Perennial.ghost_map_update (⟨number, call, sent, received ++ data⟩ : CallProgress)
@@ -386,7 +400,7 @@ theorem wp_receiveCall (c max : w64) (call : Call) (number : Nat) (sent received
       iexists value, calls, dialed ++ [.recv (dialConn GF c) data], _
       iframe Hdial Hstate Hown HM
       ipureintro; exact agree.recv here data (agree.sent_prefix here)
-    imodintro
+    iintro !> -
     icases HΦ with ⟨-, HΦ⟩
     iapply HΦ $$ %data %(⟨got.1, got.2.1⟩ : _ ∧ _) Hcall
 
@@ -451,7 +465,8 @@ theorem wp_closeCall (c : w64) (Φ : val → IProp GF) :
       WP (ExternalOp dialExt.name "Close" (Val #c)) {{ Φ }} := by
   iintro #Hcalls HΦ
   iapply wp_dialClose
-  iintro -
+  rw [Std.LawfulSet.diff_empty]
+  inext
   unfold callsInv
   imod inv_acc (E := ⊤) (N := callN) (fun _ _ => CoPset.mem_full) $$ Hcalls with ⟨>Hbody, Hclose⟩
   unfold callsBody
@@ -460,7 +475,7 @@ theorem wp_closeCall (c : w64) (Φ : val → IProp GF) :
   iintro Hmask
   iexists dialed
   iframe Hdial
-  iintro Hdial
+  iintro ⟨-, Hdial⟩
   imod Hmask
   imod Hclose $$ [Hdial Hstate Hown HM] with -
   · inext
@@ -470,7 +485,7 @@ theorem wp_closeCall (c : w64) (Φ : val → IProp GF) :
     split
     · exact agree.close _
     · exact agree
-  imodintro
+  iintro !> -
   iexact HΦ
 
 end operations
