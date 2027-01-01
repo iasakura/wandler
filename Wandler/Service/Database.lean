@@ -66,60 +66,69 @@ def CommitsOwn (Stores : KvStore → State → Prop) (txn : KvTxn) (action : Act
 
 /-- What the invariant keeps of a transaction in doubt: some request has an action of the
 application itself left that the model takes if the database commits the transaction. -/
-def ownInDoubt (Stores : KvStore → State → Prop) (txn : KvTxn) : IProp GF :=
+def ownInDoubt (Stores : KvStore → State → Prop)
+    (environment : WithCalls State → WithCalls State → Prop) (txn : KvTxn) : IProp GF :=
   iprop(∃ (requestId : ReqId) (action : Action)
       (next : CallResult Result → Procedure (CallAction Action) (CallResult Result))
       (result : Result),
-    (App.withCalls initial step procedure).remaining names.app requestId
+    (App.withCalls initial step procedure environment).remaining names.app requestId
       (.perform (.own action) next) ∗
     ⌜CommitsOwn step Stores txn action result⌝)
 
 /-- What the invariant of the database holds: the database is `db`, the application itself is in
 the state `value`, `Stores` holds of what the database holds and `value`, and each transaction in
 doubt has its action left. -/
-def ownStored (Stores : KvStore → State → Prop) : IProp GF :=
+def ownStored (Stores : KvStore → State → Prop)
+    (environment : WithCalls State → WithCalls State → Prop) : IProp GF :=
   iprop(∃ (db : KvDb) (value : State),
     kvDb db ∗ ownState names value ∗ ⌜Stores db.store value⌝ ∗
-    [∗list] txn ∈ db.inDoubt, ownInDoubt initial step procedure names Stores txn)
+    [∗list] txn ∈ db.inDoubt, ownInDoubt initial step procedure names Stores environment txn)
 
 omit [GooseSemantics] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] go_gctx
   [go.IntoValInj GoString] [go.IntoValInj w64] [Pos.Countable State] in
-theorem ownInDoubt_iff (Stores : KvStore → State → Prop) (txn : KvTxn) :
-    ownInDoubt (GF := GF) initial step procedure names Stores txn ⊣⊢
+theorem ownInDoubt_iff (Stores : KvStore → State → Prop)
+    (environment : WithCalls State → WithCalls State → Prop) (txn : KvTxn) :
+    ownInDoubt (GF := GF) initial step procedure names Stores environment txn ⊣⊢
       iprop(∃ (requestId : ReqId) (action : Action)
           (next : CallResult Result → Procedure (CallAction Action) (CallResult Result))
           (result : Result),
-        (App.withCalls initial step procedure).remaining names.app requestId
+        (App.withCalls initial step procedure environment).remaining names.app requestId
           (.perform (.own action) next) ∗
         ⌜CommitsOwn step Stores txn action result⌝) := .rfl
 
-instance ownInDoubt_timeless (Stores : KvStore → State → Prop) (txn : KvTxn) :
-    Timeless (ownInDoubt (GF := GF) initial step procedure names Stores txn) := by
+instance ownInDoubt_timeless (Stores : KvStore → State → Prop)
+    (environment : WithCalls State → WithCalls State → Prop) (txn : KvTxn) :
+    Timeless (ownInDoubt (GF := GF) initial step procedure names Stores environment txn) := by
   unfold ownInDoubt App.remaining; infer_instance
 
-instance ownStored_timeless (Stores : KvStore → State → Prop) :
-    Timeless (ownStored (GF := GF) initial step procedure names Stores) := by
+instance ownStored_timeless (Stores : KvStore → State → Prop)
+    (environment : WithCalls State → WithCalls State → Prop) :
+    Timeless (ownStored (GF := GF) initial step procedure names Stores environment) := by
   unfold ownStored ownState; infer_instance
 
 /-- The state of the application itself is in the database: at any moment, `Stores` holds of what
 the database holds and the state of the application itself. -/
-def ownInDatabase (Stores : KvStore → State → Prop) : IProp GF :=
-  inv kvN (ownStored initial step procedure names Stores)
+def ownInDatabase (Stores : KvStore → State → Prop)
+    (environment : WithCalls State → WithCalls State → Prop := fun _ _ => False) : IProp GF :=
+  inv kvN (ownStored initial step procedure names Stores environment)
 
-instance ownInDatabase_persistent (Stores : KvStore → State → Prop) :
-    Persistent (ownInDatabase (GF := GF) initial step procedure names Stores) := by
+instance ownInDatabase_persistent (Stores : KvStore → State → Prop)
+    (environment : WithCalls State → WithCalls State → Prop) :
+    Persistent (ownInDatabase (GF := GF) initial step procedure names Stores environment) := by
   unfold ownInDatabase; infer_instance
 
 omit [HasExt tcpExt] [HasExt dialExt] [go.IntoValInj GoString] [go.IntoValInj w64] in
 /-- When the nodes first start, the database holds `store`, no transaction is in doubt, and the
 application itself is in its initial state. -/
-theorem ownInDatabase_alloc (Stores : KvStore → State → Prop) (store : KvStore)
+theorem ownInDatabase_alloc (Stores : KvStore → State → Prop)
+    (environment : WithCalls State → WithCalls State → Prop) (store : KvStore)
     (stores : Stores store initial) :
     ⊢ kvDb (GF := GF) { store := store } -∗ ownState names initial ={⊤}=∗
-      ownInDatabase initial step procedure names Stores := by
+      ownInDatabase initial step procedure names Stores environment := by
   iintro Hs Hown
   unfold ownInDatabase
-  iapply inv_alloc kvN ⊤ (ownStored (GF := GF) initial step procedure names Stores) $$ [Hs Hown]
+  iapply inv_alloc kvN ⊤ (ownStored (GF := GF) initial step procedure names Stores environment)
+    $$ [Hs Hown]
   inext
   unfold ownStored
   iexists { store := store }, initial
@@ -132,6 +141,7 @@ theorem ownInDatabase_alloc (Stores : KvStore → State → Prop) (store : KvSto
 /-! ## Actions -/
 
 variable {initial step procedure}
+variable {environment : WithCalls State → WithCalls State → Prop}
 
 omit [HasExt kvExt] [go.IntoValInj GoString] [go.IntoValInj w64] in
 /-- `App.commitOwn`, while other invariants are open. -/
@@ -140,12 +150,13 @@ theorem App.commitOwnIn {mask : CoPset} (maskHasCalls : ↑callN ⊆ mask)
     (next : CallResult Result → Procedure (CallAction Action) (CallResult Result))
     (stateBefore stateAfter : State) (result : Result)
     (allowed : step stateBefore action result stateAfter) :
-    ⊢ callsInv (GF := GF) State names -∗ (App.withCalls initial step procedure).isApp names.app -∗
+    ⊢ callsInv (GF := GF) State names -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗
       ownState names stateBefore -∗
-      (App.withCalls initial step procedure).remaining names.app requestId
+      (App.withCalls initial step procedure environment).remaining names.app requestId
         (.perform (.own action) next) ={mask}=∗
       ownState names stateAfter ∗
-      (App.withCalls initial step procedure).remaining names.app requestId
+      (App.withCalls initial step procedure environment).remaining names.app requestId
         (next (.own result)) := by
   iintro #Hcalls #Happ Hown Hleft
   unfold callsInv
@@ -155,7 +166,7 @@ theorem App.commitOwnIn {mask : CoPset} (maskHasCalls : ↑callN ⊆ mask)
   icases ghostVar_agree _ _ _ _ _ $$ Hown Hown' with %same
   subst same
   imod ghostVar_update_halves stateAfter _ _ _ $$ Hown Hown' with ⟨Hown, Hown'⟩
-  imod (App.withCalls initial step procedure).commit names.app maskHasApp requestId
+  imod (App.withCalls initial step procedure environment).commit names.app maskHasApp requestId
     (.own action) next ⟨stateBefore, calls⟩ ⟨stateAfter, calls⟩ (.own result) (.own allowed)
     $$ Happ [Hstate] Hleft with ⟨Hstate, Hleft⟩
   · unfold App.modelState; iexact Hstate
@@ -173,11 +184,14 @@ omit [HasExt kvExt] [go.IntoValInj GoString] [go.IntoValInj w64] in
 theorem App.settleOwn (Stores : KvStore → State → Prop) {mask : CoPset}
     (maskHasCalls : ↑callN ⊆ mask) (maskHasApp : ↑appN ⊆ mask ∖ ↑callN) {db db' : KvDb}
     (settles : db.Settles db') (value : State) (stores : Stores db.store value) :
-    ⊢ callsInv (GF := GF) State names -∗ (App.withCalls initial step procedure).isApp names.app -∗
+    ⊢ callsInv (GF := GF) State names -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗
       ownState names value -∗
-      ([∗list] txn ∈ db.inDoubt, ownInDoubt initial step procedure names Stores txn) ={mask}=∗
+      ([∗list] txn ∈ db.inDoubt,
+        ownInDoubt initial step procedure names Stores environment txn) ={mask}=∗
       ∃ value' : State, ownState names value' ∗ ⌜Stores db'.store value'⌝ ∗
-        [∗list] txn ∈ db'.inDoubt, ownInDoubt initial step procedure names Stores txn := by
+        [∗list] txn ∈ db'.inDoubt, ownInDoubt initial step procedure names Stores environment txn
+          := by
   induction settles generalizing value with
   | none db =>
     iintro - - Hown Hdoubt
@@ -189,7 +203,7 @@ theorem App.settleOwn (Stores : KvStore → State → Prop) {mask : CoPset}
     iintro #Hcalls #Happ Hown Hdoubt
     icases BigSepL.bigSepL_append.1 $$ Hdoubt with ⟨Hbefore, Hrest⟩
     icases BigSepL.bigSepL_cons.1 $$ Hrest with ⟨Htxn, Hafter⟩
-    icases (ownInDoubt_iff initial step procedure names Stores txn).mp $$ Htxn
+    icases (ownInDoubt_iff initial step procedure names Stores environment txn).mp $$ Htxn
       with ⟨%requestId, %action, %next, %result, Hleft, %commits⟩
     obtain ⟨valueAfter, allowed, storesAfter⟩ := commits store value stores current
     imod App.commitOwnIn names maskHasCalls maskHasApp requestId action next value valueAfter
@@ -204,11 +218,12 @@ model takes it with the result `refused`, and stays as it is. -/
 theorem App.refuseOwn (Stores : KvStore → State → Prop) (requestId : ReqId) (action : Action)
     (next : CallResult Result → Procedure (CallAction Action) (CallResult Result))
     (refused : Result) (refuses : ∀ value : State, step value action refused value) :
-    ⊢ ownInDatabase (GF := GF) initial step procedure names Stores -∗ callsInv State names -∗
-      (App.withCalls initial step procedure).isApp names.app -∗
-      (App.withCalls initial step procedure).remaining names.app requestId
+    ⊢ ownInDatabase (GF := GF) initial step procedure names Stores environment -∗
+      callsInv State names -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗
+      (App.withCalls initial step procedure environment).remaining names.app requestId
         (.perform (.own action) next) ={⊤}=∗
-      (App.withCalls initial step procedure).remaining names.app requestId
+      (App.withCalls initial step procedure environment).remaining names.app requestId
         (next (.own refused)) := by
   iintro #Hdb #Hcalls #Happ Hleft
   unfold ownInDatabase
@@ -229,8 +244,8 @@ theorem App.refuseOwn (Stores : KvStore → State → Prop) (requestId : ReqId) 
 says what follows from it. -/
 theorem App.wp_getOwnTxn (Stores : KvStore → State → Prop) (t : w64) (table key : GoString)
     (txn : KvTxn) (Φ : val → IProp GF) :
-    ⊢ ownInDatabase initial step procedure names Stores -∗ callsInv State names -∗
-      (App.withCalls initial step procedure).isApp names.app -∗ kvTxn t txn -∗
+    ⊢ ownInDatabase initial step procedure names Stores environment -∗ callsInv State names -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗ kvTxn t txn -∗
       (∀ seen : Option (Option GoString), kvTxn t (txn.read (table, key) seen) -∗
         Φ (PairV #(seen.join.getD (go!"")) #seen.join.isSome)) -∗
       WP (ExternalOp kvExt.name "Get" (Val (PairV (PairV #t #table) #key))) {{ Φ }} := by
@@ -271,13 +286,13 @@ theorem App.wp_commitOwnTxn (Stores : KvStore → State → Prop) (requestId : R
     (commits : CommitsOwn step Stores txn action result)
     (refuses : ∀ value : State, step value action refused value)
     (Φ : val → IProp GF) :
-    ⊢ ownInDatabase initial step procedure names Stores -∗ callsInv State names -∗
-      (App.withCalls initial step procedure).isApp names.app -∗ kvTxn t txn -∗
-      (App.withCalls initial step procedure).remaining names.app requestId
+    ⊢ ownInDatabase initial step procedure names Stores environment -∗ callsInv State names -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗ kvTxn t txn -∗
+      (App.withCalls initial step procedure environment).remaining names.app requestId
         (.perform (.own action) next) -∗
-      (((App.withCalls initial step procedure).remaining names.app requestId
+      (((App.withCalls initial step procedure environment).remaining names.app requestId
             (next (.own result)) -∗ Φ #kvCommitted) ∧
-       ((App.withCalls initial step procedure).remaining names.app requestId
+       ((App.withCalls initial step procedure environment).remaining names.app requestId
             (next (.own refused)) -∗ Φ #kvFailed) ∧
        Φ #kvUnknown) -∗
       WP (ExternalOp kvExt.name "Commit" (Val #t)) {{ Φ }} := by
@@ -333,7 +348,7 @@ theorem App.wp_commitOwnTxn (Stores : KvStore → State → Prop) (requestId : R
       · ipureintro; exact stores'
       iapply BigSepL.bigSepL_snoc.2
       iframe Hdoubt
-      iapply (ownInDoubt_iff initial step procedure names Stores txn).mpr
+      iapply (ownInDoubt_iff initial step procedure names Stores environment txn).mpr
       iexists requestId, action, next, result
       iframe Hleft
       ipureintro; exact commits

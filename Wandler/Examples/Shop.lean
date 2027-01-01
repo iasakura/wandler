@@ -1,0 +1,355 @@
+/-
+The model of an example application: a shop that several tenants share, with orders that another
+server, the payment provider, is asked to charge.
+
+    POST /login/USER     the body is the password; the response sets the cookie `token`
+    POST /logout         ends the session
+    PUT  /orders/KEY     places the order KEY; the body is the amount
+    GET  /orders/KEY     the state of the order and its amount
+    GET  /healthz        200 or 503: whether a load balancer should send requests here
+
+A user belongs to a tenant, and sees the orders of that tenant only. The client chooses KEY. If it
+gets no answer, or `pending`, it sends the same `PUT` again: the same key is the same order, which
+has one amount and is settled once.
+
+A `PUT` takes up to three steps: it places the order, asks the provider, and settles the order with
+the provider's answer. Each step is atomic, and other requests act between them. If the server stops
+in between, the order stays placed, and a later `PUT` with the same key goes on with it.
+
+A session ends with a logout, or with time. A login says when the session will be over, by the clock of
+the node that handles it, and every node compares that with its own clock. The clocks may disagree, be
+wrong and go back: the model promises nothing of them. So that all nodes agree in the end, the first
+node that finds a session over ends it for all. Each answer says in the field `shop-time` what the
+clock of the node showed.
+
+This file is the whole model, and has no proofs. What clients and the provider can rely on is stated
+in `Wandler/Examples/ShopHistory.lean`.
+-/
+module
+
+public import Perennial.Std.GMap
+public import Wandler.App.Calls
+public import Wandler.App.Routes
+public import Wandler.Http.Request
+
+@[expose] public section
+
+noncomputable section
+
+namespace Wandler.Shop
+
+open Perennial
+
+abbrev UserName : Type := Bytes
+abbrev Password : Type := Bytes
+abbrev Token : Type := Bytes
+abbrev TenantName : Type := Bytes
+abbrev OrderKey : Type := Bytes
+abbrev Amount : Type := Bytes
+
+/-- A time, as the clock of a node shows it: the seconds since the start of 1970. -/
+abbrev Seconds : Type := Nat
+
+/-! ## The state -/
+
+inductive Session where
+  /-- `user` has logged in. The session is over for a node whose clock shows `ends` or later. -/
+  | of (user : UserName) (ends : Seconds)
+  /-- The user logged out, or some node found that the session was over. The shop keeps the token, so
+  that it does not issue it again. -/
+  | ended
+
+inductive Outcome where
+  | paid
+  | declined
+
+inductive OrderState where
+  /-- The shop does not know what the provider did with the order, if it was asked at all. -/
+  | placed
+  | settled (outcome : Outcome)
+
+structure Order where
+  amount : Amount
+  state : OrderState
+
+/-- What requests change. A token that `sessions` does not have was never issued. -/
+structure State where
+  sessions : GMap Token Session := ∅
+  orders : GMap (TenantName × OrderKey) Order := ∅
+
+/-- What no request changes. -/
+structure Settings where
+  /-- Those who have no password cannot log in. -/
+  passwordOf : UserName → Option Password
+  tenantOf : UserName → Option TenantName
+  /-- How long a session lasts, in seconds. -/
+  lifetime : Nat
+
+/-- The tenant of the user who has the session `token`, if there is one that is not over at the time
+`now`. -/
+def State.tenantOf (settings : Settings) (state : State) (token : Token) (now : Seconds) :
+    Option TenantName :=
+  match state.sessions !! token with
+  | some (.of user ends) => if now < ends then settings.tenantOf user else none
+  | _ => none
+
+/-! ## The actions -/
+
+/-- What a request does. `now` is what the clock of its node has shown to the request. -/
+inductive Action where
+  /-- Read the clock of the node. -/
+  | clock
+  | login (user : UserName) (password : Password) (now : Seconds)
+  | logout (token : Token) (now : Seconds)
+  | place (token : Token) (key : OrderKey) (amount : Amount) (now : Seconds)
+  /-- The provider has said that the order `key` of `tenant` is `outcome`. -/
+  | settle (tenant : TenantName) (key : OrderKey) (outcome : Outcome)
+  | read (token : Token) (key : OrderKey) (now : Seconds)
+  /-- A load balancer asks whether to send requests here. -/
+  | health
+
+inductive Result where
+  | time (now : Seconds)
+  | issued (token : Token)
+  | loggedOut
+  /-- The order is placed and not settled: ask the provider. It is an order of `tenant`. -/
+  | charge (tenant : TenantName)
+  | settled (outcome : Outcome)
+  /-- There is an order with this key and another amount. -/
+  | conflict
+  | order (order : Order)
+  | missing
+  | refused
+  | healthy
+  /-- The database has failed, or the server is about to end. -/
+  | unavailable
+
+/-- Who may not do what: the reasons for the result `refused`. Another one is that the session is over
+(`Step.expired`). Then the action does something. -/
+def Refuses (settings : Settings) (state : State) : Action → Prop
+  | .login user password _ => settings.passwordOf user ≠ some password
+  | .logout token _ =>
+    ∀ (user : UserName) (ends : Seconds), state.sessions !! token ≠ some (.of user ends)
+  | .place token _ _ now | .read token _ now =>
+    ∀ (user : UserName) (ends : Seconds), state.sessions !! token = some (.of user ends) →
+      now < ends ∧ settings.tenantOf user = none
+  | .clock | .settle _ _ _ | .health => False
+
+/-- The session that an action uses, and the time at which it does. -/
+def Action.session : Action → Option (Token × Seconds)
+  | .logout token now | .place token _ _ now | .read token _ now => some (token, now)
+  | .clock | .login _ _ _ | .settle _ _ _ | .health => none
+
+/-- What the actions do in the state `state`. Three results are for the server to choose: what the
+clock shows, which token `login` issues, of those that were never issued, and when an action is
+`unavailable`. So `health` may have either of its results at any time. -/
+inductive Step (settings : Settings) (state : State) :
+    (action : Action) → (result : Result) → (stateAfter : State) → Prop
+  | clock {now : Seconds} : Step settings state .clock (.time now) state
+  | login {user : UserName} {password : Password} {token : Token} {now : Seconds} :
+      settings.passwordOf user = some password → state.sessions !! token = none →
+      Step settings state (.login user password now) (.issued token)
+        { state with sessions := <[token := .of user (now + settings.lifetime)]> state.sessions }
+  | logout {token : Token} {user : UserName} {ends now : Seconds} :
+      state.sessions !! token = some (.of user ends) → now < ends →
+      Step settings state (.logout token now) .loggedOut
+        { state with sessions := <[token := .ended]> state.sessions }
+  /-- The session is over by the clock of this node. From now on it is over for every node. -/
+  | expired {action : Action} {token : Token} {user : UserName} {ends now : Seconds} :
+      action.session = some (token, now) →
+      state.sessions !! token = some (.of user ends) → ends ≤ now →
+      Step settings state action .refused
+        { state with sessions := <[token := .ended]> state.sessions }
+  /-- The first `PUT` with this key. -/
+  | place {token : Token} {key : OrderKey} {amount : Amount} {tenant : TenantName}
+      {now : Seconds} :
+      state.tenantOf settings token now = some tenant → state.orders !! (tenant, key) = none →
+      Step settings state (.place token key amount now) (.charge tenant)
+        { state with orders := <[(tenant, key) := ⟨amount, .placed⟩]> state.orders }
+  /-- The same `PUT` again, before the order is settled. -/
+  | placeAgain {token : Token} {key : OrderKey} {amount : Amount} {tenant : TenantName}
+      {now : Seconds} :
+      state.tenantOf settings token now = some tenant →
+      state.orders !! (tenant, key) = some ⟨amount, .placed⟩ →
+      Step settings state (.place token key amount now) (.charge tenant) state
+  | placeSettled {token : Token} {key : OrderKey} {amount : Amount} {tenant : TenantName}
+      {outcome : Outcome} {now : Seconds} :
+      state.tenantOf settings token now = some tenant →
+      state.orders !! (tenant, key) = some ⟨amount, .settled outcome⟩ →
+      Step settings state (.place token key amount now) (.settled outcome) state
+  | placeConflict {token : Token} {key : OrderKey} {amount : Amount} {tenant : TenantName}
+      {order : Order} {now : Seconds} :
+      state.tenantOf settings token now = some tenant →
+      state.orders !! (tenant, key) = some order → order.amount ≠ amount →
+      Step settings state (.place token key amount now) .conflict state
+  | settle {tenant : TenantName} {key : OrderKey} {amount : Amount} {outcome : Outcome} :
+      state.orders !! (tenant, key) = some ⟨amount, .placed⟩ →
+      Step settings state (.settle tenant key outcome) (.settled outcome)
+        { state with orders := <[(tenant, key) := ⟨amount, .settled outcome⟩]> state.orders }
+  /-- Another request has settled the order. Its `outcome` stays, whatever the `other` is. -/
+  | settleAgain {tenant : TenantName} {key : OrderKey} {amount : Amount}
+      {outcome other : Outcome} :
+      state.orders !! (tenant, key) = some ⟨amount, .settled outcome⟩ →
+      Step settings state (.settle tenant key other) (.settled outcome) state
+  | read {token : Token} {key : OrderKey} {tenant : TenantName} {order : Order} {now : Seconds} :
+      state.tenantOf settings token now = some tenant → state.orders !! (tenant, key) = some order →
+      Step settings state (.read token key now) (.order order) state
+  | readMissing {token : Token} {key : OrderKey} {tenant : TenantName} {now : Seconds} :
+      state.tenantOf settings token now = some tenant → state.orders !! (tenant, key) = none →
+      Step settings state (.read token key now) .missing state
+  | health : Step settings state .health .healthy state
+  | refused {action : Action} :
+      Refuses settings state action → Step settings state action .refused state
+  | unavailable {action : Action} : Step settings state action .unavailable state
+
+/-! ## The provider -/
+
+def Outcome.text : Outcome → Bytes
+  | .paid => ascii "paid"
+  | .declined => ascii "declined"
+
+/-- The line that says it, from the provider to the shop and from the shop to the client. -/
+def Outcome.line (outcome : Outcome) : Bytes := outcome.text ++ ascii "\n"
+
+/-- What the provider has said, if the shop understands it. -/
+def outcomeOf (answer : Bytes) : Option Outcome :=
+  if answer = Outcome.paid.line then some .paid
+  else if answer = Outcome.declined.line then some .declined
+  else none
+
+/-- To ask the provider for the order `key` of `tenant` is to send it the line
+`charge TENANT KEY AMOUNT`, at the address `provider`. However often it gets the line, it should
+charge the order once. -/
+def chargeCall (provider : Bytes) (tenant : TenantName) (key : OrderKey) (amount : Amount) :
+    Call where
+  address := provider
+  message := ascii "charge " ++ tenant ++ ascii " " ++ key ++ ascii " " ++ amount ++ ascii "\n"
+
+/-! ## The responses -/
+
+/-- The cookie that a login sets. -/
+def sessionCookie (token : Token) : Field :=
+  ⟨ascii "set-cookie", ascii "token=" ++ token ++ ascii "; Path=/; HttpOnly; SameSite=Strict"⟩
+
+def OrderState.text : OrderState → Bytes
+  | .placed => ascii "placed"
+  | .settled outcome => outcome.text
+
+/-- What a `GET` shows of an order, `STATE AMOUNT`. -/
+def Order.line (order : Order) : Bytes :=
+  order.state.text ++ ascii " " ++ order.amount ++ ascii "\n"
+
+/-- What the response to a request says of its last result. -/
+def Result.response : Result → Response
+  | .issued token =>
+    { status := 200, fields := [sessionCookie token], body := ascii "Logged in\n" }
+  | .loggedOut => { status := 200, body := ascii "Logged out\n" }
+  | .charge _ => { status := 202, body := ascii "pending\n" }
+  | .settled .paid => { status := 200, body := Outcome.paid.line }
+  | .settled .declined => { status := 402, body := Outcome.declined.line }
+  | .conflict => { status := 409, body := ascii "Conflict\n" }
+  | .order found => { status := 200, body := found.line }
+  | .missing => { status := 404, body := ascii "Not Found\n" }
+  | .refused => { status := 403, body := ascii "Forbidden\n" }
+  | .healthy => { status := 200, body := ascii "OK\n" }
+  | .time _ | .unavailable => { status := 503, body := ascii "Service Unavailable\n" }
+
+/-- What the clock of the node showed. -/
+def timeField (now : Seconds) : Field := ⟨ascii "shop-time", Bytes.ofNat now⟩
+
+/-- The response to a request that has read `now` on the clock, and whose last action had this
+result. -/
+def Result.responseAt (result : Result) (now : Seconds) : Response :=
+  { result.response with fields := timeField now :: result.response.fields }
+
+def badRequest : Response := { status := 400, body := ascii "Bad Request\n" }
+
+/-! ## What a request does -/
+
+def tokenOf (request : Request) : Token := request.cookie (ascii "token")
+
+/-- 1 to 64 letters, digits, `-` and `_`. -/
+def IsKey (key : OrderKey) : Prop :=
+  1 ≤ key.length ∧ key.length ≤ 64 ∧
+    ∀ byte ∈ key, Byte.isAlpha byte ∨ Byte.isDigit byte ∨ byte ∈ ascii "-_"
+
+/-- 1 to 18 digits. -/
+def IsAmount (amount : Amount) : Prop :=
+  1 ≤ amount.length ∧ amount.length ≤ 18 ∧ ∀ byte ∈ amount, Byte.isDigit byte
+
+instance (key : OrderKey) : Decidable (IsKey key) := by unfold IsKey; infer_instance
+instance (amount : Amount) : Decidable (IsAmount amount) := by unfold IsAmount; infer_instance
+
+/-- Its actions are those of the shop itself, and the parts of a call to the provider. -/
+abbrev ShopProcedure : Type := Procedure (CallAction Action) (CallResult Result)
+
+/-- Act once, and go on with the result. -/
+def act (action : Action) (next : Result → ShopProcedure) : ShopProcedure :=
+  .perform (.own action) fun
+    | .own result => next result
+    | _ => .respond Result.unavailable.response
+
+/-- Read the clock, and go on with what it shows. -/
+def atTime (next : Seconds → ShopProcedure) : ShopProcedure :=
+  act .clock fun
+    | .time now => next now
+    | _ => .respond Result.unavailable.response
+
+/-- Act, at the time `now`, and answer with the result. -/
+def answer (now : Seconds) (action : Action) : ShopProcedure :=
+  act action fun result => .respond (result.responseAt now)
+
+/-- Read the clock, act once, and answer with the result. -/
+def actOnce (action : Seconds → Action) : ShopProcedure := atTime fun now => answer now (action now)
+
+/-- The last step of a `PUT`, with the answer of the provider. Without one that the shop understands,
+the order stays placed. -/
+def settleProcedure (now : Seconds) (tenant : TenantName) (key : OrderKey)
+    (providerAnswer : Option Bytes) : ShopProcedure :=
+  match providerAnswer.bind outcomeOf with
+  | some outcome => answer now (.settle tenant key outcome)
+  | none => .respond ((Result.charge tenant).responseAt now)
+
+/-- A `PUT`: read the clock, place the order, ask the provider, settle the order. -/
+def placeProcedure (provider : Bytes) (token : Token) (key : OrderKey) (amount : Amount) :
+    ShopProcedure :=
+  atTime fun now => act (.place token key amount now) fun
+    | .charge tenant =>
+      .ask (chargeCall provider tenant key amount) (settleProcedure now tenant key)
+    | result => .respond (result.responseAt now)
+
+/-- A request without a token does nothing. -/
+def withToken (request : Request) (procedure : Token → ShopProcedure) : ShopProcedure :=
+  if tokenOf request = [] then .respond Result.refused.response else procedure (tokenOf request)
+
+/-- The routes of the shop, and what each does. -/
+def routes (provider : Bytes) :
+    List (Route (RouteProcedure (CallAction Action) (CallResult Result))) :=
+  [ { method := ascii "POST"
+      pattern := [.constant (ascii "login"), .named (ascii "user")]
+      handler := fun request values =>
+        actOnce (.login (segmentOf values (ascii "user")) request.body ·) },
+    { method := ascii "POST"
+      pattern := [.constant (ascii "logout")]
+      handler := fun request _ => withToken request fun token => actOnce (.logout token ·) },
+    { method := ascii "PUT"
+      pattern := [.constant (ascii "orders"), .named (ascii "key")]
+      handler := fun request values => withToken request fun token =>
+        let key := segmentOf values (ascii "key")
+        if IsKey key ∧ IsAmount request.body then placeProcedure provider token key request.body
+        else .respond badRequest },
+    { method := ascii "GET"
+      pattern := [.constant (ascii "orders"), .named (ascii "key")]
+      handler := fun request values => withToken request fun token =>
+        let key := segmentOf values (ascii "key")
+        if IsKey key then actOnce (.read token key ·) else .respond badRequest },
+    { method := ascii "GET"
+      pattern := [.constant (ascii "healthz")]
+      handler := fun _ _ => actOnce fun _ => .health } ]
+
+/-- The shop, which asks the payment provider at the address `provider`. At first it is in the state
+`initial`, without sessions and orders if nothing else is said. -/
+abbrev app (settings : Settings) (provider : Bytes) (initial : State := {}) : App :=
+  App.withCalls initial (Step settings) (routedProcedure (routes provider))
+
+end Wandler.Shop

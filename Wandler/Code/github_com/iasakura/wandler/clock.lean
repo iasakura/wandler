@@ -30,6 +30,9 @@ attribute [irreducible] Clock.ty
 noncomputable def New [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/clock.New"
 
+noncomputable def Unix [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/clock.Unix"
+
 /-- New makes a clock.
 
     go: clock.go:21:6 -/
@@ -90,6 +93,42 @@ noncomputable def Clock.Now.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Lock"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty)))) (App (Val (GoInstruction (StructFieldRef Clock.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Clock.ty)))) (Var "c"))))) (Val #()))))))
   (App (Val (GoInstruction (GoLoad _root_.Perennial.time.Duration.ty))) (Var "$res0"))))))
+
+/-- Unix returns the computer's date, as the seconds from the start of 1970 to now, or 0 if the date is
+    before 1970.
+
+    Unlike the time of a Clock, it means something to other computers and after a restart, so it can be
+    stored. But the date may be wrong, and it may go back, when somebody sets it. So two computers, or
+    one computer at two moments, may disagree about whether a stored time has passed. In the model it is
+    any number: what a program does must be right whatever Unix returns.
+
+    go: date.go:12:6 -/
+noncomputable def Unix.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV BAnon
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve _root_.Perennial.time.Time.ty go!"Unix"))) (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.time.Now []))) (Val #())) (Val #()))) (Val #()))
+  (Let "seconds" (App (Val (GoInstruction (GoAlloc go.int64))) (App (Val (GoInstruction (GoZeroVal go.int64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (Convert go.int64 go.uint64))) (App (Val (GoInstruction (GoLoad go.int64))) (Var "seconds")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoLt go.int64))) (Pair (App (Val (GoInstruction (GoLoad go.int64))) (Var "seconds")) (Val #(W64 0)))))
+  (Let "$r0" (Val #(W64 0))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.int64))) (Pair (Var "seconds") (Var "$r0"))))))))
+  (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")))))
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.clock where
   pkgImportedPkgs := [pkg_id.sync, pkg_id.time]
@@ -156,11 +195,13 @@ attribute [instance] Clock.TypeAssumptions.type_repr
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   Clock_instance : Clock.TypeAssumptions
   New_unfold : FuncUnfold New [] New.impl
+  Unix_unfold : FuncUnfold Unix [] Unix.impl
   import_sync_Assumption : _root_.Perennial.sync.Assumptions
   import_time_Assumption : _root_.Perennial.time.Assumptions
 
 attribute [instance] Assumptions.Clock_instance
   Assumptions.New_unfold
+  Assumptions.Unix_unfold
   Assumptions.import_sync_Assumption
   Assumptions.import_time_Assumption
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run the example application cmd/shop as two servers on one PostgreSQL, with cmd/provider as the
 # payment provider, and check what clients see: orders are charged once at most, also when the provider
-# does not answer and when a server is killed in the middle and started again.
+# does not answer and when a server is killed in the middle and started again. The first server runs
+# cmd/shopv1, the first version of cmd/shop, until it is updated.
 #
 # It needs go, curl, and the programs of PostgreSQL (initdb, pg_ctl, psql), which it looks for in
 # $PG_BIN, on the PATH and in /usr/lib/postgresql. It starts a database of its own in a new directory,
@@ -73,23 +74,28 @@ INSERT INTO kv VALUES
   ('passwords', 'carol', 'carol-secret'), ('tenants', 'carol', 'south');
 SQL
 
-say "the provider on :8081, and two servers on :8080 and :8082"
+say "the provider on :8081, and two servers: the first version on :8080, and this version on :8082"
 go build -o "$dir/provider" ./cmd/provider
 go build -tags pgx -o "$dir/shop" ./cmd/shop
+go build -tags pgx -o "$dir/shopv1" ./cmd/shopv1
 record=$dir/record
 "$dir/provider" -record "$record" -delay 2s &
 pids+=($!)
 disown
-start() { # start PORT: sets $server to the process
-  "$dir/shop" -listen "localhost:$1" -driver pgx -numbered \
-    -dsn "postgres://postgres@127.0.0.1:$PG_PORT/postgres" &
+dsn="postgres://postgres@127.0.0.1:$PG_PORT/postgres"
+start() { # start PORT PROGRAM ARGUMENTS...: sets $server to the process
+  "$dir/$2" "${@:3}" &
   server=$!
   pids+=("$server")
   disown
   await curl -s "localhost:$1"
 }
-start 8080
-start 8082
+start_current() { # start_current PORT: starts cmd/shop
+  start "$1" shop "-listen=localhost:$1" -provider=localhost:8081 -driver=pgx -postgres=true "-dsn=$dsn"
+}
+start 8080 shopv1 -listen localhost:8080 -driver pgx -postgres -dsn "$dsn"
+first=$server
+start_current 8082
 second=$server
 await bash -c 'exec 3<> /dev/tcp/127.0.0.1/8081'
 
@@ -137,11 +143,20 @@ kill -9 "$second"
 wait "$client"
 check "000 " cat "$dir/lost"
 check "200 placed 104" request GET 8080 k4 "$alice"
-start 8082
+start_current 8082
 echo "   the second server runs again"
 check "200 paid" request PUT 8082 k4 "$alice" 104
 check "200 paid 104" request GET 8080 k4 "$alice"
 check "1" grep -c "^charged north k4 " "$record"
+
+say "update the first server to this version, while the second goes on"
+kill -9 "$first"
+check "200 paid" request PUT 8082 k6 "$alice" 100
+start_current 8080
+echo "   the first server runs the new version"
+check "200 paid 100" request GET 8080 k6 "$alice"
+check "200 paid" request PUT 8080 k1 "$alice" 100
+check "1" grep -c "^charged north k1 " "$record"
 
 say "without the provider, orders wait"
 kill -9 "${pids[0]}"
@@ -168,7 +183,7 @@ while read -r tenant key amount state; do
   fi
   orders=$((orders + 1))
 done < "$dir/orders"
-if [ "$orders" != 6 ] || grep "^mismatch" "$record"; then
+if [ "$orders" != 7 ] || grep "^mismatch" "$record"; then
   echo "FAILED: $orders orders"
   exit 1
 fi

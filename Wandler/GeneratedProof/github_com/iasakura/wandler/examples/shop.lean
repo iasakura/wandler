@@ -3,8 +3,8 @@ module
 
 public import Perennial.Proof.ProofPrelude
 public import Wandler.GeneratedProof.github_com.iasakura.wandler
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.clock
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv
-public import Wandler.GeneratedProof.github_com.iasakura.wandler.tcp
 public import Perennial.Golang.Theory
 public import Wandler.Code.github_com.iasakura.wandler.examples.shop
 
@@ -32,8 +32,10 @@ noncomputable instance Server_typed_pointsto :
   typedPointstoDef l v dq := iprop(
     "mux" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"mux" l) v.mux' dq ∗
     "provider" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"provider" l) v.provider' dq ∗
+    "lifetime" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"lifetime" l) v.lifetime' dq ∗
     "newToken" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"newToken" l) v.newToken' dq ∗
     "stop" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"stop" l) v.stop' dq ∗
+    "health" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"health" l) v.health' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
   typedPointstoDef_timeless := by solve_typed_pointsto_timeless
@@ -75,6 +77,22 @@ noncomputable instance Server_access_store_provider (l : Loc) (v : github_com.ia
  by
   solve_pointsto_access_struct
 
+noncomputable instance Server_access_load_lifetime (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Server) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"lifetime" l) v.lifetime' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"lifetime" l) v.lifetime' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Server_access_store_lifetime (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Server) (lifetime' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"lifetime" l) v.lifetime' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"lifetime" l) lifetime' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with lifetime' := lifetime' } : github_com.iasakura.wandler.examples.shop.Server) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
 noncomputable instance Server_access_load_newToken (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Server) (dq : DFrac) :
     AccessStrict (PROP := IProp GF)
       (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"newToken" l) v.newToken' dq)
@@ -104,6 +122,22 @@ noncomputable instance Server_access_store_stop (l : Loc) (v : github_com.iasaku
       (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"stop" l) v.stop' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"stop" l) stop' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with stop' := stop' } : github_com.iasakura.wandler.examples.shop.Server) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Server_access_load_health (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Server) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"health" l) v.health' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"health" l) v.health' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Server_access_store_health (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Server) (health' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"health" l) v.health' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"health" l) health' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with health' := health' } : github_com.iasakura.wandler.examples.shop.Server) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

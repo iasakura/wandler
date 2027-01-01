@@ -3,8 +3,8 @@ The handlers of examples/docsdb/docsdb.go follow the model of `Wandler/Examples/
 
 The server keeps nothing in memory. Nobody owns the state of the model: it is in an invariant with
 what the database holds (`App.inDatabase`), and `Docs.Stores` says how the two agree. Each handler
-takes its action at the step at which its transaction commits (`wp_commit`), or refuses it
-without a transaction.
+takes its action at the step at which its transaction commits (`wp_transact`), or refuses it. A
+transaction that fails takes no action, so the handler may try again.
 -/
 module
 
@@ -12,6 +12,7 @@ public import Wandler.App.Mux
 public import Wandler.Examples.DocsDb
 public import Wandler.Examples.DocsProof
 public import Wandler.Proof.Kv
+public import Wandler.Proof.Retry
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.docsdb
 
 @[expose] public section
@@ -90,6 +91,15 @@ theorem isServer_newToken (s : Loc) :
   iexists server
   iframe #
 
+theorem isServer_stop (s : Loc) :
+    ⊢ isServer (GF := GF) settings names s -∗
+      ∃ server : Server, s ↦□ server ∗ isStop server.stop' := by
+  iintro #Hserver
+  unfold isServer
+  iNamed Hserver
+  iexists server
+  iframe #
+
 theorem wp_forbid (w : Loc) (v : Response) :
     {{ (ownWriter w v : IProp GF) }} (App (Val (@! forbid)) (Val #w))
     {{ RET #(); ownWriter w { v with status := 403, body := v.body ++ ascii "Forbidden\n" } }} := by
@@ -114,48 +124,60 @@ theorem deny (s : Loc) (requestId : ReqId) (action : Docs.DocAction)
   iapply (app settings).refuse names (Docs.Stores settings) requestId action next .denied
     (fun _ => .denied) $$ Hdb Happ Hleft
 
-/-- `commit` takes the action `action` at the step at which the transaction commits, with the
-result `result`, or denies it. It does not return when the database cannot say which: the
-transaction is then in doubt, and the action is taken if the database commits it later. -/
-theorem wp_commit (s : Loc) (requestId : ReqId) (action : Docs.DocAction)
-    (next : Docs.DocResult → Procedure Docs.DocAction Docs.DocResult) (t : w64) (txn : KvTxn)
-    (result : Docs.DocResult) (response : Response)
-    (commits : (app settings).Commits (Docs.Stores settings) txn action result)
-    (answers : next result = .respond response)
-    (denies : next .denied = .respond Docs.forbidden) :
+/-- `transact` takes the action `action` at the step at which a transaction that `f` has built
+commits, or denies it. It does not return when the database cannot say which: the transaction is then
+in doubt, and the action is taken if the database commits it later. Each run of `f` begins with `before`
+and a new transaction, and if it returns true, the transaction is the action, with some result, and
+`f` has found out `after result`. -/
+theorem wp_transact (s : Loc) (requestId : ReqId) (action : Docs.DocAction)
+    (next : Docs.DocResult → Procedure Docs.DocAction Docs.DocResult)
+    (denies : next .denied = .respond Docs.forbidden) (f : GoFunc) (before : IProp GF)
+    (after : Docs.DocResult → IProp GF)
+    (again : ∀ result : Docs.DocResult, after result ⊢ before) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb ∗
-        isServer settings names s ∗ kvTxn t txn ∗
-        (app settings).remaining names requestId (.perform action next) }}
-      (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"commit")) (Val #t))
+        isServer settings names s ∗
+        (app settings).remaining names requestId (.perform action next) ∗ before ∗
+        □ (∀ t : w64, {{ before ∗ kvTxn t {} }} (App (Val #f) (Val #t))
+          {{ (ok : Bool) (txn : KvTxn), RET #ok; kvTxn t txn ∗
+            if ok then ∃ result : Docs.DocResult,
+              ⌜(app settings).Commits (Docs.Stores settings) txn action result⌝ ∗ after result
+            else before }}) }}
+      (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"transact")) (Val #f))
     {{ (committed : Bool), RET #committed;
-        (app settings).remaining names requestId
-          (.respond (if committed then response else Docs.forbidden)) }} := by
-  wp_start as ⟨#Hserver, Ht, Hleft⟩
-  unfold isServer
-  iNamed Hserver
+        if committed then ∃ result : Docs.DocResult,
+          (app settings).remaining names requestId (next result) ∗ after result
+        else (app settings).remaining names requestId (.respond Docs.forbidden) }} := by
+  wp_start as ⟨#Hserver, Hleft, Hbefore, #Hf⟩
+  icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
+  icases isServer_stop settings names s $$ Hserver with ⟨%server, #Hs, #Hstop⟩
   ihave #Hfields := Hs
   iStructNamed Hfields
   wp_auto
-  wp_apply kv.wp_Commit (app settings) names (Docs.Stores settings) requestId action next t txn
-    result .denied commits (fun _ => .denied) $$ [$Hdb $Happ $Ht $Hleft] as %outcome Hout
+  wp_apply kv.retry.wp_Do (app settings) names (Docs.Stores settings) requestId action next _ f
+    before after again $$ [$Hdb $Happ $Hleft $Hbefore $Hf] as %outcome Hout
   have notUnknown : decide (kvCommitted = W64 2) = false ∧ decide (kvFailed = W64 2) = false ∧
-      decide (kvUnknown = W64 2) = true := by decide
-  rw [answers, denies]
-  icases Hout with (⟨%Hc, Hleft⟩ | ⟨%Hf, Hleft⟩ | %Hu)
+      decide (retryRefused = W64 2) = false ∧ decide (kvUnknown = W64 2) = true := by decide
+  icases Hout with (⟨%Hc, Hout⟩ | ⟨%Hf, Hleft, -⟩ | %Hu)
   · subst Hc
     rw [notUnknown.1]
     wp_auto
     iapply HΦ $$ %true
     simp only [↓reduceIte]
-    iexact Hleft
-  · subst Hf
-    rw [notUnknown.2.1]
-    wp_auto
-    iapply HΦ $$ %false
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    iexact Hleft
+    iexact Hout
+  · imod deny settings names s requestId action next denies $$ Hserver Hleft with Hleft
+    rcases Hf with rfl | rfl
+    · rw [notUnknown.2.1]
+      wp_auto
+      iapply HΦ $$ %false
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      iexact Hleft
+    · rw [notUnknown.2.2.1]
+      wp_auto
+      iapply HΦ $$ %false
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      iexact Hleft
   · subst Hu
-    rw [notUnknown.2.2]
+    rw [notUnknown.2.2.2]
     wp_auto
     unfold isStop
     wp_apply Hstop as %Hfalse
@@ -247,54 +269,74 @@ theorem wp_read (s w : Loc) (token doc : GoString) :
   unfold Docs.readProcedure
   icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
   wp_auto
-  wp_apply kv.wp_Begin as %t Ht
-  wp_apply wp_mayRead settings names $$ [$Hdb $Happ $Ht] as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
-  cases allowed with
-  | false =>
+  ipersist doc
+  ipersist token
+  ihave Hcontent : (∃ content : GoString, content_ptr ↦ content : IProp GF) $$ [content]
+  · iexists _
+    iframe
+  wp_apply wp_transact settings names s requestId (.read token doc) _ rfl _
+    iprop(∃ content : GoString, content_ptr ↦ content)
+    (fun result => iprop(∃ content : GoString, content_ptr ↦ content ∗ ⌜result = .content content⌝))
+    (fun result => by iintro ⟨%content, content, -⟩; iexists content; iframe)
+    $$ [$Hpkg $Hserver $Hleft $Hcontent] as %committed Hout
+  · iintro !> %t %Ψ !> ⟨⟨%before, content⟩, Ht⟩ HΨ
+    rw [← recv_eq_func_mk BAnon (BNamed "t")]
+    wp_call
     wp_auto
-    wp_apply kv.wp_Abort $$ [$Ht]
-    imod deny settings names s requestId _ _ rfl $$ Hserver Hleft with Hleft
+    wp_apply wp_mayRead settings names $$ [$Hdb $Happ $Ht]
+      as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
+    cases allowed with
+    | false =>
+      wp_auto
+      iapply HΨ $$ %false %txn
+      iframe Ht
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      iexists _
+      iframe
+    | true =>
+      wp_auto
+      wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht]
+        as %content Ht
+      have commits : (app settings).Commits (Docs.Stores settings)
+          (txn.read (go!"contents", doc) content) (.read token doc)
+          (.content (content.join.getD [])) := by
+        intro store state stores current
+        rw [KvTxn.current_read] at current
+        obtain ⟨current, rfl⟩ := current
+        obtain ⟨first, user, session, reader⟩ := Hallowed rfl store current
+        refine ⟨state, ?_,
+          by rw [KvTxn.apply_read, KvTxn.apply_of_writes_nil Hwrites]; exact stores⟩
+        have content := stores.content doc
+        rw [show ascii "contents" = go!"contents" from rfl] at content
+        rw [Option.join_some, ← content]
+        exact .read (stores.mayRead session reader)
+      iapply HΨ $$ %true %_
+      iframe Ht
+      simp only [↓reduceIte]
+      iexists _
+      isplitr
+      · ipureintro; exact commits
+      iexists _
+      iframe content
+      ipureintro; rfl
+  cases committed with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    wp_auto
     wp_apply wp_forbid $$ [$Hw] as Hw
     iapply HΦ $$ %Docs.forbidden
     iframe
     ipureintro; decide
   | true =>
+    simp only [↓reduceIte]
+    icases Hout with ⟨%result, Hleft, %content, content, %Hresult⟩
+    subst Hresult
     wp_auto
-    wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht] as %content Ht
-    have commits : ∀ (store : KvStore) (state : Docs.DocState),
-        Docs.Stores settings store state →
-        (txn.read (go!"contents", doc) content).Current store →
-        ∃ stateAfter : Docs.DocState,
-          Docs.DocStep settings state (.read token doc) (.content (content.join.getD []))
-            stateAfter ∧
-          Docs.Stores settings ((txn.read (go!"contents", doc) content).apply store)
-            stateAfter := by
-      intro store state stores current
-      rw [KvTxn.current_read] at current
-      obtain ⟨current, rfl⟩ := current
-      obtain ⟨first, user, session, reader⟩ := Hallowed rfl store current
-      refine ⟨state, ?_, by rw [KvTxn.apply_read, KvTxn.apply_of_writes_nil Hwrites]; exact stores⟩
-      have content := stores.content doc
-      rw [show ascii "contents" = go!"contents" from rfl] at content
-      rw [Option.join_some, ← content]
-      exact .read (stores.mayRead session reader)
-    wp_apply wp_commit settings names s requestId (.read token doc) _ t _
-      (.content (content.join.getD [])) { status := 200, body := content.join.getD [] }
-      commits rfl rfl $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
-    cases committed with
-    | false =>
-      wp_auto
-      wp_apply wp_forbid $$ [$Hw] as Hw
-      iapply HΦ $$ %Docs.forbidden
-      iframe
-      ipureintro; decide
-    | true =>
-      wp_auto
-      wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-      iapply HΦ $$ %({ status := 200, body := content.join.getD [] } : Response)
-      iframe
-      ipureintro
-      exact ⟨by simp [Response.noBody], fun _ h => nomatch h⟩
+    wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
+    iapply HΦ $$ %({ status := 200, body := content } : Response)
+    iframe
+    ipureintro
+    exact ⟨by simp [Response.noBody], fun _ h => nomatch h⟩
 
 theorem wp_logout (s w : Loc) (token : GoString) :
     Answers (GF := GF) settings names s w (Docs.logoutProcedure token)
@@ -305,73 +347,81 @@ theorem wp_logout (s w : Loc) (token : GoString) :
   unfold Docs.logoutProcedure
   icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
   wp_auto
-  wp_apply kv.wp_Begin as %t Ht
-  wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht] as %session Ht
-  cases Hsession : session.join with
-  | none =>
-    simp only [Option.isSome_none, Option.getD_none]
+  ipersist token
+  wp_apply wp_transact settings names s requestId (.logout token) _ rfl _ iprop(True)
+    (fun result => iprop(⌜result = .done⌝)) (fun _ => by iintro -; itrivial)
+    $$ [$Hpkg $Hserver $Hleft] as %committed Hout
+  · isplitl []
+    · itrivial
+    iintro !> %t %Ψ !> ⟨-, Ht⟩ HΨ
+    rw [← recv_eq_func_mk BAnon (BNamed "t")]
+    wp_call
     wp_auto
-    wp_apply kv.wp_Abort $$ [$Ht]
-    imod deny settings names s requestId _ _ rfl $$ Hserver Hleft with Hleft
+    wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht]
+      as %session Ht
+    cases Hsession : session.join with
+    | none =>
+      simp only [Option.isSome_none, Option.getD_none]
+      wp_auto
+      iapply HΨ $$ %false %_
+      iframe Ht
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      itrivial
+    | some value =>
+      simp only [Option.isSome_some, Option.getD_some]
+      wp_auto
+      by_cases Hempty : value = []
+      · rw [decide_true_of Hempty]
+        wp_auto
+        iapply HΨ $$ %false %_
+        iframe Ht
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        itrivial
+      rw [decide_false_of Hempty]
+      wp_auto
+      wp_apply kv.wp_Put $$ [$Ht] as Ht
+      have commits : (app settings).Commits (Docs.Stores settings)
+          ((({} : KvTxn).read (go!"sessions", token) session).write (go!"sessions", token)
+            (some (go!""))) (.logout token) .done := by
+        intro store state stores current
+        simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty,
+          _root_.true_and] at current
+        subst current
+        obtain ⟨first, user, rfl⟩ : ∃ first user, value = first :: user := by
+          cases value with
+          | nil => exact absurd rfl Hempty
+          | cons first user => exact ⟨first, user, rfl⟩
+        have valid : state.tokenStatus token = .valid user := by
+          rw [stores.token token, show ascii "sessions" = go!"sessions" from rfl,
+            show store !! (go!"sessions", token) = some (first :: user) from Hsession]
+          rfl
+        refine ⟨_, .logout valid, ?_⟩
+        rw [KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_empty]
+        exact stores.setSession token []
+      iapply HΨ $$ %true %_
+      iframe Ht
+      simp only [↓reduceIte]
+      iexists _
+      isplitr
+      · ipureintro; exact commits
+      ipureintro; rfl
+  cases committed with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    wp_auto
     wp_apply wp_forbid $$ [$Hw] as Hw
     iapply HΦ $$ %Docs.forbidden
     iframe
     ipureintro; decide
-  | some value =>
-    simp only [Option.isSome_some, Option.getD_some]
+  | true =>
+    simp only [↓reduceIte]
+    icases Hout with ⟨%result, Hleft, %Hresult⟩
+    subst Hresult
     wp_auto
-    by_cases Hempty : value = []
-    · rw [decide_true_of Hempty]
-      wp_auto
-      wp_apply kv.wp_Abort $$ [$Ht]
-      imod deny settings names s requestId _ _ rfl $$ Hserver Hleft with Hleft
-      wp_apply wp_forbid $$ [$Hw] as Hw
-      iapply HΦ $$ %Docs.forbidden
-      iframe
-      ipureintro; decide
-    rw [decide_false_of Hempty]
-    wp_auto
-    wp_apply kv.wp_Put $$ [$Ht] as Ht
-    have commits : ∀ (store : KvStore) (state : Docs.DocState),
-        Docs.Stores settings store state →
-        ((({} : KvTxn).read (go!"sessions", token) session).write (go!"sessions", token)
-          (some (go!""))).Current store →
-        ∃ stateAfter : Docs.DocState,
-          Docs.DocStep settings state (.logout token) .done stateAfter ∧
-          Docs.Stores settings
-            ((({} : KvTxn).read (go!"sessions", token) session).write (go!"sessions", token)
-              (some (go!"")) |>.apply store) stateAfter := by
-      intro store state stores current
-      simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty,
-        _root_.true_and] at current
-      subst current
-      obtain ⟨first, user, rfl⟩ : ∃ first user, value = first :: user := by
-        cases value with
-        | nil => exact absurd rfl Hempty
-        | cons first user => exact ⟨first, user, rfl⟩
-      have valid : state.tokenStatus token = .valid user := by
-        rw [stores.token token, show ascii "sessions" = go!"sessions" from rfl,
-          show store !! (go!"sessions", token) = some (first :: user) from Hsession]
-        rfl
-      refine ⟨_, .logout valid, ?_⟩
-      rw [KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_empty]
-      exact stores.setSession token []
-    wp_apply wp_commit settings names s requestId (.logout token) _ t _ .done
-      { status := 200, body := ascii "Logged out\n" } commits rfl rfl
-      $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
-    cases committed with
-    | false =>
-      wp_auto
-      wp_apply wp_forbid $$ [$Hw] as Hw
-      iapply HΦ $$ %Docs.forbidden
-      iframe
-      ipureintro; decide
-    | true =>
-      wp_auto
-      wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-      iapply HΦ $$ %{ status := 200, body := ascii "Logged out\n" }
-      iframe
-      ipureintro; decide
+    wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
+    iapply HΦ $$ %{ status := 200, body := ascii "Logged out\n" }
+    iframe
+    ipureintro; decide
 
 theorem wp_share (s w : Loc) (token doc user : GoString) :
     Answers (GF := GF) settings names s w (Docs.shareProcedure token doc user)
@@ -382,49 +432,61 @@ theorem wp_share (s w : Loc) (token doc user : GoString) :
   unfold Docs.shareProcedure
   icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
   wp_auto
-  wp_apply kv.wp_Begin as %t Ht
-  wp_apply wp_mayRead settings names $$ [$Hdb $Happ $Ht] as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
-  cases allowed with
-  | false =>
+  ipersist doc
+  ipersist token
+  ipersist user
+  wp_apply wp_transact settings names s requestId (.share token doc user) _ rfl _ iprop(True)
+    (fun result => iprop(⌜result = .done⌝)) (fun _ => by iintro -; itrivial)
+    $$ [$Hpkg $Hserver $Hleft] as %committed Hout
+  · isplitl []
+    · itrivial
+    iintro !> %t %Ψ !> ⟨-, Ht⟩ HΨ
+    rw [← recv_eq_func_mk BAnon (BNamed "t")]
+    wp_call
     wp_auto
-    wp_apply kv.wp_Abort $$ [$Ht]
-    imod deny settings names s requestId _ _ rfl $$ Hserver Hleft with Hleft
+    wp_apply wp_mayRead settings names $$ [$Hdb $Happ $Ht]
+      as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
+    cases allowed with
+    | false =>
+      wp_auto
+      iapply HΨ $$ %false %txn
+      iframe Ht
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      itrivial
+    | true =>
+      wp_auto
+      wp_apply kv.wp_Put $$ [$Ht] as Ht
+      have commits : (app settings).Commits (Docs.Stores settings)
+          (txn.write (go!"readers/" ++ doc, user) (some (go!""))) (.share token doc user) .done := by
+        intro store state stores current
+        obtain ⟨first, reader, session, isReader⟩ := Hallowed rfl store current
+        refine ⟨_, .share (stores.mayRead session isReader), ?_⟩
+        rw [KvTxn.apply_put, KvTxn.apply_of_writes_nil Hwrites]
+        exact stores.share doc user []
+      iapply HΨ $$ %true %_
+      iframe Ht
+      simp only [↓reduceIte]
+      iexists _
+      isplitr
+      · ipureintro; exact commits
+      ipureintro; rfl
+  cases committed with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    wp_auto
     wp_apply wp_forbid $$ [$Hw] as Hw
     iapply HΦ $$ %Docs.forbidden
     iframe
     ipureintro; decide
   | true =>
+    simp only [↓reduceIte]
+    icases Hout with ⟨%result, Hleft, %Hresult⟩
+    subst Hresult
     wp_auto
-    wp_apply kv.wp_Put $$ [$Ht] as Ht
-    have commits : ∀ (store : KvStore) (state : Docs.DocState),
-        Docs.Stores settings store state →
-        (txn.write (go!"readers/" ++ doc, user) (some (go!""))).Current store →
-        ∃ stateAfter : Docs.DocState,
-          Docs.DocStep settings state (.share token doc user) .done stateAfter ∧
-          Docs.Stores settings
-            ((txn.write (go!"readers/" ++ doc, user) (some (go!""))).apply store)
-            stateAfter := by
-      intro store state stores current
-      obtain ⟨first, reader, session, isReader⟩ := Hallowed rfl store current
-      refine ⟨_, .share (stores.mayRead session isReader), ?_⟩
-      rw [KvTxn.apply_put, KvTxn.apply_of_writes_nil Hwrites]
-      exact stores.share doc user []
-    wp_apply wp_commit settings names s requestId (.share token doc user) _ t _ .done
-      { status := 200, body := ascii "Shared\n" } commits rfl rfl
-      $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
-    cases committed with
-    | false =>
-      wp_auto
-      wp_apply wp_forbid $$ [$Hw] as Hw
-      iapply HΦ $$ %Docs.forbidden
-      iframe
-      ipureintro; decide
-    | true =>
-      wp_auto
-      wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-      iapply HΦ $$ %{ status := 200, body := ascii "Shared\n" }
-      iframe
-      ipureintro; decide
+    wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
+    iapply HΦ $$ %{ status := 200, body := ascii "Shared\n" }
+    iframe
+    ipureintro; decide
 
 theorem wp_unshare (s w : Loc) (token doc user : GoString) :
     Answers (GF := GF) settings names s w (Docs.unshareProcedure token doc user)
@@ -435,48 +497,61 @@ theorem wp_unshare (s w : Loc) (token doc user : GoString) :
   unfold Docs.unshareProcedure
   icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
   wp_auto
-  wp_apply kv.wp_Begin as %t Ht
-  wp_apply wp_mayRead settings names $$ [$Hdb $Happ $Ht] as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
-  cases allowed with
-  | false =>
+  ipersist doc
+  ipersist token
+  ipersist user
+  wp_apply wp_transact settings names s requestId (.unshare token doc user) _ rfl _ iprop(True)
+    (fun result => iprop(⌜result = .done⌝)) (fun _ => by iintro -; itrivial)
+    $$ [$Hpkg $Hserver $Hleft] as %committed Hout
+  · isplitl []
+    · itrivial
+    iintro !> %t %Ψ !> ⟨-, Ht⟩ HΨ
+    rw [← recv_eq_func_mk BAnon (BNamed "t")]
+    wp_call
     wp_auto
-    wp_apply kv.wp_Abort $$ [$Ht]
-    imod deny settings names s requestId _ _ rfl $$ Hserver Hleft with Hleft
+    wp_apply wp_mayRead settings names $$ [$Hdb $Happ $Ht]
+      as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
+    cases allowed with
+    | false =>
+      wp_auto
+      iapply HΨ $$ %false %txn
+      iframe Ht
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      itrivial
+    | true =>
+      wp_auto
+      wp_apply kv.wp_Delete $$ [$Ht] as Ht
+      have commits : (app settings).Commits (Docs.Stores settings)
+          (txn.write (go!"readers/" ++ doc, user) none) (.unshare token doc user) .done := by
+        intro store state stores current
+        obtain ⟨first, reader, session, isReader⟩ := Hallowed rfl store current
+        refine ⟨_, .unshare (stores.mayRead session isReader), ?_⟩
+        rw [KvTxn.apply_delete, KvTxn.apply_of_writes_nil Hwrites]
+        exact stores.unshare doc user
+      iapply HΨ $$ %true %_
+      iframe Ht
+      simp only [↓reduceIte]
+      iexists _
+      isplitr
+      · ipureintro; exact commits
+      ipureintro; rfl
+  cases committed with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    wp_auto
     wp_apply wp_forbid $$ [$Hw] as Hw
     iapply HΦ $$ %Docs.forbidden
     iframe
     ipureintro; decide
   | true =>
+    simp only [↓reduceIte]
+    icases Hout with ⟨%result, Hleft, %Hresult⟩
+    subst Hresult
     wp_auto
-    wp_apply kv.wp_Delete $$ [$Ht] as Ht
-    have commits : ∀ (store : KvStore) (state : Docs.DocState),
-        Docs.Stores settings store state →
-        (txn.write (go!"readers/" ++ doc, user) none).Current store →
-        ∃ stateAfter : Docs.DocState,
-          Docs.DocStep settings state (.unshare token doc user) .done stateAfter ∧
-          Docs.Stores settings ((txn.write (go!"readers/" ++ doc, user) none).apply store)
-            stateAfter := by
-      intro store state stores current
-      obtain ⟨first, reader, session, isReader⟩ := Hallowed rfl store current
-      refine ⟨_, .unshare (stores.mayRead session isReader), ?_⟩
-      rw [KvTxn.apply_delete, KvTxn.apply_of_writes_nil Hwrites]
-      exact stores.unshare doc user
-    wp_apply wp_commit settings names s requestId (.unshare token doc user) _ t _ .done
-      { status := 200, body := ascii "Unshared\n" } commits rfl rfl
-      $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
-    cases committed with
-    | false =>
-      wp_auto
-      wp_apply wp_forbid $$ [$Hw] as Hw
-      iapply HΦ $$ %Docs.forbidden
-      iframe
-      ipureintro; decide
-    | true =>
-      wp_auto
-      wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-      iapply HΦ $$ %{ status := 200, body := ascii "Unshared\n" }
-      iframe
-      ipureintro; decide
+    wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
+    iapply HΦ $$ %{ status := 200, body := ascii "Unshared\n" }
+    iframe
+    ipureintro; decide
 
 theorem wp_login (s w : Loc) (user password : GoString) :
     Answers (GF := GF) settings names s w (Docs.loginProcedure user password)
@@ -492,96 +567,106 @@ theorem wp_login (s w : Loc) (user password : GoString) :
   wp_auto
   unfold examples.docs.isTokenSource
   wp_apply HnewToken as %token %Htoken
-  wp_apply kv.wp_Begin as %t Ht
-  wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht] as %expected Ht
-  cases Hexpected : expected.join with
-  | none =>
-    simp only [Option.isSome_none, Option.getD_none]
+  ipersist token
+  ipersist user
+  ipersist password
+  wp_apply wp_transact settings names s requestId (.login user password) _ rfl _ iprop(True)
+    (fun result => iprop(⌜result = .issued token⌝)) (fun _ => by iintro -; itrivial)
+    $$ [$Hpkg $Hserver $Hleft] as %committed Hout
+  · isplitl []
+    · itrivial
+    iintro !> %t %Ψ !> ⟨-, Ht⟩ HΨ
+    rw [← recv_eq_func_mk BAnon (BNamed "t")]
+    wp_call
     wp_auto
-    wp_apply kv.wp_Abort $$ [$Ht]
-    imod deny settings names s requestId _ _ rfl $$ Hserver Hleft with Hleft
+    wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht]
+      as %expected Ht
+    cases Hexpected : expected.join with
+    | none =>
+      simp only [Option.isSome_none, Option.getD_none]
+      wp_auto
+      iapply HΨ $$ %false %_
+      iframe Ht
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      itrivial
+    | some right =>
+      simp only [Option.isSome_some, Option.getD_some]
+      wp_auto
+      by_cases Hpassword : password = right
+      case neg =>
+        rw [decide_false_of Hpassword]
+        wp_auto
+        iapply HΨ $$ %false %_
+        iframe Ht
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        itrivial
+      rw [decide_true_of Hpassword]
+      subst Hpassword
+      wp_auto
+      wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht]
+        as %used Ht
+      cases Hused : used.join.isSome with
+      | true =>
+        wp_auto
+        iapply HΨ $$ %false %_
+        iframe Ht
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        itrivial
+      | false =>
+        wp_auto
+        wp_apply kv.wp_Put $$ [$Ht] as Ht
+        have commits : (app settings).Commits (Docs.Stores settings)
+            ((((({} : KvTxn).read (go!"passwords", user) expected).read (go!"sessions", token)
+              used).write (go!"sessions", token) (some (go!"+" ++ user))))
+            (.login user password) (.issued token) := by
+          intro store state stores current
+          simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty,
+            _root_.true_and] at current
+          obtain ⟨rfl, rfl⟩ := current
+          have isRight : settings.passwordOf user = some password := by
+            rw [stores.password user]; exact Hexpected
+          have unused : state.tokenStatus token = .unused := by
+            rw [stores.token token]
+            have none : store !! (go!"sessions", token) = none := by
+              cases h : store !! (go!"sessions", token) with
+              | none => rfl
+              | some _ => rw [Option.join_some, h] at Hused; cases Hused
+            rw [show ascii "sessions" = go!"sessions" from rfl, none]
+            rfl
+          refine ⟨_, .login isRight unused, ?_⟩
+          rw [KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_empty]
+          exact stores.setSession token (go!"+" ++ user)
+        iapply HΨ $$ %true %_
+        iframe Ht
+        simp only [↓reduceIte]
+        iexists _
+        isplitr
+        · ipureintro; exact commits
+        ipureintro; rfl
+  cases committed with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    wp_auto
     wp_apply wp_forbid $$ [$Hw] as Hw
     iapply HΦ $$ %Docs.forbidden
     iframe
     ipureintro; decide
-  | some right =>
-    simp only [Option.isSome_some, Option.getD_some]
+  | true =>
+    simp only [↓reduceIte]
+    icases Hout with ⟨%result, Hleft, %Hresult⟩
+    subst Hresult
     wp_auto
-    by_cases Hpassword : password = right
-    case neg =>
-      rw [decide_false_of Hpassword]
-      wp_auto
-      wp_apply kv.wp_Abort $$ [$Ht]
-      imod deny settings names s requestId _ _ rfl $$ Hserver Hleft with Hleft
-      wp_apply wp_forbid $$ [$Hw] as Hw
-      iapply HΦ $$ %Docs.forbidden
-      iframe
-      ipureintro; decide
-    rw [decide_true_of Hpassword]
-    subst Hpassword
-    wp_auto
-    wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht] as %used Ht
-    cases Hused : used.join.isSome with
-    | true =>
-      wp_auto
-      wp_apply kv.wp_Abort $$ [$Ht]
-      imod deny settings names s requestId _ _ rfl $$ Hserver Hleft with Hleft
-      wp_apply wp_forbid $$ [$Hw] as Hw
-      iapply HΦ $$ %Docs.forbidden
-      iframe
-      ipureintro; decide
-    | false =>
-      wp_auto
-      wp_apply kv.wp_Put $$ [$Ht] as Ht
-      have commits : ∀ (store : KvStore) (state : Docs.DocState),
-          Docs.Stores settings store state →
-          (((({} : KvTxn).read (go!"passwords", user) expected).read (go!"sessions", token)
-            used).write (go!"sessions", token) (some (go!"+" ++ user))).Current store →
-          ∃ stateAfter : Docs.DocState,
-            Docs.DocStep settings state (.login user password) (.issued token) stateAfter ∧
-            Docs.Stores settings
-              ((((({} : KvTxn).read (go!"passwords", user) expected).read (go!"sessions", token)
-                used).write (go!"sessions", token) (some (go!"+" ++ user))).apply store)
-              stateAfter := by
-        intro store state stores current
-        simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty,
-          _root_.true_and] at current
-        obtain ⟨rfl, rfl⟩ := current
-        have isRight : settings.passwordOf user = some password := by
-          rw [stores.password user]; exact Hexpected
-        have unused : state.tokenStatus token = .unused := by
-          rw [stores.token token]
-          have none : store !! (go!"sessions", token) = none := by
-            cases h : store !! (go!"sessions", token) with
-            | none => rfl
-            | some _ => rw [Option.join_some, h] at Hused; cases Hused
-          rw [show ascii "sessions" = go!"sessions" from rfl, none]
-          rfl
-        refine ⟨_, .login isRight unused, ?_⟩
-        rw [KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_empty]
-        exact stores.setSession token (go!"+" ++ user)
-      wp_apply wp_commit settings names s requestId (.login user password) _ t _ (.issued token)
-        (Docs.loggedIn token) commits rfl rfl $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
-      cases committed with
-      | false =>
-        wp_auto
-        wp_apply wp_forbid $$ [$Hw] as Hw
-        iapply HΦ $$ %Docs.forbidden
-        iframe
-        ipureintro; decide
-      | true =>
-        wp_auto
-        have Hvalid := examples.docs.loggedIn_valid token Htoken
-        have Hname : Bytes.toLower go!"Set-Cookie" = ascii "set-cookie" := by decide
-        wp_apply wp_ResponseWriter_AddHeader w .initial ⟨go!"Set-Cookie",
-          go!"token=" ++ token ++ go!"; Path=/; HttpOnly; SameSite=Strict"⟩
-          ((Wandler.Field.addable_lower _).1 (by
-            rw [Hname]; exact (Hvalid.2 _ (List.mem_singleton.2 rfl)).1)) $$ [$Hw] as Hw
-        rw [Hname]
-        wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-        iapply HΦ $$ %(Docs.loggedIn token)
-        iframe
-        ipureintro; exact Hvalid
+    have Hvalid := examples.docs.loggedIn_valid token Htoken
+    have Hname : Bytes.toLower go!"Set-Cookie" = ascii "set-cookie" := by decide
+    wp_apply wp_ResponseWriter_AddHeader w .initial ⟨go!"Set-Cookie",
+      go!"token=" ++ token ++ go!"; Path=/; HttpOnly; SameSite=Strict"⟩
+      ((Wandler.Field.addable_lower _).1 (by
+        rw [Hname]; exact (Hvalid.2 _ (List.mem_singleton.2 rfl)).1)) $$ [$Hw] as Hw
+    rw [Hname]
+    wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
+    iapply HΦ $$ %(Docs.loggedIn token)
+    iframe
+    ipureintro; exact Hvalid
 
 /-! ## The server -/
 

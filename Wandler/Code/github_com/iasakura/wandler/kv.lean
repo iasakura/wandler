@@ -36,6 +36,9 @@ noncomputable def Begin [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Get [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv.Get"
 
+noncomputable def GetForUpdate [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv.GetForUpdate"
+
 noncomputable def Put [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv.Put"
 
@@ -76,6 +79,7 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   Begin_unfold : FuncUnfold Begin [] Begin.impl
   Get_unfold : FuncUnfold Get [] Get.impl
+  GetForUpdate_unfold : FuncUnfold GetForUpdate [] GetForUpdate.impl
   Put_unfold : FuncUnfold Put [] Put.impl
   Delete_unfold : FuncUnfold Delete [] Delete.impl
   Commit_unfold : FuncUnfold Commit [] Commit.impl
@@ -83,6 +87,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
 
 attribute [instance] Assumptions.Begin_unfold
   Assumptions.Get_unfold
+  Assumptions.GetForUpdate_unfold
   Assumptions.Put_unfold
   Assumptions.Delete_unfold
   Assumptions.Commit_unfold

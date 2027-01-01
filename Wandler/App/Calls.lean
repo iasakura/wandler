@@ -103,11 +103,14 @@ inductive CallStep {State Action Result : Type}
         ⟨value, calls.set number ⟨call, .failed⟩⟩
 
 /-- A model whose requests may also call other servers. `step` is for the actions of the application
-itself, which see nothing of the calls. -/
+itself, which see nothing of the calls. `environment` says how the state may change without a
+request. Without it, as in a model of requests only, it does not change so. -/
 abbrev App.withCalls {State Action Result : Type} (initial : State)
     (step : (stateBefore : State) → (action : Action) → (result : Result) →
       (stateAfter : State) → Prop)
-    (procedure : (request : Request) → Procedure (CallAction Action) (CallResult Result)) :
+    (procedure : (request : Request) → Procedure (CallAction Action) (CallResult Result))
+    (environment : (stateBefore : WithCalls State) → (stateAfter : WithCalls State) → Prop :=
+      fun _ _ => False) :
     App where
   State := WithCalls State
   Action := CallAction Action
@@ -115,6 +118,7 @@ abbrev App.withCalls {State Action Result : Type} (initial : State)
   initial := ⟨initial, []⟩
   step := CallStep step
   procedure := procedure
+  environment := environment
 
 /-- Wait for the answer to the call `number`, and go on with it, or with `none` if there is none. -/
 def Procedure.await {Action Result : Type} (number : Nat)

@@ -29,21 +29,23 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable {State Action Result : Type} [Pos.Countable State] [Pos.Countable Result]
 variable {initial : State} {step : State → Action → Result → State → Prop}
   {procedure : Request → Procedure (CallAction Action) (CallResult Result)}
+  {environment : WithCalls State → WithCalls State → Prop}
 
 /-- At any moment, the two records are those of one run of the model. -/
 theorem App.calls_good (names : CallNames) (limits : Limits) (networkHistory : List NetEvent)
     (dialed : List DialEvent) :
     ⊢ httpInv (GF := GF) limits
-        (Contract.ofApp (App.withCalls initial step procedure) names.app).toOrdered.onWire -∗
-      (App.withCalls initial step procedure).isApp names.app -∗ callsInv State names -∗
+        (Contract.ofApp
+          (App.withCalls initial step procedure environment) names.app).toOrdered.onWire -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗ callsInv State names -∗
       tcpHalf (extGlobalGS tcpExt) networkHistory -∗
       dialHalf (extGlobalGS dialExt) dialed ={⊤, ∅}=∗
       ⌜Wf (httpOf limits networkHistory) ∧
-        (App.withCalls initial step procedure).ProducesWithCalls WithCalls.calls
+        (App.withCalls initial step procedure environment).ProducesWithCalls WithCalls.calls
           (httpOf limits networkHistory) (exchanges dialed)⌝ := by
   iintro #Hinv #Happ #Hcalls Hnet Hdial
   iapply httpInv_good limits _ (fun history =>
-    (App.withCalls initial step procedure).ProducesWithCalls WithCalls.calls history
+    (App.withCalls initial step procedure environment).ProducesWithCalls WithCalls.calls history
       (exchanges dialed)) ∅ networkHistory $$ Hinv [Hdial] Hnet
   rw [onWire_inv]
   iintro ⟨%answers, Hanswers, >%Hwire⟩

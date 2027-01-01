@@ -932,9 +932,10 @@ noncomputable def clone.impl [GooseExts] [GoGlobalContext] : val :=
 
     The caller has to limit the length of text, as a server does with the bodies of requests. Time is
     proportional to it. So is the memory that the value takes, which also keeps text itself: an array
-    of zeros takes about 16 times as much as its text.
+    of zeros takes about 16 times as much as its text, and while it is read, about 90 times as much is
+    allocated in all, most of which the garbage collector can free at once.
 
-    go: read.go:19:6 -/
+    go: read.go:20:6 -/
 noncomputable def Parse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "text"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
@@ -977,7 +978,7 @@ noncomputable def Parse.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readValue reads a value. Arrays and objects can be nested up to depth in it.
 
-    go: read.go:28:6 -/
+    go: read.go:29:6 -/
 noncomputable def readValue.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "depth"
@@ -1285,7 +1286,7 @@ noncomputable def readValue.impl [GooseExts] [GoGlobalContext] : val :=
 /-- readArray reads the elements of an array and the bracket after them. Each of them is a value with this
     depth.
 
-    go: read.go:67:6 -/
+    go: read.go:68:6 -/
 noncomputable def readArray.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "depth"
@@ -1415,7 +1416,7 @@ noncomputable def readArray.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readObject reads the members of an object and the brace after them.
 
-    go: read.go:89:6 -/
+    go: read.go:90:6 -/
 noncomputable def readObject.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "depth"
@@ -1546,7 +1547,7 @@ noncomputable def readObject.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readMember reads a name, a colon and a value.
 
-    go: read.go:111:6 -/
+    go: read.go:112:6 -/
 noncomputable def readMember.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "depth"
@@ -1659,7 +1660,7 @@ noncomputable def readMember.impl [GooseExts] [GoGlobalContext] : val :=
 /-- distinct says whether the names of members differ. Comparing each name with each other one is fast for
     a few names, and takes too long for many.
 
-    go: read.go:125:6 -/
+    go: read.go:126:6 -/
 noncomputable def distinct.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "members"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -1732,7 +1733,7 @@ noncomputable def distinct.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- distinctMany is distinct, with a map of the names.
 
-    go: read.go:143:6 -/
+    go: read.go:144:6 -/
 noncomputable def distinctMany.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "members"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -1778,7 +1779,7 @@ noncomputable def distinctMany.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readNumber reads a number, and returns it as it is written.
 
-    go: read.go:155:6 -/
+    go: read.go:156:6 -/
 noncomputable def readNumber.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1915,7 +1916,7 @@ noncomputable def readNumber.impl [GooseExts] [GoGlobalContext] : val :=
 /-- skipInt returns what is after the integer part of a number: a zero, or digits that do not start with
     one.
 
-    go: read.go:177:6 -/
+    go: read.go:178:6 -/
 noncomputable def skipInt.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1957,7 +1958,7 @@ noncomputable def skipInt.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- skipFrac returns what is after the fraction of a number, if it has one.
 
-    go: read.go:185:6 -/
+    go: read.go:186:6 -/
 noncomputable def skipFrac.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1999,7 +2000,7 @@ noncomputable def skipFrac.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- skipExp returns what is after the exponent of a number, if it has one.
 
-    go: read.go:193:6 -/
+    go: read.go:194:6 -/
 noncomputable def skipExp.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -2059,7 +2060,7 @@ noncomputable def skipExp.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- skipDigits returns what is after the digits at the start of s. It returns false if there are none.
 
-    go: read.go:205:6 -/
+    go: read.go:206:6 -/
 noncomputable def skipDigits.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -2101,7 +2102,7 @@ noncomputable def skipDigits.impl [GooseExts] [GoGlobalContext] : val :=
 /-- readString reads the characters of a string and the quotation mark after them. Where the string has no
     escapes, the result is a part of s.
 
-    go: read.go:216:6 -/
+    go: read.go:217:6 -/
 noncomputable def readString.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -2243,7 +2244,7 @@ noncomputable def readString.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readEscaped reads the rest of a string with escapes, whose first characters are start.
 
-    go: read.go:244:6 -/
+    go: read.go:245:6 -/
 noncomputable def readEscaped.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "start"
   (Lam "s"
@@ -2391,7 +2392,7 @@ noncomputable def readEscaped.impl [GooseExts] [GoGlobalContext] : val :=
 /-- readEscape reads an escape without its reverse solidus, or the escapes of a surrogate pair. It returns
     the number of the character, and what is after it.
 
-    go: read.go:272:6 -/
+    go: read.go:273:6 -/
 noncomputable def readEscape.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -2563,7 +2564,7 @@ noncomputable def readEscape.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- escapedCharacter returns the character that a letter after a reverse solidus stands for.
 
-    go: read.go:295:6 -/
+    go: read.go:296:6 -/
 noncomputable def escapedCharacter.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "letter"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -2668,7 +2669,7 @@ noncomputable def escapedCharacter.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readUnit reads four hexadecimal digits.
 
-    go: read.go:318:6 -/
+    go: read.go:319:6 -/
 noncomputable def readUnit.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -2765,7 +2766,7 @@ noncomputable def readUnit.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- hexDigit returns the value of a hexadecimal digit.
 
-    go: read.go:334:6 -/
+    go: read.go:335:6 -/
 noncomputable def hexDigit.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -2826,7 +2827,7 @@ noncomputable def hexDigit.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))
 
-/-- go: read.go:347:6 -/
+/-- go: read.go:348:6 -/
 noncomputable def startsWith.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "b"
@@ -2844,7 +2845,7 @@ noncomputable def startsWith.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- cutPrefix returns what is after prefix in s. It returns false if s does not start with it.
 
-    go: read.go:352:6 -/
+    go: read.go:353:6 -/
 noncomputable def cutPrefix.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "prefix"
@@ -2890,7 +2891,7 @@ noncomputable def cutPrefix.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- skipSpace returns s without the white space at its start.
 
-    go: read.go:361:6 -/
+    go: read.go:362:6 -/
 noncomputable def skipSpace.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -2914,7 +2915,7 @@ noncomputable def skipSpace.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- go: read.go:368:6 -/
+/-- go: read.go:369:6 -/
 noncomputable def isSpace.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -2928,7 +2929,7 @@ noncomputable def isSpace.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: read.go:372:6 -/
+/-- go: read.go:373:6 -/
 noncomputable def isDigit.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))

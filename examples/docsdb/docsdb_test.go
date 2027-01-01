@@ -23,8 +23,9 @@ type flaky struct {
 	*store.Memory
 	mu      sync.Mutex
 	failGet bool
-	// What the next Commit returns: store.Committed for what the database says.
-	next uint64
+	// What the next calls of Commit return, which are times many. Then it is what the database says.
+	next  uint64
+	times int
 }
 
 func (f *flaky) Get(table string, key string) (string, bool, error) {
@@ -40,8 +41,11 @@ func (f *flaky) Get(table string, key string) (string, bool, error) {
 
 func (f *flaky) Commit(reads []store.Read, writes []store.Write) uint64 {
 	f.mu.Lock()
-	next := f.next
-	f.next = store.Committed
+	next := store.Committed
+	if f.times > 0 {
+		next = f.next
+		f.times--
+	}
 	f.mu.Unlock()
 	if next == store.Unknown {
 		f.Memory.Commit(reads, writes)
@@ -58,10 +62,10 @@ func (f *flaky) failNextGet() {
 	f.failGet = true
 }
 
-func (f *flaky) nextCommit(outcome uint64) {
+func (f *flaky) nextCommits(outcome uint64, times int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.next = outcome
+	f.next, f.times = outcome, times
 }
 
 // start starts a server on a database where alice and bob have passwords, and alice may read
@@ -69,7 +73,7 @@ func (f *flaky) nextCommit(outcome uint64) {
 // body, and the cookie that was set.
 func start(t *testing.T, newToken func() string, stop func()) (*flaky, func(method, path, token, body string) (int, string, string)) {
 	t.Helper()
-	db := &flaky{Memory: store.NewMemory(), next: store.Committed}
+	db := &flaky{Memory: store.NewMemory()}
 	db.Set("passwords", "alice", "a-secret")
 	db.Set("passwords", "bob", "b-secret")
 	db.Set("contents", "plan", "the plan")
@@ -163,18 +167,28 @@ func TestDocs(t *testing.T) {
 	check("DELETE", "/docs/plan", alice, "", 405, "Method Not Allowed\n")
 	check("GET", "/docs/pl%61n?x=1", alice, "", 200, "the plan")
 
+	// A transaction fails once or twice: the request tries again, and its client does not notice.
+	db.nextCommits(store.Failed, 1)
+	check("GET", "/docs/plan", alice, "", 200, "the plan")
+	db.nextCommits(store.Failed, 2)
+	check("POST", "/share/plan", alice, "bob", 200, "Shared\n")
+	check("GET", "/docs/plan", bob, "", 200, "the plan")
+	db.nextCommits(store.Failed, 2)
+	check("POST", "/unshare/plan", alice, "bob", 200, "Unshared\n")
+	check("GET", "/docs/plan", bob, "", 403, no)
+
 	// The database fails: the request is denied, and nothing is written.
 	db.failNextGet()
 	check("GET", "/docs/plan", alice, "", 403, no)
-	db.nextCommit(store.Failed)
+	db.nextCommits(store.Failed, 3)
 	check("GET", "/docs/plan", alice, "", 403, no)
-	db.nextCommit(store.Failed)
+	db.nextCommits(store.Failed, 3)
 	check("POST", "/share/plan", alice, "bob", 403, no)
 	check("GET", "/docs/plan", bob, "", 403, no)
-	db.nextCommit(store.Failed)
+	db.nextCommits(store.Failed, 3)
 	check("POST", "/logout", alice, "", 403, no)
 	check("GET", "/docs/plan", alice, "", 200, "the plan")
-	db.nextCommit(store.Failed)
+	db.nextCommits(store.Failed, 3)
 	check("POST", "/login/bob", "", "b-secret", 403, no)
 
 	check("POST", "/logout", alice, "", 200, "Logged out\n")
@@ -266,7 +280,7 @@ func TestUnknownOutcome(t *testing.T) {
 		select {}
 	})
 	_, _, token := send("POST", "/login/alice", "", "a-secret")
-	db.nextCommit(store.Unknown)
+	db.nextCommits(store.Unknown, 1)
 	answered := make(chan int)
 	go func() {
 		status, _, _ := send("POST", "/logout", token, "")

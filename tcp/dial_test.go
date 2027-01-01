@@ -154,11 +154,7 @@ func TestPatience(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ours, theirs := net.Pipe()
 		defer theirs.Close()
-		mu.Lock()
-		last++
-		c := last
-		dialed[c] = ours
-		mu.Unlock()
+		c := AddDialed(ours)
 		defer CloseDialed(c)
 		for name, call := range map[string]func() bool{
 			"ReadDialed":  func() bool { _, ok := ReadDialed(c, 1); return ok },
@@ -173,4 +169,85 @@ func TestPatience(t *testing.T) {
 			}
 		}
 	})
+}
+
+// LimitDialed ends the calls that wait, also those of a server that sends something from time to time.
+func TestLimitDialed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ours, theirs := net.Pipe()
+		stopped := make(chan bool)
+		go func() {
+			defer close(stopped)
+			for {
+				if _, err := theirs.Write([]byte("x")); err != nil {
+					return
+				}
+				time.Sleep(10 * time.Second)
+			}
+		}()
+		defer func() { <-stopped }()
+		defer theirs.Close()
+		c := AddDialed(ours)
+		defer CloseDialed(c)
+		LimitDialed(c, 95)
+		start := time.Now()
+		pieces := 0
+		for {
+			if _, ok := ReadDialed(c, 1); !ok {
+				break
+			}
+			pieces++
+		}
+		if d := time.Since(start); d != 95*time.Second || pieces != 10 {
+			t.Errorf("%d pieces in %v", pieces, d)
+		}
+		if EndedDialed(c) {
+			t.Error("EndedDialed after the limit")
+		}
+		if WriteDialed(c, "x") {
+			t.Error("WriteDialed succeeded after the limit")
+		}
+		if d := time.Since(start); d != 95*time.Second {
+			t.Errorf("WriteDialed waited until %v", d)
+		}
+		LimitDialed(0, 1) // no connection: nothing happens
+	})
+}
+
+// EndedDialed tells a server that has sent everything from one whose connection was lost.
+func TestEndedDialed(t *testing.T) {
+	for _, reset := range []bool{false, true} {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		c, ok := Dial(l.Addr().String())
+		if !ok {
+			t.Fatal("cannot connect")
+		}
+		defer CloseDialed(c)
+		server, err := l.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		server.Write([]byte("abc"))
+		readAll(t, c, 2, 3)
+		if EndedDialed(c) {
+			t.Error("EndedDialed while the server may send more")
+		}
+		if reset {
+			server.(*net.TCPConn).SetLinger(0) // so that Close resets the connection
+		}
+		server.Close()
+		if data, ok := ReadDialed(c, 1); ok {
+			t.Errorf("ReadDialed = %q after the end", data)
+		}
+		if EndedDialed(c) == reset {
+			t.Errorf("EndedDialed = %v, reset = %v", !reset, reset)
+		}
+	}
+	if EndedDialed(0) {
+		t.Error("EndedDialed without a connection")
+	}
 }

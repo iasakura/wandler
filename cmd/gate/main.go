@@ -5,13 +5,20 @@
 //
 // For each request, gate connects to localhost:8081 and sends the token and a newline. It shows the
 // document if the answer is the line "yes".
-// Wandler/Examples/GateServer.lean has theorems about every run of this program.
+//
+// The two addresses are settings (package settings):
+//
+//	gate -listen=localhost:8082 -checker=auth.example:9000
+//
+// Wandler/Examples/GateNodes.lean has theorems about every run of this program, on several
+// computers, for the checker that they are started with.
 package main
 
 import (
 	"log"
 
 	"github.com/iasakura/wandler"
+	"github.com/iasakura/wandler/settings"
 	"github.com/iasakura/wandler/tcp"
 )
 
@@ -31,7 +38,7 @@ func (g *gate) ServeHTTP(w *wandler.ResponseWriter, r *wandler.Request) {
 		w.Write("Unauthorized\n")
 		return
 	}
-	answer, ok := ask(g.checker, token+"\n")
+	answer, ok := wandler.AskLine(g.checker, token+"\n")
 	if !ok {
 		w.WriteHeader(502)
 		w.Write("Bad Gateway\n")
@@ -45,46 +52,21 @@ func (g *gate) ServeHTTP(w *wandler.ResponseWriter, r *wandler.Request) {
 	w.Write(g.content)
 }
 
-// ask sends message to the server at address, and returns its answer, a line. It returns false if
-// there is none.
-func ask(address string, message string) (string, bool) {
-	c, ok := tcp.Dial(address)
-	if !ok {
-		return "", false
-	}
-	if !tcp.WriteDialed(c, message) {
-		tcp.CloseDialed(c)
-		return "", false
-	}
-	answer, ok := readLine(c)
-	tcp.CloseDialed(c)
-	return answer, ok
-}
-
-// readLine receives from c until a newline is the last byte, and returns all that it received. It
-// gives up after 100 bytes.
-func readLine(c uint64) (string, bool) {
-	line := ""
-	for uint64(len(line)) < 100 {
-		data, ok := tcp.ReadDialed(c, 100)
-		if !ok {
-			return "", false
-		}
-		line += data
-		if data[uint64(len(data))-1] == '\n' {
-			return line, true
-		}
-	}
-	return "", false
-}
-
 func main() {
-	l, ok := tcp.Listen("localhost:8080")
+	listen := settings.Get("listen")
+	if listen == "" {
+		listen = "localhost:8080"
+	}
+	l, ok := tcp.Listen(listen)
 	if !ok {
-		fail("cannot listen on localhost:8080")
+		fail("cannot listen on " + listen)
 		return
 	}
-	g := &gate{checker: "localhost:8081", content: "The plan is secret.\n"}
+	checker := settings.Get("checker")
+	if checker == "" {
+		checker = "localhost:8081"
+	}
+	g := &gate{checker: checker, content: "The plan is secret.\n"}
 	wandler.Serve(l, g, wandler.Config{})
 }
 

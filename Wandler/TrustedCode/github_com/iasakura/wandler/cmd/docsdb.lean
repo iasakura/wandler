@@ -1,5 +1,5 @@
 /-
-Trusted Go model of the four functions of `cmd/docsdb/main.go` that use the standard library or
+Trusted Go model of the five functions of `cmd/docsdb/main.go` that use the standard library or
 choose the database.
 -/
 module
@@ -19,6 +19,9 @@ variable [GooseExts] [GoGlobalContext]
 /-- Any number. The model does not say that it is hard to guess, or that it differs from earlier
 ones. Type: func() uint64 -/
 def random.impl : val := λ: <>, ArbitraryInt
+
+/-- It may return at any time. Type: func() -/
+def waitForSignal.impl : val := λ: <>, #()
 
 /-- In Go it never returns. The model lets it return, and says no more. Type: func(string) -/
 def fail.impl : val := λ: "message", #()

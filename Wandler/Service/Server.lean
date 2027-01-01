@@ -31,34 +31,37 @@ servers: `HttpServer`, and what its invariant is for when the model has calls. -
 structure CallsServer (GF : BundledGFunctors) (initial : State)
     (step : State → Action → Result → State → Prop)
     (procedure : Request → Procedure (CallAction Action) (CallResult Result))
-    extends HttpServer GF (App.withCalls initial step procedure) where
+    (environment : WithCalls State → WithCalls State → Prop := fun _ _ => False)
+    extends HttpServer GF (App.withCalls initial step procedure environment) where
   /-- At any moment, the HTTP history computed from the network's record is well-formed, and it and
   the record of the connections that the program opened are those of one run of the model. -/
   callsGood : ∀ [HeapGS .hasLC GF] (names : CallNames) (networkHistory : List NetEvent)
       (dialed : List DialEvent),
-    ⊢ invariant names.app -∗ (App.withCalls initial step procedure).isApp names.app -∗
+    ⊢ invariant names.app -∗ (App.withCalls initial step procedure environment).isApp names.app -∗
       callsInv State names -∗
       tcpHalf (extGlobalGS tcpExt) networkHistory -∗
       dialHalf (extGlobalGS dialExt) dialed ={⊤, ∅}=∗
       ⌜Wf (history networkHistory) ∧
-        (App.withCalls initial step procedure).ProducesWithCalls WithCalls.calls
+        (App.withCalls initial step procedure environment).ProducesWithCalls WithCalls.calls
           (history networkHistory) (exchanges dialed)⌝
 
 variable {initial : State} {step : State → Action → Result → State → Prop}
   {procedure : Request → Procedure (CallAction Action) (CallResult Result)}
+  {environment : WithCalls State → WithCalls State → Prop}
 
 /-- What the contract of a model with calls holds of a history on the wire, with the record of the
 connections that the program opened: both are of one run of the model. Both versions of the
 framework's invariant hold this. -/
 theorem App.calls_produces [hG : HeapGS .hasLC GF] (names : CallNames) (history : List Event)
     (dialed : List DialEvent) :
-    ⊢ (App.withCalls initial step procedure).isApp (GF := GF) names.app -∗
+    ⊢ (App.withCalls initial step procedure environment).isApp (GF := GF) names.app -∗
       callsInv State names -∗
       dialHalf (extGlobalGS dialExt) dialed -∗
       ▷ (∃ answers,
-          (Contract.ofApp (App.withCalls initial step procedure) names.app).inv answers ∗
+          (Contract.ofApp
+            (App.withCalls initial step procedure environment) names.app).inv answers ∗
           ⌜wire answers = history⌝) ={⊤ ∖ ↑httpN, ∅}=∗
-      ⌜(App.withCalls initial step procedure).ProducesWithCalls WithCalls.calls history
+      ⌜(App.withCalls initial step procedure environment).ProducesWithCalls WithCalls.calls history
         (exchanges dialed)⌝ := by
   iintro #Happ #Hcalls Hdial ⟨%answers, Hanswers, >%Hwire⟩
   rw [ofApp_inv]
@@ -83,16 +86,16 @@ theorem App.calls_produces [hG : HeapGS .hasLC GF] (names : CallNames) (history 
 theorem App.calls_good_all [hG : HeapGS .hasLC GF] (names : CallNames) (limits : Limits)
     (networkHistory : List NetEvent) (dialed : List DialEvent) :
     ⊢ httpInvAll (GF := GF) limits
-        (Contract.ofApp (App.withCalls initial step procedure) names.app).onWire -∗
-      (App.withCalls initial step procedure).isApp names.app -∗ callsInv State names -∗
+        (Contract.ofApp (App.withCalls initial step procedure environment) names.app).onWire -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗ callsInv State names -∗
       tcpHalf (extGlobalGS tcpExt) networkHistory -∗
       dialHalf (extGlobalGS dialExt) dialed ={⊤, ∅}=∗
       ⌜Wf (historyOf limits H2.hpack networkHistory) ∧
-        (App.withCalls initial step procedure).ProducesWithCalls WithCalls.calls
+        (App.withCalls initial step procedure environment).ProducesWithCalls WithCalls.calls
           (historyOf limits H2.hpack networkHistory) (exchanges dialed)⌝ := by
   iintro #Hinv #Happ #Hcalls Hnet Hdial
   iapply httpInvAll_good limits _ (fun history =>
-    (App.withCalls initial step procedure).ProducesWithCalls WithCalls.calls history
+    (App.withCalls initial step procedure environment).ProducesWithCalls WithCalls.calls history
       (exchanges dialed)) ∅ networkHistory $$ Hinv [Hdial] Hnet
   rw [Contract.onWire_inv]
   iapply App.calls_produces names $$ Happ Hcalls Hdial
@@ -101,14 +104,18 @@ variable (initial step procedure)
 
 /-- The server of `Serve`, whose connections speak HTTP/1.1, for a model that calls other
 servers. -/
-def CallsServer.http1 (limits : Limits) : CallsServer GF initial step procedure where
-  toHttpServer := HttpServer.http1 (App.withCalls initial step procedure) limits
+def CallsServer.http1 (limits : Limits)
+    (environment : WithCalls State → WithCalls State → Prop := fun _ _ => False) :
+    CallsServer GF initial step procedure environment where
+  toHttpServer := HttpServer.http1 (App.withCalls initial step procedure environment) limits
   callsGood names networkHistory dialed := App.calls_good names limits networkHistory dialed
 
 /-- The server of `ServeAll`, each of whose connections speaks HTTP/1.1 or HTTP/2, for a model that
 calls other servers. -/
-def CallsServer.all (limits : Limits) : CallsServer GF initial step procedure where
-  toHttpServer := HttpServer.all (App.withCalls initial step procedure) limits
+def CallsServer.all (limits : Limits)
+    (environment : WithCalls State → WithCalls State → Prop := fun _ _ => False) :
+    CallsServer GF initial step procedure environment where
+  toHttpServer := HttpServer.all (App.withCalls initial step procedure environment) limits
   callsGood names networkHistory dialed := App.calls_good_all names limits networkHistory dialed
 
 end Wandler

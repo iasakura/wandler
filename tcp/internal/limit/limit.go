@@ -99,6 +99,20 @@ type Conn struct {
 	answered bool
 	// closing says that Close has begun. Then the deadlines are its own.
 	closing bool
+	// writeDeadline is that of SetWriteDeadline, or zero.
+	writeDeadline time.Time
+}
+
+// SetWriteDeadline sets a time after which Write fails. The limit on the time in which the client takes no
+// data holds as well.
+//
+// It is for crypto/tls. That calls it when it begins to close the connection, writes that to the client,
+// and then calls Close. What it writes is no answer, so it does not make Close wait for the client.
+func (c *Conn) SetWriteDeadline(t time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.writeDeadline = t
+	return c.Conn.SetWriteDeadline(t)
 }
 
 // Close closes the connection. If data has come that nobody has read, or comes later, the operating
@@ -175,27 +189,40 @@ func (c *Conn) Read(p []byte) (int, error) {
 	}
 	n, err := c.Conn.Read(p)
 	if err != nil {
-		c.setAnswered(false)
+		c.mu.Lock()
+		c.answered = false
+		c.mu.Unlock()
 	}
 	return n, err
 }
 
-func (c *Conn) setAnswered(answered bool) {
+// limitWrite sets the deadline for a Write that starts now.
+func (c *Conn) limitWrite() {
 	c.mu.Lock()
-	c.answered = answered
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	end := time.Now().Add(c.write)
+	if !c.writeDeadline.IsZero() && c.writeDeadline.Before(end) {
+		end = c.writeDeadline
+	}
+	c.Conn.SetWriteDeadline(end)
 }
 
 func (c *Conn) Write(p []byte) (int, error) {
 	written := 0
 	for {
-		c.Conn.SetWriteDeadline(time.Now().Add(c.write))
+		c.limitWrite()
 		n, err := c.Conn.Write(p[written:])
 		written += n
 		if timeout, ok := err.(net.Error); n > 0 && ok && timeout.Timeout() {
 			continue // the client is slow, but it took some data
 		}
-		c.setAnswered(err == nil)
+		c.mu.Lock()
+		if err != nil {
+			c.answered = false
+		} else if c.writeDeadline.IsZero() {
+			c.answered = true
+		}
+		c.mu.Unlock()
 		return written, err
 	}
 }
