@@ -23,4 +23,5 @@ import Wandler.Spec.Serve
 import Wandler.Proof.Clock
 import Wandler.Proof.Mux
 import Wandler.Proof.Serve
+import Wandler.Proof.Hpack
 import Wandler.Proof.Url
