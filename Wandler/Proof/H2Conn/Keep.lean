@@ -79,7 +79,7 @@ left, it has what the handler has returned. -/
 def ownProgress (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2Stream)
     (kept : H2.Kept) : H2.Progress → IProp GF
   | .receiving fields content =>
-    iprop(⌜v.progress' = W64 0 ∧ v.ended' = false ∧ uint.nat v.consumed' < 32768 ∧
+    iprop(⌜v.progress' = W64 0 ∧ v.ended' = false ∧ uint.nat v.consumed' ≤ 65535 ∧
         kept.sent = 0 ∧ Hpack.listSize fields ≤ config.words.head ∧
         content.length ≤ config.words.body⌝ ∗
       v.fields' ↦* fields.map Wandler.Field.toHpack ∗

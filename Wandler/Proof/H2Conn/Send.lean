@@ -132,7 +132,6 @@ theorem wp_h2Conn_finish (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
   iunfold ownConn at Hp
   icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
   wp_auto
-  wp_apply wp_SetReadDeadline
   ihave Hserial : (ownSerial config C γ c p streams receiving octets heard
       (front ++ { kept with progress := .discarding } :: back) : IProp GF)
     $$ [Hc Hp Hdecoder Hdates]

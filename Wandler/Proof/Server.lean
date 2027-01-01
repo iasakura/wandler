@@ -305,9 +305,10 @@ theorem wp_server_isStopping (s : Loc) :
   itrivial
 
 omit [HasExt tcpExt] in
-/-- `read` is `tcp.Read`, except that it may fail and drop the data. Then the connection is of no more
-use. What `tcp.Read` takes (`P`) and gives (`Q`) is for the caller to say: it depends on the
-invariant of the server, and on the version of HTTP that the connection speaks. -/
+/-- `read` is `tcp.Read`, except that it may fail without it, or fail and drop the data. Then the
+server reads no more, but it may still send. What `tcp.Read` takes (`P`) and gives (`Q`) is for the
+caller to say: it depends on the invariant of the server, and on the version of HTTP that the
+connection speaks. -/
 theorem wp_server_read (P : IProp GF) (Q : GoString → Bool → IProp GF) (s c : Loc)
     (number : w64) (q : Qp) (idle : Bool)
     (read :
@@ -317,7 +318,7 @@ theorem wp_server_read (P : IProp GF) (Q : GoString → Bool → IProp GF) (s c 
         isServer γ R s ∗ ownStarted γ c number q ∗ P }}
       (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"read")) (Val #c)) (Val #idle))
     {{ (d : GoString) (ok : Bool), RET (PairV #d #ok); ownStarted γ c number q ∗
-        if ok then Q d true else True }} := by
+        if ok then Q d true else P ∨ ∃ d ok, Q d ok }} := by
   wp_start as ⟨#Hserver, Hstarted, Hconn⟩
   ihave #Hnumber : isConn c number $$ [Hstarted]
   · unfold ownStarted; icases Hstarted with ⟨#H, -⟩; iexact H
@@ -330,7 +331,7 @@ theorem wp_server_read (P : IProp GF) (Q : GoString → Bool → IProp GF) (s c 
     iframe Hstarted
     cases ok with
     | true => simp only [↓reduceIte]; iexact Hread
-    | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
+    | false => simp only [Bool.false_eq_true, ↓reduceIte]; iright; iexists d, false; iexact Hread
   | true =>
     wp_auto
     wp_apply wp_server_setIdle γ R s c number q true $$ [$Hserver $Hstarted] as %running Hstarted
@@ -340,6 +341,7 @@ theorem wp_server_read (P : IProp GF) (Q : GoString → Bool → IProp GF) (s c 
       iapply HΦ $$ %(go!"") %false
       simp only [Bool.false_eq_true, ↓reduceIte]
       iframe Hstarted
+      ileft; iexact Hconn
     | true =>
     wp_auto
     wp_apply read $$ Hconn as %d %ok Hread
@@ -350,13 +352,14 @@ theorem wp_server_read (P : IProp GF) (Q : GoString → Bool → IProp GF) (s c 
       iapply HΦ $$ %(go!"") %false
       simp only [Bool.false_eq_true, ↓reduceIte]
       iframe Hstarted
+      iright; iexists d, ok; iexact Hread
     | true =>
       wp_auto
       iapply HΦ
       iframe Hstarted
       cases ok with
       | true => simp only [↓reduceIte]; iexact Hread
-      | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
+      | false => simp only [Bool.false_eq_true, ↓reduceIte]; iright; iexists d, false; iexact Hread
 
 omit [HasExt tcpExt] in
 /-- A connection ends, and gives its share back. `I` is what `tcp.Close` needs: the invariant of the
