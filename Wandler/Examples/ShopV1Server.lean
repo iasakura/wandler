@@ -34,7 +34,7 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.cmd.shopv1.Assumptions]
-variable (settings : Shop.Settings) (initial : Shop.State) (names : CallNames)
+variable (settings : Shop.Settings) (initial : Shop.State) (names : JobNames)
 
 instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.cmd.shopv1 :=
   define_is_pkg_init iprop(True)
@@ -143,8 +143,8 @@ theorem wp_connect :
 theorem wp_main (lasts : lifetime = settings.lifetime) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.shopv1 ∗
         httpInv Limits.default
-          (Contract.ofApp (Shop.app settings provider initial) names.app).toOrdered.onWire ∗
-        (Shop.app settings provider initial).isApp names.app ∗ callsInv Shop.State names ∗
+          (Contract.ofApp (Shop.app settings provider initial) names.calls.app).toOrdered.onWire ∗
+        (Shop.app settings provider initial).isApp names.calls.app ∗ examples.shop.callsMade names ∗
         examples.shop.inDatabase settings provider initial names }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -173,7 +173,7 @@ theorem wp_main (lasts : lifetime = settings.lifetime) :
     · iapply newToken_isTokenSource
     · iapply halt_isStop
   wp_apply wandler.wp_Serve
-    (Contract.ofApp (Shop.app settings provider initial) names.app).toOrdered l
+    (Contract.ofApp (Shop.app settings provider initial) names.calls.app).toOrdered l
     (interface.mk (go.PointerType examples.shop.Server.ty) #s) _ $$ []
   · rw [limitsOf_zero]
     iframe #
@@ -275,8 +275,8 @@ def program : Expr :=
 
 theorem wp_program (lasts : lifetime = settings.lifetime) :
     ⊢@{IProp GF} httpInv Limits.default
-        (Contract.ofApp (Shop.app settings provider initial) names.app).toOrdered.onWire -∗
-      (Shop.app settings provider initial).isApp names.app -∗ callsInv Shop.State names -∗
+        (Contract.ofApp (Shop.app settings provider initial) names.calls.app).toOrdered.onWire -∗
+      (Shop.app settings provider initial).isApp names.calls.app -∗ examples.shop.callsMade names -∗
       examples.shop.inDatabase settings provider initial names -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ #Hcalls #Hdb Hgs

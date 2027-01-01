@@ -9,6 +9,11 @@ versions run. Every node asks the same payment provider, which is at `provider`,
 last for `lifetime` seconds. The nodes may differ in their other settings, such as the address that
 they listen on.
 
+The nodes do not only answer requests. While they run, they go on by themselves with the orders that
+wait for the provider, also those of nodes that have crashed: each node asks for whichever of them
+it likes, whenever it likes, and several may ask for the same one. The theorems hold whatever they
+do.
+
 `history` has the bytes that went over the clients' connections, and `dialed` those on the
 connections that the nodes opened, over all nodes and all their runs. The shop is new: the database
 `store` that the nodes start with has users, but no sessions and no orders (`OnlyUsers`,
@@ -36,7 +41,7 @@ of these files, which are about the model, to the nodes (`nodes_serve`).
 
 What the theorems do not say:
 
-* They do not say that anybody gets an answer.
+* They do not say that anybody gets an answer, nor that an order that waits is settled at some time.
 * They say what the provider has sent, not that it has charged anybody.
 * A token is a number that the model lets be any, and nothing says that it is hard to guess.
   Somebody who guesses the token of a user is that user for the shop.

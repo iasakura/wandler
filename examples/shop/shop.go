@@ -146,9 +146,9 @@ func (s *Server) serveOrder(w *wandler.ResponseWriter, r *wandler.Request, value
 // and settles it, as a PUT does. It returns when it has been through all of them, or soon after health.Stop. An order
 // for which the provider has no answer stays placed, until the next call of ResumeAll.
 //
-// It asks the provider about atOnce orders at the same time; with 0 it does nothing. Requests and other servers may
-// ask about the same orders meanwhile, because the provider charges an order once. If the process ends, the orders
-// that it was asking about stay placed or are settled, as if a request had been cut off.
+// It asks the provider about atOnce orders at the same time (1000 at most); with 0 it does nothing. Requests and
+// other servers may ask about the same orders meanwhile, because the provider charges an order once. If the process
+// ends, the orders that it was asking about stay placed or are settled, as if a request had been cut off.
 func (s *Server) ResumeAll(atOnce uint64) {
 	after := ""
 	for s.health.Serving() {
@@ -175,7 +175,10 @@ func (s *Server) ResumeAll(atOnce uint64) {
 
 // resume goes on with the order that a row of the table unsettled names, if it still waits for the provider.
 func (s *Server) resume(row string) {
-	key, tenant, _ := wandler.Cut(row, ' ')
+	key, tenant, isOrder := wandler.Cut(row, ' ')
+	if !isOrder {
+		return // the shop writes no such row
+	}
 	amount, waits := s.find(tenant, key)
 	if waits {
 		s.charge(tenant, key, amount)
@@ -407,7 +410,10 @@ func (s *Server) find(tenant string, key string) (string, bool) {
 		}
 		return true
 	})
-	return amount, committed && state == "placed"
+	if !committed || state != "placed" {
+		return "", false
+	}
+	return amount, true
 }
 
 // charge has the provider charge an order that is placed, and settles the order if the provider answers. It returns

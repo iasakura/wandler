@@ -4,11 +4,13 @@ How a database holds the state of the shop (`Wandler/Examples/Shop.lean`).
 `Stores settings store state` says which rows the tables of the database `store` have when the shop
 is in the state `state`: one for each token that was issued, and two for each order. So a row of
 these tables always means something: there is no amount without a state, and no state but `placed`,
-`paid` and `declined`.
+`paid` and `declined`. An order that waits for its outcome has a third row, in the table
+`unsettled`, where the jobs of the servers look for it: no order is forgotten (`Stores.listed`).
 
 It holds at first, for a database with nothing but users and their tenants (`stores_start`). What the
 transactions of a server write keeps it: a session (`Stores.setSession`), a new order
-(`Stores.setOrder`), and how an order is settled (`Stores.settleOrder`). What they read says what the
+(`Stores.setOrder`), how an order is settled (`Stores.settleOrder`), and the rows of `unsettled`
+(`Stores.addRow`, `Stores.deleteRow`). What they read says what the
 state is (`Stores.open_session`, `Stores.no_session`, `Stores.noOrder`, `Stores.order`).
 -/
 module
@@ -31,6 +33,11 @@ def Session.stored : Session → Bytes
   | .of user ends => Bytes.ofNat ends ++ Byte.space :: user
   | .ended => []
 
+/-- The row of the table `unsettled` for an order that waits. The key of an order has no spaces, so
+the row says which order it is. -/
+abbrev unsettledRow (tenant : TenantName) (key : OrderKey) : KvKey :=
+  (ascii "unsettled", key ++ ascii " " ++ tenant)
+
 /-- The database `store` holds the state `state`. The tables are:
 
     passwords        USER     the password of the user
@@ -38,7 +45,9 @@ def Session.stored : Session → Bytes
     sessions         TOKEN    the time when the session will be over, a space, and the name of the
                               user; or nothing, if the session has ended
     amounts/TENANT   KEY      the amount of the order
-    states/TENANT    KEY      `placed`, `paid` or `declined` -/
+    states/TENANT    KEY      `placed`, `paid` or `declined`
+    unsettled        KEY TENANT   nothing; it is there if the order is placed and not settled. There
+                              may be other rows, which do no harm. -/
 structure Stores (settings : Settings) (store : KvStore) (state : State) : Prop where
   password (user : UserName) : store !! (ascii "passwords", user) = settings.passwordOf user
   tenant (user : UserName) : store !! (ascii "tenants", user) = settings.tenantOf user
@@ -47,6 +56,11 @@ structure Stores (settings : Settings) (store : KvStore) (state : State) : Prop 
   /-- The times are numbers that the program can read. -/
   readable (token : Token) (user : UserName) (ends : Seconds) :
     state.sessions !! token = some (.of user ends) → ends < 2 ^ 64
+  /-- Each order that waits for the provider can be found in the table `unsettled`. The keys that
+  the shop accepts have no spaces. -/
+  listed (tenant : TenantName) (key : OrderKey) (amount : Amount) :
+    Byte.space ∉ key → state.orders !! (tenant, key) = some ⟨amount, .placed⟩ →
+      (store !! unsettledRow tenant key).isSome
   amount (tenant : TenantName) (key : OrderKey) :
     store !! (ascii "amounts/" ++ tenant, key) = (state.orders !! (tenant, key)).map Order.amount
   state (tenant : TenantName) (key : OrderKey) :
@@ -76,6 +90,7 @@ theorem stores_start (store : KvStore) (lifetime : Nat)
   readable _ _ _ here := by cases here
   amount tenant key := noAmounts tenant key
   state tenant key := noStates tenant key
+  listed _ _ _ _ here := by cases here
 
 /-! ## What is written
 
@@ -92,6 +107,16 @@ theorem lookup_other {table table' : Bytes} (differ : table.take 2 ≠ table'.ta
     (row row' value : Bytes) : (<[(table, row) := value]> store) !! (table', row') =
       store !! (table', row') :=
   GMap.lookup_insert_ne _ _ fun same => ne_of_take differ (congrArg Prod.fst same)
+
+theorem lookup_otherDeleted {table table' : Bytes} (differ : table.take 2 ≠ table'.take 2)
+    (row row' : Bytes) : (store.delete (table, row)) !! (table', row') =
+      store !! (table', row') :=
+  GMap.lookup_delete_ne _ fun same => ne_of_take differ (congrArg Prod.fst same)
+
+/-- A row of `unsettled` is cut into the key and the tenant. -/
+theorem cut_row (tenant : TenantName) {key : OrderKey} (noSpace : Byte.space ∉ key) :
+    cutByte Byte.space (key ++ ascii " " ++ tenant) = some (key, tenant) := by
+  rw [List.append_assoc]; exact cutByte_append noSpace tenant
 
 /-- The tables of two tenants are apart. -/
 theorem same_place {table tenant tenant' key key' : Bytes}
@@ -123,10 +148,13 @@ theorem Stores.setSession (stores : Stores settings store state) (token : Token)
     split at here
     · exact readable user ends (Option.some.inj here)
     · exact stores.readable other user ends here
+  listed tenant key amount noSpace here := by
+    rw [lookup_other (by decide)]; exact stores.listed tenant key amount noSpace here
 
-/-- Writing both rows of an order. -/
+/-- Writing both rows of an order. If it waits for its outcome, its row in `unsettled` is there. -/
 theorem Stores.setOrder (stores : Stores settings store state) (tenant : TenantName)
-    (key : OrderKey) (order : Order) :
+    (key : OrderKey) (order : Order)
+    (isListed : order.state = .placed → (store !! unsettledRow tenant key).isSome) :
     Stores settings
       (<[(ascii "states/" ++ tenant, key) := order.state.text]>
         (<[(ascii "amounts/" ++ tenant, key) := order.amount]> store))
@@ -150,6 +178,13 @@ theorem Stores.setOrder (stores : Stores settings store state) (tenant : TenantN
     · cases same; simp
     · rw [ite_eq_right same, ite_eq_right fun h => same (same_place h)]
       exact stores.state tenant' key'
+  listed tenant' key' amount' noSpace here := by
+    dsimp only at here
+    rw [lookup_other (by simp [ascii]), lookup_other (by simp [ascii])]
+    rw [GMap.lookup_insert_eq_iff] at here
+    split at here
+    · next same => cases same; cases here; exact isListed rfl
+    · exact stores.listed tenant' key' amount' noSpace here
 
 /-- Writing how an order is settled. Its amount is there. -/
 theorem Stores.settleOrder (stores : Stores settings store state) {tenant : TenantName}
@@ -159,9 +194,44 @@ theorem Stores.settleOrder (stores : Stores settings store state) {tenant : Tena
       { state with orders := <[(tenant, key) := ⟨order.amount, .settled outcome⟩]> state.orders } := by
   have amount := stores.amount tenant key
   rw [here] at amount
-  have same := stores.setOrder tenant key ⟨order.amount, .settled outcome⟩
+  have same := stores.setOrder tenant key ⟨order.amount, .settled outcome⟩ fun h => nomatch h
   rw [GMap.insert_id _ _ _ amount] at same
   exact same
+
+/-- Adding a row to `unsettled`. -/
+theorem Stores.addRow (stores : Stores settings store state) (row value : Bytes) :
+    Stores settings (<[(ascii "unsettled", row) := value]> store) state where
+  password user := by rw [lookup_other (by decide)]; exact stores.password user
+  tenant user := by rw [lookup_other (by decide)]; exact stores.tenant user
+  session token := by rw [lookup_other (by decide)]; exact stores.session token
+  readable := stores.readable
+  amount tenant key := by rw [lookup_other (by simp [ascii])]; exact stores.amount tenant key
+  state tenant key := by rw [lookup_other (by simp [ascii])]; exact stores.state tenant key
+  listed tenant key amount noSpace here := by
+    rw [GMap.lookup_insert_eq_iff]
+    split
+    · rfl
+    · exact stores.listed tenant key amount noSpace here
+
+/-- Removing the row of an order that does not wait for its outcome. -/
+theorem Stores.deleteRow (stores : Stores settings store state) {tenant : TenantName}
+    {key : OrderKey} (noSpace : Byte.space ∉ key)
+    (notPlaced : ∀ amount : Amount, state.orders !! (tenant, key) ≠ some ⟨amount, .placed⟩) :
+    Stores settings (store.delete (unsettledRow tenant key)) state where
+  password user := by rw [lookup_otherDeleted (by decide)]; exact stores.password user
+  tenant user := by rw [lookup_otherDeleted (by decide)]; exact stores.tenant user
+  session token := by rw [lookup_otherDeleted (by decide)]; exact stores.session token
+  readable := stores.readable
+  amount tenant key := by
+    rw [lookup_otherDeleted (by simp [ascii])]; exact stores.amount tenant key
+  state tenant key := by rw [lookup_otherDeleted (by simp [ascii])]; exact stores.state tenant key
+  listed tenant' key' amount noSpace' here := by
+    rw [GMap.lookup_delete_ne _ fun same => ?_]
+    · exact stores.listed tenant' key' amount noSpace' here
+    · have h := congrArg (fun row => cutByte Byte.space row.2) same
+      simp only [cut_row _ noSpace, cut_row _ noSpace'] at h
+      cases h
+      exact notPlaced amount here
 
 /-! ## What is read -/
 

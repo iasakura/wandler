@@ -17,7 +17,8 @@ and `dialed` that of the connections that they opened themselves:
 
 * `nodes_correct`: the HTTP history is well-formed and in the order of HTTP/1.1, and there is one
   run of the model (`Wandler/Examples/Shop.lean`) that has this history and made the calls which the
-  network carried. The model is that of one server, and it knows nothing of versions.
+  network carried. The model is that of one server, and it knows nothing of versions. Its run may
+  have jobs, which go on with orders that wait for the provider, next to the requests.
 * `nodes_may_differ`: among these executions are some whose nodes run different versions and listen
   on different addresses.
 * `nodes_safe`: no thread of any node panics or gets stuck.
@@ -29,14 +30,17 @@ What this means for the clients of the shop is in `Wandler/Examples/ShopGuarante
 Why the versions may be mixed: both are proved to do what one model says, with the same invariants
 of the database and the network (`Version.implements`). `versions_serve` says that this is all that
 is needed, for any set of versions. A later version can be added so, by a proof about it alone.
+Only `cmd/shop` starts jobs. They go on with the orders of all nodes, since a node that runs
+`cmd/shopv1` too writes the orders that wait into the table `unsettled` (`Shop.Stores.listed`).
 
 In these executions both versions use the same code of the libraries (`examples/shop`, `wandler`
 and the packages below it). A function has one definition here, so they say nothing about an update
-that changes a library.
+that changes a library. An example is a program that was built before `examples/shop` had the table
+`unsettled`: the jobs do not find the orders that it places.
 -/
 module
 
-public import Wandler.Service.Adequacy
+public import Wandler.Service.JobsAdequacy
 public import Wandler.Examples.ShopHistory
 public import Wandler.Examples.ShopServer
 public import Wandler.Examples.ShopV1Server
@@ -147,17 +151,17 @@ theorem nodes_may_differ (store : KvStore) (address address' : Bytes) :
 /-- `program`, started with `settings`, is proved to do what the model of the shop says, with the
 payment provider at `provider` and sessions that last for `lifetime` seconds. The proof uses only
 what all nodes share, whatever programs they run: the connections of clients are served as the model
-says (`httpInv`, `isApp`), connections to others are opened for calls of the model (`callsInv`), and
-the database holds the state of the model (`inDatabase`). It is for any users and any state at
-first. -/
+says (`httpInv`, `isApp`), connections to others are opened for calls of the model, of its requests
+and of its jobs (`callsMade`), and the database holds the state of the model (`inDatabase`). It is
+for any users and any state at first. -/
 def Implements (provider : Bytes) (lifetime : Shop.Seconds) (program : Expr)
     (settings : Settings) : Prop :=
   ∀ users : Shop.Settings, users.lifetime = lifetime →
-    ∀ (initial : Shop.State) [hG : HeapGS .hasLC serverGF] (names : CallNames),
+    ∀ (initial : Shop.State) [hG : HeapGS .hasLC serverGF] (names : JobNames),
     hG.goose_localGS.goose_go_local_context = lctx → nodeSettings serverGF = settings →
     ⊢@{IProp serverGF} httpInv Limits.default
-        (Contract.ofApp (Shop.app users provider initial) names.app).toOrdered.onWire -∗
-      (Shop.app users provider initial).isApp names.app -∗ callsInv Shop.State names -∗
+        (Contract.ofApp (Shop.app users provider initial) names.calls.app).toOrdered.onWire -∗
+      (Shop.app users provider initial).isApp names.calls.app -∗ examples.shop.callsMade names -∗
       examples.shop.inDatabase users provider initial names -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }}
 
@@ -198,8 +202,9 @@ theorem versions_adequate
         system.nodes[node]? = some (threads, σ) →
         ∀ thread ∈ threads,
           RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread :=
-  App.adequacy_service_of initial (Shop.Step users) (routedProcedure (Shop.routes provider))
-    Limits.default versions store (Shop.Stores users) stores
+  App.adequacy_service_jobs_database_of initial (Shop.Step users)
+    (routedProcedure (Shop.routes provider)) (Shop.jobProcedure provider) Limits.default versions
+    store (Shop.Stores users) stores
     (fun program {_} names sameContext version =>
       proved program _ version users rfl initial names sameContext rfl) execution
 

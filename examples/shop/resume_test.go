@@ -235,7 +235,8 @@ func TestResumeConcurrent(t *testing.T) {
 	}
 	for order := range orders {
 		key := fmt.Sprint("k", order)
-		if got := db.get("states/north", key); got != "paid" || !messages["charge north "+key+" "+db.get("amounts/north", key)+"\n"] {
+		asked := messages["charge north "+key+" "+db.get("amounts/north", key)+"\n"]
+		if got := db.get("states/north", key); got != "paid" || !asked {
 			t.Errorf("%s is %s", key, got)
 		}
 	}
