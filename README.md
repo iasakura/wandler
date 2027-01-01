@@ -347,6 +347,11 @@ panic. When another handler panics, the server logs it, answers 500 and closes t
 other connections go on. A panic in a goroutine that a handler starts ends the program, as with
 `net/http`.
 
+`cmd/docs`, `cmd/docsdb` and `cmd/docssnap` end on SIGTERM: they close the listener, answer the
+requests that have begun to arrive, and return from `main`. The theorems cover this, as the signal may
+come at any time in the model. They are about safety, so that every such request is answered is tested
+(`cmd/stop_test.go`) and not proved.
+
 A handler sees the address of the client in `Request.RemoteAddr`. The model says nothing about it: the
 theorems hold whatever the addresses are, and none is about them.
 
@@ -379,7 +384,8 @@ its `main.go`.
 
 For a program that uses the database, also: that `kv/` and the database behind it do nothing
 that `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb` and `cmd/shop` the models of
-`random`, `fail`, `halt` and `connect` in their `main.go`. `cmd/shop` built with the tag `pgx` also
+`random`, `fail`, `halt` and `connect` in their `main.go`, and for `cmd/docsdb` that of
+`waitForSignal`. `cmd/shop` built with the tag `pgx` also
 has the driver [pgx](https://github.com/jackc/pgx) for PostgreSQL, which is trusted as the database is;
 without the tag, nothing here needs another module. The model of `kv/` asks the database to be strict
 serializable and to keep what it has committed; `kv/store/sql.go` says which settings of which
@@ -423,7 +429,8 @@ state of the model.
 
 For a program that uses the database with snapshot isolation, instead: that `snapkv/` and the
 database behind it do nothing that `Wandler/SnapKv/Impl.lean` does not allow, and for
-`cmd/docssnap` the models of `random`, `fail`, `halt` and `connect` in its `main.go`. The model of
+`cmd/docssnap` the models of `random`, `waitForSignal`, `fail`, `halt` and `connect` in its
+`main.go`. The model of
 `snapkv/` asks the database to take the snapshot of a transaction when it begins, with every commit
 that was made before, and to refuse a commit when a transaction that committed since has written one
 of the same keys. `snapkv/store` has only a database in memory: one on `database/sql` is not written.
