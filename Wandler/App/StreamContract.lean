@@ -1,17 +1,19 @@
 /-
 The contract of a model whose handlers may send their response in parts.
 
-`StreamContract.ofApp` is `Contract.ofApp` for handlers that may call `Flush`. Its invariant is that
+`PartsContract.ofApp` is `Contract.ofApp` for handlers that may call `Flush`. Its invariant is that
 clients have seen `stream`, the history with the parts of responses, in one run of the model
-(`App.ProducesStream`). A handler commits the actions of its procedure as any other (`App.commit`).
-To send what it has written before the last action, it shows that the rest can be done at once, with
-a response that begins with that (`App.MayShow`).
+(`App.ProducesStream`). `StreamContract.ofApp` is the same for `Serve`. A handler commits the
+actions of its procedure as any other (`App.commit`). To send what it has written before the last
+action, it shows that the rest can be done at once, with a response that begins with that
+(`App.MayShow`).
 
-The main theorem is `ofApp_stream_good`.
+The main theorems are `ofApp_stream_good`, for `Serve`, and `ofApp_stream_good_all`, for `ServeAll`.
 -/
 module
 
 public import Wandler.App.Wire
+public import Wandler.Framework.All
 
 @[expose] public section
 
@@ -126,14 +128,14 @@ theorem App.answering_left (i : ReqId) (answer : Response) (ended : Bool) (log :
     exact ⟨_, by unfold App.Log.pending; rw [HM]; exact Hp, shows⟩
 
 /-- The contract of an application whose specification is the model `A`, for handlers that may send
-their response in parts. What clients have seen is what `A` shows in one run. -/
-def StreamContract.ofApp : StreamContract GF where
+their response in parts. What clients have seen is what `A` shows in one run. It does not use the
+order of HTTP/1.1. -/
+def PartsContract.ofApp : PartsContract GF where
   inv stream := iprop(∃ history, A.record names history stream ∗ ⌜wire history = wholeOf stream⌝)
-  queued requestId request := A.remaining names requestId (A.procedure request)
   pre requestId request := A.remaining names requestId (A.procedure request)
   progress requestId request response ended := iprop(∃ answer : Response,
     ⌜response = answer.onWire request.method⌝ ∗ A.answering names requestId answer ended)
-  on_req stream i r wf _ := by
+  on_req stream i r wf := by
     iintro ⟨%H, HC, %onWire⟩
     have arrives : wire (H ++ [.req i r]) = wire H ++ [.req i r] := wire_snoc H (.req i r)
     rw [← onWire, ← arrives, wf_wire] at wf
@@ -144,11 +146,7 @@ def StreamContract.ofApp : StreamContract GF where
     iframe HC
     ipureintro
     rw [wholeOf_snoc_whole, ← onWire, arrives]
-  on_turn stream i r _ _ _ _ := by
-    iintro HC Hi
-    imodintro
-    iframe HC Hi
-  on_part stream i r response ended part wf _ arrived next := by
+  on_part stream i r response ended part wf arrived next := by
     iintro ⟨%H, HC, %onWire⟩ ⟨%answer, %same, Hanswer⟩
     subst same
     rw [← onWire] at wf arrived
@@ -173,7 +171,7 @@ def StreamContract.ofApp : StreamContract GF where
     · iexists answer
       iframe Hanswer
       ipureintro; rfl
-  on_resp stream i r response wf _ arrived _ := by
+  on_resp stream i r response wf arrived _ := by
     iintro ⟨%H, HC, %onWire⟩ ⟨%answer, %same, Hanswer⟩
     subst same
     rw [← onWire] at wf arrived
@@ -188,7 +186,7 @@ def StreamContract.ofApp : StreamContract GF where
     iframe HC
     ipureintro
     rw [wholeOf_snoc_whole, ← onWire, wire_snoc, wireEvent, method]
-  on_bad stream i why _ _ := by
+  on_bad stream i why _ := by
     iintro ⟨%H, HC, %onWire⟩
     imod A.record_bad names H stream i why $$ HC with HC
     imodintro
@@ -197,7 +195,7 @@ def StreamContract.ofApp : StreamContract GF where
     ipureintro
     rw [wholeOf_snoc_whole, ← onWire, wire_snoc]
     rfl
-  on_refuse_part stream i why part wf _ arrived next := by
+  on_refuse_part stream i why part wf arrived next := by
     iintro ⟨%H, HC, %onWire⟩
     rw [← onWire] at wf arrived
     have wfH : Wf H := (wf_wire H).1 ((wf_snoc _ _).1 wf).1
@@ -218,7 +216,7 @@ def StreamContract.ofApp : StreamContract GF where
     iframe HC
     ipureintro
     rw [onWire, next.wholeOf_snoc]
-  on_refuse stream i why wf _ arrived _ := by
+  on_refuse stream i why wf arrived _ := by
     iintro ⟨%H, HC, %onWire⟩
     rw [← onWire] at wf arrived
     have wfH : Wf H := (wf_wire H).1 ((wf_snoc _ _).1 wf).1
@@ -230,20 +228,27 @@ def StreamContract.ofApp : StreamContract GF where
     ipureintro
     rw [wholeOf_snoc_whole, ← onWire, wire_refuse wfH arrived]
 
-theorem StreamContract.ofApp_inv (stream : List StreamEvent) :
-    (StreamContract.ofApp (GF := GF) A names).inv stream =
+/-- The same contract for a server of HTTP/1.1. -/
+def StreamContract.ofApp : StreamContract GF := (PartsContract.ofApp A names).toStream
+
+theorem PartsContract.ofApp_inv (stream : List StreamEvent) :
+    (PartsContract.ofApp (GF := GF) A names).inv stream =
       iprop(∃ history, A.record names history stream ∗ ⌜wire history = wholeOf stream⌝) := rfl
 
 /-- At the start, there is nothing that clients have seen. -/
-theorem StreamContract.ofApp_start :
-    (Contract.ofApp (GF := GF) A names).inv [] ⊢ (StreamContract.ofApp A names).inv [] := by
-  rw [StreamContract.ofApp_inv,
+theorem PartsContract.ofApp_start :
+    (Contract.ofApp (GF := GF) A names).inv [] ⊢ (PartsContract.ofApp A names).inv [] := by
+  rw [PartsContract.ofApp_inv,
     show (Contract.ofApp (GF := GF) A names).inv [] = A.record names [] [] from rfl]
   iintro HC
   iexists []
   isplitl
   · iexact HC
   · ipureintro; rfl
+
+theorem StreamContract.ofApp_start :
+    (Contract.ofApp (GF := GF) A names).inv [] ⊢ (StreamContract.ofApp A names).inv [] :=
+  PartsContract.ofApp_start A names
 
 /-! ## The main theorem -/
 
@@ -268,18 +273,14 @@ theorem App.ProducesStream.partsFit (produces : A.ProducesStream stream) :
     rw [shows.wholeOf_eq]
     exact ⟨_, could.produces, by rw [wire_snoc]; rfl⟩
 
-/-- At any moment, the HTTP history computed from the network's record is well-formed, and one run
-of the model `A` explains it with the parts of responses that have left. -/
-theorem ofApp_stream_good (limits : Limits) (networkHistory : List NetEvent) :
-    ⊢ streamInv (GF := GF) limits (StreamContract.ofApp A names) -∗
-      A.isApp names -∗
-      tcpHalf (extGlobalGS tcpExt) networkHistory ={⊤, ∅}=∗
-      ⌜Wf (httpOf limits networkHistory) ∧ A.ProducesStream (streamOf limits networkHistory)⌝ := by
-  iintro #Hinv #Happ Hnet
-  iapply streamInv_good limits _ A.ProducesStream ∅ networkHistory $$ Hinv [] Hnet
-  rw [StreamContract.ofApp_inv]
+/-- What the contract of `A` holds of a history with parts: one run of the model `A` explains it.
+Both versions of the framework's invariant hold this. -/
+theorem ofApp_stream_produces (stream : List StreamEvent) :
+    ⊢ A.isApp (GF := GF) names -∗
+      ▷ (PartsContract.ofApp A names).inv stream ={⊤ ∖ ↑httpN, ∅}=∗ ⌜A.ProducesStream stream⌝ := by
+  rw [PartsContract.ofApp_inv]
   unfold App.record App.isApp
-  iintro ⟨%history, ⟨>Hh, >Hp, -⟩, -⟩
+  iintro #Happ ⟨%history, ⟨>Hh, >Hp, -⟩, -⟩
   imod inv_acc (E := ⊤ ∖ ↑httpN) (N := appN) appN_sub $$ Happ with ⟨>Hbody, -⟩
   unfold App.body
   icases Hbody with
@@ -289,6 +290,29 @@ theorem ofApp_stream_good (limits : Limits) (networkHistory : List NetEvent) :
   iapply fupd_mask_intro_discard Std.LawfulSet.empty_subset
   ipureintro
   exact ⟨trace, state, _, Hrun, Hshows⟩
+
+/-- At any moment, the HTTP history computed from the network's record is well-formed, and one run
+of the model `A` explains it with the parts of responses that have left. -/
+theorem ofApp_stream_good (limits : Limits) (networkHistory : List NetEvent) :
+    ⊢ streamInv (GF := GF) limits (StreamContract.ofApp A names) -∗
+      A.isApp names -∗
+      tcpHalf (extGlobalGS tcpExt) networkHistory ={⊤, ∅}=∗
+      ⌜Wf (httpOf limits networkHistory) ∧ A.ProducesStream (streamOf limits networkHistory)⌝ := by
+  iintro #Hinv #Happ Hnet
+  iapply streamInv_good limits _ A.ProducesStream ∅ networkHistory $$ Hinv [] Hnet
+  rw [show (StreamContract.ofApp A names).inv = (PartsContract.ofApp A names).inv from rfl]
+  iapply ofApp_stream_produces A names $$ Happ
+
+/-- `ofApp_stream_good`, for the invariant that `ServeAll` keeps. -/
+theorem ofApp_stream_good_all (limits : Limits) (networkHistory : List NetEvent) :
+    ⊢ streamInvAll (GF := GF) limits (PartsContract.ofApp A names) -∗
+      A.isApp names -∗
+      tcpHalf (extGlobalGS tcpExt) networkHistory ={⊤, ∅}=∗
+      ⌜Wf (historyOf limits H2.hpack networkHistory) ∧
+        A.ProducesStream (streamAllOf limits H2.hpack networkHistory)⌝ := by
+  iintro #Hinv #Happ Hnet
+  iapply streamInvAll_good limits _ A.ProducesStream ∅ networkHistory $$ Hinv [] Hnet
+  iapply ofApp_stream_produces A names $$ Happ
 
 end app
 
