@@ -32,7 +32,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
 variable [names : LinkNames]
-variable (config : Config) (C : Contract GF) (γ : GName) (c : w64)
+variable (config : Config) (C : PartsContract GF) (γ : GName) (c : w64)
 
 namespace github_com.iasakura.wandler
 
@@ -69,16 +69,16 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
     (heard : List (Nat × Except Refusal Wandler.Request))
     (next : H2.nextStep maxBlock seen.receiving octets = .piece piece rest)
     {serial : H2.Serial H2.hpack.Table} (agrees : serial.Agrees seen.state) :
-    {{ httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandle R C c h l ∗
+    {{ httpInvAllAt config.words H2.hpack γ C ∗ isHandle R C c h l ∗
         structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
-        ownHttp2 config.words H2.hpack C.onWire γ (tcpConn GF c) seen octets heard ∗
+        ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗
         ownConn config c p streams serial ∗
-        ownStreams config C.onWire c heard streams serial.streams ∗
+        ownStreams config C c heard streams serial.streams ∗
         h2.ownFrame (DFrac.own 1) f (h2.pieceFrame piece) ∗ ownJobs R q jobs }}
       (App (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"receive")) (Val #f))
         (Val #l)) (Val #(interface.ok h)))
     {{ (ok : Bool), RET #ok; ownJobs R q jobs ∗
-        if ok then ownServed config C.onWire γ c p rest else True }} := by
+        if ok then ownServed config C γ c p rest else True }} := by
   wp_start as ⟨#Hinv, #Hhandler, #Hjobs, Hc, Hp, Hstreams, Hf, HR⟩
   iunfold h2.ownFrame at Hf
   icases Hf with ⟨%s, %isFrame, Hs⟩
@@ -90,7 +90,7 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
     unfold H2.Frame.toGo H2.Frame.parameters
     dsimp only
     wp_auto
-    wp_apply wp_h2Conn_receiveSettings config C.onWire γ c p streams s list fits.2 heard next agrees
+    wp_apply wp_h2Conn_receiveSettings config C γ c p streams s list fits.2 heard next agrees
       $$ [$Hinv $Hc $Hp $Hstreams $Hs] as %ok Hafter
     iapply HΦ
     iframe HR Hafter
@@ -134,7 +134,7 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
   | false =>
     rw [isStarted, started]
     wp_auto
-    wp_apply wp_h2Conn_goaway config C.onWire γ c p pv same.number _ (by decide) seen
+    wp_apply wp_h2Conn_goaway config C γ c p pv same.number _ (by decide) seen
       octets heard serial agrees same.last $$ [$Hinv $Hc $Hp]
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
@@ -185,7 +185,7 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
     rw [isFrame]
     wp_auto
     rw [← isFrame]
-    wp_apply wp_h2Conn_receiveWindowUpdate config C.onWire γ c p streams s stream increment fits
+    wp_apply wp_h2Conn_receiveWindowUpdate config C γ c p streams s stream increment fits
       heard next agrees started $$ [$Hinv $Hc $Hp $Hstreams] as %ok Hafter
     iapply HΦ
     iframe HR Hafter
@@ -196,7 +196,7 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
     rw [isFrame]
     wp_auto
     rw [← isFrame]
-    wp_apply wp_h2Conn_receiveReset config C.onWire γ c p streams s stream code fits.2.1 heard
+    wp_apply wp_h2Conn_receiveReset config C γ c p streams s stream code fits.2.1 heard
       next agrees started $$ [$Hinv $Hc $Hp $Hstreams] as %ok Hafter
     iapply HΦ
     iframe HR Hafter
@@ -210,7 +210,7 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
     icases Hp with ⟨%pv, Hp, %same, -, -⟩
     have isLast := same.last
     wp_auto
-    wp_apply wp_h2Conn_goaway config C.onWire γ c p pv same.number _ (by decide) seen
+    wp_apply wp_h2Conn_goaway config C γ c p pv same.number _ (by decide) seen
       octets heard serial agrees same.last $$ [$Hinv $Hc $Hp]
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
@@ -228,7 +228,7 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
       iapply HΦ $$ %true
       simp only [↓reduceIte]
       iframe HR
-      iapply ownServed_ignored config C.onWire γ c next trivial same agrees started
+      iapply ownServed_ignored config C γ c next trivial same agrees started
       iframe
     | false =>
       have isFrame : (H2.Frame.ping false data).toGo s =
@@ -240,13 +240,12 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
         (by unfold H2.Frame.toGo; rfl)
       obtain ⟨client, receives, less, after⟩ := agrees.ping (limits := config.words) started data
       obtain ⟨server, maySend, sent⟩ := after.sendPong fits less
-      ihave Hc := http2_piece config.words H2.hpack C.onWire γ (tcpConn GF c) heard next receives
+      ihave Hc := http2_piece config.words H2.hpack C γ (tcpConn GF c) heard next receives
         $$ Hc
       icases Hc with ⟨Hc, -⟩
       rw [Option.toList_none, List.nil_append]
-      wp_apply wp_h2Conn_write config C.onWire γ c p pv same.number (seen.withClient client) rest
-        heard _ server [] maySend $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
-      · iapply BigSepL.bigSepL_nil.2; itrivial
+      wp_apply wp_h2Conn_write config C γ c p pv same.number (seen.withClient client) rest
+        heard _ server maySend $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
       iapply HΦ
       iframe HR
       cases ok with
@@ -256,7 +255,7 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
         unfold ownServed
         iexists streams, heard, serial.streams
         iframe Hstreams
-        iapply ownSerial_intro config C.onWire γ c
+        iapply ownSerial_intro config C γ c
           (seen := (seen.withClient client).withServer server) (receiving := none) same sent rfl rfl
         iframe
   | settingsAck =>
@@ -270,7 +269,7 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     iframe HR
-    iapply ownServed_ignored config C.onWire γ c next trivial same agrees started
+    iapply ownServed_ignored config C γ c next trivial same agrees started
     iframe
   | goaway last code debug =>
     iunfold ownConn at Hp
@@ -283,7 +282,7 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     iframe HR
-    iapply ownServed_ignored config C.onWire γ c next trivial same agrees started
+    iapply ownServed_ignored config C γ c next trivial same agrees started
     iframe
   | priority stream priority =>
     iunfold ownConn at Hp
@@ -296,7 +295,7 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     iframe HR
-    iapply ownServed_ignored config C.onWire γ c next trivial same agrees started
+    iapply ownServed_ignored config C γ c next trivial same agrees started
     iframe
   | unknown type stream payload =>
     iunfold ownConn at Hp
@@ -320,7 +319,7 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     iframe HR
-    iapply ownServed_ignored config C.onWire γ c next trivial same agrees started
+    iapply ownServed_ignored config C γ c next trivial same agrees started
     iframe
 
 /-! ## The goroutine that reads -/
@@ -332,20 +331,20 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
     (h : GoInterfaceOk) (mu : internal.sync.LockNames) (l s conn p reader jobs ended : Loc)
     (maxBlock : Nat) (dead : Bool) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandle R C c h l ∗ isServer γs R s ∗
-        isLink config C.onWire γ c R total mu l s conn p reader jobs ended maxBlock ∗
+        httpInvAllAt config.words H2.hpack γ C ∗ isHandle R C c h l ∗ isServer γs R s ∗
+        isLink config C γ c R total mu l s conn p reader jobs ended maxBlock ∗
         ownStarted γs conn c q ∗ ownReading ∗
         sync.ownMutex mu (structFieldRef h2Link go!"mu" l) ∗ ownJobs R total jobs ∗
         structFieldRef h2Link go!"dead" l ↦ dead ∗
-        if dead then True else ownAlive config C.onWire γ c p reader maxBlock }}
+        if dead then True else ownAlive config C γ c p reader maxBlock }}
       (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"frames")) (Val #reader))
         (Val #(interface.ok h)))
     {{ RET #(); ownStarted γs conn c q ∗ ownReading ∗
         sync.ownMutex mu (structFieldRef h2Link go!"mu" l) ∗ ownJobs R total jobs ∗
         ∃ dead : Bool, structFieldRef h2Link go!"dead" l ↦ dead ∗
-          if dead then True else ownAlive config C.onWire γ c p reader maxBlock }} := by
+          if dead then True else ownAlive config C γ c p reader maxBlock }} := by
   wp_start as ⟨#Hinv, #Hhandle, #Hserver, #Hlink, Hstarted, Hreading, Hlocked, Hjobs, Hdead, Halive⟩
-  ihave #Hfields : (isLink config C.onWire γ c R total mu l s conn p reader jobs ended maxBlock :
+  ihave #Hfields : (isLink config C γ c R total mu l s conn p reader jobs ended maxBlock :
       IProp GF) $$ []
   · iexact Hlink
   iunfold isLink at Hfields
@@ -353,7 +352,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
   wp_auto
   ihave HI : (∃ dead : Bool,
       "Hdead" ∷ structFieldRef h2Link go!"dead" l ↦ dead ∗
-      "Halive" ∷ (if dead then True else ownAlive config C.onWire γ c p reader maxBlock) ∗
+      "Halive" ∷ (if dead then True else ownAlive config C γ c p reader maxBlock) ∗
       "Hstarted" ∷ ownStarted γs conn c q ∗ "Hreading" ∷ ownReading ∗
       "Hlocked" ∷ sync.ownMutex mu (structFieldRef h2Link go!"mu" l) ∗
       "Hjobs" ∷ ownJobs R total jobs : IProp GF)
@@ -378,16 +377,16 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
   iunfold ownKeeping at Hkeeping
   icases Hkeeping with ⟨%streams, %heard, %all, Hserial, Hstreams⟩
   -- What the loop keeps when the connection lives on.
-  have alive : ∀ (octets : Bytes), ownServed config C.onWire γ c p octets ∗
+  have alive : ∀ (octets : Bytes), ownServed config C γ c p octets ∗
       h2.ownReader reader maxBlock none octets ⊢
-      if false = true then (True : IProp GF) else ownAlive config C.onWire γ c p reader maxBlock :=
+      if false = true then (True : IProp GF) else ownAlive config C γ c p reader maxBlock :=
     fun octets => by
       simp only [Bool.false_eq_true, ↓reduceIte]
       iintro ⟨Hserved, Hreader⟩
       unfold ownAlive
       iexists none, octets
       iframe Hreader
-      iapply (ownServed_keeping config C.onWire γ c p octets).1 $$ Hserved
+      iapply (ownServed_keeping config C γ c p octets).1 $$ Hserved
   wp_auto
   wp_apply h2.wp_Reader_Next $$ Hreader as %verdict %frame %why Hstep
   cases next : H2.nextStep maxBlock receiving octets with
@@ -396,7 +395,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
     icases Hstep with ⟨%isVerdict, Hreader⟩
     subst isVerdict
     wp_auto
-    wp_apply wp_h2Link_read config C.onWire γ c R total γs q mu l s conn p reader jobs ended maxBlock
+    wp_apply wp_h2Link_read config C γ c R total γs q mu l s conn p reader jobs ended maxBlock
       receiving octets $$ [$Hinv $Hserver $Hlink $Hstarted $Hreading $Hlocked $Hdead $Hjobs
         Hserial Hstreams $Hreader] as %ok ⟨Hstarted, Hreading, Hlocked, Hjobs, %after, Hdead, %lives,
           Halive⟩
@@ -435,7 +434,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
     iunfold ownSerial at Hserial
     icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
     subst isReceiving
-    ihave Hc := http2_step config.words H2.hpack C.onWire γ (tcpConn GF c) seen
+    ihave Hc := http2_step config.words H2.hpack C γ (tcpConn GF c) seen
       { seen with receiving := receiving' } octets rest heard none maxBlock (by rw [next]; rfl)
       $$ Hc
     icases Hc with ⟨Hc, -⟩
@@ -454,7 +453,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
     iunfold ownSerial at Hserial
     icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
     subst isReceiving isAll
-    wp_apply wp_h2Conn_fail_stream config C.onWire γ c _ streams stream fits code heard next agrees
+    wp_apply wp_h2Conn_fail_stream config C γ c _ streams stream fits code heard next agrees
       $$ [$Hinv $Hc $Hp $Hstreams] as %ok Hafter
     cases ok with
     | false =>
@@ -468,8 +467,8 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
     | true =>
       simp only [↓reduceIte]
       wp_auto
-      wp_apply wp_h2Conn_advance config C.onWire γ c _ none rest $$ [$Hinv Hafter] as %ok Hafter
-      · iapply (ownServed_keeping config C.onWire γ c _ rest).1 $$ Hafter
+      wp_apply wp_h2Conn_advance config C γ c _ none rest $$ [$Hinv Hafter] as %ok Hafter
+      · iapply (ownServed_keeping config C γ c _ rest).1 $$ Hafter
       cases ok with
       | false =>
         wp_auto
@@ -488,7 +487,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
         iframe Hdead Hstarted Hreading Hlocked Hjobs
         iapply alive rest
         iframe Hreader
-        iapply (ownServed_keeping config C.onWire γ c _ rest).2 $$ Hafter
+        iapply (ownServed_keeping config C γ c _ rest).2 $$ Hafter
   | connectionError code =>
     iunfold h2.stepped at Hstep
     icases Hstep with %isError
@@ -497,7 +496,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
     wp_auto
     iunfold ownSerial at Hserial
     icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
-    wp_apply wp_h2Conn_fail_connection config C.onWire γ c _ streams code seen octets heard agrees
+    wp_apply wp_h2Conn_fail_connection config C γ c _ streams code seen octets heard agrees
       $$ [$Hinv $Hc $Hp]
     wp_for_post
     iframe HΦ l h reader p
@@ -528,8 +527,8 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
     | true =>
       simp only [↓reduceIte]
       wp_auto
-      wp_apply wp_h2Conn_advance config C.onWire γ c _ none rest $$ [$Hinv Hafter] as %ok Hafter
-      · iapply (ownServed_keeping config C.onWire γ c _ rest).1 $$ Hafter
+      wp_apply wp_h2Conn_advance config C γ c _ none rest $$ [$Hinv Hafter] as %ok Hafter
+      · iapply (ownServed_keeping config C γ c _ rest).1 $$ Hafter
       cases ok with
       | false =>
         wp_auto
@@ -548,7 +547,7 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
         iframe Hdead Hstarted Hreading Hlocked Hjobs
         iapply alive rest
         iframe Hreader
-        iapply (ownServed_keeping config C.onWire γ c _ rest).2 $$ Hafter
+        iapply (ownServed_keeping config C γ c _ rest).2 $$ Hafter
 
 /-! ## The connection -/
 
@@ -559,9 +558,9 @@ and when `serveHTTP2` returns, all of them have returned: it has all of `R q` ag
 theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (s conn : Loc) (q : Qp)
     (h : GoInterfaceOk) (octets : Bytes) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandlerUsing R C.pre C.post h ∗
+        httpInvAllAt config.words H2.hpack γ C ∗ isStreamHandler R C.pre C.toStream.mayGive h ∗
         isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
-        ownHttp2 config.words H2.hpack C.onWire γ (tcpConn GF c) (H2.Reading.start H2.hpack)
+        ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (H2.Reading.start H2.hpack)
           octets [] }}
       (App (App (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveHTTP2"))
         (Val #conn)) (Val #(interface.ok h))) (Val #config)) (Val #(octets : GoString)))
@@ -612,9 +611,8 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
       consumedSmall := (by decide : uint.nat (W64 0) < 32768)
       initial := rfl, maxFrame := rfl
       streams := rfl }
-  wp_apply wp_h2Conn_write config C.onWire γ c _ _ keeps.number (H2.Reading.start H2.hpack) octets
-    [] _ server [] maySend $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
-  · iapply BigSepL.bigSepL_nil.2; itrivial
+  wp_apply wp_h2Conn_write config C γ c _ _ keeps.number (H2.Reading.start H2.hpack) octets
+    [] _ server maySend $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
   cases ok with
   | false =>
     wp_auto
@@ -652,7 +650,7 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
       ∃ names : LinkNames, names.jobs = γjobs ∧ names.reading = γreading :=
     ⟨⟨γjobs, γreading⟩, rfl, rfl⟩
   subst isJobs isReading
-  imod sync.init_Mutex (linkInv config C.onWire γ c R q l p reader jobs maxBlock) ⊤ _
+  imod sync.init_Mutex (linkInv config C γ c R q l p reader jobs maxBlock) ⊤ _
     $$ mu [dead Hrunning Hhanded HR Hc Hp Hdecoder Hdates Hreader] with ⟨%mu, #Hmu⟩
   · inext
     unfold linkInv
@@ -668,7 +666,7 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
     iframe Hreader
     iexists slice.nil, [], []
     isplitl
-    · iapply ownSerial_intro config C.onWire γ c
+    · iapply ownSerial_intro config C γ c
         (seen := (H2.Reading.start H2.hpack).withServer server) (receiving := none) (all := [])
         keeps agrees rfl rfl
       rw [← isHead]
@@ -680,7 +678,7 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
       isplitl
       · iapply ownSliceCap_empty _ rfl (by decide)
       · iapply BigSepL2.bigSepL2_nil.2; itrivial
-  ihave #Hlink : (isLink config C.onWire γ c R q mu l s conn p reader jobs ended maxBlock :
+  ihave #Hlink : (isLink config C γ c R q mu l s conn p reader jobs ended maxBlock :
       IProp GF) $$ []
   · unfold isLink
     iframe #
@@ -706,7 +704,7 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
   -- The handlers that have not returned.
   ihave HI : (∃ dead : Bool,
       "Hdead" ∷ structFieldRef h2Link go!"dead" l ↦ dead ∗
-      "Halive" ∷ (if dead then True else ownAlive config C.onWire γ c p reader maxBlock) ∗
+      "Halive" ∷ (if dead then True else ownAlive config C γ c p reader maxBlock) ∗
       "Hjobs" ∷ ownJobs R q jobs ∗ "Hreading" ∷ ownReading ∗
       "Hlocked" ∷ sync.ownMutex mu (structFieldRef h2Link go!"mu" l) : IProp GF)
       $$ [Hdead Halive Hjobs Hreading Hlocked]
@@ -724,10 +722,10 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
     ihave Hjobs := Hclose $$ Hrunning
     wp_auto
     ihave #Hlocker := sync.Mutex_is_Locker mu _
-      (linkInv config C.onWire γ c R q l p reader jobs maxBlock) $$ [] Hmu
+      (linkInv config C γ c R q l p reader jobs maxBlock) $$ [] Hmu
     · iPkgInit
     wp_apply sync.Cond.wp_Wait ended _
-      iprop(sync.ownMutex mu _ ∗ linkInv config C.onWire γ c R q l p reader jobs maxBlock)
+      iprop(sync.ownMutex mu _ ∗ linkInv config C γ c R q l p reader jobs maxBlock)
       $$ [$Hended $Hlocker $Hlocked Hdead Halive Hjobs] as ⟨Hlocked, Hinside⟩
     · unfold linkInv
       iexists dead
@@ -774,7 +772,7 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
       iunfold ownConn at Hp
       icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
       wp_auto
-      wp_apply wp_h2Conn_goaway config C.onWire γ c p pv same.number _ (by decide) seen left heard
+      wp_apply wp_h2Conn_goaway config C γ c p pv same.number _ (by decide) seen left heard
         serial agrees' same.last $$ [$Hinv $Hc $Hp]
       wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked Hdead Hrunning Hreading]
       · inext
