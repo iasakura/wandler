@@ -1,0 +1,92 @@
+// Package kv is what the verified code knows of a database: tables of keys and values, changed
+// by transactions.
+//
+//	t := kv.Begin()
+//	balance, found := kv.Get(t, "accounts", "alice")
+//	if found {
+//		kv.Put(t, "accounts", "alice", balance+"0")
+//	}
+//	switch kv.Commit(t) {
+//	case kv.Committed: // "alice" still had the value that Get saw, and now has the new one
+//	case kv.Failed:    // nothing was written
+//	case kv.Unknown:   // written or not
+//	}
+//
+// A transaction is optimistic. Get reads the database when it is called. Put and Delete only
+// note what to write. Commit checks, at one moment, that every key that Get read still has the
+// value that Get saw, and if so writes; otherwise it fails and writes nothing. So a committed
+// transaction is one step: at that moment the database is as the transaction saw it, and
+// changes as the transaction asked. Get does not see what the transaction itself has Put.
+//
+// It is trusted, with package store, which does the work. Proofs use the model in
+// Wandler/Kv/Impl.lean instead of this code, so this code, with the database behind it, must do
+// nothing the model does not allow. The model is
+// generous: Get and Commit may fail or wait forever, and after Unknown the writes may have been
+// made or not. What it asks of the database is in the comment of store.Store.
+//
+// Transactions are numbers, and tables, keys and values are strings, so that all are plain
+// values in the proofs.
+package kv
+
+import "github.com/iasakura/wandler/kv/store"
+
+// What Commit returns.
+const (
+	// Failed: nothing was written.
+	Failed uint64 = store.Failed
+	// Committed: every key that the transaction read still had the value that it saw, and the
+	// writes were made, at one moment.
+	Committed uint64 = store.Committed
+	// Unknown: either as Committed, or nothing was written. A transaction that writes nothing
+	// never ends so.
+	Unknown uint64 = store.Unknown
+)
+
+var client = store.NewClient()
+
+// Use makes s the database of this process. Call it once, before any transaction. It is not
+// part of the model: the model has one database, which holds anything when the program starts.
+// Without it, every Get and Commit fails.
+func Use(s store.Store) {
+	client.Use(s)
+}
+
+// Begin starts a transaction. The number it returns is not that of another transaction that
+// has not ended. It does not talk to the database.
+func Begin() uint64 {
+	return client.Begin()
+}
+
+// Get reads key in table: its value, and whether it has one. The transaction t will commit only
+// if key has not changed by then.
+//
+// If the read fails, Get returns "" and false, and t will not commit: its Commit returns Failed.
+func Get(t uint64, table string, key string) (string, bool) {
+	return client.Get(t, table, key)
+}
+
+// Put makes the transaction t set key in table to value when it commits.
+func Put(t uint64, table string, key string, value string) {
+	client.Write(t, store.Write{Table: table, Key: key, Value: value})
+}
+
+// Delete makes the transaction t remove key from table when it commits.
+func Delete(t uint64, table string, key string) {
+	client.Write(t, store.Write{Table: table, Key: key, Delete: true})
+}
+
+// Commit ends the transaction t and returns Committed, Failed or Unknown.
+//
+// After Unknown the writes may still be made later, when the database gets to them. Nothing
+// that this process learns from the database after that could be explained by a step that
+// happened before Commit returned. So from then on every Get and Commit of this process fails
+// without asking the database, and the program should end: a new process starts with whatever
+// the database then holds.
+func Commit(t uint64) uint64 {
+	return client.Commit(t)
+}
+
+// Abort ends the transaction t without writing.
+func Abort(t uint64) {
+	client.Abort(t)
+}
