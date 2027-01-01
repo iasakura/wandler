@@ -357,7 +357,7 @@ supports. It is the request that the tree of those bytes stands for, and `rest` 
 them. -/
 theorem parseRequest_done {bs rest : Bytes} {r : Request} :
     parseRequest bs = .done r rest ↔
-      ∃ (message : Bytes) (tree : RequestTree),
+      ∃ (message : Bytes) (tree : Rfc9112.Request),
         bs = message ++ rest ∧ IsRequest message tree ∧ Supported message tree ∧
           tree.toRequest = r := by
   constructor
@@ -390,7 +390,7 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
           exact hno
       · cases r0
         dsimp only at hbytes
-        simp [RequestTree.toRequest, hbytes, Body.data]
+        simp [Rfc9112.Request.toRequest, hbytes, Body.data]
   · rintro ⟨message, tree, rfl, hreq, hsup, rfl⟩
     cases hreq with
     | @mk startLine fieldLines bodyBytes line fields framing body hline hsection hhost hframing
@@ -428,7 +428,7 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
 
 /-- Bytes that are refused do not start with a request that Wandler supports, whatever follows
 them. -/
-theorem parseRequest_bad {bs later message rest : Bytes} {tree : RequestTree}
+theorem parseRequest_bad {bs later message rest : Bytes} {tree : Rfc9112.Request}
     (refused : parseRequest bs = .bad) (split : bs ++ later = message ++ rest)
     (isRequest : IsRequest message tree) : ¬ Supported message tree := by
   intro supported
@@ -602,7 +602,7 @@ refuses those, so no response to one is ever read. -/
 theorem parseResponse_done {method bs rest : Bytes} {v : Response}
     (hasBody : method ≠ ascii "HEAD" ∧ method ≠ ascii "CONNECT") :
     parseResponse bs = .done v rest ↔
-      ∃ (message : Bytes) (tree : ResponseTree),
+      ∃ (message : Bytes) (tree : Rfc9112.Response),
         bs = message ++ rest ∧ IsResponse method message tree ∧ Understood method tree ∧
           tree.toResponse = v := by
   constructor
@@ -687,7 +687,7 @@ theorem parseResponse_done {method bs rest : Bytes} {v : Response}
 /-- What the server writes for a response that a handler may give is that response, by the RFC. -/
 theorem render_isResponse {method : Bytes} {v : Response} {closing : Bool} (valid : v.Valid)
     (hasBody : method ≠ ascii "HEAD" ∧ method ≠ ascii "CONNECT") :
-    ∃ tree : ResponseTree,
+    ∃ tree : Rfc9112.Response,
       IsResponse method (v.render closing) tree ∧ Understood method tree ∧ tree.toResponse = v := by
   have h := parseResponse_render closing valid []
   rw [List.append_nil] at h

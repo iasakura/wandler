@@ -593,7 +593,8 @@ theorem isBody_prefix {framing : Framing} {bytes more : Bytes} {body body' : Bod
 
 /-! ## Messages -/
 
-theorem Rfc9112.IsRequest.inv {message : Bytes} {tree : RequestTree} (h : IsRequest message tree) :
+theorem Rfc9112.IsRequest.inv {message : Bytes} {tree : Rfc9112.Request}
+    (h : IsRequest message tree) :
     ∃ startLine lines bodyBytes line fields framing body,
       message = startLine ++ crlf ++ lines.flatMap (· ++ crlf) ++ crlf ++ bodyBytes ∧
       IsRequestLine startLine line ∧ FieldLines lines fields ∧
@@ -606,7 +607,7 @@ theorem Rfc9112.IsRequest.inv {message : Bytes} {tree : RequestTree} (h : IsRequ
     exact ⟨startLine, lines, bodyBytes, line, fields, framing, body, rfl, hline, hfl, hframing,
       hbody, rfl⟩
 
-theorem Rfc9112.IsResponse.inv {method message : Bytes} {tree : ResponseTree}
+theorem Rfc9112.IsResponse.inv {method message : Bytes} {tree : Rfc9112.Response}
     (h : IsResponse method message tree) :
     ∃ startLine lines bodyBytes line fields framing body,
       message = startLine ++ crlf ++ lines.flatMap (· ++ crlf) ++ crlf ++ bodyBytes ∧
@@ -619,7 +620,7 @@ theorem Rfc9112.IsResponse.inv {method message : Bytes} {tree : ResponseTree}
     exact ⟨startLine, lines, bodyBytes, line, fields, framing, body, rfl, hline, hfl, hframing,
       hbody, rfl⟩
 
-theorem isRequest_both {message more : Bytes} {tree tree' : RequestTree}
+theorem isRequest_both {message more : Bytes} {tree tree' : Rfc9112.Request}
     (h : IsRequest message tree) (h' : IsRequest (message ++ more) tree') :
     more = [] ∧ tree = tree' := by
   obtain ⟨startLine, lines, bodyBytes, line, fields, framing, body, rfl, hline, hfl, hframing,
@@ -634,7 +635,7 @@ theorem isRequest_both {message more : Bytes} {tree tree' : RequestTree}
   obtain ⟨rfl, rfl⟩ := isBody_prefix hbody hbody' (by rintro rfl; cases hframing)
   exact ⟨rfl, rfl⟩
 
-theorem isResponse_both {method message more : Bytes} {tree tree' : ResponseTree}
+theorem isResponse_both {method message more : Bytes} {tree tree' : Rfc9112.Response}
     (h : IsResponse method message tree) (h' : IsResponse method (message ++ more) tree')
     (hclose : ResponseFraming method tree.line.version (decimal tree.line.status) tree.fields
       .close → more = []) : more = [] ∧ tree = tree' := by
@@ -651,24 +652,24 @@ theorem isResponse_both {method message more : Bytes} {tree tree' : ResponseTree
   exact ⟨rfl, rfl⟩
 
 /-- The bytes of a request have one tree. -/
-theorem isRequest_unique {message : Bytes} {tree tree' : RequestTree}
+theorem isRequest_unique {message : Bytes} {tree tree' : Rfc9112.Request}
     (h : IsRequest message tree) (h' : IsRequest message tree') : tree = tree' :=
   (isRequest_both (more := []) h (by rwa [List.append_nil])).2
 
 /-- A request is not the start of another request: what follows a request is not part of it. -/
-theorem isRequest_prefix {message more : Bytes} {tree tree' : RequestTree}
+theorem isRequest_prefix {message more : Bytes} {tree tree' : Rfc9112.Request}
     (h : IsRequest message tree) (h' : IsRequest (message ++ more) tree') : more = [] :=
   (isRequest_both h h').1
 
 /-- The bytes of a response have one tree. -/
-theorem isResponse_unique {method message : Bytes} {tree tree' : ResponseTree}
+theorem isResponse_unique {method message : Bytes} {tree tree' : Rfc9112.Response}
     (h : IsResponse method message tree) (h' : IsResponse method message tree') : tree = tree' :=
   (isResponse_both (more := []) h (by rwa [List.append_nil]) fun _ => rfl).2
 
 /-- A response that says where it ends is not the start of another response. The only responses
 that do not say it are those that last until the connection is closed (6.3, rule 8, and rule 4 for
 a transfer coding that is not chunked). -/
-theorem isResponse_prefix {method message more : Bytes} {tree tree' : ResponseTree}
+theorem isResponse_prefix {method message more : Bytes} {tree tree' : Rfc9112.Response}
     (h : IsResponse method message tree)
     (declared : ¬ ResponseFraming method tree.line.version (decimal tree.line.status) tree.fields
       .close)

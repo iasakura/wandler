@@ -1,7 +1,7 @@
 /-
 What Wandler makes of the messages of RFC 9112 (`Wandler/Http/Rfc9112.lean`).
 
-* `RequestTree.toRequest` and `ResponseTree.toResponse`: what a syntax tree means, as the
+* `Rfc9112.Request.toRequest` and `Rfc9112.Response.toResponse`: what a syntax tree means, as the
   `Request` that a handler gets and the `Response` that it gives.
 * `Supported`: the requests that Wandler serves. Every other request of the RFC is refused, with
   a `400 Bad Request`. Each condition is one kind of request that is valid and refused. To support
@@ -35,14 +35,14 @@ def Rfc9112.Target.bytes : Target → Bytes
 
 /-- The request that a tree stands for. The target stays as it was sent, and the body is without
 its transfer coding. The version is dropped. -/
-def Rfc9112.RequestTree.toRequest (tree : RequestTree) : Request where
+def Rfc9112.Request.toRequest (tree : Rfc9112.Request) : Wandler.Request where
   method := tree.line.method
   target := tree.line.target.bytes
   fields := tree.fields
   body := tree.body.data
 
 /-- Wandler serves the request with the tree `tree`, which was sent as the bytes `message`. -/
-structure Supported (message : Bytes) (tree : RequestTree) : Prop where
+structure Supported (message : Bytes) (tree : Rfc9112.Request) : Prop where
   /-- The request without its body (the start line, the fields and the empty line) has at most
   `maxHead` bytes. -/
   head : message.length ≤ maxHead + tree.body.data.length
@@ -65,14 +65,14 @@ structure Supported (message : Bytes) (tree : RequestTree) : Prop where
 
 /-- The response that a tree stands for. The fields that delimit the message or manage the
 connection are dropped: a handler does not choose them. So are the version and the reason phrase. -/
-def Rfc9112.ResponseTree.toResponse (tree : ResponseTree) : Response where
+def Rfc9112.Response.toResponse (tree : Rfc9112.Response) : Wandler.Response where
   status := decimal tree.line.status
   fields := tree.fields.filter (!·.isFraming)
   body := tree.body.data
 
 /-- The specification reads the response with the tree `tree`, sent in answer to a request with the
 method `method`. -/
-structure Understood (method : Bytes) (tree : ResponseTree) : Prop where
+structure Understood (method : Bytes) (tree : Rfc9112.Response) : Prop where
   /-- The version is HTTP/1.1. -/
   http11 : tree.line.version = .http11
   /-- Not an interim response (1xx): one is not the answer to its request, but comes before the

@@ -377,15 +377,16 @@ start-line   = request-line / status-line
 request-line (for requests) or a status-line (for responses), and in the algorithm for determining
 the length of the message body (Section 6)." So there is one relation for each type. -/
 
-/-- The tree of a request. -/
-structure RequestTree where
+/-- The tree of a request. What a handler gets is another type, `Wandler.Request`
+(`Rfc9112.Request.toRequest` in `Wandler/Http/Supported.lean`). -/
+structure Request where
   line : RequestLine
   fields : List Field
   body : Body
 deriving Repr, DecidableEq
 
 /-- The bytes `message` are a request, and `tree` is its tree. -/
-inductive IsRequest : Bytes → RequestTree → Prop
+inductive IsRequest : Bytes → Request → Prop
   | mk {startLine fieldLines bodyBytes : Bytes} {line : RequestLine} {fields : List Field}
       {framing : Framing} {body : Body} :
       IsRequestLine startLine line → IsFieldSection fieldLines fields →
@@ -393,8 +394,9 @@ inductive IsRequest : Bytes → RequestTree → Prop
       RequestFraming line.version fields framing → IsBody framing bodyBytes body →
       IsRequest (startLine ++ crlf ++ fieldLines ++ crlf ++ bodyBytes) ⟨line, fields, body⟩
 
-/-- The tree of a response. -/
-structure ResponseTree where
+/-- The tree of a response. What a handler gives is another type, `Wandler.Response`
+(`Rfc9112.Response.toResponse` in `Wandler/Http/Supported.lean`). -/
+structure Response where
   line : StatusLine
   fields : List Field
   body : Body
@@ -402,7 +404,7 @@ deriving Repr, DecidableEq
 
 /-- The bytes `message` are a response to a request with the method `method`, and `tree` is its
 tree. The method matters for the length of the body only (6.3, rules 1 and 2). -/
-inductive IsResponse (method : Bytes) : Bytes → ResponseTree → Prop
+inductive IsResponse (method : Bytes) : Bytes → Response → Prop
   | mk {startLine fieldLines bodyBytes : Bytes} {line : StatusLine} {fields : List Field}
       {framing : Framing} {body : Body} :
       IsStatusLine startLine line → IsFieldSection fieldLines fields →
