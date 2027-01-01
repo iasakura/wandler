@@ -20,6 +20,7 @@ A transaction in doubt keeps what is left of its actor, a request or a job.
 -/
 module
 
+public import Wandler.App.JobFacts
 public import Wandler.Service.Database
 public import Wandler.Service.Jobs
 
@@ -30,11 +31,6 @@ noncomputable section
 namespace Wandler
 
 open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
-
-/-- Who takes an action: a request, or a job. -/
-inductive Actor where
-  | request (requestId : ReqId)
-  | job (number : Nat)
 
 section jobs
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
