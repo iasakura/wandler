@@ -1,0 +1,566 @@
+# Running a Wandler service
+
+The theorems about a service are about the executions that its model allows. This document says what
+you have to do so that the service which you run is one of them, and what you lose if it is not.
+
+It is for people who run a service written with Wandler as several processes on one PostgreSQL. The
+example is the shop: the program `cmd/shop`, with its theorems in
+`Wandler/Examples/ShopGuarantees.lean`. For a service of your own, read its name instead. The [last
+but one section](#services-that-use-more-than-the-shop) is about what the shop does not use.
+
+A **node** is one process of the service. The **provider** is the server that the shop asks to
+charge an order. A **proxy** is the program that takes the connections of the clients and passes
+their requests to the nodes. It is also the load balancer. A **Store** is the code by which a node uses
+PostgreSQL. There are two, `store.Postgres` and `store.SQL`, and a setting chooses one. The **primary** is
+the PostgreSQL server that takes changes. A **standby** is another one that gets a copy of them.
+
+* [The setup](#the-setup)
+* [A first start](#a-first-start)
+* [Settings](#settings)
+* [TLS](#tls)
+* [PostgreSQL](#postgresql)
+* [Several nodes](#several-nodes)
+* [What to watch](#what-to-watch)
+* [Who makes the assumptions true](#who-makes-the-assumptions-true)
+* [Services that use more than the shop](#services-that-use-more-than-the-shop)
+* [How this was checked](#how-this-was-checked)
+
+## The setup
+
+```text
+ clients ──TLS──> proxy ──HTTP/1.1──> node 1 ──┬──> PostgreSQL, one primary
+                    │                          │
+                    └────────────────> node 2 ─┤
+                                               └──> provider
+```
+
+* The nodes keep nothing. All that must survive is in one table of PostgreSQL.
+* A supervisor, such as systemd, starts a node again when it has ended.
+* A node may be killed at any moment, and any number of nodes may be added. The theorems allow both.
+* The provider must charge an order once at most, however often it is asked. The shop asks again
+  after a crash and after a lost answer.
+
+## A first start
+
+This starts two nodes on one computer. It needs Go, a running PostgreSQL 12.4 or later, and `psql`
+with the rights of a superuser. Run all of it in one shell, in the root of the repository. The steps
+write the file `cookies` there, and later a key and certificates: remove them afterwards.
+
+Build the program from a commit whose checks have passed (`lake build`, and no difference after
+`scripts/translate.sh`): the theorems are about that code, and about no other. The tag `pgx` links
+in the driver for PostgreSQL.
+
+```sh
+go build -tags pgx -o bin/ ./cmd/shop ./cmd/provider
+```
+
+Make a role, a database and the table. The three settings of the role are explained
+[below](#settings-of-postgresql). The users are rows of the table too. There must be no other rows:
+the theorems are about a shop that starts without sessions and orders.
+
+```sh
+psql -d postgres <<'SQL'
+CREATE ROLE shop LOGIN PASSWORD 'change-me';
+CREATE DATABASE shop OWNER shop;
+ALTER ROLE shop SET lock_timeout = '5s';
+ALTER ROLE shop SET statement_timeout = 0;
+ALTER ROLE shop SET log_min_error_statement = panic;
+SQL
+export DSN='postgres://shop:change-me@localhost:5432/shop'
+psql "$DSN" <<'SQL'
+CREATE TABLE kv (tab BYTEA NOT NULL, k BYTEA NOT NULL, v BYTEA NOT NULL, PRIMARY KEY (tab, k));
+INSERT INTO kv VALUES
+  ('passwords', 'alice', 'alice-secret'), ('tenants', 'alice', 'north'),
+  ('passwords', 'carol', 'carol-secret'), ('tenants', 'carol', 'south');
+SQL
+```
+
+The shop is an example: it keeps the passwords as they are. A real service should keep a hash.
+
+Start the nodes. `cmd/provider` stands in for the provider, and charges nobody.
+
+```sh
+bin/provider &
+bin/shop -driver=pgx -postgres=true -provider=localhost:8081 -listen=localhost:8080 -drain=5s &
+node1=$!
+bin/shop -driver=pgx -postgres=true -provider=localhost:8081 -listen=localhost:8082 -drain=5s &
+node2=$!
+until curl -sf localhost:8080/healthz && curl -sf localhost:8082/healthz; do sleep 1; done
+```
+
+Log in at one node, and order at the other:
+
+```sh
+curl -c cookies -d alice-secret localhost:8080/login/alice        # Logged in
+curl -b cookies -X PUT -d 100 localhost:8082/orders/k1            # paid
+curl -b cookies localhost:8080/orders/k1                          # paid 100
+```
+
+## Settings
+
+A setting is an argument `-name=value`, or a variable `NAME` of the environment.
+
+| setting | default | what it is | must it be the same at all nodes? |
+| --- | --- | --- | --- |
+| `listen` | `localhost:8080` | the address to listen on | no |
+| `provider` | `localhost:8081` | the address of the provider | **yes** |
+| `lifetime` | `43200` | how long a session lasts, in seconds | **yes** |
+| `driver` | none: a database in memory | `pgx` for PostgreSQL | **yes** |
+| `dsn` | none | the address of PostgreSQL, with the password | **the same database** |
+| `table` | `kv` | the table | **yes** |
+| `postgres` | `false` | `true`: use `store.Postgres`, which locks the keys of a transaction | **yes** |
+| `numbered` | `false` | `true`: use `store.SQL`, which uses the level SERIALIZABLE. Not together with `postgres` | **yes** |
+| `connections` | `20` | how many connections to PostgreSQL the node may open | no |
+| `drain` | `0s` | on SIGTERM, how long to go on before the listener closes | no |
+
+* Give all settings but `dsn` as arguments. The program does not start if an argument has a name
+  that it does not know. It does not notice a variable with a wrong name. Without `driver` a node
+  has a database of its own in memory, with known passwords, and shares nothing with the others.
+* Give `dsn` as the variable `DSN`: other users of the computer can see arguments.
+* Use `-postgres=true` on PostgreSQL. With `-numbered=true`, transactions on different keys can make
+  each other fail, and clients get more answers with the status 503.
+
+A unit for systemd. `/etc/shop.env` has the line `DSN=...`, and only root may read it.
+
+```ini
+[Unit]
+Description=a node of the shop
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=shop
+EnvironmentFile=/etc/shop.env
+ExecStart=/usr/local/bin/shop -driver=pgx -postgres=true -provider=10.0.0.9:8081 -listen=10.0.0.1:8080 -drain=5s
+Restart=always
+RestartSec=1
+TimeoutStopSec=300
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`StartLimitIntervalSec=0` is needed: a node ends at once if it cannot reach PostgreSQL when it
+starts, and systemd would give up after five such starts. After `TimeoutStopSec` systemd kills the
+process. That is a crash, which the theorems allow, but the clients that still wait get no response.
+
+## TLS
+
+**In the proxy.** `cmd/shop` speaks HTTP/1.1 without TLS, so a proxy has to speak TLS with the
+clients. The theorems are about the bytes between the proxy and the nodes. So you trust the proxy to
+pass on requests and responses as they are. Nobody but the proxy should reach the port of a node:
+bind it to a private address, and close it for others with a firewall. If the network between the
+proxy and the nodes is not yours alone, it needs protection too, such as a VPN.
+
+Give clients no port without TLS, or only one that redirects. The cookie with the token has no
+attribute `Secure`, so a browser would send it there.
+
+**In the process.** A program that listens with `tcp.ListenTLS(address, certificateFile, keyFile)`,
+as `cmd/docstls` does, speaks TLS 1.2 and 1.3 itself. Then the theorems are about the data inside
+TLS of each client, and you trust Go's `crypto/tls`. Clients can speak HTTP/2, if the program calls
+`ServeAll`. When the two files change, new connections get the new certificate: no restart is
+needed. If the files do not fit together, the one before stays, and the log says so. You still need
+something that spreads the clients over the nodes, such as a balancer that passes on TCP
+connections.
+
+To PostgreSQL, use `sslmode=verify-full` in the DSN if it is on another computer. Without it the
+driver also takes a connection without TLS.
+
+## PostgreSQL
+
+### What the theorems ask
+
+The model of the database (`Wandler/Kv/Impl.lean`) is one table on which transactions happen one
+after the other, each at one moment between its start and its answer, and which never loses one. In
+the words of databases: strict serializable and durable. It has no other program that writes.
+
+`store.Postgres` gives that on one PostgreSQL server, under these conditions. The reasons are in
+`kv/store/postgres.go`. They are argued there and tested, not proved.
+
+1. **One primary.** All nodes read and write there, and never at a standby.
+2. **It loses no commit**: see the settings below, and [failover](#failover-and-backups).
+3. **Nobody else changes the table.** Not by hand, and not with triggers, rules, or logical
+   replication into it. Reading it is no problem, and `VACUUM` and `pg_dump` are none.
+4. **One Store for a table.** Either all nodes have `-postgres=true`, or none has. A node that is
+   different does not start: `store: a server uses the table kv with store.Postgres, and this one is
+   for store.SQL`. This does not notice other programs.
+5. **No pooler that shares connections between statements.** With PgBouncer, use `pool_mode=session`. With `transaction`, condition 4 is not checked reliably any more. `statement` is wrong.
+
+### Settings of PostgreSQL
+
+| setting | value | why |
+| --- | --- | --- |
+| `fsync`, `full_page_writes` | `on`, the default | otherwise a crash of the computer can lose commits or damage the database |
+| `synchronous_commit` | not `off`; the default is `on` | with `off`, a commit that others have seen can be lost in a crash |
+| `max_connections` | more than `connections` × nodes, with room for other programs | see below |
+| `lock_timeout` | for the role of the service, some seconds | a transaction that waits longer fails. If each of its four tries does, the client gets a 503. Without it, a request can wait as long as somebody holds a lock |
+| `statement_timeout` | `0` for the role of the service | a node **ends** if its commit takes longer: it cannot know whether the commit happened |
+| `log_min_error_statement` | `panic` for the role of the service | otherwise the log of PostgreSQL has the statements that failed, and these have tokens and passwords, in hexadecimal |
+| `log_lock_waits` | `on` | the log says when a transaction waits for longer than a second |
+| `tcp_keepalives_idle` | some minutes | PostgreSQL then notices a computer that is gone, and frees its connections |
+
+The isolation level that is set as the default does not matter: both Stores name their own.
+
+### Connections
+
+Each node opens up to `connections` connections, and keeps them. If PostgreSQL has no more, the
+transactions that need one fail. In one run with 12 connections for a node that wanted 20, and a
+shop that did not try a transaction again, 38% of the answers were a 503. A node that starts then
+ends with `FATAL: sorry, too many clients already`. During a
+[replacement](#replace-the-nodes-one-at-a-time) the old node has ended before the new one starts, so
+that needs no more connections. Requests that find all connections of their node in use wait for
+one.
+
+### Waiting and deadlocks
+
+With `store.Postgres`, two transactions wait for each other only if one writes a key that the other
+reads or writes. A transaction takes all its locks at its commit, in one order, so there is no
+deadlock between the nodes of the shop. (With `kv.GetForUpdate`, there can be:
+[below](#services-that-use-more-than-the-shop).)
+
+What is done by hand can make them all wait: `ALTER TABLE`, `LOCK`, `VACUUM FULL`, `REINDEX`, or a
+transaction that somebody left open after one of these. `lock_timeout` keeps clients from waiting
+for ever.
+
+A transaction that fails has changed nothing. The shop does it again, up to four times in all
+(`kv/retry`), and without a pause between the tries. If each of them fails, it answers 503, and the
+client may send the request again.
+
+### When PostgreSQL stops or restarts
+
+A node that gets no answer to a commit cannot know whether the transaction happened. The model has
+no answer for its client then. So the node writes
+
+```text
+the database did not say whether it committed: stopping
+```
+
+and ends with the status 1. All its clients that wait lose their connection, also those whose
+requests were fine. **So a supervisor has to start it again.** A node in which no commit was running
+goes on, and answers 503 until PostgreSQL is back. After that, each of its broken connections can
+still cost one answer a 503, or end the node if a commit is the first to use it.
+
+So expect this when PostgreSQL restarts under load: nearly all nodes end, they are started again and
+end again with `failed to connect to` until PostgreSQL is there, and then they work. Nothing has to
+be repaired: an order that was placed and not settled stays `placed`, and the next `PUT` of it goes
+on from there. We restarted PostgreSQL twice, with `pg_ctl stop -m fast` and `-m immediate`, under
+load, with a loop that started the nodes again after a second. Both nodes answered as before within
+about a second of the database.
+
+### Failover and backups
+
+No step of the model takes back a commit. So **if a failover loses a commit, no theorem holds from
+then on.** For example, a client that was told `paid` gets a 404 for its order, which `order_stays`
+rules out. A token is good again after its logout (`no_order_after_logout`). The same is true if you
+restore an older backup.
+
+* **Asynchronous replication**, the default, loses what the standby did not have when the primary
+  failed. We tried it: the shop answered `paid` while the standby was cut off, the primary was
+  killed, the standby was promoted, and both nodes answered 404 for the order.
+* **Synchronous replication** tells nobody of a commit before the standby has it: set
+  `synchronous_standby_names`, and leave `synchronous_commit` at `on`. In the same run the `PUT` got
+  no answer, so nobody was told of the order that was lost. The price: all commits wait while there
+  is no standby. Two standbys, of which one has to answer (`ANY 1 (a, b)`), make this less likely.
+
+With synchronous replication, keep to these rules. PostgreSQL does not see to them.
+
+1. Stop the old primary for good before the standby becomes the primary. If nodes can reach both,
+   there are two databases, and two amounts for one order.
+2. Promote a standby that was synchronous, and the one that has received most if there are several.
+3. Do not promote after the old primary has restarted without its standby. After a restart it shows
+   commits that the standby may not have. The same holds after somebody has cancelled a commit that
+   waited for the standby (`pg_cancel_backend`, or a fast shutdown).
+
+This is what the documentation of PostgreSQL says, and one run. It is not proved, and
+`kv/store/postgres.go` does not count on it. The nodes find the new primary by themselves if the DSN
+names both servers:
+
+```text
+postgres://shop:change-me@db1:5432,db2:5432/shop?target_session_attrs=read-write
+```
+
+If commits were lost in spite of this, the provider still knows what it has charged. A client that
+sends its `PUT` again gets `paid`, and the order is not charged a second time.
+
+### Changes by hand
+
+The model has no step in which somebody else changes the database. So stop all nodes before you add
+a user, change a password or a tenant, or delete rows. Then the next start is a new execution.
+`nodes_correct` (`Wandler/Examples/ShopNodes.lean`) is a theorem for every database that holds a
+state of the model at the start. The theorems of `ShopGuarantees.lean` are for a database without
+sessions and orders at the start.
+
+Nothing in the program needs the stop: each request reads the rows of the user again. But what
+happens then is covered by no theorem.
+
+The table `sessions` only grows: a logout and the end of a session empty a row, and do not remove
+it. To remove all sessions, stop the nodes first. Afterwards all users have to log in again:
+
+```sql
+DELETE FROM kv WHERE tab = 'sessions';
+```
+
+## Several nodes
+
+### The proxy
+
+A node answers `GET /healthz` with 200 if it wants requests, and with 503 after a SIGTERM. The proxy
+should send requests only to nodes that have answered 200. `/healthz` does not ask the database. If
+PostgreSQL is away, it is away for all nodes, and no proxy can help. Do not use it to decide whether
+to kill a node: a node that answers 503 is at work.
+
+`haproxy.cfg` for HAProxy, for the two nodes from above:
+
+```haproxy
+global
+    maxconn 4000
+
+defaults
+    mode http
+    option redispatch
+    timeout connect 5s
+    timeout client 60s
+    timeout server 200s
+
+frontend public
+    bind :8443 ssl crt shop.pem alpn h2,http/1.1
+    default_backend nodes
+
+backend nodes
+    option httpchk GET /healthz
+    default-server check inter 1s fall 1 rise 2 maxconn 500
+    server node1 localhost:8080
+    server node2 localhost:8082
+```
+
+* `timeout server` is more than the longest time that a node takes. The shop waits for the provider
+  for up to a minute to connect, a minute to send and a minute for the answer.
+* `maxconn` is less than the 1000 connections that a node serves at once. When they are all in use,
+  a node does not answer `/healthz` either.
+* `fall 1`: HAProxy sends no more requests after the first 503.
+
+To try it, make a certificate, and go to the nodes through the proxy. `shop.pem` has the certificate
+and its key.
+
+```sh
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=localhost \
+  -addext subjectAltName=DNS:localhost -keyout key.pem -out certificate.pem
+cat certificate.pem key.pem > shop.pem
+haproxy -f haproxy.cfg &
+sleep 3
+curl --cacert certificate.pem -b cookies https://localhost:8443/orders/k1     # paid 100
+```
+
+### Requests that are sent twice
+
+If a proxy sends a request to a second node because the first did not answer, these are two requests
+for the model, and both may happen. The theorems hold, as they are about any requests that arrive.
+Whether that is good for the client depends on the service:
+
+| request | sent twice |
+| --- | --- |
+| `PUT /orders/KEY` | one order, with one amount, charged once (`one_amount`, and the provider). It is meant to be sent again after no answer, 202 or 503 |
+| `GET` | no harm |
+| `POST /login/NAME` | two sessions. The client knows one token, and the other ends with time |
+| `POST /logout` | the second gets a 403. The session is over |
+
+HAProxy with the configuration above sends a request again only if it got no connection to the node.
+Then the node has not seen it. Before you let a proxy do more (`retry-on` in HAProxy), check that
+every request of your service may be sent twice.
+
+### Replace the nodes one at a time
+
+On SIGTERM a node answers 503 at `/healthz`, goes on serving for the time `drain`, closes its
+listener, answers the requests that have begun to arrive, and ends with the status 0. Set `drain` to
+more than the time in which the proxy notices the 503: with the configuration above that is a
+second, and `-drain=5s` is enough. Send SIGTERM only once. The second one ends the process at once.
+
+For each node:
+
+```sh
+kill -TERM $node1
+wait $node1
+bin/shop -driver=pgx -postgres=true -provider=localhost:8081 -listen=localhost:8080 -drain=5s &
+node1=$!
+until curl -sf localhost:8080/healthz; do sleep 1; done
+sleep 4
+```
+
+The last line is for the proxy: it sends requests to the node after two good answers (`rise 2`). If
+you stop the next node before that, no node is left.
+
+With `systemctl restart`, systemd does the first four lines. `scripts/update-shop.sh` does all this
+under load with a small balancer of its own.
+
+### Nodes of different versions
+
+While nodes are replaced, two versions run at the same time. The theorems also hold then, if
+
+* each version is proved for the same model. For the shop, `Version` in
+  `Wandler/Examples/ShopNodes.lean` lists the programs that may run together: `cmd/shop` and its
+  first version `cmd/shopv1`. For your own service, `App.adequacy_service_of` asks for such a list;
+* both keep their data in the same tables in the same way, and use the same Store;
+* both are built with the same version of the packages of Wandler;
+* the settings marked with **yes** [above](#settings) are the same. `cmd/shopv1` has the provider
+  `localhost:8081` and the lifetime 43200, and no settings for them.
+
+Going back to the old version has the same conditions. If they do not hold, as when the new version
+has another model or other tables, stop all nodes, change the database, and start the new version.
+Its theorems ask that the database then holds a state of its model.
+
+### When all nodes have to stop
+
+These cannot be changed one node at a time:
+
+* **`provider`.** An order is `placed` when a provider may have charged it, and the answer was lost.
+  The next `PUT` would have another provider charge it a second time. Before you change the
+  provider, look for such orders, and settle them with the old one:
+
+  ```sh
+  psql "$DSN" -c "SELECT convert_from(substr(tab, 8), 'UTF8') AS tenant, convert_from(k, 'UTF8') AS key
+    FROM kv WHERE substr(tab, 1, 7) = 'states/' AND v = 'placed'"
+  ```
+
+* **`lifetime`.** A session keeps the end that it got at its login. With two lifetimes the theorems
+  about the end of sessions say nothing.
+* **The Store**, `-postgres=true` or `-numbered=true`. A node with the other one does not start.
+* **The table or the database.** Nodes with different tables are different shops.
+
+That all nodes have stopped shows in PostgreSQL: the role has no more connections.
+
+```sh
+psql -d shop -c "SELECT count(*), application_name FROM pg_stat_activity WHERE usename = 'shop' GROUP BY 2"
+```
+
+With `application_name=node1` in the DSN of each node, this also says which node has how many.
+
+### Clocks
+
+Let every computer set its clock from the network (NTP), and watch that it does. Nearly all theorems
+hold whatever the clocks show. What depends on them:
+
+* A node with a clock that is ahead ends sessions too early.
+* A node with a clock that is behind accepts a session too long, until a node whose clock is right
+  sees the token. From then on the session is over at every node (`no_order_after_refusal`).
+* If no clock is more than `skew` seconds wrong, no session is used `lifetime + 2 * skew` seconds
+  after its login. `no_order_after_lifetime` is the only theorem that assumes anything of the
+  clocks.
+
+Each answer at `/healthz` says what the clock of the node shows, in seconds, so you can compare
+them:
+
+```sh
+for address in localhost:8080 localhost:8082; do
+  echo "$address: $(curl -si $address/healthz | tr -d '\r' | sed -n 's/^shop-time: //p'), here $(date +%s)"
+done
+```
+
+## What to watch
+
+**The share of answers with the status 503, at the proxy.** A 503 of the shop says that the database
+refused the transaction four times, and that it changed nothing. In one run with 55938 requests
+through the proxy, in which both nodes were replaced, there was none. If there are many, the reason
+is one of these: PostgreSQL is away, or has too few connections; transactions wait longer than
+`lock_timeout`; or many clients change the same key. The log of a node does not say which one it is.
+The log of PostgreSQL does, except for a connection that did not reach it.
+
+**Whether the database works for a node.** A login with a user that does not exist changes nothing,
+and gets a 403 if the database answers, and a 503 if not:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' -d x localhost:8080/login/nobody     # 403
+```
+
+**The log of the nodes**, which is their standard error. In normal operation it is empty.
+
+| text | what happened | what to do |
+| --- | --- | --- |
+| `the database did not say whether it committed: stopping` | The connection was lost during a commit, and the node has ended | Nothing, if the supervisor starts it. If it happens often, look at PostgreSQL, at `statement_timeout` and at the network |
+| `failed to connect to` ... | At its start the node did not reach PostgreSQL, and has ended | The rest of the text has the reason. Passwords are not in it |
+| `store: a server uses the table kv with` ... | Another node has another Store | Give all nodes the same setting. After all have stopped, PostgreSQL may need a while to notice a computer that is gone |
+| `"-x=y" is not an argument of this program` ..., `lifetime is not a number of seconds`, `cannot listen on` ... | The settings are wrong, or another process has the port | Correct them |
+| `wandler: a handler panicked:` ... | A handler had a panic. One client got a 500, or no answer | The theorems rule this out for a program that is proved. Report it |
+| `tcp: accept` ... `; trying again in` ... | The process has too many files open, for example | Raise the limit of open files. A node may need two for each client, and those for the database |
+| `tcp: cannot use the certificate:` ... | The new files for TLS do not fit together (`tcp.ListenTLS`). The old certificate is still in use | Replace both files |
+
+**How often nodes start.** A node that ends again and again is seen here, and not at the proxy, as
+the others take over.
+
+**In PostgreSQL:** the lag of the standby (`pg_stat_replication`), the connections in use, the waits
+that `log_lock_waits` writes, and the size of the table.
+
+**Orders that stay `placed`.** No node takes them up by itself. The client has to send the `PUT`
+again. The query is [above](#when-all-nodes-have-to-stop).
+
+There is no record of requests in the nodes yet, and there are no metrics (issue #112). The proxy
+can write such a record. The path of a login has the name of a user, and the cookie has the token:
+do not write the cookie.
+
+## Who makes the assumptions true
+
+A theorem of `ShopGuarantees.lean` holds for the executions that its hypotheses and the model
+describe. For each of these assumptions:
+
+| assumption | who makes it true, and how | if it does not hold |
+| --- | --- | --- |
+| The programs are those of the theorems (`Version`) | Who builds: from a commit whose checks have passed, without changes | The theorems say nothing about the program |
+| All nodes have the same provider and lifetime (`ShopExecution provider lifetime`) | Who starts the nodes: the same arguments | An order can be charged by two providers. A session can last longer than you think |
+| The shop has no sessions and orders when the first node starts (`OnlyUsers`) | Who creates the table: rows only in `passwords` and `tenants` | An order or a token may come from nowhere. What is left is `nodes_correct`, if the rows are a state of the model |
+| Transactions happen one after the other, and every read sees all that committed before (`Wandler/Kv/Impl.lean`) | Who runs PostgreSQL: one primary, no standby for the nodes, one Store, a pooler with `pool_mode=session` | Two users can place two orders under one key. A token can be good after its logout |
+| No commit is lost (the same) | Who runs PostgreSQL: `fsync`, `synchronous_commit`, a failover only to a standby that has all commits | Orders that were `paid` are gone. Sessions that were over are good again |
+| Nobody else writes to the table (the same) | All who have the password: changes by hand only while all nodes are stopped | No theorem holds from then on |
+| The clocks are at most `skew` seconds wrong (`ClocksWithin`) | Who runs the computers: NTP, and a look at `shop-time` | Only `no_order_after_lifetime` is lost |
+| The bytes at the nodes are those of the clients | Who runs the proxy and the network: TLS for clients, and no other way to the nodes | The theorems hold for what the nodes see. Somebody in between can read tokens and change orders |
+| The provider charges an order once at most, and answers the same when it is asked again | The provider. No theorem says it: they say that it is asked with the same bytes | An order is charged twice |
+| Nobody can guess a token | Go's `crypto/rand`. No theorem says it | Who guesses a token is that user |
+| Go, the operating system, the driver pgx and PostgreSQL do what the models say | Who chooses their versions. The list is in the section [Limits](../README.md#limits) of the README | Nothing is sure |
+
+These need nobody's care. The theorems allow all of them:
+
+* A node or its computer crashes at any moment, and starts again, or never.
+* Connections break, and requests and answers are lost.
+* Clients and proxies send requests twice, late, in any order, and to any node.
+* The provider does not answer, or is slow, or answers anything.
+* The database refuses a transaction, or does not say whether it has committed it.
+* The clocks jump, except for `no_order_after_lifetime`.
+
+The theorems never say that an answer comes. Whether the service is there is up to all that this
+document describes, and is tested, not proved.
+
+## Services that use more than the shop
+
+**`kv.GetForUpdate`** takes the lock of a key when it reads it. The order of the locks is then up to
+the program, and there can be deadlocks. PostgreSQL notices one after `deadlock_timeout` (a second)
+and makes one of the transactions fail, which changes nothing. PostgreSQL ends a transaction that
+holds locks and does nothing for 10 seconds.
+
+**`kv.List`.** A transaction that lists a table and writes, to whatever table, waits at its commit
+for all transactions that write to the listed table, and these wait for it. If such transactions are
+frequent, the nodes work one after the other on that table. One that only reads makes nobody wait.
+
+**HTTP/2 (`ServeAll`).** A connection carries up to 100 requests at a time, and the node works on
+them at the same time. So a proxy that speaks HTTP/2 to the nodes needs few connections, and
+`maxconn` in the configuration above no longer limits the requests. `cmd/shop` speaks only HTTP/1.1.
+
+**Responses in parts (`Flush`).** The client gets a part when the handler sends it, if the proxy
+does not hold it back. For such a service, the limits of time of the proxy are about the pause
+between two parts. Only HTTP/1.1 has this.
+
+**Jobs (`App.withJobs`).** Every node starts its jobs, and starts them again after a crash. So what
+a job does may be done several times, and at several nodes at once. Nothing has to be set up for it.
+
+**Calls to servers with TLS (`tcp.DialTLS`, `Ask`).** The computer of the node has to trust the
+authority of the other server. `SSL_CERT_FILE` names a file with others. A server that is not
+trusted is in the log: `tcp: ADDRESS:` and the reason.
+
+## How this was checked
+
+All blocks of commands above were taken from this file and run in their order, with PostgreSQL
+17.12, HAProxy 2.8.30 and Go 1.27.4 on Linux. The unit was checked with `systemd-analyze verify`,
+and not run: where this document says what happens when nodes are started again, a loop in a shell
+did that. The advice about PgBouncer, and about a standby on another computer, was not tried.
+
+`scripts/demo-shop.sh` and `scripts/update-shop.sh` start PostgreSQL, a provider and two nodes, and
+check what clients see when a node is killed and while the nodes are replaced. Run them to see most
+of this at work.
