@@ -227,8 +227,8 @@ def dateField (now : Nat) : Field := ⟨ascii "Date", httpDate now⟩
 def closeField : Field := ⟨ascii "Connection", ascii "close"⟩
 
 /-- The fields of the rendered response: the framework's own around those of `v`. -/
-def renderedFields (now : Nat) (close : Bool) (v : Response) : List Field :=
-  (if v.noBody then [] else [lengthField v]) ++ (if now < endOfDates then [dateField now] else []) ++
+def renderedFields (now : Nat) (close : Bool) (v : Response) (head : Bool := false) : List Field :=
+  (if v.hasLength head then [lengthField v] else []) ++ (if now < endOfDates then [dateField now] else []) ++
     v.sentFields ++ if close then [closeField] else []
 
 /-- The body that is sent. In answer to a `HEAD` request (`head`), none. -/
@@ -246,7 +246,7 @@ theorem sentBody_eq {v : Response} (hv : v.Valid) : sentBody v = v.body := by
 
 theorem render_eq (now : Nat) (close : Bool) (v : Response) (head : Bool := false) :
     v.render now close head =
-      renderHead (statusLine v) (renderedFields now close v) ++ crlf2 ++ sentBody v head := by
+      renderHead (statusLine v) (renderedFields now close v head) ++ crlf2 ++ sentBody v head := by
   have h1 : ascii "\r\nContent-Length: " = crlf ++ ascii "Content-Length: " := by decide
   have h2 : ascii "\r\nConnection: close" = crlf ++ closeField.render := by decide
   have h3 : (lengthField v).render = ascii "Content-Length: " ++ Bytes.ofNat v.body.length := by
@@ -259,7 +259,7 @@ theorem render_eq (now : Nat) (close : Bool) (v : Response) (head : Bool := fals
   unfold Response.render renderHead renderedFields statusLine sentBody
   rw [h1, h2, h4, h5]
   by_cases h : now < endOfDates <;>
-    cases v.noBody <;> cases close <;> cases head <;> simp [h, h3]
+    cases v.hasLength head <;> cases v.noBody <;> cases close <;> cases head <;> simp [h, h3]
 
 theorem statusLine_plain (v : Response) : Plain (statusLine v) :=
   .append (.append (by unfold Plain; decide) (ofNat_plain _)) (by unfold Plain; decide)
@@ -333,16 +333,16 @@ theorem sentFields_wellFormed {v : Response} (hv : v.Valid) : ∀ f ∈ v.sentFi
     · exact (hv.2 f hf).1.1
     · rw [List.mem_singleton.1 hf]; decide
 
-theorem renderedFields_wellFormed (now : Nat) (close : Bool) {v : Response} (hv : v.Valid) :
-    ∀ f ∈ renderedFields now close v, f.WellFormed := by
+theorem renderedFields_wellFormed (now : Nat) (close : Bool) {v : Response} (hv : v.Valid)
+    (head : Bool := false) : ∀ f ∈ renderedFields now close v head, f.WellFormed := by
   intro f hf
   have hc : closeField.WellFormed := by decide
   simp only [renderedFields, List.mem_append] at hf
   rcases hf with ((hf | hf) | hf) | hf
   · split at hf
-    · simp at hf
     · rw [List.mem_singleton.1 hf]
       exact lengthField_wellFormed v
+    · simp at hf
   · split at hf
     · rw [List.mem_singleton.1 hf]
       exact dateField_wellFormed now
@@ -406,12 +406,13 @@ theorem sentFields_addable {v : Response} (hv : v.Valid) : ∀ f ∈ v.sentField
     · rw [List.mem_singleton.1 hf]; exact defaultType_addable
 
 /-- The framework's own fields of a rendered response: no `Transfer-Encoding`, one `Content-Length`
-if the status allows a body, and one `Date` if the time is one that a date can say. -/
-theorem values_rendered (now : Nat) (close : Bool) {v : Response} (hv : v.Valid) :
-    Fields.values (renderedFields now close v) (ascii "transfer-encoding") = [] ∧
-      Fields.values (renderedFields now close v) (ascii "content-length") =
-        (if v.noBody then [] else [Bytes.ofNat v.body.length]) ∧
-      Fields.values (renderedFields now close v) (ascii "date") =
+if the response says its length, and one `Date` if the time is one that a date can say. -/
+theorem values_rendered (now : Nat) (close : Bool) {v : Response} (hv : v.Valid)
+    (head : Bool := false) :
+    Fields.values (renderedFields now close v head) (ascii "transfer-encoding") = [] ∧
+      Fields.values (renderedFields now close v head) (ascii "content-length") =
+        (if v.hasLength head then [Bytes.ofNat v.body.length] else []) ∧
+      Fields.values (renderedFields now close v head) (ascii "date") =
         if now < endOfDates then [httpDate now] else [] := by
   have e1 : Bytes.toLower (ascii "Content-Length") = ascii "content-length" := by decide
   have e2 : Bytes.toLower (ascii "Connection") = ascii "connection" := by decide
@@ -429,11 +430,12 @@ theorem values_rendered (now : Nat) (close : Bool) {v : Response} (hv : v.Valid)
   simp only [values_append, own (show ascii "transfer-encoding" ∈ reservedNames by simp [reservedNames]),
     own (show ascii "content-length" ∈ reservedNames by simp [reservedNames]),
     own (show ascii "date" ∈ reservedNames by simp [reservedNames])]
-  by_cases h : now < endOfDates <;> cases v.noBody <;> cases close <;>
+  by_cases h : now < endOfDates <;> cases v.hasLength head <;> cases close <;>
     simp [h, Fields.values, lengthField, dateField, closeField, e1, e2, e3, n1, n2, n3, n4, n5, n6, n7]
 
-theorem filter_rendered (now : Nat) (close : Bool) {v : Response} (hv : v.Valid) :
-    (renderedFields now close v).filter (!·.isReserved) = v.sentFields := by
+theorem filter_rendered (now : Nat) (close : Bool) {v : Response} (hv : v.Valid)
+    (head : Bool := false) :
+    (renderedFields now close v head).filter (!·.isReserved) = v.sentFields := by
   have h1 : (lengthField v).isReserved = true := by
     show reservedNames.contains (Bytes.toLower (ascii "Content-Length")) = true; decide
   have h2 : closeField.isReserved = true := by decide
@@ -442,7 +444,8 @@ theorem filter_rendered (now : Nat) (close : Bool) {v : Response} (hv : v.Valid)
   have h4 : (dateField now).isReserved = true := by
     show reservedNames.contains (Bytes.toLower (ascii "Date")) = true; decide
   unfold renderedFields
-  by_cases h : now < endOfDates <;> cases v.noBody <;> cases close <;> simp [h, h1, h2, h3, h4]
+  by_cases h : now < endOfDates <;> cases v.hasLength head <;> cases close <;>
+    simp [h, h1, h2, h3, h4]
 
 theorem status_length {v : Response} (hv : v.Valid) : (Bytes.ofNat v.status).length = 3 := by
   obtain ⟨⟨h1, h2, -⟩, -⟩ := hv
@@ -465,14 +468,15 @@ theorem readStatusLine_statusLine {v : Response} (hv : v.Valid) :
 
 theorem readResponseHead_render (question : Question) (now : Nat) (close : Bool) {v : Response}
     (hv : v.Valid) :
-    readResponseHead question (renderHead (statusLine v) (renderedFields now close v)) =
+    readResponseHead question (renderHead (statusLine v)
+        (renderedFields now close v (question.method = ascii "HEAD"))) =
       some (⟨v.status, v.sentFields, []⟩,
         .length (sentBody v (question.method = ascii "HEAD")).length) := by
-  obtain ⟨hte, hcl, -⟩ := values_rendered now close hv
+  obtain ⟨hte, hcl, -⟩ := values_rendered now close hv (question.method = ascii "HEAD")
   have hs := hv.1
   unfold readResponseHead sentBody
-  rw [readLines_renderHead (statusLine_plain v) (renderedFields_wellFormed now close hv)]
-  simp only [readStatusLine_statusLine hv, hte, hcl, filter_rendered now close hv]
+  rw [readLines_renderHead (statusLine_plain v) (renderedFields_wellFormed now close hv _)]
+  simp only [readStatusLine_statusLine hv, hte, hcl, filter_rendered now close hv _]
   rw [ite_eq_right (by omega)]
   by_cases hm : question.method = ascii "HEAD"
   · rw [ite_eq_left (.inl hm)]
@@ -486,7 +490,7 @@ theorem readResponseHead_render (question : Question) (now : Nat) (close : Bool)
         rintro (h | h)
         · exact hm h
         · rw [(noBody_iff v).2 h] at hb; cases hb)]
-      simp [Bytes.toNat?_ofNat, hm]
+      simp [Bytes.toNat?_ofNat, hm, Response.hasLength, hb]
 
 /-- What the server writes for a response that a handler may give, in answer to a request with
 `question`, reads back as what a client gets of that response, whatever follows it. -/
@@ -499,7 +503,7 @@ theorem parseResponse_render (question : Question) (now : Nat) (close : Bool) {v
       .done (⟨v.status, v.sentFields, []⟩, sentBody v (question.method = ascii "HEAD")) rest := by
     unfold parse
     rw [render_eq now close v (decide (question.method = ascii "HEAD")), List.append_assoc,
-      splitHead_renderHead (statusLine_plain v) (renderedFields_wellFormed now close hv)]
+      splitHead_renderHead (statusLine_plain v) (renderedFields_wellFormed now close hv _)]
     simp [readResponseHead_render question now close hv, readResponseBody, readLength]
   rw [parseResponse, this]
   by_cases hm : question.method = ascii "HEAD"

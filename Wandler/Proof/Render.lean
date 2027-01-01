@@ -57,7 +57,8 @@ def Response.headLines (now : Nat) (closing : Bool) (delimiter : Bytes) (v : Res
 theorem Response.render_eq (now : Nat) (closing headOnly : Bool) (v : Response) :
     v.render now closing headOnly =
       v.headLines now closing
-        (if v.noBody then [] else ascii "\r\nContent-Length: " ++ Bytes.ofNat v.body.length) ++
+        (if v.hasLength headOnly then ascii "\r\nContent-Length: " ++ Bytes.ofNat v.body.length
+          else []) ++
       ascii "\r\n\r\n" ++ (if v.noBody || headOnly then [] else v.body) := rfl
 
 theorem Response.renderChunkedHead_eq (now : Nat) (closing : Bool) (v : Response) :
@@ -407,26 +408,43 @@ theorem wp_renderResponse (now : Nat) (v : Response) (fields body : GoSlice) (dq
   | true =>
     wp_auto
     wp_apply wp_renderHead now v fields dqf (go!"") closing hv $$ Hs as Hs
-    rw [show ascii "\r\n\r\n" = go!"\r\n\r\n" by decide, Bool.true_or, ite_eq_left rfl,
-      ite_eq_left rfl, List.append_nil]
+    rw [show ascii "\r\n\r\n" = go!"\r\n\r\n" by decide,
+      ite_eq_right (show ¬ v.hasLength headOnly = true by simp [Response.hasLength, Hb]),
+      Bool.true_or, ite_eq_left rfl, List.append_nil]
     iapply HΦ $$ [$Hs $Hbody]
   | false =>
-    wp_auto
-    wp_apply wp_decimal
-    rw [show uint.nat body.len = List.length v.body by word]
-    wp_apply wp_renderHead now v fields dqf _ closing hv $$ Hs as Hs
-    rw [show ascii "\r\n\r\n" = go!"\r\n\r\n" by decide,
-      show ascii "\r\nContent-Length: " = go!"\r\nContent-Length: " by decide, Bool.false_or,
-      ite_eq_right (by decide)]
     cases headOnly with
     | true =>
       wp_auto
-      rw [ite_eq_left rfl, List.append_nil]
-      iapply HΦ $$ [$Hs $Hbody]
+      by_cases Hempty : v.body = []
+      · rw [decide_eq_true (show body.len = W64 0 by rw [Hempty] at Hbodylen; simp at Hbodylen; word)]
+        wp_auto
+        wp_apply wp_renderHead now v fields dqf (go!"") closing hv $$ Hs as Hs
+        rw [show ascii "\r\n\r\n" = go!"\r\n\r\n" by decide,
+          ite_eq_right (show ¬ v.hasLength true = true by simp [Response.hasLength, Hempty]),
+          Bool.or_true, ite_eq_left rfl, List.append_nil]
+        iapply HΦ $$ [$Hs $Hbody]
+      · rw [decide_eq_false (show ¬ body.len = W64 0 by
+          intro h; exact Hempty (List.length_eq_zero_iff.1 (by rw [h] at Hbodylen; word)))]
+        wp_auto
+        wp_apply wp_decimal
+        rw [show uint.nat body.len = List.length v.body by word]
+        wp_apply wp_renderHead now v fields dqf _ closing hv $$ Hs as Hs
+        rw [show ascii "\r\n\r\n" = go!"\r\n\r\n" by decide,
+          show ascii "\r\nContent-Length: " = go!"\r\nContent-Length: " by decide,
+          ite_eq_left (show v.hasLength true = true by simp [Response.hasLength, Hb, Hempty]),
+          Bool.or_true, ite_eq_left rfl, List.append_nil]
+        iapply HΦ $$ [$Hs $Hbody]
     | false =>
       wp_auto
+      wp_apply wp_decimal
+      rw [show uint.nat body.len = List.length v.body by word]
+      wp_apply wp_renderHead now v fields dqf _ closing hv $$ Hs as Hs
       wp_apply wp_bytes_to_string $$ Hbody as Hbody
-      rw [ite_eq_right (by decide)]
+      rw [show ascii "\r\n\r\n" = go!"\r\n\r\n" by decide,
+        show ascii "\r\nContent-Length: " = go!"\r\nContent-Length: " by decide,
+        ite_eq_left (show v.hasLength false = true by simp [Response.hasLength, Hb]),
+        Bool.false_or, ite_eq_right (by decide)]
       iapply HΦ $$ [$Hs $Hbody]
 
 omit [GooseSemantics] [GooseInterp] in

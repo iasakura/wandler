@@ -22,14 +22,16 @@ theorem render_date {method : Bytes} {v : Response} {now : Nat} {closing : Bool}
   obtain ⟨startLine, lines, bodyBytes, line, fields, _, _, message, hline, hfields, -, -, rfl⟩ :=
     response.inv
   -- The head is that of `renderedFields`, and a head has one list of fields.
-  have cut := splitHead_renderHead (statusLine_plain v) (renderedFields_wellFormed now closing valid)
+  have cut := splitHead_renderHead (statusLine_plain v)
+    (renderedFields_wellFormed now closing valid (method = ascii "HEAD"))
     (sentBody v (method = ascii "HEAD"))
   rw [← render_eq now closing v (decide (method = ascii "HEAD")), message, section_eq,
     splitHead_joinLines hline.plain hfields.plain] at cut
-  have same := readLines_renderHead (statusLine_plain v) (renderedFields_wellFormed now closing valid)
+  have same := readLines_renderHead (statusLine_plain v)
+    (renderedFields_wellFormed now closing valid (method = ascii "HEAD"))
   rw [← (Prod.mk.inj (Option.some.inj cut)).1,
     readLines_iff.2 ⟨lines, rfl, hline.plain, hfields⟩] at same
   obtain rfl : fields = _ := congrArg Prod.snd (Option.some.inj same)
-  rw [(values_rendered now closing valid).2.2, ite_eq_left clock]
+  rw [(values_rendered now closing valid _).2.2, ite_eq_left clock]
 
 end Wandler

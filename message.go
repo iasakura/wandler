@@ -538,9 +538,10 @@ const defaultType = "text/plain; charset=utf-8"
 
 // renderResponse is the bytes of a response. A response that has no body has no Content-Length
 // either. With headOnly, the bytes answer a HEAD request: the body is not sent, and Content-Length is
-// its length. The other arguments are those of renderHead.
+// its length. If the handler has not written one, there is no Content-Length, because the answer to GET
+// may have a body. The other arguments are those of renderHead.
 func renderResponse(status uint64, fields []Field, body []byte, closing bool, headOnly bool, date string) string {
-	if noBody(status) {
+	if noBody(status) || headOnly && len(body) == 0 {
 		return renderHead(status, fields, "", closing, date) + "\r\n\r\n"
 	}
 	head := renderHead(status, fields, "\r\nContent-Length: "+decimal(uint64(len(body))), closing, date)
