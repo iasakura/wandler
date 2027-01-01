@@ -219,14 +219,30 @@ theorem shownOf_newPartsFrom (c : Conn) (position k : Nat) (old new : List Seen)
 
 /-! ## What is read of a response grows -/
 
-theorem arrivedBody_append (length : Nat) (bytes more : Bytes) :
-    arrivedBody length bytes <+: arrivedBody length (bytes ++ more) := by
-  unfold arrivedBody
-  rw [List.take_append]
-  exact List.prefix_append _ _
+theorem arrivedBody_append (kind : BodyKind) (bytes more : Bytes) :
+    arrivedBody kind bytes <+: arrivedBody kind (bytes ++ more) := by
+  cases kind with
+  | length n =>
+    rw [arrivedBody, arrivedBody, List.take_append]
+    exact List.prefix_append _ _
+  | chunked => exact (readParts_append bytes more).1
 
-theorem seenOf_ended {method bytes : Bytes} {seen : Seen} (h : seenOf method bytes = some seen) :
-    seen.ended = false := by
+/-- All the content of a body has arrived when the body is whole. -/
+theorem arrivedBody_done {kind : BodyKind} {bytes content rest : Bytes}
+    (h : readResponseBody kind bytes = .done content rest) : arrivedBody kind bytes = content := by
+  cases kind with
+  | length n =>
+    obtain ⟨rfl, rfl⟩ := readLength_iff.1 h
+    simp [arrivedBody]
+  | chunked =>
+    rw [readResponseBody] at h
+    split at h
+    · cases h
+    · cases h
+    · next hp => cases h; rw [arrivedBody, hp]
+
+theorem seenOf_ended {question : Question} {bytes : Bytes} {seen : Seen}
+    (h : seenOf question bytes = some seen) : seen.ended = false := by
   unfold seenOf at h
   split at h
   · cases h
@@ -235,9 +251,9 @@ theorem seenOf_ended {method bytes : Bytes} {seen : Seen} (h : seenOf method byt
 
 /-- With more bytes, more is read of a response that is being sent: the same head, and content
 that starts with the content read before. -/
-theorem seenOf_append {method bytes : Bytes} {seen : Seen} (more : Bytes)
-    (h : seenOf method bytes = some seen) :
-    ∃ grown, seenOf method (bytes ++ more) = some grown ∧ grown.head = seen.head ∧
+theorem seenOf_append {question : Question} {bytes : Bytes} {seen : Seen} (more : Bytes)
+    (h : seenOf question bytes = some seen) :
+    ∃ grown, seenOf question (bytes ++ more) = some grown ∧ grown.head = seen.head ∧
       seen.content <+: grown.content := by
   unfold seenOf at h ⊢
   cases hs : splitHead bytes with
@@ -252,12 +268,12 @@ theorem seenOf_append {method bytes : Bytes} {seen : Seen} (more : Bytes)
 
 /-- When the response is complete, it has the head that was read, and its body starts with the
 content that was read. -/
-theorem seenOf_done {method bytes more rest : Bytes} {seen : Seen} {response : Response}
-    (h : seenOf method bytes = some seen)
-    (done : parseResponse method (bytes ++ more) = .done response rest) :
+theorem seenOf_done {question : Question} {bytes more rest : Bytes} {seen : Seen}
+    {response : Response} (h : seenOf question bytes = some seen)
+    (done : parseResponse question (bytes ++ more) = .done response rest) :
     response.head = seen.head ∧ seen.content <+: response.body := by
   unfold parseResponse at done
-  cases hp : parse none (readResponseHead method) readLength (bytes ++ more) with
+  cases hp : parse none (readResponseHead question) readResponseBody (bytes ++ more) with
   | more => rw [hp] at done; cases done
   | bad _ => rw [hp] at done; cases done
   | done a rest' =>
@@ -265,8 +281,7 @@ theorem seenOf_done {method bytes more rest : Bytes} {seen : Seen} {response : R
     rw [hp] at done
     simp only [Parse.done.injEq] at done
     obtain ⟨rfl, rfl⟩ := done
-    obtain ⟨head, after, length, hs, -, hf, hg⟩ := parse_done_iff.1 hp
-    obtain ⟨split, rfl⟩ := readLength_iff.1 hg
+    obtain ⟨head, after, kind, hs, -, hf, hg⟩ := parse_done_iff.1 hp
     unfold seenOf at h
     cases hs0 : splitHead bytes with
     | none => rw [hs0] at h; cases h
@@ -280,20 +295,20 @@ theorem seenOf_done {method bytes more rest : Bytes} {seen : Seen} {response : R
       rw [hf] at hr
       cases hr
       refine ⟨rfl, ?_⟩
-      have := arrivedBody_append body.length arrived more
-      rw [split] at this
-      simpa [arrivedBody] using this
+      show arrivedBody kind arrived <+: body
+      rw [← arrivedBody_done hg]
+      exact arrivedBody_append kind arrived more
 
 /-! ### After `100 Continue` -/
 
-theorem parseAnswer_eq (method : Bytes) (expects : Bool) (bytes : Bytes) :
-    parseAnswer method expects bytes = parseResponse method (afterContinue expects bytes) := by
+theorem parseAnswer_eq (question : Question) (expects : Bool) (bytes : Bytes) :
+    parseAnswer question expects bytes = parseResponse question (afterContinue expects bytes) := by
   unfold parseAnswer afterContinue
   split <;> rfl
 
 /-- What is skipped is skipped also when more bytes arrive, once the response has its head. -/
-theorem afterContinue_append {method bytes : Bytes} {expects : Bool} {seen : Seen} (more : Bytes)
-    (h : seenOf method (afterContinue expects bytes) = some seen) :
+theorem afterContinue_append {question : Question} {bytes : Bytes} {expects : Bool} {seen : Seen}
+    (more : Bytes) (h : seenOf question (afterContinue expects bytes) = some seen) :
     afterContinue expects (bytes ++ more) = afterContinue expects bytes ++ more := by
   unfold afterContinue at h ⊢
   by_cases skip : expects ∧ continueResponse <+: bytes
@@ -311,17 +326,17 @@ theorem afterContinue_append {method bytes : Bytes} {expects : Bool} {seen : See
       cases h
 
 /-- `seenOf_append`, for a response that may come after `100 Continue`. -/
-theorem seenOf_append_answer {method bytes : Bytes} {expects : Bool} {seen : Seen} (more : Bytes)
-    (h : seenOf method (afterContinue expects bytes) = some seen) :
-    ∃ grown, seenOf method (afterContinue expects (bytes ++ more)) = some grown ∧
+theorem seenOf_append_answer {question : Question} {bytes : Bytes} {expects : Bool} {seen : Seen}
+    (more : Bytes) (h : seenOf question (afterContinue expects bytes) = some seen) :
+    ∃ grown, seenOf question (afterContinue expects (bytes ++ more)) = some grown ∧
       grown.head = seen.head ∧ seen.content <+: grown.content := by
   rw [afterContinue_append more h]
   exact seenOf_append more h
 
 /-- `seenOf_done`, for a response that may come after `100 Continue`. -/
-theorem seenOf_done_answer {method bytes more rest : Bytes} {expects : Bool} {seen : Seen}
-    {response : Response} (h : seenOf method (afterContinue expects bytes) = some seen)
-    (done : parseAnswer method expects (bytes ++ more) = .done response rest) :
+theorem seenOf_done_answer {question : Question} {bytes more rest : Bytes} {expects : Bool}
+    {seen : Seen} {response : Response} (h : seenOf question (afterContinue expects bytes) = some seen)
+    (done : parseAnswer question expects (bytes ++ more) = .done response rest) :
     response.head = seen.head ∧ seen.content <+: response.body := by
   rw [parseAnswer_eq, afterContinue_append more h] at done
   exact seenOf_done h done
@@ -344,12 +359,12 @@ theorem seenAll_grows (ts : List Turn) (bytes more : Bytes) (k : Nat) {seen : Se
   | cons turn ts ih =>
   cases turn with
   | waits => simp [seenAll] at h
-  | answer method expects =>
+  | answer question expects =>
     simp only [seenAll, responses] at h ⊢
-    cases hp : parseAnswer method expects bytes with
+    cases hp : parseAnswer question expects bytes with
     | done response rest =>
       rw [hp] at h
-      rw [(parseAnswer_stable method expects).done more hp]
+      rw [(parseAnswer_stable question expects).done more hp]
       cases k with
       | zero =>
         simp only [List.getElem?_cons_zero, Option.some.injEq] at h
@@ -362,8 +377,8 @@ theorem seenAll_grows (ts : List Turn) (bytes more : Bytes) (k : Nat) {seen : Se
     | bad _ => rw [hp] at h; simp at h
     | more =>
       rw [hp] at h
-      have first : k = 0 ∧ seenOf method (afterContinue expects bytes) = some seen := by
-        cases hseen : seenOf method (afterContinue expects bytes) with
+      have first : k = 0 ∧ seenOf question (afterContinue expects bytes) = some seen := by
+        cases hseen : seenOf question (afterContinue expects bytes) with
         | none => rw [hseen] at h; simp at h
         | some s =>
           rw [hseen] at h
@@ -371,7 +386,7 @@ theorem seenAll_grows (ts : List Turn) (bytes more : Bytes) (k : Nat) {seen : Se
           | zero => simpa using h
           | succ k => simp at h
       obtain ⟨rfl, hseen⟩ := first
-      cases hp' : parseAnswer method expects (bytes ++ more) with
+      cases hp' : parseAnswer question expects (bytes ++ more) with
       | more =>
         obtain ⟨grown, hg, same, starts⟩ := seenOf_append_answer more hseen
         exact .inl ⟨grown, by simp [hg], same, starts⟩
@@ -382,7 +397,7 @@ theorem seenAll_grows (ts : List Turn) (bytes more : Bytes) (k : Nat) {seen : Se
 
 theorem seenAll_wait {buf bytes : Bytes} (expects : expectsContinue limits buf = true)
     (h : bytes <+: continueResponse) : seenAll (turns limits buf) bytes = [] := by
-  have none (method : Bytes) : seenOf method (afterContinue true bytes) = none := by
+  have none (question : Question) : seenOf question (afterContinue true bytes) = none := by
     by_cases whole : bytes = continueResponse
     · rw [whole, afterContinue, ite_eq_left ⟨rfl, List.prefix_refl _⟩, List.drop_length]; rfl
     · rw [afterContinue, ite_eq_right fun h' => whole (h.eq_of_length_le h'.2.length_le), seenOf,
@@ -424,7 +439,7 @@ theorem seenAll_recv {rs ss : Bytes} (d : Bytes) (all : none ∉ responses (turn
         expectsContinue_decided d (by rw [hp]; simp)]
       simp only [responses] at all
       simp only [seenAll]
-      cases ha : parseAnswer (methodOf (.ok r)) (expectsContinue limits rs) ss with
+      cases ha : parseAnswer (questionOf (.ok r)) (expectsContinue limits rs) ss with
       | more => rfl
       | bad _ => rfl
       | done v ss' =>
@@ -453,9 +468,9 @@ theorem responses_none_last {ts : List Turn} {bytes : Bytes}
     · cases before with
       | nil => simpa using h.symm
       | cons _ before => cases before <;> simp at h
-  | answer method expects =>
+  | answer question expects =>
     simp only [responses] at h
-    cases hp : parseAnswer method expects bytes with
+    cases hp : parseAnswer question expects bytes with
     | more => rw [hp] at h; cases before <;> cases h
     | bad _ =>
       rw [hp] at h
@@ -489,9 +504,9 @@ theorem wholeOf_newPartsFrom_fresh (c : Conn) (position : Nat) (ts : List Turn)
   | cons turn ts ih =>
   cases turn with
   | waits => simp only [seenAll, responses]; split <;> rfl
-  | answer method expects =>
+  | answer question expects =>
     simp only [seenAll, responses]
-    cases hp : parseAnswer method expects bytes with
+    cases hp : parseAnswer question expects bytes with
     | done response rest =>
       have := ih (position + 1) rest
       simp only [Nat.add_assoc, Nat.add_comm 1] at this
@@ -499,7 +514,7 @@ theorem wholeOf_newPartsFrom_fresh (c : Conn) (position : Nat) (ts : List Turn)
       simp [Seen.complete, Seen.response, Response.head]
     | bad _ => rfl
     | more =>
-      cases hseen : seenOf method (afterContinue expects bytes) with
+      cases hseen : seenOf question (afterContinue expects bytes) with
       | none => rfl
       | some seen =>
         simp only [Option.toList, newPartsFrom_nil_cons, wholeOf_append, wholeOf_partsOf,
@@ -531,43 +546,43 @@ theorem wholeOf_newPartsFrom_seenAll (c : Conn) (position : Nat) (ts : List Turn
       simp [responses, other]
     simp only [seenAll, responses, ite_eq_left start, List.length_nil, List.drop_zero]
     split <;> rfl
-  | answer method expects =>
+  | answer question expects =>
     simp only [seenAll, responses] at h ⊢
-    cases hp : parseAnswer method expects bytes with
+    cases hp : parseAnswer question expects bytes with
     | done response rest =>
       rw [hp] at h
       simp only [List.mem_cons, reduceCtorEq, false_or] at h
       have := ih (position + 1) rest h
       simp only [Nat.add_assoc, Nat.add_comm 1] at this
-      simp only [(parseAnswer_stable method expects).done more hp, newPartsFrom_cons_same,
+      simp only [(parseAnswer_stable question expects).done more hp, newPartsFrom_cons_same,
         List.length_cons, List.drop_succ_cons, this]
       simp only [Nat.add_assoc, Nat.add_comm 1]
     | bad _ => rw [hp] at h; simp at h
     | more =>
       simp only [List.length_nil, List.drop_zero, Nat.add_zero]
-      have old : ∀ seen ∈ (seenOf method (afterContinue expects bytes)).toList,
+      have old : ∀ seen ∈ (seenOf question (afterContinue expects bytes)).toList,
           seen.ended = false := by
         intro seen mem
         exact seenOf_ended (Option.mem_toList.1 mem)
-      cases hp' : parseAnswer method expects (bytes ++ more) with
+      cases hp' : parseAnswer question expects (bytes ++ more) with
       | more =>
-        cases hseen : seenOf method (afterContinue expects (bytes ++ more)) with
-        | none => cases (seenOf method (afterContinue expects bytes)).toList <;> rfl
+        cases hseen : seenOf question (afterContinue expects (bytes ++ more)) with
+        | none => cases (seenOf question (afterContinue expects bytes)).toList <;> rfl
         | some seen =>
           simp only [Option.toList, newPartsFrom, wholeOf_append, wholeOf_partsOf,
             seenOf_ended hseen]
           rfl
-      | bad _ => cases (seenOf method (afterContinue expects bytes)).toList <;> rfl
+      | bad _ => cases (seenOf question (afterContinue expects bytes)).toList <;> rfl
       | done response rest =>
         have fresh := wholeOf_newPartsFrom_fresh c (position + 1) ts rest
         simp only [Nat.add_assoc, Nat.add_comm 1] at fresh
-        have first : ((seenOf method (afterContinue expects bytes)).toList.head?.map
+        have first : ((seenOf question (afterContinue expects bytes)).toList.head?.map
             Seen.ended).getD false = false := by
-          cases hseen : seenOf method (afterContinue expects bytes) with
+          cases hseen : seenOf question (afterContinue expects bytes) with
           | none => rfl
           | some seen => simp [seenOf_ended hseen]
-        have tail : (seenOf method (afterContinue expects bytes)).toList.tail = [] := by
-          cases seenOf method (afterContinue expects bytes) <;> rfl
+        have tail : (seenOf question (afterContinue expects bytes)).toList.tail = [] := by
+          cases seenOf question (afterContinue expects bytes) <;> rfl
         simp only [newPartsFrom, wholeOf_append, wholeOf_partsOf, first, tail, fresh]
         simp [Seen.complete, Seen.response, Response.head]
 
@@ -757,12 +772,12 @@ theorem seenAll_agree (ts : List Turn) (bytes more : Bytes) (k : Nat) {seen grow
   | cons turn ts ih =>
   cases turn with
   | waits => simp [seenAll] at h
-  | answer method expects =>
+  | answer question expects =>
     simp only [seenAll] at h h'
-    cases hp : parseAnswer method expects bytes with
+    cases hp : parseAnswer question expects bytes with
     | done response rest =>
       rw [hp] at h
-      rw [(parseAnswer_stable method expects).done more hp] at h'
+      rw [(parseAnswer_stable question expects).done more hp] at h'
       cases k with
       | zero =>
         simp only [List.getElem?_cons_zero, Option.some.injEq] at h h'
@@ -772,8 +787,8 @@ theorem seenAll_agree (ts : List Turn) (bytes more : Bytes) (k : Nat) {seen grow
     | bad _ => rw [hp] at h; simp at h
     | more =>
       rw [hp] at h
-      have first : k = 0 ∧ seenOf method (afterContinue expects bytes) = some seen := by
-        cases hseen : seenOf method (afterContinue expects bytes) with
+      have first : k = 0 ∧ seenOf question (afterContinue expects bytes) = some seen := by
+        cases hseen : seenOf question (afterContinue expects bytes) with
         | none => rw [hseen] at h; simp at h
         | some s =>
           rw [hseen] at h
@@ -781,7 +796,7 @@ theorem seenAll_agree (ts : List Turn) (bytes more : Bytes) (k : Nat) {seen grow
           | zero => simpa using h
           | succ k => simp at h
       obtain ⟨rfl, hseen⟩ := first
-      cases hp' : parseAnswer method expects (bytes ++ more) with
+      cases hp' : parseAnswer question expects (bytes ++ more) with
       | more =>
         rw [hp'] at h'
         obtain ⟨grown', hg, same, starts⟩ := seenOf_append_answer more hseen
@@ -1063,20 +1078,20 @@ theorem partsInOrderFrom_fresh (c : Conn) (stream : List StreamEvent) (position 
     (ts : List Turn) (bytes : Bytes)
     (turn : answered c (wholeOf stream) = position)
     (heads : ∀ k, headOf stream ⟨c, position + k⟩ = none)
-    (arrived : ∀ (k : Nat) (method : Bytes) (expects : Bool),
-      ts[k]? = some (.answer method expects) → Arrived (wholeOf stream) ⟨c, position + k⟩) :
+    (arrived : ∀ (k : Nat) (question : Question) (expects : Bool),
+      ts[k]? = some (.answer question expects) → Arrived (wholeOf stream) ⟨c, position + k⟩) :
     PartsInOrderFrom stream (newPartsFrom c position [] (seenAll ts bytes)) := by
   induction ts generalizing stream position bytes with
   | nil => trivial
   | cons next ts ih =>
   cases next with
   | waits => trivial
-  | answer method expects =>
+  | answer question expects =>
     have here : ∀ seen : Seen, PartsInOrderFrom stream (partsOf ⟨c, position⟩ none seen) :=
-      fun seen => partsInOrderFrom_partsOf seen turn.symm (arrived 0 method expects rfl)
+      fun seen => partsInOrderFrom_partsOf seen turn.symm (arrived 0 question expects rfl)
         (by simpa using heads 0)
     simp only [seenAll]
-    cases hp : parseAnswer method expects bytes with
+    cases hp : parseAnswer question expects bytes with
     | done response rest =>
       rw [newPartsFrom_nil_cons, partsInOrderFrom_append]
       refine ⟨here _, ?_⟩
@@ -1088,7 +1103,7 @@ theorem partsInOrderFrom_fresh (c : Conn) (stream : List StreamEvent) (position 
       exact arrived_append_left this
     | bad _ => trivial
     | more =>
-      cases seenOf method (afterContinue expects bytes) with
+      cases seenOf question (afterContinue expects bytes) with
       | none => trivial
       | some seen =>
         rw [Option.toList, newPartsFrom_nil_cons, partsInOrderFrom_append]
@@ -1099,8 +1114,8 @@ theorem partsInOrderFrom_seenAll (c : Conn) (stream : List StreamEvent) (positio
     (ts : List Turn) (bytes more : Bytes) (noJunk : none ∉ responses ts bytes)
     (turn : answered c (wholeOf stream) = position + (responses ts bytes).length)
     (heads : ∀ k, headOf stream ⟨c, position + k⟩ = (seenAll ts bytes)[k]?.map Seen.head)
-    (arrived : ∀ (k : Nat) (method : Bytes) (expects : Bool),
-      ts[k]? = some (.answer method expects) → Arrived (wholeOf stream) ⟨c, position + k⟩) :
+    (arrived : ∀ (k : Nat) (question : Question) (expects : Bool),
+      ts[k]? = some (.answer question expects) → Arrived (wholeOf stream) ⟨c, position + k⟩) :
     PartsInOrderFrom stream
       (newPartsFrom c position (seenAll ts bytes) (seenAll ts (bytes ++ more))) := by
   induction ts generalizing position bytes with
@@ -1108,13 +1123,13 @@ theorem partsInOrderFrom_seenAll (c : Conn) (stream : List StreamEvent) (positio
   | cons next ts ih =>
   cases next with
   | waits => trivial
-  | answer method expects =>
+  | answer question expects =>
     simp only [seenAll, responses] at noJunk turn heads ⊢
-    cases hp : parseAnswer method expects bytes with
+    cases hp : parseAnswer question expects bytes with
     | done response rest =>
       rw [hp] at noJunk turn heads
       simp only [List.mem_cons, reduceCtorEq, false_or] at noJunk
-      rw [(parseAnswer_stable method expects).done more hp, newPartsFrom_cons_same]
+      rw [(parseAnswer_stable question expects).done more hp, newPartsFrom_cons_same]
       refine ih (position + 1) rest noJunk (by simp at turn; omega) (fun k => ?_) fun k m e lt => ?_
       · have := heads (k + 1)
         rw [show position + (k + 1) = position + 1 + k by omega] at this
@@ -1126,45 +1141,46 @@ theorem partsInOrderFrom_seenAll (c : Conn) (stream : List StreamEvent) (positio
       rw [hp] at turn heads
       simp only [List.length_nil, Nat.add_zero] at turn
       have head0 : headOf stream ⟨c, position⟩ =
-          (seenOf method (afterContinue expects bytes)).toList.head?.map Seen.head := by
+          (seenOf question (afterContinue expects bytes)).toList.head?.map Seen.head := by
         have := heads 0
         rw [Nat.add_zero] at this
         rw [this]
-        cases seenOf method (afterContinue expects bytes) <;> rfl
+        cases seenOf question (afterContinue expects bytes) <;> rfl
       have here : ∀ seen : Seen, PartsInOrderFrom stream
-          (partsOf ⟨c, position⟩ (seenOf method (afterContinue expects bytes)).toList.head? seen) :=
-        fun seen => partsInOrderFrom_partsOf seen turn.symm (arrived 0 method expects rfl) head0
-      have tail : (seenOf method (afterContinue expects bytes)).toList.tail = [] := by
-        cases seenOf method (afterContinue expects bytes) <;> rfl
-      cases hp' : parseAnswer method expects (bytes ++ more) with
+          (partsOf ⟨c, position⟩ (seenOf question (afterContinue expects bytes)).toList.head?
+            seen) :=
+        fun seen => partsInOrderFrom_partsOf seen turn.symm (arrived 0 question expects rfl) head0
+      have tail : (seenOf question (afterContinue expects bytes)).toList.tail = [] := by
+        cases seenOf question (afterContinue expects bytes) <;> rfl
+      cases hp' : parseAnswer question expects (bytes ++ more) with
       | more =>
-        cases seenOf method (afterContinue expects (bytes ++ more)) with
-        | none => cases (seenOf method (afterContinue expects bytes)).toList <;> trivial
+        cases seenOf question (afterContinue expects (bytes ++ more)) with
+        | none => cases (seenOf question (afterContinue expects bytes)).toList <;> trivial
         | some seen =>
           rw [Option.toList, newPartsFrom, partsInOrderFrom_append]
           exact ⟨here seen, trivial⟩
-      | bad _ => cases (seenOf method (afterContinue expects bytes)).toList <;> trivial
+      | bad _ => cases (seenOf question (afterContinue expects bytes)).toList <;> trivial
       | done response rest =>
         rw [newPartsFrom, tail, partsInOrderFrom_append]
         refine ⟨here _, ?_⟩
-        have notEnded : ((seenOf method (afterContinue expects bytes)).toList.head?.map
+        have notEnded : ((seenOf question (afterContinue expects bytes)).toList.head?.map
             Seen.ended).getD false = false := by
-          cases hseen : seenOf method (afterContinue expects bytes) with
+          cases hseen : seenOf question (afterContinue expects bytes) with
           | none => rfl
           | some seen => simp [seenOf_ended hseen]
         obtain ⟨turn', heads'⟩ := after_complete response turn notEnded fun k => by
           have := heads (k + 1)
           rw [show position + (k + 1) = position + 1 + k by omega] at this
           rw [this]
-          cases seenOf method (afterContinue expects bytes) <;> rfl
+          cases seenOf question (afterContinue expects bytes) <;> rfl
         refine partsInOrderFrom_fresh c _ (position + 1) ts rest turn' heads' fun k m e lt => ?_
         have := arrived (k + 1) m e (by simpa using lt)
         rw [show position + (k + 1) = position + 1 + k by omega] at this
         exact arrived_append_left this
 
 /-- A turn to answer is that of a message that has arrived. -/
-theorem turns_answer {rs : Bytes} {k : Nat} {method : Bytes} {expects : Bool}
-    (h : (turns limits rs)[k]? = some (.answer method expects)) :
+theorem turns_answer {rs : Bytes} {k : Nat} {question : Question} {expects : Bool}
+    (h : (turns limits rs)[k]? = some (.answer question expects)) :
     ∃ m, (messages (parseRequest limits) parseRequest_stable.lt rs)[k]? = some m := by
   generalize hn : rs.length = n
   induction n using Nat.strongRecOn generalizing rs k with

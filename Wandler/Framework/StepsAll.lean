@@ -375,7 +375,7 @@ theorem all1_recv (c : Conn) (rs ss : Bytes) :
 /-- Sending the piece `d` of a response on a connection of HTTP/1.1: `http_send`. -/
 theorem all1_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
     (m : Except Refusal Request) (v : Response)
-    (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v (a ++ d ++ b)) (hd : d ≠ [])
+    (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v (a ++ d ++ b)) (hd : d ≠ [])
     (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
     (hbuf : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m) :
     ⊢ httpInvAllAt limits hpack γ C -∗ ownHttp1 γ c rs (ss ++ a) -∗
@@ -618,7 +618,7 @@ theorem wp_all1Read (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
 /-- Sending a whole response on a connection of HTTP/1.1: `wp_httpRespond`. -/
 theorem wp_all1Respond (c : w64) (rs buf ss : Bytes) (n : Nat) (told : Bool)
     (m : Except Refusal Request) (v : Response) (bytes : Bytes)
-    (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v bytes)
+    (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v bytes)
     (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
     (hbuf : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m)
     (Φ : val → IProp GF) :

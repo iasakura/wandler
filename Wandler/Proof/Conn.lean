@@ -52,7 +52,7 @@ structure Http1Conn (limits : Limits) (C : OrderedContract GF) where
   /-- `wp_Write`: the response `v` to the message `m`, which is the oldest without one. -/
   write : ∀ (c : w64) (rs buf ss : Bytes) (n : Nat) (told : Bool)
       (m : Except Refusal Wandler.Request) (v : Response) (bytes : Bytes),
-    Sent limits rs buf ss n told → Renders (methodOf m) v bytes →
+    Sent limits rs buf ss n told → Renders (questionOf m) v bytes →
     (requests limits rs)[n]? = some m → (requests limits buf)[0]? = some m →
     {{ inv ∗ own c rs ss ∗ C.owed ⟨tcpConn GF c, n⟩ v m }}
       (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(bytes : GoString)))

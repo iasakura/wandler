@@ -72,7 +72,7 @@ of these relations that Wandler supports.
 | | |
 |---|---|
 | Where a message ends does not depend on how TCP cuts the stream (`parse_append_done`, `parse_append_bad`) | proved |
-| The parsers read exactly the requests of RFC 9112 that Wandler supports, and the responses that the specification understands (`parseRequest_done`, `parseRequest_bad`, `parseResponse_done` in `Wandler/Http/Agree.lean`); what the server writes for a response is that response, by the RFC (`render_isResponse`) | proved |
+| The parsers read exactly the requests of RFC 9112 that Wandler supports, and the responses that the specification understands, which have a `Content-Length` or, if the client speaks HTTP/1.1, are in chunks (`Understood`, `parseRequest_done`, `parseRequest_bad`, `parseResponse_done` in `Wandler/Http/Agree.lean`); what the server writes for a response is that response, by the RFC (`render_isResponse`) | proved |
 | A request that a server with larger limits would serve is refused with 431 or 413, and only if one of the limits that the answer names is in its way (`parseRequest_why` in `Wandler/Http/Agree.lean`) | proved |
 | A message of RFC 9112 is read in one way: its bytes have one syntax tree, and a message that says where it ends is not the start of another (`isRequest_unique`, `isRequest_prefix`, `isResponse_unique`, `isResponse_prefix` in `Wandler/Http/Unique.lean`) | proved |
 | A response the framework writes, with the header fields the handler added, reads back as itself, with a `Content-Type` where the handler chose none (`parseResponse_render`) | proved |

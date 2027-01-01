@@ -1,6 +1,7 @@
 /-
 The parser's reading of a chunked body is that of RFC 9112, 7.1, for bodies within
-the limits: `readChunks_iff`.
+the limits: `readChunks_iff`. And so is the reading of a chunked body that a server sends, for
+bodies without chunk extensions and trailer fields: `readParts_iff`.
 -/
 module
 
@@ -354,5 +355,145 @@ theorem readChunks_iff {maxBody left : Nat} {bs data rest : Bytes} :
     obtain ⟨chunks, last, trailers, rfl⟩ : ∃ chunks last trailers,
         body = .chunked chunks last trailers := by cases hbody <;> exact ⟨_, _, _, rfl⟩
     exact ⟨bytes, chunks, last, trailers, rfl, hbody, rfl, .inr hdata, hleft⟩
+
+/-! ## The chunked body of a response -/
+
+/-- One chunk, or the last one if its size is 0: then `data` is empty. -/
+theorem readPartsFuel_chunk (fuel : Nat) (before : Bytes) {size data : Bytes} (ne : size ≠ [])
+    (hex : size.all Byte.isHex = true) (len : data.length = hexadecimal size) (after : Bytes) :
+    readPartsFuel (fuel + 1) before (size ++ (crlf ++ (data ++ (crlf ++ after)))) =
+      if hexadecimal size = 0 then (before ++ data, .done () after)
+      else readPartsFuel fuel (before ++ data) after := by
+  have plain : Plain size := by
+    have digit : ∀ b : Byte, b.isHex = true → b ≠ 13 ∧ b ≠ 10 := by decide
+    exact fun b hb => digit b (List.all_eq_true.1 hex b hb)
+  have h1 : (data ++ (crlf ++ after)).take (hexadecimal size) = data := by rw [← len]; simp
+  have h2 : (data ++ (crlf ++ after)).drop (hexadecimal size) = crlf ++ after := by
+    rw [← len]; simp
+  have h3 : (data ++ (crlf ++ after)).drop (hexadecimal size + 2) = after := by
+    rw [← List.drop_drop, h2]; simp [crlf]
+  have h4 : ¬ (data ++ (crlf ++ after)).length < hexadecimal size + 2 := by
+    simp only [List.length_append, show crlf.length = 2 from rfl]; omega
+  rw [readPartsFuel, cutCrlf_plain plain]
+  dsimp only
+  rw [ite_eq_right (by simp [ne, hex]), ite_eq_right h4, h1, h2, h3,
+    ite_eq_right (by simp [crlf])]
+  split
+  · next zero =>
+    have : data = [] := List.length_eq_zero_iff.1 (len.trans zero)
+    subst this
+    simp [crlf]
+  · rfl
+
+theorem readPartsFuel_iff {fuel : Nat} {before bs content rest : Bytes} (hf : bs.length < fuel) :
+    readPartsFuel fuel before bs = (content, .done () rest) ↔
+      ∃ (bytes : Bytes) (chunks : List Chunk) (last : LastChunk),
+        bs = bytes ++ rest ∧ IsChunkedBody bytes (.chunked chunks last []) ∧
+        (∀ chunk ∈ chunks, chunk.ext = []) ∧ last.ext = [] ∧
+        content = before ++ chunks.flatMap Chunk.data := by
+  constructor
+  · intro h
+    induction fuel generalizing before bs with
+    | zero => cases h
+    | succ fuel ih =>
+      have h0 := h
+      rw [readPartsFuel] at h
+      cases hc : cutCrlf bs with
+      | none => rw [hc] at h; cases h
+      | some cut =>
+      obtain ⟨size, after⟩ := cut
+      rw [hc] at h
+      have hbs := cutCrlf_some hc
+      dsimp only at h
+      split at h
+      · cases h
+      next hsize =>
+      obtain ⟨ne, hex⟩ : size ≠ [] ∧ size.all Byte.isHex = true := by simpa using hsize
+      split at h
+      · cases h
+      next short =>
+      split at h
+      · cases h
+      next ends =>
+      have ends := Decidable.not_not.1 ends
+      have split2 : after = after.take (hexadecimal size) ++
+          (crlf ++ after.drop (hexadecimal size + 2)) := by
+        have e1 : after.drop (hexadecimal size) =
+            (after.drop (hexadecimal size)).take 2 ++ (after.drop (hexadecimal size)).drop 2 :=
+          (List.take_append_drop 2 _).symm
+        rw [ends, List.drop_drop] at e1
+        conv => lhs; rw [← List.take_append_drop (hexadecimal size) after, e1]
+      generalize hdata : after.take (hexadecimal size) = data at split2
+      generalize after.drop (hexadecimal size + 2) = tail at split2
+      have len : data.length = hexadecimal size := by
+        rw [← hdata, List.length_take]; omega
+      subst split2
+      rw [hbs, List.append_assoc, readPartsFuel_chunk fuel before ne hex len] at h0
+      subst hbs
+      split at h0
+      · next zero =>
+        cases h0
+        have : data = [] := List.length_eq_zero_iff.1 (len.trans zero)
+        subst this
+        exact ⟨size ++ [] ++ crlf ++ [] ++ crlf, [], ⟨size, []⟩, by simp,
+          .last (.mk ((zeros_iff size).2 ⟨ne, zeros_of_hexadecimal hex zero⟩) (.inl rfl)) .nil,
+          by simp, rfl, by simp⟩
+      · next zero =>
+        simp only [List.length_append, show crlf.length = 2 from rfl] at hf
+        obtain ⟨bytes, chunks, last, rfl, body, exts, ext, rfl⟩ := ih (by omega) h0
+        refine ⟨size ++ [] ++ crlf ++ data ++ crlf ++ bytes, ⟨size, [], data⟩ :: chunks, last,
+          by simp, .chunk (.mk ((chunkSize_iff size).2 ⟨ne, hex⟩) (.inl rfl) ?_ len) body, ?_, ext,
+          by simp⟩
+        · rintro rfl; exact zero len.symm
+        · intro chunk hm
+          rcases List.mem_cons.1 hm with rfl | hm
+          · rfl
+          · exact exts chunk hm
+  · rintro ⟨bytes, chunks, last, rfl, body, exts, ext, rfl⟩
+    induction chunks generalizing fuel before bytes with
+    | nil =>
+      rcases body.inv with ⟨lastBytes, trailerBytes, last', trailers, rfl, hlast, hsection, e⟩ |
+        ⟨_, _, _, _, _, _, _, _, _, e⟩
+      · cases e
+        obtain ⟨zeros, ext', rfl, hzeros, -, rfl⟩ := hlast.inv
+        cases ext
+        cases hsection
+        obtain ⟨ne, zero⟩ := (zeros_iff zeros).1 hzeros
+        obtain ⟨k, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by omega⟩
+        have := readPartsFuel_chunk k before (data := []) ne (zeros_hex zero)
+          (hexadecimal_zeros zero).symm rest
+        rw [ite_eq_left (hexadecimal_zeros zero)] at this
+        simpa using this
+      · cases e
+    | cons chunk chunks ih =>
+      rcases body.inv with ⟨_, _, _, _, _, _, _, e⟩ |
+        ⟨chunkBytes, tail, chunk', chunks', last', trailers, rfl, hchunk, htail, e⟩
+      · cases e
+      · cases e
+        obtain ⟨size, ext', data, rfl, hsize, -, hne, len, rfl⟩ := hchunk.inv
+        have : ext' = [] := exts ⟨size, ext', data⟩ (by simp)
+        subst this
+        obtain ⟨ne, hex⟩ := (chunkSize_iff size).1 hsize
+        have zero : hexadecimal size ≠ 0 := by
+          rw [← len]; exact fun h0 => hne (List.length_eq_zero_iff.1 h0)
+        obtain ⟨k, rfl⟩ : ∃ k, fuel = k + 1 := ⟨fuel - 1, by omega⟩
+        have step := readPartsFuel_chunk k before ne hex len (tail ++ rest)
+        rw [ite_eq_right zero] at step
+        simp only [List.length_append, show crlf.length = 2 from rfl] at hf
+        have := ih (fuel := k) (before := before ++ data) tail
+          (by simp only [List.length_append]; omega) htail fun c hc => exts c (by simp [hc])
+        rw [this] at step
+        simpa [List.append_assoc] using step
+
+/-- `readParts` reads the chunked bodies of RFC 9112 without chunk extensions and trailer fields. -/
+theorem readParts_iff {bs content rest : Bytes} :
+    readParts bs = (content, .done () rest) ↔
+      ∃ (bytes : Bytes) (chunks : List Chunk) (last : LastChunk),
+        bs = bytes ++ rest ∧ IsChunkedBody bytes (.chunked chunks last []) ∧
+        (∀ chunk ∈ chunks, chunk.ext = []) ∧ last.ext = [] ∧
+        content = chunks.flatMap Chunk.data := by
+  unfold readParts
+  rw [readPartsFuel_iff (Nat.lt_succ_self _)]
+  simp
 
 end Wandler

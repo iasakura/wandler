@@ -93,7 +93,7 @@ theorem wp_SetIdleTimeout (c seconds : w64) :
 
 theorem wp_Write (limits : Limits) (C : OrderedContract GF) (γ : GName) (c : w64)
     (rs buf ss : Bytes) (n : Nat) (told : Bool) (m : Except Refusal Wandler.Request) (v : Response)
-    (bytes : Bytes) (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v bytes)
+    (bytes : Bytes) (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v bytes)
     (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m) :
     {{ httpInvAt limits γ C ∗ ownConn γ (tcpConn GF c) rs ss ∗ C.owed ⟨tcpConn GF c, n⟩ v m }}
       (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(bytes : GoString)))

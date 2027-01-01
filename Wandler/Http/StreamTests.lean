@@ -45,6 +45,21 @@ The history with parts says what the client has: the head, and `he`. -/
 #guard httpOf .default (pieces.take 4) = [.req ⟨c1, 0⟩ getReq]
 #guard shownOf (streamOf .default (pieces.take 4)) ⟨c1, 0⟩ = ascii "he"
 
+/-! A chunked response. The content of a chunk counts as it leaves, also before the chunk is whole,
+and the sizes of the chunks are no content. The response is complete with its last chunk. -/
+
+def chunked : List NetEvent :=
+  [.accept c1, .recv c1 get,
+    .send c1 (ascii "HTTP/1.1 200 \r\nTransfer-Encoding: chunked\r\n\r\n3\r\nhel\r\n"),
+    .send c1 (ascii "5\r\nlo, "), .send c1 (ascii "w\r"), .send c1 (ascii "\n"),
+    .send c1 (ascii "0\r\n\r\n")]
+
+#guard streamOf .default chunked =
+  [.whole (.req ⟨c1, 0⟩ getReq), .head ⟨c1, 0⟩ { status := 200 }, .data ⟨c1, 0⟩ (ascii "hel"),
+    .data ⟨c1, 0⟩ (ascii "lo, "), .data ⟨c1, 0⟩ (ascii "w"),
+    .whole (.resp ⟨c1, 0⟩ { status := 200, body := ascii "hello, w" })]
+#guard wholeOf (streamOf .default chunked) = httpOf .default chunked
+
 /-! Responses without content: to a `HEAD` request, and with the status 204. -/
 
 #guard streamOf .default [.accept c1, .recv c1 head, .send c1 (bytes.take 36)] =

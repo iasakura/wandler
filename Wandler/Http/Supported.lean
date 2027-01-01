@@ -148,19 +148,31 @@ def Rfc9112.Response.toResponse (tree : Rfc9112.Response) : Wandler.Response whe
   fields := tree.fields.filter (!·.isReserved)
   body := tree.body.data
 
-/-- The specification reads the response with the tree `tree`, sent in answer to a request with the
-method `method`. -/
-structure Understood (method : Bytes) (tree : Rfc9112.Response) : Prop where
+/-- The specification reads the response with the tree `tree`, sent in answer to a request with
+`question`. -/
+structure Understood (question : Question) (tree : Rfc9112.Response) : Prop where
   /-- The version is HTTP/1.1. -/
   http11 : tree.line.version = .http11
   /-- Not an interim response (1xx): one is not the answer to its request, but comes before the
   answer (RFC 9110, 15.2). -/
   final : ¬ (100 ≤ decimal tree.line.status ∧ decimal tree.line.status ≤ 199)
-  /-- No `Transfer-Encoding`, so no chunked body. -/
-  notCoded : Fields.values tree.fields (ascii "transfer-encoding") = []
+  /-- No transfer coding but `chunked`: there is no `Transfer-Encoding`, or one whose value is
+  `chunked`, and then there is no `Content-Length`. There is none in a response without a body, and
+  none in one to a client of HTTP/1.0, which may not know of it: "A server MUST NOT send a response
+  containing Transfer-Encoding unless the corresponding request indicates HTTP/1.1 (or later minor
+  revisions)" (RFC 9112, 6.1). -/
+  coding : Fields.values tree.fields (ascii "transfer-encoding") = [] ∨
+    ((∃ value, Fields.values tree.fields (ascii "transfer-encoding") = [value] ∧
+        Bytes.toLower value = ascii "chunked") ∧
+      Fields.values tree.fields (ascii "content-length") = [] ∧
+      ¬ NoBody question.method (decimal tree.line.status) ∧
+      question.version = ascii "HTTP/1.1")
+  /-- A chunked body has no chunk extensions and no trailer fields. -/
+  plainChunks : ∀ chunks last trailers, tree.body = .chunked chunks last trailers →
+    (∀ chunk ∈ chunks, chunk.ext = []) ∧ last.ext = [] ∧ trailers = []
   /-- The body does not last until the connection is closed (RFC 9112, 6.3, rule 8): the response
   says how long it is. -/
-  delimited :
-    ¬ ResponseFraming method tree.line.version (decimal tree.line.status) tree.fields .close
+  delimited : ¬ ResponseFraming question.method tree.line.version (decimal tree.line.status)
+    tree.fields .close
 
 end Wandler

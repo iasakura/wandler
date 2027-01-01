@@ -291,7 +291,7 @@ bytes `a ++ d ++ b` are the response `v` to the message `m`, the oldest one that
 needed only when the last piece leaves; before that, it is kept. -/
 theorem http_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
     (m : Except Refusal Request) (v : Response)
-    (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v (a ++ d ++ b)) (hd : d ≠ [])
+    (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v (a ++ d ++ b)) (hd : d ≠ [])
     (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
     (hbuf : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m) :
     ⊢ httpInvAt limits γ C -∗ ownConn γ c rs (ss ++ a) -∗ C.owed ⟨c, n⟩ v m -∗ £ 1 ={⊤,∅}=∗
@@ -506,7 +506,7 @@ theorem wp_httpRead (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
 If it fails, some of the response may have been sent, and the connection can only be closed. -/
 theorem wp_httpRespond (c : w64) (rs buf ss : Bytes) (n : Nat) (told : Bool)
     (m : Except Refusal Request) (v : Response) (bytes : Bytes)
-    (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v bytes)
+    (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v bytes)
     (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
     (hbuf : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m)
     (Φ : val → IProp GF) :
