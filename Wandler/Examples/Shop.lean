@@ -87,8 +87,9 @@ structure State where
 
 /-- What nobody changes. -/
 structure Settings where
-  /-- Those who have no password cannot log in. -/
-  passwordOf : UserName → Option Password
+  /-- Whether `password` is right for `user`. It is for nobody who is not a user. The model does not
+  say what the shop keeps to know that. -/
+  accepts : (user : UserName) → (password : Password) → Prop
   tenantOf : UserName → Option TenantName
   /-- How long a session lasts, in seconds. -/
   lifetime : Nat
@@ -160,7 +161,7 @@ inductive Result where
 /-- Who may not do what: the reasons for the result `refused`. Another one is that the session is over
 (`Step.expired`). Then the action does something. -/
 def Refuses (settings : Settings) (state : State) : Action → Prop
-  | .login user password _ => settings.passwordOf user ≠ some password
+  | .login user password _ => ¬ settings.accepts user password
   | .logout token _ =>
     ∀ (user : UserName) (ends : Seconds), state.sessions !! token ≠ some (.of user ends)
   | .place token _ _ now | .read token _ now | .list token _ now =>
@@ -181,7 +182,7 @@ inductive Step (settings : Settings) (state : State) :
     (action : Action) → (result : Result) → (stateAfter : State) → Prop
   | clock {now : Seconds} : Step settings state .clock (.time now) state
   | login {user : UserName} {password : Password} {token : Token} {now : Seconds} :
-      settings.passwordOf user = some password → state.sessions !! token = none →
+      settings.accepts user password → state.sessions !! token = none →
       Step settings state (.login user password now) (.issued token)
         { state with sessions := <[token := .of user (now + settings.lifetime)]> state.sessions }
   | logout {token : Token} {user : UserName} {ends now : Seconds} :

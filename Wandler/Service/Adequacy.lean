@@ -201,7 +201,7 @@ theorem CallsServer.invariants_alloc
   iintro Hg
   -- a local ghost state, only to state the invariants with
   imod goose_local_init (G := G) 2 (by omega) default g
-    ⟨trivial, trivial, trivial, trivial, trivial, trivial, trivial⟩ with ⟨%L, -⟩
+    ⟨trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial⟩ with ⟨%L, -⟩
   letI hG : HeapGS .hasLC serverGF := ⟨G, L⟩
   icases serviceStart g.globalWorld $$ Hg with ⟨Hh, Hs, Hd⟩
   rw [shared.history, shared.database, shared.dialed]
@@ -262,9 +262,9 @@ theorem CallsServer.adequacy_service_of
     obtain ⟨node, hnode, -, rfl⟩ := hi
     exact oneThread node (List.mem_of_getElem? hnode)
   have initGlobal : extsInitgP g.globalWorld :=
-    ⟨trivial, trivial, trivial, trivial, trivial, trivial, trivial⟩
+    ⟨trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial⟩
   have initLocal : ∀ node, node ∈ nodes → extsInitP node.2.world g.globalWorld :=
-    fun _ _ => ⟨trivial, trivial, trivial, trivial, trivial, trivial, trivial⟩
+    fun _ _ => ⟨trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial⟩
   -- the first run of every node: its settings, and the invariants, which all nodes share
   have first [G : GooseGlobalGS .hasLC serverGF] (names : CallNames)
       (L : GooseLocalGS serverGF) :

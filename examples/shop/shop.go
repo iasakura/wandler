@@ -44,7 +44,8 @@
 //
 // The database is that of package kv. Its tables:
 //
-//	passwords         NAME     the password of the user NAME
+//	passwords         NAME     a text that the password of the user NAME fits (package secret), and not the
+//	                           password itself
 //	tenants           NAME     the tenant that the user NAME belongs to
 //	sessions          TOKEN    "ENDS NAME": the time when the session of NAME will be over, in seconds
 //	                           since the start of 1970; "" if it has ended
@@ -68,6 +69,7 @@ import (
 	"github.com/iasakura/wandler/clock"
 	"github.com/iasakura/wandler/kv"
 	"github.com/iasakura/wandler/kv/retry"
+	"github.com/iasakura/wandler/secret"
 )
 
 // A Server is the application. It is a wandler.Handler. It keeps nothing in memory.
@@ -327,8 +329,9 @@ func (s *Server) login(w *wandler.ResponseWriter, user string, password string, 
 	token := s.newToken()
 	isRight := false
 	committed := s.transact(func(t uint64) bool {
-		expected, isUser := kv.Get(t, "passwords", user)
-		isRight = isUser && password == expected
+		stored, isUser := kv.Get(t, "passwords", user)
+		// Checked also for a name that nobody has, so that the time does not tell who is a user.
+		isRight = secret.Fits(stored, password) && isUser
 		if !isRight {
 			return true
 		}

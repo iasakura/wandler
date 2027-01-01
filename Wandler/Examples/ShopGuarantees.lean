@@ -136,7 +136,7 @@ namespace github_com.iasakura.wandler.cmd.shop
 section executions
 attribute [local instance] serviceExts serviceExtsSemantics serviceExtsInterp serviceExts_hasTcp
   serviceExts_hasKv serviceExts_hasDial serviceExts_hasClock serviceExts_hasReflect
-  serviceExts_hasSettings serviceExtsCrashInterp
+  serviceExts_hasSettings serviceExts_hasSecret serviceExtsCrashInterp
 
 variable [GoGlobalContext] [GoLocalContext] [go.Semantics] [shop.Assumptions]
   [shopv1.Assumptions] {provider : Bytes}
