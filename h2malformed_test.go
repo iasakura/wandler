@@ -37,10 +37,9 @@ func h2Block(namesAndValues ...string) string {
 
 // What becomes of a request on the stream 1, and of the connection.
 const (
-	served      = "served"
-	servedOther = "served as another request"
-	notServed   = "not served"
-	ended       = "the connection ends"
+	served    = "served"
+	notServed = "not served"
+	ended     = "the connection ends"
 )
 
 // malformedCase is what a client sends after its preface.
@@ -145,8 +144,9 @@ var malformedCases = []malformedCase{
 	// The content is not as long as the length says. Go 1.26 does not check this frame.
 	{"no content", whole(with("content-length", "2")), notServed, served},
 	{"length 0", whole(with("content-length", "0")), served, ""},
-	// Neither RFC has a rule for equal lengths in two fields. net/http leaves one of them, and Wandler both.
-	{"a length twice", open(with("content-length", "2", "content-length", "2")) + data(1, "ab"), served, servedOther},
+	// RFC 9110, 8.6: a recipient may refuse this request, or leave one of the two. net/http serves it, as
+	// HTTP/2 allows. Wandler does not support it, so that a handler gets at most one.
+	{"a length twice", open(with("content-length", "2", "content-length", "2")) + data(1, "ab"), notServed, served},
 	// They cannot both be the length of the content. Go 1.26 does not compare them.
 	{"two lengths", open(with("content-length", "2", "content-length", "3")) + data(1, "ab"), notServed, served},
 	{"no number as a length", open(with("content-length", "+2")) + data(1, "ab"), notServed, ""},
@@ -316,7 +316,7 @@ func TestH2Malformed(t *testing.T) {
 			if does == served && !whole {
 				does = notServed // The handler could not read all of the request.
 			} else if does == served && read != "" && got != read {
-				does = servedOther
+				t.Error("the requests are not the same")
 			}
 			if said != c.want || does != c.want && does != c.other {
 				t.Errorf("the specification: %s, want %s\nnet/http: %s, want that or %q\nas the specification reads it:\n%s\nas net/http does:\n%s",

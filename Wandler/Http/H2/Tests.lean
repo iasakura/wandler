@@ -147,6 +147,7 @@ theorem requestFields_isRequest : IsRequest requestFields [] request := by
 theorem request_supported : Supported .default requestFields request where
   head := by decide
   host := ⟨ascii "example.org", by decide, (isHostPort_iff _).1 (by decide)⟩
+  length := by decide
   body := by decide
 
 -- With a field of HTTP/1.1, with a name in upper case, with a wrong length, or with a `host` that
@@ -224,6 +225,10 @@ def asks (method path : String) (authority : Option String) (regular : List Fiel
 -- What HTTP/2 allows and Wandler refuses (`Supported`): no host, and one that is no host.
 #guard readRequest .default (asks "GET" "/" none []) [] = .error .malformed
 #guard readRequest .default (asks "GET" "/" (some "[::1") []) [] = .error .malformed
+-- And two `content-length` fields, each with the right length.
+#guard readRequest .default
+  (asks "POST" "/" (some "example.org") [field "content-length" "2", field "content-length" "2"])
+  (ascii "hi") = .error .malformed
 -- A host in brackets is a host as any other.
 #guard readRequest .default (asks "GET" "/" (some "[::1]:8080") []) [] =
   .ok ⟨ascii "GET", ascii "/", [field "host" "[::1]:8080"], [], ascii "HTTP/2.0"⟩

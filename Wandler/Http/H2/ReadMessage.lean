@@ -49,7 +49,8 @@ def readMessage (fields : List Field) (content : Bytes) : Option Request :=
         isPath method path = true ∧
         (∀ field ∈ regular, ValidField field) ∧ NoConnectionFields regular ∧
         HostAgrees authority regular ∧ ContentLengthIs regular content.length ∧
-        hostSupported (handlerFields authority regular) = true then
+        hostSupported (handlerFields authority regular) = true ∧
+        (Fields.values regular (ascii "content-length")).length ≤ 1 then
       some ⟨method, path, handlerFields authority regular, content, ascii "HTTP/2.0"⟩
     else none
   | _, _, _ => none
@@ -307,13 +308,28 @@ theorem hostValues_handlerFields {authority : Bytes} {regular : List Field}
   rw [none]
   simp [Fields.values, show Bytes.toLower (ascii "host") = ascii "host" from by decide]
 
+/-- The `content-length` fields that a handler sees are those that the client sent. -/
+theorem lengthValues_handlerFields (authority : Option Bytes) (regular : List Field) :
+    Fields.values (handlerFields authority regular) (ascii "content-length") =
+      Fields.values regular (ascii "content-length") := by
+  unfold handlerFields
+  rw [values_joinCookies (by decide)]
+  cases authority with
+  | none => rfl
+  | some authority =>
+    dsimp only
+    rw [show ∀ (field : Field) (rest : List Field), field :: rest = [field] ++ rest from
+      fun _ _ => rfl, values_append, values_filter_ne (by decide)]
+    simp [Fields.values, show Bytes.toLower (ascii "host") ≠ ascii "content-length" by decide]
+
 /-! ## The functions compute the relations -/
 
 /-- `readMessage` reads exactly the requests that a server with some limits serves. -/
 theorem readMessage_iff {fields : List Field} {content : Bytes} {request : Request} :
     readMessage fields content = some request ↔
       IsRequest fields content request ∧
-        ∃ value, Fields.values request.fields (ascii "host") = [value] ∧ Rfc9110.host value := by
+        (∃ value, Fields.values request.fields (ascii "host") = [value] ∧ Rfc9110.host value) ∧
+        (Fields.values request.fields (ascii "content-length")).length ≤ 1 := by
   constructor
   · intro read
     unfold readMessage at read
@@ -322,14 +338,15 @@ theorem readMessage_iff {fields : List Field} {content : Bytes} {request : Reque
     · next method scheme path isMethod isScheme isPath =>
       split at read
       · next ok =>
-        obtain ⟨perm, plain, token, schemeOk, pathOk, valid, noConnection, agrees, length, host⟩ :=
-          ok
+        obtain ⟨perm, plain, token, schemeOk, pathOk, valid, noConnection, agrees, length, host,
+          lengths⟩ := ok
         cases read
         have isHost := hostSupported_iff.1 host
         refine ⟨.request ⟨fields.takeWhile isPseudo, scheme,
             List.takeWhile_append_dropWhile.symm, plain, List.isPerm_iff.1 perm,
             (token_iff method).2 token, (scheme_iff scheme).2 schemeOk, isPath_iff.1 pathOk,
-            fun value isValue => ?_⟩ valid noConnection agrees length, isHost⟩
+            fun value isValue => ?_⟩ valid noConnection agrees length, isHost, by
+            rwa [lengthValues_handlerFields]⟩
         obtain ⟨found, isFound, foundHost⟩ := isHost
         rw [Option.mem_def.1 isValue, hostValues_handlerFields valid] at isFound
         cases isFound
@@ -337,7 +354,8 @@ theorem readMessage_iff {fields : List Field} {content : Bytes} {request : Reque
       · cases read
     · cases read
   · rintro ⟨⟨⟨pseudo, scheme, split, plain, perm, token, schemeOk, pathOk, -⟩, valid,
-      noConnection, agrees, length⟩, isHost⟩
+      noConnection, agrees, length⟩, isHost, lengths⟩
+    rw [lengthValues_handlerFields] at lengths
     have isPseudo : ∀ field ∈ pseudo, isPseudo field = true := fun field mem =>
       controlData_isPseudo field (perm.subset mem)
     obtain ⟨taken, dropped⟩ := takeWhile_split H2.isPseudo isPseudo plain
@@ -348,7 +366,7 @@ theorem readMessage_iff {fields : List Field} {content : Bytes} {request : Reque
     dsimp only
     rw [ite_eq_left ⟨List.isPerm_iff.2 perm, plain, (token_iff _).1 token,
       (scheme_iff _).1 schemeOk, isPath_iff.2 pathOk, valid, noConnection, agrees, length,
-      hostSupported_iff.2 isHost⟩]
+      hostSupported_iff.2 isHost, lengths⟩]
 
 /-- `readRequest` says what a message that has ended is for a server with the limits `limits`. -/
 theorem readRequest_arrives (limits : Limits) (fields : List Field) (content : Bytes) :
@@ -362,12 +380,12 @@ theorem readRequest_arrives (limits : Limits) (fields : List Field) (content : B
     · next fitsBody =>
       split
       · next request read =>
-        obtain ⟨isRequest, isHost⟩ := readMessage_iff.1 read
-        exact ⟨isRequest, Nat.not_lt.1 fits, isHost, by
+        obtain ⟨isRequest, isHost, lengths⟩ := readMessage_iff.1 read
+        exact ⟨isRequest, Nat.not_lt.1 fits, isHost, lengths, by
           rw [isRequest.body_eq]; exact Nat.not_lt.1 fitsBody⟩
       · next unread =>
         refine ⟨Nat.not_lt.1 fits, Nat.not_lt.1 fitsBody, fun request both => ?_⟩
-        rw [readMessage_iff.2 ⟨both.1, both.2.host⟩] at unread
+        rw [readMessage_iff.2 ⟨both.1, both.2.host, both.2.length⟩] at unread
         cases unread
 
 /-- `arrival`, which `receive` reads a request with, is the function `readRequest`. -/
