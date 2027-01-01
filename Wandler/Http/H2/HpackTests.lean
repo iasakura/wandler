@@ -24,8 +24,7 @@ theorem c31_isFieldBlock : Hpack.IsFieldBlock 4096 ⟨[], 4096⟩ c31 c31Fields 
 
 /-- What a handler gets: the authority is the `host`. -/
 def get : Request :=
-  { method := ascii "GET", target := ascii "/", fields := [field "host" "www.example.com"], body := []
-    proto := ascii "HTTP/2.0" }
+  ⟨ascii "GET", ascii "/", [field "host" "www.example.com"], [], ascii "HTTP/2.0"⟩
 
 theorem c31_isRequest : IsRequest c31Fields [] get := by
   have h := @IsRequest.request c31Fields [] (ascii "GET") (ascii "/") []

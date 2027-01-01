@@ -586,8 +586,8 @@ structure Request where
   target : Bytes
   fields : List Field
   body : Bytes
-  /-- The version that the client speaks: `HTTP/1.1` or `HTTP/1.0`. A request of HTTP/2 has `HTTP/2.0`
-  (`Wandler/Http/H2/Message.lean`). -/
+  /-- The version that the client speaks: `HTTP/1.1` or `HTTP/1.0`. A request of HTTP/2 has
+  `HTTP/2.0` (`Wandler/Http/H2/Message.lean`). -/
   proto : Bytes := ascii "HTTP/1.1"
 deriving Repr, DecidableEq
 

@@ -333,7 +333,8 @@ theorem content_needs_login (execution : DbCrashExecution program store history 
   obtain ⟨⟨_, produces⟩, -⟩ := program_adequate execution
   rw [sent] at produces
   obtain ⟨doc, content, loginId, login, user, password, reader, right, arrived, asks⟩ :=
-    Docs.document_needs_login_onWire (settings := Docs.settingsOf store) rfl rfl (fun token user h => by
+    Docs.document_needs_login_onWire (settings := Docs.settingsOf store) rfl rfl
+      (fun token user h => by
         have status := (Docs.stores_stateOf store).token token
         rw [noSessions token] at status
         exact absurd (h.symm.trans status) (by simp [Docs.sessionStatus])) produces notFixed
@@ -343,8 +344,8 @@ theorem content_needs_login (execution : DbCrashExecution program store history 
     password, ((Docs.stores_stateOf store).reader doc user).1 reader, right, arrived, post, path,
     body⟩
 
-/-- `content_needs_login` asks nothing more of a client that sends no `HEAD` request: then it holds of
-every response, with or without a body. -/
+/-- `content_needs_login` asks nothing more of a client that sends no `HEAD` request: then it holds
+of every response, with or without a body. -/
 theorem content_needs_login_of_no_head
     (execution : DbCrashExecution program store history threads machine)
     (noHead : ∀ (i : ReqId) (request : Wandler.Request),

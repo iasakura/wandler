@@ -359,8 +359,8 @@ theorem content_needs_login (execution : SnapExecution program store history thr
   exact ⟨doc, content.trans (holds.content doc), loginId, login, user, password,
     (holds.reader doc user).1 reader, right, arrived, post, path, body⟩
 
-/-- `content_needs_login` asks nothing more of a client that sends no `HEAD` request: then it holds of
-every response, with or without a body. -/
+/-- `content_needs_login` asks nothing more of a client that sends no `HEAD` request: then it holds
+of every response, with or without a body. -/
 theorem content_needs_login_of_no_head
     (execution : SnapExecution program store history threads machine)
     (noHead : ∀ (i : ReqId) (request : Wandler.Request),
