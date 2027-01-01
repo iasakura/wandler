@@ -397,23 +397,6 @@ theorem hex_unbroken {bs : Bytes} (h : bs.all Byte.isHex = true) : ∀ b ∈ bs,
   have all : ∀ b : Byte, b.isHex = true → unbroken b = true := by decide
   exact fun b hb => all b (List.all_eq_true.1 h b hb)
 
-theorem chunkSize_iff (bs : Bytes) : chunkSize bs ↔ bs ≠ [] ∧ bs.all Byte.isHex = true :=
-  many1_byte hexdig_iff bs
-
-theorem zeros_iff (bs : Bytes) : many1 (text "0") bs ↔ bs ≠ [] ∧ bs.all (· == 48) = true := by
-  have h : ∀ bs, (text "0") bs ↔ ∃ b, bs = [b] ∧ (b == 48) = true :=
-    byte_iff (Single.text "0") (by simp only [text_single]; decide)
-  exact many1_byte h bs
-
-theorem hexadecimal_zeros {bs : Bytes} (h : bs.all (· == 48) = true) : hexadecimal bs = 0 := by
-  unfold hexadecimal
-  induction bs with
-  | nil => rfl
-  | cons b bs ih =>
-    simp only [List.all_cons, Bool.and_eq_true, beq_iff_eq] at h
-    rw [List.foldl_cons, h.1]
-    exact ih h.2
-
 /-- A chunk extension is empty or starts with a byte that is not a hexadecimal digit. -/
 theorem chunkExt_head {ext : Bytes} (h : opt chunkExt ext) :
     ∀ b, ext.head? = some b → b.isHex = false := by
@@ -452,30 +435,6 @@ theorem hex_split {digits ext digits' ext' : Bytes} (hd : digits.all Byte.isHex 
   subst h1
   exact ⟨rfl, List.append_cancel_left e⟩
 
-theorem Rfc9112.IsChunk.inv {bytes : Bytes} {chunk : Chunk} (h : IsChunk bytes chunk) :
-    ∃ size ext data, bytes = (size ++ ext) ++ (crlf ++ (data ++ crlf)) ∧ chunkSize size ∧
-      opt chunkExt ext ∧ data ≠ [] ∧ data.length = hexadecimal size ∧ chunk = ⟨size, ext, data⟩ := by
-  cases h with
-  | @mk size ext data hsize hext hne hlen =>
-    exact ⟨size, ext, data, by simp, hsize, hext, hne, hlen, rfl⟩
-
-theorem Rfc9112.IsLastChunk.inv {bytes : Bytes} {last : LastChunk} (h : IsLastChunk bytes last) :
-    ∃ zeros ext, bytes = (zeros ++ ext) ++ crlf ∧ many1 (text "0") zeros ∧ opt chunkExt ext ∧
-      last = ⟨zeros, ext⟩ := by
-  cases h with
-  | @mk zeros ext hzeros hext => exact ⟨zeros, ext, rfl, hzeros, hext, rfl⟩
-
-theorem Rfc9112.IsChunkedBody.inv {bytes : Bytes} {body : Body} (h : IsChunkedBody bytes body) :
-    (∃ lastBytes trailerBytes last trailers, bytes = lastBytes ++ trailerBytes ++ crlf ∧
-        IsLastChunk lastBytes last ∧ IsFieldSection trailerBytes trailers ∧
-        body = .chunked [] last trailers) ∨
-      ∃ chunkBytes rest chunk chunks last trailers, bytes = chunkBytes ++ rest ∧
-        IsChunk chunkBytes chunk ∧ IsChunkedBody rest (.chunked chunks last trailers) ∧
-        body = .chunked (chunk :: chunks) last trailers := by
-  cases h with
-  | last hlast htrailers => exact .inl ⟨_, _, _, _, rfl, hlast, htrailers, rfl⟩
-  | chunk hchunk hrest => exact .inr ⟨_, _, _, _, _, _, rfl, hchunk, hrest, rfl⟩
-
 /-- The first line of a chunk or of a last chunk: its digits and its extension. -/
 theorem chunkLine_plain {digits ext : Bytes} (hd : digits.all Byte.isHex = true)
     (he : opt chunkExt ext) : Plain (digits ++ ext) := by
@@ -485,15 +444,6 @@ theorem chunkLine_plain {digits ext : Bytes} (hd : digits.all Byte.isHex = true)
   · rcases he with rfl | he
     · simp at hb
     · exact chunkExt_unbroken ext he b hb
-
-theorem zeros_hex {zeros : Bytes} (h : zeros.all (· == 48) = true) :
-    zeros.all Byte.isHex = true := by
-  rw [List.all_eq_true] at h ⊢
-  intro b hb
-  have := h b hb
-  rw [beq_iff_eq] at this
-  subst this
-  decide
 
 /-- A chunked body is read in one way, and is not the start of another. -/
 theorem isChunkedBody_prefix {bytes more : Bytes} {body body' : Body}

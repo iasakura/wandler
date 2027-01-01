@@ -48,17 +48,28 @@ def Rfc9112.RequestTree.toRequest (tree : RequestTree) : Request where
 
 /-- Wandler serves the request with the tree `tree`, which was sent as the bytes `message`. -/
 structure Supported (message : Bytes) (tree : RequestTree) : Prop where
-  /-- The request without its body (the start line, the fields and the empty line) has at most
-  `maxHead` bytes. -/
-  head : message.length ≤ maxHead + tree.body.data.length
-  /-- The body has at most `maxBody` bytes. -/
+  /-- The start line, the fields and the empty line after them have at most `maxHead` bytes.
+  `crlf2` is the CRLF that ends a line and the empty line after it (4 bytes). The first one in a
+  request ends its fields, so the request has one that ends in its first `maxHead` bytes. (The
+  bytes of a chunked body are more than its data, so the length of `message` does not say this.) -/
+  head : ∃ head rest : Bytes, message = head ++ crlf2 ++ rest ∧ head.length + 4 ≤ maxHead
+  /-- The body, without its transfer coding, has at most `maxBody` bytes. -/
   body : tree.body.data.length ≤ maxBody
   /-- The version is HTTP/1.1 or HTTP/1.0. -/
   version : tree.line.version = .http11 ∨ tree.line.version = .http10
   /-- Not `CONNECT`: after its response the connection is a tunnel. -/
   notConnect : tree.line.method ≠ ascii "CONNECT"
-  /-- No `Transfer-Encoding`, so no chunked body. -/
-  notCoded : Fields.values tree.fields (ascii "transfer-encoding") = []
+  /-- No transfer coding but `chunked`: there is no `Transfer-Encoding`, or one whose value is
+  `chunked`, and then there is no `Content-Length`. A request with both may be an attempt to let two
+  servers see different requests (RFC 9112, 6.3, rule 3). -/
+  coding : Fields.values tree.fields (ascii "transfer-encoding") = [] ∨
+    ((∃ value, Fields.values tree.fields (ascii "transfer-encoding") = [value] ∧
+        Bytes.toLower value = ascii "chunked") ∧
+      Fields.values tree.fields (ascii "content-length") = [])
+  /-- In a chunked body: no chunk extensions, sizes of at most 16 digits, and no trailer fields. -/
+  chunks : ∀ chunks last trailers, tree.body = .chunked chunks last trailers →
+    (∀ chunk ∈ chunks, chunk.ext = [] ∧ chunk.size.length ≤ 16) ∧
+      last.ext = [] ∧ last.zeros.length ≤ 16 ∧ trailers = []
   /-- No host in brackets (`IP-literal`, RFC 3986, 3.2.2: an IPv6 address), neither in the target
   nor in `Host`. A bracket can be nowhere else in them. -/
   noBracket : ¬ ascii "[" ⊆ tree.line.target.bytes ∧

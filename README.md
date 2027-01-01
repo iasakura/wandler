@@ -185,16 +185,16 @@ section of `Wandler/Examples/DocsSnapServer.lean`. For the clock, read `Wandler/
 
 ## Limits
 
-The HTTP is a subset of HTTP/1.1, and of HTTP/1.0 without `Connection: keep-alive`: bodies have a
-`Content-Length`, and `Transfer-Encoding`, `CONNECT` and hosts in brackets (IPv6 addresses, in
-`Host` or in the target) get a 400. `Supported` in `Wandler/Http/Supported.lean` lists every valid
-request that is refused. Handlers cannot stream a response, and `Content-Length` and `Connection`
-are the server's to write. The names of the fields that a handler adds are kept and sent in lower
-case. A `Mux` answers 405 to a `HEAD` request where there is only a route for `GET`. The server
-disconnects a client that sends nothing for a minute, takes more than five minutes to send a
-request, or takes no data of a response for a minute. These limits are fixed
-(`tcp/internal/limit/`). There is no limit on the number of connections. All theorems are about
-safety: a server that never answers satisfies them.
+The HTTP is a subset of HTTP/1.1, and of HTTP/1.0 without `Connection: keep-alive`: the body of a
+request has a `Content-Length` or is chunked, and chunk extensions, trailer fields, any other
+`Transfer-Encoding`, `CONNECT` and hosts in brackets (IPv6 addresses, in `Host` or in the target)
+get a 400. `Supported` in `Wandler/Http/Supported.lean` lists every valid request that is refused.
+Handlers cannot stream a response, and `Content-Length` and `Connection` are the server's to write.
+The names of the fields that a handler adds are kept and sent in lower case. A `Mux` answers 405 to
+a `HEAD` request where there is only a route for `GET`. The server disconnects a client that sends
+nothing for a minute, takes more than five minutes to send a request, or takes no data of a response
+for a minute. These limits are fixed (`tcp/internal/limit/`). There is no limit on the number of
+connections. All theorems are about safety: a server that never answers satisfies them.
 
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
 request, answers the requests that have begun to arrive, and returns. The limits above hold for the

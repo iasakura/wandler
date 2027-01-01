@@ -28,6 +28,7 @@ func parseRequest(pieces ...string) (uint64, *Request, string) {
 // The same cases as Wandler/Http/Tests.lean.
 func TestParseRequest(t *testing.T) {
 	const get = "GET /a HTTP/1.1\r\nHost: x\r\n\r\n"
+	const chunked = "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: Chunked\r\n\r\n"
 	for _, c := range []struct {
 		in      string
 		verdict uint64
@@ -40,6 +41,20 @@ func TestParseRequest(t *testing.T) {
 		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nabcd", complete, "d"},
 		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\n", refused, ""},
 		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n", refused, ""},
+		{chunked + "3\r\nabc\r\n0\r\n\r\nrest", complete, "rest"},
+		{chunked + "3\r\nabc\r\nA\r\n0123456789\r\n000\r\n\r\n", complete, ""},
+		{chunked + "0\r\n\r\n", complete, ""},
+		{chunked + "3\r\nabc\r\n0\r\n", needMore, ""},
+		{chunked + "3\r\nab", needMore, ""},
+		{chunked + "3", needMore, ""},
+		{chunked + "3\r\nabcd\r\n0\r\n\r\n", refused, ""},
+		{chunked + "3;a=b\r\nabc\r\n0\r\n\r\n", refused, ""},
+		{chunked + "0\r\nX: y\r\n\r\n", refused, ""},
+		{chunked + "g\r\n", refused, ""},
+		{chunked + "\r\n", refused, ""},
+		{chunked + "00000000000000003\r\nabc\r\n0\r\n\r\n", refused, ""},
+		{"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n", refused, ""},
+		{"POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", refused, ""},
 		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +3\r\n\r\n", refused, ""},
 		{"GET / HTTP/1.1\r\nHost: x\nX: y\r\n\r\n", refused, ""},
 		{"GET / HTTP/1.1\r\nHost : x\r\n\r\n", refused, ""},
@@ -95,6 +110,17 @@ func TestLimits(t *testing.T) {
 	}
 	if v, _, _ := parseRequest(strings.Replace(post, "%d", "18446744073709551617", 1)); v != refused {
 		t.Errorf("a length that overflows 64 bits: verdict %d", v)
+	}
+	chunked := "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
+	half := fmt.Sprintf("%x\r\n%s\r\n", maxBody/2, strings.Repeat("a", int(maxBody/2)))
+	if v, r, _ := parseRequest(chunked + half + half + "0\r\n\r\n"); v != complete || uint64(len(r.Body)) != maxBody {
+		t.Errorf("chunks of maxBody bytes: verdict %d", v)
+	}
+	if v, _, _ := parseRequest(chunked + half + half + "1\r\n"); v != refused {
+		t.Errorf("chunks of maxBody+1 bytes: verdict %d", v)
+	}
+	if v, _, _ := parseRequest(chunked + "ffffffffffffffff\r\n"); v != refused {
+		t.Errorf("a chunk of 2^64-1 bytes: verdict %d", v)
 	}
 }
 
@@ -175,7 +201,16 @@ func randomRequest(rng *rand.Rand) string {
 			"chunked", "a:b", "\xff", "\x01", "1048577"))
 		b.WriteString(pick("\r\n", "\r\n", "\r\n", "\r\n", "\r\n", "\r\n", "\n", "\r", "\r\r\n", "\r\n "))
 	}
+	if rng.Intn(4) == 0 {
+		b.WriteString(pick("Transfer-Encoding: chunked\r\n", "transfer-encoding:CHUNKED\r\n",
+			"Transfer-Encoding: chunked \r\n", "Transfer-Encoding: gzip\r\n", "Transfer-Encoding: chunked, chunked\r\n"))
+	}
 	b.WriteString("\r\n")
+	for range rng.Intn(3) {
+		b.WriteString(pick("3\r\nabc\r\n", "3\r\nabc\r\n", "A\r\n0123456789\r\n", "a\r\n0123456789\r\n", "003\r\nabc\r\n",
+			"3\r\nabcd\r\n", "3;x\r\nabc\r\n", "3\nabc\r\n", "g\r\n", "\r\n", "11111111111111111\r\n", "3\r\nab"))
+	}
+	b.WriteString(pick("0\r\n\r\n", "0\r\n\r\n", "000\r\n\r\n", "", "0\r\n", "0\r\nX: y\r\n\r\n", "0\r\r\n", "0;x\r\n\r\n"))
 	b.WriteString(pick("abc", "", "a", "abcdefghijklmnop", "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))
 	s := []byte(b.String())
 	switch rng.Intn(9) {

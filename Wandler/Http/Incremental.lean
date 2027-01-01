@@ -2,12 +2,13 @@
 How a request can be read while its bytes arrive, without reading them again.
 
 `parseRequest` reads all bytes of a request at once. Here it is taken apart: what is known when a
-part of the head has been searched for its end (`Searched`), and when the head has been read
-(`HeadRead`). Both stay true when more bytes arrive.
+part of the head has been searched for its end (`Searched`), when the head has been read
+(`HeadRead`), and when chunks of a chunked body have been read (`ChunksRead`). All three stay true
+when more bytes arrive.
 -/
 module
 
-public import Wandler.Http.Message
+public import Wandler.Http.Cut
 
 @[expose] public section
 
@@ -99,34 +100,122 @@ theorem searched_all {bs : Bytes} (h : splitHead bs = none) : Searched bs (bs.le
 
 /-! ## The body -/
 
-/-- `bs` starts with a head, which says that the request is `r` with a body of `n` bytes. `rest`
-follows the head. -/
-def HeadRead (bs : Bytes) (r : Request) (n : Nat) (rest : Bytes) : Prop :=
+/-- The request `r` with the body that was read. -/
+def Parse.asBodyOf (r : Request) : Parse Bytes → Parse Request
+  | .more => .more
+  | .bad => .bad
+  | .done body rest => .done { r with body := body } rest
+
+/-- `bs` starts with a head, which says that the request is `r`, and how its body is delimited.
+`rest` follows the head. -/
+def HeadRead (bs : Bytes) (r : Request) (kind : BodyKind) (rest : Bytes) : Prop :=
   ∃ head : Bytes, splitHead bs = some (head, rest) ∧ head.length + 4 ≤ maxHead ∧
-    readRequestHead head = some (r, n)
+    readRequestHead head = some (r, kind)
 
 namespace HeadRead
-variable {bs rest : Bytes} {r : Request} {n : Nat}
+variable {bs rest : Bytes} {r : Request} {kind : BodyKind}
 
-theorem append (h : HeadRead bs r n rest) (d : Bytes) : HeadRead (bs ++ d) r n (rest ++ d) := by
+theorem append (h : HeadRead bs r kind rest) (d : Bytes) :
+    HeadRead (bs ++ d) r kind (rest ++ d) := by
   obtain ⟨head, hsplit, hlong, hread⟩ := h
   exact ⟨head, splitHead_append d hsplit, hlong, hread⟩
 
 /-- The head does not have to be read again. -/
-theorem parse (h : HeadRead bs r n rest) :
-    parseRequest bs =
-      if n ≤ rest.length then .done { r with body := rest.take n } (rest.drop n) else .more := by
+theorem parse (h : HeadRead bs r kind rest) :
+    parseRequest bs = (readBody kind rest).asBodyOf r := by
   obtain ⟨head, hsplit, hlong, hread⟩ := h
   simp only [parseRequest, Wandler.parse, hsplit, hread, Option.any_some, decide_eq_true_eq]
   rw [ite_eq_right (by omega)]
-  by_cases hn : n ≤ rest.length <;> simp only [hn, ↓reduceIte]
+  cases readBody kind rest <;> rfl
 
-theorem ne_nil (h : HeadRead bs r n rest) : bs ≠ [] := by
+theorem parse_length {n : Nat} (h : HeadRead bs r (.length n) rest) :
+    parseRequest bs =
+      if n ≤ rest.length then .done { r with body := rest.take n } (rest.drop n) else .more := by
+  rw [h.parse, readBody, readLength]
+  split <;> rfl
+
+theorem ne_nil (h : HeadRead bs r kind rest) : bs ≠ [] := by
   rintro rfl
   obtain ⟨head, hsplit, -⟩ := h
   cases hsplit
 
 end HeadRead
+
+/-! ## The chunks of a body -/
+
+theorem readChunksFuel_eq {fuel fuel' : Nat} {body bs : Bytes} (h : bs.length ≤ fuel)
+    (h' : bs.length ≤ fuel') : readChunksFuel fuel body bs = readChunksFuel fuel' body bs := by
+  induction fuel generalizing fuel' body bs with
+  | zero =>
+    obtain rfl : bs = [] := List.length_eq_zero_iff.1 (by omega)
+    rw [readChunksFuel_step h, readChunksFuel_step h']; rfl
+  | succ fuel ih =>
+    rw [readChunksFuel_step h, readChunksFuel_step h']
+    cases hs : readChunkSize bs with
+    | more => rfl
+    | bad => rfl
+    | done n rest =>
+      have := readChunkSize_lt hs
+      dsimp only
+      rw [Nat.add_sub_cancel, ih (by rw [List.length_drop]; omega)
+        (fuel' := fuel' - 1) (by rw [List.length_drop]; omega)]
+
+/-- `readChunks` reads one chunk, and then the others. -/
+theorem readChunks_eq (body bs : Bytes) :
+    readChunks body bs = match readChunkSize bs with
+      | .more => .more
+      | .bad => .bad
+      | .done n rest =>
+        if n = 0 then readEnd body rest
+        else if maxBody < body.length + n then .bad
+        else if rest.length < n + 2 then .more
+        else if (rest.drop n).take 2 = crlf then
+          readChunks (body ++ rest.take n) (rest.drop (n + 2))
+        else .bad := by
+  rw [readChunks, readChunksFuel_step (Nat.le_refl _)]
+  cases hs : readChunkSize bs with
+  | more => rfl
+  | bad => rfl
+  | done n rest =>
+    have := readChunkSize_lt hs
+    dsimp only
+    rw [readChunks, readChunksFuel_eq (fuel' := (rest.drop (n + 2)).length)
+      (by rw [List.length_drop]; omega) (Nat.le_refl _)]
+
+/-- `bs` starts with the head of the request `r`, and then with chunks that have the data `data`.
+`rest` follows them, and is read as the rest of the body, whatever arrives after `bs`. -/
+def ChunksRead (bs : Bytes) (r : Request) (data rest : Bytes) : Prop :=
+  bs ≠ [] ∧ data.length ≤ maxBody ∧
+    ∀ x : Bytes, parseRequest (bs ++ x) = (readChunks data (rest ++ x)).asBodyOf r
+
+theorem HeadRead.chunksRead {bs rest : Bytes} {r : Request} (h : HeadRead bs r .chunked rest) :
+    ChunksRead bs r [] rest :=
+  ⟨h.ne_nil, Nat.zero_le _, fun x => (h.append x).parse⟩
+
+namespace ChunksRead
+variable {bs data rest : Bytes} {r : Request}
+
+theorem append (h : ChunksRead bs r data rest) (d : Bytes) :
+    ChunksRead (bs ++ d) r data (rest ++ d) :=
+  ⟨by simp [h.1], h.2.1, fun x => by rw [List.append_assoc, List.append_assoc, h.2.2]⟩
+
+/-- The chunks do not have to be read again. -/
+theorem parse (h : ChunksRead bs r data rest) :
+    parseRequest bs = (readChunks data rest).asBodyOf r := by
+  simpa using h.2.2 []
+
+/-- One more chunk has been read. -/
+theorem next (h : ChunksRead bs r data rest) {chunk after : Bytes}
+    (hsize : readChunkSize rest = .done chunk.length (chunk ++ (crlf ++ after)))
+    (hpos : chunk.length ≠ 0) (hmax : data.length + chunk.length ≤ maxBody) :
+    ChunksRead bs r (data ++ chunk) after := by
+  refine ⟨h.1, by rwa [List.length_append], fun x => ?_⟩
+  rw [h.2.2, readChunks_eq, readChunkSize_done x hsize]
+  dsimp only
+  rw [ite_eq_right hpos, ite_eq_right (by omega), ite_eq_right (by simp [crlf])]
+  simp [crlf, ← List.drop_drop]
+
+end ChunksRead
 
 /-- `parseRequest` before the head is complete. -/
 theorem parseRequest_none {bs : Bytes} (h : splitHead bs = none) :

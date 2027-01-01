@@ -139,6 +139,45 @@ func TestHTTP10(t *testing.T) {
 	}
 }
 
+// A request with a chunked body: the handler gets the data of the chunks, and the connection goes
+// on after it. The client of net/http sends a body of unknown length in chunks.
+func TestChunked(t *testing.T) {
+	addr := serve(t, echo)
+	client := &http.Client{Transport: &http.Transport{MaxConnsPerHost: 1}, Timeout: 10 * time.Second}
+	for _, body := range []string{"hello", "", strings.Repeat("x", 100000)} {
+		req, err := http.NewRequest("POST", "http://"+addr+"/a", io.NopCloser(strings.NewReader(body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.ContentLength = -1
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if want := "POST /a " + body; err != nil || string(got) != want {
+			t.Errorf("%d bytes: %d, %d bytes back, %v", len(body), resp.StatusCode, len(got), err)
+		}
+	}
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(10 * time.Second))
+	const request = "POST /a HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" +
+		"3\r\nabc\r\nA\r\n0123456789\r\n0\r\n\r\n"
+	if _, err := io.WriteString(conn, request); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(conn)
+	want := "HTTP/1.1 200 \r\nContent-Length: 21\r\nConnection: close\r\n\r\nPOST /a abc0123456789"
+	if err != nil || string(got) != want {
+		t.Errorf("%q %v", got, err)
+	}
+}
+
 // The answer to a HEAD request is the head of the handler's response, with the Content-Length of
 // its body, and the connection goes on after it.
 func TestHead(t *testing.T) {

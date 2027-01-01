@@ -78,6 +78,28 @@ def oldReq : Request :=
 #guard refused "GET /a HTTP/1.0\r\nHost: x\r\nHost: x\r\n\r\n"
 #guard refused "GET /a HTTP/1.0\r\nHost: a b\r\n\r\n"
 
+/-! Chunked bodies (RFC 9112, 7.1): the body is the data of the chunks. Chunk extensions, trailer
+fields, other transfer codings and HTTP/1.0 with a transfer coding are refused. -/
+
+def chunked : String := "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: Chunked\r\n\r\n"
+
+/-- The body of the request at the start of `s`, and the bytes after the request. -/
+def bodyOf (s : String) : Option (Bytes × Bytes) :=
+  match parseRequest (ascii s) with
+  | .done r rest => some (r.body, rest)
+  | _ => none
+
+#guard bodyOf (chunked ++ "3\r\nabc\r\nA\r\n0123456789\r\n0\r\n\r\nrest") =
+  some (ascii "abc0123456789", ascii "rest")
+#guard bodyOf (chunked ++ "0\r\n\r\n") = some ([], [])
+#guard parseRequest (ascii (chunked ++ "3\r\nabc\r\n0\r\n")) = .more
+#guard parseRequest (ascii (chunked ++ "3\r\nab")) = .more
+#guard refused (chunked ++ "3\r\nabcd\r\n0\r\n\r\n")
+#guard refused (chunked ++ "3;a=b\r\nabc\r\n0\r\n\r\n")
+#guard refused (chunked ++ "0\r\nX: y\r\n\r\n")
+#guard refused "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n"
+#guard refused "POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+
 /-! Responses: a handler's fields are read back, the framework's are not among them. -/
 
 def cookie : Response where
