@@ -5,8 +5,9 @@ The reason that a server gives for a refusal in HTTP/2 is right.
 `parseRequest_why` (`Wandler/Http/Agree.lean`) says for HTTP/1.1.
 
 `h2Of_why` compares how two servers with different limits read the same octets. The two client's
-sides are the same but for the requests (`Agree`), and for each stream the two requests are the
-same until one of the servers refuses (`StreamWhy`).
+sides are the same but for the requests and for the streams whose client may wait for 100 Continue
+(`Agree`), and for each stream the two requests are the same until one of the servers refuses
+(`StreamWhy`).
 -/
 module
 
@@ -91,6 +92,25 @@ theorem verdicts_limit {size limit limit' : Nat} {why : Refusal}
         lifted (Nat.lt_of_lt_of_le long (Nat.not_lt.1 long'))⟩)
     · rw [ite_eq_right long, ite_eq_right long']
       exact .inl rfl
+
+/-- What two servers make of a message that ends with the trailer section `trailer`, where they make
+`arrived` and `arrived'` of it without one. -/
+theorem verdicts_withTrailer (trailer : List Field) {arrived arrived' : Except Refusal Request}
+    (verdicts : Verdicts limits larger (some arrived) (some arrived')) :
+    Verdicts limits larger (some (withTrailer limits trailer arrived))
+      (some (withTrailer larger trailer arrived')) := by
+  unfold withTrailer
+  by_cases long' : larger.head < Hpack.listSize trailer
+  · rw [ite_eq_left long']
+    exact .inr (.inr ⟨_, rfl⟩)
+  rw [ite_eq_right long']
+  by_cases long : limits.head < Hpack.listSize trailer
+  · rw [ite_eq_left long]
+    exact .inr (.inl ⟨_, rfl, Nat.lt_of_lt_of_le long (Nat.not_lt.1 long')⟩)
+  rw [ite_eq_right long]
+  split
+  · exact verdicts
+  · exact .inl rfl
 
 /-- What two servers know of a stream: the states of its request, for which reasons the first one
 has refused it (`refused`), and whether the second one has got a request from it (`served`). -/
@@ -189,7 +209,8 @@ theorem StreamAgrees.verdict {stream : Nat} {goesOn : RequestState} {arrived arr
 /-! ## A connection, as two servers read it -/
 
 /-- What two servers know of a connection that they have read alike. `client` is the client's side
-of the first. That of the second is the same with the requests `requests'`. -/
+of the first. That of the second is the same but for the requests, `requests'`, and for the streams
+whose client may wait for 100 Continue (`ClientSide.expecting`), of which this says nothing. -/
 structure Agree (limits larger : Limits) (client : ClientSide Table)
     (requests' : Nat → Option RequestState) (arrived arrived' : Arrivals) : Prop where
   /-- 5.1.1: the client has opened every stream that has a request. -/
@@ -247,7 +268,7 @@ def Agreed (limits larger : Limits) (arrived arrived' : Arrivals) :
     Outcome Table → Outcome Table → Prop
   | .error _, .error _ => True
   | .next client new, .next client' new' =>
-    client' = { client with requests := client'.requests } ∧
+    client' = { client with requests := client'.requests, expecting := client'.expecting } ∧
       Agree limits larger client client'.requests (arrived ++ new.toList)
         (arrived' ++ new'.toList)
   | _, _ => False
@@ -255,6 +276,7 @@ def Agreed (limits larger : Limits) (arrived arrived' : Arrivals) :
 /-- The message of a stream that both servers have read alike and that has not ended gets a verdict
 from both. `next` is the client's side but for the request of the stream. -/
 theorem Agree.verdict {client next : ClientSide Table} {requests' : Nat → Option RequestState}
+    {expecting' : List Nat}
     {arrived arrived' : Arrivals} (old : Agree limits larger client requests' arrived arrived')
     {stream : Nat} {goesOn : RequestState} {verdict verdict' : Option (Except Refusal Request)}
     {server server' : ServerSide Table} (last : client.lastStream ≤ next.lastStream)
@@ -264,7 +286,9 @@ theorem Agree.verdict {client next : ClientSide Table} {requests' : Nat → Opti
     (verdicts : Verdicts limits larger verdict verdict') :
     Agreed limits larger arrived arrived'
       (.next (next.setRequest stream (after goesOn verdict)) (heard server stream verdict))
-      (.next ({ next with requests := requests' }.setRequest stream (after goesOn verdict'))
+      (.next
+        ({ next with requests := requests', expecting := expecting' }.setRequest stream
+          (after goesOn verdict'))
         (heard server' stream verdict')) := by
   refine ⟨rfl, old.change stream last isOpen (fun other differs => ?_)
     (fun _ mem => (mem_heard mem).1) (fun _ mem => (mem_heard mem).1) ?_⟩
@@ -318,6 +342,7 @@ theorem StreamWhy.none_iff {state state' : Option RequestState} {refused : Refus
 message there. `next` is the client's side but for the request of the stream. A server that has
 refused the message does nothing but that. -/
 theorem Agree.goesOn {client next : ClientSide Table} {requests' : Nat → Option RequestState}
+    {expecting' : List Nat}
     {arrived arrived' : Arrivals} (old : Agree limits larger client requests' arrived arrived')
     {stream : Nat} {fields : List Field} {content : Bytes} {goesOn : RequestState}
     {verdict verdict' : Option (Except Refusal Request)} {server server' : ServerSide Table}
@@ -330,10 +355,12 @@ theorem Agree.goesOn {client next : ClientSide Table} {requests' : Nat → Optio
     (oneRefused : client.requests stream = some .refused → outcome = .next next none)
     (two : requests' stream = some (.started fields content) →
       outcome' =
-        .next ({ next with requests := requests' }.setRequest stream (after goesOn verdict'))
+        .next
+          ({ next with requests := requests', expecting := expecting' }.setRequest stream
+            (after goesOn verdict'))
           (heard server' stream verdict'))
     (twoRefused : requests' stream = some .refused →
-      outcome' = .next { next with requests := requests' } none)
+      outcome' = .next { next with requests := requests', expecting := expecting' } none)
     (started : client.requests stream = some (.started fields content) ∨
       requests' stream = some (.started fields content)) :
     Agreed limits larger arrived arrived' outcome outcome' := by
@@ -384,22 +411,23 @@ theorem started_or_not (state state' : Option RequestState) :
 
 section Pieces
 
-variable {client : ClientSide Table} {requests' : Nat → Option RequestState}
+variable {client : ClientSide Table} {requests' : Nat → Option RequestState} {expecting' : List Nat}
   {arrived arrived' : Arrivals} {server server' : ServerSide Table}
 
 theorem Agree.receiveData (old : Agree limits larger client requests' arrived arrived')
     (stream : Nat) (endStream : Bool) (data : Bytes) :
     Agreed limits larger arrived arrived'
       (receiveData limits ⟨client, server⟩ stream endStream data)
-      (H2.receiveData larger ⟨{ client with requests := requests' }, server'⟩ stream endStream
+      (H2.receiveData larger
+        ⟨{ client with requests := requests', expecting := expecting' }, server'⟩ stream endStream
         data) := by
   unfold H2.receiveData
   by_cases idle : client.Idle stream
-  · rw [ite_eq_left idle, ite_eq_left (show ClientSide.Idle { client with requests := requests' }
-      stream from idle)]
+  · rw [ite_eq_left idle, ite_eq_left (show ClientSide.Idle
+      { client with requests := requests', expecting := expecting' } stream from idle)]
     trivial
-  rw [ite_eq_right idle, ite_eq_right (show ¬ ClientSide.Idle { client with requests := requests' }
-    stream from idle)]
+  rw [ite_eq_right idle, ite_eq_right (show ¬ ClientSide.Idle
+    { client with requests := requests', expecting := expecting' } stream from idle)]
   rcases started_or_not (client.requests stream) (requests' stream) with
     ⟨fields, content, started⟩ | ⟨not, not'⟩
   · cases endStream with
@@ -425,7 +453,10 @@ theorem Agree.receiveData (old : Agree limits larger client requests' arrived ar
 theorem Agree.failStream (old : Agree limits larger client requests' arrived arrived')
     (stream : Nat) :
     Agreed limits larger arrived arrived' (.next (client.failStream stream) none)
-      (.next (ClientSide.failStream { client with requests := requests' } stream) none) := by
+      (.next
+        (ClientSide.failStream { client with requests := requests', expecting := expecting' }
+          stream)
+        none) := by
   unfold ClientSide.failStream
   rcases started_or_not (client.requests stream) (requests' stream) with
     ⟨fields, content, started⟩ | ⟨not, not'⟩
@@ -458,8 +489,9 @@ theorem Agree.receiveBlock {client : ClientSide hpack.Table}
     (endStream : Bool) (block : Bytes) :
     Agreed limits larger arrived arrived'
       (receiveBlock limits hpack ⟨client, server⟩ stream endStream block)
-      (H2.receiveBlock larger hpack ⟨{ client with requests := requests' }, server'⟩ stream
-        endStream block) := by
+      (H2.receiveBlock larger hpack
+        ⟨{ client with requests := requests', expecting := expecting' }, server'⟩ stream endStream
+        block) := by
   unfold H2.receiveBlock
   dsimp only
   cases decode hpack client.decoder block with
@@ -477,34 +509,34 @@ theorem Agree.receiveBlock {client : ClientSide hpack.Table}
         (fun _ is => by rw [(old.opened stream opens).1] at is; cases is)
         (fun _ is => by rw [(old.opened stream opens).2] at is; cases is)
       have step := fun {goesOn verdict verdict'} => old.verdict (goesOn := goesOn)
+        (expecting' := expecting')
         (verdict := verdict) (verdict' := verdict') (server := server) (server' := server')
         (next := { client with decoder, lastStream := stream }) (Nat.le_of_lt opens)
         (Nat.le_refl _) rfl fresh.1 (fun request mem => fresh.2 ⟨request, mem⟩)
       cases endStream with
       | true => exact step (goesOn := .failed) (verdicts_arrival fields [])
       | false =>
+        have agree := (step (goesOn := .started fields []) (verdicts_limit
+          (size := Hpack.listSize fields) (limit := limits.head) (limit' := larger.head)
+          (why := .headTooLong) id)).2
         simp only [Bool.false_eq_true, ↓reduceIte]
-        rw [outcome_limit, outcome_limit]
-        exact step (verdicts_limit (limit := limits.head) (limit' := larger.head)
-          (why := .headTooLong) id)
+        revert agree
+        split <;> split <;> exact fun agree => ⟨rfl, agree.opened, agree.streams⟩
     · rw [ite_eq_right opens, ite_eq_right opens]
       rcases started_or_not (client.requests stream) (requests' stream) with
         ⟨requestFields, content, started⟩ | ⟨not, not'⟩
       · have step := fun {verdict verdict'} => old.goesOn (fields := requestFields)
           (content := content) (goesOn := .failed) (verdict := verdict) (verdict' := verdict')
-          (server := server) (server' := server')
+          (server := server) (server' := server') (expecting' := expecting')
           (next := { client with decoder }) opens rfl rfl
         cases endStream with
         | true =>
-          refine step (verdict := some (if IsTrailerSection fields then
-              arrival limits requestFields content else .error .malformed))
-            (verdict' := some (if IsTrailerSection fields then
-              arrival larger requestFields content else .error .malformed)) ?_
+          exact step (verdict := some (withTrailer limits fields
+              (arrival limits requestFields content)))
+            (verdict' := some (withTrailer larger fields (arrival larger requestFields content)))
+            (verdicts_withTrailer fields (verdicts_arrival requestFields content))
             (fun is => by simp only [is]; rfl) (fun is => by simp only [is])
             (fun is => by simp only [is]; rfl) (fun is => by simp only [is]) started
-          split
-          · exact verdicts_arrival requestFields content
-          · exact .inl rfl
         | false =>
           exact step (verdict := some (.error .malformed)) (verdict' := some (.error .malformed))
             (.inl rfl) (fun is => by simp only [is]; rfl) (fun is => by simp only [is])
@@ -520,7 +552,8 @@ theorem Agree.receiveBlock {client : ClientSide hpack.Table}
           | some request' =>
             have quiet : Agreed limits larger arrived arrived'
                 (.next { client with decoder } none)
-                (.next { client with requests := requests', decoder } none) :=
+                (.next { client with requests := requests', expecting := expecting', decoder }
+                  none) :=
               ⟨rfl, old.quiet rfl rfl⟩
             cases request <;> cases request' <;>
               first
@@ -531,17 +564,18 @@ theorem Agree.receiveBlock {client : ClientSide hpack.Table}
 theorem Agree.receiveFrame (old : Agree limits larger client requests' arrived arrived')
     (frame : Frame) :
     Agreed limits larger arrived arrived' (receiveFrame limits ⟨client, server⟩ frame)
-      (H2.receiveFrame larger ⟨{ client with requests := requests' }, server'⟩ frame) := by
+      (H2.receiveFrame larger
+        ⟨{ client with requests := requests', expecting := expecting' }, server'⟩ frame) := by
   cases frame with
   | data stream endStream data padding => exact old.receiveData stream endStream data
   | rstStream stream code =>
     simp only [H2.receiveFrame, receiveReset_eq]
     by_cases idle : client.Idle stream
     · rw [ite_eq_left idle, ite_eq_left (show ClientSide.Idle
-        { client with requests := requests' } stream from idle)]
+        { client with requests := requests', expecting := expecting' } stream from idle)]
       trivial
     rw [ite_eq_right idle, ite_eq_right (show ¬ ClientSide.Idle
-      { client with requests := requests' } stream from idle)]
+      { client with requests := requests', expecting := expecting' } stream from idle)]
     exact old.failStream stream
   | settings settings =>
     simp only [H2.receiveFrame, receiveSettings]
@@ -557,10 +591,10 @@ theorem Agree.receiveFrame (old : Agree limits larger client requests' arrived a
     rw [ite_eq_right connection, ite_eq_right connection]
     by_cases idle : client.Idle stream
     · rw [ite_eq_left idle, ite_eq_left (show ClientSide.Idle
-        { client with requests := requests' } stream from idle)]
+        { client with requests := requests', expecting := expecting' } stream from idle)]
       trivial
     rw [ite_eq_right idle, ite_eq_right (show ¬ ClientSide.Idle
-      { client with requests := requests' } stream from idle)]
+      { client with requests := requests', expecting := expecting' } stream from idle)]
     exact ⟨rfl, old.quiet rfl rfl⟩
   | settingsAck => exact ⟨rfl, old.quiet rfl rfl⟩
   | goaway => exact ⟨rfl, old.quiet rfl rfl⟩
@@ -574,7 +608,8 @@ theorem Agree.receiveFrame (old : Agree limits larger client requests' arrived a
 theorem Agree.receive {client : ClientSide hpack.Table} {server server' : ServerSide hpack.Table}
     (old : Agree limits larger client requests' arrived arrived') (piece : Piece) :
     Agreed limits larger arrived arrived' (receive limits hpack ⟨client, server⟩ piece)
-      (H2.receive larger hpack ⟨{ client with requests := requests' }, server'⟩ piece) := by
+      (H2.receive larger hpack
+        ⟨{ client with requests := requests', expecting := expecting' }, server'⟩ piece) := by
   unfold H2.receive
   dsimp only
   split
@@ -591,7 +626,8 @@ end Pieces
 structure ReadAlike (limits larger : Limits) (reading reading' : Reading Table)
     (arrived arrived' : Arrivals) : Prop where
   client : reading'.state.client =
-    { reading.state.client with requests := reading'.state.client.requests }
+    { reading.state.client with
+      requests := reading'.state.client.requests, expecting := reading'.state.client.expecting }
   prefaced : reading'.prefaced = reading.prefaced
   received : reading'.received = reading.received
   receiving : reading'.receiving = reading.receiving
@@ -610,7 +646,8 @@ theorem ReadAlike.streamError (old : ReadAlike limits larger reading reading' ar
   rw [old.receiving]
   split
   · exact ⟨old.client, old.prefaced, old.received, rfl, rfl, old.agree⟩
-  · have step := old.agree.failStream stream
+  · have step := old.agree.failStream
+      (expecting' := reading'.state.client.expecting) stream
     rw [← old.client] at step
     obtain ⟨client, agree⟩ := step
     rw [Option.toList_none, List.append_nil, List.append_nil] at agree
@@ -652,7 +689,8 @@ theorem ReadAlike.receiveRaw (old : ReadAlike limits larger reading reading' arr
           exact keep ⟨old.client, old.prefaced, old.received, rfl, old.failed, old.agree⟩
         | some piece =>
           dsimp only
-          have step := old.agree.receive (hpack := hpack) (server := reading.state.server)
+          have step := old.agree.receive (hpack := hpack)
+            (expecting' := reading'.state.client.expecting) (server := reading.state.server)
             (server' := reading'.state.server) piece
           rw [← old.client] at step
           revert step

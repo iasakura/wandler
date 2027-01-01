@@ -43,18 +43,26 @@ def sendPiece (state : State hpack.Table) :
     Piece → Option (ServerSide hpack.Table × List (Nat × Part))
   | .block stream endStream block =>
     if state.server.started = true ∧ state.server.responses stream = .none then
-      match answerable state stream,
-          Hpack.decode state.peer.headerTableSize state.server.encoder block with
-      | some method, some (fields, encoder) =>
-        if endStream = true then
-          (readResponse method fields []).map fun response =>
-            ({ state.server with encoder }.setResponse stream .ended,
-              [(stream, .head response.status response.fields), (stream, .ended response)])
+      match Hpack.decode state.peer.headerTableSize state.server.encoder block with
+      | none => none
+      | some (fields, encoder) =>
+        if fields = continueSection then
+          if endStream = false ∧ stream ∈ state.client.expecting ∧
+              stream ∉ state.server.continued ∧ ¬ state.server.Ignores stream then
+            some ({ state.server with encoder, continued := stream :: state.server.continued }, [])
+          else none
         else
-          (readHead method fields).map fun response =>
-            ({ state.server with encoder }.setResponse stream (.started fields []),
-              [(stream, .head response.status response.fields)])
-      | _, _ => none
+          match answerable state stream with
+          | none => none
+          | some method =>
+            if endStream = true then
+              (readResponse method fields []).map fun response =>
+                ({ state.server with encoder }.setResponse stream .ended,
+                  [(stream, .head response.status response.fields), (stream, .ended response)])
+            else
+              (readHead method fields).map fun response =>
+                ({ state.server with encoder }.setResponse stream (.started fields []),
+                  [(stream, .head response.status response.fields)])
     else none
   | .frame (.settings settings) =>
     if ∀ setting ∈ settings, setting.1 = 0x03 ∨ setting.1 = 0x06 then
@@ -198,30 +206,42 @@ theorem sendPiece_iff {state : State hpack.Table} {piece : Piece}
       · next ok =>
         obtain ⟨started, isNone⟩ := ok
         split at h
-        · next method fields encoder isMethod decoded =>
-          have answers := answerable_iff.1 isMethod
+        · cases h
+        · next fields encoder decoded =>
           have isBlock := Hpack.decode_iff.1 decoded
           split at h
-          · next ends =>
-            cases ends
-            cases read : readResponse method fields [] with
-            | none => rw [read] at h; cases h
-            | some found =>
-              rw [read] at h
+          · next isContinue =>
+            subst isContinue
+            split at h
+            · next may =>
+              obtain ⟨rfl, expected, first, heard⟩ := may
               cases h
-              exact .responseWithoutContent started answers isNone isBlock
-                (readResponse_iff.1 read)
-          · next goesOn =>
-            cases read : readHead method fields with
-            | none => rw [read] at h; cases h
-            | some found =>
-              rw [read] at h
-              cases h
-              obtain ⟨content, isResponse⟩ := isResponse_of_readHead read
-              cases endStream with
-              | true => exact absurd rfl goesOn
-              | false => exact .responseHead started answers isNone isBlock isResponse
-        · cases h
+              exact .interim started ⟨expected, first, isNone, heard⟩ isBlock
+            · cases h
+          · split at h
+            · cases h
+            · next method isMethod =>
+              have answers := answerable_iff.1 isMethod
+              split at h
+              · next ends =>
+                cases ends
+                cases read : readResponse method fields [] with
+                | none => rw [read] at h; cases h
+                | some found =>
+                  rw [read] at h
+                  cases h
+                  exact .responseWithoutContent started answers isNone isBlock
+                    (readResponse_iff.1 read)
+              · next goesOn =>
+                cases read : readHead method fields with
+                | none => rw [read] at h; cases h
+                | some found =>
+                  rw [read] at h
+                  cases h
+                  obtain ⟨content, isResponse⟩ := isResponse_of_readHead read
+                  cases endStream with
+                  | true => exact absurd rfl goesOn
+                  | false => exact .responseHead started answers isNone isBlock isResponse
       · cases h
     | frame frame =>
       cases frame with
@@ -297,18 +317,31 @@ theorem sendPiece_iff {state : State hpack.Table} {piece : Piece}
     | settingsAck started pending =>
       simp only [sendPiece]
       rw [ite_eq_left ⟨started, pending⟩]
-    | responseHead started answers isNone isBlock isResponse =>
+    | interim started may isBlock =>
+      simp only [sendPiece]
+      rw [ite_eq_left ⟨started, may.before⟩]
+      simp only [Hpack.decode_iff.2 isBlock, ↓reduceIte]
+      rw [ite_eq_left ⟨trivial, may.expected, may.first, may.heard⟩]
+    | @responseHead stream method block fields encoder content response started answers isNone
+        isBlock isResponse =>
+      have notContinue : fields ≠ continueSection := fun same =>
+        IsResponse.not_continue (same ▸ isResponse)
       obtain ⟨found, read⟩ := readHead_of_isResponse isResponse
       obtain ⟨content, isFound⟩ := isResponse_of_readHead read
       obtain ⟨sameStatus, sameFields⟩ := isFound.head_unique isResponse
       simp only [sendPiece]
       rw [ite_eq_left ⟨started, isNone⟩]
-      simp [answerable_iff.2 answers, Hpack.decode_iff.2 isBlock, read, sameStatus, sameFields]
+      simp [answerable_iff.2 answers, Hpack.decode_iff.2 isBlock, notContinue, read, sameStatus,
+        sameFields]
       rfl
-    | responseWithoutContent started answers isNone isBlock isResponse =>
+    | @responseWithoutContent stream method block fields encoder response started answers isNone
+        isBlock isResponse =>
+      have notContinue : fields ≠ continueSection := fun same =>
+        IsResponse.not_continue (same ▸ isResponse)
       simp only [sendPiece]
       rw [ite_eq_left ⟨started, isNone⟩]
-      simp [answerable_iff.2 answers, Hpack.decode_iff.2 isBlock, readResponse_iff.2 isResponse]
+      simp [answerable_iff.2 answers, Hpack.decode_iff.2 isBlock, notContinue,
+        readResponse_iff.2 isResponse]
       rfl
     | content started answers isOpen fitsStream fits =>
       simp [sendPiece, started, answerable_iff.2 answers, isOpen, fitsStream, fits]

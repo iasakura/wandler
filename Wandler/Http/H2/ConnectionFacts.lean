@@ -274,7 +274,12 @@ noncomputable def receiveBlock (limits : Limits) (hpack : Compression) (state : 
           (state.server.hears stream (.error .headTooLong))
       else
         .next
-          ({ state.client with decoder, lastStream := stream }.setRequest stream
+          ({ state.client with
+              decoder
+              lastStream := stream
+              expecting :=
+                if ExpectsContinue fields then stream :: state.client.expecting
+                else state.client.expecting }.setRequest stream
             (.started fields []))
           none
     else
@@ -284,12 +289,9 @@ noncomputable def receiveBlock (limits : Limits) (hpack : Compression) (state : 
         if endStream = true then
           .next
             ({ state.client with decoder }.setRequest stream
-              (.arrived
-                (if IsTrailerSection fields then arrival limits requestFields content
-                  else .error .malformed)))
+              (.arrived (withTrailer limits fields (arrival limits requestFields content))))
             (state.server.hears stream
-              (if IsTrailerSection fields then arrival limits requestFields content
-                else .error .malformed))
+              (withTrailer limits fields (arrival limits requestFields content)))
         else
           .next ({ state.client with decoder }.setRequest stream .refused)
             (state.server.hears stream (.error .malformed))
@@ -454,10 +456,7 @@ theorem receiveBlock_receives {state : State hpack.Table} (started : state.clien
           | started requestFields content =>
             cases endStream with
             | true =>
-              refine .trailers started isBlock notIdle isRequest ?_
-              split
-              · exact arrives_iff.2 rfl
-              · rfl
+              exact .trailers started isBlock notIdle isRequest (arrives_iff.2 rfl)
             | false => exact .secondHeaders started isBlock notIdle isRequest
           | ended method => exact .headersAfterEnd started isBlock notIdle isRequest nofun
           | refused => exact .headersAfterEnd started isBlock notIdle isRequest nofun
@@ -624,18 +623,9 @@ theorem Receives.eq_receive (unique : hpack.Unique) {state : State hpack.Table} 
     simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock]
     rw [ite_eq_right (not_not_intro client), ite_eq_left above]
     simp only [↓reduceIte]
-  | @trailers stream block fields trailer content decoder request started isBlock notIdle
-      isStarted arrives =>
+  | trailers started isBlock notIdle isStarted arrives =>
     obtain ⟨client, below⟩ := not_idle_iff.1 notIdle
-    have isRequest :
-        request = if IsTrailerSection trailer then arrival limits fields content
-          else .error .malformed := by
-      by_cases isTrailer : IsTrailerSection trailer
-      · rw [ite_eq_left isTrailer] at arrives ⊢
-        exact arrives_iff.1 arrives
-      · rw [ite_eq_right isTrailer] at arrives ⊢
-        exact arrives
-    cases isRequest
+    cases arrives_iff.1 arrives
     simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock]
     rw [ite_eq_right (not_not_intro client), ite_eq_right below]
     simp only [isStarted, ↓reduceIte]
@@ -745,6 +735,16 @@ theorem IsResponse.head_unique {method : Bytes} {fields : List Field} {content c
   cases isStatus'
   exact ⟨rfl, rfl⟩
 
+/-- 100 Continue is no answer: a response has a final status. -/
+theorem IsResponse.not_continue {method content : Bytes} {response : Response} :
+    ¬ IsResponse method continueSection content response := by
+  rintro ⟨⟨code, isFields, -, isStatus, -⟩, final, -⟩
+  cases isFields
+  have hundred : Bytes.toNat? (ascii "100") = some 100 := by decide
+  rw [hundred] at isStatus
+  cases isStatus
+  exact absurd final (by decide)
+
 /-- The method of the request that the server answers on a stream. -/
 theorem State.Answers.method_unique {state : State hpack.Table} {stream : Nat}
     {method method' : Bytes} (h : state.Answers stream method)
@@ -763,8 +763,19 @@ theorem Sends.unique (unique : hpack.Unique) {state : State hpack.Table} {piece 
   cases h with
   | settings allowed => cases h'; exact ⟨rfl, rfl⟩
   | settingsAck started pending => cases h'; exact ⟨rfl, rfl⟩
+  | interim started may isBlock =>
+    cases h' with
+    | interim started' may' isBlock' =>
+      obtain ⟨-, rfl⟩ := unique isBlock isBlock'
+      exact ⟨rfl, rfl⟩
+    | responseHead started' answers' isNone' isBlock' isResponse' =>
+      cases (unique isBlock isBlock').1
+      exact (isResponse'.not_continue).elim
   | responseHead started answers isNone isBlock isResponse =>
     cases h' with
+    | interim started' may' isBlock' =>
+      cases (unique isBlock isBlock').1
+      exact (isResponse.not_continue).elim
     | responseHead started' answers' isNone' isBlock' isResponse' =>
       obtain ⟨rfl, rfl⟩ := unique isBlock isBlock'
       cases answers.method_unique answers'

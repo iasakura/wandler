@@ -218,6 +218,10 @@ structure ClientSide (Table : Type) where
   /-- 8.1: the request of every stream that the client has opened. A stream stays here when it is
   closed: what a frame of the client on it means does not depend on what the server has sent. -/
   requests : Nat → Option RequestState := fun _ => none
+  /-- RFC 9110, 10.1.1: the streams that the client has opened with `expect: 100-continue` and
+  without END_STREAM, so that it may wait for 100 Continue. A stream stays here whatever follows on
+  it: a server that is behind does not know yet what has followed. -/
+  expecting : List Nat := []
   /-- 6.5: the settings of the client after each of its SETTINGS frames, the oldest first. -/
   settings : List Settings := []
   /-- 6.9.1: the sum of the increments of the client's WINDOW_UPDATE frames for the connection. -/
@@ -237,6 +241,8 @@ structure ServerSide (Table : Type) where
   acknowledged : Nat := 0
   /-- 8.1: the response of every stream. -/
   responses : Nat → ResponseState := fun _ => .none
+  /-- 8.1: the streams on which the server has sent 100 Continue. -/
+  continued : List Nat := []
   /-- 6.9.1: how many octets of DATA frames the server has sent on the connection. -/
   sent : Nat := 0
   /-- 6.9.1: the same for each stream. -/
@@ -354,6 +360,21 @@ def Arrives (fields : List Field) (content : Bytes) : Except Refusal Request →
     Hpack.listSize fields ≤ limits.head ∧ content.length ≤ limits.body ∧
       ∀ request, ¬ (IsRequest fields content request ∧ Supported limits fields request)
 
+/-- What a message is that ends with the trailer section `trailer`, where `arrived` is what it is
+without one.
+
+The trailer section has the limit of the header section, by itself: SETTINGS_MAX_HEADER_LIST_SIZE is
+"the maximum field section size that the sender is prepared to accept" (6.5.2), of each section. If
+it is too long, the reason is that of a header section that is: "A server that receives a larger
+field block than it is willing to handle can send an HTTP 431 (Request Header Fields Too Large)
+status code" (10.5.1). If the fields are no trailer section, the message is malformed (8.1). Else
+they are dropped. -/
+def withTrailer (trailer : List Field) (arrived : Except Refusal Request) :
+    Except Refusal Request :=
+  if limits.head < Hpack.listSize trailer then .error .headTooLong
+  else if IsTrailerSection trailer then arrived
+  else .error .malformed
+
 /-- What a piece from the client does to a connection. It changes the client's side only. The
 server's side is read in one place: a request that is complete arrives unless the server has
 reset its stream, or has sent a GOAWAY frame with a last stream below it (`ServerSide.hears`).
@@ -398,8 +419,8 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       ¬ state.client.Idle stream → state.client.requests stream = none →
       Receives state (.block stream endStream block) (.error .protocolError)
   /-- 5.1, 5.1.1, 8.1: a HEADERS frame opens a stream: "A request starts with the HEADERS frame
-  that puts the stream into the "open" state." Content may follow. The header section is within the
-  limits. -/
+  that puts the stream into the "open" state." Content may follow, and the client may wait for
+  100 Continue before it sends it (`Sends.interim`). The header section is within the limits. -/
   | opens {state : State hpack.Table} {stream : Nat} {block : Bytes} {fields : List Field}
       {decoder : hpack.Table} :
       state.client.started = true →
@@ -408,7 +429,12 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       Hpack.listSize fields ≤ limits.head →
       Receives state (.block stream false block)
         (.next
-          ({ state.client with decoder, lastStream := stream }.setRequest stream
+          ({ state.client with
+              decoder
+              lastStream := stream
+              expecting :=
+                if ExpectsContinue fields then stream :: state.client.expecting
+                else state.client.expecting }.setRequest stream
             (.started fields []))
           none)
   /-- 10.5.1: "A server that receives a larger field block than it is willing to handle can send an
@@ -453,11 +479,12 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
         decoder →
       ¬ state.client.Idle stream →
       state.client.requests stream = some (.started fields content) →
-      (if IsTrailerSection trailer then Arrives limits fields content request
-        else request = .error .malformed) →
+      Arrives limits fields content request →
       Receives state (.block stream true block)
-        (.next ({ state.client with decoder }.setRequest stream (.arrived request))
-          (state.server.hears stream request))
+        (.next
+          ({ state.client with decoder }.setRequest stream
+            (.arrived (withTrailer limits trailer request)))
+          (state.server.hears stream (withTrailer limits trailer request)))
   /-- 8.1: "An endpoint that receives a HEADERS frame without the END_STREAM flag set after
   receiving the HEADERS frame that opens a request … MUST treat the corresponding request or
   response as malformed (Section 8.1.1)." -/
@@ -660,10 +687,29 @@ structure State.Answers (state : State Table) (stream : Nat) (method : Bytes) : 
     request.method = method
   heard : ¬ state.server.Ignores stream
 
+/-- The server may send 100 Continue on the stream. RFC 9110, 10.1.1: "Upon receiving an HTTP/1.1
+(or later) request that has a method, target URI, and complete header section that contains a
+100-continue expectation and an indication that request content will follow, an origin server MUST
+send either: an immediate response with a final status code … or an immediate 100 (Continue)
+response to encourage the client to send the request content."
+
+Content may have arrived already, also with END_STREAM, or the client may have reset the stream: the
+server may send 100 Continue all the same. It "MAY omit sending a 100 (Continue) response if it has
+already received some or all of the content", so it need not, and if it is behind it cannot tell. -/
+structure State.MayContinue (state : State Table) (stream : Nat) : Prop where
+  expected : stream ∈ state.client.expecting
+  /-- Once is enough. The RFC lets a server send "any number of interim responses" (8.1). -/
+  first : stream ∉ state.server.continued
+  /-- 8.1: "A response stream starts with zero or more interim responses in HEADERS frames, followed
+  by a HEADERS frame containing a final status code." -/
+  before : state.server.responses stream = .none
+  heard : ¬ state.server.Ignores stream
+
 /-- Which pieces a server may send, and what they do: the next server's side, and the parts of
 responses that the piece shows to the client, each with its stream. It changes the server's side
-only. Of the client's side it reads what can only grow: that a request has arrived, a setting or a
-PING frame that has arrived, the windows that the client has opened.
+only. Of the client's side it reads what can only grow: that a request has arrived, or the start of
+one whose client may wait, a setting or a PING frame that has arrived, the windows that the client
+has opened.
 
 Wandler's server sends less than the RFC allows: see the end of this file. -/
 inductive Sends : State hpack.Table → Piece → ServerSide hpack.Table → List (Nat × Part) → Prop
@@ -683,6 +729,16 @@ inductive Sends : State hpack.Table → Piece → ServerSide hpack.Table → Lis
       state.server.acknowledged < state.client.settings.length →
       Sends state (.frame .settingsAck)
         { state.server with acknowledged := state.server.acknowledged + 1 } []
+  /-- 8.1: "An interim response consists of a HEADERS frame (which might be followed by zero or more
+  CONTINUATION frames) containing the control data and header section of an interim (1xx) HTTP
+  response … A HEADERS frame with the END_STREAM flag set that carries an informational status code
+  is malformed". It is not the answer to the request, so it shows no part of one, as in HTTP/1.1. -/
+  | interim {state : State hpack.Table} {stream : Nat} {block : Bytes} {encoder : hpack.Table} :
+      state.server.started = true → state.MayContinue stream →
+      hpack.IsFieldBlock state.peer.headerTableSize state.server.encoder block continueSection
+        encoder →
+      Sends state (.block stream false block)
+        { state.server with encoder, continued := stream :: state.server.continued } []
   /-- 8.1: "one HEADERS frame (followed by zero or more CONTINUATION frames) containing the header
   section". Content follows, and with some content the fields are a response. 4.3.1: the table of
   the encoder is at most as large as the client's SETTINGS_HEADER_TABLE_SIZE. -/
@@ -779,7 +835,8 @@ frame. In three places they allow more than the RFC:
 
 * 6.4: "After receiving a RST_STREAM on a stream, the receiver MUST NOT send additional frames for
   that stream". Here a request that has arrived may be answered, whatever arrives after it
-  (`Receives.resetAfterEnd`).
+  (`Receives.resetAfterEnd`), and so may a client that waits for 100 Continue
+  (`State.MayContinue`).
 * 6.9.1: "If a sender receives a WINDOW_UPDATE that causes a flow-control window to exceed this
   maximum, it MUST terminate either the stream or the connection". Here the window grows
   (`Receives.connectionWindow`, `Receives.streamWindow`). Whether it exceeds the maximum depends on
@@ -800,13 +857,11 @@ a stream, reset it, or send GOAWAY and close the connection.
 * What the server's own settings would allow it to refuse, if it announced more of them (6.5.3):
   larger frames, a larger header table.
 * The windows for what the client sends: a receiver may check them, and need not (6.9).
-* What the RFC allows a server and Wandler does not do: server push (8.4), interim responses and
-  trailers of a response (8.1), a response of a handler that is complete before its request is
-  (8.1), PRIORITY frames (6.3).
-* The limits are on the header section and on the content. There is none on a trailer section, whose
-  fields are dropped. A server that does not want to read one may close the connection.
-* Promises that are about time: the acknowledgement of SETTINGS and the answer to PING leave
-  "immediately", and a connection error is followed by GOAWAY and the end of the connection
+* What the RFC allows a server and Wandler does not do: server push (8.4), interim responses other
+  than 100 Continue and trailers of a response (8.1), a response of a handler that is complete
+  before its request is (8.1), PRIORITY frames (6.3).
+* Promises that are about time: the acknowledgement of SETTINGS, the answer to PING and 100 Continue
+  leave "immediately", and a connection error is followed by GOAWAY and the end of the connection
   (5.4.1).
 -/
 

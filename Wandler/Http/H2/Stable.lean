@@ -33,12 +33,14 @@ variable {Table : Type}
 /-! ## What a piece of the client does to the client's side -/
 
 /-- What of the client's side the server reads when it sends, after more pieces of the client: it
-has only grown. Streams that were not idle are not idle, requests that had arrived have arrived,
-the settings that had arrived are there, and the windows and the PING frames are not fewer. -/
+has only grown. Streams that were not idle are not idle, requests that had arrived have arrived, a
+client that might wait for 100 Continue on a stream still might, the settings that had arrived are
+there, and the windows and the PING frames are not fewer. -/
 structure ClientSide.Grows (before after : ClientSide Table) : Prop where
   lastStream : before.lastStream ≤ after.lastStream
   requests : ∀ stream request, ¬ before.Idle stream → before.requests stream = some request →
     request.Arrived → after.requests stream = some request
+  expecting : ∀ stream ∈ before.expecting, stream ∈ after.expecting
   settings : ∃ more, after.settings = before.settings ++ more
   credit : before.credit ≤ after.credit
   streamCredit : ∀ stream, before.streamCredit stream ≤ after.streamCredit stream
@@ -47,6 +49,7 @@ structure ClientSide.Grows (before after : ClientSide Table) : Prop where
 theorem ClientSide.Grows.refl (client : ClientSide Table) : client.Grows client where
   lastStream := Nat.le_refl _
   requests _ _ _ isRequest _ := isRequest
+  expecting _ isExpecting := isExpecting
   settings := ⟨[], (List.append_nil _).symm⟩
   credit := Nat.le_refl _
   streamCredit _ := Nat.le_refl _
@@ -63,6 +66,7 @@ theorem ClientSide.Grows.trans {first second third : ClientSide Table}
   requests stream request opened isRequest arrived :=
     two.requests stream request (one.not_idle opened)
       (one.requests stream request opened isRequest arrived) arrived
+  expecting stream isExpecting := two.expecting stream (one.expecting stream isExpecting)
   settings := by
     obtain ⟨more, isSecond⟩ := one.settings
     obtain ⟨more', isThird⟩ := two.settings
@@ -80,7 +84,9 @@ theorem ClientSide.Grows.setRequest {client after : ClientSide Table} {stream : 
     (wasNot : ¬ client.Idle stream → ∀ before, client.requests stream = some before →
       ¬ before.Arrived)
     (settings : after.settings = client.settings) (credit : after.credit = client.credit)
-    (streamCredit : after.streamCredit = client.streamCredit) (pings : after.pings = client.pings) :
+    (streamCredit : after.streamCredit = client.streamCredit) (pings : after.pings = client.pings)
+    (expecting : ∀ other ∈ client.expecting, other ∈ after.expecting :=
+      by exact fun _ isExpecting => isExpecting) :
     client.Grows after where
   lastStream := last
   requests other found opened isFound arrived := by
@@ -90,6 +96,7 @@ theorem ClientSide.Grows.setRequest {client after : ClientSide Table} {stream : 
       exact absurd arrived (wasNot opened found isFound)
     · rw [ite_eq_right here]
       exact isFound
+  expecting := expecting
   settings := ⟨[], by rw [settings, List.append_nil]⟩
   credit := Nat.le_of_eq credit.symm
   streamCredit other := Nat.le_of_eq (congrFun streamCredit other).symm
@@ -115,6 +122,11 @@ theorem Receives.grows {state : State hpack.Table} {piece : Piece}
   cases receives with
   | opens started isBlock client above fits =>
     exact .setRequest (Nat.le_of_lt above) rfl (idle above) rfl rfl rfl rfl
+      fun other isExpecting => by
+        show other ∈ if _ then _ else _
+        split
+        · exact List.mem_cons_of_mem _ isExpecting
+        · exact isExpecting
   | opensTooLong started isBlock client above long =>
     exact .setRequest (Nat.le_of_lt above) rfl (idle above) rfl rfl rfl rfl
   | opensAndEnds started isBlock client above arrives =>
@@ -201,6 +213,11 @@ theorem State.Answers.grows {state : State Table} {client : ClientSide Table} {s
     ⟨request, grows.requests stream request answers.opened isRequest arrived, arrived, isMethod⟩,
     answers.heard⟩
 
+theorem State.MayContinue.grows {state : State Table} {client : ClientSide Table} {stream : Nat}
+    (may : state.MayContinue stream) (grows : state.client.Grows client) :
+    State.MayContinue { state with client } stream :=
+  ⟨grows.expecting stream may.expected, may.first, may.before, may.heard⟩
+
 /-- What the server may send, it may send when the client's side has grown, and it does the same
 to the server's side. -/
 theorem Sends.of_grows {state : State hpack.Table} {client : ClientSide hpack.Table}
@@ -233,6 +250,8 @@ theorem Sends.of_grows {state : State hpack.Table} {client : ClientSide hpack.Ta
     show state.server.acknowledged < client.settings.length
     rw [isMore, List.length_append]
     exact Nat.lt_of_lt_of_le pending (Nat.le_add_right _ _)
+  | interim started may isBlock =>
+    exact .interim started (may.grows grows) (peer ▸ isBlock)
   | responseHead started answers isNone isBlock isResponse =>
     exact .responseHead started (answers.grows grows) isNone (peer ▸ isBlock) isResponse
   | responseWithoutContent started answers isNone isBlock isResponse =>
@@ -271,6 +290,7 @@ theorem Sends.ignores {state : State hpack.Table} {out : Piece} {server : Server
   cases sends with
   | settings allowed => exact ignored
   | settingsAck started pending => exact ignored
+  | interim started may isBlock => exact ignored
   | responseHead started answers isNone isBlock isResponse => exact ignored
   | responseWithoutContent started answers isNone isBlock isResponse => exact ignored
   | content started answers isOpen fitsStream fits => exact ignored
