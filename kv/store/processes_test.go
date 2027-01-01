@@ -413,12 +413,15 @@ func TestPostgresHistories(t *testing.T) {
 func TestPostgresHistoriesFindErrors(t *testing.T) {
 	for _, name := range []string{"no locks", "no lock of a table", "old snapshot", "both"} {
 		t.Run(name, func(t *testing.T) {
-			errs := unexplained(t, runProcesses(t, name, 2*time.Second, false))
-			if len(errs) == 0 {
-				t.Error("every history was explained")
-				return
+			// Some errors are rare on a computer with few processors: then one history in a hundred has one, or none.
+			for range 10 {
+				errs := unexplained(t, runProcesses(t, name, 2*time.Second, false))
+				if len(errs) > 0 {
+					t.Logf("%d histories have no explanation; for one: %v", len(errs), errs[0])
+					return
+				}
 			}
-			t.Logf("%d histories have no explanation; for one: %v", len(errs), errs[0])
+			t.Error("every history was explained")
 		})
 	}
 }
