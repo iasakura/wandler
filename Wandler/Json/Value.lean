@@ -40,8 +40,8 @@ def bool? : Json → Option Bool
 
 /-- The integer that `text` writes, which is decimal digits after an optional minus sign. -/
 def decimalInt? (text : Bytes) : Option Int :=
-  if text.head? = some 0x2D then (Bytes.toNat? text.tail).map fun n => -(n : Int)
-  else (Bytes.toNat? text).map fun n => (n : Int)
+  if text.head? = some 0x2D then (Bytes.toNat? text.tail).map fun n : Nat => -(n : Int)
+  else (Bytes.toNat? text).map fun n : Nat => (n : Int)
 
 /-- The integer that a number without fraction and exponent is, of any size. `1.0` and `1e3` are not
 read as integers. -/
