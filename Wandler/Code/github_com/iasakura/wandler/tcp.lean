@@ -26,6 +26,9 @@ opaque patience [GooseExts] [GoGlobalContext] : val
 noncomputable def Dial [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Dial"
 
+noncomputable def DialKept [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.DialKept"
+
 noncomputable def AddDialed [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.AddDialed"
 
@@ -38,11 +41,17 @@ noncomputable def ReadDialed [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def EndedDialed [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.EndedDialed"
 
+noncomputable def LostDialed [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.LostDialed"
+
 noncomputable def WriteDialed [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.WriteDialed"
 
 noncomputable def CloseDialed [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.CloseDialed"
+
+noncomputable def KeepDialed [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.KeepDialed"
 
 noncomputable def Listen [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Listen"
@@ -91,20 +100,24 @@ goose config): no Lean name, allocation or initialization step, so no translated
 them. Trusted: not running each one's Go initializer is unobservable (it terminates, cannot
 panic, and has no effect beyond the variable), for the reason given.
 
-- `dialed` (`var dialed table.Table[text.Conn]`): The tables from numbers to sockets, used only by this package's trusted functions. They start as zero
-values, so initializing them runs no code.
+- `dialed` (`var dialed table.Table[dial.Conn]`): The tables from numbers to sockets, and the sockets that DialKept may use, used only by this package's
+trusted functions. They start as zero values, so initializing them runs no code.
 
-- `listeners` (`var listeners table.Table[client.Listener]`): The tables from numbers to sockets, used only by this package's trusted functions. They start as zero
-values, so initializing them runs no code.
+- `kept` (`var kept dial.Pool`): The tables from numbers to sockets, and the sockets that DialKept may use, used only by this package's
+trusted functions. They start as zero values, so initializing them runs no code.
 
-- `conns` (`var conns table.Table[client.Conn]`): The tables from numbers to sockets, used only by this package's trusted functions. They start as zero
-values, so initializing them runs no code.
+- `listeners` (`var listeners table.Table[client.Listener]`): The tables from numbers to sockets, and the sockets that DialKept may use, used only by this package's
+trusted functions. They start as zero values, so initializing them runs no code.
+
+- `conns` (`var conns table.Table[client.Conn]`): The tables from numbers to sockets, and the sockets that DialKept may use, used only by this package's
+trusted functions. They start as zero values, so initializing them runs no code.
 
 -/
 noncomputable def skipped' : List go.SkippedVar := [
-  ⟨"github.com/iasakura/wandler/tcp.dialed", "The tables from numbers to sockets, used only by this package's trusted functions. They start as zero\nvalues, so initializing them runs no code.\n", "var dialed table.Table[text.Conn]"⟩,
-  ⟨"github.com/iasakura/wandler/tcp.listeners", "The tables from numbers to sockets, used only by this package's trusted functions. They start as zero\nvalues, so initializing them runs no code.\n", "var listeners table.Table[client.Listener]"⟩,
-  ⟨"github.com/iasakura/wandler/tcp.conns", "The tables from numbers to sockets, used only by this package's trusted functions. They start as zero\nvalues, so initializing them runs no code.\n", "var conns table.Table[client.Conn]"⟩]
+  ⟨"github.com/iasakura/wandler/tcp.dialed", "The tables from numbers to sockets, and the sockets that DialKept may use, used only by this package's\ntrusted functions. They start as zero values, so initializing them runs no code.\n", "var dialed table.Table[dial.Conn]"⟩,
+  ⟨"github.com/iasakura/wandler/tcp.kept", "The tables from numbers to sockets, and the sockets that DialKept may use, used only by this package's\ntrusted functions. They start as zero values, so initializing them runs no code.\n", "var kept dial.Pool"⟩,
+  ⟨"github.com/iasakura/wandler/tcp.listeners", "The tables from numbers to sockets, and the sockets that DialKept may use, used only by this package's\ntrusted functions. They start as zero values, so initializing them runs no code.\n", "var listeners table.Table[client.Listener]"⟩,
+  ⟨"github.com/iasakura/wandler/tcp.conns", "The tables from numbers to sockets, and the sockets that DialKept may use, used only by this package's\ntrusted functions. They start as zero values, so initializing them runs no code.\n", "var conns table.Table[client.Conn]"⟩]
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.tcp where
   pkgImportedPkgs := []
@@ -120,11 +133,14 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
 
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   Dial_unfold : FuncUnfold Dial [] Dial.impl
+  DialKept_unfold : FuncUnfold DialKept [] DialKept.impl
   LimitDialed_unfold : FuncUnfold LimitDialed [] LimitDialed.impl
   ReadDialed_unfold : FuncUnfold ReadDialed [] ReadDialed.impl
   EndedDialed_unfold : FuncUnfold EndedDialed [] EndedDialed.impl
+  LostDialed_unfold : FuncUnfold LostDialed [] LostDialed.impl
   WriteDialed_unfold : FuncUnfold WriteDialed [] WriteDialed.impl
   CloseDialed_unfold : FuncUnfold CloseDialed [] CloseDialed.impl
+  KeepDialed_unfold : FuncUnfold KeepDialed [] KeepDialed.impl
   Listen_unfold : FuncUnfold Listen [] Listen.impl
   CloseListener_unfold : FuncUnfold CloseListener [] CloseListener.impl
   Accept_unfold : FuncUnfold Accept [] Accept.impl
@@ -138,11 +154,14 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   DialTLS_unfold : FuncUnfold DialTLS [] DialTLS.impl
 
 attribute [instance] Assumptions.Dial_unfold
+  Assumptions.DialKept_unfold
   Assumptions.LimitDialed_unfold
   Assumptions.ReadDialed_unfold
   Assumptions.EndedDialed_unfold
+  Assumptions.LostDialed_unfold
   Assumptions.WriteDialed_unfold
   Assumptions.CloseDialed_unfold
+  Assumptions.KeepDialed_unfold
   Assumptions.Listen_unfold
   Assumptions.CloseListener_unfold
   Assumptions.Accept_unfold

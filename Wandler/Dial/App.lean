@@ -12,12 +12,14 @@ connection `c` is for the call `number`, and so much was `sent` and `received` t
 for each operation of `tcp/dial.go`:
 
 * `App.wp_startCall`, for `Dial`: takes the action `start` at the step that opens the connection.
+  `App.wp_tryCall` is the same for a program that does something else if there is no connection.
 * `wp_sendCall`, for `WriteDialed`: what was sent stays a part of the message.
 * `wp_receiveCall`, for `ReadDialed`.
 * `wp_closeCall`, for `CloseDialed`: may be called at any time.
 
 `App.answerCall` and `App.failCall` take the action `finish`. It is no step of the network: the
-handler decides that what it received is the answer, or that it waits no longer.
+handler decides that what it received is the answer, or that it waits no longer. `App.noCall` takes the
+action `start` without a connection, when the handler does not want to call.
 
 An application with a state of its own keeps it as before, in the place of `App.modelState`:
 `ownState names value` belongs to whatever protects its data, and `App.commitOwn` takes an action
@@ -286,6 +288,34 @@ theorem App.failCall (requestId : ReqId) (c : w64) (call : Call) (number : Nat)
     (fun | .answered answer => next (some answer) | _ => next none)
     .failed .failed (fun _ _ waiting => .noAnswer waiting) fun _ same => nomatch same
 
+/-- The handler does not make the call. It is no step of the network: in the model, there may always be no
+connection. -/
+theorem App.noCall (requestId : ReqId) (call : Call)
+    (next : CallResult Result → Procedure (CallAction Action) (CallResult Result)) :
+    ⊢ callsInv (GF := GF) State names -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗
+      (App.withCalls initial step procedure environment).remaining names.app requestId
+        (.perform (.start call) next) ={⊤}=∗
+      (App.withCalls initial step procedure environment).remaining names.app requestId
+        (next .failed) := by
+  iintro #Hcalls #Happ Hleft
+  unfold callsInv
+  imod inv_acc (E := ⊤) (N := callN) (fun _ _ => CoPset.mem_full) $$ Hcalls with ⟨>Hbody, Hclose⟩
+  unfold callsBody
+  icases Hbody with ⟨%value, %calls, %dialed, %unfinished, Hdial, Hstate, Hown, HM, %agree⟩
+  imod (App.withCalls initial step procedure environment).commit names.app appN_sub_call requestId
+    (.start call) next ⟨value, calls⟩ ⟨value, calls⟩ .failed .noConnection
+    $$ Happ [Hstate] Hleft with ⟨Hstate, Hleft⟩
+  · unfold App.modelState; iexact Hstate
+  imod Hclose $$ [Hdial Hstate Hown HM] with -
+  · inext
+    iexists value, calls, dialed, unfinished
+    unfold App.modelState
+    iframe Hdial Hstate Hown HM
+    ipureintro; exact agree
+  imodintro
+  iexact Hleft
+
 end actions
 
 /-! ## The operations of the network -/
@@ -293,15 +323,15 @@ end actions
 section operations
 variable [go.IntoValInj GoString] [go.IntoValInj w64]
 
-/-- `Dial(call.address)` takes the action `start call`. -/
-theorem App.wp_startCall [HasExt tcpExt] (requestId : ReqId) (call : Call)
+/-- `Dial(call.address)` takes the action `start call`, or does nothing. -/
+theorem App.wp_tryCall [HasExt tcpExt] (requestId : ReqId) (call : Call)
     (next : CallResult Result → Procedure (CallAction Action) (CallResult Result))
     (Φ : val → IProp GF) :
     ⊢ callsInv State names -∗ (App.withCalls initial step procedure environment).isApp names.app -∗
       (App.withCalls initial step procedure environment).remaining names.app requestId
         (.perform (.start call) next) -∗
       (((App.withCalls initial step procedure environment).remaining names.app requestId
-        (next .failed) -∗
+            (.perform (.start call) next) -∗
           Φ (PairV #(W64 0) #false)) ∧
        (∀ (c : w64) (number : Nat), onCall names c call number [] [] -∗
           (App.withCalls initial step procedure environment).remaining names.app requestId
@@ -327,14 +357,9 @@ theorem App.wp_startCall [HasExt tcpExt] (requestId : ReqId) (call : Call)
     icases Hdial with ⟨%zero, Hdial⟩
     subst zero
     imod Hmask
-    imod (App.withCalls initial step procedure environment).commit names.app appN_sub_call requestId
-      (.start call) next ⟨value, calls⟩ ⟨value, calls⟩ .failed .noConnection
-      $$ Happ [Hstate] Hleft with ⟨Hstate, Hleft⟩
-    · unfold App.modelState; iexact Hstate
     imod Hclose $$ [Hdial Hstate Hown HM] with -
     · inext
       iexists value, calls, dialed, unfinished
-      unfold App.modelState
       iframe Hdial Hstate Hown HM
       ipureintro; exact agree
     iintro !> -
@@ -360,6 +385,35 @@ theorem App.wp_startCall [HasExt tcpExt] (requestId : ReqId) (call : Call)
     iintro !> -
     icases HΦ with ⟨-, HΦ⟩
     unfold onCall
+    iapply HΦ $$ Hcall Hleft
+
+/-- `Dial(call.address)` takes the action `start call`. -/
+theorem App.wp_startCall [HasExt tcpExt] (requestId : ReqId) (call : Call)
+    (next : CallResult Result → Procedure (CallAction Action) (CallResult Result))
+    (Φ : val → IProp GF) :
+    ⊢ callsInv State names -∗ (App.withCalls initial step procedure environment).isApp names.app -∗
+      (App.withCalls initial step procedure environment).remaining names.app requestId
+        (.perform (.start call) next) -∗
+      (((App.withCalls initial step procedure environment).remaining names.app requestId
+        (next .failed) -∗
+          Φ (PairV #(W64 0) #false)) ∧
+       (∀ (c : w64) (number : Nat), onCall names c call number [] [] -∗
+          (App.withCalls initial step procedure environment).remaining names.app requestId
+            (next (.started number)) -∗
+          Φ (PairV #c #true))) -∗
+      WP (ExternalOp dialExt.name "Dial" (Val #(call.address : GoString))) {{ Φ }} := by
+  iintro #Hcalls #Happ Hleft HΦ
+  iapply wp_fupd
+  iapply App.wp_tryCall names requestId call next _ $$ Hcalls Happ Hleft
+  isplit
+  · iintro Hleft
+    imod App.noCall names requestId call next $$ Hcalls Happ Hleft with Hleft
+    icases HΦ with ⟨HΦ, -⟩
+    imodintro
+    iapply HΦ $$ Hleft
+  · iintro %c %number Hcall Hleft
+    icases HΦ with ⟨-, HΦ⟩
+    imodintro
     iapply HΦ $$ Hcall Hleft
 
 /-- `ReadDialed(c, max)` receives something for the call, or fails. -/

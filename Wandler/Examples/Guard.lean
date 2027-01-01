@@ -44,8 +44,7 @@ def question (credentials : Bytes) : Request where
 def questionAsSent (checker credentials : Bytes) : Request where
   method := ascii "GET"
   target := ascii "/check"
-  fields := [⟨ascii "host", checker⟩, ⟨ascii "authorization", credentials⟩,
-    ⟨ascii "connection", ascii "close"⟩]
+  fields := [⟨ascii "host", checker⟩, ⟨ascii "authorization", credentials⟩]
   body := []
   proto := ascii "HTTP/1.1"
 

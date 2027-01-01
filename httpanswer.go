@@ -16,28 +16,33 @@ type answerReader struct {
 	left uint64
 }
 
-// readAnswer reads the response to a request with this method. It returns false if the other server
-// does not send one, or sends one that is not valid, or is larger than config allows.
+// readAnswer reads the response to a request with this method. The last result is false if the other
+// server does not send one, or sends one that is not valid, or is larger than config allows.
+//
+// The second result says whether the connection can be used for another request (LeavesOpen in
+// Wandler/Http/KeepAlive.lean): the response says where it ends, nothing has arrived after that, and the
+// server goes on with the connection. It is false if the last one is.
 //
 // Interim responses, which a server may send before the response without being asked (RFC 9110,
 // section 15.2), are dropped.
-func (in *answerReader) readAnswer(method string, config AskConfig) (*Answer, bool) {
+func (in *answerReader) readAnswer(method string, config AskConfig) (*Answer, bool, bool) {
 	in.left = config.MaxHead
 	for {
 		head, ok := in.readHead()
 		if !ok {
-			return nil, false
+			return nil, false, false
 		}
 		version, status, fields, ok := parseAnswerHead(head)
 		if !ok {
-			return nil, false
+			return nil, false, false
 		}
 		if status < 100 || status > 199 {
-			body, ok := in.readBody(method, version, status, fields, config)
+			body, ends, ok := in.readBody(method, version, status, fields, config)
 			if !ok {
-				return nil, false
+				return nil, false, false
 			}
-			return &Answer{Status: status, Fields: otherFields(fields), Body: body}, true
+			open := ends && len(in.buf) == 0 && staysOpen(version, fields)
+			return &Answer{Status: status, Fields: otherFields(fields), Body: body}, open, true
 		}
 	}
 }
@@ -118,29 +123,34 @@ func (in *answerReader) readLine() (string, bool) {
 	}
 }
 
-// readBody returns the body of a response with this head, to a request with this method. How it is
-// delimited is in RFC 9112, section 6.3.
-func (in *answerReader) readBody(method string, version string, status uint64, fields []Field, config AskConfig) (string, bool) {
+// readBody takes the body of a response with this head, to a request with this method, and returns it. How
+// it is delimited is in RFC 9112, section 6.3. The second result says whether the response says where its
+// body ends. If not, the body ends with the connection.
+func (in *answerReader) readBody(method string, version string, status uint64, fields []Field, config AskConfig) (string, bool, bool) {
 	if method == "HEAD" || noBody(status) {
-		return "", true
+		return "", true, true
 	}
 	digits, chunked, ok := bodyLength(fields)
 	if !ok || chunked && version != "HTTP/1.1" {
-		return "", false
+		return "", false, false
 	}
 	if chunked {
 		in.left = config.MaxOverhead
-		return in.readChunks(config.MaxBody)
+		body, ok := in.readChunks(config.MaxBody)
+		return body, true, ok
 	}
 	_, lengths := lookup(fields, "content-length")
 	if lengths == 0 {
-		return in.readToEnd(config.MaxBody)
+		body, ok := in.readToEnd(config.MaxBody)
+		return body, false, ok
 	}
 	length, ok := parseLength(digits, config.MaxBody)
 	if !ok || !in.wait(length) {
-		return "", false
+		return "", false, false
 	}
-	return string(in.buf[:length]), true
+	body := string(in.buf[:length])
+	in.buf = in.buf[length:]
+	return body, true, true
 }
 
 // readChunks returns the data of a chunked body, as readChunks of a requestReader does.
@@ -242,6 +252,21 @@ func parseStatusLine(line string) (string, uint64, bool) {
 	}
 	status, ok := parseLength(digits, 999)
 	return version, status, ok
+}
+
+// staysOpen says whether the server goes on with a connection after a response with this version and these
+// fields (RFC 9112, section 9.3): it speaks HTTP/1.1 and does not say close. To be sure of that, any value
+// of the field connection but keep-alive counts as close.
+func staysOpen(version string, fields []Field) bool {
+	if version != "HTTP/1.1" {
+		return false
+	}
+	for _, f := range fields {
+		if equalLower(f.Name, "connection") && !equalLower(f.Value, "keep-alive") {
+			return false
+		}
+	}
+	return true
 }
 
 // otherFields returns fields without those that only matter for the connection (isReserved).

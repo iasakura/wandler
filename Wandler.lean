@@ -61,6 +61,7 @@ import Wandler.Examples.ShopExample
 import Wandler.Examples.ShopStores
 import Wandler.Examples.ShopTenants
 import Wandler.Examples.ShopAnswers
+import Wandler.Examples.ShopExpiry
 import Wandler.Examples.ShopServer
 import Wandler.Examples.ShopV1Server
 import Wandler.Examples.ShopNodes
@@ -75,6 +76,7 @@ import Wandler.Proof.Dial
 import Wandler.Proof.AskLine
 import Wandler.Proof.HttpClient
 import Wandler.Proof.Mux
+import Wandler.Proof.Number
 import Wandler.Proof.Serve
 import Wandler.Proof.Settings
 import Wandler.Proof.H2

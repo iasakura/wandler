@@ -388,7 +388,6 @@ theorem values_one (name value key : Bytes) :
 
 theorem Request.Askable.hosts {address : Bytes} {request : Request} (h : request.Askable address) :
     Fields.values (request.asSent address).fields (ascii "host") = [request.hostAt address] := by
-  have n1 : Fields.values [⟨ascii "connection", ascii "close"⟩] (ascii "host") = [] := by decide
   have n2 : ∀ value, Fields.values [⟨ascii "content-length", value⟩] (ascii "host") = [] := by
     exact fun value => (values_one _ _ _).trans (ite_eq_right (by decide))
   have n3 : ∀ value, Fields.values [⟨ascii "host", value⟩] (ascii "host") = [value] := by
@@ -398,7 +397,7 @@ theorem Request.Askable.hosts {address : Bytes} {request : Request} (h : request
     split
     · exact n2 _
     · rfl
-  simp only [Request.asSent, values_append, rest, n1, List.append_nil, Request.hostAt]
+  simp only [Request.asSent, values_append, rest, List.append_nil, Request.hostAt]
   have hlen := h.host.1
   cases hv : Fields.values request.fields (ascii "host") with
   | nil => rw [ite_eq_left rfl, n3]; rfl
@@ -424,12 +423,7 @@ theorem Request.Askable.lengths {address : Bytes} {request : Request} (h : reque
     fun v => (values_one _ _ _).trans (ite_eq_right (by decide))
   have b2 : ∀ v, Fields.values [⟨ascii "content-length", v⟩] (ascii "content-length") = [v] :=
     fun v => (values_one _ _ _).trans (ite_eq_left (by decide))
-  have c1 : Fields.values [⟨ascii "connection", ascii "close"⟩] (ascii "transfer-encoding") = [] := by
-    decide
-  have c2 : Fields.values [⟨ascii "connection", ascii "close"⟩] (ascii "content-length") = [] := by
-    decide
   have nil : ∀ name, Fields.values [] name = [] := fun _ => rfl
-  rw [c1, c2]
   constructor <;> split <;> split <;> simp only [a1, a2, b1, b2, nil, List.append_nil, List.nil_append]
 
 theorem isHostPort_value {host : Bytes} (h : isHostPort host = true) :
@@ -446,7 +440,7 @@ theorem Request.Askable.wellFormed {address : Bytes} {request : Request}
     (h : request.Askable address) : ∀ field ∈ (request.asSent address).fields, field.WellFormed := by
   intro field hfield
   simp only [Request.asSent, List.mem_append] at hfield
-  rcases hfield with ((hf | hf) | hf) | hf
+  rcases hfield with (hf | hf) | hf
   · split at hf
     · next hnone =>
       have := h.host.2
@@ -462,7 +456,6 @@ theorem Request.Askable.wellFormed {address : Bytes} {request : Request}
       have name : ascii "content-length" ≠ [] ∧ (ascii "content-length").all Byte.isToken := by decide
       exact ⟨name.1, name.2, List.all_eq_true.2 fun b hb => value b (digits b hb), trim_digits digits⟩
     · simp at hf
-  · rw [List.mem_singleton.1 hf]; decide
 
 theorem Request.Askable.isTarget {address : Bytes} {request : Request} (h : request.Askable address) :
     isTarget request.method request.target = true := by

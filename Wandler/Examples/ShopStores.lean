@@ -9,12 +9,13 @@ these tables always means something: there is no amount without a state, and no 
 It holds at first, for a database with nothing but users and their tenants (`stores_start`). What the
 transactions of a server write keeps it: a session (`Stores.setSession`), a new order
 (`Stores.setOrder`), and how an order is settled (`Stores.settleOrder`). What they read says what the
-state is (`Stores.sessions`, `Stores.tenantOf`, `Stores.noOrder`, `Stores.order`).
+state is (`Stores.open_session`, `Stores.no_session`, `Stores.noOrder`, `Stores.order`).
 -/
 module
 
 public import Wandler.Dial.App
 public import Wandler.Examples.Shop
+public import Wandler.Http.Cut
 public import Wandler.Kv.Impl
 
 @[expose] public section
@@ -27,14 +28,15 @@ open Perennial
 
 /-- What the table `sessions` has for a token. -/
 def Session.stored : Session → Bytes
-  | .of user => ascii "+" ++ user
+  | .of user ends => Bytes.ofNat ends ++ Byte.space :: user
   | .ended => []
 
 /-- The database `store` holds the state `state`. The tables are:
 
     passwords        USER     the password of the user
     tenants          USER     the tenant of the user
-    sessions         TOKEN    `+` and the name of the user, or nothing after a logout
+    sessions         TOKEN    the time when the session will be over, a space, and the name of the
+                              user; or nothing, if the session has ended
     amounts/TENANT   KEY      the amount of the order
     states/TENANT    KEY      `placed`, `paid` or `declined` -/
 structure Stores (settings : Settings) (store : KvStore) (state : State) : Prop where
@@ -42,6 +44,9 @@ structure Stores (settings : Settings) (store : KvStore) (state : State) : Prop 
   tenant (user : UserName) : store !! (ascii "tenants", user) = settings.tenantOf user
   session (token : Token) :
     store !! (ascii "sessions", token) = (state.sessions !! token).map Session.stored
+  /-- The times are numbers that the program can read. -/
+  readable (token : Token) (user : UserName) (ends : Seconds) :
+    state.sessions !! token = some (.of user ends) → ends < 2 ^ 64
   amount (tenant : TenantName) (key : OrderKey) :
     store !! (ascii "amounts/" ++ tenant, key) = (state.orders !! (tenant, key)).map Order.amount
   state (tenant : TenantName) (key : OrderKey) :
@@ -50,22 +55,25 @@ structure Stores (settings : Settings) (store : KvStore) (state : State) : Prop 
 
 /-! ## At first -/
 
-/-- The passwords and the tenants in the database. No transaction of the shop changes them. -/
-def settingsOf (store : KvStore) : Settings where
+/-- The passwords and the tenants in the database, and how long a session lasts. No transaction of the
+shop changes them. -/
+def settingsOf (store : KvStore) (lifetime : Nat) : Settings where
   passwordOf user := store !! (ascii "passwords", user)
   tenantOf user := store !! (ascii "tenants", user)
+  lifetime := lifetime
 
 /-- A database without sessions and orders holds the first state of the shop. -/
-theorem stores_start (store : KvStore)
+theorem stores_start (store : KvStore) (lifetime : Nat)
     (noSessions : ∀ token : Token, store !! (ascii "sessions", token) = none)
     (noAmounts : ∀ (tenant : TenantName) (key : OrderKey),
       store !! (ascii "amounts/" ++ tenant, key) = none)
     (noStates : ∀ (tenant : TenantName) (key : OrderKey),
       store !! (ascii "states/" ++ tenant, key) = none) :
-    Stores (settingsOf store) store {} where
+    Stores (settingsOf store lifetime) store {} where
   password _ := rfl
   tenant _ := rfl
   session token := noSessions token
+  readable _ _ _ here := by cases here
   amount tenant key := noAmounts tenant key
   state tenant key := noStates tenant key
 
@@ -93,7 +101,8 @@ theorem same_place {table tenant tenant' key key' : Bytes}
   rw [List.append_cancel_left sameTable]
 
 theorem Stores.setSession (stores : Stores settings store state) (token : Token)
-    (session : Session) :
+    {session : Session}
+    (readable : ∀ (user : UserName) (ends : Seconds), session = .of user ends → ends < 2 ^ 64) :
     Stores settings (<[(ascii "sessions", token) := session.stored]> store)
       { state with sessions := <[token := session]> state.sessions } where
   password user := by rw [lookup_other (by decide)]; exact stores.password user
@@ -108,6 +117,12 @@ theorem Stores.setSession (stores : Stores settings store state) (token : Token)
     · subst same; simp
     · rw [ite_eq_right same, ite_eq_right (fun h => same (congrArg Prod.snd h))]
       exact stores.session other
+  readable other user ends here := by
+    dsimp only at here
+    rw [GMap.lookup_insert_eq_iff] at here
+    split at here
+    · exact readable user ends (Option.some.inj here)
+    · exact stores.readable other user ends here
 
 /-- Writing both rows of an order. -/
 theorem Stores.setOrder (stores : Stores settings store state) (tenant : TenantName)
@@ -122,6 +137,7 @@ theorem Stores.setOrder (stores : Stores settings store state) (tenant : TenantN
     rw [lookup_other (by simp [ascii]), lookup_other (by simp [ascii])]; exact stores.tenant user
   session token := by
     rw [lookup_other (by simp [ascii]), lookup_other (by simp [ascii])]; exact stores.session token
+  readable := stores.readable
   amount tenant' key' := by
     rw [lookup_other (by simp [ascii]), GMap.lookup_insert_eq_iff, GMap.lookup_insert_eq_iff]
     by_cases same : (tenant, key) = (tenant', key')
@@ -149,23 +165,48 @@ theorem Stores.settleOrder (stores : Stores settings store state) {tenant : Tena
 
 /-! ## What is read -/
 
-/-- What a row of `sessions` says, or that there is none. -/
-theorem Stores.sessions (stores : Stores settings store state) (token : Token) :
-    state.sessions !! token = match store !! (ascii "sessions", token) with
-      | none => none
-      | some [] => some .ended
-      | some (_ :: user) => some (.of user) := by
-  rw [stores.session token]
-  cases state.sessions !! token with
-  | none => rfl
-  | some session => cases session <;> rfl
+/-- A session is stored as a number, a space and a name, and the first space is that one. -/
+theorem cut_stored (user : UserName) (ends : Seconds) :
+    cutByte Byte.space (Session.stored (.of user ends)) = some (Bytes.ofNat ends, user) :=
+  cutByte_append (fun space =>
+    absurd (Bytes.ofNat_digit space) (show ¬ Byte.isDigit Byte.space by decide)) user
 
-/-- The user of a valid session, and the row of this user in `tenants`, say for whom the token acts. -/
-theorem Stores.tenantOf (stores : Stores settings store state) {token : Token} {first : Byte}
-    {user : UserName} (session : store !! (ascii "sessions", token) = some (first :: user)) :
-    state.tenantOf settings token = store !! (ascii "tenants", user) := by
-  unfold State.tenantOf
-  rw [stores.sessions token, session, stores.tenant user]
+theorem stored_injective {session session' : Session} (same : session.stored = session'.stored) :
+    session = session' := by
+  cases session <;> cases session'
+  · have h := congrArg (cutByte Byte.space) same
+    rw [cut_stored, cut_stored] at h
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨number, rfl⟩ := h
+    have h := congrArg Bytes.toNat? number
+    rw [Bytes.toNat?_ofNat, Bytes.toNat?_ofNat] at h
+    cases h; rfl
+  · simp [Session.stored] at same
+  · simp [Session.stored] at same
+  · rfl
+
+/-- A row of `sessions` with a space is a session, whose time and user are the two parts. -/
+theorem Stores.open_session (stores : Stores settings store state) {token : Token}
+    {row digits user : Bytes} (stored : store !! (ascii "sessions", token) = some row)
+    (cut : cutByte Byte.space row = some (digits, user)) :
+    ∃ ends : Seconds, state.sessions !! token = some (.of user ends) ∧ digits = Bytes.ofNat ends ∧
+      ends < 2 ^ 64 := by
+  rw [stores.session token] at stored
+  obtain ⟨session, here, rfl⟩ := Option.map_eq_some_iff.1 stored
+  cases session with
+  | ended => cases cut
+  | of user' ends =>
+    rw [cut_stored] at cut
+    cases cut
+    exact ⟨ends, here, rfl, stores.readable token _ ends here⟩
+
+/-- A row without a space, or no row, is none. -/
+theorem Stores.no_session (stores : Stores settings store state) {token : Token}
+    (noSpace : cutByte Byte.space ((store !! (ascii "sessions", token)).getD []) = none)
+    (user : UserName) (ends : Seconds) : state.sessions !! token ≠ some (.of user ends) := by
+  intro here
+  rw [stores.session token, here, Option.map_some, Option.getD_some, cut_stored] at noSpace
+  cases noSpace
 
 theorem Stores.noOrder (stores : Stores settings store state) {tenant : TenantName} {key : OrderKey}
     (none : store !! (ascii "amounts/" ++ tenant, key) = none) :
@@ -204,9 +245,8 @@ end stores
 /-! ## Countable types, for the ghost state -/
 
 instance session_countable : Pos.Countable Session :=
-  .ofInjective (fun session => Pos.Countable.encode session.stored) fun s t h => by
-    have h := Pos.encode_inj h
-    cases s <;> cases t <;> simp_all [Session.stored, ascii]
+  .ofInjective (fun session => Pos.Countable.encode session.stored) fun _ _ h =>
+    stored_injective (Pos.encode_inj h)
 
 instance orderState_countable : Pos.Countable OrderState :=
   .ofInjective (fun orderState => Pos.Countable.encode orderState.text) fun _ _ h =>
@@ -224,6 +264,7 @@ instance state_countable : Pos.Countable State :=
 
 /-- A result in a type that is known to be countable. -/
 def Result.code : Result → Nat × Bytes × Option Order
+  | .time now => (10, Bytes.ofNat now, none)
   | .issued token => (0, token, none)
   | .loggedOut => (1, [], none)
   | .charge tenant => (2, tenant, none)
@@ -243,6 +284,10 @@ instance result_countable : Pos.Countable Result :=
       | rfl
       | (obtain ⟨h, _⟩ := h; cases h; done)
       | (obtain ⟨-, rfl, -⟩ := h; rfl)
+      | (obtain ⟨-, h, -⟩ := h
+         have h := congrArg Bytes.toNat? h
+         rw [Bytes.toNat?_ofNat, Bytes.toNat?_ofNat] at h
+         cases h; rfl)
       | (obtain ⟨-, -, h⟩ := h; cases h; rfl)
       | (obtain ⟨-, h, -⟩ := h
          cases OrderState.settled.inj (text_injective (orderState := .settled _)

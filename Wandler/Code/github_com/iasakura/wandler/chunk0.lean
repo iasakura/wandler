@@ -264,6 +264,9 @@ noncomputable def isFieldByte [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def orDefault [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.orDefault"
 
+noncomputable def Cut [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.Cut"
+
 noncomputable def unixTime [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.unixTime"
 
@@ -348,11 +351,20 @@ noncomputable def parseAnswerHead [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def parseStatusLine [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.parseStatusLine"
 
+noncomputable def staysOpen [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.staysOpen"
+
 noncomputable def otherFields [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.otherFields"
 
 noncomputable def Ask [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.Ask"
+
+noncomputable def isIdempotent [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.isIdempotent"
+
+noncomputable def askNew [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.askNew"
 
 noncomputable def connect [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.connect"
@@ -548,6 +560,12 @@ noncomputable def allowedMethods [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def nextMethod [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.nextMethod"
+
+noncomputable def FormatUint [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.FormatUint"
+
+noncomputable def ParseUint [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.ParseUint"
 
 noncomputable def newReader [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.newReader"

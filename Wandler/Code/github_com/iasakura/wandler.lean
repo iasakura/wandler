@@ -286,7 +286,7 @@ class answerReader.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext
   get_left : ∀ (x : answerReader), go.IsGoStepPureDetTagged under (StructFieldGet answerReader.underlying go!"left") #x (Val #(x.left'))
   set_left : ∀ (x : answerReader) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet answerReader.underlying go!"left") (PairV #x #y) (Val #(({ x with left' := y } : answerReader)))
   method_set : go.MethodSetIs answerReader.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType answerReader.ty) [(go!"github.com/iasakura/wandler.readAnswer", (some (go.signature.Signature [go.string, AskConfig.ty] false [(go.GoType.PointerType Answer.ty), go.bool]))), (go!"github.com/iasakura/wandler.readBody", (some (go.signature.Signature [go.string, go.string, go.uint64, (go.GoType.SliceType Field.ty), AskConfig.ty] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readChunks", (some (go.signature.Signature [go.uint64] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readHead", (some (go.signature.Signature [] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readLine", (some (go.signature.Signature [] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readToEnd", (some (go.signature.Signature [go.uint64] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readTrailers", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.receive", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.wait", (some (go.signature.Signature [go.uint64] false [go.bool])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType answerReader.ty) [(go!"github.com/iasakura/wandler.readAnswer", (some (go.signature.Signature [go.string, AskConfig.ty] false [(go.GoType.PointerType Answer.ty), go.bool, go.bool]))), (go!"github.com/iasakura/wandler.readBody", (some (go.signature.Signature [go.string, go.string, go.uint64, (go.GoType.SliceType Field.ty), AskConfig.ty] false [go.string, go.bool, go.bool]))), (go!"github.com/iasakura/wandler.readChunks", (some (go.signature.Signature [go.uint64] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readHead", (some (go.signature.Signature [] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readLine", (some (go.signature.Signature [] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readToEnd", (some (go.signature.Signature [go.uint64] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readTrailers", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.receive", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.wait", (some (go.signature.Signature [go.uint64] false [go.bool])))]
   ptr_readAnswer_unfold : MethodUnfold (go.GoType.PointerType answerReader.ty) go!"readAnswer" answerReader.readAnswer.impl
   ptr_readBody_unfold : MethodUnfold (go.GoType.PointerType answerReader.ty) go!"readBody" answerReader.readBody.impl
   ptr_readChunks_unfold : MethodUnfold (go.GoType.PointerType answerReader.ty) go!"readChunks" answerReader.readChunks.impl
@@ -758,6 +758,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   skipQuoted_unfold : FuncUnfold skipQuoted [] skipQuoted.impl
   isFieldByte_unfold : FuncUnfold isFieldByte [] isFieldByte.impl
   orDefault_unfold : FuncUnfold orDefault [] orDefault.impl
+  Cut_unfold : FuncUnfold Cut [] Cut.impl
   unixTime_unfold : FuncUnfold unixTime [] unixTime.impl
   dateLine_unfold : FuncUnfold dateLine [] dateLine.impl
   httpDate_unfold : FuncUnfold httpDate [] httpDate.impl
@@ -786,8 +787,11 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   NewHealth_unfold : FuncUnfold NewHealth [] NewHealth.impl
   parseAnswerHead_unfold : FuncUnfold parseAnswerHead [] parseAnswerHead.impl
   parseStatusLine_unfold : FuncUnfold parseStatusLine [] parseStatusLine.impl
+  staysOpen_unfold : FuncUnfold staysOpen [] staysOpen.impl
   otherFields_unfold : FuncUnfold otherFields [] otherFields.impl
   Ask_unfold : FuncUnfold Ask [] Ask.impl
+  isIdempotent_unfold : FuncUnfold isIdempotent [] isIdempotent.impl
+  askNew_unfold : FuncUnfold askNew [] askNew.impl
   connect_unfold : FuncUnfold connect [] connect.impl
   askOn_unfold : FuncUnfold askOn [] askOn.impl
   isAskable_unfold : FuncUnfold isAskable [] isAskable.impl
@@ -853,6 +857,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   namedSegments_unfold : FuncUnfold namedSegments [] namedSegments.impl
   allowedMethods_unfold : FuncUnfold allowedMethods [] allowedMethods.impl
   nextMethod_unfold : FuncUnfold nextMethod [] nextMethod.impl
+  FormatUint_unfold : FuncUnfold FormatUint [] FormatUint.impl
+  ParseUint_unfold : FuncUnfold ParseUint [] ParseUint.impl
   newReader_unfold : FuncUnfold newReader [] newReader.impl
   headEnd_unfold : FuncUnfold headEnd [] headEnd.impl
   lineEnd_unfold : FuncUnfold lineEnd [] lineEnd.impl
@@ -918,6 +924,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.skipQuoted_unfold
   Assumptions.isFieldByte_unfold
   Assumptions.orDefault_unfold
+  Assumptions.Cut_unfold
   Assumptions.unixTime_unfold
   Assumptions.dateLine_unfold
   Assumptions.httpDate_unfold
@@ -946,8 +953,11 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.NewHealth_unfold
   Assumptions.parseAnswerHead_unfold
   Assumptions.parseStatusLine_unfold
+  Assumptions.staysOpen_unfold
   Assumptions.otherFields_unfold
   Assumptions.Ask_unfold
+  Assumptions.isIdempotent_unfold
+  Assumptions.askNew_unfold
   Assumptions.connect_unfold
   Assumptions.askOn_unfold
   Assumptions.isAskable_unfold
@@ -1013,6 +1023,8 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.namedSegments_unfold
   Assumptions.allowedMethods_unfold
   Assumptions.nextMethod_unfold
+  Assumptions.FormatUint_unfold
+  Assumptions.ParseUint_unfold
   Assumptions.newReader_unfold
   Assumptions.headEnd_unfold
   Assumptions.lineEnd_unfold

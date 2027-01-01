@@ -1,5 +1,6 @@
 /-
-The clock of `clock/clock.go`: its specification and proof.
+The clock of `clock/clock.go`: its specification and proof. That of `Unix` in `clock/date.go`, the
+computer's date, is here too (`wp_Unix`): it may be any number at any time.
 
 `Now` never returns less than an earlier call did, so handlers can follow a model with
 `App.withClock`. This holds for every behaviour of the computer's clocks that Perennial's model of
@@ -224,6 +225,22 @@ theorem wp_Clock_Now (c : Loc) (γ : ClockNames) (earlier : Wandler.Time) :
     iframe #
     ipureintro
     exact Hnew.2 (by omega)
+
+/-- `Unix` returns any number that fits in an `int64`: nothing is said of the computer's date. -/
+theorem wp_Unix :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.clock }}
+      (App (Val (@! Unix)) (Val #()))
+    {{ (now : w64), RET #now; ⌜uint.nat now < 2 ^ 63⌝ }} := by
+  wp_start as -
+  wp_auto
+  imod machineClockLb_min (L := hG.goose_localGS) with #Hmin
+  wp_apply time.wp_Now _ $$ [$Hmin] as %now -
+  wp_apply time.Time.wp_Unix as %seconds -
+  wp_if_destruct
+  · iapply HΦ
+    ipureintro; decide
+  · iapply HΦ
+    ipureintro; word
 
 /-- Initializing the package. Package time uses package errors, which needs the model of types. -/
 theorem wp_initialize' [HasExt reflectExt] (table : GoString → IProp GF)
