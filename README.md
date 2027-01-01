@@ -436,7 +436,8 @@ model of the operating system's monotonic clock says that it never goes back whi
 not that it advances. Linux's stops while the computer sleeps, so what expires then lives longer.
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
-nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and
+nothing that `Wandler/Net/Impl.lean` does not allow, where what `tcp.Wait` has read ahead counts as
+received when `tcp.Read` returns it (in the model `tcp.Wait` does nothing), and the models of `random`, `waitForSignal` and
 `fail` in `cmd/docs/main.go` and `cmd/docstls/main.go`, of `waitAnHour` and `fail` in `cmd/expiry/main.go`, and of `fail` in
 `cmd/first/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go`
 is not translated either, but nothing is trusted about it: the proofs show that a handler that

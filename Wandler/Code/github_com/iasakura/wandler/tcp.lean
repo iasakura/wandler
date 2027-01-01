@@ -68,6 +68,9 @@ noncomputable def Accept [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Read [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Read"
 
+noncomputable def Wait [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.Wait"
+
 noncomputable def SetReadDeadline [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.SetReadDeadline"
 
@@ -145,6 +148,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   CloseListener_unfold : FuncUnfold CloseListener [] CloseListener.impl
   Accept_unfold : FuncUnfold Accept [] Accept.impl
   Read_unfold : FuncUnfold Read [] Read.impl
+  Wait_unfold : FuncUnfold Wait [] Wait.impl
   SetReadDeadline_unfold : FuncUnfold SetReadDeadline [] SetReadDeadline.impl
   SetIdleTimeout_unfold : FuncUnfold SetIdleTimeout [] SetIdleTimeout.impl
   Write_unfold : FuncUnfold Write [] Write.impl
@@ -166,6 +170,7 @@ attribute [instance] Assumptions.Dial_unfold
   Assumptions.CloseListener_unfold
   Assumptions.Accept_unfold
   Assumptions.Read_unfold
+  Assumptions.Wait_unfold
   Assumptions.SetReadDeadline_unfold
   Assumptions.SetIdleTimeout_unfold
   Assumptions.Write_unfold

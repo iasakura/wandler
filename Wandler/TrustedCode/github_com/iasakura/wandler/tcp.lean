@@ -1,7 +1,7 @@
 /-
 Trusted Go model of `github.com/iasakura/wandler/tcp`: each function is the operation of the TCP
-extension (`Wandler/Net/Impl.lean`) with its name, except `CloseListener`, `SetReadDeadline` and
-`SetIdleTimeout`.
+extension (`Wandler/Net/Impl.lean`) with its name, except `CloseListener`, `Wait`, `SetReadDeadline`
+and `SetIdleTimeout`.
 `tcp/tcp.go` must do nothing that this model does not allow; its header says what that leaves it.
 The functions of `tcp/dial.go` are the operations of another extension (`Wandler/Dial/Impl.lean`),
 except `EndedDialed`, `LostDialed` and `LimitDialed`. `DialTLS` and `DialKept` are its `Dial`, and
@@ -46,6 +46,11 @@ def Accept.impl : val := λ: "l" "max", ExternalOp tcpExt.name "Accept" "l"
 
 /-- Type: func(uint64, uint64) (string, bool) -/
 def Read.impl : val := λ: "c" "max", ExternalOp tcpExt.name "Read" ("c", "max")
+
+/-- It does nothing that the model could show: `Read` may wait as long as it likes, and not at all. What
+`Wait` reads ahead, the program has not received: it is received when `Read` returns it.
+Type: func(uint64, uint64) -/
+def Wait.impl : val := λ: "c" "max", #()
 
 /-- It does nothing that the model could show: `Read` may fail at any time, with a deadline or without.
 Type: func(uint64, uint64) -/

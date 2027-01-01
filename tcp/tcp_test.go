@@ -459,3 +459,74 @@ func TestCloseWhileReading(t *testing.T) {
 		tcp.CloseListener(n)
 	})
 }
+
+// After Wait, Read does not wait: it returns what has come, in the order in which it came and at most
+// as much as it was asked for, or it fails. Wait has the limits of Read.
+func TestWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPipes()
+		n := tcp.AddListener(p)
+		dialled := make(chan net.Conn, 1)
+		go func() { dialled <- p.dial() }()
+		c, _ := tcp.Accept(n, 1)
+		client := <-dialled
+		go func() {
+			time.Sleep(10 * time.Second)
+			client.Write([]byte("hello"))
+		}()
+		start := time.Now()
+		tcp.Wait(c, 100)
+		if d := time.Since(start); d != 10*time.Second {
+			t.Errorf("Wait returned after %v, not when the data came", d)
+		}
+		tcp.Wait(c, 100) // returns at once: Read would not wait
+		var got string
+		for _, max := range []uint64{2, 100} {
+			data, ok := tcp.Read(c, max)
+			if !ok || uint64(len(data)) > max {
+				t.Errorf("Read(%d) returned %q, %v", max, data, ok)
+			}
+			got += data
+		}
+		if got != "hello" || time.Since(start) != 10*time.Second {
+			t.Errorf("Read returned %q after %v", got, time.Since(start))
+		}
+
+		// a client that is silent for too long
+		start = time.Now()
+		tcp.SetReadDeadline(c, 30)
+		tcp.Wait(c, 100)
+		if d := time.Since(start); d != 30*time.Second {
+			t.Errorf("Wait returned after %v, not at the deadline", d)
+		}
+		tcp.SetReadDeadline(c, 1000)
+		if data, ok := tcp.Read(c, 100); ok {
+			t.Errorf("Read returned %q after Wait had found the deadline", data)
+		}
+
+		// The connection goes on with a new deadline, as after a Read that failed.
+		go client.Write([]byte("again"))
+		tcp.Wait(c, 3)
+		first, _ := tcp.Read(c, 100)
+		rest, ok := tcp.Read(c, 100)
+		if first+rest != "again" || !ok {
+			t.Errorf("Read returned %q and %q, %v", first, rest, ok)
+		}
+
+		// Close ends a Wait of another goroutine, and then Read fails.
+		waited := make(chan struct{})
+		go func() {
+			tcp.Wait(c, 100)
+			close(waited)
+		}()
+		synctest.Wait()
+		tcp.Close(c)
+		<-waited
+		if _, ok := tcp.Read(c, 100); ok {
+			t.Error("Read returned data of a closed connection")
+		}
+		tcp.Wait(c, 100) // does nothing
+		client.Close()
+		tcp.CloseListener(n)
+	})
+}

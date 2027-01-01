@@ -104,6 +104,18 @@ func Read(c uint64, max uint64) (string, bool) {
 	return data, err == nil
 }
 
+// Wait waits until Read on c does not have to wait: until data has come, or until Read would fail. It
+// reads at most max bytes ahead, and never more than 64 KiB, which the next Read returns first.
+//
+// It is for a caller that shares c with other goroutines under a lock: it waits without the lock, and
+// calls Read with it. In the model Wait does nothing, and Read waits as before: what Wait has read
+// ahead is received at the moment at which Read returns it.
+func Wait(c uint64, max uint64) {
+	if conn := conns.Get(c); conn != nil {
+		conn.Wait(max)
+	}
+}
+
 // SetReadDeadline gives the client on c this many seconds from now: then Read fails, however much
 // the client sends. It replaces the deadline of the call before. Without a call, only the limit of
 // SetIdleTimeout holds.
