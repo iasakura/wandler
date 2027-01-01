@@ -87,8 +87,8 @@ structure State where
 
 /-- What nobody changes. -/
 structure Settings where
-  /-- Whether `password` is right for `user`. It is for nobody who is not a user. The model does not
-  say what the shop keeps to know that. -/
+  /-- Whether `password` is right for `user`: only then a login gives a token. The model does not say
+  what the shop keeps to know it. -/
   accepts : (user : UserName) → (password : Password) → Prop
   tenantOf : UserName → Option TenantName
   /-- How long a session lasts, in seconds. -/
