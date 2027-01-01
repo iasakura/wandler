@@ -26,6 +26,11 @@ noncomputable def Row.ty [GooseExts] [GoGlobalContext] : go.GoType :=
 
 attribute [irreducible] Row.ty
 
+noncomputable def View.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler/kv.View" [])
+
+attribute [irreducible] View.ty
+
 opaque Failed [GooseExts] [GoGlobalContext] : val
 
 opaque Committed [GooseExts] [GoGlobalContext] : val
@@ -64,6 +69,24 @@ noncomputable def list' [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def row [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv.row"
+
+noncomputable def BeginView [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv.BeginView"
+
+noncomputable def beginView [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv.beginView"
+
+noncomputable def getIn [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv.getIn"
+
+noncomputable def listIn [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv.listIn"
+
+noncomputable def rowIn [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv.rowIn"
+
+noncomputable def endView [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv.endView"
 
 /-- List reads a part of table: the keys after the key after, in the order of their bytes, the first limit of them, and
     their values. To read a table page by page, begin with after "" and go on with the last key of the page before; a
@@ -145,6 +168,145 @@ noncomputable def List.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0"))))))))))))
   (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Row.ty)))) (Var "$res0"))))))))
 
+/-- BeginView begins a View. The database is read as it is at one moment between the call and the return: a transaction
+    that had committed before the call is seen, and one that begins after the return is not.
+
+    go: view.go:31:6 -/
+noncomputable def BeginView.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV BAnon
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc View.ty))) (App (Val (GoInstruction (GoZeroVal View.ty))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "$r0" (Let "$v0" (App (App (Val (GoInstruction (FuncResolve beginView []))) (Val #())) (Val #()))
+  (App (Val (GoInstruction (CompositeLiteral View.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"number")) (ElementExpression go.uint64 (Var "$v0")))])))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore View.ty))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val (GoInstruction (GoLoad View.ty))) (Var "$res0")))))
+
+/-- Get reads key in table: its value, and whether it has one.
+
+    What it returns counts only if End returns true. If the View fails, it may be anything.
+
+    go: view.go:38:15 -/
+noncomputable def View.Get.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "v"
+  (Lam "table"
+  (Lam "key"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "v" (App (Val (GoInstruction (GoAlloc View.ty))) (Var "v"))
+  (Let "key" (App (Val (GoInstruction (GoAlloc go.string))) (Var "key"))
+  (Let "table" (App (Val (GoInstruction (GoAlloc go.string))) (Var "table"))
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef View.ty go!"number"))) (Var "v")))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "table"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "key"))
+  (App (App (App (App (Val (GoInstruction (FuncResolve getIn []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))))))))
+  (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))))
+
+/-- List reads a part of table: the keys after the key after, in the order of their bytes, the first limit of them, and
+    their values. The function List says more.
+
+    What it returns counts only if End returns true. If the View fails, it may be anything, but not more than limit rows.
+
+    go: view.go:46:15 -/
+noncomputable def View.List.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "v"
+  (Lam "table"
+  (Lam "after"
+  (Lam "limit"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Row.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Row.ty)))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "v" (App (Val (GoInstruction (GoAlloc View.ty))) (Var "v"))
+  (Let "limit" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "limit"))
+  (Let "after" (App (Val (GoInstruction (GoAlloc go.string))) (Var "after"))
+  (Let "table" (App (Val (GoInstruction (GoAlloc go.string))) (Var "table"))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef View.ty go!"number"))) (Var "v")))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "table"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "after"))
+  (Let "$a3" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "limit"))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve listIn []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (Let "n" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "rows" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Row.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Row.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Row.ty)))) (Var "rows"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Row.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (Let "$r0" (Val #(W64 0))
+  (Let "i" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (App (Val doFor) (Lam BAnon
+  (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "n")))))) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef View.ty go!"number"))) (Var "v")))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i"))
+  (App (App (App (Val (GoInstruction (FuncResolve rowIn []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "value" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "key" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Row.ty)))) (Var "rows"))
+  (Let "$a1" (Let "$sl0" (Let "$v0" (App (Val (GoInstruction (GoLoad go.string))) (Var "key"))
+  (Let "$v1" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
+  (App (Val (GoInstruction (CompositeLiteral Row.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"Key")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"Value")) (ElementExpression go.string (Var "$v1")))]))))
+  (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType Row.ty)))) (LiteralValue [(KeyedElement none (ElementExpression Row.ty (Var "$sl0")))])))
+  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType Row.ty)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Row.ty)))) (Pair (Var "rows") (Var "$r0")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "value") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "key") (Var "$r0"))))))))))))))
+  (Lam BAnon
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (Val #(W64 1)))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0")))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0"))))))))))))
+  (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Row.ty)))) (Var "$res0"))))))))
+
+/-- End ends the View. It returns true if everything that was read in it is what the database had when the View began,
+    and false if the View has failed: the connection was lost, say, or there is no database. Then nothing is known, and
+    one may try again with a new View.
+
+    go: view.go:59:15 -/
+noncomputable def View.End.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "v"
+  (Lam BAnon
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "v" (App (Val (GoInstruction (GoAlloc View.ty))) (Var "v"))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef View.ty go!"number"))) (Var "v")))
+  (App (App (Val (GoInstruction (FuncResolve endView []))) (Val #())) (Var "$a0")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
+
 /-- The package variables goose does not translate (the `skip` entries of the package's
 goose config): no Lean name, allocation or initialization step, so no translated code names
 them. Trusted: not running each one's Go initializer is unobservable (it terminates, cannot
@@ -211,8 +373,59 @@ attribute [instance] Row.TypeAssumptions.type_repr
   Row.TypeAssumptions.method_set
   Row.TypeAssumptions.ptr_method_set
 
+structure View [GooseExts] where
+  mk ::
+  number' : w64
+
+noncomputable instance View.zero_val [GooseExts] : ZeroVal View :=
+  ⟨View.mk zeroValDef⟩
+
+@[reducible] noncomputable def View.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"number" go.uint64)]
+
+@[irreducible] noncomputable def View.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  View.fieldsUnsealed
+
+noncomputable instance equals_unfold_View [GooseExts] [GoGlobalContext] :
+    EqualsUnfold View.fields View.fieldsUnsealed :=
+  ⟨by unfold View.fields; rfl⟩
+
+@[reducible] noncomputable def View.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType View.fields)
+
+class View.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying View.underlying View
+  underlying : go.UnderlyingDirectedEq View.ty View.underlying
+  get_number : ∀ (x : View), go.IsGoStepPureDetTagged under (StructFieldGet View.underlying go!"number") #x (Val #(x.number'))
+  set_number : ∀ (x : View) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet View.underlying go!"number") (PairV #x #y) (Val #(({ x with number' := y } : View)))
+  method_set : go.MethodSetIs View.ty [(go!"End", (some (go.signature.Signature [] false [go.bool]))), (go!"Get", (some (go.signature.Signature [go.string, go.string] false [go.string, go.bool]))), (go!"List", (some (go.signature.Signature [go.string, go.string, go.uint64] false [(go.GoType.SliceType Row.ty)])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType View.ty) [(go!"End", (some (go.signature.Signature [] false [go.bool]))), (go!"Get", (some (go.signature.Signature [go.string, go.string] false [go.string, go.bool]))), (go!"List", (some (go.signature.Signature [go.string, go.string, go.uint64] false [(go.GoType.SliceType Row.ty)])))]
+  End_unfold : MethodUnfold View.ty go!"End" View.End.impl
+  Get_unfold : MethodUnfold View.ty go!"Get" View.Get.impl
+  List_unfold : MethodUnfold View.ty go!"List" View.List.impl
+  ptr_End_unfold : MethodUnfold (go.GoType.PointerType View.ty) go!"End" (LamV "$r"
+(App (Val (GoInstruction (MethodResolve View.ty go!"End"))) (App (Val (GoInstruction (GoLoad View.ty))) (Var "$r"))))
+  ptr_Get_unfold : MethodUnfold (go.GoType.PointerType View.ty) go!"Get" (LamV "$r"
+(App (Val (GoInstruction (MethodResolve View.ty go!"Get"))) (App (Val (GoInstruction (GoLoad View.ty))) (Var "$r"))))
+  ptr_List_unfold : MethodUnfold (go.GoType.PointerType View.ty) go!"List" (LamV "$r"
+(App (Val (GoInstruction (MethodResolve View.ty go!"List"))) (App (Val (GoInstruction (GoLoad View.ty))) (Var "$r"))))
+
+attribute [instance] View.TypeAssumptions.type_repr
+  View.TypeAssumptions.underlying
+  View.TypeAssumptions.get_number
+  View.TypeAssumptions.set_number
+  View.TypeAssumptions.method_set
+  View.TypeAssumptions.ptr_method_set
+  View.TypeAssumptions.End_unfold
+  View.TypeAssumptions.Get_unfold
+  View.TypeAssumptions.List_unfold
+  View.TypeAssumptions.ptr_End_unfold
+  View.TypeAssumptions.ptr_Get_unfold
+  View.TypeAssumptions.ptr_List_unfold
+
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   Row_instance : Row.TypeAssumptions
+  View_instance : View.TypeAssumptions
   Begin_unfold : FuncUnfold Begin [] Begin.impl
   Get_unfold : FuncUnfold Get [] Get.impl
   GetForUpdate_unfold : FuncUnfold GetForUpdate [] GetForUpdate.impl
@@ -223,8 +436,15 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   List_unfold : FuncUnfold List' [] List.impl
   list_unfold : FuncUnfold list' [] list.impl
   row_unfold : FuncUnfold row [] row.impl
+  BeginView_unfold : FuncUnfold BeginView [] BeginView.impl
+  beginView_unfold : FuncUnfold beginView [] beginView.impl
+  getIn_unfold : FuncUnfold getIn [] getIn.impl
+  listIn_unfold : FuncUnfold listIn [] listIn.impl
+  rowIn_unfold : FuncUnfold rowIn [] rowIn.impl
+  endView_unfold : FuncUnfold endView [] endView.impl
 
 attribute [instance] Assumptions.Row_instance
+  Assumptions.View_instance
   Assumptions.Begin_unfold
   Assumptions.Get_unfold
   Assumptions.GetForUpdate_unfold
@@ -235,6 +455,12 @@ attribute [instance] Assumptions.Row_instance
   Assumptions.List_unfold
   Assumptions.list_unfold
   Assumptions.row_unfold
+  Assumptions.BeginView_unfold
+  Assumptions.beginView_unfold
+  Assumptions.getIn_unfold
+  Assumptions.listIn_unfold
+  Assumptions.rowIn_unfold
+  Assumptions.endView_unfold
 
 end github_com.iasakura.wandler.kv
 

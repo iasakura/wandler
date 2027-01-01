@@ -162,6 +162,14 @@ theorem exists_isPage (store : KvStore) (range : KvRange) : ∃ rows, store.IsPa
       rw [List.length_drop] at this
       rw [List.length_take]; omega
 
+/-- The page that the range has in `store`. -/
+noncomputable def page (store : KvStore) (range : KvRange) : List KvRow :=
+  (exists_isPage store range).choose
+
+theorem isPage_page (store : KvStore) (range : KvRange) :
+    store.IsPage range (store.page range) :=
+  (exists_isPage store range).choose_spec
+
 end KvStore
 
 end Wandler

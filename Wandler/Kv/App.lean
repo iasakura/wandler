@@ -313,9 +313,9 @@ theorem App.wp_listTxn (Stores : KvStore → A.State → Prop) (t : w64) (table 
   iintro Ht
   iapply HΦ $$ %seen %fits Ht
 
-/-- A view as one action of the model, which does not change its state. `resultOf store` is the result
-of the action if the database holds `store` when the view begins. For a `store` without one, and
-when the view fails, the model does not move, and the request still has its action left. -/
+/-- A view as one action of the model, which does not change its state. `resultOf store` is the
+result of the action if the database holds `store` when the view begins. For a `store` without one,
+and when the view fails, the model does not move, and the request still has its action left. -/
 theorem App.wp_beginView (Stores : KvStore → A.State → Prop) (requestId : ReqId)
     (action : A.Action) (next : A.Result → Procedure A.Action A.Result)
     (resultOf : KvStore → Option A.Result)
@@ -325,9 +325,12 @@ theorem App.wp_beginView (Stores : KvStore → A.State → Prop) (requestId : Re
     ⊢ A.inDatabase names Stores -∗ A.isApp names -∗
       A.remaining names requestId (.perform action next) -∗
       (∀ (n : w64) (sees : Option KvStore), kvView n { sees } -∗
+        ⌜∀ store, sees = some store → ∃ state, Stores store state⌝ -∗
         A.remaining names requestId
-          (match sees.bind resultOf with | some result => next result | none => .perform action next)
-          -∗ Φ #n) -∗
+          (match sees.bind resultOf with
+            | some result => next result
+            | none => .perform action next) -∗
+        Φ #n) -∗
       WP (ExternalOp kvExt.name "beginView" (Val #())) {{ Φ }} := by
   iintro #Hdb #Happ Hleft HΦ
   iapply wp_kvBeginView $$ []
@@ -350,6 +353,11 @@ theorem App.wp_beginView (Stores : KvStore → A.State → Prop) (requestId : Re
   imod Hmask
   imod A.settle names Stores appN_sub_kv settles state stores $$ Happ Hstate Hdoubt
     with ⟨%state', Hstate, %stores', Hdoubt⟩
+  have seen : ∀ store, sees = some store → ∃ state, Stores store state := by
+    rintro store rfl
+    rcases effect with ⟨none, -⟩ | ⟨-, same⟩
+    · cases none
+    · cases same; exact ⟨state', stores'⟩
   cases found : sees.bind resultOf with
   | none =>
     imod Hclose $$ [Hs Hstate Hdoubt] with -
@@ -359,7 +367,7 @@ theorem App.wp_beginView (Stores : KvStore → A.State → Prop) (requestId : Re
       ipureintro; exact stores'
     imodintro
     iintro %n Hn
-    ihave HΦ := HΦ $$ %n %sees Hn
+    ihave HΦ := HΦ $$ %n %sees Hn %seen
     rw [found]
     iapply HΦ $$ Hleft
   | some result =>
@@ -376,7 +384,7 @@ theorem App.wp_beginView (Stores : KvStore → A.State → Prop) (requestId : Re
       ipureintro; exact stores'
     imodintro
     iintro %n Hn
-    ihave HΦ := HΦ $$ %n %sees Hn
+    ihave HΦ := HΦ $$ %n %sees Hn %seen
     rw [found]
     iapply HΦ $$ Hleft
 
