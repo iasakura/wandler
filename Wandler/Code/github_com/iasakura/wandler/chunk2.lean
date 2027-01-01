@@ -5072,7 +5072,7 @@ noncomputable def ResponseWriter.Flush.impl [GooseExts] [GoGlobalContext] : val 
 
 /-- start makes st ready for the response to the next request.
 
-    go: stream.go:39:27 -/
+    go: stream.go:42:27 -/
 noncomputable def responseStream.start.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "st"
   (Lam "closing"
@@ -5098,7 +5098,7 @@ noncomputable def responseStream.start.impl [GooseExts] [GoGlobalContext] : val 
 
 /-- sendPart sends what w has, and takes the body out of it. It returns false if the client is gone.
 
-    go: stream.go:47:27 -/
+    go: stream.go:50:27 -/
 noncomputable def responseStream.sendPart.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "st"
   (Lam "w"
@@ -5176,8 +5176,12 @@ noncomputable def responseStream.sendPart.impl [GooseExts] [GoGlobalContext] : v
   (App (App (App (App (App (App (Val (GoInstruction (FuncResolve renderHead []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4"))))))) (Val #(go!"\r\n\r\n"))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"started"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "st"))) (Var "$r0")))))))
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "st"))) (Var "$r0")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"started"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "st"))) (Var "$r0"))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "part") (Var "$r0"))))))
   (App (Val doExecute)
@@ -5197,7 +5201,7 @@ noncomputable def responseStream.sendPart.impl [GooseExts] [GoGlobalContext] : v
 
 /-- finish sends the rest of a response that has started. It returns false if the client is gone.
 
-    go: stream.go:74:27 -/
+    go: stream.go:78:27 -/
 noncomputable def responseStream.finish.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "st"
   (Lam "w"
@@ -5261,7 +5265,7 @@ noncomputable def responseStream.finish.impl [GooseExts] [GoGlobalContext] : val
 
 /-- hexDigits writes n in hexadecimal.
 
-    go: stream.go:94:6 -/
+    go: stream.go:98:6 -/
 noncomputable def hexDigits.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -7352,7 +7356,7 @@ noncomputable def server.serveRequests.impl [GooseExts] [GoGlobalContext] : val 
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [Exchange.ty] false []))))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"Log"))) (Var "config")))
   (Let "$a1" (App (Val (GoInstruction (GoLoad Exchange.ty))) (Var "e"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "stream"))))
   (Let "$a3" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef responseStream.ty go!"sent"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType responseStream.ty)))) (Var "stream"))))
   (Let "$a4" (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "finished")))
   (App (App (App (App (App (App (Val (GoInstruction (FuncResolve conclude []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))))))

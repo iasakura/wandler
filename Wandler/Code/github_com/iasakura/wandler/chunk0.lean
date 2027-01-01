@@ -1294,10 +1294,11 @@ structure responseStream [GooseExts] where
   closing' : Bool
   started' : Bool
   lost' : Bool
+  status' : w64
   sent' : w64
 
 noncomputable instance responseStream.zero_val [GooseExts] : ZeroVal responseStream :=
-  ⟨responseStream.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨responseStream.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def responseStream.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"conn" go.uint64),
@@ -1305,6 +1306,7 @@ noncomputable instance responseStream.zero_val [GooseExts] : ZeroVal responseStr
 (go.field_decl.FieldDecl go!"closing" go.bool),
 (go.field_decl.FieldDecl go!"started" go.bool),
 (go.field_decl.FieldDecl go!"lost" go.bool),
+(go.field_decl.FieldDecl go!"status" go.uint64),
 (go.field_decl.FieldDecl go!"sent" go.uint64)]
 
 @[irreducible] noncomputable def responseStream.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=

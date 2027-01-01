@@ -203,7 +203,7 @@ func (s *server) serveRequests(c *conn, h Handler, config Config, reader *reques
 		returned := callHandler(h, w, r)
 		if stream.started {
 			finished := returned && stream.finish(w)
-			conclude(config.Log, e, w.status, stream.sent, !finished)
+			conclude(config.Log, e, stream.status, stream.sent, !finished)
 			if !finished || closing || s.isStopping() {
 				break
 			}

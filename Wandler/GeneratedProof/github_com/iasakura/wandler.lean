@@ -2248,6 +2248,7 @@ noncomputable instance responseStream_typed_pointsto :
     "closing" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.responseStream go!"closing" l) v.closing' dq ∗
     "started" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.responseStream go!"started" l) v.started' dq ∗
     "lost" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.responseStream go!"lost" l) v.lost' dq ∗
+    "status" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.responseStream go!"status" l) v.status' dq ∗
     "sent" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.responseStream go!"sent" l) v.sent' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
@@ -2335,6 +2336,22 @@ noncomputable instance responseStream_access_store_lost (l : Loc) (v : github_co
       (typedPointsto (structFieldRef github_com.iasakura.wandler.responseStream go!"lost" l) v.lost' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.responseStream go!"lost" l) lost' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with lost' := lost' } : github_com.iasakura.wandler.responseStream) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance responseStream_access_load_status (l : Loc) (v : github_com.iasakura.wandler.responseStream) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.responseStream go!"status" l) v.status' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.responseStream go!"status" l) v.status' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance responseStream_access_store_status (l : Loc) (v : github_com.iasakura.wandler.responseStream) (status' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.responseStream go!"status" l) v.status' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.responseStream go!"status" l) status' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with status' := status' } : github_com.iasakura.wandler.responseStream) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

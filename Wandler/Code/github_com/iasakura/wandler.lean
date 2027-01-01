@@ -847,6 +847,8 @@ class responseStream.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalConte
   set_started : ∀ (x : responseStream) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet responseStream.underlying go!"started") (PairV #x #y) (Val #(({ x with started' := y } : responseStream)))
   get_lost : ∀ (x : responseStream), go.IsGoStepPureDetTagged under (StructFieldGet responseStream.underlying go!"lost") #x (Val #(x.lost'))
   set_lost : ∀ (x : responseStream) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet responseStream.underlying go!"lost") (PairV #x #y) (Val #(({ x with lost' := y } : responseStream)))
+  get_status : ∀ (x : responseStream), go.IsGoStepPureDetTagged under (StructFieldGet responseStream.underlying go!"status") #x (Val #(x.status'))
+  set_status : ∀ (x : responseStream) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet responseStream.underlying go!"status") (PairV #x #y) (Val #(({ x with status' := y } : responseStream)))
   get_sent : ∀ (x : responseStream), go.IsGoStepPureDetTagged under (StructFieldGet responseStream.underlying go!"sent") #x (Val #(x.sent'))
   set_sent : ∀ (x : responseStream) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet responseStream.underlying go!"sent") (PairV #x #y) (Val #(({ x with sent' := y } : responseStream)))
   method_set : go.MethodSetIs responseStream.ty []
@@ -867,6 +869,8 @@ attribute [instance] responseStream.TypeAssumptions.type_repr
   responseStream.TypeAssumptions.set_started
   responseStream.TypeAssumptions.get_lost
   responseStream.TypeAssumptions.set_lost
+  responseStream.TypeAssumptions.get_status
+  responseStream.TypeAssumptions.set_status
   responseStream.TypeAssumptions.get_sent
   responseStream.TypeAssumptions.set_sent
   responseStream.TypeAssumptions.method_set

@@ -29,10 +29,13 @@ func (w *ResponseWriter) Flush() bool {
 type responseStream struct {
 	conn    uint64
 	dates   *dateCache
-	closing bool   // the connection is closed after the response
-	started bool   // the head has left, and the body follows in chunks
-	lost    bool   // not all of a part was sent, so nothing may follow it
-	sent    uint64 // how much of the body has been sent
+	closing bool // the connection is closed after the response
+	started bool // the head has left, and the body follows in chunks
+	lost    bool // not all of a part was sent, so nothing may follow it
+	// What Config.Log hears of a response that has started: its status, and how much of its body has
+	// been sent.
+	status uint64
+	sent   uint64
 }
 
 // start makes st ready for the response to the next request.
@@ -53,6 +56,7 @@ func (st *responseStream) sendPart(w *ResponseWriter) bool {
 		part = renderHead(w.status, w.fields, "\r\nTransfer-Encoding: chunked", st.closing,
 			st.dates.at(unixTime())) + "\r\n\r\n"
 		st.started = true
+		st.status = w.status
 	}
 	size := uint64(len(w.body))
 	if size != 0 {
