@@ -60,6 +60,12 @@ theorem wp_Print (e : wandler.LogEntry) :
   iapply HΦ; itrivial
 
 omit [HasExt tcpExt] in
+theorem wp_Event (name : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! Event)) (Val #name)) {{ RET #(); True }} := by
+  wp_start
+  iapply HΦ; itrivial
+
+omit [HasExt tcpExt] in
 /-- `Serve` listens on a port for the operators, or fails. Nothing is known of what it does there. -/
 theorem wp_Serve (addr : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! Serve)) (Val #addr))

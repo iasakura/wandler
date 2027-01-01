@@ -19,6 +19,7 @@ public import Wandler.Examples.ShopTransactions
 public import Wandler.Proof.Clock
 public import Wandler.Proof.Health
 public import Wandler.Proof.Number
+public import Wandler.Proof.Observe
 public import Wandler.Proof.Retry
 public import Wandler.Service.JobsKv
 public import Wandler.Service.JobsRetry
@@ -280,32 +281,61 @@ theorem wp_transact (s : Loc) (actor : Actor) (action : Shop.Action)
   iStructNamed Hfields
   unfold Shop.act
   wp_auto
-  wp_apply kv.retry.wp_DoAs names (Shop.Stores settings) actor action _ _ f before after again
-    $$ [$Hdb $Hcalls $Happ $Hleft $Hbefore $Hf] as %outcome Hout
-  have notUnknown : decide (kvCommitted = W64 2) = false ∧ decide (kvFailed = W64 2) = false ∧
-      decide (retryRefused = W64 2) = false ∧ decide (kvUnknown = W64 2) = true := by decide
+  ipersist f
+  wp_apply kv.retry.wp_DoAs names (Shop.Stores settings) actor action _ _ _
+    iprop(before ∗ ∃ isRetry : Bool, isRetry_ptr ↦ isRetry)
+    (fun result => iprop(after result ∗ ∃ isRetry : Bool, isRetry_ptr ↦ isRetry))
+    (fun result => by
+      iintro ⟨Hafter, $⟩
+      iapply again result $$ Hafter)
+    $$ [$Hdb $Hcalls $Happ $Hleft $Hbefore isRetry] as %outcome Hout
+  · iframe
+    iintro !> %t %Ψ !> ⟨⟨Hbefore, %isRetry, isRetry⟩, Ht⟩ HΨ
+    rw [← recv_eq_func_mk BAnon (BNamed "t")]
+    wp_call
+    wp_auto
+    cases isRetry <;> wp_auto
+    rotate_left
+    wp_apply observe.wp_Event
+    all_goals
+      wp_apply Hf $$ [$Hbefore $Ht] as %ok %txn ⟨Ht, Hout⟩
+      iapply HΨ
+      iframe Ht
+      cases ok
+      · simp only [Bool.false_eq_true, ↓reduceIte]
+        iframe
+      · simp only [↓reduceIte]
+        icases Hout with ⟨%result, %commits, Hafter⟩
+        iexists result
+        iframe
+        ipureintro; exact commits
+  have notFailed : decide (kvCommitted = W64 0) = false ∧ decide (kvFailed = W64 0) = true ∧
+      decide (retryRefused = W64 0) = false ∧ decide (kvUnknown = W64 0) = false := by decide
   icases Hout with (⟨%Hc, Hout⟩ | ⟨%Hf, Hleft, -⟩ | %Hu)
   · subst Hc
-    rw [notUnknown.1]
+    rw [notFailed.1]
     wp_auto
     iapply HΦ $$ %true
     simp only [↓reduceIte]
-    iexact Hout
+    icases Hout with ⟨%result, Hleft, Hafter, -⟩
+    iexists result
+    iframe
   · imod App.refuseAs names (Shop.Stores settings) actor _ _ .unavailable
       (fun _ => .unavailable) $$ Hdb Hcalls Happ Hleft with Hleft
     rcases Hf with rfl | rfl
-    · rw [notUnknown.2.1]
+    · rw [notFailed.2.1]
       wp_auto
+      wp_apply observe.wp_Event
       iapply HΦ $$ %false
       simp only [Bool.false_eq_true, ↓reduceIte]
       iexact Hleft
-    · rw [notUnknown.2.2.1]
+    · rw [notFailed.2.2.1]
       wp_auto
       iapply HΦ $$ %false
       simp only [Bool.false_eq_true, ↓reduceIte]
       iexact Hleft
   · subst Hu
-    rw [notUnknown.2.2.2]
+    rw [notFailed.2.2.2]
     wp_auto
     unfold isStop
     wp_apply Hstop as %Hfalse

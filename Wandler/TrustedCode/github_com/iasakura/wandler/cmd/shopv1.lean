@@ -36,9 +36,11 @@ execution of the model holds of the process. Type: func() -/
 def halt.impl : val := rec: "halt" <> := "halt" #()
 
 /-- In Go it reads the flags, tells package kv which database to use, before any transaction, and
-returns the address to listen on. In the model it returns any string, and does nothing else: the model
-has one database, which holds anything when the program starts. Type: func() string -/
-noncomputable def connect.impl : val := λ: <>, App (Val fmt.arbitraryString) (Val #())
+returns the address to listen on and that for metrics. In the model it returns any two strings, and does
+nothing else: the model has one database, which holds anything when the program starts.
+Type: func() (string, string) -/
+noncomputable def connect.impl : val := λ: <>,
+  Pair (App (Val fmt.arbitraryString) (Val #())) (App (Val fmt.arbitraryString) (Val #()))
 
 end shopv1
 end github_com.iasakura.wandler.cmd.shopv1

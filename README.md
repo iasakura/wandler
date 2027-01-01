@@ -203,7 +203,7 @@ token tells nothing about the document (`login_may_return_content`).
 |---|---|
 | `wandler.go`, `stream.go`, `server.go`, `reader.go`, `message.go`, `chunked.go`, `address.go` | the server and the HTTP/1.1 parser |
 | `log.go` | what `Config.Log` hears of each response |
-| `observe/` | functions for it, which write a line for each response and count them for Prometheus, trusted |
+| `observe/` | functions for it, which write a line for each response and count them for Prometheus, and one that counts what else happens in a program, trusted |
 | `health.go` | what a server says to a load balancer that asks whether to send it requests |
 | `versions.go`, `h2conn.go`, `h2flush.go`, `pause.go` | the server for clients that speak HTTP/1.1 or HTTP/2, and the connections of HTTP/2 |
 | `h2message.go` | the requests and responses of HTTP/2, as header fields |
@@ -357,13 +357,16 @@ has nothing that is there to be secret: no header fields, no bodies, and of the 
 before the first `?`, as queries often carry tokens. It does not get the address of the client either.
 What clients put into a path is in it, so an application should not put secrets there.
 `observe.Count` and `observe.Print` are such functions, and `observe.Serve` shows the counters to
-Prometheus, on a port of its own (`cmd/docs`).
+Prometheus, on a port of its own (`cmd/docs`, `cmd/shop`). A handler can count what else happens with
+`observe.Event`: the shop counts the transactions that it tries again and those that are refused, its
+questions to the payment provider and those without an answer, and the orders that wait.
+[docs/operations.md](docs/operations.md#what-to-watch) says what to look for.
 
 The specifications of `Serve` and `ServeAll` have one assumption about this function: that it returns
 if it is called, whatever it gets, and that what the caller knows still holds then (`isLog` in
 `Wandler/Spec/Serve.lean`). It is for the proof of the program to show this, and it is immediate for a
 program without the function (`isLog_nil`). The theorems about the executions of a program do not
-mention it: those of `cmd/docs`, which has such a function, are the same as before it had one. Nothing
+mention it: those of `cmd/docs` and `cmd/shop`, which have such functions, are the same as before. Nothing
 is proved about what the function gets. A call and the two readings of the clock take about 50 ns, and
 without the function no clock is read.
 
