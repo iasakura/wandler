@@ -13,6 +13,10 @@ fails, the action has the result `refused` and the model stays. `App.refuse` tak
 without a transaction. A handler that tries again after a `Commit` that failed has the rules of
 `Wandler/Kv/Retry.lean`.
 
+`App.wp_beginView` is the rule for a view, a transaction that only reads. It takes the action at the
+step at which the view begins, with the result that follows from what the database holds then. So
+there is no rule for the end: if the view ends well, what the program has read in it is from there.
+
 When `Commit` does not know, the transaction is in doubt, and the database may commit it later,
 at a step of another request or after a crash. So the proof leaves in the invariant what it
 takes to take the action then (`App.inDoubt`): what is left of the request. It has nothing left
@@ -308,6 +312,73 @@ theorem App.wp_listTxn (Stores : KvStore → A.State → Prop) (t : w64) (table 
   imodintro
   iintro Ht
   iapply HΦ $$ %seen %fits Ht
+
+/-- A view as one action of the model, which does not change its state. `resultOf store` is the result
+of the action if the database holds `store` when the view begins. For a `store` without one, and
+when the view fails, the model does not move, and the request still has its action left. -/
+theorem App.wp_beginView (Stores : KvStore → A.State → Prop) (requestId : ReqId)
+    (action : A.Action) (next : A.Result → Procedure A.Action A.Result)
+    (resultOf : KvStore → Option A.Result)
+    (isResult : ∀ (store : KvStore) (state : A.State) (result : A.Result), Stores store state →
+      resultOf store = some result → A.step state action result state)
+    (Φ : val → IProp GF) :
+    ⊢ A.inDatabase names Stores -∗ A.isApp names -∗
+      A.remaining names requestId (.perform action next) -∗
+      (∀ (n : w64) (sees : Option KvStore), kvView n { sees } -∗
+        A.remaining names requestId
+          (match sees.bind resultOf with | some result => next result | none => .perform action next)
+          -∗ Φ #n) -∗
+      WP (ExternalOp kvExt.name "beginView" (Val #())) {{ Φ }} := by
+  iintro #Hdb #Happ Hleft HΦ
+  iapply wp_kvBeginView $$ []
+  · itrivial
+  rw [Std.LawfulSet.diff_empty]
+  inext
+  unfold App.inDatabase
+  imod inv_acc (E := ⊤) (N := kvN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
+  unfold App.stored
+  icases Hstored with ⟨%db, %state, Hs, Hstate, %stores, Hdoubt⟩
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hmask
+  iexists db
+  iframe Hs
+  iintro %db' %sees ⟨-, Hs, %effect⟩
+  have settles : db.Settles db' := by
+    rcases effect with ⟨-, rfl⟩ | ⟨settles, -⟩
+    · exact .none db'
+    · exact settles
+  imod Hmask
+  imod A.settle names Stores appN_sub_kv settles state stores $$ Happ Hstate Hdoubt
+    with ⟨%state', Hstate, %stores', Hdoubt⟩
+  cases found : sees.bind resultOf with
+  | none =>
+    imod Hclose $$ [Hs Hstate Hdoubt] with -
+    · inext
+      iexists db', state'
+      iframe Hs Hstate Hdoubt
+      ipureintro; exact stores'
+    imodintro
+    iintro %n Hn
+    ihave HΦ := HΦ $$ %n %sees Hn
+    rw [found]
+    iapply HΦ $$ Hleft
+  | some result =>
+    have isResult' : resultOf db'.store = some result := by
+      rcases effect with ⟨rfl, -⟩ | ⟨-, rfl⟩
+      · cases found
+      · exact found
+    imod A.commit names appN_sub_kv requestId action next state' state' result
+      (isResult _ _ _ stores' isResult') $$ Happ Hstate Hleft with ⟨Hstate, Hleft⟩
+    imod Hclose $$ [Hs Hstate Hdoubt] with -
+    · inext
+      iexists db', state'
+      iframe Hs Hstate Hdoubt
+      ipureintro; exact stores'
+    imodintro
+    iintro %n Hn
+    ihave HΦ := HΦ $$ %n %sees Hn
+    rw [found]
+    iapply HΦ $$ Hleft
 
 /-- A transaction as one action of the model. -/
 theorem App.wp_commitTxn (Stores : KvStore → A.State → Prop) (requestId : ReqId)

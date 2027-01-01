@@ -41,8 +41,9 @@ It reads one query per line, with byte strings in hex, and answers each on one l
 * `kv <step> ...`: whether the steps explain the history of a database that held nothing at first
   (`Replay.run`): `explained <number of calls>`, or `refused <number of steps before the one that the
   model does not have>`. A step is `settle:<position>`, or a call: `get:<start>:<finish>:<binding>`,
-  `get-failed:<start>:<finish>:<binding>`, or `committed`, `failed` or `unknown` with
-  `:<start>:<finish>:<read>,...:<write>,...`. A binding, a read and a write have a table, a key and a
+  `get-failed:<start>:<finish>:<binding>`, `list` or `list-failed` with a page in place of the binding,
+  or `committed`, `failed`, `unknown` or `view` with
+  `:<start>:<finish>:<read>,...:<page>,...:<write>,...`. A binding, a read and a write have a table, a key and a
   value with a slash between them. `<finish>` is `-` for a call that did not return, and the value is
   `-` for no value
 -/
@@ -271,6 +272,7 @@ def readKvStep (s : String) : Option Replay.Step := do
     | "committed" => timed start finish (.committed txn)
     | "failed" => timed start finish (.failed txn)
     | "unknown" => timed start finish (.unknown txn)
+    | "view" => timed start finish (.view txn)
     | _ => none
   | _ => none
 

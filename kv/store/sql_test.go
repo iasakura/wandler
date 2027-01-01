@@ -113,6 +113,15 @@ func (c *fakeConn) check(text string, want string, args []driver.NamedValue, fai
 }
 
 func (c *fakeConn) QueryContext(_ context.Context, text string, args []driver.NamedValue) (driver.Rows, error) {
+	if text == "SELECT 1" && c.db.numbered {
+		_, err := c.check(text, text, args, &c.db.failQuery)
+		return &fakeOnes{left: 1, values: []driver.Value{int64(1)}}, err
+	}
+	if strings.Contains(text, "sqlite_version") {
+		want := "SELECT sqlite_version(), (SELECT count(*) FROM (SELECT 1 FROM docs LIMIT 1))"
+		_, err := c.check(text, want, args, &c.db.failQuery)
+		return &fakeOnes{left: 1, values: []driver.Value{"3", int64(1)}}, err
+	}
 	if strings.HasPrefix(text, "SELECT k") {
 		strs, err := c.check(text, "SELECT k, v FROM docs WHERE tab = $1 AND k > $2 ORDER BY k LIMIT $3", args,
 			&c.db.failQuery)
@@ -131,6 +140,10 @@ func (c *fakeConn) QueryContext(_ context.Context, text string, args []driver.Na
 }
 
 func (c *fakeConn) ExecContext(_ context.Context, text string, args []driver.NamedValue) (driver.Result, error) {
+	if strings.HasPrefix(text, "SET TRANSACTION") && c.db.numbered {
+		_, err := c.check(text, "SET TRANSACTION READ ONLY, DEFERRABLE", args, &c.db.failExec)
+		return driver.RowsAffected(0), err
+	}
 	if strings.HasPrefix(text, "DELETE") {
 		strs, err := c.check(text, "DELETE FROM docs WHERE tab = $1 AND k = $2", args, &c.db.failExec)
 		if err != nil {
@@ -148,6 +161,24 @@ func (c *fakeConn) ExecContext(_ context.Context, text string, args []driver.Nam
 	}
 	c.staged[[2]string{strs[0], strs[1]}] = strs[2]
 	return driver.RowsAffected(1), nil
+}
+
+// fakeOnes are left rows with the same values.
+type fakeOnes struct {
+	left   int
+	values []driver.Value
+}
+
+func (r *fakeOnes) Columns() []string { return make([]string, len(r.values)) }
+func (r *fakeOnes) Close() error      { return nil }
+
+func (r *fakeOnes) Next(dest []driver.Value) error {
+	if r.left == 0 {
+		return io.EOF
+	}
+	r.left--
+	copy(dest, r.values)
+	return nil
 }
 
 type fakeRows struct {
