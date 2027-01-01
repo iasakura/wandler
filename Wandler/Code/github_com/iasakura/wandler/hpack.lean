@@ -1093,8 +1093,8 @@ noncomputable def readHuffman.impl [GooseExts] [GoGlobalContext] : val :=
   (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))
 
 /-- readInteger reads the integer at the start of s (5.1). mask is the largest value of the prefix. It
-    returns the integer and what is after it. It also returns false for integers from 2^63, which are
-    too large wherever an integer can stand.
+    returns the integer and what is after it. It also returns false for integers from 2^63 + mask,
+    which are too large wherever an integer can stand.
 
     go: hpack.go:237:6 -/
 noncomputable def readInteger.impl [GooseExts] [GoGlobalContext] : val :=

@@ -235,13 +235,9 @@ theorem App.wp_getOwnTxn (Stores : KvStore → State → Prop) (t : w64) (table 
         Φ (PairV #(seen.join.getD (go!"")) #seen.join.isSome)) -∗
       WP (ExternalOp kvExt.name "Get" (Val (PairV (PairV #t #table) #key))) {{ Φ }} := by
   iintro #Hdb #Hcalls #Happ Ht HΦ
-  iapply wp_kvGet t table key txn Φ $$ Ht
-  isplit
-  · iintro Ht
-    ispecialize HΦ $$ %(none : Option (Option GoString))
-    simp only [Option.join_none, Option.getD_none, Option.isSome_none]
-    iapply HΦ $$ Ht
-  iintro -
+  iapply wp_kvGet t table key txn $$ Ht
+  rw [Std.LawfulSet.diff_empty]
+  inext
   unfold ownInDatabase
   imod inv_acc (E := ⊤) (N := kvN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
   unfold ownStored
@@ -250,7 +246,11 @@ theorem App.wp_getOwnTxn (Stores : KvStore → State → Prop) (t : w64) (table 
   iintro Hmask
   iexists db
   iframe Hs
-  iintro %db' %settles Hs
+  iintro %db' %seen ⟨-, Hs, %effect⟩
+  have settles : db.Settles db' := by
+    rcases effect with ⟨-, rfl⟩ | ⟨settles, -⟩
+    · exact .none db'
+    · exact settles
   imod Hmask
   imod App.settleOwn names Stores callN_sub_kv appN_sub_kv_call settles value stores
     $$ Hcalls Happ Hown Hdoubt with ⟨%value', Hown, %stores', Hdoubt⟩
@@ -261,8 +261,6 @@ theorem App.wp_getOwnTxn (Stores : KvStore → State → Prop) (t : w64) (table 
     ipureintro; exact stores'
   imodintro
   iintro Ht
-  ispecialize HΦ $$ %(some (db'.store !! (table, key)))
-  simp only [Option.join_some]
   iapply HΦ $$ Ht
 
 /-- A transaction as one action of the application itself. -/
@@ -284,8 +282,9 @@ theorem App.wp_commitOwnTxn (Stores : KvStore → State → Prop) (requestId : R
        Φ #kvUnknown) -∗
       WP (ExternalOp kvExt.name "Commit" (Val #t)) {{ Φ }} := by
   iintro #Hdb #Hcalls #Happ Ht Hleft HΦ
-  iapply wp_kvCommit t txn Φ $$ Ht
-  iintro -
+  iapply wp_kvCommit t txn $$ Ht
+  rw [Std.LawfulSet.diff_empty]
+  inext
   unfold ownInDatabase
   imod inv_acc (E := ⊤) (N := kvN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
   unfold ownStored
@@ -294,10 +293,21 @@ theorem App.wp_commitOwnTxn (Stores : KvStore → State → Prop) (requestId : R
   iintro Hmask
   iexists db
   iframe Hs
-  isplit
-  · iintro %settled %Hsettled Hs
-    obtain ⟨settles, current⟩ := Hsettled
-    imod Hmask
+  iintro %db' %answer ⟨-, Hs, %effect⟩
+  rcases effect with ⟨rfl, rfl⟩ | ⟨settled, settles, effect⟩
+  · imod Hmask
+    imod App.commitOwnIn names callN_sub_kv appN_sub_kv_call requestId action next value value
+      refused (refuses value) $$ Hcalls Happ Hown Hleft with ⟨Hown, Hleft⟩
+    imod Hclose $$ [Hs Hown Hdoubt] with -
+    · inext
+      iexists db', value
+      iframe Hs Hown Hdoubt
+      ipureintro; exact stores
+    iintro !> -
+    icases HΦ with ⟨-, HΦ, -⟩
+    iapply HΦ $$ Hleft
+  rcases effect with ⟨rfl, current, rfl⟩ | ⟨rfl, -, rfl⟩
+  · imod Hmask
     imod App.settleOwn names Stores callN_sub_kv appN_sub_kv_call settles value stores
       $$ Hcalls Happ Hown Hdoubt with ⟨%value', Hown, %stores', Hdoubt⟩
     obtain ⟨valueAfter, allowed, storesAfter⟩ := commits settled.store value' stores' current
@@ -308,25 +318,10 @@ theorem App.wp_commitOwnTxn (Stores : KvStore → State → Prop) (requestId : R
       iexists { settled with store := txn.apply settled.store }, valueAfter
       iframe Hs Hown Hdoubt
       ipureintro; exact storesAfter
-    imodintro
+    iintro !> -
     icases HΦ with ⟨HΦ, -⟩
     iapply HΦ $$ Hleft
-  isplit
-  · iintro Hs
-    imod Hmask
-    imod App.commitOwnIn names callN_sub_kv appN_sub_kv_call requestId action next value value
-      refused (refuses value) $$ Hcalls Happ Hown Hleft with ⟨Hown, Hleft⟩
-    imod Hclose $$ [Hs Hown Hdoubt] with -
-    · inext
-      iexists db, value
-      iframe Hs Hown Hdoubt
-      ipureintro; exact stores
-    imodintro
-    icases HΦ with ⟨-, HΦ, -⟩
-    iapply HΦ $$ Hleft
-  · iintro %settled %Hsettled Hs
-    obtain ⟨settles, -⟩ := Hsettled
-    imod Hmask
+  · imod Hmask
     imod App.settleOwn names Stores callN_sub_kv appN_sub_kv_call settles value stores
       $$ Hcalls Happ Hown Hdoubt with ⟨%value', Hown, %stores', Hdoubt⟩
     icases HΦ with ⟨-, -, HΦ⟩
@@ -342,7 +337,7 @@ theorem App.wp_commitOwnTxn (Stores : KvStore → State → Prop) (requestId : R
       iexists requestId, action, next, result
       iframe Hleft
       ipureintro; exact commits
-    imodintro
+    iintro !> -
     iexact HΦ
 
 end app

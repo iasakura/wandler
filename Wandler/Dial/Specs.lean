@@ -3,9 +3,9 @@ Reasoning principles for the connections that the program opens itself.
 
 `dialHist h` says that their history so far is `h`. There is one for the whole program, and it stays
 when the server crashes. Whoever owns it decides what may be sent to other servers, so an
-application puts it in an invariant, with what it wants to hold of that. The specs below are
-logically atomic: they borrow it for one step. They also hand over the later credit of that step, to
-strip the later of what comes out of the invariant with it.
+application puts it in an invariant, with what it wants to hold of that. The specs of `Dial`,
+`ReadDialed` and `CloseDialed` are logically atomic: they borrow it for one step, and give the later
+credit of that step back with it (`Wandler/Net/Specs.lean` explains the notation).
 
 `dialConn c` is the connection of this history that this run knows by the number `c`.
 -/
@@ -132,14 +132,16 @@ theorem dial_local_ctx :
   ipureintro; rfl
 
 /-- `Dial(address)` returns a connection to `address` that was never used, or fails. -/
-theorem wp_dialDial (address : GoString) (Φ : val → IProp GF) :
-    (£ 1 -∗ |={E,∅}=> ∃ h, dialHist h ∗
-      ((dialHist h ={∅,E}=∗ Φ (PairV #(W64 0) #false)) ∧
-       (∀ c : w64, ⌜Dial.Fresh h (dialConn GF c)⌝ -∗
-         dialHist (h ++ [.dial (dialConn GF c) address]) ={∅,E}=∗ Φ (PairV #c #true))))
-    ⊢ WP (ExternalOp dialExt.name "Dial" (Val #address)) @ s; E {{ Φ }} := by
+theorem wp_dialDial (address : GoString) :
+    <<{ ∀∀ h, dialHist (GF := GF) h }>>
+      (ExternalOp dialExt.name "Dial" (Val #address)) @@ ∅
+    <<{ ∃∃ (c : w64) (ok : Bool), £ 1 ∗
+        if ok then ⌜Dial.Fresh h (dialConn GF c)⌝ ∗ dialHist (h ++ [.dial (dialConn GF c) address])
+        else ⌜c = W64 0⌝ ∗ dialHist h }>>
+    {{ RET (PairV #c #ok); True }} := by
+  iintro %Φ HAU
+  rw [Std.LawfulSet.diff_empty]
   iloeb as IH
-  iintro HAU
   iapply wp_extStep "Dial" #address Φ (by simp)
   iintro %σ %u %h Hheap Hl Hg
   icases (dial_local_ctx_eq u).mp $$ Hl with %Hrun
@@ -160,35 +162,45 @@ theorem wp_dialDial (address : GoString) (Φ : val → IProp GF) :
     iframe Hheap Hl Hg
     iapply IH
     iexact HAU
-  · imod HAU $$ Hlc with ⟨%h₁, Hh, Hdone, -⟩
+  · imod HAU with ⟨%h₁, Hh, Hdone⟩
     icases dialHalf_agree _ _ _ $$ Hg Hh with %Heq
     subst Heq
-    imod Hdone $$ Hh with HΦ
+    imod Hdone $$ %(W64 0) %false [Hh Hlc] with HΦ
+    · rw [ite_eq_right (by decide)]
+      iframe Hlc Hh
+      ipureintro; rfl
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
-  · imod HAU $$ Hlc with ⟨%h₁, Hh, -, Hdone⟩
+    iapply HΦ
+    itrivial
+  · imod HAU with ⟨%h₁, Hh, Hdone⟩
     icases dialHalf_agree _ _ _ $$ Hg Hh with %Heq
     subst Heq
-    imod dialHalf_update _ _ _ _ $$ Hg Hh with ⟨Hg, Hh⟩
-    imod Hdone $$ %c %Hc Hh with HΦ
+    imod dialHalf_update _ _ _ (_ ++ [.dial (dialConn GF c) address]) $$ Hg Hh with ⟨Hg, Hh⟩
+    imod Hdone $$ %c %true [Hh Hlc] with HΦ
+    · rw [ite_eq_left rfl]
+      iframe Hlc Hh
+      ipureintro; exact Hc
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
+    iapply HΦ
+    itrivial
 
 /-- `ReadDialed(c, max)` returns some bytes that the other server sent, or fails. -/
-theorem wp_dialRead (c max : w64) (Φ : val → IProp GF) :
-    (£ 1 -∗ |={E,∅}=> ∃ h, dialHist h ∗
-      ((dialHist h ={∅,E}=∗ Φ (PairV #(go!"") #false)) ∧
-       (∀ data : GoString,
-         ⌜data ≠ [] ∧ data.length ≤ max.toNat ∧ Dial.IsOpen h (dialConn GF c)⌝ -∗
-         dialHist (h ++ [.recv (dialConn GF c) data]) ={∅,E}=∗
-         Φ (PairV #data #true))))
-    ⊢ WP (ExternalOp dialExt.name "Read" (Val (PairV #c #max))) @ s; E {{ Φ }} := by
+theorem wp_dialRead (c max : w64) :
+    <<{ ∀∀ h, dialHist (GF := GF) h }>>
+      (ExternalOp dialExt.name "Read" (Val (PairV #c #max))) @@ ∅
+    <<{ ∃∃ (data : GoString) (ok : Bool), £ 1 ∗
+        if ok then
+          ⌜data ≠ [] ∧ data.length ≤ max.toNat ∧ Dial.IsOpen h (dialConn GF c)⌝ ∗
+          dialHist (h ++ [.recv (dialConn GF c) data])
+        else ⌜data = go!""⌝ ∗ dialHist h }>>
+    {{ RET (PairV #data #ok); True }} := by
+  iintro %Φ HAU
+  rw [Std.LawfulSet.diff_empty]
   iloeb as IH
-  iintro HAU
   iapply wp_extStep "Read" (PairV #c #max) Φ (by simp [val.isPanic])
   iintro %σ %u %h Hheap Hl Hg
   icases (dial_local_ctx_eq u).mp $$ Hl with %Hrun
@@ -211,23 +223,31 @@ theorem wp_dialRead (c max : w64) (Φ : val → IProp GF) :
     iframe Hheap Hl Hg
     iapply IH
     iexact HAU
-  · imod HAU $$ Hlc with ⟨%h₁, Hh, Hdone, -⟩
+  · imod HAU with ⟨%h₁, Hh, Hdone⟩
     icases dialHalf_agree _ _ _ $$ Hg Hh with %Heq
     subst Heq
-    imod Hdone $$ Hh with HΦ
+    imod Hdone $$ %(go!"") %false [Hh Hlc] with HΦ
+    · rw [ite_eq_right (by decide)]
+      iframe Hlc Hh
+      ipureintro; rfl
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
-  · imod HAU $$ Hlc with ⟨%h₁, Hh, -, Hdone⟩
+    iapply HΦ
+    itrivial
+  · imod HAU with ⟨%h₁, Hh, Hdone⟩
     icases dialHalf_agree _ _ _ $$ Hg Hh with %Heq
     subst Heq
-    imod dialHalf_update _ _ _ _ $$ Hg Hh with ⟨Hg, Hh⟩
-    imod Hdone $$ %data %(⟨Hne, Hlen, Hopen⟩ : _ ∧ _ ∧ _) Hh with HΦ
+    imod dialHalf_update _ _ _ (_ ++ [.recv (dialConn GF c) data]) $$ Hg Hh with ⟨Hg, Hh⟩
+    imod Hdone $$ %data %true [Hh Hlc] with HΦ
+    · rw [ite_eq_left rfl]
+      iframe Hlc Hh
+      ipureintro; exact ⟨Hne, Hlen, Hopen⟩
     imodintro
     iframe Hheap Hl Hg
     iapply wp_value'
-    iexact HΦ
+    iapply HΦ
+    itrivial
 
 /-- `WriteDialed(c, data)` sends `data` in pieces, each at a step of its own. `P rest` is what holds
 while `rest` is still to be sent. If the call fails, some `rest` was not sent. -/
@@ -278,12 +298,14 @@ theorem wp_dialWrite (c : w64) (data : GoString) (P : GoString → IProp GF) (Φ
     iapply IH $$ HP HΦ
 
 /-- `CloseDialed(c)` closes `c` if it is open. -/
-theorem wp_dialClose (c : w64) (Φ : val → IProp GF) :
-    (£ 1 -∗ |={E,∅}=> ∃ h, dialHist h ∗
-      (dialHist (if Dial.IsOpen h (dialConn GF c) then h ++ [.close (dialConn GF c)]
-        else h) ={∅,E}=∗ Φ #()))
-    ⊢ WP (ExternalOp dialExt.name "Close" (Val #c)) @ s; E {{ Φ }} := by
-  iintro HAU
+theorem wp_dialClose (c : w64) :
+    <<{ ∀∀ h, dialHist (GF := GF) h }>>
+      (ExternalOp dialExt.name "Close" (Val #c)) @@ ∅
+    <<{ £ 1 ∗ dialHist
+          (if Dial.IsOpen h (dialConn GF c) then h ++ [.close (dialConn GF c)] else h) }>>
+    {{ RET #(); True }} := by
+  iintro %Φ HAU
+  rw [Std.LawfulSet.diff_empty]
   iapply wp_extStep "Close" #c Φ (by simp)
   iintro %σ %u %h Hheap Hl Hg
   icases (dial_local_ctx_eq u).mp $$ Hl with %Hrun
@@ -299,15 +321,16 @@ theorem wp_dialClose (c : w64) (Φ : val → IProp GF) :
   obtain ⟨rfl, rfl, c', Hc, rfl, rfl⟩ := Hst
   obtain rfl := go.intoVal_inj Hc
   imod Hclose
-  imod HAU $$ Hlc with ⟨%h₁, Hh, Hdone⟩
+  imod HAU with ⟨%h₁, Hh, Hdone⟩
   icases dialHalf_agree _ _ _ $$ Hg Hh with %Heq
   subst Heq
   imod dialHalf_update _ _ _ _ $$ Hg Hh with ⟨Hg, Hh⟩
-  imod Hdone $$ Hh with HΦ
+  imod Hdone $$ [$Hlc $Hh] with HΦ
   imodintro
   iframe Hheap Hl Hg
   iapply wp_value'
-  iexact HΦ
+  iapply HΦ
+  itrivial
 
 end lifting
 
