@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -95,6 +96,16 @@ func (n *node) kill() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.process.Kill()
+}
+
+// replace asks the process to end, and waits until a new one answers.
+func (n *node) replace(t *testing.T) {
+	t.Helper()
+	starts := n.startCount()
+	n.mu.Lock()
+	n.process.Signal(syscall.SIGTERM)
+	n.mu.Unlock()
+	await(t, "the new process", func() bool { return n.startCount() > starts && dials(n.address) })
 }
 
 // update ends the process, and the node runs command from then on.
@@ -183,6 +194,7 @@ func TestPostgres(t *testing.T) {
 	dir := t.TempDir()
 	programs := map[string][]string{
 		"shop": {"-tags", "pgx", "."}, "shopv1": {"-tags", "pgx", "../shopv1"}, "provider": {"../provider"},
+		"balance": {"../balance"},
 	}
 	for name, args := range programs {
 		build := exec.Command("go", append([]string{"build", "-o", filepath.Join(dir, name)}, args...)...)
@@ -208,7 +220,7 @@ func TestPostgres(t *testing.T) {
 			db.Close()
 		}
 	})
-	for user, tenant := range map[string]string{"alice": "north", "carol": "south"} {
+	for user, tenant := range map[string]string{"alice": "north", "carol": "south", "erin": "east"} {
 		for in, value := range map[string]string{"passwords": user + "-secret", "tenants": tenant} {
 			if _, err := db.Exec("INSERT INTO "+table+" VALUES ($1, $2, $3)",
 				[]byte(in), []byte(user), []byte(value)); err != nil {
@@ -232,11 +244,11 @@ func TestPostgres(t *testing.T) {
 
 	old := func(address string) []string {
 		return []string{filepath.Join(dir, "shopv1"), "-listen", address,
-			"-driver", "pgx", "-dsn", dsn, "-table", table, "-numbered"}
+			"-driver", "pgx", "-dsn", dsn, "-table", table, "-postgres"}
 	}
 	current := func(address string) []string {
 		return []string{filepath.Join(dir, "shop"), "-listen=" + address, "-provider=localhost:8081",
-			"-driver=pgx", "-dsn=" + dsn, "-table=" + table, "-numbered=true"}
+			"-driver=pgx", "-dsn=" + dsn, "-table=" + table, "-postgres=true", "-drain=500ms"}
 	}
 	// The names of the connections to the database are those of the nodes.
 	address, address2 := freeAddress(t), freeAddress(t)
@@ -385,9 +397,34 @@ func TestPostgres(t *testing.T) {
 		t.Logf("the nodes were started %d times", first.startCount()+second.startCount()-startsBefore)
 	})
 
-	// The database and the provider agree on every order.
+	// The nodes are replaced one after the other while a load balancer sends them orders. Each request
+	// gets a response: cmd/balance fails if not.
+	t.Run("replaced one after the other", func(t *testing.T) {
+		balance := exec.Command(filepath.Join(dir, "balance"), "-login", "erin:erin-secret", first.address, second.address)
+		var out strings.Builder
+		balance.Stdout, balance.Stderr = &out, t.Output()
+		if err := balance.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer balance.Process.Kill()
+		time.Sleep(500 * time.Millisecond)
+		for range 2 {
+			for _, n := range both {
+				n.replace(t)
+				time.Sleep(500 * time.Millisecond) // the load balancer sees it
+			}
+		}
+		balance.Process.Signal(syscall.SIGTERM)
+		if err := balance.Wait(); err != nil {
+			t.Error(err)
+		}
+		t.Log(out.String())
+	})
+
+	// The database and the provider agree on every order. Those of the tenant east may still wait, as
+	// cmd/balance does not send a PUT again until it is settled.
 	rows, err := db.Query("SELECT substr(a.tab, 9), a.k, a.v, s.v FROM " + table + " a JOIN " + table +
-		" s ON s.tab = 'states/' || substr(a.tab, 9) AND s.k = a.k WHERE substr(a.tab, 1, 8) = 'amounts/'")
+		" s ON s.tab = 'states/' || substr(a.tab, 9) AND s.k = a.k WHERE substr(a.tab, 1, 8) = 'amounts/' AND a.tab <> 'amounts/east'")
 	if err != nil {
 		t.Fatal(err)
 	}

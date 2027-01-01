@@ -7,10 +7,13 @@
 //	curl -b token=TOKEN localhost:8080/docs/plan
 //
 // With -driver and -dsn it is a table of a database/sql database, which must exist and be filled
-// (kv/store says how, and what the database has to be). The driver has to be linked in: add a
-// file that imports it to this package. For PostgreSQL with pgx:
+// (kv/store says how, and what the database has to be). The driver has to be linked in: for
+// PostgreSQL build with the tag pgx (pgx.go), and for another database add a file like that one:
 //
-//	docsdb -driver pgx -dsn postgres://localhost/docs -numbered
+//	go build -tags pgx ./cmd/docsdb
+//	./docsdb -driver pgx -dsn postgres://localhost/docs -postgres
+//
+// Ctrl-C or SIGTERM ends the program after the requests that have begun to arrive are answered.
 //
 // Wandler/Examples/DocsDbServer.lean has theorems about every run of this program, whatever the
 // database holds when it starts. Wandler/Examples/DocsDbNodes.lean has the same theorems about
@@ -23,6 +26,9 @@ import (
 	"encoding/binary"
 	"flag"
 	"log"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/iasakura/wandler"
 	"github.com/iasakura/wandler/examples/docsdb"
@@ -38,6 +44,10 @@ func main() {
 		fail("cannot listen on localhost:8080")
 		return
 	}
+	go func() {
+		waitForSignal()
+		tcp.CloseListener(l)
+	}()
 	wandler.Serve(l, docsdb.New(newToken, halt), wandler.Config{})
 }
 
@@ -65,6 +75,14 @@ func random() uint64 {
 	return binary.LittleEndian.Uint64(b[:])
 }
 
+// waitForSignal returns when the program is asked to end. Asked again, the program ends at once.
+func waitForSignal() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
+	<-c
+	signal.Stop(c)
+}
+
 // fail ends the program with a message.
 func fail(message string) {
 	log.Fatal(message)
@@ -83,7 +101,10 @@ func connect() {
 	driver := flag.String("driver", "", "the database/sql driver; without it, a database in memory")
 	dsn := flag.String("dsn", "", "the data source name for the driver")
 	table := flag.String("table", "kv", "the table")
-	numbered := flag.Bool("numbered", false, "parameters are written $1, $2 (PostgreSQL), not ?")
+	numbered := flag.Bool("numbered", false, "parameters are written $1, $2, not ?")
+	postgres := flag.Bool("postgres", false, "the database is PostgreSQL: lock the keys of a transaction. "+
+		"Servers that use one table must all have this flag, or none")
+	connections := flag.Int("connections", 20, "how many connections to the database may be open")
 	flag.Parse()
 	if *driver == "" {
 		m := store.NewMemory()
@@ -98,5 +119,13 @@ func connect() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	kv.Use(&store.SQL{DB: db, Table: *table, Numbered: *numbered})
+	// Without these, database/sql opens a connection for every transaction that runs, keeps two, and
+	// gets errors when the database has no more.
+	db.SetMaxOpenConns(*connections)
+	db.SetMaxIdleConns(*connections)
+	if *postgres {
+		kv.Use(&store.Postgres{DB: db, Table: *table})
+	} else {
+		kv.Use(&store.SQL{DB: db, Table: *table, Numbered: *numbered})
+	}
 }

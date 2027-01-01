@@ -10,7 +10,8 @@ holds across a crash of the server, because the database and the state of the mo
 at which the database commits the transaction (`App.Commits`): the action has the result
 `result`, and the model moves so that `Stores` holds of what the transaction wrote. If `Commit`
 fails, the action has the result `refused` and the model stays. `App.refuse` takes an action
-without a transaction.
+without a transaction. A handler that tries again after a `Commit` that failed has the rules of
+`Wandler/Kv/Retry.lean`.
 
 When `Commit` does not know, the transaction is in doubt, and the database may commit it later,
 at a step of another request or after a crash. So the proof leaves in the invariant what it

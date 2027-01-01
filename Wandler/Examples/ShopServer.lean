@@ -116,6 +116,18 @@ theorem wp_fail (message : GoString) :
   iapply HΦ; itrivial
 
 omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] in
+theorem wp_waitForSignal :
+    {{ (True : IProp GF) }} (App (Val (@! waitForSignal)) (Val #())) {{ RET #(); True }} := by
+  wp_start
+  iapply HΦ; itrivial
+
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] in
+theorem wp_waitForBalancers :
+    {{ (True : IProp GF) }} (App (Val (@! waitForBalancers)) (Val #())) {{ RET #(); True }} := by
+  wp_start
+  iapply HΦ; itrivial
+
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt] in
 /-- `halt` does not return. -/
 theorem halt_isStop : ⊢ examples.shop.isStop (GF := GF) (functions halt []) := by
   unfold examples.shop.isStop
@@ -169,8 +181,17 @@ theorem wp_main (configured : providerOf (nodeSettings GF) = provider) :
   wp_apply wp_setting
   rw [show (if nodeSettings GF (go!"provider") = [] then go!"localhost:8081"
     else nodeSettings GF (go!"provider")) = provider from configured]
+  ipersist l
+  wp_apply wandler.wp_NewHealth as %health #Hhealth
+  ipersist health
+  wp_apply wp_fork
+  · wp_apply wp_waitForSignal
+    wp_apply wandler.wp_Health_Stop $$ [$Hhealth]
+    wp_apply wp_waitForBalancers
+    wp_apply wandler.wp_CloseListener
+    ipureintro; simp
   wp_apply examples.shop.wp_New settings provider initial names (functions newToken [])
-    (functions halt []) $$ [] as %s #Hserver
+    (functions halt []) health $$ [] as %s #Hserver
   · iframe #
     isplit
     · iapply newToken_isTokenSource

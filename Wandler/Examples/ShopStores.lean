@@ -233,6 +233,7 @@ def Result.code : Result → Nat × Bytes × Option Order
   | .missing => (6, [], none)
   | .refused => (7, [], none)
   | .unavailable => (8, [], none)
+  | .healthy => (9, [], none)
 
 instance result_countable : Pos.Countable Result :=
   .ofInjective (fun result => Pos.Countable.encode result.code) fun s t h => by

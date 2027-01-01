@@ -88,8 +88,17 @@ theorem procedure_read {key : OrderKey} (method : request.method = ascii "GET")
   refine (routedProcedure_only (route := (routes provider)[3]'(by simp [routes]))
     routes_unambiguous path (by simp) ?_ ?_).trans ?_
   · simp [routes, Route.matches, Pattern.matches, PatternSegment.matches, method, nonempty]
-  · simp [routes, Route.matches, method, ascii]
+  · simp [routes, Route.matches, Pattern.matches, method, ascii]
   · simp [routes, Pattern.values, segmentOf, Param.values]
+
+theorem procedure_health (method : request.method = ascii "GET")
+    (path : request.pathSegments = some [ascii "healthz"]) :
+    routedProcedure (routes provider) request = actOnce .health := by
+  refine (routedProcedure_only (route := (routes provider)[4]'(by simp [routes]))
+    routes_unambiguous path (by simp) ?_ ?_).trans ?_
+  · simp [routes, Route.matches, Pattern.matches, PatternSegment.matches, method]
+  · simp [routes, Route.matches, Pattern.matches, method, ascii]
+  · simp [routes]
 
 /-- What a request may ask for. Whatever it does, it does with the user name, the password, the token
 and the amount that came with it. -/
@@ -108,6 +117,7 @@ def Asks (request : Request) : Action → Prop
   | .read token key =>
     request.method = ascii "GET" ∧ request.pathSegments = some [ascii "orders", key] ∧
       tokenOf request = token ∧ IsKey key
+  | .health => request.method = ascii "GET" ∧ request.pathSegments = some [ascii "healthz"]
 
 /-- The responses to a request that takes no action. -/
 def TakesNoAction (response : Response) : Prop :=
@@ -131,7 +141,7 @@ theorem procedure_cases (provider : Bytes) (request : Request) :
     ⟨route, mem, values, ⟨method, segments, path, hmatch, rfl⟩, does⟩ | ⟨response, isMux, does⟩
   · rw [does]
     simp only [routes, List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with rfl | rfl | rfl | rfl
+    rcases mem with rfl | rfl | rfl | rfl | rfl
     · obtain ⟨user, rfl, -, value⟩ := Pattern.matches_constant_named hmatch
       dsimp only; rw [value]
       exact .once ⟨method, path, rfl⟩ (by simp) (by simp)
@@ -139,6 +149,8 @@ theorem procedure_cases (provider : Bytes) (request : Request) :
       split
       · exact .respond (.inl rfl)
       · exact .once ⟨method, by rw [path, Pattern.matches_constant hmatch], rfl⟩ (by simp) (by simp)
+    rotate_left 2
+    · exact .once ⟨method, by rw [path, Pattern.matches_constant hmatch]⟩ (by simp) (by simp)
     all_goals
       obtain ⟨key, rfl, nonempty, value⟩ := Pattern.matches_constant_named hmatch
       dsimp only [withToken]; rw [value]

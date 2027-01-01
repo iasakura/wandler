@@ -17,8 +17,12 @@
 //	driver         the database/sql driver; without it, a database in memory
 //	dsn            the data source name for the driver
 //	table          the table; kv if it is not set
-//	numbered       true if parameters are written $1, $2 (PostgreSQL), not ?
+//	numbered       true if parameters are written $1, $2, not ?
+//	postgres       true if the database is PostgreSQL: lock the keys of a transaction. Servers that use one
+//	               table must all have this setting, or none
 //	connections    how many connections to the database may be open; 20 if it is not set
+//	drain          on SIGTERM, how long to answer 503 to GET /healthz before the listener closes, such as
+//	               10s; 0s if it is not set
 //
 // With a driver the data are in a table of a database/sql database, which must exist and be filled
 // (kv/store says how, and what the database has to be). The driver has to be linked in: for PostgreSQL
@@ -26,10 +30,15 @@
 // same provider:
 //
 //	go build -tags pgx ./cmd/shop
-//	./shop -driver=pgx -dsn=postgres://localhost/shop -numbered=true -listen=localhost:8080
-//	./shop -driver=pgx -dsn=postgres://localhost/shop -numbered=true -listen=localhost:8082
+//	./shop -driver=pgx -dsn=postgres://localhost/shop -postgres=true -listen=localhost:8080
+//	./shop -driver=pgx -dsn=postgres://localhost/shop -postgres=true -listen=localhost:8082
 //
 // scripts/demo-shop.sh does this, and kills and restarts a server while it waits for the provider.
+//
+// A load balancer asks GET /healthz whether to send requests to a server. On SIGTERM the server answers
+// 503 there, goes on for the time drain, closes its listener, answers the requests that have begun
+// to arrive, and ends. Set drain to more than the time in which the load balancer notices the 503.
+// scripts/update-shop.sh restarts two servers one after the other in this way, under load.
 //
 // Wandler/Examples/ShopGuarantees.lean has theorems about every run of these servers.
 package main
@@ -40,9 +49,12 @@ import (
 	"encoding/binary"
 	"log"
 	"os"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/iasakura/wandler"
 	"github.com/iasakura/wandler/examples/shop"
@@ -61,7 +73,14 @@ func main() {
 		return
 	}
 	provider := setting("provider", "localhost:8081")
-	wandler.Serve(l, shop.New(provider, newToken, halt), wandler.Config{})
+	health := wandler.NewHealth()
+	go func() {
+		waitForSignal()
+		health.Stop()
+		waitForBalancers()
+		tcp.CloseListener(l)
+	}()
+	wandler.Serve(l, shop.New(provider, newToken, halt, health), wandler.Config{})
 }
 
 // setting returns the setting name, or otherwise if it is not set.
@@ -97,6 +116,22 @@ func random() uint64 {
 	return binary.LittleEndian.Uint64(b[:])
 }
 
+// waitForSignal returns when the program is asked to end. Asked again, the program ends at once.
+func waitForSignal() {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
+	<-c
+	signal.Stop(c)
+}
+
+// drain is the setting drain. Only connect writes it, before main starts the goroutine that reads it.
+var drain time.Duration
+
+// waitForBalancers returns when the load balancers have noticed that the server is about to end.
+func waitForBalancers() {
+	time.Sleep(drain)
+}
+
 // fail ends the program with a message.
 func fail(message string) {
 	log.Fatal(message)
@@ -112,9 +147,14 @@ func halt() {
 // connect tells package kv which database to use, before any transaction. In the model it does nothing:
 // the model has one database, which holds anything when the program starts.
 func connect() {
-	names := []string{"listen", "provider", "driver", "dsn", "table", "numbered", "connections"}
+	names := []string{"listen", "provider", "driver", "dsn", "table", "numbered", "postgres", "connections", "drain"}
 	if argument, found := unknown(os.Args[1:], names); found {
 		log.Fatalf("%q is not an argument of this program: write -name=value, with a name of %q", argument, names)
+	}
+	var err error
+	drain, err = time.ParseDuration(setting("drain", "0s"))
+	if err != nil {
+		log.Fatal("drain: ", err)
 	}
 	driver := settings.Get("driver")
 	if driver == "" {
@@ -130,6 +170,10 @@ func connect() {
 	if err != nil {
 		log.Fatal("numbered: ", err)
 	}
+	postgres, err := strconv.ParseBool(setting("postgres", "false"))
+	if err != nil {
+		log.Fatal("postgres: ", err)
+	}
 	connections, err := strconv.Atoi(setting("connections", "20"))
 	if err != nil {
 		log.Fatal("connections: ", err)
@@ -142,7 +186,12 @@ func connect() {
 	// gets errors when the database has no more.
 	db.SetMaxOpenConns(connections)
 	db.SetMaxIdleConns(connections)
-	kv.Use(&store.SQL{DB: db, Table: setting("table", "kv"), Numbered: numbered})
+	table := setting("table", "kv")
+	if postgres {
+		kv.Use(&store.Postgres{DB: db, Table: table})
+	} else {
+		kv.Use(&store.SQL{DB: db, Table: table, Numbered: numbered})
+	}
 }
 
 // unknown returns an argument that does not set one of names, if there is one. Package settings would

@@ -636,6 +636,46 @@ theorem serveOrder_does (s : Loc) :
   iframe
   ipureintro; exact response_valid _ fun _ h => nomatch h
 
+/-- `serveHealth` answers 200 or 503, as `Serving` says. The model allows both. -/
+theorem serveHealth_does (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop -∗
+      isServer settings provider initial names s -∗
+      (app settings provider initial).does names.app
+        (methods (go.GoType.PointerType Server.ty) go!"serveHealth" #s)
+        fun _ _ => Shop.actOnce .health := by
+  iintro #Hpkg #Hserver
+  unfold App.does isServer
+  iNamed Hserver
+  iStructNamed Hs
+  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
+  wp_method_call
+  wp_call
+  wp_auto
+  wp_apply wandler.wp_Health_Serving $$ [$Hhealth] as %serving _
+  cases serving with
+  | false =>
+    wp_auto
+    unfold Shop.actOnce Shop.act
+    iapply wp_fupd
+    wp_apply wp_unavailable $$ [$Hw] as Hw
+    imod App.refuseOwn names (Shop.Stores settings) requestId _ _ .unavailable
+      (fun _ => .unavailable) $$ Hdb Hcalls Happ Hleft with Hleft
+    imodintro
+    iapply HΦ $$ %Shop.Result.unavailable.response
+    iframe
+    ipureintro; decide
+  | true =>
+    wp_auto
+    unfold Shop.actOnce Shop.act
+    iapply wp_fupd
+    wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
+    imod App.refuseOwn names (Shop.Stores settings) requestId _ _ .healthy
+      (fun _ => .health) $$ Hdb Hcalls Happ Hleft with Hleft
+    imodintro
+    iapply HΦ $$ %Shop.Result.healthy.response
+    iframe
+    ipureintro; decide
+
 /-! ## The server -/
 
 /-- Each function does what the model says of its route. -/
@@ -659,6 +699,9 @@ theorem serverRoutes_do (s : Loc) :
   iapply BigSepL.bigSepL_cons.2
   isplitl []
   · iapply serveRead_does settings provider initial names s $$ Hpkg Hserver
+  iapply BigSepL.bigSepL_cons.2
+  isplitl []
+  · iapply serveHealth_does settings provider initial names s $$ Hpkg Hserver
   iapply BigSepL.bigSepL_nil.2
   iempintro
 
@@ -693,15 +736,15 @@ theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) :
 
 /-- `New` makes a server for a database that holds the state of the model. Its provider is the
 server to which the model makes its calls. -/
-theorem wp_New (newToken stop : GoFunc) :
+theorem wp_New (newToken stop : GoFunc) (health : Loc) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
-        examples.docs.isTokenSource newToken ∗ isStop stop ∗
+        examples.docs.isTokenSource newToken ∗ isStop stop ∗ wandler.isHealth health ∗
         (app settings provider initial).isApp names.app ∗ callsInv Shop.State names ∗
         inDatabase settings provider initial names }}
-      (App (App (App (Val (@! New)) (Val #(provider : GoString))) (Val #newToken))
-        (Val #stop))
+      (App (App (App (App (Val (@! New)) (Val #(provider : GoString)))
+        (Val #newToken)) (Val #stop)) (Val #health))
     {{ (s : Loc), RET #s; isServer settings provider initial names s }} := by
-  wp_start as ⟨#HnewToken, #Hstop, #Happ, #Hcalls, #Hdb⟩
+  wp_start as ⟨#HnewToken, #Hstop, #Hhealth, #Happ, #Hcalls, #Hdb⟩
   wp_auto
   iapply wp_fupd
   wp_apply wandler.wp_NewMux as %m Hmux
@@ -721,6 +764,9 @@ theorem wp_New (newToken stop : GoFunc) :
   wp_apply wandler.wp_Mux_Handle m _ go!"/orders/{key}"
     ⟨go!"GET", [.constant go!"orders", .named go!"key"],
       methods (go.GoType.PointerType Server.ty) go!"serveRead" #server⟩
+    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
+  wp_apply wandler.wp_Mux_Handle m _ go!"/healthz" ⟨go!"GET", [.constant go!"healthz"],
+    methods (go.GoType.PointerType Server.ty) go!"serveHealth" #server⟩
     rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
   have fold {routes : List (Route GoFunc)}
       (h : routes = (serverRoutes (GF := GF) provider server).map (Route.map (·.1))) :

@@ -33,6 +33,7 @@ noncomputable instance Server_typed_pointsto :
     "provider" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"provider" l) v.provider' dq ∗
     "newToken" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"newToken" l) v.newToken' dq ∗
     "stop" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"stop" l) v.stop' dq ∗
+    "health" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"health" l) v.health' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
   typedPointstoDef_timeless := by solve_typed_pointsto_timeless
@@ -103,6 +104,22 @@ noncomputable instance Server_access_store_stop (l : Loc) (v : github_com.iasaku
       (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"stop" l) v.stop' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"stop" l) stop' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with stop' := stop' } : github_com.iasakura.wandler.examples.shop.Server) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Server_access_load_health (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Server) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"health" l) v.health' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"health" l) v.health' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Server_access_store_health (l : Loc) (v : github_com.iasakura.wandler.examples.shop.Server) (health' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"health" l) v.health' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.shop.Server go!"health" l) health' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with health' := health' } : github_com.iasakura.wandler.examples.shop.Server) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

@@ -45,6 +45,26 @@ noncomputable def h2Conn.ty [GooseExts] [GoGlobalContext] : go.GoType :=
 
 attribute [irreducible] h2Conn.ty
 
+noncomputable def Health.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler.Health" [])
+
+attribute [irreducible] Health.ty
+
+noncomputable def answerReader.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler.answerReader" [])
+
+attribute [irreducible] answerReader.ty
+
+noncomputable def AskConfig.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler.AskConfig" [])
+
+attribute [irreducible] AskConfig.ty
+
+noncomputable def Answer.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler.Answer" [])
+
+attribute [irreducible] Answer.ty
+
 noncomputable def Field.ty [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.Named go!"github.com/iasakura/wandler.Field" [])
 
@@ -152,6 +172,9 @@ attribute [irreducible] ResponseWriter.ty
 
 @[reducible] noncomputable def closed [GooseExts] [GoGlobalContext] : val :=
   #(W64 3)
+
+@[reducible] noncomputable def defaultAskSeconds [GooseExts] [GoGlobalContext] : val :=
+  #(W64 60)
 
 /-- undecided: a prefix of a request -/
 @[reducible] noncomputable def needMore [GooseExts] [GoGlobalContext] : val :=
@@ -315,6 +338,33 @@ noncomputable def isH2Trailer [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def h2ResponseFields [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.h2ResponseFields"
+
+noncomputable def NewHealth [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.NewHealth"
+
+noncomputable def parseAnswerHead [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.parseAnswerHead"
+
+noncomputable def parseStatusLine [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.parseStatusLine"
+
+noncomputable def otherFields [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.otherFields"
+
+noncomputable def Ask [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.Ask"
+
+noncomputable def connect [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.connect"
+
+noncomputable def askOn [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.askOn"
+
+noncomputable def isAskable [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.isAskable"
+
+noncomputable def renderRequest [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.renderRequest"
 
 noncomputable def AskLine [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.AskLine"
@@ -725,6 +775,104 @@ noncomputable instance equals_unfold_h2Conn [GooseExts] [GoGlobalContext] :
 
 @[reducible] noncomputable def h2Conn.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.StructType h2Conn.fields)
+
+structure Health [GooseExts] where
+  mk ::
+  mu' : _root_.Perennial.sync.Mutex
+  stopping' : Bool
+
+noncomputable instance Health.zero_val [GooseExts] : ZeroVal Health :=
+  ⟨Health.mk zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def Health.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"mu" _root_.Perennial.sync.Mutex.ty),
+(go.field_decl.FieldDecl go!"stopping" go.bool)]
+
+@[irreducible] noncomputable def Health.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  Health.fieldsUnsealed
+
+noncomputable instance equals_unfold_Health [GooseExts] [GoGlobalContext] :
+    EqualsUnfold Health.fields Health.fieldsUnsealed :=
+  ⟨by unfold Health.fields; rfl⟩
+
+@[reducible] noncomputable def Health.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType Health.fields)
+
+structure answerReader [GooseExts] where
+  mk ::
+  conn' : w64
+  buf' : GoSlice
+  left' : w64
+
+noncomputable instance answerReader.zero_val [GooseExts] : ZeroVal answerReader :=
+  ⟨answerReader.mk zeroValDef zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def answerReader.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"conn" go.uint64),
+(go.field_decl.FieldDecl go!"buf" (go.GoType.SliceType go.byte)),
+(go.field_decl.FieldDecl go!"left" go.uint64)]
+
+@[irreducible] noncomputable def answerReader.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  answerReader.fieldsUnsealed
+
+noncomputable instance equals_unfold_answerReader [GooseExts] [GoGlobalContext] :
+    EqualsUnfold answerReader.fields answerReader.fieldsUnsealed :=
+  ⟨by unfold answerReader.fields; rfl⟩
+
+@[reducible] noncomputable def answerReader.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType answerReader.fields)
+
+structure AskConfig [GooseExts] where
+  mk ::
+  TLS' : Bool
+  MaxHead' : w64
+  MaxBody' : w64
+  MaxOverhead' : w64
+  Seconds' : w64
+
+noncomputable instance AskConfig.zero_val [GooseExts] : ZeroVal AskConfig :=
+  ⟨AskConfig.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def AskConfig.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"TLS" go.bool),
+(go.field_decl.FieldDecl go!"MaxHead" go.uint64),
+(go.field_decl.FieldDecl go!"MaxBody" go.uint64),
+(go.field_decl.FieldDecl go!"MaxOverhead" go.uint64),
+(go.field_decl.FieldDecl go!"Seconds" go.uint64)]
+
+@[irreducible] noncomputable def AskConfig.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  AskConfig.fieldsUnsealed
+
+noncomputable instance equals_unfold_AskConfig [GooseExts] [GoGlobalContext] :
+    EqualsUnfold AskConfig.fields AskConfig.fieldsUnsealed :=
+  ⟨by unfold AskConfig.fields; rfl⟩
+
+@[reducible] noncomputable def AskConfig.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType AskConfig.fields)
+
+structure Answer [GooseExts] where
+  mk ::
+  Status' : w64
+  Fields' : GoSlice
+  Body' : GoString
+
+noncomputable instance Answer.zero_val [GooseExts] : ZeroVal Answer :=
+  ⟨Answer.mk zeroValDef zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def Answer.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"Status" go.uint64),
+(go.field_decl.FieldDecl go!"Fields" (go.GoType.SliceType Field.ty)),
+(go.field_decl.FieldDecl go!"Body" go.string)]
+
+@[irreducible] noncomputable def Answer.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  Answer.fieldsUnsealed
+
+noncomputable instance equals_unfold_Answer [GooseExts] [GoGlobalContext] :
+    EqualsUnfold Answer.fields Answer.fieldsUnsealed :=
+  ⟨by unfold Answer.fields; rfl⟩
+
+@[reducible] noncomputable def Answer.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType Answer.fields)
 
 structure Field [GooseExts] where
   mk ::

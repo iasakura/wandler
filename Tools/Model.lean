@@ -10,6 +10,10 @@ It reads one query per line, with byte strings in hex, and answers each on one l
 * `render <now> <status> <name>:<value>,... <body> <closing> <head>`: `invalid` if a handler may not
   give the response, or its bytes at the time `<now>`, in answer to a `HEAD` request if `<head>` is
   `true`
+* `answer <method> <bytes>`: `none`, or `some <status> <name>:<value>,... <body>`: the response to a
+  request with this method, in what came back on a connection (`readAnswer`)
+* `ask <address> <method> <target> <name>:<value>,... <body>`: `invalid` if a program may not send this
+  request to the server at the address, or its bytes
 * `segments <target>`: `none`, or `some <segment>,...`
 * `query <target>` and `form <Content-Type> <body>`: `none`, or `some <name>:<value>,...`
 * `route <method>:<pattern>,... <method> <target>`: `invalid` if a `Mux` may not have these routes, or
@@ -34,13 +38,22 @@ It reads one query per line, with byte strings in hex, and answers each on one l
   a `;` between them: `req <connection> <stream> <method> <target> <name>:<value>,... <body> <proto>`,
   `bad <connection> <stream> <status>`, `resp <connection> <stream> <status> <name>:<value>,... <body>`,
   and `junk <connection>` if the server has sent what it may not send
+* `kv <step> ...`: whether the steps explain the history of a database that held nothing at first
+  (`Replay.run`): `explained <number of calls>`, or `refused <number of steps before the one that the
+  model does not have>`. A step is `settle:<position>`, or a call: `get:<start>:<finish>:<binding>`,
+  `get-failed:<start>:<finish>:<binding>`, or `committed`, `failed` or `unknown` with
+  `:<start>:<finish>:<read>,...:<write>,...`. A binding, a read and a write have a table, a key and a
+  value with a slash between them. `<finish>` is `-` for a call that did not return, and the value is
+  `-` for no value
 -/
+import Wandler.Http.Answer
 import Wandler.Http.Message
 import Wandler.Http.H2.DatedSection
 import Wandler.Http.H2.Run
 import Wandler.Http.H2.Step
 import Wandler.Http.Hpack.Decode
 import Wandler.Http.RoutesFacts
+import Wandler.Kv.Replay
 
 open Wandler
 
@@ -198,10 +211,66 @@ where
     | none | some 0 => byDefault
     | some n => n
 
+/-- `readAnswer`. -/
+def answerAnswer (method received : Bytes) : String :=
+  match readAnswer method received with
+  | none => "none"
+  | some response =>
+    s!"some {response.status} {writeFields response.fields} {toHex response.body}"
+
+/-- `Request.asSent`, as bytes. -/
+def answerAsk (address : Bytes) (request : Request) : String :=
+  if request.Askable address then toHex (request.asSent address).bytes else "invalid"
+
+def readBinding (s : String) : Option (Replay.Key × Option Bytes) :=
+  match s.splitOn "/" with
+  | [table, key, value] =>
+    some ((ofHex table.toList, ofHex key.toList), if value = "-" then none else some (ofHex value.toList))
+  | _ => none
+
+def readBindings (s : String) : Option (List (Replay.Key × Option Bytes)) :=
+  if s.isEmpty then some [] else (s.splitOn ",").mapM readBinding
+
+def readKvStep (s : String) : Option Replay.Step := do
+  let timed (start finish : String) (call : Replay.Call) : Option Replay.Step := do
+    let start ← start.toNat?
+    let finish ← if finish = "-" then some none else finish.toNat?.map some
+    some (.call { start, finish, call })
+  match s.splitOn ":" with
+  | ["settle", position] => position.toNat?.map .settle
+  | ["get", start, finish, binding] =>
+    let (key, seen) ← readBinding binding
+    timed start finish (.get key seen)
+  | ["get-failed", start, finish, binding] =>
+    let (key, _) ← readBinding binding
+    timed start finish (.getFailed key)
+  | [kind, start, finish, reads, writes] =>
+    let txn : Replay.Txn := { reads := ← readBindings reads, writes := ← readBindings writes }
+    match kind with
+    | "committed" => timed start finish (.committed txn)
+    | "failed" => timed start finish (.failed txn)
+    | "unknown" => timed start finish (.unknown txn)
+    | _ => none
+  | _ => none
+
+def answerKv (steps : List String) : String :=
+  match steps.mapM readKvStep with
+  | none => "?"
+  | some steps =>
+    match Replay.run {} steps with
+    | .ok _ => s!"explained {(Replay.callsOf steps).length}"
+    | .error left => s!"refused {steps.length - 1 - left}"
+
 def answer (line : String) : String :=
   let words := line.splitOn " "
   if ["segments", "query", "form"].contains (words.headD "") then
     answerUrl (words.headD "") (words.tail.map fun word => ofHex word.toList)
+  else if let ["answer", method, received] := words then
+    answerAnswer (ofHex method.toList) (ofHex received.toList)
+  else if let ["ask", address, method, target, fields, body] := words then
+    answerAsk (ofHex address.toList)
+      { method := ofHex method.toList, target := ofHex target.toList
+        fields := readFields fields.toList, body := ofHex body.toList }
   else if let ["route", routes, method, target] := words then answerRoute routes method target
   else if let "hpack" :: maxList :: blocks := words then
     " ".intercalate (answerHpack (maxList.toNat?.getD 0) ⟨[], Hpack.maxTable⟩ blocks)
@@ -217,6 +286,7 @@ def answer (line : String) : String :=
   else if let ["h2-response", now, status, fields, body] := words then
     writeFields (H2.datedSection (now.toNat?.getD 0)
       ⟨status.toNat?.getD 0, readFields fields.toList, ofHex body.toList⟩)
+  else if let "kv" :: steps := words then answerKv (steps.filter (!·.isEmpty))
   else if let "h2-history" :: head :: body :: events := words then
     answerH2History ⟨head.toNat?.getD 0, body.toNat?.getD 0, 0⟩ events
   else match words.map String.toList with

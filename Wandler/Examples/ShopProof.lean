@@ -15,6 +15,7 @@ module
 public import Wandler.App.Mux
 public import Wandler.Examples.DocsProof
 public import Wandler.Examples.ShopTransactions
+public import Wandler.Proof.Health
 public import Wandler.Service.Kv
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.shop
 
@@ -67,7 +68,8 @@ def serverRoutes (s : Loc) :
     List (Route (GoFunc × RouteProcedure (CallAction Shop.Action) (CallResult Shop.Result))) :=
   let method (name : GoString) : GoFunc := methods (go.GoType.PointerType Server.ty) name #s
   List.zipWith (fun f route => route.map (f, ·))
-    [method go!"serveLogin", method go!"serveLogout", method go!"serveOrder", method go!"serveRead"]
+    [method go!"serveLogin", method go!"serveLogout", method go!"serveOrder", method go!"serveRead",
+      method go!"serveHealth"]
     (Shop.routes provider)
 
 /-- `s` is a server for the model whose state is in the database. -/
@@ -77,6 +79,7 @@ def isServer (s : Loc) : IProp GF :=
     "%Hprovider" ∷ ⌜server.provider' = provider⌝ ∗
     "#HnewToken" ∷ examples.docs.isTokenSource server.newToken' ∗
     "#Hstop" ∷ isStop server.stop' ∗
+    "#Hhealth" ∷ wandler.isHealth server.health' ∗
     "#Hmux" ∷ wandler.isMux server.mux' ((serverRoutes (GF := GF) provider s).map
       (Route.map (·.1))) ∗
     "#Happ" ∷ (app settings provider initial).isApp names.app ∗
