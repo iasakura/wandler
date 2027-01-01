@@ -148,7 +148,6 @@ theorem request_supported : Supported request where
   host := ⟨ascii "example.org", by decide, (isHostPort_iff _).1 (by decide)⟩
   noBracket := by decide
   body := by decide
-  notHead := by decide
 
 -- With a field of HTTP/1.1, with a name in upper case, with a wrong length, or with a `host` that
 -- is not the authority, a message is no request.
@@ -167,17 +166,18 @@ theorem request_supported : Supported request where
 /-- A response without content. -/
 def responseFields : List Field := [field ":status" "200", field "content-length" "0"]
 
-theorem responseFields_isResponse : IsResponse responseFields [] ⟨200, [], []⟩ := by
-  have h := @IsResponse.response responseFields [field "content-length" "0"] 200 []
+theorem responseFields_isResponse :
+    IsResponse (ascii "GET") responseFields [] ⟨200, [], []⟩ := by
+  have h := @IsResponse.response (ascii "GET") responseFields [field "content-length" "0"] 200 []
     ⟨ascii "200", rfl, rfl, by decide, by decide⟩ (by decide) (by decide) (by decide) (by decide)
-    (by decide)
+    (by decide) (by decide)
   exact h
 
 /-! The functions `readRequest` and `readResponse` compute the relations (`readRequest_iff`,
 `readResponse_iff`), so these lines are about `IsRequest`, `Supported` and `IsResponse`. -/
 
 #guard readRequest requestFields [] = some request
-#guard readResponse responseFields [] = some ⟨200, [], []⟩
+#guard readResponse (ascii "GET") responseFields [] = some ⟨200, [], []⟩
 
 /-- The fields of a request for `path`, with an authority and other fields. -/
 def asks (method path : String) (authority : Option String) (regular : List Field) :
@@ -215,18 +215,49 @@ def asks (method path : String) (authority : Option String) (regular : List Fiel
 -- 8.1.1: a wrong `content-length`.
 #guard readRequest (asks "POST" "/" (some "example.org") [field "content-length" "3"])
   (ascii "hi") = none
--- What HTTP/2 allows and Wandler refuses (`Supported`): no host, a host in brackets, and HEAD.
+-- What HTTP/2 allows and Wandler refuses (`Supported`): no host, and a host in brackets.
 #guard readRequest (asks "GET" "/" none []) [] = none
 #guard readRequest (asks "GET" "/" (some "[::1]") []) [] = none
-#guard readRequest (asks "HEAD" "/" (some "example.org") []) [] = none
+-- HEAD is a request as any other.
+#guard readRequest (asks "HEAD" "/" (some "example.org") []) [] =
+  some ⟨ascii "HEAD", ascii "/", [field "host" "example.org"], [], ascii "HTTP/2.0"⟩
 
 -- 8.3.2: a response without ":status", with a status that is not final, and with ":status" after
 -- a regular field.
-#guard readResponse [field "content-length" "0"] [] = none
-#guard readResponse [field ":status" "100"] [] = none
-#guard readResponse [field ":status" "200", field ":status" "200"] [] = none
-#guard readResponse [field ":status" "200", field "content-length" "2"] (ascii "hi") =
+#guard readResponse (ascii "GET") [field "content-length" "0"] [] = none
+#guard readResponse (ascii "GET") [field ":status" "100"] [] = none
+#guard readResponse (ascii "GET") [field ":status" "200", field ":status" "200"] [] = none
+#guard readResponse (ascii "GET") [field ":status" "200", field "content-length" "2"]
+    (ascii "hi") =
   some ⟨200, [], ascii "hi"⟩
+-- 8.1.1: content of another length than `content-length` says.
+#guard readResponse (ascii "GET") [field ":status" "200", field "content-length" "2"] [] = none
+
+-- 8.1.1: a response that is defined to have no content has none: the statuses 204 and 304, and
+-- the response to HEAD. RFC 9110, 8.6: a 204 has no `content-length`.
+#guard readResponse (ascii "GET") [field ":status" "204"] [] = some ⟨204, [], []⟩
+#guard readResponse (ascii "GET") [field ":status" "204"] (ascii "x") = none
+#guard readResponse (ascii "GET") [field ":status" "204", field "content-length" "0"] [] = none
+#guard readResponse (ascii "GET") [field ":status" "304", field "etag" "x"] [] =
+  some ⟨304, [field "etag" "x"], []⟩
+#guard readResponse (ascii "GET") [field ":status" "304"] (ascii "x") = none
+-- The response to HEAD is the response to GET without its content: `content-length` is the
+-- length of the content that is not sent.
+#guard readResponse (ascii "HEAD") [field ":status" "200", field "content-length" "2"] [] =
+  some ⟨200, [], []⟩
+#guard readResponse (ascii "HEAD") [field ":status" "200", field "content-length" "2"]
+  (ascii "hi") = none
+
+-- What Wandler writes for a response with the status 204 or 304 has no `content-length`.
+#guard responseSection ⟨204, [], []⟩ = [field ":status" "204"]
+#guard responseSection ⟨304, [field "ETag" "x"], []⟩ = [field ":status" "304", field "etag" "x"]
+-- What Wandler writes is read as what a client gets of the response
+-- (`isResponse_responseSection`): for HEAD, the response without its content.
+#guard readResponse (ascii "HEAD") (responseSection ⟨200, [field "etag" "x"], ascii "hello"⟩) [] =
+  some ⟨200, [field "etag" "x"], []⟩
+#guard readResponse (ascii "GET") (responseSection ⟨200, [field "etag" "x"], ascii "hello"⟩)
+    (ascii "hello") =
+  some ⟨200, [field "etag" "x"], ascii "hello"⟩
 
 #guard responseSection ⟨200, [field "Set-Cookie" "a=1"], ascii "hi"⟩ =
   [field ":status" "200", field "content-length" "2", field "set-cookie" "a=1"]
@@ -260,7 +291,8 @@ example :
     ⟨requestFields_isRequest, request_supported⟩, ?_⟩
   refine ⟨_, Sends.settings, ?_⟩
   refine ⟨_, Sends.responseWithoutContent (fields := responseFields) (encoder := ())
-    (stream := ⟨.ended, .none, 65535⟩) rfl rfl rfl (.inl rfl) rfl responseFields_isResponse, ?_⟩
+    (stream := ⟨.ended (ascii "GET"), .none, 65535⟩) rfl rfl rfl trivial rfl
+    responseFields_isResponse, ?_⟩
   exact ⟨by decide, rfl⟩
 
 /-! ## Octets as a history -/
@@ -321,7 +353,7 @@ example :
   exact ⟨_, sendRaw_of_sends toy_unique (sending := none) responseFrame
     ⟨⟨by decide, by decide, trivial, fun _ h => nomatch h⟩, by decide⟩ rfl
     (Sends.responseWithoutContent (fields := responseFields) (encoder := ())
-      (stream := ⟨.ended, .none, 65535⟩) rfl rfl rfl (.inl rfl) (.inr ⟨rfl, rfl⟩)
+      (stream := ⟨.ended (ascii "GET"), .none, 65535⟩) rfl rfl rfl trivial (.inr ⟨rfl, rfl⟩)
       responseFields_isResponse)⟩
 
 end Wandler.H2.Tests
