@@ -13,7 +13,8 @@ module
 
 public import Wandler.App.JobFacts
 public import Wandler.Examples.Shop
-public import Wandler.Json.Agree
+public import Wandler.Http.UrlFacts
+public import Wandler.Json.EncodeFacts
 
 @[expose] public section
 
@@ -586,29 +587,43 @@ end steps
 theorem outcomeOf_iff {response : Response} {outcome : Outcome} :
     outcomeOf response = some outcome ↔
       (response.status = 200 ∨ response.status = 201) ∧
-        Json.IsText 128 response.body outcome.json := by
-  rw [← Json.parse_eq_some]
+        ∃ members : List (Bytes × Json), Json.IsText 128 response.body (.object members) ∧
+          (ascii "state", .string outcome.text) ∈ members := by
   unfold outcomeOf
   by_cases status : response.status = 200 ∨ response.status = 201
   rotate_left
   · simp [status]
   simp only [status, ite_true, true_and]
-  cases Json.parse 128 response.body with
-  | none => simp
-  | some answer =>
-    have differ : Outcome.paid.json ≠ Outcome.declined.json := by decide
-    simp only [Option.some.injEq]
-    by_cases paid : answer = Outcome.paid.json
-    · subst paid
-      cases outcome with
-      | paid => simp
-      | declined => simp [differ]
-    by_cases declined : answer = Outcome.declined.json
-    · subst declined
-      cases outcome with
-      | paid => simp [differ.symm]
-      | declined => simp [differ.symm]
-    · cases outcome <;> simp [paid, declined]
+  have says (state : Option Bytes) :
+      (match state with
+        | some state =>
+          if state = Outcome.paid.text then some Outcome.paid
+          else if state = Outcome.declined.text then some .declined
+          else none
+        | none => none) = some outcome ↔ state = some outcome.text := by
+    have differ : Outcome.paid.text ≠ Outcome.declined.text := by decide
+    cases state with
+    | none => simp
+    | some state =>
+      by_cases paid : state = Outcome.paid.text
+      · subst paid; cases outcome <;> simp [differ]
+      by_cases declined : state = Outcome.declined.text
+      · subst declined; cases outcome <;> simp [differ.symm]
+      · cases outcome <;> simp [paid, declined]
+  refine (says _).trans ⟨fun found => ?_, fun ⟨members, isText, member⟩ => ?_⟩
+  · obtain ⟨value, found, isString⟩ := Option.bind_eq_some_iff.1 found
+    obtain ⟨answer, parsed, found⟩ := Option.bind_eq_some_iff.1 found
+    have isText := Json.parse_eq_some.1 parsed
+    cases answer with
+    | object members =>
+      cases value with
+      | string text =>
+        cases isString
+        exact ⟨members, isText, isText.lookup_iff.1 found⟩
+      | _ => cases isString
+    | _ => cases found
+  · rw [Json.parse_eq_some.2 isText, Option.bind_some, isText.lookup_iff.2 member]
+    rfl
 
 section runs
 variable {settings : Settings} {provider : Provider} {initial : State}

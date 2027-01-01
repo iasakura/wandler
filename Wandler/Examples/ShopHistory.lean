@@ -12,7 +12,8 @@ crashes and restarts, if it is proved that they are of one run of the model (`Se
   `other_tenants_change_nothing` in `Wandler/Examples/ShopTenants.lean`.
 * One key is one order: `one_amount`, `one_outcome`, `placed_order_stays`, `settled_order_stays`,
   `settled_put_stays`.
-* The provider: `charges_are_for_orders`, `charges_differ`, `settled_by_provider`.
+* The provider: `charges_are_for_orders`, `charges_differ`, `settled_by_provider`. Every order can be
+  sent to it: `chargeRequest_askable`.
 
 All are about safety: a shop that answers nobody satisfies them. To read them, read
 `Wandler/Examples/Shop.lean`, the first section here, and the statements. A run that shows that they
@@ -1092,7 +1093,8 @@ end orders
 
 /-! ## The provider -/
 
-/-- The request to charge the order `key` of `tenant`, as the provider gets it:
+/-- The request to charge the order `key` of `tenant`, as the provider gets it, where `TENANT` is the name
+with `%XX` for what a path cannot have:
 
     PUT /charges/TENANT/KEY HTTP/1.1
     host: ADDRESS
@@ -1105,7 +1107,7 @@ end orders
 def chargeAsSent (provider : Provider) (tenant : TenantName) (key : OrderKey) (amount : Amount) :
     Request where
   method := ascii "PUT"
-  target := ascii "/charges/" ++ tenant ++ ascii "/" ++ key
+  target := encodePath [ascii "charges", tenant, key]
   fields := [⟨ascii "host", provider.address⟩,
     ⟨ascii "authorization", ascii "Bearer " ++ provider.key⟩,
     ⟨ascii "content-type", ascii "application/json"⟩,
@@ -1123,12 +1125,25 @@ structure IsCharge (provider : Provider) (tenant : TenantName) (key : OrderKey) 
 
 /-- `received`, all that came back from the provider on a connection, has a whole HTTP response to a `PUT`
 in it, as RFC 9112 says, and that says `outcome`: its status is 200 or 201, and its body is a JSON text, as
-RFC 8259 says, for the object `{"state":"paid"}`, or `{"state":"declined"}`. The object has no other
-member. (A JSON text that is nested more than 128 deep is not read, and this one is not.) -/
+RFC 8259 says, for an object that has the member `"state":"paid"`, or `"state":"declined"`, and whatever
+others. It has only one member `state`, so it does not say both (`AnswersWith.same`): `Json.IsText` holds of
+no object that has a name twice. Nor does it hold of a text that is nested more than 128 deep. -/
 def AnswersWith (received : Bytes) (outcome : Outcome) : Prop :=
   ∃ answer : Rfc9112.Response, IsAnswer (ascii "PUT") received answer ∧
     (answer.toResponse.status = 200 ∨ answer.toResponse.status = 201) ∧
-    Json.IsText 128 answer.toResponse.body outcome.json
+    ∃ members : List (Bytes × Json), Json.IsText 128 answer.toResponse.body (.object members) ∧
+      (ascii "state", .string outcome.text) ∈ members
+
+/-- What came back says one outcome at most. -/
+theorem AnswersWith.same {received : Bytes} {outcome outcome' : Outcome}
+    (says : AnswersWith received outcome) (says' : AnswersWith received outcome') :
+    outcome = outcome' := by
+  obtain ⟨answer, isAnswer, understood⟩ := says
+  obtain ⟨answer', isAnswer', understood'⟩ := says'
+  have read := (readAnswer_iff (by decide)).2 ⟨answer, isAnswer, rfl⟩
+  rw [(readAnswer_iff (by decide)).2 ⟨answer', isAnswer', rfl⟩] at read
+  rw [← Option.some.inj read] at understood
+  exact Option.some.inj ((outcomeOf_iff.2 understood).symm.trans (outcomeOf_iff.2 understood'))
 
 theorem Says.answersWith {received : Bytes} {outcome : Outcome} (says : Says received outcome) :
     AnswersWith received outcome := by
@@ -1150,6 +1165,42 @@ theorem chargeRequest_asSent (provider : Provider) (tenant : TenantName) (key : 
   unfold Request.asSent
   rw [host, length, ite_eq_left rfl, ite_eq_left rfl]
   rfl
+
+set_option maxRecDepth 100000 in
+/-- The shop can ask about every order, whatever its tenant is called, if the address is one and the key has
+visible characters only. (`cmd/shop` does not start with another key.) -/
+theorem chargeRequest_askable {provider : Provider} (isAddress : isHostPort provider.address)
+    (some_key : provider.key ≠ []) (visible : ∀ byte ∈ provider.key, byte.isVisible)
+    (tenant : TenantName) (key : OrderKey) (amount : Amount) :
+    (chargeRequest provider tenant key amount).Askable provider.address where
+  method := show ascii "PUT" ≠ [] ∧ (ascii "PUT").all Byte.isToken ∧ ascii "PUT" ≠ ascii "CONNECT" by
+    decide
+  target := .inl (isOriginForm_encodePath (by simp))
+  fields := by
+    have bearer : ∀ byte ∈ ascii "Bearer ", byte.isFieldValue := by decide
+    have isValue : ∀ byte : Byte, byte.isVisible → byte.isFieldValue ∧ byte.isBlank = false := by decide
+    intro field mem
+    rcases List.mem_cons.1 mem with rfl | mem
+    · have name : ascii "authorization" ≠ [] ∧ (ascii "authorization").all Byte.isToken ∧
+          (reservedNames.contains (Bytes.toLower (ascii "authorization")) ||
+            connectionNames.contains (Bytes.toLower (ascii "authorization"))) = false := by decide
+      refine ⟨⟨name.1, name.2.1, List.all_eq_true.2 fun byte inside => ?_, ?_⟩, name.2.2⟩
+      · rcases List.mem_append.1 inside with inside | inside
+        · exact bearer byte inside
+        · exact (isValue byte (visible byte inside)).1
+      · refine trim_eq (fun byte first => ?_) (fun byte last => ?_)
+        · cases first; decide
+        · rw [List.getLast?_append, List.getLast?_eq_some_getLast some_key] at last
+          cases last
+          exact (isValue _ (visible _ (List.getLast_mem some_key))).2
+    · rw [List.mem_singleton.1 mem]; decide
+  host := by
+    have host : Fields.values (chargeRequest provider tenant key amount).fields (ascii "host") = [] := by
+      have authorization : Bytes.toLower (ascii "authorization") ≠ ascii "host" := by decide
+      have contentType : Bytes.toLower (ascii "content-type") ≠ ascii "host" := by decide
+      simp [chargeRequest, Fields.values, authorization, contentType]
+    rw [Request.hostAt, host]
+    exact ⟨by simp, isAddress⟩
 
 theorem chargeCall_isCharge {provider : Provider} {tenant : TenantName} {key : OrderKey}
     {amount : Amount} (askable : (chargeRequest provider tenant key amount).Askable provider.address) :
@@ -1247,26 +1298,20 @@ theorem last_word {byte : Byte} {before before' word word' : Bytes} (isWord : by
 /-- Two orders are charged at two paths, whatever the tenants are called. So the provider can tell by the
 path which order a request is for, and that it has had it before. -/
 theorem charge_paths_differ {provider : Provider} {tenant tenant' : TenantName} {key key' : OrderKey}
-    {amount amount' : Amount} (isKey : IsKey key) (isKey' : IsKey key')
+    {amount amount' : Amount}
     (same : (chargeAsSent provider tenant key amount).target =
       (chargeAsSent provider tenant' key' amount').target) :
     tenant = tenant' ∧ key = key' := by
-  have noSlash {key : OrderKey} (isKey : IsKey key) : (47 : Byte) ∉ key := fun slash => by
-    have := isKey.2.2 _ slash; revert this; decide
-  have words (tenant key : Bytes) : ascii "/charges/" ++ tenant ++ ascii "/" ++ key =
-      (ascii "/charges/" ++ tenant) ++ 47 :: key := by
-    rw [show ascii "/" = [47] by decide]; simp only [List.append_assoc, List.cons_append,
-      List.nil_append]
-  change ascii "/charges/" ++ tenant ++ ascii "/" ++ key =
-    ascii "/charges/" ++ tenant' ++ ascii "/" ++ key' at same
-  rw [words, words] at same
-  obtain ⟨sameTenant, sameKey⟩ := last_word (noSlash isKey) (noSlash isKey') same
-  exact ⟨List.append_cancel_left sameTenant, sameKey⟩
+  have segments (tenant : TenantName) (key : OrderKey) (amount : Amount) :
+      decodePath (chargeAsSent provider tenant key amount).target =
+        some [ascii "charges", tenant, key] := decodePath_encodePath (by simp)
+  have same := (segments tenant key amount).symm.trans ((congrArg decodePath same).trans
+    (segments tenant' key' amount'))
+  simpa using same
 
 /-- The messages for two orders differ, and so do those for two amounts. -/
 theorem charges_differ {provider : Provider} {tenant tenant' : TenantName} {key key' : OrderKey}
-    {amount amount' : Amount} (isKey : IsKey key) (isKey' : IsKey key') (isAmount : IsAmount amount)
-    (isAmount' : IsAmount amount')
+    {amount amount' : Amount} (isAmount : IsAmount amount) (isAmount' : IsAmount amount')
     (same : (chargeAsSent provider tenant key amount).bytes =
       (chargeAsSent provider tenant' key' amount').bytes) :
     tenant = tenant' ∧ key = key' ∧ amount = amount' := by
@@ -1301,7 +1346,7 @@ theorem charges_differ {provider : Provider} {tenant tenant' : TenantName} {key 
       (chargeAsSent provider tenant' key' amount).fields := rfl
   rw [sameFields] at sameStart
   have sameTarget := List.append_cancel_left (List.append_cancel_right sameStart)
-  obtain ⟨rfl, rfl⟩ := charge_paths_differ (provider := provider) isKey isKey' sameTarget
+  obtain ⟨rfl, rfl⟩ := charge_paths_differ (provider := provider) sameTarget
   exact ⟨rfl, rfl, rfl⟩
 
 /-- If an answer says that an order is `paid`, or `declined`, the provider has said so about the order

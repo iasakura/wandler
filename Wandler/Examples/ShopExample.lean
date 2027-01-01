@@ -56,7 +56,8 @@ def chargeMessage : Bytes :=
 
 /-- The response that settles it. -/
 def paidMessage : Bytes :=
-  ascii "HTTP/1.1 201 Created\r\nContent-Length: 17\r\n\r\n{ \"state\":\"paid\"}"
+  ascii "HTTP/1.1 201 Created\r\nContent-Length: 70\r\n\r\n" ++
+    ascii "{\"id\":\"ch_1\", \"state\":\"paid\", \"fee\":{\"amount\":\"5\",\"state\":\"declined\"}}"
 
 /-- A response that says that the provider has not charged it now. -/
 def busyMessage : Bytes := ascii "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"

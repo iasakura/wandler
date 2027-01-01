@@ -42,6 +42,8 @@ theorem wp_Provider_question (p : Provider) (provider : Shop.Provider) (isProvid
         ownRequest r { Shop.chargeRequest provider tenant key amount with proto := go!"" } }} := by
   wp_start
   wp_auto
+  wp_apply github_com.iasakura.wandler.wp_PercentEncode
+  wp_apply github_com.iasakura.wandler.wp_PercentEncode
   wp_apply wp_slice_literal
   isplitr
   · ipureintro; rfl
@@ -54,11 +56,17 @@ theorem wp_Provider_question (p : Provider) (provider : Shop.Provider) (isProvid
   iapply HΦ
   unfold ownRequest
   iexists _, go!""
+  have target : encodePath [ascii "charges", tenant, key] =
+      go!"/charges/" ++ percentEncode tenant ++ go!"/" ++ percentEncode key := by
+    have charges : Byte.slash :: percentEncode (ascii "charges") ++ [Byte.slash] = go!"/charges/" := by
+      decide
+    rw [← charges, show go!"/" = [Byte.slash] from rfl]
+    simp [encodePath]
   rw [show Shop.chargeRequest provider tenant key amount =
-      Wandler.Request.mk go!"PUT" (go!"/charges/" ++ tenant ++ go!"/" ++ key)
+      Wandler.Request.mk go!"PUT" (go!"/charges/" ++ percentEncode tenant ++ go!"/" ++ percentEncode key)
         [⟨go!"authorization", go!"Bearer " ++ p.Key'⟩, ⟨go!"content-type", go!"application/json"⟩]
         (go!"{\"amount\":\"" ++ amount ++ go!"\"}")
-        (Shop.chargeRequest provider tenant key amount).proto by rw [isProvider.2]; rfl,
+        (Shop.chargeRequest provider tenant key amount).proto by rw [isProvider.2, ← target]; rfl,
     show List.map Wandler.Field.toGo
         [⟨go!"authorization", go!"Bearer " ++ p.Key'⟩, ⟨go!"content-type", go!"application/json"⟩] =
       [github_com.iasakura.wandler.Field.mk go!"authorization" (go!"Bearer " ++ p.Key'),
@@ -76,9 +84,6 @@ theorem wp_outcomeOf (response : Response) (status : response.status = 200 ∨ r
     {{ RET #(outcomeText (Shop.outcomeOf response)); (True : IProp GF) }} := by
   wp_start
   wp_auto
-  have unread (notOutcome : Shop.outcomeOf response = none) :
-      outcomeText (Shop.outcomeOf response) = go!"" := by
-    rw [notOutcome]; rfl
   wp_apply json.wp_Parse as %v %ok Hv
   cases parsed : Wandler.Json.parse 128 response.body with
   | none =>
@@ -86,7 +91,7 @@ theorem wp_outcomeOf (response : Response) (status : response.status = 200 ∨ r
     icases Hv with %notOk
     subst notOk
     wp_auto
-    rw [unread (by simp [Shop.outcomeOf, parsed])]
+    rw [show outcomeText (Shop.outcomeOf response) = go!"" by simp [Shop.outcomeOf, parsed, outcomeText]]
     iapply HΦ
     ipureintro; trivial
   | some answer =>
@@ -94,105 +99,54 @@ theorem wp_outcomeOf (response : Response) (status : response.status = 200 ∨ r
   icases Hv with ⟨%isOk, #Hv⟩
   subst isOk
   wp_auto
-  wp_apply json.wp_Value_AsObject $$ [$Hv] as %s %isObject Hobject
-  have isNone (differs : ∀ outcome : Shop.Outcome, answer ≠ outcome.json) :
-      Shop.outcomeOf response = none := by
-    simp [Shop.outcomeOf, parsed, differs .paid, differs .declined]
-  cases isObject with
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    icases Hobject with %notObject
-    wp_auto
-    rw [unread (isNone fun outcome same => by subst same; cases notObject)]
-    iapply HΦ
-    ipureintro; trivial
-  | true =>
-  simp only [↓reduceIte]
-  icases Hobject with ⟨%vs, %members, %isObject, #Hs, #Hmembers⟩
-  subst isObject
-  wp_auto
-  ihave %sameLength := json.areMembers_length members vs $$ Hmembers
-  ihave %Hlen := ownSlice_len $$ Hs
-  have isNone (differs : ∀ outcome : Shop.Outcome, members ≠ [(ascii "state", .string outcome.text)]) :
-      outcomeText (Shop.outcomeOf response) = go!"" :=
-    unread (isNone fun outcome same => differs outcome (by cases same; rfl))
-  by_cases one : members.length = 1
-  rotate_left
-  · rw [decide_false_of (show ¬ s.len = W64 1 by word)]
-    wp_auto
-    rw [isNone fun outcome same => one (by rw [same]; rfl)]
-    iapply HΦ
-    ipureintro; trivial
-  obtain ⟨⟨name, value⟩, rfl⟩ := List.length_eq_one_iff.1 one
-  have length : sint.nat s.len = 1 := by rw [← Hlen.1, sameLength]; rfl
-  rw [decide_true_of (show s.len = W64 1 by word)]
-  wp_auto
-  rw [json.areMembers]
-  icases Hmembers with ⟨%w, %rest, %isCons, #Hw, #Hrest⟩
-  rw [json.areMembers]
-  icases Hrest with %noRest
-  subst noRest
-  subst isCons
-  rw [ite_eq_left (by word)]
-  wp_apply wp_load_slice_index s _ _ DFrac.discard (json.Member.mk name w) (by word) $$ []
-  · iframe Hs
-    ipureintro; rfl
-  iintro -
-  wp_auto
-  by_cases isState : name = go!"state"
-  rotate_left
-  · rw [decide_false_of isState]
-    wp_auto
-    rw [isNone fun outcome same => isState (by cases same; decide)]
-    iapply HΦ
-    ipureintro; trivial
-  subst isState
-  rw [decide_true_of rfl]
-  wp_auto
-  wp_apply json.wp_Value_AsString $$ [$Hw] as %state %isString %Hstate
+  wp_apply json.wp_Value_Get $$ [$Hv] as %member #Hmember
+  wp_apply json.wp_Value_AsString $$ [$Hmember] as %state %isString %Hstate
+  have found : ((Wandler.Json.parse 128 response.body).bind (·.lookup (ascii "state"))).bind
+      Wandler.Json.string? = if isString then some state else none := by
+    rw [← Hstate, parsed, Option.bind_some, Wandler.Json.get,
+      show go!"state" = ascii "state" by decide]
+    cases answer.lookup (ascii "state") <;> rfl
+  have says : Shop.outcomeOf response = match (if isString then some state else none) with
+      | some state =>
+        if state = Shop.Outcome.paid.text then some Shop.Outcome.paid
+        else if state = Shop.Outcome.declined.text then some .declined
+        else none
+      | none => none := by
+    unfold Shop.outcomeOf
+    rw [ite_eq_left status, found]
+    cases isString <;> rfl
   cases isString with
   | false =>
     wp_auto
-    rw [isNone fun outcome same => by cases same; cases Hstate]
+    rw [show outcomeText (Shop.outcomeOf response) = go!"" by rw [says]; rfl]
     iapply HΦ
     ipureintro; trivial
   | true =>
-  have isText : value = .string state := by
-    cases value <;> cases Hstate
-    rfl
-  subst isText
-  have understood (outcome : Shop.Outcome) (is : state = outcome.text) :
-      outcomeText (Shop.outcomeOf response) = state := by
-    subst is
-    have differ : Shop.Outcome.declined.json ≠ Shop.Outcome.paid.json := by decide
-    have same : Json.object [(go!"state", .string outcome.text)] = outcome.json := rfl
-    rw [same] at parsed
-    unfold outcomeText Shop.outcomeOf
-    rw [ite_eq_left status, parsed]
-    cases outcome with
-    | paid => rfl
-    | declined => simp [differ]
+  simp only [↓reduceIte] at says
   wp_auto
   by_cases isPaid : state = go!"paid"
-  · rw [decide_true_of isPaid]
+  · subst isPaid
+    rw [decide_true_of rfl]
     wp_auto
-    rw [understood .paid isPaid]
+    rw [show outcomeText (Shop.outcomeOf response) = go!"paid" by
+      rw [says, ite_eq_left (show go!"paid" = Shop.Outcome.paid.text from rfl)]; rfl]
     iapply HΦ
     ipureintro; trivial
+  rw [ite_eq_right (show ¬ state = Shop.Outcome.paid.text from isPaid)] at says
   rw [decide_false_of isPaid]
   wp_auto
   by_cases isDeclined : state = go!"declined"
-  · rw [decide_true_of isDeclined]
+  · subst isDeclined
+    rw [decide_true_of rfl]
     wp_auto
-    rw [understood .declined isDeclined]
+    rw [show outcomeText (Shop.outcomeOf response) = go!"declined" by
+      rw [says, ite_eq_left (show go!"declined" = Shop.Outcome.declined.text from rfl)]; rfl]
     iapply HΦ
     ipureintro; trivial
+  rw [ite_eq_right (show ¬ state = Shop.Outcome.declined.text from isDeclined)] at says
   rw [decide_false_of isDeclined]
   wp_auto
-  rw [isNone fun outcome same => by
-    cases outcome with
-    | paid => cases same; exact isPaid rfl
-    | declined => cases same; exact isDeclined rfl]
+  rw [show outcomeText (Shop.outcomeOf response) = go!"" by rw [says]; rfl]
   iapply HΦ
   ipureintro; trivial
 

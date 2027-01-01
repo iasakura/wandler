@@ -14,21 +14,20 @@ import (
 //
 //	{"amount":"AMOUNT"}
 //
-// and the provider answers with the status 200 or 201 and a JSON object that says how the charge is:
+// and the provider answers with the status 200 or 201 and a JSON object whose member "state" is "paid" or
+// "declined":
 //
-//	{"state":"paid"}
-//	{"state":"declined"}
+//	{"id":"ch_17","amount":"AMOUNT","state":"paid"}
 //
-// The object may have no other member. Any other response is no answer for the shop, such as one with another
-// status or one that was cut off, and the order waits.
+// What other members the object has does not matter. Any other response is no answer for the shop, and the order
+// waits: one with another status, one that was cut off, or one whose object has a name twice.
 //
 // The provider must charge the order KEY of TENANT once at most, and answer the same whenever it is asked about it
 // again. The shop asks again after a crash or without an answer, and wandler.Ask may send a PUT a second time by
 // itself. The request about an order is the same, byte for byte, each time, unless the Provider has changed.
 //
-// The name of a tenant is sent as it is in the database. So it should have only letters, digits, "-", ".", "_" and
-// "~". If a path may not have it, such as a name with a space, the shop asks nobody, and the orders of this tenant
-// wait.
+// A tenant may have any name: in the path, TENANT is the name as wandler.PercentEncode writes it. But servers may
+// not find the path of a tenant with the name "", "." or "..".
 type Provider struct {
 	Address string // the TCP address, "host:port"
 	TLS     bool   // whether it speaks HTTPS
@@ -51,7 +50,7 @@ func (p Provider) ask(tenant string, key string, amount string) string {
 func (p Provider) question(tenant string, key string, amount string) *wandler.Request {
 	return &wandler.Request{
 		Method: "PUT",
-		Target: "/charges/" + tenant + "/" + key,
+		Target: "/charges/" + wandler.PercentEncode(tenant) + "/" + wandler.PercentEncode(key),
 		Fields: []wandler.Field{
 			{Name: "authorization", Value: "Bearer " + p.Key},
 			{Name: "content-type", Value: "application/json"},
@@ -66,15 +65,7 @@ func outcomeOf(body string) string {
 	if !ok {
 		return ""
 	}
-	members, ok := answer.AsObject()
-	if !ok || uint64(len(members)) != 1 {
-		return ""
-	}
-	member := members[0]
-	if member.Name != "state" {
-		return ""
-	}
-	state, ok := member.Value.AsString()
+	state, ok := answer.Get("state").AsString()
 	if !ok {
 		return ""
 	}

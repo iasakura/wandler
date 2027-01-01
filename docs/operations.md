@@ -392,24 +392,27 @@ content-length: 16
 {"amount":"100"}
 ```
 
-The provider answers with the status 200 or 201, and with `{"state":"paid"}` or `{"state":"declined"}`.
-Everything else is no answer for the shop, and the order stays `placed`: another status, a response that is
-cut off, a body that is not JSON, another `state`, or an object that has more members than `state`. So if
-your provider says more in its answer, or has other paths or names, change `examples/shop/provider.go`, and
-its model and proof.
+The provider answers with the status 200 or 201, and with a JSON object whose member `state` is `"paid"` or
+`"declined"`, such as `{"id":"ch_1","amount":"100","state":"paid"}`. The shop does not look at the other
+members, so a provider may add some. Everything else is no answer for the shop, and the order stays
+`placed`: another status, a response that is cut off, a body that is not JSON, an object with the same name
+twice, or another `state`, such as `"pending"`. If your provider has other paths or names, change
+`examples/shop/provider.go`, and its model and proof.
 
 * `PUT` may be sent again (RFC 9110, 9.2.2), and the nodes do so. The path names the order, and no two
   orders have the same path (`charge_paths_differ`). The provider must charge once for a path at most, and
   answer all requests for it the same.
 * With `-provider-scheme=https` the computer of the node has to trust the authority that signed the
   certificate of the provider, and the certificate has to be for the host in `provider`.
-* The names of tenants may have letters, digits, `-`, `.`, `_` and `~`. The shop does not encode other
-  characters. For a name that a path cannot have, such as one with a space, it asks nobody, and the orders
-  of this tenant stay `placed`.
+* `TENANT` is the name of the tenant with `%XX` for each byte that is not a letter, a digit, `-`, `.`, `_` or
+  `~`. So the tenant `north shop` has the path `/charges/north%20shop/KEY`, and a tenant may have any name
+  (`chargeRequest_askable`). But do not call one `.` or `..`, or nothing: many servers take these for steps
+  in the path, and then do not find the order.
 * `curl` can ask, too. Do not do this with a real provider: it charges the order.
 
   ```sh
-  curl -X PUT -H 'Authorization: Bearer demo' -d '{"amount":"100"}' localhost:8081/charges/north/k1  # {"state":"paid"}
+  curl -X PUT -H 'Authorization: Bearer demo' -d '{"amount":"100"}' localhost:8081/charges/north/k1
+  # {"id":"ch_1","amount":"100","state":"paid"}
   ```
 
 ### Orders that stay `placed`

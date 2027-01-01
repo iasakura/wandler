@@ -116,8 +116,8 @@ def ChargesOrder (provider : Shop.Provider) (exchange : Exchange) (tenant : Tena
     ∃ message : Bytes, IsCharge provider tenant key amount message ∧ exchange.sent <+: message
 
 /-- The provider has said `outcome` of the order: there is a connection to it on which it got the whole
-message that has the order charged, and answered with a response whose JSON says `paid`, or `declined`
-(`AnswersWith`). -/
+message that has the order charged, and answered with a response whose JSON has the member `state` with
+the value `paid`, or `declined` (`AnswersWith`). -/
 def ProviderSaid (provider : Shop.Provider) (dialed : List DialEvent) (tenant : TenantName)
     (key : OrderKey) (amount : Amount) (outcome : Outcome) : Prop :=
   ∃ exchange ∈ exchanges dialed, exchange.address = provider.address ∧

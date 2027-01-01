@@ -250,7 +250,7 @@ inductive Step (settings : Settings) (state : State) :
 /-! ## The payment provider
 
 It has an HTTP API. To charge an order, the shop sends `PUT /charges/TENANT/KEY` with the amount, and the
-answer says `paid` or `declined`, both in JSON. -/
+member `state` of the answer says `paid` or `declined`, both in JSON. -/
 
 def Outcome.text : Outcome → Bytes
   | .paid => ascii "paid"
@@ -275,22 +275,20 @@ charge the order once: `PUT` is idempotent (RFC 9110, 9.2.2). -/
 def chargeRequest (provider : Provider) (tenant : TenantName) (key : OrderKey) (amount : Amount) :
     Request where
   method := ascii "PUT"
-  target := ascii "/charges/" ++ tenant ++ ascii "/" ++ key
+  target := encodePath [ascii "charges", tenant, key]
   fields := [⟨ascii "authorization", ascii "Bearer " ++ provider.key⟩,
     ⟨ascii "content-type", ascii "application/json"⟩]
   body := chargeBody amount
 
-/-- The JSON object with which the provider says what has become of the charge: its only member is `state`,
-with the value `"paid"` or `"declined"`. -/
-def Outcome.json (outcome : Outcome) : Json := .object [(ascii "state", .string outcome.text)]
-
-/-- What the provider has said with its response, if the shop understands it. -/
+/-- What the provider has said with its response, if the shop understands it: the body is a JSON object
+whose member `state` is the string `paid` or `declined`. What other members it has does not matter. An
+object that has a name twice is not read (`Json.parse`). -/
 def outcomeOf (response : Response) : Option Outcome :=
   if response.status = 200 ∨ response.status = 201 then
-    match Json.parse 128 response.body with
-    | some answer =>
-      if answer = Outcome.paid.json then some .paid
-      else if answer = Outcome.declined.json then some .declined
+    match ((Json.parse 128 response.body).bind (·.lookup (ascii "state"))).bind Json.string? with
+    | some state =>
+      if state = Outcome.paid.text then some .paid
+      else if state = Outcome.declined.text then some .declined
       else none
     | none => none
   else none
