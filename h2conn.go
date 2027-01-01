@@ -313,16 +313,10 @@ func (p *h2Conn) receiveHeaders(f h2.Frame, h Handler) bool {
 		// The client has ended the stream, or never opened it (sections 5.1 and 5.1.1).
 		return p.goaway(h2.StreamClosed)
 	}
-	if st.ended {
-		return p.reset(st, h2.StreamClosed) // section 5.1
+	if st.progress != receiving {
+		return p.ignore(st, f.EndStream)
 	}
 	st.ended = f.EndStream
-	if st.progress != receiving {
-		if st.progress == discarding {
-			p.drop(st)
-		}
-		return true
-	}
 	// Trailers end the request (section 8.1). The server drops them.
 	if !f.EndStream {
 		return p.refuse(st, malformed)
@@ -334,6 +328,19 @@ func (p *h2Conn) receiveHeaders(f h2.Frame, h Handler) bool {
 		return p.refuse(st, malformed)
 	}
 	return p.answer(st, h)
+}
+
+// ignore reads a header section or content on a stream whose request the server does not wait for. All
+// that matters of it is whether the client ends the stream.
+func (p *h2Conn) ignore(st *h2Stream, endStream bool) bool {
+	if st.ended {
+		return p.reset(st, h2.StreamClosed) // section 5.1
+	}
+	st.ended = endStream
+	if st.progress == discarding {
+		p.drop(st)
+	}
+	return true
 }
 
 // open opens the stream of f, whose header section has the fields that Decode has returned.
@@ -377,16 +384,10 @@ func (p *h2Conn) receiveData(f h2.Frame, h Handler) bool {
 	if st == nil {
 		return p.write(h2.Encode(h2.Frame{Type: h2.ResetFrame, Stream: f.Stream, Code: h2.StreamClosed}))
 	}
-	if st.ended {
-		return p.reset(st, h2.StreamClosed)
+	if st.progress != receiving {
+		return p.ignore(st, f.EndStream)
 	}
 	st.ended = f.EndStream
-	if st.progress != receiving {
-		if st.progress == discarding {
-			p.drop(st)
-		}
-		return true
-	}
 	if uint64(len(f.Data)) > p.maxBody-uint64(len(st.content)) {
 		return p.refuse(st, bodyTooLong)
 	}
