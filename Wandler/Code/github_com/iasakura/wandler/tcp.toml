@@ -3,7 +3,7 @@
 translate = ["!*"]
 imports = ["!*"]
 trusted = ["Listen", "CloseListener", "Accept", "Read", "SetReadDeadline",
-  "Write", "RemoteAddr", "Close"]
+  "SetIdleTimeout", "Write", "RemoteAddr", "Close"]
 
 [[skip]]
 names = ["mu", "last", "listeners", "conns"]
