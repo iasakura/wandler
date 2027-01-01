@@ -59,8 +59,8 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] (names : AppNames)
 
-/-- What the contract of `A` holds of a history on the wire: it is what clients see of a history that
-the model `A` produces. Both versions of the framework's invariant hold this. -/
+/-- What the contract of `A` holds of a history on the wire: it is what clients see of a history
+that the model `A` produces. Both versions of the framework's invariant hold this. -/
 theorem ofApp_wire_produces (history : List Event) :
     ⊢ A.isApp (GF := GF) names -∗
       ▷ (∃ answers, (Contract.ofApp A names).inv answers ∗ ⌜wire answers = history⌝)

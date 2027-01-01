@@ -1,8 +1,8 @@
 /-
 Every execution of a program that calls `ServeAll` and uses the database: `App.adequacy_database`,
 `App.adequacy_database_crash` and `App.adequacy_database_nodes` for clients that speak HTTP/1.1 or
-HTTP/2. As in `Wandler/App/ServerAll.lean`, the program is proved with `httpInvAll`, the conclusion is
-about `historyOf`, and the proofs are those of `Serve`.
+HTTP/2. As in `Wandler/App/ServerAll.lean`, the program is proved with `httpInvAll`, the conclusion
+is about `historyOf`, and the proofs are those of `Serve`.
 -/
 module
 
@@ -60,9 +60,9 @@ theorem App.adequacy_database_crash_all (A : App) [Pos.Countable A.State]
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
   (HttpServer.all A limits).adequacy_database_crash program store Stores stores proof execution
 
-/-- `App.adequacy_database_crash_all`, for several nodes that share the database: the HTTP history of
-all the nodes and all their runs together is what clients see of a history that `A` produces, no
-thread of any node has panicked, and none is stuck. -/
+/-- `App.adequacy_database_crash_all`, for several nodes that share the database: the HTTP history
+of all the nodes and all their runs together is what clients see of a history that `A` produces,
+no thread of any node has panicked, and none is stuck. -/
 theorem App.adequacy_database_nodes_all (A : App) [Pos.Countable A.State]
     [Pos.Countable A.Result] (limits : Limits) (program : Expr) (store : KvStore)
     (Stores : KvStore → A.State → Prop) (stores : Stores store A.initial)

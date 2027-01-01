@@ -122,11 +122,7 @@ theorem HttpServer.invariants_alloc {A : App} [Pos.Countable A.State] [Pos.Count
     ihave Hw := tcpHalf_of_ctx w $$ Hw
     iapply server.good names $$ Hhttp Happ Hw
 
-/-- `App.adequacy_database_nodes`, for any kind of server. If the state of the application `A` is in the database, and `program` is proved with the
-invariants of the framework, of `A` and of the database, then in each execution of `program` on
-several nodes with that database, with crashes, the HTTP history of all the nodes and all their
-runs together is what clients see of a history that `A` produces, no thread of any node has
-panicked, and none is stuck. -/
+/-- `App.adequacy_database_nodes`, for any kind of server. -/
 theorem HttpServer.adequacy_database_nodes {A : App} [Pos.Countable A.State]
     [Pos.Countable A.Result] (server : HttpServer serverGF A) (program : Expr) (store : KvStore)
     (Stores : KvStore → A.State → Prop) (stores : Stores store A.initial)

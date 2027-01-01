@@ -54,9 +54,10 @@ theorem tcpHalf_of_ctx [G : GooseGlobalGS .hasLC GF] (w : ExtsGlobalState exts) 
   icases HasExt.globalCtx_acc (X := tcpExt) w $$ Hw with ⟨Hh, -⟩
   iexact Hh
 
-/-- `App.adequacy`, for a machine with more extensions and any kind of server: `program` starts in the
-state `σ` of its machine and `g` of the world, where the extensions are in initial states, and runs to `threads`
-and `machine`. `start` says what the start gives: the empty record of the network, and `Start`. -/
+/-- `HttpServer.adequacy`, for a machine with more extensions: `program` starts in the state `σ`
+of its machine and `g` of the world, where the extensions are in initial states, and runs to
+`threads` and `machine`. `start` says what the start gives: the empty record of the network, and
+`Start`. -/
 theorem HttpServer.adequacy_on [GooseGpreS GF] {A : App} [Pos.Countable A.State]
     [Pos.Countable A.Result] (server : HttpServer GF A) (program : Expr) (σ : state)
     (g : GlobalState)
@@ -145,8 +146,8 @@ theorem App.adequacy_on [GooseGpreS GF] (A : App) [Pos.Countable A.State]
     (Wf (httpOf limits (extGlobal tcpExt machine.2.globalWorld)) ∧
         A.ProducesOnWire (httpOf limits (extGlobal tcpExt machine.2.globalWorld))) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
-  (HttpServer.http1 A limits).adequacy_on program σ g initGlobal initLocal goLctx oneThread noPackage
-    Start start proof run
+  (HttpServer.http1 A limits).adequacy_on program σ g initGlobal initLocal goLctx oneThread
+    noPackage Start start proof run
 
 end machine
 
@@ -214,9 +215,7 @@ theorem netHistory_ctx {GF : BundledGFunctors} [G : GooseGlobalGS .hasLC GF]
     extsGlobalCtx (GF := GF) g ⊢ tcpHalf (extGlobalGS tcpExt) (extGlobal tcpExt g) :=
   sep_elim_left
 
-/-- `App.adequacy`, for any kind of server. If `program` is proved with the resources of the application `A`, then in each of its
-executions the HTTP history is what clients see of a history that `A` produces
-(`App.ProducesOnWire`), no thread has panicked, and none is stuck. -/
+/-- `App.adequacy`, for any kind of server. -/
 theorem HttpServer.adequacy {A : App} [Pos.Countable A.State] [Pos.Countable A.Result]
     (server : HttpServer serverGF A) (program : Expr)
     (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),

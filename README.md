@@ -118,6 +118,7 @@ of these relations that Wandler supports.
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model, with a `Content-Type` where its responses have none, and the responses to `HEAD` requests sent without their bodies (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` and `App.adequacy_snapshot` in `Wandler/SnapKv/Adequacy.lean` for a program that also uses a database, and `App.adequacy_clock` in `Wandler/App/ClockAdequacy.lean` for one that uses the clock) | proved |
 | The same for a server that crashes and starts again, if the state of its model is in the database: the history of all its runs together is what clients see of one of the model (`App.adequacy_database_crash`, from `goose_crash_invariance` in `Wandler/App/CrashInvariance.lean`) | proved |
 | The same for several servers that all use one database, each of which may crash and start again: the history of all of them together is what clients see of one of the model (`App.adequacy_database_nodes` in `Wandler/Kv/Nodes.lean`, from `goose_dist_crash_invariance` in `Wandler/App/NodesInvariance.lean`) | proved |
+| The same for programs that call `ServeAll`, whose clients speak HTTP/1.1 or HTTP/2: the history is then `historyOf` (`App.adequacy_all` in `Wandler/App/ServerAll.lean`; `App.adequacy_database_all`, `App.adequacy_database_crash_all` and `App.adequacy_database_nodes_all` in `Wandler/Kv/ServerAll.lean`). Each of these comes from the same proof as the theorem for `Serve`, for any `HttpServer` (`Wandler/App/Server.lean`) | proved |
 | A model with smaller actions has only histories of a model whose actions they carry out (`produces_of_implements` in `Wandler/App/Layers.lean`) | proved |
 | A database with snapshot isolation as a model: transactions that write every key they read, tried again a limited number of times, are single actions that may fail (`Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`). Others need not be (write skew, `Wandler/Examples/WriteSkew.lean`). A commit whose outcome the database does not tell, and a read that fails, are in the model | proved |
 | The example application over such a database has only histories of its model, so the theorems about authentication, authorization and revocation hold for it (`Wandler/Examples/DocsSnapshot.lean`, and with the tables of `examples/docsdb` `Wandler/Examples/DocsSnap.lean`). A transaction that reads the token and does not write it back gives a history that the model does not have (`Wandler/Examples/DocsWriteSkew.lean`) | proved |
@@ -129,6 +130,7 @@ of these relations that Wandler supports.
 | **Every execution of the program `cmd/docssnap`**, whose database has snapshot isolation: the same, without crashes (`Wandler/Examples/DocsSnapServer.lean`) | proved |
 | What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
 | **Every execution of the program `cmd/expiry`**, which stops showing its document by itself: the same as for `cmd/docs`, and after a response that says that the document is gone, every request that arrives is told the same (`Wandler/Examples/ExpiryServer.lean`) | proved |
+| **Every execution of the program `cmd/first`**, which calls `ServeAll`: the history of all connections, each in the version of HTTP that its client speaks, is what clients see of a history of the model, it does not panic, and at most one request is told that it is the first (`Wandler/Examples/FirstServer.lean`) | proved |
 | Models of applications that ask other servers (`App.withCalls` in `Wandler/App/Calls.lean`). For a program that is proved to serve such a model, the HTTP history and the connections that it opened come from one run of the model: the calls of the run are what the program sent there, and the answers are what it received (`App.adequacy_calls` in `Wandler/Dial/CallsAdequacy.lean`) | proved |
 | **Every execution of the program `cmd/gate`**, which asks another server about the token of each request: the same as for `cmd/docs`; the document is sent only after the other server has said yes, for each request again; and nothing is sent to other servers but the tokens of requests that arrived (`Wandler/Examples/GateServer.lean`) | proved |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
@@ -171,6 +173,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
 | `examples/docssnap/`, `cmd/docssnap/` | the same application on a database with snapshot isolation, and a program that serves it |
 | `cmd/expiry/` | a program that shows a document for an hour |
+| `cmd/first/` | a program that tells one request that it is the first, for clients that speak HTTP/1.1 or HTTP/2 |
 | `cmd/gate/` | a program that shows a document to those whom another server approves |
 | `clock/` | the time since a server started, for handlers |
 | `examples/tickets/`, `cmd/tickets/` | an application that issues tickets which expire, and a program that serves it; the model and the proofs are `Wandler/Examples/Tickets*.lean` |
@@ -292,11 +295,11 @@ model of the operating system's monotonic clock says that it never goes back whi
 not that it advances. Linux's stops while the computer sleeps, so what expires then lives longer.
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
-nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal`
-and `fail` in `cmd/docs/main.go`, and of `waitAnHour` and `fail` in `cmd/expiry/main.go`. That tokens
-are hard to guess is not in the model. `logPanic` in `wandler.go` is not translated either, but
-nothing is trusted about it: the proofs show that a handler that follows a contract never leads to a
-call.
+nothing that `Wandler/Net/Impl.lean` does not allow, and the models of `random`, `waitForSignal` and
+`fail` in `cmd/docs/main.go`, of `waitAnHour` and `fail` in `cmd/expiry/main.go`, and of `fail` in
+`cmd/first/main.go`. That tokens are hard to guess is not in the model. `logPanic` in `wandler.go`
+is not translated either, but nothing is trusted about it: the proofs show that a handler that
+follows a contract never leads to a call.
 
 For a program that connects to other servers, also: that `tcp/dial.go` does nothing that
 `Wandler/Dial/Impl.lean` does not allow, and for `cmd/gate` the model of `fail` in its `main.go`.

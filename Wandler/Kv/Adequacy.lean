@@ -126,9 +126,7 @@ theorem dbStart {GF : BundledGFunctors} [G : GooseGlobalGS .hasLC GF]
   iintro ⟨Hh, Hs, -⟩
   iframe Hh Hs
 
-/-- `App.adequacy_database`, for any kind of server. If `program` is proved with the resources of the application `A` and the database as it is
-when the program starts, then in each of its executions the HTTP history is what clients see of a
-history that `A` produces (`App.ProducesOnWire`), no thread has panicked, and none is stuck. -/
+/-- `App.adequacy_database`, for any kind of server. -/
 theorem HttpServer.adequacy_database {A : App} [Pos.Countable A.State] [Pos.Countable A.Result]
     (server : HttpServer serverGF A) (program : Expr) (store : KvStore)
     (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
@@ -181,7 +179,8 @@ def HttpServer.invariants {A : App} [Pos.Countable A.State] [Pos.Countable A.Res
 
 omit lctx in
 instance HttpServer.invariants_persistent {A : App} [Pos.Countable A.State]
-    [Pos.Countable A.Result] (server : HttpServer serverGF A) (Stores : KvStore → A.State → Prop) (names : AppNames)
+    [Pos.Countable A.Result] (server : HttpServer serverGF A)
+    (Stores : KvStore → A.State → Prop) (names : AppNames)
     [G : GooseGlobalGS .hasLC serverGF]
     (L : GooseLocalGS serverGF) : Persistent (server.invariants Stores names L) := by
   unfold HttpServer.invariants; infer_instance
@@ -239,10 +238,7 @@ theorem HttpServer.restart_run {A : App} [Pos.Countable A.State] [Pos.Countable 
     iexists names
     iapply server.invariants_next Stores names hG.goose_localGS L' $$ Hinvs
 
-/-- `App.adequacy_database_crash`, for any kind of server. If the state of the application `A` is in the database, and `program` is proved with what
-holds across crashes, the invariants of the framework, of `A` and of the database, then in each
-execution of `program` with crashes the HTTP history of all its runs is what clients see of a
-history that `A` produces, no thread has panicked, and none is stuck. -/
+/-- `App.adequacy_database_crash`, for any kind of server. -/
 theorem HttpServer.adequacy_database_crash {A : App} [Pos.Countable A.State]
     [Pos.Countable A.Result] (server : HttpServer serverGF A) (program : Expr) (store : KvStore)
     (Stores : KvStore → A.State → Prop) (stores : Stores store A.initial)
