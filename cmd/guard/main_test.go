@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/tls"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -132,31 +134,58 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// runs counts the calls of run. starting is locked while one of them has a listener or starts a process:
+// a process that starts has the open files of this one for a moment, and would keep the listener open.
+var (
+	runs     int
+	starting sync.Mutex
+)
+
+// freeAddress returns an address at which nobody listens. It is at a loopback address that only this call
+// of this process uses, so nobody else takes the port before guard does. Where the computer has one
+// loopback address only, that can happen. The caller has locked starting.
+func freeAddress(t *testing.T) string {
+	t.Helper()
+	runs++
+	pid := os.Getpid()
+	l, err := net.Listen("tcp", fmt.Sprintf("127.%d.%d.%d:0", 1+pid/256%254, pid%256, 1+runs%254))
+	if err != nil {
+		l, err = net.Listen("tcp", "127.0.0.1:0")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().String()
+}
+
 // run starts guard as a process of its own with these arguments, and roots as the authorities that it
 // trusts. It returns where guard listens when it does.
 func run(t *testing.T, roots string, arguments ...string) (url string) {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := l.Addr().String()
-	l.Close()
+	starting.Lock()
+	defer starting.Unlock()
+	address := freeAddress(t)
 	c := exec.Command(os.Args[0], append(arguments, "-listen="+address)...)
 	c.Env = append(os.Environ(), "GUARD_MAIN=1", "SSL_CERT_FILE="+roots)
-	if err := c.Start(); err != nil {
+	var output strings.Builder
+	c.Stderr = &output
+	if err := c.Start(); err != nil { // returns when the new process has closed the files of this one
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		c.Process.Kill()
 		c.Wait()
+		if t.Failed() {
+			t.Logf("guard wrote: %s", output.String())
+		}
 	})
-	for range 200 {
+	for range 1000 {
 		if conn, err := net.Dial("tcp", address); err == nil {
 			conn.Close()
 			return "http://" + address
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("guard does not listen")
 	return ""
