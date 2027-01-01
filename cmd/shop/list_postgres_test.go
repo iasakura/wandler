@@ -87,12 +87,13 @@ func TestPostgresList(t *testing.T) {
 		t.Logf("%d pages of %d orders: %v, the first %v, the last %v", len(times), limit, total(times), first, last)
 	}
 
-	// place places orders that come into the pages that are read meanwhile. There is no provider, so they are pending.
-	place := func(prefix string) []time.Duration {
+	// place places 100 orders, each after one of the 900 orders that follow the order first. There is no provider, so
+	// they are pending.
+	place := func(first int, suffix string) []time.Duration {
 		var times []time.Duration
 		for order := range 100 {
 			start := time.Now()
-			key := fmt.Sprintf("k%06d-%s", order*9+1, prefix)
+			key := fmt.Sprintf("k%06d-%s", first+order*9, suffix)
 			if status, answer, _ := send(n, "PUT", "/orders/"+key, alice, "5"); status != 202 {
 				t.Errorf("PUT %s: %d %q", key, status, answer)
 			}
@@ -100,38 +101,40 @@ func TestPostgresList(t *testing.T) {
 		}
 		return times
 	}
-	alone := place("alone")
-	stop := make(chan bool)
-	var readers sync.WaitGroup
-	var mu sync.Mutex
-	lists, busy := 0, 0
-	for range 4 {
-		readers.Go(func() {
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-				}
-				status, answer, _ := send(n, "GET", "/orders?limit=1000", alice, "")
-				mu.Lock()
-				if status == 503 {
-					busy++ // the page has changed four times
-				} else if lists++; status != 200 || strings.Count(answer, "\n") != 1000 {
-					t.Errorf("a list while others write: %d %q", status, answer)
-				}
-				mu.Unlock()
-			}
-		})
-	}
-	beside := place("beside")
-	close(stop)
-	readers.Wait()
+	alone := place(1, "alone")
 	t.Logf("a PUT alone: %v, at most %v", total(alone)/100, slices.Max(alone))
-	t.Logf("a PUT while 4 clients list the page: %v, at most %v; %d lists, and %d were answered with 503",
-		total(beside)/100, slices.Max(beside), lists, busy)
-	if lists == 0 {
-		t.Error("nobody could read a list while orders were placed")
+	for where, first := range map[string]int{"the same page": 1, "another page": 50_001} {
+		stop := make(chan bool)
+		var readers sync.WaitGroup
+		var mu sync.Mutex
+		lists, busy := 0, 0
+		for range 4 {
+			readers.Go(func() {
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					status, answer, _ := send(n, "GET", "/orders?limit=1000", alice, "")
+					mu.Lock()
+					if status == 503 {
+						busy++ // the page has changed four times
+					} else if lists++; status != 200 || strings.Count(answer, "\n") != 1000 {
+						t.Errorf("a list while others write: %d %q", status, answer)
+					}
+					mu.Unlock()
+				}
+			})
+		}
+		beside := place(first, "beside")
+		close(stop)
+		readers.Wait()
+		t.Logf("a PUT to %s while 4 clients list one: %v, at most %v; %d lists, and %d were answered with 503",
+			where, total(beside)/100, slices.Max(beside), lists, busy)
+		if lists == 0 {
+			t.Error("nobody could read a list while orders were placed")
+		}
 	}
 
 	// A transaction that has the page locked, as one that writes, does not keep a list waiting.
