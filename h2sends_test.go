@@ -221,7 +221,7 @@ var sendCases = []sendCase{
 	{"empty pieces", "GET", h2Frame(1, 0, 1, "") + h2Frame(9, 0, 1, "") + h2Frame(9, 0, 1, ok("a", "b")) +
 		h2Frame(9, 4, 1, "") + data(1, "ab"), ""},
 	{"a long field", "GET", h2Frame(1, 1, 1, ok()+"\x00\x01a\x7f\x81\xff\x01"+strings.Repeat("b", 16000)) +
-		h2Frame(9, 4, 1, strings.Repeat("c", 127+32641-16000)), ""},
+		h2Frame(9, 0, 1, strings.Repeat("c", 1<<14)) + h2Frame(9, 4, 1, strings.Repeat("d", 1<<15-16000-(1<<14))), ""},
 	// 5: streams
 	{"one after the other", "GET POST PUT", bare(5, ok("a", "1")) + head(1, ok("a", "2")) + data(1, "ab") +
 		bare(3, ok("a", "3")), ""},
@@ -473,14 +473,14 @@ func TestH2SendsInTurn(t *testing.T) {
 	// 4.2, 6.5.3: larger frames, once the client has asked for them and the server has acknowledged it
 	run("larger frames", http.HTTP2Config{MaxReadFrameSize: 1 << 20}, func(s *h2Sender) {
 		s.started(1)
-		long := "\x00\x01a\x7f\x81\xff\x01" + strings.Repeat("b", 127+32641)
+		long := "\x00\x01a\x7f\x81\xff\x01" + strings.Repeat("b", 1<<15)
 		s.send(head(1, ok()+long) + some(1, randomContent(300000)) + data(1, ""))
 	}, get)
 
 	// 4.3.1, 6.5.3: the table of the header compression, as the client asks for it
-	run("a larger table", http.HTTP2Config{MaxDecoderHeaderTableSize: 1 << 16}, func(s *h2Sender) {
+	run("a larger table", http.HTTP2Config{MaxDecoderHeaderTableSize: 1 << 16, MaxReadFrameSize: 1 << 20}, func(s *h2Sender) {
 		s.started(2)
-		s.send(bare(1, "\x3f\xe1\xff\x03"+ok()+"\x40\x01a\x7f\x81\xff\x01"+strings.Repeat("b", 127+32641)) +
+		s.send(bare(1, "\x3f\xe1\xff\x03"+ok()+"\x40\x01a\x7f\x81\xff\x01"+strings.Repeat("b", 1<<15)) +
 			bare(3, ok()+"\xbe"))
 	}, func(x *h2Exchange) {
 		if err := errors.Join(x.ask(x.requestsWith("GET GET")...)...); err != nil {
