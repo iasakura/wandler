@@ -3,10 +3,10 @@ HTTP/2 messages: which fields and content are a request or a response (RFC 9113,
 
 In HTTP/2 a message is a list of fields and the octets of its DATA frames. What HTTP/1.1 has in its
 first line is in fields whose names begin with a colon. `IsRequest fields content request` and
-`IsResponse fields content response` say which messages are well-formed, and which `Request` or
-`Response` they are: the same types as for HTTP/1.1, so a handler sees the version only in
-`Request.proto`. A message that is neither is malformed (8.1.1). `Supported` lists the requests that
-are well-formed and that Wandler refuses.
+`IsResponse method fields content response` say which messages are well-formed, and which
+`Request` or `Response` they are: the same types as for HTTP/1.1, so a handler sees the version
+only in `Request.proto`. A message that is neither is malformed (8.1.1). `Supported` lists the
+requests that are well-formed and that Wandler refuses.
 
 The method, the scheme, the authority and the path of a request have the grammar that they have in
 HTTP/1.1, so the rules for them are those of `Wandler/Http/Rfc3986.lean`, `Rfc9110.lean` and
@@ -170,8 +170,6 @@ structure Supported (request : Request) : Prop where
   noBracket : ∀ value ∈ Fields.values request.fields (ascii "host"), ¬ ascii "[" ⊆ value
   /-- The content has at most `maxBody` octets. -/
   body : request.body.length ≤ maxBody
-  /-- Not `HEAD`: its response has the fields of a body and no body. -/
-  notHead : request.method ≠ ascii "HEAD"
 
 /-- 8.1: "Trailers MUST NOT include pseudo-header fields (Section 8.3). An endpoint that receives
 pseudo-header fields in trailers MUST treat the request or response as malformed". A server may
@@ -193,23 +191,53 @@ def IsResponseSection (fields : List Field) (status : Nat) (regular : List Field
     code.length = 3 ∧ Bytes.toNat? code = some status ∧
     ∀ field ∈ regular, isPseudo field = false
 
-/-- 8.1, 8.1.1: a final response. `content-length` is the framework's to write, as in HTTP/1.1,
-so it is not among the fields of the `Response`. The names of the fields are in lower case
-(8.2: "Field names MUST be converted to lowercase when constructing an HTTP/2 message"). -/
-inductive IsResponse : (fields : List Field) → (content : Bytes) → Response → Prop
+/-- RFC 9110, 6.4.1: "All 1xx (Informational), 204 (No Content), and 304 (Not Modified) responses
+do not include content." A 1xx response is not final, and Wandler sends none. -/
+def noContent (status : Nat) : Bool := status = 204 || status = 304
+
+/-- A response that is defined to have no content: one with such a status, and a response to a
+request with the method HEAD. RFC 9110, 9.3.2: "The HEAD method is identical to GET except that
+the server MUST NOT send content in the response." -/
+def WithoutContent (method : Bytes) (status : Nat) : Prop :=
+  method = ascii "HEAD" ∨ noContent status = true
+
+instance (method : Bytes) (status : Nat) : Decidable (WithoutContent method status) := by
+  unfold WithoutContent; infer_instance
+
+/-- 8.1, 8.1.1: a final response to a request with the method `method`. `content-length` is the
+framework's to write, as in HTTP/1.1, so it is not among the fields of the `Response`. The names of
+the fields are in lower case (8.2: "Field names MUST be converted to lowercase when constructing an
+HTTP/2 message").
+
+* 8.1.1: "A request or response is also malformed if the value of a content-length header field
+  does not equal the sum of the DATA frame payload lengths that form the content, unless the
+  message is defined as having no content. For example, 204 or 304 responses contain no content,
+  as does the response to a HEAD request." Such a response has no content in DATA frames, and it
+  "MAY have a non-zero content-length header field". So the response to HEAD is the response to
+  GET without its content: what a client gets of it (`Response.onWire` for HTTP/1.1).
+* RFC 9110, 8.6: "A server MUST NOT send a Content-Length header field in any response with a
+  status code of 1xx (Informational) or 204 (No Content)." -/
+inductive IsResponse (method : Bytes) :
+    (fields : List Field) → (content : Bytes) → Response → Prop
   | response {fields regular : List Field} {status : Nat} {content : Bytes} :
       IsResponseSection fields status regular →
       200 ≤ status →
       (∀ field ∈ regular, ValidField field) →
       NoConnectionFields regular → (∀ field ∈ regular, field.name ≠ ascii "te") →
-      ContentLengthIs regular content.length →
-      IsResponse fields content ⟨status, regular.filter (!·.isFraming), content⟩
+      (if WithoutContent method status then content = []
+        else ContentLengthIs regular content.length) →
+      (status = 204 → Fields.values regular (ascii "content-length") = []) →
+      IsResponse method fields content ⟨status, regular.filter (!·.isFraming), content⟩
 
 /-- The header section that Wandler writes for a response: the status, the length of the content,
-and the fields of the handler with their names in lower case. -/
+and the fields of the handler with their names in lower case. The length is that of the content of
+the handler's response, also where the content is not sent: in a response to HEAD. A response with
+the status 204 or 304 has no content, and no `content-length` (RFC 9110, 8.6). For 304 the RFC
+allows one, the length of the response to GET, which a handler does not give. -/
 def responseSection (response : Response) : List Field :=
   ⟨ascii ":status", Bytes.ofNat response.status⟩ ::
-    ⟨ascii "content-length", Bytes.ofNat response.body.length⟩ ::
+    (if noContent response.status then []
+      else [⟨ascii "content-length", Bytes.ofNat response.body.length⟩]) ++
     response.fields.map fun field => ⟨Bytes.toLower field.name, field.value⟩
 
 end Wandler.H2
