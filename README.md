@@ -118,6 +118,7 @@ of these relations that Wandler supports.
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
 | The handlers of the same application with all its data in a database (`examples/docsdb/`) follow the same model, for any database and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
+| The handlers of an application that uses a database and asks another server (`examples/shop/`) follow its model (`Wandler/Examples/Shop.lean`), for any database that holds a state of the model and any source of tokens: a shop where users of several tenants place orders, which a payment provider is asked to charge. Each transaction is one action of the model, and each connection to the provider one call (`isServer_isHandler`, `wp_New` in `Wandler/Examples/ShopOrderProof.lean`). There is no theorem yet about the executions of `cmd/shop` | proved |
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model, with a `Content-Type` where its responses have none, and the responses to `HEAD` requests sent without their bodies (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` and `App.adequacy_snapshot` in `Wandler/SnapKv/Adequacy.lean` for a program that also uses a database, and `App.adequacy_clock` in `Wandler/App/ClockAdequacy.lean` for one that uses the clock) | proved |
 | The same for a server that crashes and starts again, if the state of its model is in the database: the history of all its runs together is what clients see of one of the model (`App.adequacy_database_crash`, from `goose_crash_invariance` in `Wandler/App/CrashInvariance.lean`) | proved |
 | The same for several servers that all use one database, each of which may crash and start again: the history of all of them together is what clients see of one of the model (`App.adequacy_database_nodes` in `Wandler/Kv/Nodes.lean`, from `goose_dist_crash_invariance` in `Wandler/App/NodesInvariance.lean`) | proved |
@@ -181,6 +182,8 @@ token tells nothing about the document (`login_may_return_content`).
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
 | `examples/docssnap/`, `cmd/docssnap/` | the same application on a database with snapshot isolation, and a program that serves it |
+| `examples/shop/`, `cmd/shop/` | an application where users of several tenants place orders that another server charges, with all its data in the database, and a program that serves it. The model and the proofs are `Wandler/Examples/Shop*.lean`. `scripts/demo-shop.sh` runs two of these servers on one PostgreSQL, and kills one |
+| `cmd/provider/` | a stand-in for the payment provider of `cmd/shop`, for tests and demonstrations |
 | `cmd/expiry/` | a program that shows a document for an hour |
 | `cmd/first/` | a program that tells one request that it is the first, for clients that speak HTTP/1.1 or HTTP/2 |
 | `cmd/gate/` | a program that shows a document to those whom another server approves |
@@ -359,8 +362,10 @@ reflection that Go's package `time` uses, and for `cmd/tickets` the models of `r
 its `main.go`.
 
 For a program that uses the database, also: that `kv/` and the database behind it do nothing
-that `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb` the models of `random`, `fail`,
-`halt` and `connect` in its `main.go`. The model of `kv/` asks the database to be strict
+that `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb` and `cmd/shop` the models of
+`random`, `fail`, `halt` and `connect` in their `main.go`. `cmd/shop` built with the tag `pgx` also
+has the driver [pgx](https://github.com/jackc/pgx) for PostgreSQL, which is trusted as the database is;
+without the tag, nothing here needs another module. The model of `kv/` asks the database to be strict
 serializable and to keep what it has committed; `kv/store/sql.go` says which settings of which
 databases do. The model has no crash of the database, no other program that writes to it, and no
 weaker isolation.

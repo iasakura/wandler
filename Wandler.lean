@@ -47,6 +47,17 @@ import Wandler.Service.JobsAdequacy
 import Wandler.Examples.GateServer
 import Wandler.Examples.GateNodes
 import Wandler.Examples.HeraldServer
+import Wandler.Examples.ShopOrderProof
+import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.shop
+import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.shopv1
+import Wandler.Examples.ShopExample
+import Wandler.Examples.ShopStores
+import Wandler.Examples.ShopTenants
+import Wandler.Examples.ShopAnswers
+import Wandler.Examples.ShopServer
+import Wandler.Examples.ShopV1Server
+import Wandler.Examples.ShopNodes
+import Wandler.Examples.ShopGuarantees
 import Wandler.Examples.TicketsHistory
 import Wandler.Examples.TicketsProof
 import Wandler.Examples.TicketsServer

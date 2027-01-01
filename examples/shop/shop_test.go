@@ -1,0 +1,549 @@
+package shop_test
+
+import (
+	"bufio"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/iasakura/wandler"
+	"github.com/iasakura/wandler/examples/shop"
+	"github.com/iasakura/wandler/kv"
+	"github.com/iasakura/wandler/kv/store"
+	"github.com/iasakura/wandler/tcp"
+)
+
+// A flaky database is a store.Memory whose next calls can be made to fail.
+type flaky struct {
+	*store.Memory
+	mu      sync.Mutex
+	failGet string // the next Get in this table fails
+	// What the Commit after the next skip ones returns: store.Committed for what the database says.
+	next uint64
+	skip int
+}
+
+func (f *flaky) Get(table string, key string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if table == f.failGet {
+		f.failGet = ""
+		return "", false, errors.New("cannot read")
+	}
+	return f.Memory.Get(table, key)
+}
+
+func (f *flaky) Commit(reads []store.Read, writes []store.Write) uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.next == store.Committed || f.skip > 0 {
+		f.skip--
+		return f.Memory.Commit(reads, writes)
+	}
+	outcome := f.next
+	f.next = store.Committed
+	if outcome == store.Unknown {
+		f.Memory.Commit(reads, writes)
+	}
+	return outcome
+}
+
+func (f *flaky) failNextGet(table string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failGet = table
+}
+
+// failCommit makes the Commit after the next skip ones return outcome.
+func (f *flaky) failCommit(outcome uint64, skip int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.next, f.skip = outcome, skip
+}
+
+// get returns what the database has for a key, or "-".
+func (f *flaky) get(table string, key string) string {
+	value, found, _ := f.Memory.Get(table, key)
+	if !found {
+		return "-"
+	}
+	return value
+}
+
+// A provider is a payment provider that gives the answers that the test has chosen.
+type provider struct {
+	address string
+	mu      sync.Mutex
+	asked   []string
+	answers map[string]string // line to answer: "" closes the connection
+}
+
+func startProvider(t *testing.T) *provider {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	p := &provider{address: l.Addr().String(), answers: map[string]string{}}
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go p.serve(c)
+		}
+	}()
+	return p
+}
+
+func (p *provider) serve(c net.Conn) {
+	defer c.Close()
+	line, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil {
+		return
+	}
+	p.mu.Lock()
+	p.asked = append(p.asked, line)
+	answer, found := p.answers[line]
+	p.mu.Unlock()
+	if !found {
+		answer = "paid\n"
+	}
+	io.WriteString(c, answer)
+}
+
+func (p *provider) answer(line string, answer string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.answers[line] = answer
+}
+
+// calls returns what the provider was asked since the last time.
+func (p *provider) calls() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	asked := p.asked
+	p.asked = nil
+	return asked
+}
+
+type request func(method, path, token, body string) (status int, answer string, cookie string)
+
+// start starts a server on a database where alice and bob belong to the tenant north, carol to
+// south, and dave to none. It returns the database, the provider, and a function that sends a request.
+func start(t *testing.T, newToken func() string, stop func()) (*flaky, *provider, request) {
+	t.Helper()
+	db := &flaky{Memory: store.NewMemory(), next: store.Committed}
+	for user, tenant := range map[string]string{"alice": "north", "bob": "north", "carol": "south", "dave": ""} {
+		db.Set("passwords", user, user+"-secret")
+		if tenant != "" {
+			db.Set("tenants", user, tenant)
+		}
+	}
+	kv.Use(db)
+	p := startProvider(t)
+	return db, p, serve(t, p.address, newToken, stop)
+}
+
+// serve starts a server on the database that package kv uses.
+func serve(t *testing.T, provider string, newToken func() string, stop func()) request {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go wandler.Serve(tcp.AddListener(l), shop.New(provider, newToken, stop), wandler.Config{})
+	return func(method, path, token, body string) (int, string, string) {
+		t.Helper()
+		req, err := http.NewRequest(method, "http://"+l.Addr().String()+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token != "" {
+			req.AddCookie(&http.Cookie{Name: "theme", Value: "dark"})
+			req.AddCookie(&http.Cookie{Name: "token", Value: token})
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Error(err)
+			return 0, "", ""
+		}
+		defer resp.Body.Close()
+		got, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		cookie := ""
+		for _, c := range resp.Cookies() {
+			if c.Name == "token" && c.HttpOnly && c.SameSite == http.SameSiteStrictMode {
+				cookie = c.Value
+			}
+		}
+		return resp.StatusCode, string(got), cookie
+	}
+}
+
+func unexpected(t *testing.T) func() {
+	return func() {
+		t.Error("stop was called")
+		select {}
+	}
+}
+
+// checker returns a function that sends a request and checks the answer. It returns the cookie.
+func checker(t *testing.T, send request) func(method, path, token, body string, status int, want string) string {
+	return func(method, path, token, body string, status int, want string) string {
+		t.Helper()
+		gotStatus, got, cookie := send(method, path, token, body)
+		if gotStatus != status || got != want {
+			t.Fatalf("%s %s %q: %d %q, not %d %q", method, path, body, gotStatus, got, status, want)
+		}
+		return cookie
+	}
+}
+
+const (
+	forbidden   = "Forbidden\n"
+	unavailable = "Service Unavailable\n"
+	bad         = "Bad Request\n"
+)
+
+func TestSessions(t *testing.T) {
+	db, _, send := start(t, rand.Text, unexpected(t))
+	check := checker(t, send)
+
+	check("POST", "/login/alice", "", "bob-secret", 403, forbidden)
+	check("POST", "/login/mallory", "", "", 403, forbidden)
+	check("POST", "/logout", "", "", 403, forbidden)
+	check("POST", "/logout", "guess", "", 403, forbidden)
+	check("GET", "/orders/a", "", "", 403, forbidden)
+	check("GET", "/orders/a", "guess", "", 403, forbidden)
+	check("PUT", "/orders/a", "", "5", 403, forbidden)
+	check("PUT", "/orders/a", "guess", "5", 403, forbidden)
+
+	alice := check("POST", "/login/alice", "", "alice-secret", 200, "Logged in\n")
+	again := check("POST", "/login/alice", "", "alice-secret", 200, "Logged in\n")
+	if alice == "" || again == "" || alice == again {
+		t.Fatalf("tokens %q, %q", alice, again)
+	}
+	if got := db.get("sessions", alice); got != "+alice" {
+		t.Errorf("the session of alice is %q", got)
+	}
+	check("PUT", "/orders/a", alice, "5", 200, "paid\n")
+	check("POST", "/logout", alice, "", 200, "Logged out\n")
+	check("POST", "/logout", alice, "", 403, forbidden)
+	check("GET", "/orders/a", alice, "", 403, forbidden)
+	check("PUT", "/orders/a", alice, "5", 403, forbidden)
+	check("GET", "/orders/a", again, "", 200, "paid 5\n")
+	if got := db.get("sessions", alice); got != "" {
+		t.Errorf("after the logout, the session of alice is %q", got)
+	}
+
+	// A user of no tenant can log in, and that is all.
+	dave := check("POST", "/login/dave", "", "dave-secret", 200, "Logged in\n")
+	check("PUT", "/orders/a", dave, "5", 403, forbidden)
+	check("GET", "/orders/a", dave, "", 403, forbidden)
+
+	check("GET", "/", again, "", 404, "Not Found\n")
+	check("GET", "/orders/", again, "", 404, "Not Found\n")
+	check("DELETE", "/orders/a", again, "", 405, "Method Not Allowed\n")
+}
+
+func TestOrders(t *testing.T) {
+	db, p, send := start(t, rand.Text, unexpected(t))
+	check := checker(t, send)
+	calls := func(want ...string) {
+		t.Helper()
+		if got := p.calls(); fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("the provider was asked %q, not %q", got, want)
+		}
+	}
+	alice := check("POST", "/login/alice", "", "alice-secret", 200, "Logged in\n")
+	bob := check("POST", "/login/bob", "", "bob-secret", 200, "Logged in\n")
+	carol := check("POST", "/login/carol", "", "carol-secret", 200, "Logged in\n")
+
+	check("GET", "/orders/k1", alice, "", 404, "Not Found\n")
+	check("PUT", "/orders/k1", alice, "100", 200, "paid\n")
+	calls("charge north k1 100\n")
+	check("GET", "/orders/k1", alice, "", 200, "paid 100\n")
+	// The order is the tenant's. Sending it again does not ask the provider again.
+	check("GET", "/orders/k1", bob, "", 200, "paid 100\n")
+	check("PUT", "/orders/k1", bob, "100", 200, "paid\n")
+	check("PUT", "/orders/k1", alice, "101", 409, "Conflict\n")
+	check("PUT", "/orders/k1", alice, "0100", 409, "Conflict\n")
+	calls()
+
+	// The same key at another tenant is another order.
+	check("GET", "/orders/k1", carol, "", 404, "Not Found\n")
+	check("PUT", "/orders/k1", carol, "7", 200, "paid\n")
+	calls("charge south k1 7\n")
+	check("GET", "/orders/k1", alice, "", 200, "paid 100\n")
+	check("GET", "/orders/k1", carol, "", 200, "paid 7\n")
+
+	p.answer("charge north k2 200\n", "declined\n")
+	check("PUT", "/orders/k2", alice, "200", 402, "declined\n")
+	check("PUT", "/orders/k2", alice, "200", 402, "declined\n")
+	check("PUT", "/orders/k2", alice, "201", 409, "Conflict\n")
+	check("GET", "/orders/k2", alice, "", 200, "declined 200\n")
+	calls("charge north k2 200\n")
+
+	// No answer, or none that the shop understands.
+	for i, answer := range []string{"", "paid", "yes\n", "paid\npaid\n", strings.Repeat("ab", 100)} {
+		key := fmt.Sprint("k3-", i)
+		line := "charge north " + key + " 300\n"
+		p.answer(line, answer)
+		check("PUT", "/orders/"+key, alice, "300", 202, "pending\n")
+		check("GET", "/orders/"+key, alice, "", 200, "placed 300\n")
+		check("PUT", "/orders/"+key, alice, "301", 409, "Conflict\n")
+		calls(line)
+		p.answer(line, "paid\n")
+		check("PUT", "/orders/"+key, bob, "300", 200, "paid\n")
+		check("GET", "/orders/"+key, alice, "", 200, "paid 300\n")
+		calls(line)
+	}
+	for _, c := range [][3]string{{"amounts/north", "k1", "100"}, {"states/north", "k1", "paid"},
+		{"amounts/south", "k1", "7"}, {"states/north", "k2", "declined"}} {
+		if got := db.get(c[0], c[1]); got != c[2] {
+			t.Errorf("%s has %q for %s, not %q", c[0], got, c[1], c[2])
+		}
+	}
+}
+
+func TestBadRequests(t *testing.T) {
+	_, p, send := start(t, rand.Text, unexpected(t))
+	check := checker(t, send)
+	alice := check("POST", "/login/alice", "", "alice-secret", 200, "Logged in\n")
+
+	long := strings.Repeat("k", 64)
+	for _, key := range []string{long, "A-Z_a-z_0-9", "-"} {
+		check("PUT", "/orders/"+key, alice, strings.Repeat("9", 18), 200, "paid\n")
+		check("GET", "/orders/"+key, alice, "", 200, "paid 999999999999999999\n")
+	}
+	p.calls()
+	for _, key := range []string{long + "k", "a.b", "a%20b", "a%0Ab", "a%2Fb", "%C3%A9"} {
+		check("PUT", "/orders/"+key, alice, "1", 400, bad)
+		check("GET", "/orders/"+key, alice, "", 400, bad)
+		check("PUT", "/orders/"+key, "", "1", 403, forbidden)
+	}
+	for _, amount := range []string{"", "-1", "1.5", "1 ", "1\n", "x", strings.Repeat("9", 19)} {
+		check("PUT", "/orders/new", alice, amount, 400, bad)
+	}
+	check("GET", "/orders/new", alice, "", 404, "Not Found\n")
+	if got := p.calls(); len(got) != 0 {
+		t.Errorf("the provider was asked %q", got)
+	}
+}
+
+// A transaction that fails changes nothing, and the answer is 503, not one that says something of
+// the database.
+func TestDatabaseFails(t *testing.T) {
+	db, p, send := start(t, rand.Text, unexpected(t))
+	check := checker(t, send)
+	alice := check("POST", "/login/alice", "", "alice-secret", 200, "Logged in\n")
+	check("PUT", "/orders/old", alice, "5", 200, "paid\n")
+	p.calls()
+
+	for _, c := range []struct {
+		method, path, body string
+		tables             []string
+	}{
+		{"POST", "/login/alice", "alice-secret", []string{"passwords", "sessions"}},
+		{"POST", "/login/alice", "wrong", []string{"passwords"}},
+		{"POST", "/logout", "", []string{"sessions"}},
+		{"PUT", "/orders/new", "5", []string{"sessions", "tenants", "amounts/north"}},
+		{"PUT", "/orders/old", "5", []string{"sessions", "tenants", "amounts/north", "states/north"}},
+		{"GET", "/orders/old", "", []string{"sessions", "tenants", "amounts/north", "states/north"}},
+		{"GET", "/orders/new", "", []string{"sessions", "tenants", "amounts/north"}},
+	} {
+		for _, table := range c.tables {
+			db.failNextGet(table)
+			check(c.method, c.path, alice, c.body, 503, unavailable)
+		}
+		db.failCommit(store.Failed, 0)
+		check(c.method, c.path, alice, c.body, 503, unavailable)
+	}
+	if got := p.calls(); len(got) != 0 {
+		t.Errorf("the provider was asked %q", got)
+	}
+	check("GET", "/orders/new", alice, "", 404, "Not Found\n")
+	check("GET", "/orders/old", alice, "", 200, "paid 5\n")
+
+	// The order is placed and charged, and then the database does not take the outcome. The order
+	// waits, and sending it again settles it.
+	db.failCommit(store.Failed, 1)
+	check("PUT", "/orders/new", alice, "5", 503, unavailable)
+	check("GET", "/orders/new", alice, "", 200, "placed 5\n")
+	check("PUT", "/orders/new", alice, "5", 200, "paid\n")
+	check("GET", "/orders/new", alice, "", 200, "paid 5\n")
+	if got := p.calls(); len(got) != 2 || got[0] != got[1] {
+		t.Errorf("the provider was asked %q", got)
+	}
+}
+
+// The shop never writes an amount without a state, or another state. If the database has such an order
+// all the same, the shop does not touch it.
+func TestBrokenOrders(t *testing.T) {
+	db, p, send := start(t, rand.Text, unexpected(t))
+	check := checker(t, send)
+	alice := check("POST", "/login/alice", "", "alice-secret", 200, "Logged in\n")
+	db.Set("amounts/north", "k", "5")
+	for _, state := range []string{"-", "", "sold"} {
+		if state != "-" {
+			db.Set("states/north", "k", state)
+		}
+		check("PUT", "/orders/k", alice, "5", 503, unavailable)
+		check("GET", "/orders/k", alice, "", 503, unavailable)
+		if got := db.get("states/north", "k"); got != state {
+			t.Errorf("the state was %q and is %q", state, got)
+		}
+	}
+	if got := p.calls(); len(got) != 0 {
+		t.Errorf("the provider was asked %q", got)
+	}
+}
+
+// Without a provider an order waits.
+func TestNoProvider(t *testing.T) {
+	_, p, send := start(t, rand.Text, unexpected(t))
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nobody := l.Addr().String()
+	l.Close()
+	check := checker(t, serve(t, nobody, rand.Text, unexpected(t)))
+	alice := check("POST", "/login/alice", "", "alice-secret", 200, "Logged in\n")
+	check("PUT", "/orders/k", alice, "5", 202, "pending\n")
+	check("PUT", "/orders/k", alice, "5", 202, "pending\n")
+	check("GET", "/orders/k", alice, "", 200, "placed 5\n")
+	// The server that has one settles the order.
+	checker(t, send)("PUT", "/orders/k", alice, "5", 200, "paid\n")
+	check("GET", "/orders/k", alice, "", 200, "paid 5\n")
+	if got := p.calls(); len(got) != 1 {
+		t.Errorf("the provider was asked %q", got)
+	}
+}
+
+// A token is never issued twice, also after a logout. The password was right, so the answer is not
+// 403.
+func TestTokensAreNew(t *testing.T) {
+	tokens := []string{"a", "a", "b", "a"}
+	next := 0
+	_, _, send := start(t, func() string {
+		next++
+		return tokens[next-1]
+	}, unexpected(t))
+	check := checker(t, send)
+	check("POST", "/login/alice", "", "alice-secret", 200, "Logged in\n")
+	check("POST", "/login/alice", "", "alice-secret", 503, unavailable)
+	check("POST", "/login/alice", "", "alice-secret", 200, "Logged in\n")
+	check("POST", "/logout", "a", "", 200, "Logged out\n")
+	check("POST", "/login/alice", "", "alice-secret", 503, unavailable)
+	check("GET", "/orders/k", "a", "", 403, forbidden)
+}
+
+// Many clients send the same orders at once, to two servers. Every order has one amount and one
+// outcome, and the provider gets one message about it.
+func TestConcurrent(t *testing.T) {
+	db, p, first := start(t, rand.Text, unexpected(t))
+	servers := []request{first, serve(t, p.address, rand.Text, unexpected(t))}
+	const clients, orders = 8, 20
+	var wg sync.WaitGroup
+	for client := range clients {
+		wg.Go(func() {
+			send := servers[client%2]
+			_, _, token := send("POST", "/login/alice", "", "alice-secret")
+			for order := range orders {
+				key := fmt.Sprint("k", order)
+				amount := fmt.Sprint(1 + client/2%2) // two amounts for each key
+				for {
+					status, answer, _ := servers[(client+order)%2]("PUT", "/orders/"+key, token, amount)
+					if status == 503 {
+						continue // another client changed the order at the same time
+					}
+					if !(status == 200 && answer == "paid\n" || status == 409 && answer == "Conflict\n") {
+						t.Errorf("PUT %s: %d %q", key, status, answer)
+					}
+					break
+				}
+				status, answer, _ := send("GET", "/orders/"+key, token, "")
+				for status == 503 {
+					status, answer, _ = send("GET", "/orders/"+key, token, "")
+				}
+				if status != 200 || !strings.HasSuffix(answer, " "+db.get("amounts/north", key)+"\n") {
+					t.Errorf("GET %s: %d %q", key, status, answer)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	messages := map[string]bool{}
+	for _, line := range p.calls() {
+		messages[line] = true
+	}
+	if len(messages) != orders {
+		t.Errorf("%d messages for %d orders", len(messages), orders)
+	}
+	for order := range orders {
+		key := fmt.Sprint("k", order)
+		if got := db.get("states/north", key); got != "paid" {
+			t.Errorf("%s is %s", key, got)
+		}
+		if !messages["charge north "+key+" "+db.get("amounts/north", key)+"\n"] {
+			t.Errorf("no charge of the amount of %s", key)
+		}
+	}
+}
+
+// When the database cannot say whether it committed, the server calls stop and does not answer.
+// Another server finds out from the database.
+func TestUnknownOutcome(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		skip   int // transactions of the PUT before the one in doubt
+		before string
+	}{
+		{"place", 0, "placed 5\n"},
+		{"settle", 1, "paid 5\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			stopped := make(chan bool)
+			db, p, send := start(t, rand.Text, func() {
+				stopped <- true
+				select {}
+			})
+			_, _, token := send("POST", "/login/alice", "", "alice-secret")
+			db.failCommit(store.Unknown, c.skip)
+			answered := make(chan int)
+			go func() {
+				status, _, _ := send("PUT", "/orders/k", token, "5")
+				answered <- status
+			}()
+			select {
+			case <-stopped:
+			case status := <-answered:
+				t.Fatalf("the server answered %d", status)
+			case <-time.After(10 * time.Second):
+				t.Fatal("stop was not called")
+			}
+			select {
+			case status := <-answered:
+				t.Fatalf("the server answered %d after stop", status)
+			case <-time.After(100 * time.Millisecond):
+			}
+			check := checker(t, serve(t, p.address, rand.Text, unexpected(t)))
+			check("GET", "/orders/k", token, "", 200, c.before)
+			check("PUT", "/orders/k", token, "5", 200, "paid\n")
+			check("GET", "/orders/k", token, "", 200, "paid 5\n")
+		})
+	}
+}
