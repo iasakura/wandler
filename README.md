@@ -81,7 +81,8 @@ of these relations that Wandler supports.
 | HTTP/2 messages and connections: which fields are a request or a response, the state of a connection, what each frame of the client does to it, and which frames a server may send (`Wandler/Http/H2/Message.lean`, `Connection.lean`). The state has a side that only the client's frames change and a side that only the server's frames change, so that a server that has not yet read what has arrived can still tell what it may send. For that, the rules are more lenient than RFC 9113 in three places, which `Connection.lean` lists | defined, for review. The server does not speak HTTP/2 yet |
 | In every state of an HTTP/2 connection, exactly one thing happens for each frame of the client: some rule applies, and all rules that apply agree (`receive_receives`, `Receives.unique` in `Wandler/Http/H2/ConnectionFacts.lean`). What the server may send is determined too (`Sends.unique`) | proved |
 | The rules of an HTTP/2 connection are made for a server that has not yet read what has arrived: what it may send does not become less when a frame of the client arrives (`Sends.stable`), whether a frame of the client is a connection error does not depend on what the server has sent, and a frame that the server reads after it has sent something completes the request that arrived, or none (`Receives.after_send` in `Wandler/Http/H2/Stable.lean`) | proved |
-| The HTTP history of connections that speak HTTP/2, read off the bytes received and sent (`h2Of` in `Wandler/Http/H2/History.lean`) | defined, for review |
+| The HTTP history of connections that speak HTTP/2, read off the bytes received and sent, for a server with given limits (`h2Of` in `Wandler/Http/H2/History.lean`). A message that is too long is refused with the reason as soon as that is clear, as in HTTP/1.1. HTTP/2 has no bytes of a head, so the limit is on the size of the header fields as RFC 9113, 6.5.2 counts it, with 32 bytes for each field | defined, for review |
+| The reason that a server gives for a refusal in HTTP/2 is right: if it is a limit, then only servers with a larger one get a request from the same bytes on that stream, and if it is not, none does (`h2Of_why` in `Wandler/Http/H2/Why.lean`) | proved |
 | The history of HTTP/2 connections is well-formed exactly if the server has not sent what it may not send. No client can make it ill-formed, and a frame that `Sends` allows keeps it well-formed (`wf_recv`, `wf_send`, `wf_h2Of_iff`, `wf_send_frame` in `Wandler/Http/H2/HistoryFacts.lean`) | proved |
 | HPACK as the header compression of the HTTP/2 rules (`hpack`, `hpack_unique` in `Wandler/Http/H2/Hpack.lean`), and an exchange from octets to the HTTP history: the request of RFC 7541, C.3.1, and the response of C.5.1 (`exchange` in `Wandler/Http/H2/HpackTests.lean`) | proved |
 | The requests and the responses of HTTP/2 are read by functions that compute the relations (`readRequest_iff`, `readResponse_iff` in `Wandler/Http/H2/ReadMessage.lean`) | proved |
@@ -233,8 +234,15 @@ a minute, or has not sent a whole request five minutes after it connected or aft
 before. It serves 1000 connections at once, and other clients wait until one of them ends, so 1000
 clients that send nothing can keep others waiting for a minute. The five minutes and the 1000
 connections are defaults, and a `Config` may have others. The limits of a minute are constants
-(`tcp/internal/limit/`). All theorems are about safety: a server that never answers satisfies them.
-So they hold whatever these limits are, and none says that the server keeps them; tests do.
+(`tcp/internal/limit/`).
+
+When the server closes a connection after a response, it first ends only what it sends, and drops what
+the client still sends, for at most half a second. Otherwise TCP may reset the connection, and a
+client that is still sending loses the end of the response. Such a connection counts as one of the
+1000. A client that goes on for longer may still lose it.
+
+All theorems are about safety: a server that never answers satisfies them. So they hold whatever these
+limits are, and none says that the server keeps them, or that the client gets the response; tests do.
 
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
 request, answers the requests that have begun to arrive, and returns. The limits above hold for the

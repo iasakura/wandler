@@ -24,11 +24,12 @@ namespace Wandler
 /-- The limits that a server keeps on requests. A request that exceeds one of them is refused. The
 program chooses them (`wandler.Config`). The values here are those of a program that does not. -/
 structure Limits where
-  /-- The longest head, in bytes: the start line, the fields and the empty line after them. -/
+  /-- The longest head, in bytes: the start line, the fields and the empty line after them. HTTP/2
+  has other bytes for them, and measures them in another way (`H2.Supported.head`). -/
   head : Nat := 65536
   /-- The longest body, in bytes, without its transfer coding. -/
   body : Nat := 1048576
-  /-- The most bytes of a chunked body that are not its data. -/
+  /-- The most bytes of a chunked body that are not its data. HTTP/2 has no chunked bodies. -/
   overhead : Nat := 1048576
 deriving Repr, DecidableEq
 

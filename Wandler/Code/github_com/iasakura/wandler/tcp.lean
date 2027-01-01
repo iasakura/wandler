@@ -42,6 +42,12 @@ noncomputable def Read [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def SetReadDeadline [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.SetReadDeadline"
 
+noncomputable def SetIdleTimeout [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.SetIdleTimeout"
+
+noncomputable def duration [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.duration"
+
 noncomputable def Write [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Write"
 
@@ -65,7 +71,7 @@ makes two empty maps: it terminates, cannot panic, and nothing else can observe 
 - `listeners` (`var listeners = map[uint64]*limit.Listener{}`): The table from numbers to sockets, used only by this package's trusted functions. Initializing it
 makes two empty maps: it terminates, cannot panic, and nothing else can observe it.
 
-- `conns` (`var conns = map[uint64]net.Conn{}`): The table from numbers to sockets, used only by this package's trusted functions. Initializing it
+- `conns` (`var conns = map[uint64]*limit.Conn{}`): The table from numbers to sockets, used only by this package's trusted functions. Initializing it
 makes two empty maps: it terminates, cannot panic, and nothing else can observe it.
 
 -/
@@ -73,7 +79,7 @@ noncomputable def skipped' : List go.SkippedVar := [
   ⟨"github.com/iasakura/wandler/tcp.mu", "The table from numbers to sockets, used only by this package's trusted functions. Initializing it\nmakes two empty maps: it terminates, cannot panic, and nothing else can observe it.\n", "var mu sync.Mutex"⟩,
   ⟨"github.com/iasakura/wandler/tcp.last", "The table from numbers to sockets, used only by this package's trusted functions. Initializing it\nmakes two empty maps: it terminates, cannot panic, and nothing else can observe it.\n", "var last uint64 // the last number given out"⟩,
   ⟨"github.com/iasakura/wandler/tcp.listeners", "The table from numbers to sockets, used only by this package's trusted functions. Initializing it\nmakes two empty maps: it terminates, cannot panic, and nothing else can observe it.\n", "var listeners = map[uint64]*limit.Listener{}"⟩,
-  ⟨"github.com/iasakura/wandler/tcp.conns", "The table from numbers to sockets, used only by this package's trusted functions. Initializing it\nmakes two empty maps: it terminates, cannot panic, and nothing else can observe it.\n", "var conns = map[uint64]net.Conn{}"⟩]
+  ⟨"github.com/iasakura/wandler/tcp.conns", "The table from numbers to sockets, used only by this package's trusted functions. Initializing it\nmakes two empty maps: it terminates, cannot panic, and nothing else can observe it.\n", "var conns = map[uint64]*limit.Conn{}"⟩]
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.tcp where
   pkgImportedPkgs := []
@@ -93,6 +99,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Accept_unfold : FuncUnfold Accept [] Accept.impl
   Read_unfold : FuncUnfold Read [] Read.impl
   SetReadDeadline_unfold : FuncUnfold SetReadDeadline [] SetReadDeadline.impl
+  SetIdleTimeout_unfold : FuncUnfold SetIdleTimeout [] SetIdleTimeout.impl
   Write_unfold : FuncUnfold Write [] Write.impl
   RemoteAddr_unfold : FuncUnfold RemoteAddr [] RemoteAddr.impl
   Close_unfold : FuncUnfold Close [] Close.impl
@@ -102,6 +109,7 @@ attribute [instance] Assumptions.Listen_unfold
   Assumptions.Accept_unfold
   Assumptions.Read_unfold
   Assumptions.SetReadDeadline_unfold
+  Assumptions.SetIdleTimeout_unfold
   Assumptions.Write_unfold
   Assumptions.RemoteAddr_unfold
   Assumptions.Close_unfold

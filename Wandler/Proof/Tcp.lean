@@ -84,6 +84,13 @@ theorem wp_SetReadDeadline (c seconds : w64) :
   iapply HΦ
   itrivial
 
+theorem wp_SetIdleTimeout (c seconds : w64) :
+    {{ (True : IProp GF) }} (App (App (Val (@! tcp.SetIdleTimeout)) (Val #c)) (Val #seconds))
+    {{ RET #(); True }} := by
+  wp_start
+  iapply HΦ
+  itrivial
+
 theorem wp_Write (limits : Limits) (C : OrderedContract GF) (γ : GName) (c : w64)
     (rs buf ss : Bytes) (n : Nat) (told : Bool) (m : Except Refusal Wandler.Request) (v : Response)
     (bytes : Bytes) (hss : Sent limits rs buf ss n told) (hr : Renders (methodOf m) v bytes)
