@@ -7,6 +7,7 @@ import (
 	"net"
 
 	"github.com/iasakura/wandler/tcp/internal/client"
+	"github.com/iasakura/wandler/tcp/internal/dial"
 	"github.com/iasakura/wandler/tcp/internal/text"
 )
 
@@ -49,8 +50,11 @@ func AddTLSListener(l net.Listener, certificateFile string, keyFile string) (uin
 // DialTLS is Dial for a server that speaks TLS. It fails if the server has no certificate for the host of
 // addr that the computer trusts: that leads to one of the roots of the system, or of the file that the
 // environment variable SSL_CERT_FILE names (crypto/x509). It logs why it does not trust a server.
+//
+// EndedDialed is true only if the server has said inside TLS that it sends no more, as RFC 9112, 9.8 asks
+// for: others can end the connection, but they cannot say that.
 func DialTLS(addr string) (uint64, bool) {
-	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: patience}, "tcp", addr, nil)
+	conn, err := dial.TLS(addr, patience)
 	if err != nil {
 		if untrusted := (*tls.CertificateVerificationError)(nil); errors.As(err, &untrusted) {
 			log.Printf("tcp: %s: %v", addr, err)

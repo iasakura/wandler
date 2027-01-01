@@ -350,8 +350,8 @@ A server that answers before it has read the whole request, and then closes the 
 these cases. A model may always go on without a response, so the theorems hold whatever the limits are,
 and none says that the program gets a response, or that it keeps the limits; tests do. The theorems say
 that a response was in the bytes that came back. If nothing but the end of the connection ends the body,
-they do not say that the other server ended it on purpose: `tcp.EndedDialed` finds that out, and the
-history does not have it. A model cannot tell either whether the other server has got a request that has
+they do not say that the other server ended it on purpose: `tcp.EndedDialed` finds that out, inside TLS
+too, and the history does not have it. A model cannot tell either whether the other server has got a request that has
 no response.
 
 The theorems are about handlers that are proved to follow a contract, which includes that they do not

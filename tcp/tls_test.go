@@ -300,3 +300,47 @@ func TestDialTLSPlain(t *testing.T) {
 		t.Errorf("DialTLS = %d", c)
 	}
 }
+
+// The end of a connection is the end of what the server sends only if the server says so inside TLS.
+// Anybody on the way can end the connection below. Then there is no more data, but EndedDialed is false.
+func TestDialTLSEnds(t *testing.T) {
+	dir := t.TempDir()
+	certificate, key := filepath.Join(dir, "certificate.pem"), filepath.Join(dir, "key.pem")
+	trust(t).Write(certificate, key, "127.0.0.1")
+	pair, err := tls.LoadX509KeyPair(certificate, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cut := range []bool{false, true} {
+		for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+			l := listen(t)
+			go func() {
+				below, err := l.Accept()
+				if err != nil {
+					return
+				}
+				server := tls.Server(below, &tls.Config{Certificates: []tls.Certificate{pair}, MaxVersion: version})
+				io.WriteString(server, "abc")
+				if cut {
+					below.Close()
+				} else {
+					server.Close()
+				}
+			}()
+			c, ok := tcp.DialTLS(l.Addr().String())
+			if !ok {
+				t.Fatal("DialTLS failed")
+			}
+			defer tcp.CloseDialed(c)
+			if got := readAll(t, tcp.ReadDialed, c, 3); got != "abc" {
+				t.Errorf("got %q", got)
+			}
+			if data, ok := tcp.ReadDialed(c, 100); ok {
+				t.Errorf("ReadDialed = %q after the end", data)
+			}
+			if tcp.EndedDialed(c) == cut {
+				t.Errorf("EndedDialed = %v, cut = %v", !cut, cut)
+			}
+		}
+	}
+}
