@@ -4,6 +4,7 @@ module
 public import Perennial.Proof.ProofPrelude
 public import Wandler.GeneratedProof.github_com.iasakura.wandler
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv.retry
 public import Perennial.Golang.Theory
 public import Wandler.Code.github_com.iasakura.wandler.examples.docsdb
 

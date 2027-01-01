@@ -14,7 +14,9 @@ state that the nodes share. The transactions that a node is building are its own
 
 * `Begin` returns a number that no open transaction has.
 * `Get` returns the value that the key has at that step, or fails, or waits. A failed `Get`
-  returns what it does for a key without a value, and its transaction is never committed.
+  returns what it does for a key without a value, and its transaction is never committed. The
+  Go function `GetForUpdate` is the same operation: the lock that it takes makes others wait, which
+  they may do at any time here.
 * `Commit` has the database commit the transaction at that step, if the check holds, or fails
   and the transaction is never committed, or waits. Failure needs no reason.
 * `Commit` may also answer that it does not know (`kvUnknown`). Then the transaction is in doubt
@@ -34,8 +36,9 @@ moment after its call, and before its return if it returns with another answer t
 nothing and never will; the database keeps what it has committed; and nothing but the nodes
 changes it. The moments are in one order for all nodes: the database must be strict serializable
 across its connections, not only on each. `kv/store/sql.go` says which settings of which databases
-give that. The model has no crash of the database, no other program that writes, and no weaker
-isolation.
+give that, and `kv/store/postgres.go` how locks give it on PostgreSQL. `Wandler/Kv/Replay.lean` checks
+histories of a real database against this model. The model has no crash of the database, no other
+program that writes, and no weaker isolation.
 
 When the nodes first start, the database may hold anything, and no transaction is in doubt.
 -/

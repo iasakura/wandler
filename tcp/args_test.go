@@ -120,6 +120,10 @@ func TestOtherArguments(t *testing.T) {
 		tcp.SetReadDeadline(number, math.MaxUint64)
 		tcp.SetIdleTimeout(number, math.MaxUint64)
 		tcp.Close(number)
+		tcp.LimitDialed(number, math.MaxUint64)
+		if tcp.EndedDialed(number) {
+			t.Errorf("EndedDialed(%d)", number)
+		}
 		tcp.CloseDialed(number)
 		tcp.CloseListener(number)
 	}
@@ -129,6 +133,9 @@ func TestOtherArguments(t *testing.T) {
 		}
 		if _, ok := tcp.Dial(addr); ok {
 			t.Errorf("Dial(%.20q) succeeded", addr)
+		}
+		if _, ok := tcp.DialTLS(addr); ok {
+			t.Errorf("DialTLS(%.20q) succeeded", addr)
 		}
 	}
 }

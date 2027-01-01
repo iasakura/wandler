@@ -120,6 +120,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable {State Action Result : Type} [Pos.Countable State] [Pos.Countable Result]
 variable {initial : State} {step : State → Action → Result → State → Prop}
   {procedure : Request → Procedure (CallAction Action) (CallResult Result)}
+  {environment : WithCalls State → WithCalls State → Prop}
 variable (names : CallNames)
 
 /-- The application itself is in the state `value`. -/
@@ -185,12 +186,14 @@ theorem App.commitOwn (requestId : ReqId) (action : Action)
     (next : CallResult Result → Procedure (CallAction Action) (CallResult Result))
     (stateBefore stateAfter : State) (result : Result)
     (allowed : step stateBefore action result stateAfter) :
-    ⊢ callsInv (GF := GF) State names -∗ (App.withCalls initial step procedure).isApp names.app -∗
+    ⊢ callsInv (GF := GF) State names -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗
       ownState names stateBefore -∗
-      (App.withCalls initial step procedure).remaining names.app requestId
+      (App.withCalls initial step procedure environment).remaining names.app requestId
         (.perform (.own action) next) ={⊤}=∗
       ownState names stateAfter ∗
-      (App.withCalls initial step procedure).remaining names.app requestId (next (.own result)) := by
+      (App.withCalls initial step procedure environment).remaining names.app requestId
+        (next (.own result)) := by
   iintro #Hcalls #Happ Hown Hleft
   unfold callsInv
   imod inv_acc (E := ⊤) (N := callN) (fun _ _ => CoPset.mem_full) $$ Hcalls with ⟨>Hbody, Hclose⟩
@@ -199,7 +202,7 @@ theorem App.commitOwn (requestId : ReqId) (action : Action)
   icases ghostVar_agree _ _ _ _ _ $$ Hown Hown' with %same
   subst same
   imod ghostVar_update_halves stateAfter _ _ _ $$ Hown Hown' with ⟨Hown, Hown'⟩
-  imod (App.withCalls initial step procedure).commit names.app appN_sub_call requestId
+  imod (App.withCalls initial step procedure environment).commit names.app appN_sub_call requestId
     (.own action) next ⟨stateBefore, calls⟩ ⟨stateAfter, calls⟩ (.own result) (.own allowed)
     $$ Happ [Hstate] Hleft with ⟨Hstate, Hleft⟩
   · unfold App.modelState; iexact Hstate
@@ -222,11 +225,13 @@ theorem App.finishCall (requestId : ReqId) (c : w64) (call : Call) (number : Nat
         ⟨value, calls.set number ⟨call, status⟩⟩)
     (answer : ∀ answer : Bytes, status = .answered answer →
       sent = call.message ∧ received = answer) :
-    ⊢ callsInv (GF := GF) State names -∗ (App.withCalls initial step procedure).isApp names.app -∗
+    ⊢ callsInv (GF := GF) State names -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗
       onCall names c call number sent received -∗
-      (App.withCalls initial step procedure).remaining names.app requestId
+      (App.withCalls initial step procedure environment).remaining names.app requestId
         (.perform (.finish number) next) ={⊤}=∗
-      (App.withCalls initial step procedure).remaining names.app requestId (next result) := by
+      (App.withCalls initial step procedure environment).remaining names.app requestId (next result)
+        := by
   iintro #Hcalls #Happ Hcall Hleft
   unfold callsInv onCall
   imod inv_acc (E := ⊤) (N := callN) (fun _ _ => CoPset.mem_full) $$ Hcalls with ⟨>Hbody, Hclose⟩
@@ -234,7 +239,7 @@ theorem App.finishCall (requestId : ReqId) (c : w64) (call : Call) (number : Nat
   icases Hbody with ⟨%value, %calls, %dialed, %unfinished, Hdial, Hstate, Hown, HM, %agree⟩
   icases Perennial.ghost_map_lookup $$ HM Hcall with %here
   imod Perennial.ghost_map_delete $$ HM Hcall with HM
-  imod (App.withCalls initial step procedure).commit names.app appN_sub_call requestId
+  imod (App.withCalls initial step procedure environment).commit names.app appN_sub_call requestId
     (.finish number) next ⟨value, calls⟩ ⟨value, calls.set number ⟨call, status⟩⟩ result
     (allowed value calls (agree.progress _ _ here).2.1) $$ Happ [Hstate] Hleft
     with ⟨Hstate, Hleft⟩
@@ -252,11 +257,12 @@ theorem App.finishCall (requestId : ReqId) (c : w64) (call : Call) (number : Nat
 theorem App.answerCall (requestId : ReqId) (c : w64) (call : Call) (number : Nat)
     (received : Bytes)
     (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
-    ⊢ callsInv (GF := GF) State names -∗ (App.withCalls initial step procedure).isApp names.app -∗
+    ⊢ callsInv (GF := GF) State names -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗
       onCall names c call number call.message received -∗
-      (App.withCalls initial step procedure).remaining names.app requestId
+      (App.withCalls initial step procedure environment).remaining names.app requestId
         (.await number next) ={⊤}=∗
-      (App.withCalls initial step procedure).remaining names.app requestId
+      (App.withCalls initial step procedure environment).remaining names.app requestId
         (next (some received)) := by
   unfold Procedure.await
   exact App.finishCall names requestId c call number call.message received
@@ -268,11 +274,13 @@ theorem App.answerCall (requestId : ReqId) (c : w64) (call : Call) (number : Nat
 theorem App.failCall (requestId : ReqId) (c : w64) (call : Call) (number : Nat)
     (sent received : Bytes)
     (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
-    ⊢ callsInv (GF := GF) State names -∗ (App.withCalls initial step procedure).isApp names.app -∗
+    ⊢ callsInv (GF := GF) State names -∗
+      (App.withCalls initial step procedure environment).isApp names.app -∗
       onCall names c call number sent received -∗
-      (App.withCalls initial step procedure).remaining names.app requestId
+      (App.withCalls initial step procedure environment).remaining names.app requestId
         (.await number next) ={⊤}=∗
-      (App.withCalls initial step procedure).remaining names.app requestId (next none) := by
+      (App.withCalls initial step procedure environment).remaining names.app requestId (next none)
+        := by
   unfold Procedure.await
   exact App.finishCall names requestId c call number sent received
     (fun | .answered answer => next (some answer) | _ => next none)
@@ -289,19 +297,21 @@ variable [go.IntoValInj GoString] [go.IntoValInj w64]
 theorem App.wp_startCall [HasExt tcpExt] (requestId : ReqId) (call : Call)
     (next : CallResult Result → Procedure (CallAction Action) (CallResult Result))
     (Φ : val → IProp GF) :
-    ⊢ callsInv State names -∗ (App.withCalls initial step procedure).isApp names.app -∗
-      (App.withCalls initial step procedure).remaining names.app requestId
+    ⊢ callsInv State names -∗ (App.withCalls initial step procedure environment).isApp names.app -∗
+      (App.withCalls initial step procedure environment).remaining names.app requestId
         (.perform (.start call) next) -∗
-      (((App.withCalls initial step procedure).remaining names.app requestId (next .failed) -∗
+      (((App.withCalls initial step procedure environment).remaining names.app requestId
+        (next .failed) -∗
           Φ (PairV #(W64 0) #false)) ∧
        (∀ (c : w64) (number : Nat), onCall names c call number [] [] -∗
-          (App.withCalls initial step procedure).remaining names.app requestId
+          (App.withCalls initial step procedure environment).remaining names.app requestId
             (next (.started number)) -∗
           Φ (PairV #c #true))) -∗
       WP (ExternalOp dialExt.name "Dial" (Val #(call.address : GoString))) {{ Φ }} := by
   iintro #Hcalls #Happ Hleft HΦ
   iapply wp_dialDial
-  iintro -
+  rw [Std.LawfulSet.diff_empty]
+  inext
   unfold callsInv
   imod inv_acc (E := ⊤) (N := callN) (fun _ _ => CoPset.mem_full) $$ Hcalls with ⟨>Hbody, Hclose⟩
   unfold callsBody
@@ -310,10 +320,14 @@ theorem App.wp_startCall [HasExt tcpExt] (requestId : ReqId) (call : Call)
   iintro Hmask
   iexists dialed
   iframe Hdial
-  isplit
-  · iintro Hdial
+  iintro %c %ok ⟨-, Hdial⟩
+  cases ok with
+  | false =>
+    rw [ite_eq_right (by decide)]
+    icases Hdial with ⟨%zero, Hdial⟩
+    subst zero
     imod Hmask
-    imod (App.withCalls initial step procedure).commit names.app appN_sub_call requestId
+    imod (App.withCalls initial step procedure environment).commit names.app appN_sub_call requestId
       (.start call) next ⟨value, calls⟩ ⟨value, calls⟩ .failed .noConnection
       $$ Happ [Hstate] Hleft with ⟨Hstate, Hleft⟩
     · unfold App.modelState; iexact Hstate
@@ -323,15 +337,17 @@ theorem App.wp_startCall [HasExt tcpExt] (requestId : ReqId) (call : Call)
       unfold App.modelState
       iframe Hdial Hstate Hown HM
       ipureintro; exact agree
-    imodintro
+    iintro !> -
     icases HΦ with ⟨HΦ, -⟩
     iapply HΦ $$ Hleft
-  · iintro %c %fresh Hdial
+  | true =>
+    rw [ite_eq_left rfl]
+    icases Hdial with ⟨%fresh, Hdial⟩
     obtain ⟨unknown, agree⟩ := agree.dial fresh call
     imod Hmask
     imod Perennial.ghost_map_insert (dialConn GF c) (⟨calls.length, call, [], []⟩ : CallProgress)
       unknown $$ HM with ⟨HM, Hcall⟩
-    imod (App.withCalls initial step procedure).commit names.app appN_sub_call requestId
+    imod (App.withCalls initial step procedure environment).commit names.app appN_sub_call requestId
       (.start call) next ⟨value, calls⟩ ⟨value, calls ++ [⟨call, .waiting⟩]⟩
       (.started calls.length) .started $$ Happ [Hstate] Hleft with ⟨Hstate, Hleft⟩
     · unfold App.modelState; iexact Hstate
@@ -341,7 +357,7 @@ theorem App.wp_startCall [HasExt tcpExt] (requestId : ReqId) (call : Call)
       unfold App.modelState
       iframe Hdial Hstate Hown HM
       ipureintro; exact agree
-    imodintro
+    iintro !> -
     icases HΦ with ⟨-, HΦ⟩
     unfold onCall
     iapply HΦ $$ Hcall Hleft
@@ -356,7 +372,8 @@ theorem wp_receiveCall (c max : w64) (call : Call) (number : Nat) (sent received
       WP (ExternalOp dialExt.name "Read" (Val (PairV #c #max))) {{ Φ }} := by
   iintro #Hcalls Hcall HΦ
   iapply wp_dialRead
-  iintro -
+  rw [Std.LawfulSet.diff_empty]
+  inext
   unfold callsInv onCall
   imod inv_acc (E := ⊤) (N := callN) (fun _ _ => CoPset.mem_full) $$ Hcalls with ⟨>Hbody, Hclose⟩
   unfold callsBody
@@ -365,18 +382,24 @@ theorem wp_receiveCall (c max : w64) (call : Call) (number : Nat) (sent received
   iintro Hmask
   iexists dialed
   iframe Hdial
-  isplit
-  · iintro Hdial
+  iintro %data %ok ⟨-, Hdial⟩
+  cases ok with
+  | false =>
+    rw [ite_eq_right (by decide)]
+    icases Hdial with ⟨%nothing, Hdial⟩
+    subst nothing
     imod Hmask
     imod Hclose $$ [Hdial Hstate Hown HM] with -
     · inext
       iexists value, calls, dialed, unfinished
       iframe Hdial Hstate Hown HM
       ipureintro; exact agree
-    imodintro
+    iintro !> -
     icases HΦ with ⟨HΦ, -⟩
     iapply HΦ $$ Hcall
-  · iintro %data %got Hdial
+  | true =>
+    rw [ite_eq_left rfl]
+    icases Hdial with ⟨%got, Hdial⟩
     icases Perennial.ghost_map_lookup $$ HM Hcall with %here
     imod Hmask
     imod Perennial.ghost_map_update (⟨number, call, sent, received ++ data⟩ : CallProgress)
@@ -386,7 +409,7 @@ theorem wp_receiveCall (c max : w64) (call : Call) (number : Nat) (sent received
       iexists value, calls, dialed ++ [.recv (dialConn GF c) data], _
       iframe Hdial Hstate Hown HM
       ipureintro; exact agree.recv here data (agree.sent_prefix here)
-    imodintro
+    iintro !> -
     icases HΦ with ⟨-, HΦ⟩
     iapply HΦ $$ %data %(⟨got.1, got.2.1⟩ : _ ∧ _) Hcall
 
@@ -451,7 +474,8 @@ theorem wp_closeCall (c : w64) (Φ : val → IProp GF) :
       WP (ExternalOp dialExt.name "Close" (Val #c)) {{ Φ }} := by
   iintro #Hcalls HΦ
   iapply wp_dialClose
-  iintro -
+  rw [Std.LawfulSet.diff_empty]
+  inext
   unfold callsInv
   imod inv_acc (E := ⊤) (N := callN) (fun _ _ => CoPset.mem_full) $$ Hcalls with ⟨>Hbody, Hclose⟩
   unfold callsBody
@@ -460,7 +484,7 @@ theorem wp_closeCall (c : w64) (Φ : val → IProp GF) :
   iintro Hmask
   iexists dialed
   iframe Hdial
-  iintro Hdial
+  iintro ⟨-, Hdial⟩
   imod Hmask
   imod Hclose $$ [Hdial Hstate Hown HM] with -
   · inext
@@ -470,7 +494,7 @@ theorem wp_closeCall (c : w64) (Φ : val → IProp GF) :
     split
     · exact agree.close _
     · exact agree
-  imodintro
+  iintro !> -
   iexact HΦ
 
 end operations

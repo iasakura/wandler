@@ -35,7 +35,12 @@ func serve(t *testing.T, h wandler.HandlerFunc) string {
 // textType is the field that the server adds to a response when the handler has not said the type.
 const textType = "content-type: text/plain; charset=utf-8\r\n"
 
-// undated takes the dates out of what a server sent. Each must say the time now.
+// clockStep is how far the computer's clock may go back between a response and the look at it. Under
+// WSL it goes back by 2.4 seconds about every 30 seconds.
+const clockStep = 5 * time.Second
+
+// undated takes the dates out of what a server sent. Each must say the time now: at most a minute
+// ago, and at most clockStep ahead.
 func undated(t *testing.T, got string) string {
 	t.Helper()
 	before, after, found := strings.Cut(got, "\r\nDate: ")
@@ -44,7 +49,7 @@ func undated(t *testing.T, got string) string {
 	}
 	date, after, _ := strings.Cut(after, "\r\n")
 	sent, err := http.ParseTime(date)
-	if age := time.Since(sent); err != nil || age < 0 || age > time.Minute {
+	if age := time.Since(sent); err != nil || age < -clockStep || age > time.Minute {
 		t.Errorf("Date: %q, %v", date, err)
 	}
 	return before + "\r\n" + undated(t, after)

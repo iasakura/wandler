@@ -1,11 +1,15 @@
 package limit
 
 import (
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/iasakura/wandler/internal/testcert"
 )
 
 // connect returns the two ends of a TCP connection. The server's has the given limits.
@@ -148,8 +152,37 @@ func TestClientThatDoesNotRead(t *testing.T) {
 // A client that reads slowly gets the whole response, though that takes longer than the limit.
 func TestSlowReader(t *testing.T) {
 	t.Parallel()
-	const size, write = 16 << 20, 300 * time.Millisecond
-	client, server := connect(t, time.Hour, write)
+	const write = 300 * time.Millisecond
+	t.Run("TCP", func(t *testing.T) {
+		t.Parallel()
+		client, server := connect(t, time.Hour, write)
+		testSlowReader(t, client, server, write)
+	})
+	// The limit is under TLS: a connection of crypto/tls is of no use after a Write that took too long.
+	t.Run("TLS", func(t *testing.T) {
+		t.Parallel()
+		client, server := connect(t, time.Hour, write)
+		insideClient, insideServer := overTLS(t, client, server)
+		testSlowReader(t, insideClient, insideServer, write)
+	})
+}
+
+// overTLS returns the two ends of a connection inside TLS, on this connection.
+func overTLS(t *testing.T, client, server net.Conn) (insideClient, insideServer net.Conn) {
+	t.Helper()
+	authority := testcert.NewAuthority(t)
+	certificate, key := filepath.Join(t.TempDir(), "certificate.pem"), filepath.Join(t.TempDir(), "key.pem")
+	authority.Write(certificate, key, "server")
+	pair, err := tls.LoadX509KeyPair(certificate, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Client(client, &tls.Config{RootCAs: authority.Roots(), ServerName: "server"}),
+		tls.Server(server, &tls.Config{Certificates: []tls.Certificate{pair}})
+}
+
+func testSlowReader(t *testing.T, client, server net.Conn, write time.Duration) {
+	const size = 16 << 20
 	received := make(chan int64)
 	go func() {
 		total := int64(0)
@@ -174,4 +207,50 @@ func TestSlowReader(t *testing.T) {
 	if n := <-received; n != size {
 		t.Errorf("the client received %d bytes of %d", n, size)
 	}
+}
+
+// Close waits for a client that may not have read an answer yet. What crypto/tls writes when it closes the
+// connection is none, and has a deadline.
+func TestSetWriteDeadline(t *testing.T) {
+	t.Parallel()
+	for _, answer := range []bool{false, true} {
+		_, server := connect(t, time.Hour, time.Hour)
+		if answer {
+			server.Write([]byte("answer"))
+		}
+		server.SetWriteDeadline(time.Now().Add(time.Hour))
+		if _, err := server.Write([]byte("end")); err != nil {
+			t.Error(err)
+		}
+		start := time.Now()
+		server.Close()
+		if waited := time.Since(start) >= Close; waited != answer {
+			t.Errorf("answer %v: Close returned after %v", answer, time.Since(start))
+		}
+	}
+	_, server := connect(t, time.Hour, time.Hour)
+	returns(t, func() {
+		server.SetWriteDeadline(time.Now().Add(50 * time.Millisecond))
+		if n, err := server.Write(make([]byte, 64<<20)); n == 64<<20 || !isTimeout(err) {
+			t.Errorf("Write = %d, %v", n, err)
+		}
+	})
+}
+
+// A client that takes nothing does not hold up the end of a connection inside TLS for long, also if the
+// server wants to tell it about the end.
+func TestCloseTLS(t *testing.T) {
+	t.Parallel()
+	client, server := connect(t, time.Hour, 50*time.Millisecond)
+	insideClient, insideServer := overTLS(t, client, server)
+	go insideClient.Write([]byte("request"))
+	returns(t, func() {
+		if _, err := insideServer.Read(make([]byte, 100)); err != nil {
+			t.Error(err)
+		}
+		if _, err := insideServer.Write(make([]byte, 64<<20)); !isTimeout(err) {
+			t.Errorf("Write: %v", err)
+		}
+		insideServer.Close()
+	})
 }

@@ -1,0 +1,351 @@
+// Package shop is an example application with all its data in a database and the payments at another
+// server: shops whose users place orders, which a payment provider charges.
+//
+//	POST /login/NAME      the body is the password; the response sets the cookie "token"
+//	POST /logout          revokes the token
+//	PUT  /orders/KEY      places an order, with the amount in the body, and has it charged
+//	GET  /orders/KEY      the state and the amount of the order
+//	GET  /healthz         200 if a load balancer should send requests here, and 503 if not
+//
+// The users belong to tenants. A user places and reads the orders of their own tenant only, and two
+// tenants may use the same key for different orders.
+//
+// The client chooses the key of an order. It can send a PUT again whenever it got no answer, a 202 or
+// a 503: an order has one amount and is settled once, however often it is sent, and to however many
+// servers. The answers to PUT:
+//
+//	200 paid        the provider has charged the order
+//	202 pending     the order is placed, and the provider gave no answer: send the PUT again
+//	402 declined    the provider has refused to charge it
+//	409 Conflict    there is an order with this key and another amount
+//
+// A key is 1 to 64 letters, digits, "-" and "_", and an amount 1 to 18 digits. Everything else gets a
+// 400. A request without a valid token gets a 403, and one whose transaction failed a 503: then
+// nothing has changed in that transaction.
+//
+// The database is that of package kv. Its tables:
+//
+//	passwords         NAME     the password of the user NAME
+//	tenants           NAME     the tenant that the user NAME belongs to
+//	sessions          TOKEN    "+" and the name of the user, or "" after a logout
+//	amounts/TENANT    KEY      the amount of the order KEY of TENANT
+//	states/TENANT     KEY      its state: "placed", "paid" or "declined"
+//
+// The provider is a server that gets one line on each connection,
+//
+//	charge TENANT KEY AMOUNT
+//
+// and answers with the line "paid" or "declined". It must charge the order KEY of TENANT once at most,
+// and answer the same whenever it is asked about it again, because the shop asks again after a crash
+// or a lost answer. The name of a tenant must have no spaces and no newlines.
+package shop
+
+import (
+	"github.com/iasakura/wandler"
+	"github.com/iasakura/wandler/kv"
+)
+
+// A Server is the application. It is a wandler.Handler. It keeps nothing in memory.
+type Server struct {
+	mux      *wandler.Mux
+	provider string
+	newToken func() string
+	stop     func()
+	health   *wandler.Health
+}
+
+// New makes a server that has orders charged by the provider at the TCP address provider.
+//
+// newToken must return a string of letters, digits and other characters of a header field's name.
+// That nobody can guess it is up to newToken: use rand.Text of crypto/rand.
+//
+// stop is called when the database cannot say whether a transaction was committed. Then the
+// server does not know what to answer, so stop must not return: it should end the process.
+//
+// health answers GET /healthz. The program calls its Stop before it ends.
+func New(provider string, newToken func() string, stop func(), health *wandler.Health) *Server {
+	m := wandler.NewMux()
+	s := &Server{mux: m, provider: provider, newToken: newToken, stop: stop, health: health}
+	m.Handle("POST", "/login/{user}", s.serveLogin)
+	m.Handle("POST", "/logout", s.serveLogout)
+	m.Handle("PUT", "/orders/{key}", s.serveOrder)
+	m.Handle("GET", "/orders/{key}", s.serveRead)
+	m.Handle("GET", "/healthz", s.serveHealth)
+	return s
+}
+
+// ServeHTTP answers r.
+func (s *Server) ServeHTTP(w *wandler.ResponseWriter, r *wandler.Request) {
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) serveLogin(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	user, _ := wandler.Lookup(values, "user")
+	s.login(w, user, r.Body)
+}
+
+func (s *Server) serveLogout(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	token, ok := requireToken(w, r)
+	if ok {
+		s.logout(w, token)
+	}
+}
+
+func (s *Server) serveRead(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	token, ok := requireToken(w, r)
+	if !ok {
+		return
+	}
+	key, _ := wandler.Lookup(values, "key")
+	if !isKey(key) {
+		reject(w)
+		return
+	}
+	s.read(w, token, key)
+}
+
+// serveOrder places the order, has it charged and settles it, each in a step of its own. The server
+// may stop between two steps. Then the order stays placed, and the next PUT goes on from there.
+func (s *Server) serveOrder(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	token, ok := requireToken(w, r)
+	if !ok {
+		return
+	}
+	key, _ := wandler.Lookup(values, "key")
+	amount := r.Body
+	if !isKey(key) || !isAmount(amount) {
+		reject(w)
+		return
+	}
+	tenant, isPlaced := s.place(w, token, key, amount)
+	if !isPlaced {
+		return
+	}
+	answer, _ := wandler.AskLine(s.provider, "charge "+tenant+" "+key+" "+amount+"\n")
+	if answer == "paid\n" {
+		s.settle(w, tenant, key, "paid")
+		return
+	}
+	if answer == "declined\n" {
+		s.settle(w, tenant, key, "declined")
+		return
+	}
+	w.WriteHeader(202)
+	w.Write("pending\n")
+}
+
+// serveHealth tells a load balancer whether to send requests here. It does not ask the database.
+func (s *Server) serveHealth(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	if !s.health.Serving() {
+		unavailable(w)
+		return
+	}
+	w.Write("OK\n")
+}
+
+// requireToken returns the token of r. A request without one gets a 403.
+func requireToken(w *wandler.ResponseWriter, r *wandler.Request) (string, bool) {
+	token := r.Cookie("token")
+	if token == "" {
+		forbid(w)
+		return "", false
+	}
+	return token, true
+}
+
+// isKey says whether key may be the key of an order.
+func isKey(key string) bool {
+	for i := uint64(0); i < uint64(len(key)); i++ {
+		if !isKeyByte(key[i]) {
+			return false
+		}
+	}
+	return key != "" && uint64(len(key)) <= 64
+}
+
+func isKeyByte(b byte) bool {
+	return 'A' <= b && b <= 'Z' || 'a' <= b && b <= 'z' || '0' <= b && b <= '9' || b == '-' || b == '_'
+}
+
+// isAmount says whether amount may be the amount of an order.
+func isAmount(amount string) bool {
+	for i := uint64(0); i < uint64(len(amount)); i++ {
+		if amount[i] < '0' || '9' < amount[i] {
+			return false
+		}
+	}
+	return amount != "" && uint64(len(amount)) <= 18
+}
+
+func forbid(w *wandler.ResponseWriter) {
+	w.WriteHeader(403)
+	w.Write("Forbidden\n")
+}
+
+func reject(w *wandler.ResponseWriter) {
+	w.WriteHeader(400)
+	w.Write("Bad Request\n")
+}
+
+func unavailable(w *wandler.ResponseWriter) {
+	w.WriteHeader(503)
+	w.Write("Service Unavailable\n")
+}
+
+// commit ends the transaction t and says whether it was committed. If not, what t has read may be
+// wrong, and nothing was written. If the database cannot say, commit does not return.
+func (s *Server) commit(t uint64) bool {
+	outcome := kv.Commit(t)
+	if outcome == kv.Unknown {
+		s.stop()
+	}
+	return outcome == kv.Committed
+}
+
+// refuse ends the transaction t, in which the request turned out to have no right to what it asks.
+func (s *Server) refuse(w *wandler.ResponseWriter, t uint64) {
+	if !s.commit(t) {
+		unavailable(w)
+		return
+	}
+	forbid(w)
+}
+
+func (s *Server) login(w *wandler.ResponseWriter, user string, password string) {
+	token := s.newToken()
+	t := kv.Begin()
+	expected, isUser := kv.Get(t, "passwords", user)
+	if !isUser || password != expected {
+		s.refuse(w, t)
+		return
+	}
+	_, isUsed := kv.Get(t, "sessions", token)
+	if isUsed {
+		kv.Abort(t)
+		unavailable(w)
+		return
+	}
+	kv.Put(t, "sessions", token, "+"+user)
+	if !s.commit(t) {
+		unavailable(w)
+		return
+	}
+	w.AddHeader("Set-Cookie", "token="+token+"; Path=/; HttpOnly; SameSite=Strict")
+	w.Write("Logged in\n")
+}
+
+func (s *Server) logout(w *wandler.ResponseWriter, token string) {
+	t := kv.Begin()
+	session, found := kv.Get(t, "sessions", token)
+	if !found || session == "" {
+		s.refuse(w, t)
+		return
+	}
+	kv.Put(t, "sessions", token, "")
+	if !s.commit(t) {
+		unavailable(w)
+		return
+	}
+	w.Write("Logged out\n")
+}
+
+// tenantOf reads, in the transaction t, the tenant of the user of token.
+func tenantOf(t uint64, token string) (string, bool) {
+	session, found := kv.Get(t, "sessions", token)
+	if !found || session == "" {
+		return "", false
+	}
+	tenant, hasTenant := kv.Get(t, "tenants", session[1:])
+	return tenant, hasTenant
+}
+
+// place places the order unless it is there, in one transaction. If the order then waits for the
+// provider, place returns its tenant. Otherwise it answers the request and returns false.
+func (s *Server) place(w *wandler.ResponseWriter, token string, key string, amount string) (string, bool) {
+	t := kv.Begin()
+	tenant, found := tenantOf(t, token)
+	if !found {
+		s.refuse(w, t)
+		return "", false
+	}
+	placedAmount, isPlaced := kv.Get(t, "amounts/"+tenant, key)
+	if !isPlaced {
+		kv.Put(t, "amounts/"+tenant, key, amount)
+		kv.Put(t, "states/"+tenant, key, "placed")
+		if !s.commit(t) {
+			unavailable(w)
+			return "", false
+		}
+		return tenant, true
+	}
+	state, _ := kv.Get(t, "states/"+tenant, key)
+	if !s.commit(t) {
+		unavailable(w)
+		return "", false
+	}
+	if amount != placedAmount {
+		w.WriteHeader(409)
+		w.Write("Conflict\n")
+		return "", false
+	}
+	if state == "placed" {
+		return tenant, true
+	}
+	writeOutcome(w, state)
+	return "", false
+}
+
+// settle notes the outcome of the order, unless it has one, in one transaction. It answers with the
+// outcome that is then in the database.
+func (s *Server) settle(w *wandler.ResponseWriter, tenant string, key string, outcome string) {
+	t := kv.Begin()
+	state, _ := kv.Get(t, "states/"+tenant, key)
+	if state == "placed" {
+		kv.Put(t, "states/"+tenant, key, outcome)
+		state = outcome
+	}
+	if !s.commit(t) {
+		unavailable(w)
+		return
+	}
+	writeOutcome(w, state)
+}
+
+// writeOutcome answers with the state of an order that is settled.
+func writeOutcome(w *wandler.ResponseWriter, state string) {
+	if state == "paid" {
+		w.Write("paid\n")
+		return
+	}
+	if state == "declined" {
+		w.WriteHeader(402)
+		w.Write("declined\n")
+		return
+	}
+	unavailable(w) // no order has another state
+}
+
+func (s *Server) read(w *wandler.ResponseWriter, token string, key string) {
+	t := kv.Begin()
+	tenant, found := tenantOf(t, token)
+	if !found {
+		s.refuse(w, t)
+		return
+	}
+	amount, isPlaced := kv.Get(t, "amounts/"+tenant, key)
+	state, _ := kv.Get(t, "states/"+tenant, key)
+	if !s.commit(t) {
+		unavailable(w)
+		return
+	}
+	if !isPlaced {
+		w.WriteHeader(404)
+		w.Write("Not Found\n")
+		return
+	}
+	if state != "placed" && state != "paid" && state != "declined" {
+		unavailable(w) // no order has another state
+		return
+	}
+	w.Write(state + " " + amount + "\n")
+}

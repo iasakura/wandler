@@ -81,8 +81,9 @@ def Rfc9112.Request.toRequest (tree : Rfc9112.Request) : Wandler.Request where
 /-- The scheme of a URI that Wandler serves: `http` or `https`, in upper or lower case (RFC 3986, 3.1).
 A URI with another scheme need not have a host, or a path that starts with a slash.
 
-Wandler has no TLS. A request for an `https` URI comes from a gateway that has it, and the server takes
-the gateway's word (RFC 9110, 7.4). -/
+The server does not compare the scheme with the connection. A request for an `https` URI comes inside TLS
+(`tcp.ListenTLS`) or from a gateway that has it, and the server takes the word of the client or of the
+gateway (RFC 9110, 7.4). -/
 def IsHttpScheme (scheme : Bytes) : Prop :=
   Bytes.toLower scheme = ascii "http" ∨ Bytes.toLower scheme = ascii "https"
 

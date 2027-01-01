@@ -132,6 +132,12 @@ theorem wp_fail (message : GoString) :
   iapply HΦ; itrivial
 
 omit [HasExt tcpExt] [HasExt snapExt] in
+theorem wp_waitForSignal :
+    {{ (True : IProp GF) }} (App (Val (@! waitForSignal)) (Val #())) {{ RET #(); True }} := by
+  wp_start
+  iapply HΦ; itrivial
+
+omit [HasExt tcpExt] [HasExt snapExt] in
 /-- `halt` does not return. -/
 theorem halt_isStop : ⊢ examples.docssnap.isStop (GF := GF) (functions halt []) := by
   unfold examples.docssnap.isStop
@@ -163,6 +169,11 @@ theorem wp_main (store : SnapStore) (names : AppNames) :
     wp_apply wp_fail
     iapply HΦ; itrivial
   wp_auto
+  ipersist l
+  wp_apply wp_fork
+  · wp_apply wp_waitForSignal
+    wp_apply wandler.wp_CloseListener
+    ipureintro; simp
   imod Snapshot.inDatabase_alloc store examples.docssnap.procedure names $$ Hstored Hstate
     with #Hdb
   wp_apply examples.docssnap.wp_New store names (functions newToken []) (functions halt [])

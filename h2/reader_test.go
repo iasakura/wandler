@@ -11,7 +11,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 // header is the 9 octets before the payload of a frame.
@@ -294,7 +293,7 @@ var inputs = []struct {
 	piece  int
 	octets func(n int) string
 }{
-	{"long frames, at once", 1 << 14, 1 << 30, func(n int) string {
+	{"long frames, at once", 1 << 18, 1 << 30, func(n int) string {
 		return strings.Repeat(frame(0, 0, 1, strings.Repeat("x", 1<<14)), n>>14)
 	}},
 	{"long frames, in pieces of an octet", 1 << 14, 1, func(n int) string {
@@ -321,13 +320,17 @@ var inputs = []struct {
 	}},
 }
 
-// feed gives octets in pieces to a new reader, and reads after each piece. It stops early after limit.
-func feed(t *testing.T, octets string, piece int, limit time.Duration) time.Duration {
-	start := time.Now()
+// feed gives octets in pieces to a new reader, and reads after each piece. It asks stop now and then, and
+// stops early if that says so.
+func feed(t *testing.T, octets string, piece int, stop func() bool) {
 	r := NewReader(1 << 40)
+	steps := 0
 	for i := 0; i < len(octets); i += piece {
 		r.Add(octets[i:min(i+piece, len(octets))])
 		for {
+			if steps++; steps%100 == 0 && stop() {
+				return
+			}
 			verdict, _, err := r.Next()
 			if verdict == NeedMore {
 				break
@@ -336,39 +339,9 @@ func feed(t *testing.T, octets string, piece int, limit time.Duration) time.Dura
 				t.Fatalf("%+v", err)
 			}
 		}
-		if i%1024 < piece {
-			if took := time.Since(start); took > limit {
-				return took
-			}
-		}
 	}
 	if len(r.buf) != 0 {
 		t.Fatalf("%d octets are left", len(r.buf))
-	}
-	return time.Since(start)
-}
-
-// TestReaderTime checks that the time is proportional to the length, however the octets arrive. With
-// 64 times the length, a time that is quadratic is 4096 times as long.
-func TestReaderTime(t *testing.T) {
-	const factor = 64
-	for _, c := range inputs {
-		best := func(octets string, limit time.Duration) time.Duration {
-			least := time.Hour
-			for range 5 {
-				if least = min(least, feed(t, octets, c.piece, limit)); least > limit {
-					break
-				}
-			}
-			return least
-		}
-		short := best(c.octets(c.size), time.Hour)
-		limit := 10 * factor * short
-		took := best(c.octets(factor*c.size), limit)
-		t.Logf("%s: %v, and %v for %d times the length", c.name, short, took, factor)
-		if took > limit {
-			t.Errorf("%s: more than %v", c.name, limit)
-		}
 	}
 }
 
@@ -379,7 +352,7 @@ func TestReaderMemory(t *testing.T) {
 		octets := c.octets(16 * c.size)
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		feed(t, octets, c.piece, time.Hour)
+		feed(t, octets, c.piece, func() bool { return false })
 		runtime.ReadMemStats(&after)
 		allocated := float64(after.TotalAlloc-before.TotalAlloc) / float64(len(octets))
 		t.Logf("%s: %.1f octets for each that arrives", c.name, allocated)

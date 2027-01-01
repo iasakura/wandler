@@ -10,7 +10,8 @@ holds across a crash of the server, because the database and the state of the mo
 at which the database commits the transaction (`App.Commits`): the action has the result
 `result`, and the model moves so that `Stores` holds of what the transaction wrote. If `Commit`
 fails, the action has the result `refused` and the model stays. `App.refuse` takes an action
-without a transaction.
+without a transaction. A handler that tries again after a `Commit` that failed has the rules of
+`Wandler/Kv/Retry.lean`.
 
 When `Commit` does not know, the transaction is in doubt, and the database may commit it later,
 at a step of another request or after a crash. So the proof leaves in the invariant what it
@@ -218,13 +219,9 @@ theorem App.wp_getTxn (Stores : KvStore → A.State → Prop) (t : w64) (table k
         Φ (PairV #(seen.join.getD (go!"")) #seen.join.isSome)) -∗
       WP (ExternalOp kvExt.name "Get" (Val (PairV (PairV #t #table) #key))) {{ Φ }} := by
   iintro #Hdb #Happ Ht HΦ
-  iapply wp_kvGet t table key txn Φ $$ Ht
-  isplit
-  · iintro Ht
-    ispecialize HΦ $$ %(none : Option (Option GoString))
-    simp only [Option.join_none, Option.getD_none, Option.isSome_none]
-    iapply HΦ $$ Ht
-  iintro -
+  iapply wp_kvGet t table key txn $$ Ht
+  rw [Std.LawfulSet.diff_empty]
+  inext
   unfold App.inDatabase
   imod inv_acc (E := ⊤) (N := kvN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
   unfold App.stored
@@ -233,7 +230,11 @@ theorem App.wp_getTxn (Stores : KvStore → A.State → Prop) (t : w64) (table k
   iintro Hmask
   iexists db
   iframe Hs
-  iintro %db' %settles Hs
+  iintro %db' %seen ⟨-, Hs, %effect⟩
+  have settles : db.Settles db' := by
+    rcases effect with ⟨-, rfl⟩ | ⟨settles, -⟩
+    · exact .none db'
+    · exact settles
   imod Hmask
   imod A.settle names Stores appN_sub_kv settles state stores $$ Happ Hstate Hdoubt
     with ⟨%state', Hstate, %stores', Hdoubt⟩
@@ -244,8 +245,6 @@ theorem App.wp_getTxn (Stores : KvStore → A.State → Prop) (t : w64) (table k
     ipureintro; exact stores'
   imodintro
   iintro Ht
-  ispecialize HΦ $$ %(some (db'.store !! (table, key)))
-  simp only [Option.join_some]
   iapply HΦ $$ Ht
 
 /-- A transaction as one action of the model. -/
@@ -262,8 +261,9 @@ theorem App.wp_commitTxn (Stores : KvStore → A.State → Prop) (requestId : Re
        Φ #kvUnknown) -∗
       WP (ExternalOp kvExt.name "Commit" (Val #t)) {{ Φ }} := by
   iintro #Hdb #Happ Ht Hleft HΦ
-  iapply wp_kvCommit t txn Φ $$ Ht
-  iintro -
+  iapply wp_kvCommit t txn $$ Ht
+  rw [Std.LawfulSet.diff_empty]
+  inext
   unfold App.inDatabase
   imod inv_acc (E := ⊤) (N := kvN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
   unfold App.stored
@@ -272,10 +272,21 @@ theorem App.wp_commitTxn (Stores : KvStore → A.State → Prop) (requestId : Re
   iintro Hmask
   iexists db
   iframe Hs
-  isplit
-  · iintro %settled %Hsettled Hs
-    obtain ⟨settles, current⟩ := Hsettled
-    imod Hmask
+  iintro %db' %answer ⟨-, Hs, %effect⟩
+  rcases effect with ⟨rfl, rfl⟩ | ⟨settled, settles, effect⟩
+  · imod Hmask
+    imod A.commit names appN_sub_kv requestId action next state state refused (refuses state)
+      $$ Happ Hstate Hleft with ⟨Hstate, Hleft⟩
+    imod Hclose $$ [Hs Hstate Hdoubt] with -
+    · inext
+      iexists db', state
+      iframe Hs Hstate Hdoubt
+      ipureintro; exact stores
+    iintro !> -
+    icases HΦ with ⟨-, HΦ, -⟩
+    iapply HΦ $$ Hleft
+  rcases effect with ⟨rfl, current, rfl⟩ | ⟨rfl, -, rfl⟩
+  · imod Hmask
     imod A.settle names Stores appN_sub_kv settles state stores $$ Happ Hstate Hdoubt
       with ⟨%state', Hstate, %stores', Hdoubt⟩
     obtain ⟨stateAfter, step, storesAfter⟩ := commits settled.store state' stores' current
@@ -286,25 +297,10 @@ theorem App.wp_commitTxn (Stores : KvStore → A.State → Prop) (requestId : Re
       iexists { settled with store := txn.apply settled.store }, stateAfter
       iframe Hs Hstate Hdoubt
       ipureintro; exact storesAfter
-    imodintro
+    iintro !> -
     icases HΦ with ⟨HΦ, -⟩
     iapply HΦ $$ Hleft
-  isplit
-  · iintro Hs
-    imod Hmask
-    imod A.commit names appN_sub_kv requestId action next state state refused (refuses state)
-      $$ Happ Hstate Hleft with ⟨Hstate, Hleft⟩
-    imod Hclose $$ [Hs Hstate Hdoubt] with -
-    · inext
-      iexists db, state
-      iframe Hs Hstate Hdoubt
-      ipureintro; exact stores
-    imodintro
-    icases HΦ with ⟨-, HΦ, -⟩
-    iapply HΦ $$ Hleft
-  · iintro %settled %Hsettled Hs
-    obtain ⟨settles, -⟩ := Hsettled
-    imod Hmask
+  · imod Hmask
     imod A.settle names Stores appN_sub_kv settles state stores $$ Happ Hstate Hdoubt
       with ⟨%state', Hstate, %stores', Hdoubt⟩
     icases HΦ with ⟨-, -, HΦ⟩
@@ -320,7 +316,7 @@ theorem App.wp_commitTxn (Stores : KvStore → A.State → Prop) (requestId : Re
       iexists requestId, action, next, result
       iframe Hleft
       ipureintro; exact commits
-    imodintro
+    iintro !> -
     iexact HΦ
 
 end app

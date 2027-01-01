@@ -2,4 +2,5 @@
 # is all that uses `log`.
 translate = ["!*", "gate", "gate.ServeHTTP", "ask", "readLine", "main"]
 trusted = ["fail"]
-imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/tcp"]
+imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/settings",
+  "github.com/iasakura/wandler/tcp"]
