@@ -167,7 +167,8 @@ structure Supported (limits : Limits) (fields : List Field) (request : Request) 
   `Hpack.listSize` measures it as 6.5.2 does for SETTINGS_MAX_HEADER_LIST_SIZE: "The value is based
   on the uncompressed size of field lines, including the length of the name and value in units of
   octets plus an overhead of 32 octets for each field line." In HTTP/1.1 the limit is on the bytes
-  of the head, which HTTP/2 does not have. -/
+  of the head, which HTTP/2 does not have. A trailer section has the same limit, by itself
+  (`withTrailer` in `Wandler/Http/H2/Connection.lean`). -/
   head : Hpack.listSize fields ≤ limits.head
   /-- Exactly one `host`, whose value is `uri-host [ ":" port ]` (RFC 9110, 7.2). It is the
   ":authority" of the request, or else the `Host` that the client sent. HTTP/2 allows a request
@@ -186,7 +187,21 @@ def IsTrailerSection (fields : List Field) : Prop :=
 instance (fields : List Field) : Decidable (IsTrailerSection fields) := by
   unfold IsTrailerSection; infer_instance
 
+/-- The client may wait for 100 Continue before it sends the content: the header section has the
+field `expect: 100-continue`. RFC 9110, 10.1.1: "The Expect field value is case-insensitive." A
+request of HTTP/1.1 has the same condition (`Request.expectsContinue`). -/
+def ExpectsContinue (fields : List Field) : Prop :=
+  ∃ value ∈ Fields.values fields (ascii "expect"), Bytes.toLower value = ascii "100-continue"
+
+instance (fields : List Field) : Decidable (ExpectsContinue fields) := by
+  unfold ExpectsContinue; infer_instance
+
 /-! ## Responses -/
+
+/-- 8.3.2: the header section of 100 Continue, the interim response that asks a client for the
+content of its request (RFC 9110, 15.2.1). ":status" "MUST be included in all responses, including
+interim responses". There is no other field, as in `continueResponse` of HTTP/1.1. -/
+def continueSection : List Field := [⟨ascii ":status", ascii "100"⟩]
 
 /-- 8.3.2: "a single ":status" pseudo-header field is defined that carries the HTTP status code
 field … This pseudo-header field MUST be included in all responses". It comes first (8.3), and
@@ -198,8 +213,8 @@ def IsResponseSection (fields : List Field) (status : Nat) (regular : List Field
     ∀ field ∈ regular, isPseudo field = false
 
 /-- RFC 9110, 6.4.1: "All 1xx (Informational), 204 (No Content), and 304 (Not Modified) responses
-do not include content." A 1xx response is not final, and Wandler sends none. For a response `v`,
-this is `v.noBody`, which HTTP/1.1 uses. -/
+do not include content." A 1xx response is not final, and no `Response`: the only one that Wandler
+sends is `continueSection`. For a response `v`, this is `v.noBody`, which HTTP/1.1 uses. -/
 def noContent (status : Nat) : Bool := status = 204 || status = 304
 
 /-- A response that is defined to have no content: one with such a status, and a response to a

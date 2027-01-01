@@ -337,6 +337,102 @@ def exact : Limits := { head := 215, body := 3 }
         (Frame.headers 3 true true none (hex "8286 84be") none).encode))] =
   [.bad ⟨7, 1⟩ .headTooLong, .req ⟨7, 3⟩ get]
 
+/-- A trailer section with the size 33 + `length`. -/
+def trailer (length : Nat) : Bytes := headers 1 true [⟨ascii "x", List.replicate length 97⟩]
+
+-- 6.5.2: a trailer section has the limit of the header section, by itself: here 215.
+#guard (h2Run exact
+    [.recv 7 (connected (headers 1 false (upload 10) ++ trailer 182))]).length = 1
+#guard (h2Run exact
+    [.recv 7 (connected (headers 1 false (upload 10) ++ trailer 182))]).all fun event =>
+  match event with | .req _ _ => true | _ => false
+#guard h2Run exact [.recv 7 (connected (headers 1 false (upload 10) ++ trailer 183))] =
+  [.bad ⟨7, 1⟩ .headTooLong]
+#guard h2Run .default [.recv 7 (connected
+    (headers 1 false (upload 0) ++ headers 1 true [field ":path" "/"]))] = [.bad ⟨7, 1⟩ .malformed]
+
+/-! ## 100 Continue
+
+RFC 9110, 10.1.1: a client that sends `expect: 100-continue` may wait for 100 Continue before it
+sends the content. The server may send it once, before the response. It is no event. -/
+
+/-- A request whose client may wait. -/
+def careful : List Field := asks "POST" "/" (some "a.org") [field "expect" "100-Continue"]
+
+/-- The request, as a handler gets it. -/
+def carefulRequest (body : String) : Request :=
+  ⟨ascii "POST", ascii "/", [field "host" "a.org", field "expect" "100-Continue"], ascii body,
+    ascii "HTTP/2.0"⟩
+
+/-- 100 Continue on stream 1. -/
+def goOn : Bytes := headers 1 false continueSection
+
+/-- The response to the request on stream 1, and nothing that the server sends before it. -/
+def answer : Bytes :=
+  headers 1 false (responseSection ⟨200, [], ascii "ok"⟩) ++ content true "ok"
+
+def answered : Event := .resp ⟨7, 1⟩ ⟨200, [defaultType], ascii "ok"⟩
+
+-- The client sends the header section and waits. The server asks for the content, and answers.
+#guard h2Run .default
+    [.recv 7 (connected (headers 1 false careful)), .send 7 (settingsOctets ++ goOn),
+      .recv 7 (content true "data"), .send 7 answer] =
+  [.req ⟨7, 1⟩ (carefulRequest "data"), answered]
+-- The client has not waited, and the server does not know yet. It may send 100 Continue when some
+-- of the content has arrived, and when all of it has.
+#guard h2Run .default
+    [.recv 7 (connected (headers 1 false careful ++ content false "da")),
+      .send 7 (settingsOctets ++ goOn), .recv 7 (content true "ta"), .send 7 answer] =
+  [.req ⟨7, 1⟩ (carefulRequest "data"), answered]
+#guard h2Run .default
+    [.recv 7 (connected (headers 1 false careful ++ content true "data")),
+      .send 7 (settingsOctets ++ goOn), .send 7 answer] =
+  [.req ⟨7, 1⟩ (carefulRequest "data"), answered]
+-- So it is if the client has reset the stream, or has sent more than the limit.
+#guard h2Run .default
+    [.recv 7 (connected (headers 1 false careful ++ (Frame.rstStream 1 8).encode)),
+      .send 7 (settingsOctets ++ goOn)] = []
+#guard h2Run ⟨65536, 3, 0⟩
+    [.recv 7 (connected (headers 1 false careful ++ content false "data")),
+      .send 7 (settingsOctets ++ goOn ++
+        headers 1 false (responseSection (.refusal .bodyTooLong)) ++
+        (Frame.data 1 true (Response.refusal .bodyTooLong).body none).encode)] =
+  [.bad ⟨7, 1⟩ .bodyTooLong, .resp ⟨7, 1⟩ (.refusal .bodyTooLong)]
+-- The server may answer without it.
+#guard h2Run .default
+    [.recv 7 (connected (headers 1 false careful ++ content true "data")),
+      .send 7 (settingsOctets ++ answer)] = [.req ⟨7, 1⟩ (carefulRequest "data"), answered]
+
+/-- The history has junk if the server sends `sent` after its SETTINGS frame, and the client has
+sent `received` after its own. -/
+def junk (received sent : Bytes) : Bool :=
+  (h2Run ⟨300, 1048576, 0⟩ [.recv 7 (connected received), .send 7 (settingsOctets ++ sent)]
+    ).contains (.junk ⟨7, 0⟩)
+
+#guard !junk (headers 1 false careful) goOn
+-- Not twice, not with or after the response, and not with END_STREAM.
+#guard junk (headers 1 false careful) (goOn ++ goOn)
+#guard !junk (headers 1 false careful ++ content true "data") (goOn ++ answer)
+#guard junk (headers 1 false careful ++ content true "data") (answer ++ goOn)
+#guard junk (headers 1 false careful ++ content true "data")
+  (headers 1 false (responseSection ⟨200, [], ascii "ok"⟩) ++ goOn)
+#guard junk (headers 1 false careful) (headers 1 true continueSection)
+-- Not if the client does not wait: it has no expectation, no content follows, or the header section
+-- is too long.
+#guard junk (headers 1 false post) goOn
+#guard junk (headers 1 true careful) goOn
+#guard junk (headers 1 false (careful ++ [⟨ascii "x", List.replicate 200 97⟩])) goOn
+-- Not on another stream, not before the SETTINGS frame, and not after the server has reset the
+-- stream.
+#guard junk (headers 1 false careful ++ headers 3 false post) (headers 3 false continueSection)
+#guard (h2Run .default [.recv 7 (connected (headers 1 false careful)), .send 7 goOn]).contains
+  (.junk ⟨7, 0⟩)
+#guard junk (headers 1 false careful) ((Frame.rstStream 1 0).encode ++ goOn)
+-- No other interim response, and no response before the message has ended.
+#guard junk (headers 1 false careful) (headers 1 false [field ":status" "103"])
+#guard junk (headers 1 false careful) (headers 1 false [field ":status" "100", field "a" "b"])
+#guard junk (headers 1 false careful) answer
+
 def ok (body : String) : List Field :=
   responseSection ⟨200, [], ascii body⟩
 
