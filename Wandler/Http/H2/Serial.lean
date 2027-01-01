@@ -498,22 +498,18 @@ theorem aboutStream_decoder (client : ClientSide Table) (stream : Nat) (decoder 
     AboutStream stream decoder client { client with decoder } :=
   ⟨rfl, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 
-theorem takes_received (client : ClientSide Table) (stream length other : Nat) :
-    client.received other ≤ (client.takes stream length).received other := by
-  show client.received other ≤ if other = 0 ∨ other = stream then _ else _
-  split <;> omega
-
-/-- 6.1: what a DATA frame changes, if it is the last one of its request or not. -/
+/-- 6.1: a DATA frame whose content is discarded. -/
 theorem aboutStream_takes (client : ClientSide Table) (stream length : Nat) :
     AboutStream stream client.decoder client (client.takes stream length) :=
-  ⟨rfl, fun _ _ => rfl, fun _ _ => Nat.le_refl _, takes_received client stream length⟩
+  ⟨rfl, fun _ _ => rfl, fun _ _ => Nat.le_refl _, client.takes_received stream length⟩
 
+/-- 6.1: a DATA frame of a request that is arriving. -/
 theorem aboutStream_content (client : ClientSide Table) (stream length : Nat)
     (request : RequestState) :
     AboutStream stream client.decoder client
       ((client.takes stream length).setRequest stream request) :=
   ⟨rfl, fun _ ne => requests_setRequest_ne (client.takes stream length) request ne,
-    fun _ _ => Nat.le_refl _, takes_received client stream length⟩
+    fun _ _ => Nat.le_refl _, client.takes_received stream length⟩
 
 /-- 6.9: the server has read a DATA frame whose payload has `length` octets. -/
 abbrev Serial.reads (serial : Serial Table) (length : Nat) : Serial Table :=

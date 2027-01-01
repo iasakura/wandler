@@ -642,9 +642,8 @@ func TestH2SendsNotAllowed(t *testing.T) {
 	}
 }
 
-// lenientCases are frames that the specification allows and the RFC does not: see "Where the rules are
-// lenient" in Wandler/Http/H2/Connection.lean. So a theorem that says that a server sends what the
-// specification allows does not rule them out.
+// lenientCases are frames that the specification allows and the RFC does not. So a theorem that says that a
+// server sends what the specification allows does not rule them out.
 var lenientCases = []struct {
 	name  string
 	asks  string
@@ -655,6 +654,7 @@ var lenientCases = []struct {
 	// REFUSED_STREAM MUST NOT be used for that stream, and a GOAWAY frame MUST include a stream identifier that
 	// is greater than or equal to the given stream identifier." The octets do not show whether the server has
 	// called a handler. The client sends the request again, whatever its method is, so it may be served twice.
+	// See "Where the rules are lenient" in Wandler/Http/H2/Connection.lean.
 	{"REFUSED_STREAM for a request that has arrived", "POST", resetStream(1, 7), 2},
 	{"GOAWAY without a request that has arrived", "POST", goaway(0, 0, ""), 2},
 	// 5.1: "An endpoint MUST NOT send frames other than PRIORITY on a closed stream." net/http discards them.
