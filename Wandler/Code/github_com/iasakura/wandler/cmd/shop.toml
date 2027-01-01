@@ -1,0 +1,7 @@
+# The source of randomness, the two ends of the program and the flags are trusted
+# (Wandler/TrustedCode/github_com/iasakura/wandler/cmd/shop.lean). They are all that uses the
+# standard library and the database behind package kv.
+translate = ["!*", "main", "newToken", "hex"]
+trusted = ["random", "fail", "halt", "connect"]
+imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/examples/shop",
+  "github.com/iasakura/wandler/tcp"]
