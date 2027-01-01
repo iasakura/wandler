@@ -801,7 +801,9 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p s
     · iapply ownSerial_intro config C.onWire γ c same' agrees' isReceiving' isAll'
       iframe
     ihave Hw : (ownWriter «$r0_ptr» .initial : IProp GF) $$ [«$r0»]
-    · unfold ownWriter Response.initial
+    · irename «$r0» => Hw
+      iStructNamed Hw
+      unfold ownWriter ownWriterAfter Response.initial
       iexists slice.nil, slice.nil
       iframe
       rw [List.map_nil]
@@ -824,8 +826,9 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p s
       · rw [Contract.toOrdered_pre, show C.pre ⟨tcpConn GF c, kept.stream⟩ r =
           C.onWire.arrival (H2.arrivedEvent (tcpConn GF c) (kept.stream, .ok r)) from rfl]
         iexact Hgiven
-    unfold ownWriter
-    icases Hw with ⟨%responseFields, %body, Hw, HresponseFields, -, Hbody, -⟩
+    unfold ownWriter ownWriterAfter
+    icases Hw with
+      ⟨%responseFields, %body, Hstatus, HfieldsAt, HbodyAt, -, HresponseFields, -, Hbody, -⟩
     wp_auto
     rw [show go!"HEAD" = ascii "HEAD" by decide]
     wp_apply wp_h2Conn_respond config C.onWire γ c p st v kept keeps streams receiving octets heard

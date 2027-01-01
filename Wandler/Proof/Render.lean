@@ -3,6 +3,7 @@ The Go functions that print a response compute the Lean ones (`Wandler/Http/Mess
 -/
 module
 
+public import Wandler.Http.Chunks
 public import Wandler.Proof.Parse
 
 @[expose] public section
@@ -45,6 +46,26 @@ theorem count_zero {values : List Bytes} (few : values.length < 2 ^ 63) :
 /-- The line of `Date` in a response at the time `now`, after the line before it. -/
 def dateLine (now : Nat) : Bytes :=
   if now < endOfDates then ascii "\r\nDate: " ++ httpDate now else []
+
+/-- The head of `v` up to the empty line, as the Go function `renderHead` computes it. `delimiter`
+is the line that says where the body ends, after the line before it. -/
+def Response.headLines (now : Nat) (closing : Bool) (delimiter : Bytes) (v : Response) : Bytes :=
+  ascii "HTTP/1.1 " ++ Bytes.ofNat v.status ++ ascii " " ++ delimiter ++ dateLine now ++
+    v.sentFields.flatMap (crlf ++ ·.render) ++
+    if closing then ascii "\r\nConnection: close" else []
+
+theorem Response.render_eq (now : Nat) (closing headOnly : Bool) (v : Response) :
+    v.render now closing headOnly =
+      v.headLines now closing
+        (if v.noBody then [] else ascii "\r\nContent-Length: " ++ Bytes.ofNat v.body.length) ++
+      ascii "\r\n\r\n" ++ (if v.noBody || headOnly then [] else v.body) := rfl
+
+theorem Response.renderChunkedHead_eq (now : Nat) (closing : Bool) (v : Response) :
+    v.renderChunkedHead now closing =
+      v.headLines now closing (ascii "\r\nTransfer-Encoding: chunked") ++ ascii "\r\n\r\n" := by
+  unfold Response.renderChunkedHead Response.headLines Wandler.renderHead dateLine statusLine
+  split <;> cases closing <;>
+    simp [chunkedField, closeField, dateField, Field.render, List.flatMap_append] <;> rfl
 
 end Wandler
 
@@ -243,56 +264,30 @@ theorem wp_noBody (status : w64) :
   · iapply HΦ; itrivial
 
 
-
-theorem wp_renderResponse (now : Nat) (v : Response) (fields body : GoSlice) (dqf dqb : DFrac)
-    (closing headOnly : Bool)
-    (hv : v.status < 2 ^ 64) :
-    {{ (fields ↦*{dqf} v.fields.map Wandler.Field.toGo ∗ body ↦*{dqb} v.body : IProp GF) }}
-      (App (App (App (App (App (App (Val (@! renderResponse)) (Val #(W64 (v.status : Int))))
-        (Val #fields)) (Val #body)) (Val #closing)) (Val #headOnly)) (Val #(Wandler.dateLine now)))
-    {{ RET #(v.render now closing headOnly);
-        fields ↦*{dqf} v.fields.map Wandler.Field.toGo ∗ body ↦*{dqb} v.body }} := by
-  wp_start as ⟨Hs, Hbody⟩
-  ihave %Hbodylen := ownSlice_len $$ Hbody
-  have Hno : Bool.or (decide (W64 (v.status : Int) = W64 204)) (decide (W64 (v.status : Int) = W64 304)) =
+omit [GooseSemantics] [GooseInterp] in
+theorem noBody_eq (v : Response) (hv : v.status < 2 ^ 64) :
+    Bool.or (decide (W64 (v.status : Int) = W64 204)) (decide (W64 (v.status : Int) = W64 304)) =
       v.noBody := by
-    rw [Response.noBody, Bool.eq_iff_iff]
-    simp only [Bool.or_eq_true, decide_eq_true_eq]
-    constructor <;> rintro (h | h) <;> first | (left; word) | (right; word)
+  rw [Response.noBody, Bool.eq_iff_iff]
+  simp only [Bool.or_eq_true, decide_eq_true_eq]
+  constructor <;> rintro (h | h) <;> first | (left; word) | (right; word)
+
+theorem wp_renderHead (now : Nat) (v : Response) (fields : GoSlice) (dqf : DFrac)
+    (delimiter : GoString) (closing : Bool) (hv : v.status < 2 ^ 64) :
+    {{ (fields ↦*{dqf} v.fields.map Wandler.Field.toGo : IProp GF) }}
+      (App (App (App (App (App (Val (@! renderHead)) (Val #(W64 (v.status : Int))))
+        (Val #fields)) (Val #delimiter)) (Val #closing)) (Val #(Wandler.dateLine now)))
+    {{ RET #(v.headLines now closing delimiter);
+        fields ↦*{dqf} v.fields.map Wandler.Field.toGo }} := by
+  wp_start as Hs
+  have Hno := noBody_eq v hv
   wp_auto
   wp_apply wp_decimal
   rw [show uint.nat (W64 (v.status : Int)) = v.status by word]
   wp_apply wp_string_to_bytes as %head₀ ⟨Hhead, Hcap⟩
-  wp_apply wp_noBody
-  rw [Hno]
-  generalize Hb : v.noBody = nb
-  generalize Hstart : go!"HTTP/1.1 " ++ Bytes.ofNat v.status ++ go!" " ++
-    (if nb then [] else go!"\r\nContent-Length: " ++ Bytes.ofNat (List.length v.body)) = start
-  generalize Hc : (!nb) = c
-  wp_join iprop(∃ h : GoSlice, "head" ∷ head_ptr ↦ h ∗ "Hhead" ∷ h ↦* start ∗
-      "Hcap" ∷ ownSliceCap w8 h (DFrac.own 1) ∗ "body" ∷ body_ptr ↦ body)
-    with [head Hhead Hcap body] as Hh
-  · obtain rfl : nb = true := by cases nb <;> simp_all
-    simp only [↓reduceIte, List.append_nil] at Hstart
-    rw [← Hstart]
-    iexists head₀
-    iframe
-  · obtain rfl : nb = false := by cases nb <;> simp_all
-    simp only [Bool.false_eq_true, ↓reduceIte] at Hstart
-    wp_apply wp_decimal
-    rw [show uint.nat body.len = List.length v.body by word]
-    wp_apply wp_string_to_bytes as %length ⟨Hlength, -⟩
-    wp_apply wp_slice_append $$ [$Hhead $Hcap $Hlength] as %h' ⟨Hhead, Hcap, -⟩
-    rw [Hstart]
-    isplitr
-    · ipureintro; rfl
-    iexists h'
-    iframe
-  icases Hh with ⟨%head₁, head, Hhead, Hcap, body⟩
-  wp_auto
-  wp_apply wp_string_to_bytes as %date' ⟨Hdate, -⟩
-  wp_apply wp_slice_append $$ [$Hhead $Hcap $Hdate] as %head₂ ⟨Hhead, Hcap, -⟩
-  generalize Hdated : start ++ Wandler.dateLine now = dated
+  generalize Hb : v.noBody = nb at Hno
+  generalize Hdated : go!"HTTP/1.1 " ++ Bytes.ofNat v.status ++ go!" " ++ delimiter ++
+    Wandler.dateLine now = dated
   ihave %Hlen := ownSlice_len $$ Hs
   have Hlen' : v.fields.length = sint.nat fields.len ∧ v.fields.length < 2 ^ 63 := by
     simp only [List.length_map] at Hlen; constructor <;> word
@@ -314,7 +309,7 @@ theorem wp_renderResponse (now : Nat) (v : Response) (fields body : GoSlice) (dq
     wp_auto
     wp_apply wp_lookup fields v.fields go!"content-type" $$ Hs as Hs
     wp_apply wp_noBody
-    rw [Hno, Hb]
+    rw [Hno]
     have Hsent : v.sentFields.flatMap (crlf ++ ·.render) = before.flatMap (crlf ++ ·.render) ++
         if !nb && decide (Fields.values v.fields (ascii "content-type") = []) then
           ascii "\r\ncontent-type: text/plain; charset=utf-8" else [] := by
@@ -363,35 +358,11 @@ theorem wp_renderResponse (now : Nat) (v : Response) (fields body : GoSlice) (dq
       iexists h'
       iframe
     icases Hh with ⟨%h', head, Hhead⟩
-    wp_apply wp_noBody
-    rw [Hno, Hb]
-    have Hrender : Response.render now closing v headOnly =
-        dated ++ v.sentFields.flatMap (crlf ++ ·.render) ++
-        (if closing then ascii "\r\nConnection: close" else []) ++ go!"\r\n\r\n" ++
-        (if nb || headOnly then [] else v.body) := by
-      rw [Response.render, Hb, ← Hdated, ← Hstart]; rfl
-    cases nb with
-    | true =>
-      simp only [Bool.true_or, ↓reduceIte, List.append_nil] at Hrender
-      wp_auto
-      wp_apply wp_bytes_to_string $$ Hhead as -
-      rw [Hrender]
-      iapply HΦ $$ [$Hs $Hbody]
-    | false =>
-      cases headOnly with
-      | true =>
-        simp only [Bool.or_true, ↓reduceIte, List.append_nil] at Hrender
-        wp_auto
-        wp_apply wp_bytes_to_string $$ Hhead as -
-        rw [Hrender]
-        iapply HΦ $$ [$Hs $Hbody]
-      | false =>
-        simp only [Bool.or_self, Bool.false_eq_true, ↓reduceIte] at Hrender
-        wp_auto
-        wp_apply wp_bytes_to_string $$ Hhead as -
-        wp_apply wp_bytes_to_string $$ Hbody as Hbody
-        rw [Hrender]
-        iapply HΦ $$ [$Hs $Hbody]
+    wp_auto
+    wp_apply wp_bytes_to_string $$ Hhead as -
+    rw [Response.headLines, show ascii "HTTP/1.1 " = go!"HTTP/1.1 " by decide,
+      show ascii " " = go!" " by decide, Hdated]
+    iapply HΦ $$ Hs
   | cons field after =>
     have Hlt : before.length + after.length + 1 = v.fields.length := by simp [Hsplit]; omega
     rw [loop_on (by word)]
@@ -416,6 +387,84 @@ theorem wp_renderResponse (now : Nat) (v : Response) (fields body : GoSlice) (dq
           List.append_assoc]; rfl]
     iframe
     ipureintro; simp [Hsplit]
+
+theorem wp_renderResponse (now : Nat) (v : Response) (fields body : GoSlice) (dqf dqb : DFrac)
+    (closing headOnly : Bool)
+    (hv : v.status < 2 ^ 64) :
+    {{ (fields ↦*{dqf} v.fields.map Wandler.Field.toGo ∗ body ↦*{dqb} v.body : IProp GF) }}
+      (App (App (App (App (App (App (Val (@! renderResponse)) (Val #(W64 (v.status : Int))))
+        (Val #fields)) (Val #body)) (Val #closing)) (Val #headOnly)) (Val #(Wandler.dateLine now)))
+    {{ RET #(v.render now closing headOnly);
+        fields ↦*{dqf} v.fields.map Wandler.Field.toGo ∗ body ↦*{dqb} v.body }} := by
+  wp_start as ⟨Hs, Hbody⟩
+  ihave %Hbodylen := ownSlice_len $$ Hbody
+  have Hno := noBody_eq v hv
+  wp_auto
+  wp_apply wp_noBody
+  rw [Hno]
+  rw [Response.render_eq]
+  cases Hb : v.noBody with
+  | true =>
+    wp_auto
+    wp_apply wp_renderHead now v fields dqf (go!"") closing hv $$ Hs as Hs
+    rw [show ascii "\r\n\r\n" = go!"\r\n\r\n" by decide, Bool.true_or, ite_eq_left rfl,
+      ite_eq_left rfl, List.append_nil]
+    iapply HΦ $$ [$Hs $Hbody]
+  | false =>
+    wp_auto
+    wp_apply wp_decimal
+    rw [show uint.nat body.len = List.length v.body by word]
+    wp_apply wp_renderHead now v fields dqf _ closing hv $$ Hs as Hs
+    rw [show ascii "\r\n\r\n" = go!"\r\n\r\n" by decide,
+      show ascii "\r\nContent-Length: " = go!"\r\nContent-Length: " by decide, Bool.false_or,
+      ite_eq_right (by decide)]
+    cases headOnly with
+    | true =>
+      wp_auto
+      rw [ite_eq_left rfl, List.append_nil]
+      iapply HΦ $$ [$Hs $Hbody]
+    | false =>
+      wp_auto
+      wp_apply wp_bytes_to_string $$ Hbody as Hbody
+      rw [ite_eq_right (by decide)]
+      iapply HΦ $$ [$Hs $Hbody]
+
+omit [GooseSemantics] [GooseInterp] in
+/-- The slice `digits[k : k+1]` of `hexDigits`. -/
+theorem hexDigit_slice {k : w64} {e : Expr} (h : uint.nat k < 16) :
+    (if 0 ≤ sint.Z k ∧ sint.Z k ≤ sint.Z (k + W64 1) ∧
+        sint.Z (k + W64 1) ≤ ((go!"0123456789abcdef" : GoString).length : Int) then
+      Val #(((go!"0123456789abcdef" : GoString).drop (sint.nat k)).take
+        (sint.nat (k + W64 1) - sint.nat k))
+      else e) = Val #(Bytes.ofHex (uint.nat k)) := by
+  have hl : ((go!"0123456789abcdef" : GoString).length : Int) = 16 := rfl
+  rw [ite_eq_left (by rw [hl]; word), show sint.nat (k + W64 1) - sint.nat k = 1 by word,
+    show sint.nat k = uint.nat k by word, Bytes.ofHex_digit _ h]
+  rfl
+
+theorem wp_hexDigits (n : w64) :
+    {{ (True : IProp GF) }} (App (Val (@! hexDigits)) (Val #n))
+    {{ RET #(Bytes.ofHex (uint.nat n)); (True : IProp GF) }} := by
+  generalize hm : uint.nat n = m
+  induction m using Nat.strongRecOn generalizing n with
+  | ind m ih =>
+  wp_start
+  wp_auto
+  by_cases hn : m < 16
+  · rw [decide_true_of (by word)]
+    wp_auto
+    rw [hexDigit_slice (by omega), hm]
+    wp_auto
+    iapply HΦ
+    ipureintro; trivial
+  · rw [decide_false_of (by word)]
+    wp_auto
+    wp_apply ih (m / 16) (by omega) (n / W64 16) (by word)
+    rw [hexDigit_slice (by word), show uint.nat (n % W64 16) = m % 16 by word]
+    wp_auto
+    rw [← Bytes.ofHex_step m (by omega)]
+    iapply HΦ
+    ipureintro; trivial
 
 end github_com.iasakura.wandler
 

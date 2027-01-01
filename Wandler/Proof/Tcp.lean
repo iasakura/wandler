@@ -40,7 +40,7 @@ theorem wp_CloseListener (l : w64) :
   iapply HΦ
   itrivial
 
-theorem wp_Accept (limits : Limits) (C : OrderedContract GF) (γ : GName) (l max : w64) :
+theorem wp_Accept (limits : Limits) (C : StreamContract GF) (γ : GName) (l max : w64) :
     {{ httpInvAt limits γ C }} (App (App (Val (@! tcp.Accept)) (Val #l)) (Val #max))
     {{ (c : w64) (ok : Bool), RET (PairV #c #ok);
         if ok then ownConn γ (tcpConn GF c) [] [] else True }} := by
@@ -55,7 +55,7 @@ theorem wp_Accept (limits : Limits) (C : OrderedContract GF) (γ : GName) (l max
     simp only [↓reduceIte]
     iexact Hc
 
-theorem wp_Read (limits : Limits) (C : OrderedContract GF) (γ : GName) (c max : w64)
+theorem wp_Read (limits : Limits) (C : StreamContract GF) (γ : GName) (c max : w64)
     (rs ss : Bytes) :
     {{ httpInvAt limits γ C ∗ ownConn γ (tcpConn GF c) rs ss }}
       (App (App (Val (@! tcp.Read)) (Val #c)) (Val #max))
@@ -91,26 +91,33 @@ theorem wp_SetIdleTimeout (c seconds : w64) :
   iapply HΦ
   itrivial
 
-theorem wp_Write (limits : Limits) (C : OrderedContract GF) (γ : GName) (c : w64)
-    (rs buf ss : Bytes) (n : Nat) (told : Bool) (m : Except Refusal Wandler.Request) (v : Response)
-    (bytes : Bytes) (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v bytes)
+/-- `d` is a piece of the bytes `a ++ d ++ b` of a response, and the whole of it if `a` and `b` are
+empty. What is owed for the response is taken with the last piece. -/
+theorem wp_Write (limits : Limits) (C : StreamContract GF) (γ : GName) (c : w64)
+    (rs buf ss a d b : Bytes) (n : Nat) (told : Bool) (m : Except Refusal Wandler.Request)
+    (v : Response) (ended : Bool) (last : b = [] → ended = true)
+    (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v (a ++ d ++ b))
     (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m) :
-    {{ httpInvAt limits γ C ∗ ownConn γ (tcpConn GF c) rs ss ∗ C.owed ⟨tcpConn GF c, n⟩ v m }}
-      (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(bytes : GoString)))
+    {{ httpInvAt limits γ C ∗ ownConn γ (tcpConn GF c) rs (ss ++ a) ∗
+        C.owed ⟨tcpConn GF c, n⟩ v ended m }}
+      (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(d : GoString)))
     {{ (ok : Bool), RET #ok;
-        if ok then ownConn γ (tcpConn GF c) rs (ss ++ bytes) else True }} := by
+        if ok then ownConn γ (tcpConn GF c) rs (ss ++ a ++ d) ∗
+          (⌜b = []⌝ ∨ C.owed ⟨tcpConn GF c, n⟩ v ended m)
+        else True }} := by
   wp_start as ⟨#Hinv, Hc, Howed⟩
-  iapply wp_httpRespond limits C γ c rs buf ss n told m v bytes hss hr hm hbuf Φ $$ Hinv Hc Howed
+  iapply wp_httpSend limits C γ c rs buf ss a d b n told m v ended last hss hr hm hbuf Φ
+    $$ Hinv Hc Howed
   isplit
-  · iintro Hc
+  · iintro Hc Howed
     iapply HΦ $$ %true
     simp only [↓reduceIte]
-    iexact Hc
+    iframe Hc Howed
   · iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     itrivial
 
-theorem wp_Write_continue (limits : Limits) (C : OrderedContract GF) (γ : GName) (c : w64)
+theorem wp_Write_continue (limits : Limits) (C : StreamContract GF) (γ : GName) (c : w64)
     (rs buf ss : Bytes) (n : Nat) (hss : Sent limits rs buf ss n false)
     (expects : Wandler.expectsContinue limits buf = true) :
     {{ httpInvAt limits γ C ∗ ownConn γ (tcpConn GF c) rs ss }}
@@ -137,7 +144,7 @@ theorem wp_RemoteAddr (c : w64) :
   iapply HΦ
   itrivial
 
-theorem wp_Close (limits : Limits) (C : OrderedContract GF) (γ : GName) (c : w64) :
+theorem wp_Close (limits : Limits) (C : StreamContract GF) (γ : GName) (c : w64) :
     {{ httpInvAt limits γ C }} (App (Val (@! tcp.Close)) (Val #c))
     {{ RET #(); (True : IProp GF) }} := by
   wp_start as #Hinv

@@ -1,15 +1,15 @@
 /-
 The framework's ghost steps: what `httpInv` gives and takes at each operation of the network.
 
-These are the parts of the proof of `Serve` that are not about Go code. They show that the
-invariant has the right shape: with `ownConn`, the goroutine of a connection can receive its
-requests (`http_recv`, which gives it their `queued`), take the next one to the handler
-(`http_turn`, which turns `queued` into `pre`) and send its responses (`http_send`, which takes
-their `post`), whatever the other connections do. It can also send `100 Continue`, which takes and
-gives nothing (`http_continue`). The last section applies them to the operations of the network
-(`wp_httpAccept`, `wp_httpRead`, `wp_httpContinue`, `wp_httpRespond`, `wp_httpClose`).
-`Wandler/Proof/Serve.lean` uses them for the Go code: the loop, the parser, and the call of the
-handler.
+These are the parts of the proof of `Serve` that are not about Go code. They show that the invariant
+has the right shape: with `ownConn`, the goroutine of a connection can receive its requests
+(`http_recv`, which gives it their `queued`), take the next one to the handler (`http_turn`, which
+turns `queued` into `pre`) and send its responses (`http_send`), whatever the other connections do.
+To send a response, or the beginning of one that the handler goes on with, it needs the `progress`
+of the handler. It can also send `100 Continue`, which takes and gives nothing (`http_continue`).
+The last section applies them to the operations of the network (`wp_httpAccept`, `wp_httpRead`,
+`wp_httpContinue`, `wp_httpSend`, `wp_httpClose`). `Wandler/Proof/Serve.lean` uses them for the Go
+code: the loop, the parser, and the call of the handler.
 -/
 module
 
@@ -49,28 +49,57 @@ section steps
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
 variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
-variable (limits : Limits) (C : OrderedContract GF)
+variable (limits : Limits)
 
 /-- What the connection's goroutine gets for the message `m`, received as `i`. -/
-def OrderedContract.given (i : ReqId) : Except Refusal Request → IProp GF
+def OrderedContract.given (C : OrderedContract GF) (i : ReqId) : Except Refusal Request → IProp GF
   | .ok r => C.queued i r
   | .error _ => iprop(True)
 
 /-- What it owes for the response `v` to it. -/
-def OrderedContract.owed (i : ReqId) (v : Response) : Except Refusal Request → IProp GF
+def OrderedContract.owed (C : OrderedContract GF) (i : ReqId) (v : Response) :
+    Except Refusal Request → IProp GF
   | .ok r => C.post i r v
   | .error why => iprop(⌜v = .refusal why⌝)
 
-theorem inv_requests (c : Conn) (l : List (Except Refusal Request)) (H : List Event) (n : Nat)
-    (wf : Wf (H ++ l.mapIdx fun k m => inEvent c (n + k) m))
-    (order : InOrder (H ++ l.mapIdx fun k m => inEvent c (n + k) m)) :
-    ⊢ C.inv H ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ l.mapIdx fun k m => inEvent c (n + k) m) ∗
-      [∗list] k ↦ m ∈ l, C.given ⟨c, n + k⟩ m := by
-  induction l generalizing H n with
+/-- What the connection's goroutine gets for the message `m`, received as `i`. -/
+def StreamContract.given (C : StreamContract GF) (i : ReqId) : Except Refusal Request → IProp GF
+  | .ok r => C.queued i r
+  | .error _ => iprop(True)
+
+theorem OrderedContract.toStream_given (C : OrderedContract GF) : C.toStream.given = C.given := by
+  funext i m; cases m <;> rfl
+
+/-- What it needs to send `response`, the response to `m` as far as it is known. If `ended`, this is
+the whole response. -/
+def StreamContract.owed (C : StreamContract GF) (i : ReqId) (response : Response) (ended : Bool) :
+    Except Refusal Request → IProp GF
+  | .ok r => C.progress i r response ended
+  | .error why => iprop(⌜response = .refusal why⌝)
+
+theorem OrderedContract.toStream_owed (C : OrderedContract GF) (i : ReqId) (response : Response)
+    (m : Except Refusal Request) :
+    C.toStream.owed i response true m ⊢ C.owed i response m := by
+  cases m with
+  | ok r =>
+    show iprop(⌜true = true⌝ ∗ C.post i r response) ⊢ C.post i r response
+    iintro ⟨-, Hpost⟩
+    iexact Hpost
+  | error why => exact .rfl
+
+variable (C : StreamContract GF)
+
+theorem inv_requests (c : Conn) (l : List (Except Refusal Request)) (stream : List StreamEvent)
+    (n : Nat) (wf : Wf (wholeOf stream ++ l.mapIdx fun k m => inEvent c (n + k) m))
+    (order : InOrder (wholeOf stream ++ l.mapIdx fun k m => inEvent c (n + k) m)) :
+    ⊢ C.inv stream ={⊤ ∖ ↑httpN}=∗
+      C.inv (stream ++ (l.mapIdx fun k m => inEvent c (n + k) m).map .whole) ∗
+        [∗list] k ↦ m ∈ l, C.given ⟨c, n + k⟩ m := by
+  induction l generalizing stream n with
   | nil =>
     iintro HC
     imodintro
-    rw [List.mapIdx_nil, List.append_nil]
+    rw [List.mapIdx_nil, List.map_nil, List.append_nil]
     iframe HC
     iapply BigSepL.bigSepL_nil.2
     itrivial
@@ -78,23 +107,28 @@ theorem inv_requests (c : Conn) (l : List (Except Refusal Request)) (H : List Ev
     have shift : (l.mapIdx fun k m => inEvent c (n + (k + 1)) m) =
         l.mapIdx fun k m => inEvent c (n + 1 + k) m := by
       congr 1; funext k m; congr 1; omega
-    rw [List.mapIdx_cons, shift, List.append_cons] at wf order ⊢
-    have wf1 : Wf (H ++ [inEvent c (n + 0) m]) := ((wf_append _ _).1 wf).1
-    have order1 : InOrder (H ++ [inEvent c (n + 0) m]) := ((inOrder_append _ _).1 order).1
+    rw [List.mapIdx_cons, shift, List.append_cons] at wf order
+    rw [List.mapIdx_cons, shift, List.map_cons, List.append_cons]
+    have wf1 : Wf (wholeOf stream ++ [inEvent c (n + 0) m]) := ((wf_append _ _).1 wf).1
+    have order1 : InOrder (wholeOf stream ++ [inEvent c (n + 0) m]) :=
+      ((inOrder_append _ _).1 order).1
+    rw [← wholeOf_snoc_whole] at wf order
     have ih := ih _ (n + 1) wf order
     iintro HC
-    ihave Hstep : iprop(|={⊤ ∖ ↑httpN}=> C.inv (H ++ [inEvent c (n + 0) m]) ∗
+    ihave Hstep : iprop(|={⊤ ∖ ↑httpN}=> C.inv (stream ++ [.whole (inEvent c (n + 0) m)]) ∗
       C.given ⟨c, n + 0⟩ m) $$ [HC]
     · cases m with
       | ok r =>
-        iapply (show ⊢ C.inv H ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [inEvent c (n + 0) (.ok r)]) ∗
-          C.given ⟨c, n + 0⟩ (.ok r) from C.on_req H ⟨c, n + 0⟩ r wf1 order1) $$ HC
+        iapply (show ⊢ C.inv stream ={⊤ ∖ ↑httpN}=∗
+          C.inv (stream ++ [.whole (inEvent c (n + 0) (.ok r))]) ∗ C.given ⟨c, n + 0⟩ (.ok r) from
+            C.on_req stream ⟨c, n + 0⟩ r wf1 order1) $$ HC
       | error why =>
-        imod (show ⊢ C.inv H ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [inEvent c (n + 0) (.error why)])
-          from C.on_bad H ⟨c, n + 0⟩ why wf1 order1) $$ HC with HC
+        imod (show ⊢ C.inv stream ={⊤ ∖ ↑httpN}=∗
+          C.inv (stream ++ [.whole (inEvent c (n + 0) (.error why))]) from
+            C.on_bad stream ⟨c, n + 0⟩ why wf1 order1) $$ HC with HC
         imodintro
         iframe HC
-        unfold OrderedContract.given; itrivial
+        unfold StreamContract.given; itrivial
     imod Hstep with ⟨HC, Hm⟩
     imod ih $$ HC with ⟨HC, Hl⟩
     imodintro
@@ -104,41 +138,145 @@ theorem inv_requests (c : Conn) (l : List (Except Refusal Request)) (H : List Ev
     iapply BigSepL.bigSepL_mono (fun {k m'} _ => by
       rw [show n + 1 + k = n + (k + 1) by omega]) $$ Hl
 
-theorem inv_response {H : List Event} {c : Conn} {n : Nat} {v : Response}
-    (m : Except Refusal Request)
-    (wf : Wf (H ++ [.resp ⟨c, n⟩ v])) (order : InOrder (H ++ [.resp ⟨c, n⟩ v]))
-    (hm : inEvent c n m ∈ H) :
-    ⊢ C.inv H -∗ C.owed ⟨c, n⟩ v m ={⊤ ∖ ↑httpN}=∗ C.inv (H ++ [.resp ⟨c, n⟩ v]) := by
+/-- A part of the response to `m` leaves. -/
+theorem inv_part {stream : List StreamEvent} {c : Conn} {n : Nat} {response : Response}
+    {ended : Bool} {part : StreamEvent} (m : Except Refusal Request)
+    (wf : Wf (wholeOf stream ++ [.resp ⟨c, n⟩ response]))
+    (order : InOrder (wholeOf stream ++ [.resp ⟨c, n⟩ response]))
+    (arrived : inEvent c n m ∈ wholeOf stream) (next : NextPart stream ⟨c, n⟩ response part) :
+    ⊢ C.inv stream -∗ C.owed ⟨c, n⟩ response ended m ={⊤ ∖ ↑httpN}=∗
+      C.inv (stream ++ [part]) ∗ C.owed ⟨c, n⟩ response ended m := by
   cases m with
-  | ok r => exact C.on_resp H ⟨c, n⟩ r v wf order hm
+  | ok r => exact C.on_part stream ⟨c, n⟩ r response ended part wf order arrived next
   | error why =>
     iintro HC Howed
-    unfold OrderedContract.owed
-    icases Howed with %hv
-    subst hv
-    iapply C.on_refuse H ⟨c, n⟩ why wf order hm $$ HC
-
-/-- Whoever may send the response `v` knows that the application would accept it now: what follows
-from its invariant for the history with `v` is true. Nothing is given up to know it. -/
-theorem inv_possible {H : List Event} {c : Conn} {n : Nat} {v : Response}
-    (m : Except Refusal Request)
-    (wf : Wf (H ++ [.resp ⟨c, n⟩ v])) (order : InOrder (H ++ [.resp ⟨c, n⟩ v]))
-    (hm : inEvent c n m ∈ H) :
-    ⊢ C.inv H -∗ C.owed ⟨c, n⟩ v m ={⊤ ∖ ↑httpN}=∗
-      C.inv H ∗ C.owed ⟨c, n⟩ v m ∗ ⌜C.Possible (H ++ [.resp ⟨c, n⟩ v])⌝ := by
-  by_cases possible : C.Possible (H ++ [.resp ⟨c, n⟩ v])
-  · iintro HC Howed
+    unfold StreamContract.owed
+    icases Howed with %refused
+    subst refused
+    imod C.on_refuse_part stream ⟨c, n⟩ why part wf order arrived next $$ HC with HC
     imodintro
-    iframe HC Howed
-    ipureintro; exact possible
-  · -- a false fact would follow: then the response could not be owed
-    unfold OrderedContract.Possible at possible
-    obtain ⟨fact, possible⟩ := Classical.not_forall.1 possible
-    obtain ⟨follows, false⟩ := Classical.not_imp.1 possible
+    iframe HC
+    ipureintro; rfl
+
+/-- The response to `m` is complete. -/
+theorem inv_response {stream : List StreamEvent} {c : Conn} {n : Nat} {response : Response}
+    (m : Except Refusal Request)
+    (wf : Wf (wholeOf stream ++ [.resp ⟨c, n⟩ response]))
+    (order : InOrder (wholeOf stream ++ [.resp ⟨c, n⟩ response]))
+    (arrived : inEvent c n m ∈ wholeOf stream) (left : AllLeft stream ⟨c, n⟩ response) :
+    ⊢ C.inv stream -∗ C.owed ⟨c, n⟩ response true m ={⊤ ∖ ↑httpN}=∗
+      C.inv (stream ++ [.whole (.resp ⟨c, n⟩ response)]) := by
+  cases m with
+  | ok r => exact C.on_resp stream ⟨c, n⟩ r response wf order arrived left
+  | error why =>
     iintro HC Howed
-    imod inv_response C m wf order hm $$ HC Howed with HC
-    imod follows $$ HC with %fact
-    exact absurd fact false
+    unfold StreamContract.owed
+    icases Howed with %refused
+    subst refused
+    iapply C.on_refuse stream ⟨c, n⟩ why wf order arrived left $$ HC
+
+/-- The parts that leave as what is read of `response` grows from `old` to `new`, one after the
+other. If the response is then complete, this takes what is owed for it. -/
+theorem inv_parts {stream : List StreamEvent} {c : Conn} {n : Nat} {response : Response}
+    {ended : Bool} (m : Except Refusal Request)
+    (wf : Wf (wholeOf stream ++ [.resp ⟨c, n⟩ response]))
+    (order : InOrder (wholeOf stream ++ [.resp ⟨c, n⟩ response]))
+    (arrived : inEvent c n m ∈ wholeOf stream) {old : Option Seen} {new : Seen}
+    (head : headOf stream ⟨c, n⟩ = old.map Seen.head)
+    (shown : shownOf stream ⟨c, n⟩ = (old.map Seen.content).getD [])
+    (going : ∀ seen, old = some seen → seen.ended = false)
+    (sameHead : new.head = response.head) (begins : new.content <+: response.body)
+    (grows : ∀ seen, old = some seen → new.head = seen.head ∧ seen.content <+: new.content)
+    (whole : new.ended = true → ended = true ∧ new.content = response.body) :
+    ⊢ C.inv stream -∗ C.owed ⟨c, n⟩ response ended m ={⊤ ∖ ↑httpN}=∗
+      C.inv (stream ++ partsOf ⟨c, n⟩ old new) ∗
+        (⌜new.ended = true⌝ ∨ C.owed ⟨c, n⟩ response ended m) := by
+  have grown : shownOf stream ⟨c, n⟩ ++ new.content.drop ((old.map Seen.content).getD []).length =
+      new.content := by
+    rw [shown]
+    cases old with
+    | none => rfl
+    | some seen => exact List.prefix_iff_eq_append.1 (grows seen rfl).2
+  have before : (old.map Seen.ended).getD false = false := by
+    cases old with
+    | none => rfl
+    | some seen => exact going seen rfl
+  unfold partsOf
+  simp only [before, Bool.not_false, Bool.and_true, ← List.append_assoc]
+  iintro HC HP
+  -- the head, if it is new
+  ihave Hhead : iprop(|={⊤ ∖ ↑httpN}=> ∃ stream', ⌜stream' = stream ++
+      (if old.isNone then [StreamEvent.head ⟨c, n⟩ new.head] else []) ∧
+      wholeOf stream' = wholeOf stream ∧ headOf stream' ⟨c, n⟩ = some response.head ∧
+      shownOf stream' ⟨c, n⟩ = shownOf stream ⟨c, n⟩⌝ ∗ C.inv stream' ∗
+        C.owed ⟨c, n⟩ response ended m) $$ [HC HP]
+  · cases old with
+    | none =>
+      have next : NextPart stream ⟨c, n⟩ response (.head ⟨c, n⟩ response.head) := .head head
+      imod inv_part C m wf order arrived next $$ HC HP with ⟨HC, HP⟩
+      imodintro
+      iexists stream ++ [.head ⟨c, n⟩ response.head]
+      iframe HC HP
+      ipureintro
+      refine ⟨by rw [sameHead]; rfl, next.wholeOf_snoc, ?_, by simp [shownOf]⟩
+      rw [headOf_append, head]; simp [headOf]
+    | some seen =>
+      imodintro
+      iexists stream
+      iframe HC HP
+      ipureintro
+      exact ⟨by simp, rfl, by rw [head, ← sameHead, (grows seen rfl).1]; rfl, rfl⟩
+  imod Hhead with ⟨%stream', ⟨%added, %same, %head', %shown'⟩, HC, HP⟩
+  rw [← added]
+  clear added
+  rw [← same] at wf order arrived
+  -- the new content
+  ihave Hdata : iprop(|={⊤ ∖ ↑httpN}=> ∃ all, ⌜all = stream' ++
+      (if ((old.map Seen.content).getD []).length < new.content.length then
+        [StreamEvent.data ⟨c, n⟩ (new.content.drop ((old.map Seen.content).getD []).length)]
+        else []) ∧
+      wholeOf all = wholeOf stream' ∧ headOf all ⟨c, n⟩ = some response.head ∧
+      shownOf all ⟨c, n⟩ = new.content⌝ ∗ C.inv all ∗ C.owed ⟨c, n⟩ response ended m) $$ [HC HP]
+  · by_cases more : ((old.map Seen.content).getD []).length < new.content.length
+    · have next : NextPart stream' ⟨c, n⟩ response (.data ⟨c, n⟩
+          (new.content.drop ((old.map Seen.content).getD []).length)) :=
+        .data _ (by simpa using more) head' (by rw [shown', grown]; exact begins)
+      imod inv_part C m wf order arrived next $$ HC HP with ⟨HC, HP⟩
+      imodintro
+      iexists _
+      iframe HC HP
+      ipureintro
+      refine ⟨by rw [ite_eq_left more], next.wholeOf_snoc, by rw [headOf_append, head']; rfl, ?_⟩
+      rw [shownOf_append, shown']
+      simpa [shownOf] using grown
+    · imodintro
+      iexists stream'
+      iframe HC HP
+      ipureintro
+      refine ⟨by rw [ite_eq_right more, List.append_nil], rfl, head', ?_⟩
+      rw [shown', ← grown, List.drop_eq_nil_iff.2 (by omega), List.append_nil]
+  imod Hdata with ⟨%all, ⟨%added, %same', %head'', %shown''⟩, HC, HP⟩
+  rw [← added]
+  clear added
+  rw [← same'] at wf order arrived
+  -- the whole response, if it is complete
+  cases done : new.ended with
+  | false =>
+    imodintro
+    rw [ite_eq_right (by simp), List.append_nil]
+    iframe HC
+    iright; iexact HP
+  | true =>
+    obtain ⟨isEnded, all'⟩ := whole done
+    subst isEnded
+    imod inv_response C m wf order arrived ⟨head'', by rw [shown'', all']⟩ $$ HC HP with HC
+    imodintro
+    have same : new.response = response := by
+      unfold Seen.response
+      rw [sameHead, all']; rfl
+    rw [ite_eq_left rfl, same]
+    iframe HC
+    ileft; ipureintro; rfl
 
 variable (γ : GName)
 
@@ -151,7 +289,7 @@ theorem http_accept :
   unfold httpInvAt httpState
   iintro #Hinv
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, >%Hparts, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hmask
   iexists h
@@ -163,7 +301,7 @@ theorem http_accept :
     · inext
       iexists h, M
       iframe Hh HM HC
-      ipureintro; exact ⟨Ht, Hwf, Hparts⟩
+      ipureintro; exact ⟨Ht, Hwf⟩
     imodintro
     itrivial
   iintro %c %Hc Hh
@@ -183,9 +321,7 @@ theorem http_accept :
         simp [NetEvent.conn, received_append, sent_append, received, sent, Hc.received, Hc.sent])
     isplitr
     · ipureintro; exact wf_accept c Hwf
-    isplitr
-    · ipureintro; exact partsFit_other (by simp) Hparts
-    · rw [httpOf_snoc, show eventsAt limits h (.accept c) = [] from rfl, List.append_nil]
+    · rw [streamOf_snoc, show streamAt limits h (.accept c) = [] from rfl, List.append_nil]
       iexact HC
   imodintro
   unfold ownConn
@@ -211,7 +347,7 @@ theorem http_recv (c : Conn) (rs ss : Bytes) :
   unfold httpInvAt httpState ownConn
   iintro #Hinv Hc Hlc
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, >%Hparts, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
   obtain ⟨hrs, hss⟩ := tracks_owned Ht HM
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
@@ -225,7 +361,7 @@ theorem http_recv (c : Conn) (rs ss : Bytes) :
     · inext
       iexists h, M
       iframe Hh HM HC
-      ipureintro; exact ⟨Ht, Hwf, Hparts⟩
+      ipureintro; exact ⟨Ht, Hwf⟩
     imodintro
     iexact Hc
   · iintro %d Hh
@@ -236,22 +372,24 @@ theorem http_recv (c : Conn) (rs ss : Bytes) :
     have heq := httpOf_recv limits h c d
     unfold requestsOn at heq
     rw [hrs] at heq
-    rw [heq] at Hwf' Horder'
+    have hstream : streamOf limits (h ++ [.recv c d]) = streamOf limits h ++
+        (eventsAt limits h (.recv c d)).map .whole := streamOf_snoc _ _
+    rw [List.append_cancel_left ((httpOf_snoc _ _).symm.trans heq)] at hstream
+    rw [heq, ← wholeOf_streamOf] at Hwf' Horder'
     imod inv_requests C c _ _ _ Hwf' Horder' $$ HC with ⟨HC, Hgiven⟩
+    rw [wholeOf_streamOf, ← heq] at Hwf'
     imod Perennial.ghost_map_update ((rs ++ d, ss) : Bytes × Bytes) $$ HM Hc with ⟨HM, Hc⟩
     imod Hclose $$ [Hh HM HC] with -
     · inext
       iexists h ++ [.recv c d], M.insert c (rs ++ d, ss)
       iframe Hh HM
-      rw [heq]
+      rw [hstream]
       isplitr
       · ipureintro
         exact Ht.other (e := .recv c d) (by
           simp [NetEvent.conn, received_append, sent_append, received, sent, hrs, hss])
       isplitr
       · ipureintro; exact Hwf'
-      isplitr
-      · ipureintro; exact partsFit_other (by simp) Hparts
       · iexact HC
     imodintro
     iframe Hc Hgiven
@@ -266,7 +404,7 @@ theorem http_turn (c : Conn) (rs buf ss : Bytes) (n : Nat) (told : Bool) (r : Re
   unfold httpInvAt httpState ownConn
   iintro #Hinv Hc Hq Hlc
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, >%Hparts, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
   obtain ⟨hrs, hsent⟩ := tracks_owned Ht HM
   have hmem : inEvent c n (.ok r) ∈ httpOf limits h :=
@@ -276,31 +414,36 @@ theorem http_turn (c : Conn) (rs buf ss : Bytes) (n : Nat) (told : Bool) (r : Re
     rw [(answered_httpOf c h Hwf).1]; unfold responsesOn; rw [hrs, hsent]
     exact hn.length.symm
   imod lc_fupd_elim_later $$ Hlc HC with HC
-  imod C.on_turn _ ⟨c, n⟩ r Hwf (inOrder_httpOf limits h) hmem hturn $$ HC Hq with ⟨HC, Hpre⟩
+  imod C.on_turn (streamOf limits h) ⟨c, n⟩ r (by rw [wholeOf_streamOf]; exact Hwf)
+    (by rw [wholeOf_streamOf]; exact inOrder_httpOf limits h)
+    (by rw [wholeOf_streamOf]; exact hmem) (by rw [wholeOf_streamOf]; exact hturn)
+    $$ HC Hq with ⟨HC, Hpre⟩
   imod Hclose $$ [Hh HM HC] with -
   · inext
     iexists h, M
     iframe Hh HM HC
-    ipureintro; exact ⟨Ht, Hwf, Hparts⟩
+    ipureintro; exact ⟨Ht, Hwf⟩
   imodintro
   iframe Hc Hpre
 
 /-- Sending: the piece `d` of a response of which `a` was sent and `b` is still to be sent. The
 bytes `a ++ d ++ b` are the response `v` to the message `m`, the oldest one that has no response.
-`m` is the first message of `buf`, which is what follows those that have one (`Sent`). Its `post` is
-needed only when the last piece leaves; before that, it is kept. -/
+`m` is the first message of `buf`, which is what follows those that have one (`Sent`). What is owed
+for `v` is taken when the last piece leaves. Before that, it is kept. The response may grow before
+the next piece: `v` is what the handler has given so far, and `b` is any bytes that would complete
+it. -/
 theorem http_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
-    (m : Except Refusal Request) (v : Response)
+    (m : Except Refusal Request) (v : Response) (ended : Bool) (last : b = [] → ended = true)
     (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v (a ++ d ++ b)) (hd : d ≠ [])
     (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
     (hbuf : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m) :
-    ⊢ httpInvAt limits γ C -∗ ownConn γ c rs (ss ++ a) -∗ C.owed ⟨c, n⟩ v m -∗ £ 1 ={⊤,∅}=∗
+    ⊢ httpInvAt limits γ C -∗ ownConn γ c rs (ss ++ a) -∗ C.owed ⟨c, n⟩ v ended m -∗ £ 1 ={⊤,∅}=∗
       ∃ h, tcpHist h ∗ (tcpHist (h ++ [.send c d]) ={∅,⊤}=∗
-        ownConn γ c rs (ss ++ a ++ d) ∗ (⌜b = []⌝ ∨ C.owed ⟨c, n⟩ v m)) := by
+        ownConn γ c rs (ss ++ a ++ d) ∗ (⌜b = []⌝ ∨ C.owed ⟨c, n⟩ v ended m)) := by
   unfold httpInvAt httpState ownConn
-  iintro #Hinv Hc Howed Hlc
+  iintro #Hinv Hc HP Hlc
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, >%Hparts, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
   obtain ⟨hrs, hsent⟩ := tracks_owned Ht HM
   have Ht' : Tracks (M.insert c (rs, ss ++ a ++ d)) (h ++ [.send c d]) :=
@@ -318,6 +461,14 @@ theorem http_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
     (inOrder_snoc _ _).2 ⟨inOrder_httpOf limits h, by
       rw [← hresp, InPlace, (answered_httpOf c h Hwf).1]⟩
   have hmem := inEvent_mem limits c h n m (by rw [hreq]; exact hm)
+  obtain ⟨old, new, hstream, head, shown, going, grows, whole⟩ :=
+    streamOf_send hsent hss' hbuf hr hd Hwf
+  have HwfNew : Wf (httpOf limits (h ++ [.send c d])) := by
+    by_cases hlast : b = []
+    · subst hlast
+      rw [List.append_nil] at hr
+      rw [httpOf_send_last hsent hss' hbuf hr hd Hwf]; exact Hwf'
+    · rw [httpOf_send_part hsent hss' hbuf hr hlast]; exact Hwf
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hmask
   iexists h
@@ -325,38 +476,40 @@ theorem http_send (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
   iintro Hh
   imod Hmask
   imod Perennial.ghost_map_update ((rs, ss ++ a ++ d) : Bytes × Bytes) $$ HM Hc with ⟨HM, Hc⟩
-  -- the parts that the piece adds
   imod lc_fupd_elim_later $$ Hlc HC with HC
-  imod inv_possible C m Hwf' Horder' hmem $$ HC Howed with ⟨HC, Howed, %possible⟩
-  have Hparts' := partsFit_send hsent hss' hbuf hr hd Hwf possible Hparts
-  by_cases hlast : b = []
-  · -- the last piece
-    subst hlast
-    rw [List.append_nil] at hr
-    have heq := httpOf_send_last hsent hss' hbuf hr hd Hwf
-    imod inv_response C m Hwf' Horder' hmem $$ HC Howed with HC
-    imod Hclose $$ [Hh HM HC] with -
-    · inext
-      iexists h ++ [.send c d], M.insert c (rs, ss ++ a ++ d)
-      iframe Hh HM
-      rw [heq]
+  -- the parts that the piece adds
+  ihave Hparts : iprop(|={⊤ ∖ ↑httpN}=> C.inv (streamOf limits (h ++ [.send c d])) ∗
+      (⌜b = []⌝ ∨ C.owed ⟨c, n⟩ v ended m)) $$ [HC HP]
+  · rw [hstream]
+    cases new with
+    | none =>
+      have more : b ≠ [] := fun hlast => by cases whole hlast
+      imodintro
+      rw [show ((none : Option Seen).map (partsOf ⟨c, n⟩ old)).getD [] = [] from rfl,
+        List.append_nil]
       iframe HC
-      ipureintro; exact ⟨Ht', Hwf', Hparts'⟩
-    imodintro
-    iframe Hc
-    ileft; ipureintro; rfl
-  · -- more to send
-    have heq := httpOf_send_part hsent hss' hbuf hr hlast
-    imod Hclose $$ [Hh HM HC] with -
-    · inext
-      iexists h ++ [.send c d], M.insert c (rs, ss ++ a ++ d)
-      iframe Hh HM
-      rw [heq]
+      iright; iexact HP
+    | some seen =>
+      rw [show ((some seen).map (partsOf ⟨c, n⟩ old)).getD [] = partsOf ⟨c, n⟩ old seen from rfl]
+      obtain ⟨sameHead, begins, grows, going'⟩ := grows seen rfl
+      have hlast : seen.ended = true → b = [] := fun done =>
+        Classical.byContradiction fun more => by rw [going' more] at done; cases done
+      rw [← wholeOf_streamOf] at Hwf' Horder' hmem
+      imod inv_parts C m Hwf' Horder' hmem head shown going sameHead begins grows
+        (fun done => ⟨last (hlast done), by cases whole (hlast done); rfl⟩) $$ HC HP with ⟨HC, HP⟩
+      imodintro
       iframe HC
-      ipureintro; exact ⟨Ht', Hwf, Hparts'⟩
-    imodintro
-    iframe Hc
-    iright; iexact Howed
+      icases HP with (%done | HP)
+      · ileft; ipureintro; exact hlast done
+      · iright; iexact HP
+  imod Hparts with ⟨HC, HP⟩
+  imod Hclose $$ [Hh HM HC] with -
+  · inext
+    iexists h ++ [.send c d], M.insert c (rs, ss ++ a ++ d)
+    iframe Hh HM HC
+    ipureintro; exact ⟨Ht', HwfNew⟩
+  imodintro
+  iframe Hc HP
 
 /-- Sending the piece `d` of `continueResponse`, of which `a` was sent and `b` is still to be sent,
 to a client that may wait for it. Nothing happens in the HTTP history. -/
@@ -368,7 +521,7 @@ theorem http_continue (c : Conn) (rs buf ss a d b : Bytes) (n : Nat)
   unfold httpInvAt httpState ownConn
   iintro #Hinv Hc
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, >%Hparts, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
   obtain ⟨hrs, hsent⟩ := tracks_owned Ht HM
   have Ht' : Tracks (M.insert c (rs, ss ++ a ++ d)) (h ++ [.send c d]) :=
@@ -389,7 +542,7 @@ theorem http_continue (c : Conn) (rs buf ss a d b : Bytes) (n : Nat)
     iframe Hh HM
     rw [heq, same]
     iframe HC
-    ipureintro; exact ⟨Ht', Hwf, Hparts⟩
+    ipureintro; exact ⟨Ht', Hwf⟩
   imodintro
   iexact Hc
 
@@ -400,7 +553,7 @@ theorem http_close (c : Conn) :
   unfold httpInvAt httpState
   iintro #Hinv
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, >%Hparts, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hmask
   iexists h
@@ -422,9 +575,10 @@ theorem http_close (c : Conn) :
     · inext
       iexists h ++ [.close c], M
       iframe Hh HM
-      rw [httpOf_snoc, show eventsAt limits h (.close c) = [] from rfl, List.append_nil]
+      rw [httpOf_snoc, show eventsAt limits h (.close c) = [] from rfl, List.append_nil,
+        streamOf_snoc, show streamAt limits h (.close c) = [] from rfl, List.append_nil]
       iframe HC
-      ipureintro; exact ⟨Ht', Hwf, partsFit_other (by simp) Hparts⟩
+      ipureintro; exact ⟨Ht', Hwf⟩
     imodintro
     itrivial
   · rw [ite_eq_right ho]
@@ -432,7 +586,7 @@ theorem http_close (c : Conn) :
     · inext
       iexists h, M
       iframe Hh HM HC
-      ipureintro; exact ⟨Ht, Hwf, Hparts⟩
+      ipureintro; exact ⟨Ht, Hwf⟩
     imodintro
     itrivial
 
@@ -444,7 +598,7 @@ section ops
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
 variable [go_gctx : GoGlobalContext] [go.IntoValInj GoString] [go.IntoValInj w64]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
-variable (limits : Limits) (C : OrderedContract GF) (γ : GName)
+variable (limits : Limits) (C : StreamContract GF) (γ : GName)
 
 theorem wp_httpAccept (l : w64) (Φ : val → IProp GF) :
     ⊢ httpInvAt limits γ C -∗
@@ -502,50 +656,54 @@ theorem wp_httpRead (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
     icases HΦ with ⟨-, HΦ⟩
     iapply HΦ $$ %d %(Hd.1) Hc Hgiven
 
-/-- Sending a whole response. If the write succeeds, the connection is ready for the next one.
-If it fails, some of the response may have been sent, and the connection can only be closed. -/
-theorem wp_httpRespond (c : w64) (rs buf ss : Bytes) (n : Nat) (told : Bool)
-    (m : Except Refusal Request) (v : Response) (bytes : Bytes)
-    (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v bytes)
+/-- Sending the bytes `d` of a response, where `a` was sent before and `b` is still to be sent. If
+the write succeeds after the whole response, the connection is ready for the next one. If it fails,
+some of `d` may have been sent, and the connection can only be closed. -/
+theorem wp_httpSend (c : w64) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
+    (m : Except Refusal Request) (v : Response) (ended : Bool) (last : b = [] → ended = true)
+    (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v (a ++ d ++ b))
     (hm : (messages (parseRequest limits) parseRequest_stable.lt rs)[n]? = some m)
     (hbuf : (messages (parseRequest limits) parseRequest_stable.lt buf)[0]? = some m)
     (Φ : val → IProp GF) :
-    ⊢ httpInvAt limits γ C -∗ ownConn γ (tcpConn GF c) rs ss -∗ C.owed ⟨tcpConn GF c, n⟩ v m -∗
-      ((ownConn γ (tcpConn GF c) rs (ss ++ bytes) -∗ Φ #true) ∧ Φ #false) -∗
-      WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(bytes : GoString))))
-        {{ Φ }} := by
-  iintro #Hinv Hc Howed HΦ
-  iapply wp_tcpWrite c (bytes) (fun rest => iprop(∃ a, ⌜bytes = a ++ rest⌝ ∗
-    ownConn γ (tcpConn GF c) rs (ss ++ a) ∗ (⌜rest = []⌝ ∨ C.owed ⟨tcpConn GF c, n⟩ v m))) Φ
-    $$ [] [Hc Howed] [HΦ]
-  · iintro !> %d₁ %d₂ %Hd ⟨%a, %Ha, Hc, Howed⟩ Hlc
-    icases Howed with (%Hnil | Howed)
-    · exact absurd (List.append_eq_nil_iff.1 Hnil).1 Hd
-    imod http_send limits C γ (tcpConn GF c) rs buf ss a d₁ d₂ n told m v hss
-      (by rw [List.append_assoc, ← Ha]; exact hr) Hd hm hbuf $$ Hinv Hc Howed Hlc
-      with ⟨%h, Hh, Hdone⟩
+    ⊢ httpInvAt limits γ C -∗ ownConn γ (tcpConn GF c) rs (ss ++ a) -∗
+      C.owed ⟨tcpConn GF c, n⟩ v ended m -∗
+      ((ownConn γ (tcpConn GF c) rs (ss ++ a ++ d) -∗
+          (⌜b = []⌝ ∨ C.owed ⟨tcpConn GF c, n⟩ v ended m) -∗ Φ #true) ∧ Φ #false) -∗
+      WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(d : GoString)))) {{ Φ }} := by
+  iintro #Hinv Hc HP HΦ
+  iapply wp_tcpWrite c d (fun rest => iprop(∃ before, ⌜d = before ++ rest⌝ ∗
+    ownConn γ (tcpConn GF c) rs (ss ++ (a ++ before)) ∗
+      (⌜rest ++ b = []⌝ ∨ C.owed ⟨tcpConn GF c, n⟩ v ended m))) Φ
+    $$ [] [Hc HP] [HΦ]
+  · iintro !> %d₁ %d₂ %Hd ⟨%before, %Hbefore, Hc, HP⟩ Hlc
+    icases HP with (%Hnil | HP)
+    · exact absurd (List.append_eq_nil_iff.1 (List.append_eq_nil_iff.1 Hnil).1).1 Hd
+    imod http_send limits C γ (tcpConn GF c) rs buf ss (a ++ before) d₁ (d₂ ++ b) n told m v ended
+      (fun none => last (List.append_eq_nil_iff.1 none).2) hss
+      (by rw [Hbefore] at hr; simpa using hr) Hd hm hbuf $$ Hinv Hc HP Hlc with ⟨%h, Hh, Hdone⟩
     imodintro
     iexists h
     iframe Hh
     iintro - Hh
-    imod Hdone $$ Hh with ⟨Hc, Howed⟩
+    imod Hdone $$ Hh with ⟨Hc, HP⟩
     imodintro
-    iexists a ++ d₁
-    rw [← List.append_assoc]
-    iframe Hc Howed
-    ipureintro; simpa using Ha
+    iexists before ++ d₁
+    rw [show ss ++ (a ++ (before ++ d₁)) = ss ++ (a ++ before) ++ d₁ by simp]
+    iframe Hc HP
+    ipureintro; simpa using Hbefore
   · iexists []
     rw [List.append_nil]
     iframe Hc
     isplitr
     · ipureintro; rfl
-    · iright; iexact Howed
+    · iright; iexact HP
   · isplit
-    · iintro ⟨%a, %Ha, Hc, -⟩
+    · iintro ⟨%before, %Hbefore, Hc, HP⟩
       icases HΦ with ⟨HΦ, -⟩
-      rw [List.append_nil] at Ha
-      rw [Ha]
-      iapply HΦ $$ Hc
+      rw [List.append_nil] at Hbefore
+      subst Hbefore
+      rw [List.nil_append, ← List.append_assoc]
+      iapply HΦ $$ Hc HP
     · iintro %rest -
       icases HΦ with ⟨-, HΦ⟩
       iexact HΦ

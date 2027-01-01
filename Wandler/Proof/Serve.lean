@@ -13,9 +13,11 @@ public import Wandler.Http.Loop
 public import Wandler.Proof.Conn
 public import Wandler.Proof.Date
 public import Wandler.Proof.Expect
+public import Wandler.Proof.Flush
 public import Wandler.Proof.Reader
 public import Wandler.Proof.Render
 public import Wandler.Proof.Server
+public import Wandler.Proof.StreamHandler
 public import Wandler.Spec.Serve
 
 @[expose] public section
@@ -38,19 +40,19 @@ namespace github_com.iasakura.wandler
 /-! ## Serving a connection -/
 
 /-- What the contract gives for the messages of `buf`, the first of which is number `n`. -/
-def pending (limits : Limits) (C : OrderedContract GF) (c : Conn) (buf : Bytes) (n : Nat) :
+def pending (limits : Limits) (C : StreamContract GF) (c : Conn) (buf : Bytes) (n : Nat) :
     IProp GF :=
   iprop([∗list] k ↦ m ∈ requests limits buf, C.given ⟨c, n + k⟩ m)
 
 omit [HasExt tcpExt] sem package_sem in
-theorem pending_more (limits : Limits) (C : OrderedContract GF) (c : Conn) {buf : Bytes} (n : Nat)
+theorem pending_more (limits : Limits) (C : StreamContract GF) (c : Conn) {buf : Bytes} (n : Nat)
     (h : Wandler.parseRequest limits buf = .more) : ⊢ pending limits C c buf n := by
   rw [pending, show requests limits buf = [] from messages_more parseRequest_stable h]
   iapply BigSepL.bigSepL_nil.2
   itrivial
 
 omit [HasExt tcpExt] sem package_sem in
-theorem pending_done (limits : Limits) (C : OrderedContract GF) (c : Conn) {buf rest : Bytes}
+theorem pending_done (limits : Limits) (C : StreamContract GF) (c : Conn) {buf rest : Bytes}
     {r : Wandler.Request} (n : Nat)
     (h : Wandler.parseRequest limits buf = .done r rest) :
     pending limits C c buf n ⊢ C.queued ⟨c, n⟩ r ∗ pending limits C c rest (n + 1) := by
@@ -59,7 +61,7 @@ theorem pending_done (limits : Limits) (C : OrderedContract GF) (c : Conn) {buf 
   iintro H
   icases BigSepL.bigSepL_cons.1 $$ H with ⟨Hr, Hrest⟩
   isplitl [Hr]
-  · rw [Nat.add_zero, OrderedContract.given]; iexact Hr
+  · rw [Nat.add_zero, StreamContract.given]; iexact Hr
   · unfold pending
     iapply BigSepL.bigSepL_mono (fun {k m} _ => by
       rw [show n + 1 + k = n + (k + 1) by omega]) $$ Hrest
@@ -76,6 +78,26 @@ theorem wp_callHandler (R : Qp → IProp GF) (C : OrderedContract GF) (h : GoInt
   wp_auto
   wp_apply wp_with_defer_recover as %defer %pnc defer pnc
   wp_apply Hh $$ [$Hr $Hw $Hpre $HR] as %v Hv
+  wp_apply wp_recoverPanic $$ [$pnc] as pnc
+  iapply HΦ $$ Hv
+
+omit [HasExt tcpExt] in
+/-- `wp_callHandler`, for a handler that may call `Flush`. -/
+theorem wp_callHandler_stream (R : Qp → IProp GF) (pre : ReqId → Wandler.Request → IProp GF)
+    (progress : ReqId → Wandler.Request → Response → Bool → IProp GF) (h : GoInterfaceOk)
+    (w p : Loc) (i : ReqId) (r : Wandler.Request) (q : Qp) (taken : Option Response → IProp GF)
+    (lost : IProp GF) :
+    {{ isStreamHandler R pre progress h ∗ ownRequest p r ∗ ownStreamWriter taken false w .initial ∗
+        canFlush progress i r taken lost w ∗ pre i r ∗ R q }}
+      (App (App (App (Val (@! callHandler)) (Val #(interface.ok h))) (Val #w)) (Val #p))
+    {{ RET #true;
+        ((∃ (v : Response) (flushed : Bool), ownStreamWriter taken flushed w v ∗ ⌜v.Valid⌝ ∗
+            progress i r v true) ∨ lost) ∗ R q }} := by
+  wp_start as ⟨#Hh, Hr, Hw, #Hflush, Hpre, HR⟩
+  unfold isStreamHandler
+  wp_auto
+  wp_apply wp_with_defer_recover as %defer %pnc defer pnc
+  wp_apply Hh $$ [$Hr $Hw $Hflush $Hpre $HR] as Hv
   wp_apply wp_recoverPanic $$ [$pnc] as pnc
   iapply HΦ $$ Hv
 
@@ -108,13 +130,13 @@ theorem wp_refusal (why : Refusal) :
 /-- `serveRequests` lends the handler the share of the connection, and has it again when it returns.
 The bytes `first` have arrived on the connection, the reader has them, and nothing was sent. `K` is
 what the invariant of the server gives for a connection of HTTP/1.1. -/
-theorem wp_serveRequests (R : Qp → IProp GF) (C : OrderedContract GF) (config : Config)
-    (K : Http1Conn config.words C.onWire) (γs : ServerNames) (s conn : Loc) (c : w64) (q : Qp)
+theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config : Config)
+    (K : Http1Conn config.words C) (γs : ServerNames) (s conn : Loc) (c : w64) (q : Qp)
     (h : GoInterfaceOk) (p : Loc) (first : Bytes) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ K.inv ∗
-        isHandlerUsing R C.pre C.post h ∗ isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
+        isStreamHandler R C.pre C.mayGive h ∗ isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
         K.own c first [] ∗ ownReader config p first ∗
-        pending config.words C.onWire (tcpConn GF c) first 0 }}
+        pending config.words C (tcpConn GF c) first 0 }}
       (App (App (App (App
         (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveRequests")) (Val #conn))
         (Val #(interface.ok h))) (Val #config)) (Val #p))
@@ -131,20 +153,37 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : OrderedContract GF) (config 
     iexists _, _
     iframe
     ipureintro; exact .inl rfl
+  irename «$r0» => Hstream
+  generalize «$r0_ptr» = st at *
+  icases typedPointsto_not_null_dup _ _ _ $$ Hstream with ⟨Hstream, %HstNull⟩
+  iStructNamed Hstream
+  irename: named "_" _ => Hempty
+  iclear Hempty
+  ipersist conn
+  ipersist dates
+  ihave #Hst : (isResponseStream st c dates_ptr : IProp GF) $$ []
+  · unfold isResponseStream named; iframe #
   ihave HI : (∃ (buf rs ss : GoString) (n : Nat) (told checked : Bool),
       "checked" ∷ checked_ptr ↦ checked ∗
-      "Hreader" ∷ ownReader config p buf ∗ "Hdates" ∷ ownDateCache dates_ptr ∗
+      "Hreader" ∷ ownReader config p buf ∗
+      "Hstream" ∷ ownAnyStream st dates_ptr ∗
       "Hc" ∷ K.own c rs ss ∗
-      "Hpending" ∷ pending config.words C.onWire (tcpConn GF c) buf n ∗
+      "Hpending" ∷ pending config.words C (tcpConn GF c) buf n ∗
       "%Hleft" ∷ ⌜Left config.words rs buf n⌝ ∗
       "%Hss" ∷ ⌜Sent config.words rs buf ss n told⌝ ∗
       "%Htold" ∷ ⌜told = true → checked = true⌝ : IProp GF)
-      $$ [checked Hreader Hdates Hc Hpending]
+      $$ [checked Hreader closing started lost Hdates Hc Hpending]
   · iexists first, first, [], 0, false, false
     iframe
+    isplitl
+    · unfold ownAnyStream ownResponseStream
+      iexists false, false, false
+      iframe
     ipureintro
     exact ⟨⟨[], rfl, fun _ => rfl⟩, ⟨⟨[], rfl, fun _ _ => rfl, fun _ _ => rfl⟩, by simp⟩, by simp⟩
   wp_for HI
+  iunfold ownAnyStream at Hstream
+  icases Hstream with ⟨%closing₀, %started₀, %lost₀, Hstream⟩
   have Hnext := Hleft.next?
   wp_apply wp_requestReader_next config $$ Hreader as %verdict %request Hparsed
   cases Hparse : Wandler.parseRequest config.words buf with
@@ -251,8 +290,11 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : OrderedContract GF) (config 
       obtain ⟨Hlen, Hnew⟩ := Hleft.newRequests Hparse d
       iexists buf ++ d, rs ++ d, ss, n, told, checked
       rw [Hnew, Hlen]
-      unfold pending
+      unfold pending ownAnyStream
       iframe
+      isplitl [Hstream]
+      · iexists closing₀, started₀, lost₀
+        iexact Hstream
       ipureintro; exact ⟨Hleft.recv d, Hss.recv d, Htold⟩
   | bad why =>
     icases Hparsed with %Hverdict
@@ -269,6 +311,8 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : OrderedContract GF) (config 
     · rw [show bare.fields.map Wandler.Field.toGo = [] from rfl]; iapply ownSlice_nil
     wp_apply wp_string_to_bytes as %body ⟨Hbody, -⟩
     wp_apply wp_unixTime as %now -
+    iunfold ownResponseStream at Hstream
+    iNamed Hstream
     wp_apply wp_dateCache_at $$ Hdates as -
     wp_apply wp_renderResponse (uint.nat now) bare slice.nil body _ _ true false
       (by cases why <;> decide) $$ [$Hnil $Hbody] as -
@@ -278,10 +322,13 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : OrderedContract GF) (config 
     have Hmsg : (requests config.words buf)[0]? = some (.error why) := by
       rw [show requests config.words buf = [.error why] from
         messages_bad parseRequest_stable Hparse]; rfl
-    wp_apply K.write c rs buf ss n told (.error why) (.refusal why) _ Hss
-      (renders_refusal why _) (Hnext.trans Hmsg) Hmsg
-      $$ [$Hinv $Hc] as %ok -
-    · unfold OrderedContract.owed; ipureintro; rfl
+    wp_apply K.write c rs buf ss [] ((Response.refusal why).render (uint.nat now) true) [] n told
+      (.error why) (.refusal why) true (fun _ => rfl) Hss
+      (by rw [List.append_nil]; exact renders_refusal why _) (Hnext.trans Hmsg) Hmsg
+      $$ [$Hinv Hc] as %ok -
+    · rw [List.append_nil]
+      iframe
+      unfold StreamContract.owed; ipureintro; rfl
     wp_for_post
     iapply HΦ
     iframe
@@ -296,87 +343,230 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : OrderedContract GF) (config 
     unfold ownRequest
     icases Hr with ⟨%reqFields, %-, Hr, HreqFields⟩
     wp_auto
-    icases pending_done config.words C.onWire (tcpConn GF c) n Hparse
+    icases pending_done config.words C (tcpConn GF c) n Hparse
       $$ Hpending with ⟨Hqueued, Hpending⟩
     imod K.turn c rs buf ss n told r Hss (Hnext.trans Hmsg) $$ Hinv Hc Hqueued Hlc1
       with ⟨Hc, Hpre⟩
-    rw [onWire_pre]
-    ihave Hw : (ownWriter «$r0_ptr» .initial : IProp GF) $$ [«$r0»]
-    · unfold ownWriter Response.initial
-      iexists slice.nil, slice.nil
+    irename «$r0» => Hw
+    generalize «$r0_ptr» = w at *
+    wp_apply wp_responseStream_start $$ Hstream as Hstream
+    irename stream => Hstream_ptr
+    iStructNamed Hw
+    irename: named "_" _ => Hempty
+    iclear Hempty
+    -- where `Flush` sends to
+    have Hsends : decide (r.method ≠ ascii "HEAD" ∧ r.proto = ascii "HTTP/1.1") =
+        (!decide (r.method = go!"HEAD") && decide (r.proto = go!"HTTP/1.1")) := by
+      rw [show ascii "HEAD" = go!"HEAD" by decide, show ascii "HTTP/1.1" = go!"HTTP/1.1" by decide,
+        Bool.decide_and, decide_not]
+    wp_join (v := #(decide (r.method ≠ ascii "HEAD" ∧ r.proto = ascii "HTTP/1.1"))) at
+      (if: _ then _ else #false) with [headOnly Hr r]
+    · rw [Hsends]
+      cases decide (r.method = go!"HEAD") with
+      | true => wp_auto; iframe; ipureintro; rfl
+      | false => wp_auto; iframe; ipureintro; rfl
+    wp_join iprop("Htarget" ∷ structFieldRef ResponseWriter go!"stream" w ↦
+        (if r.method ≠ ascii "HEAD" ∧ r.proto = ascii "HTTP/1.1" then st else null) ∗
+        "Hstream_ptr" ∷ stream_ptr ↦ st ∗ "w" ∷ w_ptr ↦ w)
+      with [stream Hstream_ptr w] as ⟨Htarget, Hstream_ptr, w⟩
+    · have sends : r.method ≠ ascii "HEAD" ∧ r.proto = ascii "HTTP/1.1" := by assumption
+      rw [ite_eq_left sends]
       iframe
-      rw [List.map_nil]
-      isplitl []
-      · iapply ownSlice_nil
-      isplitl []
-      · iapply ownSliceCap_nil
-      isplitl []
-      · iapply ownSlice_nil
-      · iapply ownSliceCap_nil
-    wp_apply wp_callHandler R C h _ _ ⟨tcpConn GF c, n⟩ r q $$ [$Hhandler Hr HreqFields $Hw $Hpre $HR]
-      as %v ⟨Hw, %Hvalid, Hpost, HR⟩
-    · unfold ownRequest
-      iexists reqFields, addr
+    · have whole : ¬(r.method ≠ ascii "HEAD" ∧ r.proto = ascii "HTTP/1.1") := by assumption
+      rw [ite_eq_right whole]
       iframe
-    unfold ownWriter
-    icases Hw with ⟨%fields, %body, Hw, Hfields, -, Hbody, -⟩
-    have Hstatus : v.status < 2 ^ 64 := by have := Hvalid.1.2.1; omega
-    -- whether the connection closes after the response
-    wp_bind (If (Val #r.wantsClose) _ _)
-    iapply wp_wand (Φ := fun answer => iprop(∃ closing : Bool, ⌜answer = #closing⌝ ∗ s_ptr ↦ s))
-      $$ [s]
-    · cases r.wantsClose with
-      | true => wp_auto; iexists true; iframe; ipureintro; rfl
+    clear Hsends
+    ipersist Htarget
+    let taken := streamTaken K st dates_ptr c rs ss r r.wantsClose
+    let lost : IProp GF := ownResponseStream st dates_ptr r.wantsClose true true
+    ihave #Hflush : canFlush C.mayGive ⟨tcpConn GF c, n⟩ r taken lost w $$ []
+    · iapply wp_ResponseWriter_Flush K st dates_ptr _ w c rs buf ss n told r r.wantsClose Hss
+        (Hnext.trans Hmsg) Hmsg HstNull rfl $$ Hinv Hst Htarget
+    wp_apply wp_callHandler_stream R C.pre C.mayGive h w request ⟨tcpConn GF c, n⟩ r q taken lost
+      $$ [$Hhandler Hr HreqFields status fields body flushed Hstream Hc $Hflush $Hpre $HR]
+      as ⟨Hafter, HR⟩
+    · isplitl [Hr HreqFields]
+      · unfold ownRequest
+        iexists reqFields, addr
+        iframe
+      unfold ownStreamWriter ownWriterAfter Response.initial
+      iexists [], []
+      isplitr
+      · ipureintro; rfl
+      isplitr [Hstream Hc]
+      · iexists slice.nil, slice.nil
+        iframe
+        rw [List.map_nil]
+        isplitl []
+        · iapply ownSlice_nil
+        isplitl []
+        · iapply ownSliceCap_nil
+        isplitl []
+        · iapply ownSlice_nil
+        · iapply ownSliceCap_nil
+      · simp only [Bool.false_eq_true, ↓reduceIte]
+        isplitr
+        · ipureintro; trivial
+        rw [show taken none = _ from streamTaken_none K st dates_ptr c rs ss r r.wantsClose]
+        iframe
+    icases Hafter with (⟨%v, %flushed, Hw, %Hvalid, Hprogress⟩ | Hlost)
+    rotate_left
+    · -- the client is gone
+      unfold lost
+      iunfold ownResponseStream at Hlost
+      iNamed Hlost
+      wp_auto
+      wp_apply wp_finish_lost st dates_ptr w r.wantsClose $$ [Hclosing Hstarted Hlost Hdates] as -
+      · unfold ownResponseStream; iframe
+      wp_for_post
+      iapply HΦ
+      iframe
+    unfold ownStreamWriter taken
+    icases Hw with ⟨%before, %written, %Hwhole, Hw, Htaken⟩
+    ihave Htaken : iprop(∃ (started : Bool) (sent : Bytes),
+        ⌜PartsSent v r.wantsClose started before sent ∧ (started = true → sendsParts r v = true)⌝ ∗
+        ownResponseStream st dates_ptr r.wantsClose started false ∗ K.own c rs (ss ++ sent))
+        $$ [Htaken]
+    · cases flushed with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        rw [streamTaken_none]
+        icases Htaken with ⟨%none, Htaken⟩
+        iexists false, []
+        rw [List.append_nil]
+        iframe
+        ipureintro; exact ⟨⟨none, rfl⟩, fun h => by cases h⟩
+      | true =>
+        simp only [↓reduceIte]
+        rw [streamTaken_some]
+        icases Htaken with ⟨%sent, %Hsent, Htaken⟩
+        iexists sendsParts r v, sent
+        iframe
+        ipureintro; exact ⟨Hsent, id⟩
+    icases Htaken with ⟨%started, %sent, ⟨%Hsent, %Hparts⟩, Hstream, Hc⟩
+    cases started with
+    | true =>
+      -- the handler has sent parts
+      iunfold ownResponseStream at Hstream
+      iNamed Hstream
+      wp_auto
+      wp_apply wp_finish K st dates_ptr w c rs buf ss n told r v r.wantsClose flushed before written
+        sent Hss (Hnext.trans Hmsg) Hmsg Hvalid (Hparts rfl) Hsent Hwhole
+        $$ [$Hinv $Hst Hclosing Hstarted Hlost Hdates $Hw $Hc Hprogress] as %ok ⟨Hstream, Hc⟩
+      · unfold ownResponseStream StreamContract.mayGive
+        iframe
+      cases ok with
       | false =>
         wp_auto
-        wp_apply wp_server_isStopping γs R s $$ [$Hserver] as %stopping -
-        iexists stopping; iframe; ipureintro; rfl
-    iintro %answer ⟨%closing, %Hanswer, s⟩
-    subst Hanswer
-    wp_auto
-    wp_apply wp_unixTime as %now -
-    wp_apply wp_dateCache_at $$ Hdates as Hdates
-    wp_apply wp_renderResponse (uint.nat now) v fields body _ _ closing
-      (decide (r.method = go!"HEAD")) Hstatus $$ [$Hfields $Hbody] as -
-    have Hrenders := renders_render (questionOf (.ok r)) (uint.nat now) closing Hvalid
-    rw [show (questionOf (.ok r)).method = r.method from rfl] at Hrenders
-    rw [show ascii "HEAD" = go!"HEAD" by decide] at Hrenders
-    wp_apply K.write c rs buf ss n told (.ok r) (v.onWire r.method)
-      _ Hss Hrenders (Hnext.trans Hmsg) Hmsg
-      $$ [$Hinv $Hc Hpost] as %ok Hc
-    · unfold OrderedContract.owed
-      iapply onWire_post C ⟨tcpConn GF c, n⟩ r v $$ Hpost
-    cases ok with
-    | false =>
+        wp_for_post
+        iapply HΦ
+        iframe
+      | true =>
+      simp only [↓reduceIte]
+      icases Hc with ⟨%bytes, %Hrenders, Hc⟩
       wp_auto
-      wp_for_post
-      iapply HΦ
-      iframe
-    | true =>
-    simp only [↓reduceIte]
-    cases closing with
-    | true =>
+      cases Hclose : r.wantsClose with
+      | true =>
+        wp_auto
+        wp_for_post
+        iapply HΦ
+        iframe
+      | false =>
       wp_auto
+      wp_apply wp_server_isStopping γs R s $$ [$Hserver] as %stopping -
+      cases stopping with
+      | true =>
+        wp_auto
+        wp_for_post
+        iapply HΦ
+        iframe
+      | false =>
+      wp_auto
+      wp_apply wp_SetReadDeadline
       wp_for_post
-      iapply HΦ
       iframe
+      iexists rest, rs, ss ++ bytes, n + 1, false, false
+      iframe
+      unfold ownAnyStream
+      isplitl [Hstream]
+      · iexists false, true, false
+        iexact Hstream
+      ipureintro
+      exact ⟨Hleft.done Hparse, Hss.next Hparse Hrenders, by simp⟩
     | false =>
-    wp_auto
-    wp_apply wp_SetReadDeadline
-    wp_for_post
-    iframe
-    iexists rest, rs, ss ++ v.render (uint.nat now) false (decide (r.method = go!"HEAD")), n + 1,
-      false, false
-    iframe
-    ipureintro
-    exact ⟨Hleft.done Hparse, Hss.next Hparse Hrenders, by simp⟩
+      -- the whole response is sent now
+      obtain ⟨rfl, rfl⟩ := Hsent
+      rw [List.nil_append] at Hwhole
+      subst Hwhole
+      iunfold ownResponseStream at Hstream
+      iNamed Hstream
+      iunfold ownWriterAfter at Hw
+      iNamed Hw
+      have Hstatus : v.status < 2 ^ 64 := by have := Hvalid.1.2.1; omega
+      wp_auto
+      -- whether the connection closes after the response
+      wp_bind (If (Val #r.wantsClose) _ _)
+      iapply wp_wand (Φ := fun answer => iprop(∃ closing : Bool, ⌜answer = #closing⌝ ∗ s_ptr ↦ s))
+        $$ [s]
+      · cases r.wantsClose with
+        | true => wp_auto; iexists true; iframe; ipureintro; rfl
+        | false =>
+          wp_auto
+          wp_apply wp_server_isStopping γs R s $$ [$Hserver] as %stopping -
+          iexists stopping; iframe; ipureintro; rfl
+      iintro %answer ⟨%closing, %Hanswer, s⟩
+      subst Hanswer
+      wp_auto
+      wp_apply wp_unixTime as %now -
+      wp_apply wp_dateCache_at $$ Hdates as Hdates
+      wp_apply wp_renderResponse (uint.nat now) v fields body _ _ closing
+        (decide (r.method = go!"HEAD")) Hstatus $$ [$Hfields $Hbody] as -
+      have Hrenders := renders_render (questionOf (.ok r)) (uint.nat now) closing Hvalid
+      rw [show (questionOf (.ok r)).method = r.method from rfl] at Hrenders
+      rw [show ascii "HEAD" = go!"HEAD" by decide] at Hrenders
+      wp_apply K.write c rs buf ss []
+        (v.render (uint.nat now) closing (decide (r.method = go!"HEAD"))) [] n told (.ok r)
+        (v.onWire r.method) true (fun _ => rfl) Hss (by rw [List.append_nil]; exact Hrenders)
+        (Hnext.trans Hmsg) Hmsg $$ [$Hinv $Hc Hprogress] as %ok Hc
+      · unfold StreamContract.owed StreamContract.mayGive
+        iexact Hprogress
+      cases ok with
+      | false =>
+        wp_auto
+        wp_for_post
+        iapply HΦ
+        iframe
+      | true =>
+      simp only [↓reduceIte]
+      icases Hc with ⟨Hc, -⟩
+      rw [List.append_nil]
+      cases closing with
+      | true =>
+        wp_auto
+        wp_for_post
+        iapply HΦ
+        iframe
+      | false =>
+      wp_auto
+      wp_apply wp_SetReadDeadline
+      wp_for_post
+      iframe
+      iexists rest, rs, ss ++ v.render (uint.nat now) false (decide (r.method = go!"HEAD")), n + 1,
+        false, false
+      iframe
+      unfold ownAnyStream ownResponseStream
+      isplitl
+      · iexists r.wantsClose, false, false
+        iframe
+      ipureintro
+      exact ⟨Hleft.done Hparse, Hss.next Hparse Hrenders, by simp⟩
 
 /-- `serveConn` serves a connection on which nothing has arrived, and closes it. -/
-theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (config : Config)
-    (K : Http1Conn config.words C.onWire) (γs : ServerNames) (s conn : Loc) (c : w64) (q : Qp)
+theorem wp_serveConn (R : Qp → IProp GF) (C : StreamContract GF) (config : Config)
+    (K : Http1Conn config.words C) (γs : ServerNames) (s conn : Loc) (c : w64) (q : Qp)
     (h : GoInterfaceOk) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ K.inv ∗
-        isHandlerUsing R C.pre C.post h ∗ isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
+        isStreamHandler R C.pre C.mayGive h ∗ isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
         K.own c [] [] }}
       (App (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveConn")) (Val #conn))
         (Val #(interface.ok h))) (Val #config))
@@ -400,11 +590,11 @@ theorem words_full (config : Config) : config.full.words = limitsOf config := by
   unfold Config.full Config.words limitsOf
   congr 1 <;> dsimp only <;> split <;> rfl
 
-/-- `Serve` keeps the contract, whatever the application, and returns when no handler runs. -/
-theorem wp_Serve_returns : Serve.returns_spec (GF := GF) := by
+/-- `Serve` keeps the contract, whatever the application, for handlers that may call `Flush`. -/
+theorem wp_Serve_stream : Serve.stream_spec (GF := GF) := by
   intro R _ C l h config
   wp_start as ⟨#Hh, #Hinv, HR⟩
-  unfold httpInv
+  unfold streamInv
   icases Hinv with ⟨%γ, #Hinv⟩
   rw [← words_full]
   wp_auto
@@ -413,7 +603,7 @@ theorem wp_Serve_returns : Serve.returns_spec (GF := GF) := by
   ihave HI : ("Hserving" ∷ ownServing γs : IProp GF) $$ [Hserving]
   · iexact Hserving
   wp_for HI
-  wp_apply wp_Accept config.full.words C.onWire γ l _ $$ Hinv as %c %ok Hc
+  wp_apply wp_Accept config.full.words C γ l _ $$ Hinv as %c %ok Hc
   cases ok with
   | false =>
     wp_auto
@@ -426,22 +616,22 @@ theorem wp_Serve_returns : Serve.returns_spec (GF := GF) := by
     wp_apply wp_server_start γs R s c $$ [$Hserver $Hserving] as %conn %q ⟨Hserving, Hstarted, HR⟩
     wp_apply wp_fork $$ [Hc Hstarted HR]
     · have serves := wp_serveConn R C config.full
-        (Http1Conn.ofInv config.full.words C.onWire γ) γs s conn c q h
+        (Http1Conn.ofInv config.full.words C γ) γs s conn c q h
       rw [Http1Conn.ofInv_inv, Http1Conn.ofInv_own] at serves
       wp_apply serves $$ [$Hinv $Hh $Hserver $Hstarted $HR $Hc]
       ipureintro; simp
     wp_for_post
     iframe
 
-omit [HasExt tcpExt] package_sem in
-theorem isHandler_using (pre : ReqId → Wandler.Request → IProp GF)
-    (post : ReqId → Wandler.Request → Response → IProp GF) (h : GoInterfaceOk) :
-    isHandler pre post h ⊢ isHandlerUsing (fun _ => iprop(True)) pre post h := by
-  unfold isHandler isHandlerUsing
-  iintro #Hh !> %w %p %i %r %q %Φ !> ⟨Hr, Hw, Hpre, -⟩ HΦ
-  wp_apply Hh $$ [$Hr $Hw $Hpre] as %v ⟨Hw, Hvalid, Hpost⟩
-  iapply HΦ
-  iframe
+/-- `Serve` keeps the contract, whatever the application, and returns when no handler runs. -/
+theorem wp_Serve_returns : Serve.returns_spec (GF := GF) := by
+  intro R _ C l h config
+  iintro %Φ ⟨#Hpkg, #Hh, #Hinv, HR⟩ HΦ
+  unfold httpInv
+  iapply wp_Serve_stream R C.onWire.toStream l h config $$ [HR] HΦ
+  ihave #Hh' := OrderedContract.isStreamHandler R C h $$ Hh
+  iframe HR
+  iframe #
 
 /-- `Serve` keeps the contract, whatever the application. -/
 theorem wp_Serve : Serve.spec (GF := GF) := by
