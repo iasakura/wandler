@@ -509,9 +509,10 @@ class Request.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [Go
   get_RemoteAddr : ∀ (x : Request), go.IsGoStepPureDetTagged under (StructFieldGet Request.underlying go!"RemoteAddr") #x (Val #(x.RemoteAddr'))
   set_RemoteAddr : ∀ (x : Request) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet Request.underlying go!"RemoteAddr") (PairV #x #y) (Val #(({ x with RemoteAddr' := y } : Request)))
   method_set : go.MethodSetIs Request.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Request.ty) [(go!"Cookie", (some (go.signature.Signature [go.string] false [go.string]))), (go!"Form", (some (go.signature.Signature [] false [(go.GoType.SliceType Param.ty), go.bool]))), (go!"Header", (some (go.signature.Signature [go.string] false [go.string, go.uint64]))), (go!"Match", (some (go.signature.Signature [go.string, go.string] false [go.string, go.bool]))), (go!"PathSegments", (some (go.signature.Signature [] false [(go.GoType.SliceType go.string), go.bool]))), (go!"Query", (some (go.signature.Signature [] false [(go.GoType.SliceType Param.ty), go.bool])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Request.ty) [(go!"Cookie", (some (go.signature.Signature [go.string] false [go.string]))), (go!"Form", (some (go.signature.Signature [] false [(go.GoType.SliceType Param.ty), go.bool]))), (go!"HasType", (some (go.signature.Signature [go.string] false [go.bool]))), (go!"Header", (some (go.signature.Signature [go.string] false [go.string, go.uint64]))), (go!"Match", (some (go.signature.Signature [go.string, go.string] false [go.string, go.bool]))), (go!"PathSegments", (some (go.signature.Signature [] false [(go.GoType.SliceType go.string), go.bool]))), (go!"Query", (some (go.signature.Signature [] false [(go.GoType.SliceType Param.ty), go.bool])))]
   ptr_Cookie_unfold : MethodUnfold (go.GoType.PointerType Request.ty) go!"Cookie" Request.Cookie.impl
   ptr_Form_unfold : MethodUnfold (go.GoType.PointerType Request.ty) go!"Form" Request.Form.impl
+  ptr_HasType_unfold : MethodUnfold (go.GoType.PointerType Request.ty) go!"HasType" Request.HasType.impl
   ptr_Header_unfold : MethodUnfold (go.GoType.PointerType Request.ty) go!"Header" Request.Header.impl
   ptr_Match_unfold : MethodUnfold (go.GoType.PointerType Request.ty) go!"Match" Request.Match.impl
   ptr_PathSegments_unfold : MethodUnfold (go.GoType.PointerType Request.ty) go!"PathSegments" Request.PathSegments.impl
@@ -535,6 +536,7 @@ attribute [instance] Request.TypeAssumptions.type_repr
   Request.TypeAssumptions.ptr_method_set
   Request.TypeAssumptions.ptr_Cookie_unfold
   Request.TypeAssumptions.ptr_Form_unfold
+  Request.TypeAssumptions.ptr_HasType_unfold
   Request.TypeAssumptions.ptr_Header_unfold
   Request.TypeAssumptions.ptr_Match_unfold
   Request.TypeAssumptions.ptr_PathSegments_unfold

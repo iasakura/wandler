@@ -1,0 +1,5 @@
+# The end of the program is trusted (Wandler/TrustedCode/github_com/iasakura/wandler/cmd/stock.lean). It
+# is all that uses `log`.
+translate = ["!*", "main"]
+trusted = ["fail"]
+imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/tcp", "github.com/iasakura/wandler/examples/stock"]
