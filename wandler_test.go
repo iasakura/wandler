@@ -32,6 +32,24 @@ func serve(t *testing.T, h wandler.HandlerFunc) string {
 	return l.Addr().String()
 }
 
+// textType is the field that the server adds to a response when the handler has not said the type.
+const textType = "content-type: text/plain; charset=utf-8\r\n"
+
+// undated takes the dates out of what a server sent. Each must say the time now.
+func undated(t *testing.T, got string) string {
+	t.Helper()
+	before, after, found := strings.Cut(got, "\r\nDate: ")
+	if !found {
+		return got
+	}
+	date, after, _ := strings.Cut(after, "\r\n")
+	sent, err := http.ParseTime(date)
+	if age := time.Since(sent); err != nil || age < 0 || age > time.Minute {
+		t.Errorf("Date: %q, %v", date, err)
+	}
+	return before + "\r\n" + undated(t, after)
+}
+
 func echo(w *wandler.ResponseWriter, r *wandler.Request) {
 	w.Write(r.Method + " " + r.Target + " " + r.Body)
 }
@@ -133,8 +151,8 @@ func TestHTTP10(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := io.ReadAll(conn)
-	want := "HTTP/1.1 200 \r\nContent-Length: 7\r\nConnection: close\r\n\r\nGET /a "
-	if err != nil || string(got) != want {
+	want := "HTTP/1.1 200 \r\nContent-Length: 7\r\n" + textType + "Connection: close\r\n\r\nGET /a "
+	if err != nil || undated(t, string(got)) != want {
 		t.Errorf("%q %v", got, err)
 	}
 }
@@ -172,8 +190,8 @@ func TestChunked(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := io.ReadAll(conn)
-	want := "HTTP/1.1 200 \r\nContent-Length: 21\r\nConnection: close\r\n\r\nPOST /a abc0123456789"
-	if err != nil || string(got) != want {
+	want := "HTTP/1.1 200 \r\nContent-Length: 21\r\n" + textType + "Connection: close\r\n\r\nPOST /a abc0123456789"
+	if err != nil || undated(t, string(got)) != want {
 		t.Errorf("%q %v", got, err)
 	}
 }
@@ -255,8 +273,10 @@ func TestAddHeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
+	resp.Header.Del("Date")
 	want := http.Header{
 		"Content-Length":   {"6"},
+		"Content-Type":     {"text/plain; charset=utf-8"},
 		"Set-Cookie":       {"token=a; HttpOnly", "lang=ja"},
 		"Www-Authenticate": {"Basic realm=\"docs\""},
 	}
@@ -288,10 +308,58 @@ func TestAddHeaderLowerCase(t *testing.T) {
 	}
 }
 
+// A response has the type that the handler says, or else that of plain text, in UTF-8. A response
+// that has no body gets none.
+func TestContentType(t *testing.T) {
+	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		switch r.Target {
+		case "/page":
+			w.AddHeader("Content-Type", "text/html; charset=utf-8")
+			w.Write("<p>hi</p>")
+		case "/deleted":
+			w.WriteHeader(204)
+		case "/cached":
+			w.WriteHeader(304)
+		case "/cached-page":
+			w.AddHeader("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(304)
+		case "/fails":
+			panic("fails")
+		case "/text":
+			w.Write("<script>alert(1)</script>")
+		}
+	})
+	text, html := []string{"text/plain; charset=utf-8"}, []string{"text/html; charset=utf-8"}
+	for _, c := range []struct {
+		target string
+		want   []string
+	}{
+		{"/text", text}, {"/empty", text}, {"/fails", text}, {"/page", html},
+		{"/deleted", nil}, {"/cached", nil}, {"/cached-page", html},
+	} {
+		for _, method := range []string{"GET", "HEAD"} {
+			req, err := http.NewRequest(method, "http://"+addr+c.target, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if got := resp.Header["Content-Type"]; !reflect.DeepEqual(got, c.want) {
+				t.Errorf("%s %s: %q, not %q", method, c.target, got, c.want)
+			}
+		}
+	}
+}
+
 func TestAddHeaderRefuses(t *testing.T) {
 	for _, f := range [][2]string{
 		{"X", "a\r\nSet-Cookie: b"}, {"X\r\nY", "a"}, {"X Y", "a"}, {"", "a"}, {"X", " a"},
 		{"Content-Length", "3"}, {"transfer-encoding", "chunked"}, {"CONNECTION", "close"},
+		{"Date", "Sun, 06 Nov 1994 08:49:37 GMT"},
+		{"Keep-Alive", "timeout=5"}, {"proxy-connection", "close"}, {"TE", "trailers"}, {"Upgrade", "h2c"},
 	} {
 		if wandler.ValidHeader(f[0], f[1]) {
 			t.Errorf("ValidHeader(%q, %q)", f[0], f[1])
@@ -356,17 +424,17 @@ func talk(t *testing.T, addr string, pieces ...string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(out)
+	return undated(t, string(out))
 }
 
 const last = "GET /last HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
-const lastResponse = "HTTP/1.1 200 \r\nContent-Length: 10\r\nConnection: close\r\n\r\nGET /last "
+const lastResponse = "HTTP/1.1 200 \r\nContent-Length: 10\r\n" + textType + "Connection: close\r\n\r\nGET /last "
 
 func TestPipelining(t *testing.T) {
 	addr := serve(t, echo)
 	got := talk(t, addr, "POST /1 HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nhiGET /2 HTTP/1.1\r\nHost: x\r\n\r\n"+last)
-	want := "HTTP/1.1 200 \r\nContent-Length: 10\r\n\r\nPOST /1 hi" +
-		"HTTP/1.1 200 \r\nContent-Length: 7\r\n\r\nGET /2 " + lastResponse
+	want := "HTTP/1.1 200 \r\nContent-Length: 10\r\n" + textType + "\r\nPOST /1 hi" +
+		"HTTP/1.1 200 \r\nContent-Length: 7\r\n" + textType + "\r\nGET /2 " + lastResponse
 	if got != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
@@ -383,7 +451,7 @@ func TestSplitAnywhere(t *testing.T) {
 
 func TestBadRequest(t *testing.T) {
 	addr := serve(t, echo)
-	want := "HTTP/1.1 400 \r\nContent-Length: 12\r\nConnection: close\r\n\r\nBad Request\n"
+	want := "HTTP/1.1 400 \r\nContent-Length: 12\r\n" + textType + "Connection: close\r\n\r\nBad Request\n"
 	if got := talk(t, addr, "nonsense\r\n\r\n"); got != want {
 		t.Errorf("got %q", got)
 	}
@@ -397,7 +465,7 @@ func TestHandlerOwnsRequest(t *testing.T) {
 		r.Fields = nil
 	})
 	got := talk(t, addr, "GET /1 HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\nGET /2 HTTP/1.1\r\nHost: h\r\n\r\n")
-	want := "HTTP/1.1 200 \r\nContent-Length: 2\r\nConnection: close\r\n\r\n/1"
+	want := "HTTP/1.1 200 \r\nContent-Length: 2\r\n" + textType + "Connection: close\r\n\r\n/1"
 	if got != want {
 		t.Errorf("%q, not %q", got, want)
 	}
@@ -432,7 +500,7 @@ func TestHandlerPanics(t *testing.T) {
 			echo(w, r)
 		}
 	})
-	want := "HTTP/1.1 500 \r\nContent-Length: 22\r\nConnection: close\r\n\r\nInternal Server Error\n"
+	want := "HTTP/1.1 500 \r\nContent-Length: 22\r\n" + textType + "Connection: close\r\n\r\nInternal Server Error\n"
 
 	other := make(chan string)
 	go func() {
@@ -453,7 +521,7 @@ func TestHandlerPanics(t *testing.T) {
 		"GET /nil HTTP/1.1\r\nHost: x\r\n\r\n",
 	} {
 		first := "GET /1 HTTP/1.1\r\nHost: x\r\n\r\n"
-		firstResponse := "HTTP/1.1 200 \r\nContent-Length: 7\r\n\r\nGET /1 "
+		firstResponse := "HTTP/1.1 200 \r\nContent-Length: 7\r\n" + textType + "\r\nGET /1 "
 		if got := talk(t, addr, first+request+last); got != firstResponse+want {
 			t.Errorf("%q: got %q", request, got)
 		}

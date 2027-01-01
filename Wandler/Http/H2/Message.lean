@@ -203,10 +203,10 @@ def WithoutContent (method : Bytes) (status : Nat) : Prop :=
 instance (method : Bytes) (status : Nat) : Decidable (WithoutContent method status) := by
   unfold WithoutContent; infer_instance
 
-/-- 8.1, 8.1.1: a final response to a request with the method `method`. `content-length` is the
-framework's to write, as in HTTP/1.1, so it is not among the fields of the `Response`. The names of
-the fields are in lower case (8.2: "Field names MUST be converted to lowercase when constructing an
-HTTP/2 message").
+/-- 8.1, 8.1.1: a final response to a request with the method `method`. `content-length` and
+`date` are the framework's to write, as in HTTP/1.1, so they are not among the fields of the
+`Response`. The names of the fields are in lower case (8.2: "Field names MUST be converted to
+lowercase when constructing an HTTP/2 message").
 
 * 8.1.1: "A request or response is also malformed if the value of a content-length header field
   does not equal the sum of the DATA frame payload lengths that form the content, unless the
@@ -226,10 +226,11 @@ inductive IsResponse (method : Bytes) :
       (if WithoutContent method status then content = []
         else ContentLengthIs regular content.length) →
       (status = 204 → Fields.values regular (ascii "content-length") = []) →
-      IsResponse method fields content ⟨status, regular.filter (!·.isFraming), content⟩
+      IsResponse method fields content ⟨status, regular.filter (!·.isReserved), content⟩
 
 /-- The header section that Wandler writes for a response: the status, the length of the content,
-and the fields of the handler with their names in lower case. The length is that of the content of
+and the fields that are sent for it (`Response.sentFields`: those of the handler, and the type of the
+content if it has not said one), with their names in lower case. The length is that of the content of
 the handler's response, also where the content is not sent: in a response to HEAD. A response with
 the status 204 or 304 has no content, and no `content-length` (RFC 9110, 8.6). For 304 the RFC
 allows one, the length of the response to GET, which a handler does not give. -/
@@ -237,6 +238,6 @@ def responseSection (response : Response) : List Field :=
   ⟨ascii ":status", Bytes.ofNat response.status⟩ ::
     ((if response.noBody then []
         else [⟨ascii "content-length", Bytes.ofNat response.body.length⟩]) ++
-      response.fields.map fun field => ⟨Bytes.toLower field.name, field.value⟩)
+      response.sentFields.map fun field => ⟨Bytes.toLower field.name, field.value⟩)
 
 end Wandler.H2

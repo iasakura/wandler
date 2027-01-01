@@ -41,6 +41,10 @@ namespace github_com.iasakura.wandler.cmd.tickets
 is 60,000,000,000 nanoseconds. -/
 abbrev ticketsApp : Wandler.App := Tickets.ticketApp 60000000000
 
+/-- What a client gets with a ticket, in answer to `POST /ticket`. -/
+def issuedOnWire (ticket : Tickets.Ticket) : Response :=
+  (Tickets.issuedResponse ticket).onWire (ascii "POST")
+
 /-- `GET /show` with `ticket` in a cookie. -/
 def Shows (request : Wandler.Request) (ticket : Tickets.Ticket) : Prop :=
   request.method = ascii "GET" ∧ request.target = ascii "/show" ∧
@@ -316,7 +320,7 @@ theorem refused_ticket_stays_refused (execution : ClockExecution program history
     {issueId firstId secondId : ReqId} {ticket : Tickets.Ticket} {first second : Wandler.Request}
     {firstResponse secondResponse : Response}
     (order : httpOf history =
-      beforeTicket ++ .resp issueId (Tickets.issuedResponse ticket) :: (beforeFirst ++
+      beforeTicket ++ .resp issueId (issuedOnWire ticket) :: (beforeFirst ++
         .req firstId first :: (duringFirst ++ .resp firstId firstResponse :: (beforeSecond ++
         .req secondId second :: (duringSecond ++ .resp secondId secondResponse :: later)))))
     (firstShows : Shows first ticket) (firstRefused : firstResponse.status = 403)
@@ -327,10 +331,8 @@ theorem refused_ticket_stays_refused (execution : ClockExecution program history
   -- the same events, in the history of what the model answered
   rw [order] at onWire
   obtain ⟨beforeTicket', issued, rest, rfl, rfl, sentAs, onWire⟩ := wire_split onWire
-  obtain rfl : issued = Tickets.issuedResponse ticket := by
-    have hasBody : (Tickets.issuedResponse ticket).body ≠ [] :=
-      show ascii "Here is your ticket\n" ≠ [] by decide
-    rw [← sentAs, Response.onWire_of_body (by rw [sentAs]; exact hasBody)]
+  obtain rfl : issued = Tickets.issuedResponse ticket :=
+    Tickets.issued_of_onWire produces (List.mem_append_right _ List.mem_cons_self) sentAs
   obtain ⟨beforeFirst', rest, rfl, -, onWire⟩ := wireFrom_eq_append onWire
   obtain ⟨firstArrival, rest, rfl, isFirst, onWire⟩ := wireFrom_eq_cons onWire
   obtain rfl := wireEvent_eq_req isFirst
