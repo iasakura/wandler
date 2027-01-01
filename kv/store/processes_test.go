@@ -4,7 +4,6 @@ package store
 
 import (
 	"bufio"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"flag"
@@ -13,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -107,43 +107,23 @@ func (d diary) Commit(reads []Read, writes []Write) uint64 {
 	return outcome
 }
 
-// An unlocked is Postgres with an error: it takes no locks.
-type unlocked struct{ *Postgres }
-
-func (s unlocked) Commit(reads []Read, writes []Write) uint64 {
-	return s.commitWith("BEGIN ISOLATION LEVEL READ COMMITTED;\n"+s.write(reads, writes), reads, writes)
+// A wrong is Postgres with an error: it changes the statements of its transactions.
+type wrong struct {
+	*Postgres
+	change func(statements string) string
 }
 
-// An oldSnapshot is Postgres with an error: the statement that looks whether the keys have changed does not see
-// what was committed while the transaction waited for its locks.
-type oldSnapshot struct{ *Postgres }
-
-func (s oldSnapshot) Commit(reads []Read, writes []Write) uint64 {
-	return s.commitWith("BEGIN ISOLATION LEVEL REPEATABLE READ;\n"+lockAll(reads, writes)+s.write(reads, writes), reads, writes)
-}
-
-func (s *Postgres) commitWith(text string, reads []Read, writes []Write) uint64 {
+func (s wrong) Commit(reads []Read, writes []Write) uint64 {
 	if len(writes) == 0 {
-		return s.Commit(reads, writes)
+		return s.Postgres.Commit(reads, writes)
 	}
-	ctx := context.Background()
-	conn, err := s.DB.Conn(ctx)
-	if err != nil {
-		return Failed
-	}
-	defer conn.Close()
-	if !returnsRow(conn.ExecContext(ctx, text)) {
-		if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
-			discard(conn)
-		}
-		return Failed
-	}
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		discard(conn)
-		return Unknown
-	}
-	return Committed
+	return s.commit(s.change(s.transaction(reads, writes)))
 }
+
+var (
+	aLock = regexp.MustCompile(`SELECT pg_advisory_xact_lock.*\n`)
+	level = "ISOLATION LEVEL READ COMMITTED"
+)
 
 // storeNamed returns the Store that the tests call name, on table.
 func storeNamed(name string, db *sql.DB, table string) Store {
@@ -153,10 +133,13 @@ func storeNamed(name string, db *sql.DB, table string) Store {
 		return &SQL{DB: db, Table: table, Numbered: true}
 	case "Postgres":
 		return locking
-	case "unlocked":
-		return unlocked{locking}
-	case "oldSnapshot":
-		return oldSnapshot{locking}
+	case "no locks":
+		return wrong{locking, func(text string) string { return aLock.ReplaceAllString(text, "") }}
+	case "old snapshot":
+		// What was committed while the transaction waited for its locks is not in its snapshot.
+		return wrong{locking, func(text string) string {
+			return strings.Replace(text, level, "ISOLATION LEVEL REPEATABLE READ", 1)
+		}}
 	default:
 		panic("no Store " + name)
 	}
@@ -330,8 +313,8 @@ func TestPostgresHistories(t *testing.T) {
 }
 
 // The check finds the errors that the comment of Postgres says its two rules are for.
-func TestHistoriesFindErrors(t *testing.T) {
-	for _, name := range []string{"unlocked", "oldSnapshot"} {
+func TestPostgresHistoriesFindErrors(t *testing.T) {
+	for _, name := range []string{"no locks", "old snapshot"} {
 		t.Run(name, func(t *testing.T) {
 			errs := unexplained(t, runProcesses(t, name, 2*time.Second, false))
 			if len(errs) == 0 {

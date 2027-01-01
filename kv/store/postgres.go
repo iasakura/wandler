@@ -15,8 +15,7 @@ import (
 
 // Postgres is a Store in one table of a PostgreSQL database, the table that SQL describes. It locks the
 // keys of a transaction, where SQL leaves it to the isolation level SERIALIZABLE to find conflicts. So
-// transactions on different keys do not make each other fail, and it takes fewer round trips: one for a
-// Get, and for a Commit one if it writes nothing and two if it does.
+// transactions on different keys do not make each other fail. Get and Commit take one round trip each.
 //
 // Every program that changes the table must do so with Postgres, and none with SQL: a transaction that
 // takes no locks is not seen by those that do. To change from one to the other, stop all servers first.
@@ -24,13 +23,13 @@ import (
 // # Why it is what Store asks for
 //
 // The Commit of a transaction that writes is one transaction of the database, at the isolation level
-// READ COMMITTED. Its statements are:
+// READ COMMITTED. Its statements are sent together, and the database carries them out one by one:
 //
 //	BEGIN ISOLATION LEVEL READ COMMITTED
 //	SELECT pg_advisory_xact_lock(n)          for each key that it writes, and
 //	SELECT pg_advisory_xact_lock_shared(n)   for each key that it only reads, in the order of n
 //	one statement that looks whether every key has the value that the transaction read, and if so writes
-//	COMMIT                                   or ROLLBACK, if a key has another value
+//	COMMIT
 //
 // where n is the number of the key, a hash of its table and itself (lockNumber). The moment at which such
 // a Commit takes effect is the one at which the database makes the transaction visible to others, which it
@@ -65,6 +64,11 @@ import (
 // if they do not keep to the order there can be a deadlock: PostgreSQL then ends one of the
 // transactions, and Commit returns Failed.
 //
+// Commit returns Failed if the database says so, or reports an error that it can only have found before
+// the COMMIT. If the connection is lost after the statements were sent, it returns Unknown: the database may
+// carry them out to the end without anybody there. This is so for the whole Commit, where SQL returns
+// Unknown only if the connection is lost in the last round trip.
+//
 // # What it asks of PostgreSQL
 //
 //   - The locks, READ COMMITTED and the order of step 3 are on one server: no failover to a replica that may
@@ -74,14 +78,16 @@ import (
 //     with pool_mode session or transaction, not with statement.
 //   - The table has no triggers and rules that change other rows, and nothing else writes to it.
 //   - Each lock needs room in a table of the server, for max_locks_per_transaction × (max_connections +
-//     max_prepared_transactions) locks in all. A transaction that finds no room fails, and Commit returns
-//     Failed.
+//     max_prepared_transactions) locks in all. A transaction that finds no room is not carried out, but
+//     Commit returns Unknown.
 //
 // Settings of the planner do not matter: a plan changes how a statement finds its rows, not which snapshot
 // it has.
 //
 // The driver must send a statement without parameters as it is, also if it is several statements with
-// semicolons, and must return the number of rows of the last one. pgx does.
+// semicolons, and must return the number of rows of the last one. It must return driver.ErrBadConn only if
+// it has sent nothing, as package driver asks. Its errors from the database must have a method SQLState. pgx
+// does all this.
 type Postgres struct {
 	DB *sql.DB
 	// Table is the name of the table. Two Postgres with different tables in one database share their locks:
@@ -148,10 +154,10 @@ func (s *Postgres) current(reads []Read) string {
 	return strings.Join(conditions, "\n AND ")
 }
 
-// write returns a statement that makes the writes if every key in reads is as given there, and returns one
-// row then, and none otherwise. All its parts have the same snapshot, so the condition is about the table
-// before the writes. Of several writes to one key only the last counts: two parts of a statement must not
-// change the same row.
+// write returns a statement that makes the writes if every key in reads is as given there, and then sets the
+// variable wandler.committed of the session to yes. All its parts have the same snapshot, so the condition
+// is about the table before the writes. Of several writes to one key only the last counts: two parts of a
+// statement must not change the same row.
 func (s *Postgres) write(reads []Read, writes []Write) string {
 	type place struct{ table, key string }
 	last := map[place]int{}
@@ -178,7 +184,18 @@ func (s *Postgres) write(reads []Read, writes []Write) string {
 			strings.Join(written, ", ") + ") AS w WHERE EXISTS (SELECT FROM holds)" +
 			" ON CONFLICT (tab, k) DO UPDATE SET v = excluded.v)"
 	}
-	return text + "\nSELECT 1 FROM holds"
+	return text + "\nSELECT set_config('wandler.committed', 'yes', false) FROM holds;\n"
+}
+
+// transaction returns the statements of a transaction that writes. The last one returns one row if the
+// transaction was committed with its writes, and none if a key had another value, so that it wrote nothing.
+func (s *Postgres) transaction(reads []Read, writes []Write) string {
+	return "BEGIN ISOLATION LEVEL READ COMMITTED;\n" +
+		"SELECT set_config('wandler.committed', 'no', false);\n" +
+		lockAll(reads, writes) +
+		s.write(reads, writes) +
+		"COMMIT;\n" +
+		"SELECT 1 WHERE current_setting('wandler.committed') = 'yes'"
 }
 
 // Get implements Store.
@@ -196,54 +213,65 @@ func (s *Postgres) Get(table string, key string) (string, bool, error) {
 }
 
 // Commit implements Store.
-//
-// It returns Failed only where the database cannot have committed: before COMMIT was sent, and when the
-// database answers COMMIT by saying that it rolled back. Any other error of COMMIT is Unknown.
 func (s *Postgres) Commit(reads []Read, writes []Write) uint64 {
-	ctx := context.Background()
 	if len(writes) == 0 {
-		if !returnsRow(s.DB.ExecContext(ctx, "SELECT 1 WHERE "+s.current(reads))) {
+		result, err := s.DB.Exec("SELECT 1 WHERE " + s.current(reads))
+		if err != nil {
 			return Failed
 		}
-		return Committed
+		return outcomeOf(result)
 	}
+	return s.commit(s.transaction(reads, writes))
+}
+
+// commit sends the statements of a transaction that writes, and returns its outcome.
+func (s *Postgres) commit(statements string) uint64 {
+	ctx := context.Background()
 	conn, err := s.DB.Conn(ctx)
 	if err != nil {
 		return Failed
 	}
 	defer conn.Close()
-	// If this process is cut off from the database here, the database would keep the locks until it
-	// finds out. The setting makes that ten seconds.
-	if !returnsRow(conn.ExecContext(ctx, "BEGIN ISOLATION LEVEL READ COMMITTED;\n"+
-		"SET LOCAL idle_in_transaction_session_timeout = '10s';\n"+
-		lockAll(reads, writes)+s.write(reads, writes))) {
-		if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
-			discard(conn)
-		}
+	result, err := conn.ExecContext(ctx, statements)
+	if err == nil {
+		return outcomeOf(result)
+	}
+	// After an error the transaction is still open on the connection, without its locks.
+	if _, err := conn.ExecContext(ctx, "ROLLBACK"); err != nil {
+		conn.Raw(func(any) error { return driver.ErrBadConn }) // closes the connection
+	}
+	if beforeCommit(err) {
 		return Failed
 	}
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		discard(conn)
-		if rolledBack(err) {
-			return Failed
-		}
+	return Unknown
+}
+
+// outcomeOf returns the outcome of a transaction that ended without an error. Its last statement returned a row if
+// all keys were as the transaction had read them.
+func outcomeOf(result sql.Result) uint64 {
+	rows, err := result.RowsAffected()
+	if err != nil {
 		return Unknown
+	}
+	if rows == 0 {
+		return Failed
 	}
 	return Committed
 }
 
-// returnsRow says whether the statements, of which result and err are the outcome, succeeded and the last one
-// returned one row.
-func returnsRow(result sql.Result, err error) bool {
-	if err != nil {
+// beforeCommit says whether err, from the statements of transaction, shows that the database has not
+// carried out the COMMIT, and never will. That is so if nothing was sent, and for the errors of the
+// statements before it: about data (class 22), constraints (23), the state of the transaction (25), a deadlock
+// or another rollback (40), names and permissions (42), and a lock that was not to be had in time (55).
+// Errors that the last statement can have too, as 57014 for a statement that took too long, and all others, say
+// nothing.
+func beforeCommit(err error) bool {
+	if errors.Is(err, driver.ErrBadConn) {
+		return true
+	}
+	var state interface{ SQLState() string }
+	if !errors.As(err, &state) || len(state.SQLState()) != 5 {
 		return false
 	}
-	rows, err := result.RowsAffected()
-	return err == nil && rows == 1
-}
-
-// discard closes the connection for good, with the transaction that may be open on it. The database rolls
-// back a transaction whose connection is closed, unless it has got a COMMIT.
-func discard(conn *sql.Conn) {
-	conn.Raw(func(any) error { return driver.ErrBadConn })
+	return slices.Contains([]string{"22", "23", "25", "40", "42", "55"}, state.SQLState()[:2])
 }

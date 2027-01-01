@@ -18,6 +18,8 @@
 // transaction is one step: at that moment the database is as the transaction saw it, and
 // changes as the transaction asked. Get does not see what the transaction itself has Put.
 //
+// A transaction that failed can be done again, as a new one: package retry does that.
+//
 // It is trusted, with package store, which does the work. Proofs use the model in
 // Wandler/Kv/Impl.lean instead of this code, so this code, with the database behind it, must do
 // nothing the model does not allow. The model is generous: Get and Commit may fail or wait
