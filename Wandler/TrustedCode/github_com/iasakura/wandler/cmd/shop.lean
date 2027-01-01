@@ -5,7 +5,6 @@ choose the database.
 module
 
 public import Perennial.Golang.Defn
-public import Perennial.TrustedCode.arbitraryString
 
 @[expose] public section
 
@@ -29,10 +28,9 @@ until it ends is the start of what this model does, so what holds at every momen
 execution of the model holds of the process. Type: func() -/
 def halt.impl : val := rec: "halt" <> := "halt" #()
 
-/-- In Go it reads the flags, tells package kv which database to use, before any transaction, and
-returns the address to listen on. In the model it returns any string, and does nothing else: the model
-has one database, which holds anything when the program starts. Type: func() string -/
-noncomputable def connect.impl : val := λ: <>, App (Val fmt.arbitraryString) (Val #())
+/-- In Go it tells package kv which database to use, before any transaction. In the model it does
+nothing: the model has one database, which holds anything when the program starts. Type: func() -/
+def connect.impl : val := λ: <>, #()
 
 end shop
 end github_com.iasakura.wandler.cmd.shop

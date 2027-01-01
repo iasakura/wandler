@@ -175,9 +175,11 @@ def outcomeOf (answer : Bytes) : Option Outcome :=
   else none
 
 /-- To ask the provider for the order `key` of `tenant` is to send it the line
-`charge TENANT KEY AMOUNT`. However often it gets the line, it should charge the order once. -/
-def chargeCall (tenant : TenantName) (key : OrderKey) (amount : Amount) : Call where
-  address := ascii "localhost:8081"
+`charge TENANT KEY AMOUNT`, at the address `provider`. However often it gets the line, it should
+charge the order once. -/
+def chargeCall (provider : Bytes) (tenant : TenantName) (key : OrderKey) (amount : Amount) :
+    Call where
+  address := provider
   message := ascii "charge " ++ tenant ++ ascii " " ++ key ++ ascii " " ++ amount ++ ascii "\n"
 
 /-! ## The responses -/
@@ -246,9 +248,10 @@ def settleProcedure (tenant : TenantName) (key : OrderKey) (answer : Option Byte
   | none => .respond (Result.charge tenant).response
 
 /-- A `PUT`: place the order, ask the provider, settle the order. -/
-def placeProcedure (token : Token) (key : OrderKey) (amount : Amount) : ShopProcedure :=
+def placeProcedure (provider : Bytes) (token : Token) (key : OrderKey) (amount : Amount) :
+    ShopProcedure :=
   act (.place token key amount) fun
-    | .charge tenant => .ask (chargeCall tenant key amount) (settleProcedure tenant key)
+    | .charge tenant => .ask (chargeCall provider tenant key amount) (settleProcedure tenant key)
     | result => .respond result.response
 
 /-- A request without a token does nothing. -/
@@ -256,7 +259,8 @@ def withToken (request : Request) (procedure : Token → ShopProcedure) : ShopPr
   if tokenOf request = [] then .respond Result.refused.response else procedure (tokenOf request)
 
 /-- The routes of the shop, and what each does. -/
-def routes : List (Route (RouteProcedure (CallAction Action) (CallResult Result))) :=
+def routes (provider : Bytes) :
+    List (Route (RouteProcedure (CallAction Action) (CallResult Result))) :=
   [ { method := ascii "POST"
       pattern := [.constant (ascii "login"), .named (ascii "user")]
       handler := fun request values =>
@@ -268,7 +272,7 @@ def routes : List (Route (RouteProcedure (CallAction Action) (CallResult Result)
       pattern := [.constant (ascii "orders"), .named (ascii "key")]
       handler := fun request values => withToken request fun token =>
         let key := segmentOf values (ascii "key")
-        if IsKey key ∧ IsAmount request.body then placeProcedure token key request.body
+        if IsKey key ∧ IsAmount request.body then placeProcedure provider token key request.body
         else .respond badRequest },
     { method := ascii "GET"
       pattern := [.constant (ascii "orders"), .named (ascii "key")]
@@ -276,9 +280,9 @@ def routes : List (Route (RouteProcedure (CallAction Action) (CallResult Result)
         let key := segmentOf values (ascii "key")
         if IsKey key then actOnce (.read token key) else .respond badRequest } ]
 
-/-- The shop. At first it is in the state `initial`, without sessions and orders if nothing else is
-said. -/
-abbrev app (settings : Settings) (initial : State := {}) : App :=
-  App.withCalls initial (Step settings) (routedProcedure routes)
+/-- The shop, which asks the payment provider at the address `provider`. At first it is in the state
+`initial`, without sessions and orders if nothing else is said. -/
+abbrev app (settings : Settings) (provider : Bytes) (initial : State := {}) : App :=
+  App.withCalls initial (Step settings) (routedProcedure (routes provider))
 
 end Wandler.Shop

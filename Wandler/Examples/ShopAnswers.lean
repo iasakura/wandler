@@ -85,9 +85,10 @@ theorem TakesNoAction.silent {response : Response} (noAction : TakesNoAction res
     rcases isMux with ⟨-, h⟩ | ⟨-, h⟩ | ⟨-, h⟩ <;> rw [h] <;> decide
 
 section theorems
-variable {settings : Settings} {history : List Event} {exchanges : List Exchange}
+variable {settings : Settings} {provider : Bytes} {history : List Event} {exchanges : List Exchange}
 
-theorem answer_tells (serves : Serves settings history exchanges) {before after : List Event}
+theorem answer_tells (serves : Serves settings provider history exchanges)
+    {before after : List Event}
     {requestId : ReqId} {response : Response}
     (sent : history = before ++ .resp requestId response :: after) :
     AnswerTells before requestId response := by
@@ -118,9 +119,9 @@ theorem answer_tells (serves : Serves settings history exchanges) {before after 
   rcases run.response_explained requestId answer sent' with
     ⟨why, -, rfl⟩ | ⟨request, arrived, reaches⟩
   · exact silent (by cases why <;> decide)
-  have cases := procedure_cases request
-  change (routedProcedure routes request).Reaches _ _ at reaches
-  generalize routedProcedure routes request = procedure at cases reaches
+  have cases := procedure_cases provider request
+  change (routedProcedure (routes provider) request).Reaches _ _ at reaches
+  generalize routedProcedure (routes provider) request = procedure at cases reaches
   cases cases with
   | respond noAction =>
     cases Procedure.Follows.of_respond reaches
@@ -156,7 +157,8 @@ theorem answer_tells (serves : Serves settings history exchanges) {before after 
 
 /-- An answer that tells of an order is to a `PUT` or a `GET` of an order, and it is none of the
 answers that refuse. -/
-theorem request_of_telling (serves : Serves settings history exchanges) {before after : List Event}
+theorem request_of_telling (serves : Serves settings provider history exchanges)
+    {before after : List Event}
     {requestId : ReqId} {response : Response}
     (sent : history = before ++ .resp requestId response :: after)
     (tells : TellsOfOrder response) :
@@ -173,7 +175,8 @@ theorem request_of_telling (serves : Serves settings history exchanges) {before 
 
 /-- An answer that says that an order is `paid`, or `declined`, says so of the order of its
 request. -/
-theorem request_of_outcome (serves : Serves settings history exchanges) {before after : List Event}
+theorem request_of_outcome (serves : Serves settings provider history exchanges)
+    {before after : List Event}
     {requestId : ReqId} {outcome : Outcome} {response : Response}
     (sent : history = before ++ .resp requestId response :: after)
     (tells : TellsOutcome outcome response) :

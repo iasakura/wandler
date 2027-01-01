@@ -23,7 +23,7 @@ open Perennial
 /-! ## What a request does -/
 
 section requests
-variable {request : Request}
+variable {provider : Bytes} {request : Request}
 
 /-- The only route that matches a request gets it. -/
 theorem routedProcedure_only {Action Result : Type}
@@ -40,47 +40,53 @@ theorem routedProcedure_only {Action Result : Type}
   unfold routedProcedure routing
   simp only [path, found]
 
-theorem routes_unambiguous : Unambiguous routes := by
+theorem routes_unambiguous : Unambiguous (routes provider) := by
   simp only [Unambiguous, routes, List.pairwise_cons]
   simp [ascii]; decide
 
 theorem procedure_login {user : UserName} (method : request.method = ascii "POST")
     (path : request.pathSegments = some [ascii "login", user]) (nonempty : user ≠ []) :
-    routedProcedure routes request = actOnce (.login user request.body) := by
-  refine (routedProcedure_only (route := routes[0]) routes_unambiguous path (by simp) ?_ ?_).trans ?_
+    routedProcedure (routes provider) request = actOnce (.login user request.body) := by
+  refine (routedProcedure_only (route := (routes provider)[0]'(by simp [routes]))
+    routes_unambiguous path (by simp) ?_ ?_).trans ?_
   · simp [routes, Route.matches, Pattern.matches, PatternSegment.matches, method, nonempty]
   · simp [routes, Route.matches, Pattern.matches, method, ascii]
   · simp [routes, Pattern.values, segmentOf, Param.values]
 
 theorem procedure_login_empty (path : request.pathSegments = some [ascii "login", []]) :
-    routedProcedure routes request = .respond { status := 404, body := ascii "Not Found\n" } := by
+    routedProcedure (routes provider) request =
+      .respond { status := 404, body := ascii "Not Found\n" } := by
   unfold routedProcedure routing
   simp [path, chosenRoute, allowedMethods, routes, Route.matches, Pattern.matches,
     PatternSegment.matches, ascii]
 
 theorem procedure_logout (method : request.method = ascii "POST")
     (path : request.pathSegments = some [ascii "logout"]) :
-    routedProcedure routes request = withToken request fun token => actOnce (.logout token) := by
-  refine (routedProcedure_only (route := routes[1]) routes_unambiguous path (by simp) ?_ ?_).trans ?_
+    routedProcedure (routes provider) request =
+      withToken request fun token => actOnce (.logout token) := by
+  refine (routedProcedure_only (route := (routes provider)[1]'(by simp [routes]))
+    routes_unambiguous path (by simp) ?_ ?_).trans ?_
   · simp [routes, Route.matches, Pattern.matches, PatternSegment.matches, method]
   · simp [routes, Route.matches, Pattern.matches, method, ascii]
   · simp [routes]
 
 theorem procedure_place {key : OrderKey} (method : request.method = ascii "PUT")
     (path : request.pathSegments = some [ascii "orders", key]) (nonempty : key ≠ []) :
-    routedProcedure routes request = withToken request fun token =>
-      if IsKey key ∧ IsAmount request.body then placeProcedure token key request.body
+    routedProcedure (routes provider) request = withToken request fun token =>
+      if IsKey key ∧ IsAmount request.body then placeProcedure provider token key request.body
       else .respond badRequest := by
-  refine (routedProcedure_only (route := routes[2]) routes_unambiguous path (by simp) ?_ ?_).trans ?_
+  refine (routedProcedure_only (route := (routes provider)[2]'(by simp [routes]))
+    routes_unambiguous path (by simp) ?_ ?_).trans ?_
   · simp [routes, Route.matches, Pattern.matches, PatternSegment.matches, method, nonempty]
   · simp [routes, Route.matches, method, ascii]
   · simp [routes, Pattern.values, segmentOf, Param.values]
 
 theorem procedure_read {key : OrderKey} (method : request.method = ascii "GET")
     (path : request.pathSegments = some [ascii "orders", key]) (nonempty : key ≠ []) :
-    routedProcedure routes request = withToken request fun token =>
+    routedProcedure (routes provider) request = withToken request fun token =>
       if IsKey key then actOnce (.read token key) else .respond badRequest := by
-  refine (routedProcedure_only (route := routes[3]) routes_unambiguous path (by simp) ?_ ?_).trans ?_
+  refine (routedProcedure_only (route := (routes provider)[3]'(by simp [routes]))
+    routes_unambiguous path (by simp) ?_ ?_).trans ?_
   · simp [routes, Route.matches, Pattern.matches, PatternSegment.matches, method, nonempty]
   · simp [routes, Route.matches, method, ascii]
   · simp [routes, Pattern.values, segmentOf, Param.values]
@@ -108,20 +114,20 @@ def TakesNoAction (response : Response) : Prop :=
   response = Result.refused.response ∨ response = badRequest ∨ IsMuxResponse response
 
 /-- The cases of what a request does. -/
-inductive ShopRequest (request : Request) : ShopProcedure → Prop
+inductive ShopRequest (provider : Bytes) (request : Request) : ShopProcedure → Prop
   | once {action : Action} : Asks request action →
       (∀ (token : Token) (key : OrderKey) (amount : Amount), action ≠ .place token key amount) →
       (∀ (tenant : TenantName) (key : OrderKey) (outcome : Outcome),
         action ≠ .settle tenant key outcome) →
-      ShopRequest request (actOnce action)
+      ShopRequest provider request (actOnce action)
   | place {key : OrderKey} : Asks request (.place (tokenOf request) key request.body) →
-      ShopRequest request (placeProcedure (tokenOf request) key request.body)
+      ShopRequest provider request (placeProcedure provider (tokenOf request) key request.body)
   | respond {response : Response} : TakesNoAction response →
-      ShopRequest request (.respond response)
+      ShopRequest provider request (.respond response)
 
-theorem procedure_cases (request : Request) :
-    ShopRequest request (routedProcedure routes request) := by
-  rcases routedProcedure_cases routes request with
+theorem procedure_cases (provider : Bytes) (request : Request) :
+    ShopRequest provider request (routedProcedure (routes provider) request) := by
+  rcases routedProcedure_cases (routes provider) request with
     ⟨route, mem, values, ⟨method, segments, path, hmatch, rfl⟩, does⟩ | ⟨response, isMux, does⟩
   · rw [does]
     simp only [routes, List.mem_cons, List.not_mem_nil, or_false] at mem
@@ -150,7 +156,8 @@ end requests
 /-! ## How far a procedure has got -/
 
 section procedures
-variable {possible : CallAction Action → CallResult Result → Prop} {token : Token} {key : OrderKey}
+variable {provider : Bytes} {possible : CallAction Action → CallResult Result → Prop}
+  {token : Token} {key : OrderKey}
   {amount : Amount} {rest : ShopProcedure}
 
 /-- What is left of a procedure with one action. -/
@@ -170,29 +177,30 @@ theorem onceAt {action : Action} (follows : (actOnce action).Follows possible re
     all_goals exact .failed
 
 /-- What is left of a `PUT`, and what has happened until then. -/
-inductive PlaceAt (possible : CallAction Action → CallResult Result → Prop) (token : Token)
-    (key : OrderKey) (amount : Amount) : ShopProcedure → Prop
-  | start : PlaceAt possible token key amount (placeProcedure token key amount)
+inductive PlaceAt (provider : Bytes) (possible : CallAction Action → CallResult Result → Prop)
+    (token : Token) (key : OrderKey) (amount : Amount) : ShopProcedure → Prop
+  | start : PlaceAt provider possible token key amount (placeProcedure provider token key amount)
   | answered {result : Result} : possible (.own (.place token key amount)) (.own result) →
-      PlaceAt possible token key amount (.respond result.response)
-  | failed : PlaceAt possible token key amount (.respond Result.unavailable.response)
+      PlaceAt provider possible token key amount (.respond result.response)
+  | failed : PlaceAt provider possible token key amount (.respond Result.unavailable.response)
   | asks {tenant : TenantName} :
       possible (.own (.place token key amount)) (.own (.charge tenant)) →
-      PlaceAt possible token key amount
-        (.ask (chargeCall tenant key amount) (settleProcedure tenant key))
+      PlaceAt provider possible token key amount
+        (.ask (chargeCall provider tenant key amount) (settleProcedure tenant key))
   | waits {tenant : TenantName} {number : Nat} :
       possible (.own (.place token key amount)) (.own (.charge tenant)) →
-      possible (.start (chargeCall tenant key amount)) (.started number) →
-      PlaceAt possible token key amount (.await number (settleProcedure tenant key))
+      possible (.start (chargeCall provider tenant key amount)) (.started number) →
+      PlaceAt provider possible token key amount (.await number (settleProcedure tenant key))
   | settles {tenant : TenantName} {number : Nat} {answer : Bytes} {outcome : Outcome}
       {rest : ShopProcedure} :
       possible (.own (.place token key amount)) (.own (.charge tenant)) →
-      possible (.start (chargeCall tenant key amount)) (.started number) →
+      possible (.start (chargeCall provider tenant key amount)) (.started number) →
       possible (.finish number) (.answered answer) → outcomeOf answer = some outcome →
-      OnceAt possible (.settle tenant key outcome) rest → PlaceAt possible token key amount rest
+      OnceAt possible (.settle tenant key outcome) rest →
+      PlaceAt provider possible token key amount rest
 
-theorem placeAt (follows : (placeProcedure token key amount).Follows possible rest) :
-    PlaceAt possible token key amount rest := by
+theorem placeAt (follows : (placeProcedure provider token key amount).Follows possible rest) :
+    PlaceAt provider possible token key amount rest := by
   rcases Procedure.Follows.head follows with rfl | ⟨result, placed, follows⟩
   · exact .start
   cases result with
@@ -202,7 +210,7 @@ theorem placeAt (follows : (placeProcedure token key amount).Follows possible re
       rcases Procedure.Follows.head follows with rfl | ⟨result, started, follows⟩
       · exact .asks placed
       have noAnswer (follows : (settleProcedure tenant key none).Follows possible rest) :
-          PlaceAt possible token key amount rest := by
+          PlaceAt provider possible token key amount rest := by
         cases Procedure.Follows.of_respond follows
         exact .answered placed
       cases result with
@@ -338,18 +346,20 @@ end steps
 /-! ## Runs -/
 
 section runs
-variable {settings : Settings} {initial : State} {trace : List (TraceItem (app settings initial))}
-  {state : WithCalls State} {pending : (app settings initial).Pending}
+variable {settings : Settings} {provider : Bytes} {initial : State}
+  {trace : List (TraceItem (app settings provider initial))}
+  {state : WithCalls State} {pending : (app settings provider initial).Pending}
 
 /-- In `trace`, the request `requestId` took an action of the shop, in the state `stateBefore`. -/
-def Did (trace : List (TraceItem (app settings initial))) (requestId : ReqId) (action : Action)
+def Did (trace : List (TraceItem (app settings provider initial))) (requestId : ReqId)
+    (action : Action)
     (result : Result) (stateBefore : State) : Prop :=
   ∃ calls : List Called,
     .action requestId (.own action) (.own result) ⟨stateBefore, calls⟩ ∈ trace
 
 theorem Did.append {requestId : ReqId} {action : Action} {result : Result} {stateBefore : State}
     (did : Did trace requestId action result stateBefore)
-    (trace' : List (TraceItem (app settings initial))) :
+    (trace' : List (TraceItem (app settings provider initial))) :
     Did (trace ++ trace') requestId action result stateBefore :=
   let ⟨calls, here⟩ := did; ⟨calls, List.mem_append_left _ here⟩
 
@@ -359,7 +369,7 @@ theorem did_of_performed {requestId : ReqId} {action : Action} {result : Result}
   let ⟨⟨stateBefore, calls⟩, here⟩ := performed; ⟨stateBefore, calls, here⟩
 
 /-- Every action is allowed in the state in which it is taken. -/
-theorem Did.step (run : (app settings initial).Run trace state pending) {requestId : ReqId}
+theorem Did.step (run : (app settings provider initial).Run trace state pending) {requestId : ReqId}
     {action : Action} {result : Result} {stateBefore : State}
     (did : Did trace requestId action result stateBefore) :
     ∃ stateAfter : State, Step settings stateBefore action result stateAfter := by
@@ -370,7 +380,8 @@ theorem Did.step (run : (app settings initial).Run trace state pending) {request
   | own step => exact ⟨_, step⟩
 
 /-- What the request asked for. -/
-theorem Did.asked (run : (app settings initial).Run trace state pending) {requestId : ReqId}
+theorem Did.asked (run : (app settings provider initial).Run trace state pending)
+    {requestId : ReqId}
     {action : Action} {result : Result} {stateBefore : State}
     (did : Did trace requestId action result stateBefore) :
     ∃ request : Request, .req requestId request ∈ httpEvents trace ∧ Asks request action := by
@@ -378,9 +389,9 @@ theorem Did.asked (run : (app settings initial).Run trace state pending) {reques
   refine run.action_allowed (allowed := fun request (action : CallAction Action) =>
     ∀ own : Action, action = .own own → Asks request own) (fun request => ?_) here |>.imp
     fun request => And.imp_right fun asks => asks _ rfl
-  have cases := procedure_cases request
-  change (routedProcedure routes request).AllActions _
-  generalize routedProcedure routes request = procedure at cases
+  have cases := procedure_cases provider request
+  change (routedProcedure (routes provider) request).AllActions _
+  generalize routedProcedure (routes provider) request = procedure at cases
   have once {action : Action} (asks : Asks request action) :
       (actOnce action).AllActions fun action => ∀ own : Action, action = .own own →
         Asks request own :=
@@ -411,7 +422,7 @@ theorem Did.asked (run : (app settings initial).Run trace state pending) {reques
     | _ => trivial
 
 /-- The request has learned `fact`: it was true after an action of the request. -/
-def Learned (trace : List (TraceItem (app settings initial))) (requestId : ReqId)
+def Learned (trace : List (TraceItem (app settings provider initial))) (requestId : ReqId)
     (fact : State → Prop) : Prop :=
   ∃ (action : Action) (result : Result) (stateBefore : State),
     Did trace requestId action result stateBefore ∧
@@ -420,11 +431,12 @@ def Learned (trace : List (TraceItem (app settings initial))) (requestId : ReqId
 /-- What a request has learned is true from then on. -/
 theorem Learned.now {fact : State → Prop} {requestId : ReqId}
     (learned : Learned trace requestId fact) (lasts : Lasts settings fact)
-    (run : (app settings initial).Run trace state pending) : fact state.value := by
+    (run : (app settings provider initial).Run trace state pending) : fact state.value := by
   obtain ⟨action, result, stateBefore, ⟨calls, here⟩, known⟩ := learned
   obtain ⟨past, rest, rfl⟩ := List.append_of_mem here
   rw [List.append_cons] at run
-  refine App.Run.stable (A := app settings initial) (fun state : WithCalls State => fact state.value)
+  refine App.Run.stable (A := app settings provider initial)
+    (fun state : WithCalls State => fact state.value)
     (fun _ _ _ _ acts held => ?_) (fun _ _ run => ?_) run
   · cases acts with
     | own step => exact lasts _ _ _ _ step held
@@ -434,10 +446,11 @@ theorem Learned.now {fact : State → Prop} {requestId : ReqId}
     | own step => exact known _ step
 
 /-- So it is true in the state in which another request acts later. -/
-theorem Learned.later {fact : State → Prop} {trace' : List (TraceItem (app settings initial))}
+theorem Learned.later {fact : State → Prop}
+    {trace' : List (TraceItem (app settings provider initial))}
     {requestId laterId : ReqId} (learned : Learned trace requestId fact)
     (lasts : Lasts settings fact)
-    (run : (app settings initial).Run (trace ++ trace') state pending) {action : Action}
+    (run : (app settings provider initial).Run (trace ++ trace') state pending) {action : Action}
     {result : Result} {stateBefore : State} (did : Did trace' laterId action result stateBefore) :
     fact stateBefore := by
   obtain ⟨calls, here⟩ := did
@@ -462,7 +475,7 @@ theorem Did.logout_learns {requestId : ReqId} {token : Token} {stateBefore : Sta
   ⟨_, _, _, did, fun stateAfter step => by cases step; exact GMap.lookup_insert _ _ _⟩
 
 /-- A token is issued to one user. Whoever acts with it, at any time, acts as this user. -/
-theorem same_user (run : (app settings initial).Run trace state pending)
+theorem same_user (run : (app settings provider initial).Run trace state pending)
     {loginId requestId : ReqId} {user other : UserName} {password : Password} {token : Token}
     {action : Action} {result : Result} {stateAtLogin stateBefore : State}
     (issued : Did trace loginId (.login user password) (.issued token) stateAtLogin)
@@ -501,8 +514,9 @@ theorem same_user (run : (app settings initial).Run trace state pending)
     rcases this with h | h <;> cases h
 
 /-- A token that was issued is not issued again. -/
-theorem not_issued_again {past rest : List (TraceItem (app settings initial))}
-    (run : (app settings initial).Run (past ++ rest) state pending) {loginId loginId' : ReqId}
+theorem not_issued_again {past rest : List (TraceItem (app settings provider initial))}
+    (run : (app settings provider initial).Run (past ++ rest) state pending)
+    {loginId loginId' : ReqId}
     {user user' : UserName} {password password' : Password} {token : Token}
     {stateBefore stateBefore' : State}
     (issued : Did past loginId (.login user password) (.issued token) stateBefore)
@@ -514,7 +528,8 @@ theorem not_issued_again {past rest : List (TraceItem (app settings initial))}
   | login _ fresh => rw [fresh] at used; rcases used with h | h <;> cases h
 
 /-- So a token is issued to one user. -/
-theorem issued_once (run : (app settings initial).Run trace state pending) {loginId loginId' : ReqId}
+theorem issued_once (run : (app settings provider initial).Run trace state pending)
+    {loginId loginId' : ReqId}
     {user user' : UserName} {password password' : Password} {token : Token}
     {stateBefore stateBefore' : State}
     (issued : Did trace loginId (.login user password) (.issued token) stateBefore)
@@ -532,30 +547,33 @@ theorem issued_once (run : (app settings initial).Run trace state pending) {logi
       ⟨_, late⟩).elim
 
 /-- The run before an action. -/
-theorem Did.before (run : (app settings initial).Run trace state pending) {requestId : ReqId}
+theorem Did.before (run : (app settings provider initial).Run trace state pending)
+    {requestId : ReqId}
     {action : Action} {result : Result} {stateBefore : State}
     (did : Did trace requestId action result stateBefore) :
-    ∃ (past rest : List (TraceItem (app settings initial))) (calls : List Called)
-      (pendingBefore : (app settings initial).Pending)
+    ∃ (past rest : List (TraceItem (app settings provider initial))) (calls : List Called)
+      (pendingBefore : (app settings provider initial).Pending)
       (next : CallResult Result → ShopProcedure),
       trace = past ++ .action requestId (.own action) (.own result) ⟨stateBefore, calls⟩ :: rest ∧
-      (app settings initial).Run past ⟨stateBefore, calls⟩ pendingBefore ∧
+      (app settings provider initial).Run past ⟨stateBefore, calls⟩ pendingBefore ∧
       pendingBefore requestId = some (.perform (.own action) next) := by
   obtain ⟨calls, here⟩ := did
   obtain ⟨past, rest, rfl⟩ := List.append_of_mem here
   obtain ⟨pendingBefore, _, next, run, left, -⟩ := run.at_action
   exact ⟨past, rest, calls, pendingBefore, next, rfl, run, left⟩
 
-theorem run_nil {state : WithCalls State} (run : (app settings initial).Run [] state pending) :
+theorem run_nil {state : WithCalls State}
+    (run : (app settings provider initial).Run [] state pending) :
     state = ⟨initial, []⟩ := by
-  generalize isEmpty : ([] : List (TraceItem (app settings initial))) = trace at run
+  generalize isEmpty : ([] : List (TraceItem (app settings provider initial))) = trace at run
   cases run with
   | start => rfl
   | _ => simp at isEmpty
 
 /-- Every session comes from a login with the right password. -/
 theorem session_from_login (noSessions : ∀ token : Token, initial.sessions !! token = none)
-    (run : (app settings initial).Run trace state pending) {token : Token} {user : UserName}
+    (run : (app settings provider initial).Run trace state pending) {token : Token}
+    {user : UserName}
     (session : state.value.sessions !! token = some (.of user)) :
     ∃ (loginId : ReqId) (password : Password) (stateBefore : State),
       settings.passwordOf user = some password ∧
@@ -597,7 +615,8 @@ theorem session_from_login (noSessions : ∀ token : Token, initial.sessions !! 
 
 /-- Every order comes from a `PUT` with its amount, with a token of its tenant. -/
 theorem order_from_place (noOrders : ∀ place, initial.orders !! place = none)
-    (run : (app settings initial).Run trace state pending) {tenant : TenantName} {key : OrderKey}
+    (run : (app settings provider initial).Run trace state pending) {tenant : TenantName}
+    {key : OrderKey}
     {order : Order} (here : state.value.orders !! (tenant, key) = some order) :
     ∃ (requestId : ReqId) (token : Token) (stateBefore : State),
       Did trace requestId (.place token key order.amount) (.charge tenant) stateBefore ∧
@@ -638,7 +657,8 @@ theorem order_from_place (noOrders : ∀ place, initial.orders !! place = none)
 
 /-- Every settled order was settled by an action that said so. -/
 theorem settled_from_settle (noOrders : ∀ place, initial.orders !! place = none)
-    (run : (app settings initial).Run trace state pending) {tenant : TenantName} {key : OrderKey}
+    (run : (app settings provider initial).Run trace state pending) {tenant : TenantName}
+    {key : OrderKey}
     {outcome : Outcome} (here : IsSettled (tenant, key) outcome state.value) :
     ∃ (requestId : ReqId) (stateBefore : State),
       Did trace requestId (.settle tenant key outcome) (.settled outcome) stateBefore := by
@@ -678,7 +698,8 @@ theorem settled_from_settle (noOrders : ∀ place, initial.orders !! place = non
       | _ => exact old here
 
 /-- The `PUT` that is told to ask the provider has an order with its amount. -/
-theorem Did.charge_learns (run : (app settings initial).Run trace state pending) {requestId : ReqId}
+theorem Did.charge_learns (run : (app settings provider initial).Run trace state pending)
+    {requestId : ReqId}
     {token : Token} {key : OrderKey} {amount : Amount} {tenant : TenantName} {stateBefore : State}
     (did : Did trace requestId (.place token key amount) (.charge tenant) stateBefore) :
     stateBefore.tenantOf settings token = some tenant ∧
@@ -707,7 +728,7 @@ theorem outcomeOf_eq {answer : Bytes} {outcome : Outcome} :
     · rw [ite_eq_right (by decide), ite_eq_left rfl]
 
 /-- A settled order was settled with the provider's answer to a `PUT` of the order. -/
-theorem settle_from_provider (run : (app settings initial).Run trace state pending)
+theorem settle_from_provider (run : (app settings provider initial).Run trace state pending)
     {requestId : ReqId} {tenant : TenantName} {key : OrderKey} {outcome : Outcome} {result : Result}
     {stateBefore : State}
     (did : Did trace requestId (.settle tenant key outcome) result stateBefore) :
@@ -716,16 +737,18 @@ theorem settle_from_provider (run : (app settings initial).Run trace state pendi
       Asks request (.place (tokenOf request) key request.body) ∧
       Did trace requestId (.place (tokenOf request) key request.body) (.charge tenant)
         stateAtPlace ∧
-      (⟨chargeCall tenant key request.body, .answered outcome.line⟩ : Called) ∈ state.calls := by
+      (⟨chargeCall provider tenant key request.body, .answered outcome.line⟩ : Called) ∈
+        state.calls := by
   obtain ⟨past, rest, calls, pendingBefore, next, rfl, runBefore, left⟩ := did.before run
   obtain ⟨request, arrived, follows⟩ := runBefore.pending_follows left
   have inTrace {action : CallAction Action} {got : CallResult Result}
       (performed : Performed past requestId action got) := performed.append
-    (TraceItem.action (A := app settings initial) requestId (.own (.settle tenant key outcome))
+    (TraceItem.action (A := app settings provider initial) requestId
+      (.own (.settle tenant key outcome))
       (.own result) ⟨stateBefore, calls⟩ :: rest)
-  have cases := procedure_cases request
-  change (routedProcedure routes request).Follows _ _ at follows
-  generalize routedProcedure routes request = procedure at cases follows
+  have cases := procedure_cases provider request
+  change (routedProcedure (routes provider) request).Follows _ _ at follows
+  generalize routedProcedure (routes provider) request = procedure at cases follows
   generalize isSettle : Procedure.perform (CallAction.own (.settle tenant key outcome)) next = left'
     at follows
   cases cases with
@@ -759,7 +782,8 @@ theorem settle_from_provider (run : (app settings initial).Run trace state pendi
     | _ => cases isSettle
 
 /-- Every call is for the order of a `PUT` that had been placed. -/
-theorem call_from_place (run : (app settings initial).Run trace state pending) {called : Called}
+theorem call_from_place (run : (app settings provider initial).Run trace state pending)
+    {called : Called}
     (made : called ∈ state.calls) :
     ∃ (requestId : ReqId) (request : Request) (tenant : TenantName) (key : OrderKey)
       (stateAtPlace : State),
@@ -767,14 +791,14 @@ theorem call_from_place (run : (app settings initial).Run trace state pending) {
       Asks request (.place (tokenOf request) key request.body) ∧
       Did trace requestId (.place (tokenOf request) key request.body) (.charge tenant)
         stateAtPlace ∧
-      called.call = chargeCall tenant key request.body := by
+      called.call = chargeCall provider tenant key request.body := by
   obtain ⟨requestId, number, stateAtStart, started⟩ := App.Run.caller run made
   obtain ⟨past, rest, rfl⟩ := List.append_of_mem started
   obtain ⟨pendingBefore, _, next, runBefore, left, -⟩ := run.at_action
   obtain ⟨request, arrived, follows⟩ := runBefore.pending_follows left
-  have cases := procedure_cases request
-  change (routedProcedure routes request).Follows _ _ at follows
-  generalize routedProcedure routes request = procedure at cases follows
+  have cases := procedure_cases provider request
+  change (routedProcedure (routes provider) request).Follows _ _ at follows
+  generalize routedProcedure (routes provider) request = procedure at cases follows
   generalize isStart : Procedure.perform (CallAction.start called.call) next = left' at follows
   cases cases with
   | once _ _ _ =>
@@ -803,10 +827,10 @@ section answers
 variable {requestId : ReqId} {request : Request} {response : Response}
 
 /-- The response to a request is computed from what the request has done. -/
-theorem answer_explained (run : (app settings initial).Run trace state pending)
+theorem answer_explained (run : (app settings provider initial).Run trace state pending)
     (wf : Wf (httpEvents trace)) (arrived : .req requestId request ∈ httpEvents trace)
     (sent : .resp requestId response ∈ httpEvents trace) :
-    (routedProcedure routes request).Reaches (Performed trace requestId) response := by
+    (routedProcedure (routes provider) request).Reaches (Performed trace requestId) response := by
   rcases run.response_explained requestId response sent with
     ⟨why, bad, -⟩ | ⟨request', arrived', reaches⟩
   · exact absurd bad (not_bad_of_req wf arrived why)
@@ -829,7 +853,7 @@ theorem once_answered {action : Action}
   | failed => cases isResponse; exact .inl rfl
 
 /-- A login that sets a cookie has issued its token. -/
-theorem login_answered (run : (app settings initial).Run trace state pending)
+theorem login_answered (run : (app settings provider initial).Run trace state pending)
     (wf : Wf (httpEvents trace)) (arrived : .req requestId request ∈ httpEvents trace)
     {user : UserName} (method : request.method = ascii "POST")
     (path : request.pathSegments = some [ascii "login", user])
@@ -862,7 +886,7 @@ theorem login_answered (run : (app settings initial).Run trace state pending)
     | _ => cases cookie
 
 /-- A logout that succeeded has ended the session of its token. -/
-theorem logout_answered (run : (app settings initial).Run trace state pending)
+theorem logout_answered (run : (app settings provider initial).Run trace state pending)
     (wf : Wf (httpEvents trace)) (arrived : .req requestId request ∈ httpEvents trace)
     (method : request.method = ascii "POST") (path : request.pathSegments = some [ascii "logout"])
     (sent : .resp requestId response ∈ httpEvents trace) (ok : response.status = 200) :
@@ -896,7 +920,8 @@ theorem Refused.status_ne {response : Response} (refused : Refused response) {st
   fun same => other (same ▸ refused.status)
 
 /-- What the answer to a `GET` of the order `key` says: what the request has read. -/
-inductive ReadAnswer (settings : Settings) (trace : List (TraceItem (app settings initial)))
+inductive ReadAnswer (settings : Settings)
+    (trace : List (TraceItem (app settings provider initial)))
     (requestId : ReqId) (token : Token) (key : OrderKey) : Response → Prop
   | refused {response : Response} : Refused response →
       ReadAnswer settings trace requestId token key response
@@ -911,7 +936,7 @@ inductive ReadAnswer (settings : Settings) (trace : List (TraceItem (app setting
       stateBefore.orders !! (tenant, key) = some order →
       ReadAnswer settings trace requestId token key (Result.order order).response
 
-theorem read_answered (run : (app settings initial).Run trace state pending)
+theorem read_answered (run : (app settings provider initial).Run trace state pending)
     (wf : Wf (httpEvents trace)) (arrived : .req requestId request ∈ httpEvents trace)
     {key : OrderKey} (method : request.method = ascii "GET")
     (path : request.pathSegments = some [ascii "orders", key]) (nonempty : key ≠ [])
@@ -933,7 +958,8 @@ theorem read_answered (run : (app settings initial).Run trace state pending)
   · cases Procedure.Follows.of_respond reaches; exact .refused (by decide)
 
 /-- What the answer to a `PUT` of the order `key` says: what the request has done. -/
-inductive PlaceAnswer (settings : Settings) (trace : List (TraceItem (app settings initial)))
+inductive PlaceAnswer (settings : Settings)
+    (trace : List (TraceItem (app settings provider initial)))
     (requestId : ReqId) (token : Token) (key : OrderKey) (amount : Amount) : Response → Prop
   | refused {response : Response} : Refused response →
       PlaceAnswer settings trace requestId token key amount response
@@ -957,7 +983,7 @@ inductive PlaceAnswer (settings : Settings) (trace : List (TraceItem (app settin
       Learned trace requestId (IsSettled (tenant, key) outcome) →
       PlaceAnswer settings trace requestId token key amount (Result.settled outcome).response
 
-theorem place_answered (run : (app settings initial).Run trace state pending)
+theorem place_answered (run : (app settings provider initial).Run trace state pending)
     (wf : Wf (httpEvents trace)) (arrived : .req requestId request ∈ httpEvents trace)
     {key : OrderKey} (method : request.method = ascii "PUT")
     (path : request.pathSegments = some [ascii "orders", key]) (nonempty : key ≠ [])
