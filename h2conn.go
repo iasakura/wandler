@@ -335,12 +335,12 @@ func (p *h2Conn) deliver(job *h2Job, w *ResponseWriter, returned bool) bool {
 		return p.advance()
 	}
 	if !returned {
-		if !p.respond(st, 500, nil, []byte("Internal Server Error\n"), job.headOnly) {
+		if !p.respond(st, 500, nil, "Internal Server Error\n", job.headOnly) {
 			return false
 		}
 		return p.advance()
 	}
-	if !p.respond(st, w.status, w.fields, w.body, job.headOnly) {
+	if !p.respond(st, w.status, w.fields, w.content(), job.headOnly) {
 		return false
 	}
 	return p.advance()
@@ -785,17 +785,17 @@ func (p *h2Conn) answer(st *h2Stream, l *h2Link, h Handler) bool {
 // refuse answers a message that is no request that the server serves. verdict is the status.
 func (p *h2Conn) refuse(st *h2Stream, verdict uint64) bool {
 	p.log.begin(st.id, refusedEntry(p.log.log, "HTTP/2.0"), verdict)
-	return p.respond(st, verdict, nil, []byte(refusal(verdict)), false)
+	return p.respond(st, verdict, nil, refusal(verdict), false)
 }
 
 // respond sends the response on st, as much of it as the windows allow. If the handler has written no
 // body for a HEAD request, the response does not say its length, as in renderResponse.
-func (p *h2Conn) respond(st *h2Stream, status uint64, fields []Field, body []byte, headOnly bool) bool {
+func (p *h2Conn) respond(st *h2Stream, status uint64, fields []Field, body string, headOnly bool) bool {
 	sized := !headOnly || len(body) != 0
 	block := hpack.Encode(h2ResponseFields(status, fields, uint64(len(body)), sized, p.dates.at(unixTime())))
 	content := ""
 	if !headOnly && !noBody(status) {
-		content = string(body)
+		content = body
 	}
 	st.progress = sending
 	st.fields = nil

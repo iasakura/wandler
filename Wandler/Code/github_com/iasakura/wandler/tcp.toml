@@ -2,8 +2,8 @@
 # (Wandler/TrustedCode/github_com/iasakura/wandler/tcp.lean) and nothing of it is translated.
 translate = ["!*"]
 imports = ["!*"]
-trusted = ["Listen", "ListenTLS", "CloseListener", "Accept", "Read", "Wait", "SetReadDeadline",
-  "SetIdleTimeout", "Write", "RemoteAddr", "Close", "Dial", "DialTLS", "DialKept",
+trusted = ["Listen", "ListenTLS", "CloseListener", "Accept", "Read", "ReadFull", "Wait", "SetReadDeadline",
+  "SetIdleTimeout", "Write", "WriteBoth", "RemoteAddr", "Close", "Dial", "DialTLS", "DialKept",
   "ReadDialed", "EndedDialed", "LostDialed", "LimitDialed", "WriteDialed", "CloseDialed",
   "KeepDialed"]
 

@@ -25,10 +25,10 @@ type Conn struct {
 	net.Conn
 	mu  sync.Mutex // protects buf, ahead and failed, from the start of a read until the data is copied
 	buf []byte
-	// ahead is what Wait has read and Read has not returned yet. It is a part of a buffer that nothing
-	// else writes to.
+	// ahead is what Wait has read, or a ReadFull that failed, and Read has not returned yet. It is a part of a
+	// buffer that nothing else writes to.
 	ahead []byte
-	// failed is the error that Wait has found, which the next Read returns.
+	// failed is the error that Wait or ReadFull has found, which Read returns after ahead.
 	failed error
 }
 
@@ -48,10 +48,51 @@ func (c *Conn) Read(max uint64) (string, error) {
 		c.fill(max)
 	}
 	if len(c.ahead) > 0 {
-		n := min(max, uint64(len(c.ahead)))
+		n := min(max, uint64(len(c.ahead)), largest)
 		data := string(c.ahead[:n])
 		c.ahead = c.ahead[n:]
 		return data, nil
+	}
+	err := c.failed
+	c.failed = nil
+	return "", err
+}
+
+const (
+	// What ReadFull takes for the first bytes, however many it waits for.
+	firstPart = 64 << 10
+	// How much larger each buffer of ReadFull is than the one before, which is full then.
+	growth = 4
+)
+
+// ReadFull waits for n bytes and returns them. n is not 0. If it fails, the next Read returns the bytes that
+// have come, or fails too if there are none.
+//
+// The caller says n before the client has sent anything, so the client may have made it up. So ReadFull
+// has never more memory for it than firstPart, or growth times what the client has sent. Most
+// of the bytes are copied once, or not at all: from the buffer that became full, into the next.
+func (c *Conn) ReadFull(n uint64) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	data := make([]byte, min(n, max(firstPart, uint64(len(c.ahead)))))
+	arrived := copy(data, c.ahead)
+	c.ahead = c.ahead[arrived:]
+	for c.failed == nil && uint64(arrived) < n {
+		if arrived == len(data) {
+			larger := make([]byte, min(n, uint64(growth*arrived)))
+			copy(larger, data)
+			data = larger
+		}
+		var m int
+		m, c.failed = c.Conn.Read(data[arrived:])
+		arrived += m
+	}
+	if uint64(arrived) == n {
+		return unsafe.String(unsafe.SliceData(data), arrived), nil // nothing writes to data any more
+	}
+	if arrived > 0 {
+		c.ahead = data[:arrived]
+		return "", c.failed
 	}
 	err := c.failed
 	c.failed = nil
@@ -98,6 +139,35 @@ func (c *Conn) fill(max uint64) {
 // It passes on the bytes of data without a copy, and a string must not change. io.Writer demands of
 // net.Conn that Write "must not modify the slice data, even temporarily".
 func (c *Conn) Write(data string) error {
-	_, err := c.Conn.Write(unsafe.Slice(unsafe.StringData(data), len(data)))
+	_, err := c.Conn.Write(bytesOf(data))
 	return err
+}
+
+// record is how many bytes TLS puts into one record at most (RFC 8446, 5.1).
+const record = 16 << 10
+
+// WriteBoth is Write(head + body). It does not copy a large body.
+func (c *Conn) WriteBoth(head string, body string) error {
+	if len(body) <= joined {
+		return c.Write(head + body)
+	}
+	if conn, ok := c.Conn.(interface{ WriteBuffers(net.Buffers) error }); ok {
+		return conn.WriteBuffers(net.Buffers{bytesOf(head), bytesOf(body)})
+	}
+	// TLS copies the data anyway when it encrypts it, and makes at least one record for each Write. So
+	// the first record gets as much of body as it can hold.
+	n := min(len(body), max(record-len(head), 0))
+	if err := c.Write(head + body[:n]); err != nil || n == len(body) {
+		return err
+	}
+	return c.Write(body[n:])
+}
+
+// joined is the length of the longest body that WriteBoth copies: for these, a copy takes less time than
+// to give the operating system two parts.
+const joined = 4 << 10
+
+// bytesOf returns the bytes of s without a copy. Nothing may write to them.
+func bytesOf(s string) []byte {
+	return unsafe.Slice(unsafe.StringData(s), len(s))
 }

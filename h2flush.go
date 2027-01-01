@@ -43,7 +43,7 @@ func (l *h2Link) sendPart(job *h2Job, w *ResponseWriter) bool {
 	if st == nil {
 		return false
 	}
-	if st.sent+uint64(len(w.body)) >= maxSent {
+	if st.sent+w.size() >= maxSent {
 		l.giveUp(st)
 		return false
 	}
@@ -143,8 +143,7 @@ func (p *h2Conn) part(st *h2Stream, w *ResponseWriter) bool {
 		}
 		w.begun = true
 	}
-	st.rest = string(w.body)
-	w.body = nil
+	st.rest = w.take()
 	return p.send(st)
 }
 
@@ -157,11 +156,11 @@ func (p *h2Conn) head(st *h2Stream, status uint64, fields []Field) bool {
 // end sends the rest of a response of which parts have left. If the handler has panicked, the client
 // has a response that does not become complete, and the server says so (section 5.4.2).
 func (p *h2Conn) end(st *h2Stream, w *ResponseWriter, returned bool) bool {
-	if !returned || st.sent+uint64(len(w.body)) >= maxSent {
+	if !returned || st.sent+w.size() >= maxSent {
 		return p.reset(st, h2.InternalError)
 	}
 	st.progress = sending
-	st.rest = string(w.body)
+	st.rest = w.content()
 	st.job = nil
 	if st.rest != "" {
 		return p.send(st)

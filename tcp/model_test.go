@@ -69,7 +69,13 @@ func testReadWriteClose(t *testing.T, n uint64, dial func() (net.Conn, error)) {
 		for k := range read {
 			calls.Go(func() {
 				for {
-					data, ok := tcp.Read(c, 20_000)
+					var data string
+					var ok bool
+					if k == 0 {
+						data, ok = tcp.Read(c, 20_000)
+					} else {
+						data, ok = tcp.ReadFull(c, 30_000)
+					}
 					if !ok {
 						return
 					}
@@ -79,7 +85,7 @@ func testReadWriteClose(t *testing.T, n uint64, dial func() (net.Conn, error)) {
 		}
 		calls.Go(func() {
 			for rest := written; rest != ""; rest = rest[10_000:] {
-				if !tcp.Write(c, rest[:10_000]) {
+				if !tcp.Write(c, rest[:1000]) || !tcp.WriteBoth(c, rest[1000:1200], rest[1200:10_000]) {
 					return
 				}
 			}
@@ -91,7 +97,10 @@ func testReadWriteClose(t *testing.T, n uint64, dial func() (net.Conn, error)) {
 				if data, ok := tcp.Read(c, 100); ok {
 					t.Errorf("Read = %q after Close", data)
 				}
-				if tcp.Write(c, "x") {
+				if data, ok := tcp.ReadFull(c, 100); ok {
+					t.Errorf("ReadFull = %q after Close", data)
+				}
+				if tcp.Write(c, "x") || tcp.WriteBoth(c, "x", randomText(0, 10_000)) {
 					t.Error("Write succeeded after Close")
 				}
 			})

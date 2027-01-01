@@ -71,6 +71,9 @@ noncomputable def CountConns [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Read [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Read"
 
+noncomputable def ReadFull [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.ReadFull"
+
 noncomputable def Wait [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Wait"
 
@@ -85,6 +88,9 @@ noncomputable def duration [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def Write [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.Write"
+
+noncomputable def WriteBoth [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/tcp.WriteBoth"
 
 noncomputable def RemoteAddr [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/tcp.RemoteAddr"
@@ -151,10 +157,12 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   CloseListener_unfold : FuncUnfold CloseListener [] CloseListener.impl
   Accept_unfold : FuncUnfold Accept [] Accept.impl
   Read_unfold : FuncUnfold Read [] Read.impl
+  ReadFull_unfold : FuncUnfold ReadFull [] ReadFull.impl
   Wait_unfold : FuncUnfold Wait [] Wait.impl
   SetReadDeadline_unfold : FuncUnfold SetReadDeadline [] SetReadDeadline.impl
   SetIdleTimeout_unfold : FuncUnfold SetIdleTimeout [] SetIdleTimeout.impl
   Write_unfold : FuncUnfold Write [] Write.impl
+  WriteBoth_unfold : FuncUnfold WriteBoth [] WriteBoth.impl
   RemoteAddr_unfold : FuncUnfold RemoteAddr [] RemoteAddr.impl
   Close_unfold : FuncUnfold Close [] Close.impl
   ListenTLS_unfold : FuncUnfold ListenTLS [] ListenTLS.impl
@@ -173,10 +181,12 @@ attribute [instance] Assumptions.Dial_unfold
   Assumptions.CloseListener_unfold
   Assumptions.Accept_unfold
   Assumptions.Read_unfold
+  Assumptions.ReadFull_unfold
   Assumptions.Wait_unfold
   Assumptions.SetReadDeadline_unfold
   Assumptions.SetIdleTimeout_unfold
   Assumptions.Write_unfold
+  Assumptions.WriteBoth_unfold
   Assumptions.RemoteAddr_unfold
   Assumptions.Close_unfold
   Assumptions.ListenTLS_unfold

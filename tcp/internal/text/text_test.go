@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand"
 	"net"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -62,6 +63,74 @@ func TestStringsStay(t *testing.T) {
 		if strings.Join(got, "") != all.String() {
 			t.Fatal("not what arrived")
 		}
+	}
+}
+
+// Calls of Read, Wait and ReadFull return together what arrived, also if a ReadFull fails at its end.
+func TestReadFull(t *testing.T) {
+	rng := rand.New(rand.NewSource(2))
+	for range 30 {
+		var arrives [][]byte
+		var all strings.Builder
+		for range 20 {
+			piece := make([]byte, rng.Intn(3*firstPart))
+			rng.Read(piece)
+			arrives = append(arrives, piece)
+			all.Write(piece)
+		}
+		c := NewConn(&pieces{rest: arrives})
+		var got []string // not copied: they must not change
+		for {
+			n := uint64(1 + rng.Intn(2*firstPart))
+			if rng.Intn(3) == 0 {
+				n = uint64(1 + rng.Intn(2*all.Len()))
+			}
+			if rng.Intn(2) == 0 {
+				c.Wait(n)
+			}
+			if rng.Intn(2) == 0 {
+				data, err := c.ReadFull(n)
+				if err == nil && uint64(len(data)) != n || err != nil && data != "" {
+					t.Fatalf("ReadFull(%d) returned %d bytes, %v", n, len(data), err)
+				}
+				got = append(got, data)
+				continue // after an error, Read returns what has come
+			}
+			data, err := c.Read(n)
+			if err != nil {
+				break
+			}
+			if uint64(len(data)) > n || len(data) > largest {
+				t.Fatalf("Read(%d) returned %d bytes", n, len(data))
+			}
+			got = append(got, data)
+		}
+		if strings.Join(got, "") != all.String() {
+			t.Fatal("not what arrived")
+		}
+	}
+}
+
+// A client that says that it sends much, and does not, does not get much memory. One that does costs not
+// much more than what it sends.
+func TestReadFullMemory(t *testing.T) {
+	allocated := func(arrives int, n uint64) uint64 {
+		c := NewConn(&pieces{rest: [][]byte{make([]byte, arrives)}})
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		c.ReadFull(n)
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	const most, some = math.MaxUint64, 1000
+	if got := allocated(1, most); got > firstPart+some {
+		t.Errorf("%d bytes for a client that has sent 1", got)
+	}
+	if got := allocated(4*firstPart-1, most); got > 5*firstPart+some {
+		t.Errorf("%d bytes for a client that has sent less than %d", got, 4*firstPart)
+	}
+	if got := allocated(1_000_000, 1_000_000); got > 1_400_000 {
+		t.Errorf("%d bytes for a body of 1000000", got)
 	}
 }
 

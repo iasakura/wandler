@@ -64,10 +64,9 @@ func (st *responseStream) sendPart(w *ResponseWriter) bool {
 		st.started = true
 		st.status = w.status
 	}
-	size := uint64(len(w.body))
+	size := w.size()
 	if size != 0 {
-		part = part + hexDigits(uint64(len(w.body))) + "\r\n" + string(w.body) + "\r\n"
-		w.body = nil
+		part = part + hexDigits(size) + "\r\n" + w.take() + "\r\n"
 	}
 	if part == "" {
 		return true
@@ -86,9 +85,9 @@ func (st *responseStream) finish(w *ResponseWriter) bool {
 		return false
 	}
 	rest := lastChunk
-	size := uint64(len(w.body))
+	size := w.size()
 	if size != 0 {
-		rest = hexDigits(uint64(len(w.body))) + "\r\n" + string(w.body) + "\r\n" + lastChunk
+		rest = hexDigits(size) + "\r\n" + w.content() + "\r\n" + lastChunk
 	}
 	if !tcp.Write(st.conn, rest) {
 		return false

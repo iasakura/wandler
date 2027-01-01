@@ -47,6 +47,11 @@ def Accept.impl : val := λ: "l" "max", ExternalOp tcpExt.name "Accept" "l"
 /-- Type: func(uint64, uint64) (string, bool) -/
 def Read.impl : val := λ: "c" "max", ExternalOp tcpExt.name "Read" ("c", "max")
 
+/-- `Read` with the limit `n`. So the model does not say that `n` bytes have come: fewer may have. The bytes
+are received at one moment, when `ReadFull` returns them, although they have come one after the other.
+Type: func(uint64, uint64) (string, bool) -/
+def ReadFull.impl : val := λ: "c" "n", ExternalOp tcpExt.name "Read" ("c", "n")
+
 /-- It does nothing that the model could show: `Read` may wait as long as it likes, and not at all. What
 `Wait` reads ahead, the program has not received: it is received when `Read` returns it.
 Type: func(uint64, uint64) -/
@@ -62,6 +67,11 @@ def SetIdleTimeout.impl : val := λ: "c" "seconds", #()
 
 /-- Type: func(uint64, string) bool -/
 def Write.impl : val := λ: "c" "data", ExternalOp tcpExt.name "Write" ("c", "data")
+
+/-- `Write` of the two strings as one: what leaves of them may end at any place, also between the two.
+Type: func(uint64, string, string) bool -/
+def WriteBoth.impl : val := λ: "c" "head" "body",
+  ExternalOp tcpExt.name "Write" ("c", "head" +⟨go.string⟩ "body")
 
 /-- Type: func(uint64) string -/
 def RemoteAddr.impl : val := λ: "c", ExternalOp tcpExt.name "RemoteAddr" "c"
