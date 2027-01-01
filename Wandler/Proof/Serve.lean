@@ -9,6 +9,7 @@ a share of what the handlers use, from `server.start` to `server.finish` (`Wandl
 module
 
 public import Wandler.Http.Loop
+public import Wandler.Proof.Date
 public import Wandler.Proof.Reader
 public import Wandler.Proof.Render
 public import Wandler.Proof.Server
@@ -90,11 +91,17 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
   wp_apply wp_RemoteAddr as %addr -
   generalize «$r0_ptr» = p at *
   ihave Hreader := ownReader_new p $$ «$r0»
+  ihave Hdates : (ownDateCache dates_ptr : IProp GF) $$ [dates]
+  · unfold ownDateCache
+    iexists _, _
+    iframe
+    ipureintro; exact .inl rfl
+  wp_apply wp_SetReadDeadline
   ihave HI : (∃ (buf rs ss : GoString) (n : Nat),
-      "Hreader" ∷ ownReader p buf ∗
+      "Hreader" ∷ ownReader p buf ∗ "Hdates" ∷ ownDateCache dates_ptr ∗
       "Hc" ∷ ownConn γ (tcpConn GF c) rs ss ∗ "Hpending" ∷ pending C.onWire (tcpConn GF c) buf n ∗
       "%Hleft" ∷ ⌜Left rs buf n⌝ ∗ "%Hss" ∷ ⌜Sent (methodsOf rs) ss n⌝ : IProp GF)
-      $$ [Hreader Hc]
+      $$ [Hreader Hdates Hc]
   · iexists [], [], [], 0
     iframe
     isplitl []
@@ -135,14 +142,21 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     icases Hparsed with %Hverdict
     subst Hverdict
     wp_auto
-    ihave Hnil : (slice.nil ↦* Response.badRequest.fields.map Wandler.Field.toGo : IProp GF) $$ []
-    · rw [show Response.badRequest.fields.map Wandler.Field.toGo = [] from rfl]; iapply ownSlice_nil
+    -- `renderResponse` adds the type, so the server passes the response without it.
+    let refusal : Response := { status := 400, body := ascii "Bad Request\n" }
+    ihave Hnil : (slice.nil ↦* refusal.fields.map Wandler.Field.toGo : IProp GF) $$ []
+    · rw [show refusal.fields.map Wandler.Field.toGo = [] from rfl]; iapply ownSlice_nil
     wp_apply wp_string_to_bytes as %body ⟨Hbody, -⟩
-    rw [show (go!"Bad Request\n" : GoString) = Response.badRequest.body by decide,
-      show W64 400 = W64 (Response.badRequest.status : Int) from rfl]
-    wp_apply wp_renderResponse Response.badRequest slice.nil body _ _ true false (by decide)
+    rw [show (go!"Bad Request\n" : GoString) = refusal.body by decide,
+      show W64 400 = W64 (refusal.status : Int) from rfl]
+    wp_apply wp_unixTime as %now -
+    wp_apply wp_dateCache_at $$ Hdates as -
+    wp_apply wp_renderResponse (uint.nat now) refusal slice.nil body _ _ true false (by decide)
       $$ [$Hnil $Hbody] as -
-    wp_apply wp_Write C.onWire γ c rs ss n none .badRequest _ Hss renders_badRequest
+    have Hrefused : refusal.render (uint.nat now) true = Response.badRequest.render (uint.nat now) true :=
+      rfl
+    rw [Hrefused]
+    wp_apply wp_Write C.onWire γ c rs ss n none .badRequest _ Hss (renders_badRequest _)
       (by rw [Hnext, show requests buf = [none] from messages_bad parseRequest_stable Hparse]; rfl)
       $$ [$Hinv $Hc] as %ok -
     · unfold OrderedContract.owed; ipureintro; rfl
@@ -199,9 +213,11 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     iintro %answer ⟨%closing, %Hanswer, s⟩
     subst Hanswer
     wp_auto
-    wp_apply wp_renderResponse v fields body _ _ closing (decide (r.method = go!"HEAD")) Hstatus
-      $$ [$Hfields $Hbody] as -
-    have Hrenders := renders_render r.method closing Hvalid
+    wp_apply wp_unixTime as %now -
+    wp_apply wp_dateCache_at $$ Hdates as Hdates
+    wp_apply wp_renderResponse (uint.nat now) v fields body _ _ closing
+      (decide (r.method = go!"HEAD")) Hstatus $$ [$Hfields $Hbody] as -
+    have Hrenders := renders_render r.method (uint.nat now) closing Hvalid
     rw [show ascii "HEAD" = go!"HEAD" by decide] at Hrenders
     wp_apply wp_Write C.onWire γ c rs ss n (some r) (v.onWire r.method) _ Hss Hrenders Hmsg
       $$ [$Hinv $Hc Hpost] as %ok Hc
@@ -223,9 +239,10 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
       iapply HΦ; itrivial
     | false =>
     wp_auto
+    wp_apply wp_SetReadDeadline
     wp_for_post
     iframe
-    iexists rest, rs, ss ++ v.render false (decide (r.method = go!"HEAD")), n + 1
+    iexists rest, rs, ss ++ v.render (uint.nat now) false (decide (r.method = go!"HEAD")), n + 1
     iframe
     ipureintro
     exact ⟨Hleft.done Hparse, Hss.next Hmethod Hrenders⟩
@@ -241,7 +258,7 @@ theorem wp_Serve_returns : Serve.returns_spec (GF := GF) := by
   ihave HI : ("Hserving" ∷ ownServing γs : IProp GF) $$ [Hserving]
   · iexact Hserving
   wp_for HI
-  wp_apply wp_Accept C.onWire γ l $$ Hinv as %c %ok Hc
+  wp_apply wp_Accept C.onWire γ l _ $$ Hinv as %c %ok Hc
   cases ok with
   | false =>
     wp_auto

@@ -368,7 +368,8 @@ theorem gone_for_good (execution : Execution program history threads machine)
         afterArrival') ++ .resp laterId response' :: later' by simp] at wf'
     simpa using ((wf_append _ _).1 wf').1
 
-/-- To a client that sends no `HEAD` request, every response after a 410 is the same. -/
+/-- To a client that sends no `HEAD` request, every response after a 410 is the same. Its type is the
+one that the server adds (`defaultType`): the handler says none. -/
 theorem gone_for_good_of_no_head (execution : Execution program history threads machine)
     (noHead : ∀ (i : ReqId) (request : Wandler.Request),
       .req i request ∈ httpOf history → request.method ≠ ascii "HEAD")
@@ -377,9 +378,10 @@ theorem gone_for_good_of_no_head (execution : Execution program history threads 
     (order : httpOf history = beforeResponse ++ .resp goneId gone :: (between ++
       .req laterId laterRequest :: (afterArrival ++ .resp laterId response :: later)))
     (isGone : gone.status = 410) :
-    response = { status := 410, body := ascii "Gone\n" } := by
+    response = { status := 410, fields := [Wandler.defaultType], body := ascii "Gone\n" } := by
   rw [gone_for_good execution order isGone,
     Response.onWire_of_ne (noHead laterId laterRequest (by rw [order]; simp))]
+  rfl
 
 end executions
 

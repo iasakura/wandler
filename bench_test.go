@@ -55,10 +55,11 @@ func BenchmarkRenderResponse(b *testing.B) {
 			w.AddHeader("Set-Cookie", "token=0123456789abcdef")
 		}
 		w.Write(body)
+		date := dateLine(784111777)
 		b.ReportAllocs()
-		b.SetBytes(int64(len(renderResponse(w.status, w.fields, w.body, false, false))))
+		b.SetBytes(int64(len(renderResponse(w.status, w.fields, w.body, false, false, date))))
 		for b.Loop() {
-			renderResponse(w.status, w.fields, w.body, false, false)
+			renderResponse(w.status, w.fields, w.body, false, false, date)
 		}
 	}
 	for _, fields := range []int{0, 10, 100, 1000} {
@@ -196,7 +197,7 @@ func TestAllocatedBytes(t *testing.T) {
 		run   func()
 	}{
 		{"requestReader", 2*size + size/10, func() { parseRequest(request) }},
-		{"renderResponse", size + size/10, func() { renderResponse(w.status, w.fields, w.body, false, false) }},
+		{"renderResponse", size + size/10, func() { renderResponse(w.status, w.fields, w.body, false, false, "") }},
 	} {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
@@ -205,5 +206,19 @@ func TestAllocatedBytes(t *testing.T) {
 		if n := after.TotalAlloc - before.TotalAlloc; n > c.limit {
 			t.Errorf("%s allocates %d bytes for a body of %d, more than %d", c.name, n, size, c.limit)
 		}
+	}
+}
+
+// The date of a response: as it was sent before in the same second, and written again.
+func BenchmarkDate(b *testing.B) {
+	for name, step := range map[string]uint64{"same": 0, "new": 1} {
+		b.Run(name, func(b *testing.B) {
+			var dates dateCache
+			b.ReportAllocs()
+			for now := uint64(1798790400); b.Loop(); now += step {
+				unixTime()
+				dates.at(now)
+			}
+		})
 	}
 }

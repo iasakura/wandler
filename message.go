@@ -1,10 +1,11 @@
 package wandler
 
-// Limits on a request; larger ones are refused. They are maxHead and maxBody in
+// Limits on a request; larger ones are refused. They are maxHead, maxBody and maxOverhead in
 // Wandler/Http/Message.lean.
 const (
-	maxHead uint64 = 65536
-	maxBody uint64 = 1048576
+	maxHead     uint64 = 65536
+	maxBody     uint64 = 1048576
+	maxOverhead uint64 = 1048576 // the bytes of a chunked body that are not its data
 )
 
 // A Field is a header field.
@@ -184,52 +185,24 @@ func bodyLength(fields []Field) (uint64, bool, bool) {
 	return n, false, true
 }
 
-// chunkSize reads the first line of a chunk at the start of buf (RFC 9112, section 7.1): at most 16
-// hexadecimal digits, then CRLF, as chunk extensions are refused. It returns the value of the
-// digits, and where the data of the chunk starts.
-func chunkSize(buf []byte) (uint64, uint64, uint64) {
-	end := uint64(len(buf))
+// chunkSize returns the size in the first line of a chunk (RFC 9112, section 7.1): hexadecimal
+// digits, possibly with chunk extensions after them. It returns false if the line is not valid, or
+// the size is more than maxBody.
+func chunkSize(line string) (uint64, bool) {
+	end := uint64(len(line))
 	n := uint64(0)
 	i := uint64(0)
-	for i < end && isHex(buf[i]) {
-		if i == 16 {
-			return refused, 0, 0
+	for i < end && isHex(line[i]) {
+		n = n*16 + hexValue(line[i])
+		if n > maxBody {
+			return 0, false
 		}
-		n = n*16 + hexValue(buf[i])
 		i++
 	}
-	if i == end {
-		return needMore, 0, 0
+	if i == 0 || !isChunkExt(line[i:]) {
+		return 0, false
 	}
-	if buf[i] != '\r' {
-		return refused, 0, 0
-	}
-	if i+1 == end {
-		return needMore, 0, 0
-	}
-	if buf[i+1] != '\n' || i == 0 {
-		return refused, 0, 0
-	}
-	return complete, n, i + 2
-}
-
-// chunkedEnd reads what follows the last chunk, at the start of buf: an empty line, as trailer
-// fields are refused.
-func chunkedEnd(buf []byte) uint64 {
-	n := uint64(len(buf))
-	if n == 0 {
-		return needMore
-	}
-	if buf[0] != '\r' {
-		return refused
-	}
-	if n == 1 {
-		return needMore
-	}
-	if buf[1] != '\n' {
-		return refused
-	}
-	return complete
+	return n, true
 }
 
 // hexValue is the value of a hexadecimal digit.
@@ -329,8 +302,7 @@ func isOriginForm(s string) bool {
 	return isEncoded(path, ":@/") && isEncoded(query, ":@/?")
 }
 
-// isAbsoluteURI says whether s is an absolute URI (RFC 3986, section 4.3) whose host, if it has
-// one, is not in brackets.
+// isAbsoluteURI says whether s is an absolute URI (RFC 3986, section 4.3).
 func isAbsoluteURI(s string) bool {
 	scheme, rest, found := cutByte(s, ':')
 	if !found || !isScheme(scheme) {
@@ -366,9 +338,16 @@ func isAuthority(s string) bool {
 	return isEncoded(userinfo, ":") && isHostPort(rest)
 }
 
-// isHostPort says whether s is a host that is not in brackets, with or without a port: a valid
-// value of Host (RFC 9110, section 7.2).
+// isHostPort says whether s is a host with or without a port: a valid value of Host (RFC 9110,
+// section 7.2). The host may be an address in brackets.
 func isHostPort(s string) bool {
+	if s != "" && s[0] == '[' {
+		address, rest, found := cutByte(s[1:], ']')
+		if !found || !isIPv6(address) && !isIPvFuture(address) {
+			return false
+		}
+		return rest == "" || rest[0] == ':' && isDigits(rest[1:])
+	}
 	host, port, found := cutByte(s, ':')
 	if !found {
 		return isEncoded(s, "")

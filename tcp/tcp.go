@@ -24,7 +24,7 @@ import (
 var (
 	mu        sync.Mutex
 	last      uint64 // the last number given out
-	listeners = map[uint64]net.Listener{}
+	listeners = map[uint64]*limit.Listener{}
 	conns     = map[uint64]net.Conn{}
 )
 
@@ -44,7 +44,7 @@ func AddListener(l net.Listener) uint64 {
 	mu.Lock()
 	defer mu.Unlock()
 	last++
-	listeners[last] = l
+	listeners[last] = limit.NewListener(l)
 	return last
 }
 
@@ -62,9 +62,12 @@ func CloseListener(l uint64) {
 // Accept waits for a connection on l. The number it returns has never been used before. It returns
 // false if l is closed.
 //
+// At most max connections from l are open at once, until Close closes them: while there are so many,
+// Accept waits, and new clients wait in the queue of the operating system.
+//
 // Any other error may pass (the process may have too many files open, for example), so Accept logs
 // it and tries again after a pause.
-func Accept(l uint64) (uint64, bool) {
+func Accept(l uint64, max uint64) (uint64, bool) {
 	const minPause, maxPause = 5 * time.Millisecond, time.Second // as in net/http
 	pause := minPause
 	for {
@@ -74,7 +77,7 @@ func Accept(l uint64) (uint64, bool) {
 		if lis == nil {
 			return 0, false
 		}
-		conn, err := lis.Accept()
+		conn, err := lis.Accept(max)
 		if errors.Is(err, net.ErrClosed) {
 			return 0, false
 		}
@@ -87,7 +90,7 @@ func Accept(l uint64) (uint64, bool) {
 		mu.Lock()
 		last++
 		c := last
-		conns[c] = limit.New(conn)
+		conns[c] = conn
 		mu.Unlock()
 		return c, true
 	}
@@ -100,8 +103,8 @@ func get(c uint64) net.Conn {
 }
 
 // Read waits for data on c and returns some of it: at least one byte, at most max. It returns
-// false when there will be no more data, the client takes too long (package limit says how long), or
-// the connection failed or is closed.
+// false when there will be no more data, the client takes too long (package limit says how long, and
+// SetReadDeadline), or the connection failed or is closed.
 func Read(c uint64, max uint64) (string, bool) {
 	conn := get(c)
 	if conn == nil || max == 0 {
@@ -116,6 +119,19 @@ func Read(c uint64, max uint64) (string, bool) {
 		if err != nil {
 			return "", false
 		}
+	}
+}
+
+// SetReadDeadline gives the client on c this many seconds from now: then Read fails, however much
+// the client sends. It replaces the deadline of the call before. Without a call, only the limit on a
+// single Read holds.
+//
+// Package tcp does not know what the client sends. The caller says with this that it waits for
+// something new, such as the next request.
+func SetReadDeadline(c uint64, seconds uint64) {
+	const most = 1 << 32 // over a century; more would be too much for time.Duration
+	if conn := get(c); conn != nil {
+		conn.SetReadDeadline(time.Now().Add(time.Duration(min(seconds, most)) * time.Second))
 	}
 }
 

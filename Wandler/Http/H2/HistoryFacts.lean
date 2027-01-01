@@ -368,11 +368,9 @@ theorem Tracks.changed {connection : Conn} {state next : State Table} {H : List 
   rwa [List.append_nil] at tracked
 
 theorem not_arrived_started {fields : List Field} {content : Bytes} :
-    ¬ (RequestState.started fields content).Arrived := by
-  rintro (ended | refused) <;> contradiction
+    ¬ (RequestState.started fields content).Arrived := id
 
-theorem not_arrived_failed : ¬ RequestState.failed.Arrived := by
-  rintro (ended | refused) <;> contradiction
+theorem not_arrived_failed : ¬ RequestState.failed.Arrived := id
 
 /-- 5.1.1: a step in which the client opens a stream that was idle, and on which no request has
 arrived yet. -/
@@ -479,9 +477,8 @@ theorem allowed_arrivedEvent {connection : Conn} {stream : Nat} {request : Optio
   cases request <;> rfl
 
 theorem arrivedState_ne_started {request : Option Request} {fields : List Field}
-    {content : Bytes} :
-    (if request.isSome then RequestState.ended else .refused) ≠ .started fields content := by
-  split <;> exact nofun
+    {content : Bytes} : RequestState.arrived request ≠ .started fields content := by
+  cases request <;> exact nofun
 
 /-- A step with which nothing arrives. -/
 theorem Tracks.quiet {connection : Conn} {next : State Table} {H : List Event}

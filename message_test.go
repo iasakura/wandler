@@ -48,11 +48,19 @@ func TestParseRequest(t *testing.T) {
 		{chunked + "3\r\nab", needMore, ""},
 		{chunked + "3", needMore, ""},
 		{chunked + "3\r\nabcd\r\n0\r\n\r\n", refused, ""},
-		{chunked + "3;a=b\r\nabc\r\n0\r\n\r\n", refused, ""},
-		{chunked + "0\r\nX: y\r\n\r\n", refused, ""},
+		{chunked + "3;a=b\r\nabc\r\n0\r\n\r\n", complete, ""},
+		{chunked + "3 ;\ta = \"b;\\\"\" ;c\r\nabc\r\n0;d\r\n\r\nrest", complete, "rest"},
+		{chunked + "3;\r\nabc\r\n0\r\n\r\n", refused, ""},
+		{chunked + "3 \r\nabc\r\n0\r\n\r\n", refused, ""},
+		{chunked + "3;a=\"b\r\nabc\r\n0\r\n\r\n", refused, ""},
+		{chunked + "3;a=b", needMore, ""},
+		{chunked + "0\r\nX: y\r\n\r\n", complete, ""},
+		{chunked + "0\r\nX: y\r\nContent-Length: 9\r\n\r\nrest", complete, "rest"},
+		{chunked + "0\r\nX: y\r\n", needMore, ""},
+		{chunked + "0\r\nX y\r\n\r\n", refused, ""},
 		{chunked + "g\r\n", refused, ""},
 		{chunked + "\r\n", refused, ""},
-		{chunked + "00000000000000003\r\nabc\r\n0\r\n\r\n", refused, ""},
+		{chunked + "00000000000000003\r\nabc\r\n0\r\n\r\n", complete, ""},
 		{"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n", refused, ""},
 		{"POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", refused, ""},
 		{"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +3\r\n\r\n", refused, ""},
@@ -72,7 +80,12 @@ func TestParseRequest(t *testing.T) {
 		{"GET foo HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
 		{"GET /%zz HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
 		{"GET * HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
-		{"GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n", refused, ""},
+		{"GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n", complete, ""},
+		{"GET http://u@[2001:db8::1]:80/a HTTP/1.1\r\nHost: [2001:db8::1]:80\r\n\r\n", complete, ""},
+		{"GET / HTTP/1.1\r\nHost: [::1\r\n\r\n", refused, ""},
+		{"GET / HTTP/1.1\r\nHost: [1::2::3]\r\n\r\n", refused, ""},
+		{"GET http://[::1]x/ HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
+		{"GET /[::1] HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
 		{"OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n", complete, ""},
 		{"GET /a/b;c=1?d=%20e&f HTTP/1.1\r\nHost: example.com:8080\r\n\r\n", complete, ""},
 		{"GET http://user@example.com:8080/a?b=c HTTP/1.1\r\nHost: example.com:8080\r\n\r\n", complete, ""},
@@ -85,6 +98,26 @@ func TestParseRequest(t *testing.T) {
 		}
 		if verdict != c.verdict || rest != c.rest {
 			t.Errorf("parseRequest(%q) = %d, rest %q; want %d, rest %q", c.in, verdict, rest, c.verdict, c.rest)
+		}
+	}
+}
+
+func TestIsHostPort(t *testing.T) {
+	for _, s := range []string{
+		"[::1]:8080", "[::]", "[1:2:3:4:5:6:7:8]", "[1:2:3:4:5:6:1.2.3.4]", "[::ffff:127.0.0.1]:", "[1::]",
+		"[1:2:3:4:5:6:7::]", "[::2:3:4:5:6:7:8]", "[ABCD::ef01]", "[v1.a:b]", "[VF.x]",
+	} {
+		if !isHostPort(s) {
+			t.Errorf("isHostPort(%q) = false", s)
+		}
+	}
+	for _, s := range []string{
+		"[", "[]", "[:]", "[:::]", "[1::2::3]", "[1:2:3:4:5:6:7]", "[1:2:3:4:5:6:7:8:9]",
+		"[1:2:3:4::5:6:7:8]", "[1.2.3.4]", "[1.2.3.4::]", "[::1.2.3.256]", "[::01.2.3.4]", "[::1.2.3]",
+		"[::12345]", "[::g]", "[::1]x", "[::1]:x", "[v.a]", "[v1.]", "[v1.%41]", "[fe80::1%25en0]", "x[::1]",
+	} {
+		if isHostPort(s) {
+			t.Errorf("isHostPort(%q) = true", s)
 		}
 	}
 }
@@ -121,6 +154,61 @@ func TestLimits(t *testing.T) {
 	}
 	if v, _, _ := parseRequest(chunked + "ffffffffffffffff\r\n"); v != refused {
 		t.Errorf("a chunk of 2^64-1 bytes: verdict %d", v)
+	}
+	if v, _, _ := parseRequest(chunked + "10000000000000003\r\nabc\r\n0\r\n\r\n"); v != refused {
+		t.Errorf("a chunk of 2^64+3 bytes: verdict %d", v)
+	}
+	// each body has overhead bytes that are not data
+	for _, body := range []func(overhead int) string{
+		func(overhead int) string { return "0;" + strings.Repeat("a", overhead-6) + "\r\n\r\n" },
+		func(overhead int) string { return "0\r\n" + strings.Repeat("a", overhead-8) + ":\r\n\r\n" },
+		func(overhead int) string { return strings.Repeat("0", overhead-4) + "\r\n\r\n" },
+		func(overhead int) string {
+			n := (overhead - 20) / 5
+			return strings.Repeat("1\r\na\r\n", n) + "0;" + strings.Repeat("a", overhead-6-5*n) + "\r\n\r\n"
+		},
+		func(overhead int) string { return "1;" + strings.Repeat("a", overhead-11) + "\r\na\r\n0\r\n\r\n" },
+	} {
+		if v, _, rest := parseRequest(chunked + body(int(maxOverhead)) + "rest"); v != complete || rest != "rest" {
+			t.Errorf("a body with maxOverhead bytes that are not data: verdict %d", v)
+		}
+		if v, _, _ := parseRequest(chunked + body(int(maxOverhead)+1)); v != refused {
+			t.Errorf("a body with maxOverhead+1 bytes that are not data: verdict %d", v)
+		}
+	}
+	if v, _, _ := parseRequest(chunked + "0;" + strings.Repeat("a", int(maxOverhead)-3)); v != needMore {
+		t.Errorf("a line of maxOverhead-1 bytes that has not ended: verdict %d", v)
+	}
+	if v, _, _ := parseRequest(chunked + "0;" + strings.Repeat("a", int(maxOverhead)-2)); v != refused {
+		t.Errorf("a line of maxOverhead bytes that has not ended: verdict %d", v)
+	}
+}
+
+// The trailer fields of a request are not among its fields.
+func TestTrailersAreDropped(t *testing.T) {
+	_, r, _ := parseRequest("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" +
+		"3;a=b\r\nabc\r\n0\r\nHost: y\r\nX: z\r\n\r\n")
+	if r == nil || len(r.Fields) != 2 || r.Fields[0].Value != "x" || r.Body != "abc" {
+		t.Errorf("the request is %+v", r)
+	}
+}
+
+func TestIsChunkExt(t *testing.T) {
+	for _, s := range []string{
+		"", ";a", ";a=b", " ; a = b", ";a;b;c=1", ";a=\"x y;\\\" z\"", ";a=\"\"", ";a=\"\";b", ";a=b \t;c",
+		";a=\"\\\\\"", ";a=\"\xff\"",
+	} {
+		if !isChunkExt(s) {
+			t.Errorf("isChunkExt(%q) = false", s)
+		}
+	}
+	for _, s := range []string{
+		" ", ";", ";a ", ";a=", ";=b", ";a=\"", ";a=\"x", ";a=\"x\"y", ";a=b c", "a", ";a b", ";a=\"\\",
+		";a=\"\x01\"", ";a=\"\\\x01\"", ";a;", ";a=b ", ";a=\"\" ", ";a=\xff",
+	} {
+		if isChunkExt(s) {
+			t.Errorf("isChunkExt(%q) = true", s)
+		}
 	}
 }
 
@@ -166,6 +254,166 @@ func describe(pieces ...string) string {
 		hx(r.Method), hx(r.Target), strings.Join(fields, ","), hx(r.Body), hx(rest), wantsClose(r), hx(r.Proto))
 }
 
+// randomAddress is the address of a host in brackets, valid or nearly so: groups of a right or
+// wrong number, with colons between them.
+func randomAddress(rng *rand.Rand) string {
+	groups := []string{"0", "1", "ab", "CDEF", "12ab", "ffff"}
+	n := rng.Intn(9)
+	if rng.Intn(3) == 0 {
+		n = 8
+	}
+	empty := -1
+	if n < 8 && rng.Intn(8) > 0 {
+		empty = rng.Intn(n + 1)
+	}
+	var b strings.Builder
+	for i := range n {
+		if i == empty {
+			b.WriteString("::")
+		} else if i > 0 {
+			b.WriteString(":")
+		}
+		switch rng.Intn(40) {
+		case 0:
+			b.WriteString([]string{"", "12345", "g", "%25", "1.2.3.4"}[rng.Intn(5)])
+		default:
+			b.WriteString(groups[rng.Intn(len(groups))])
+		}
+	}
+	if empty == n {
+		b.WriteString("::")
+	}
+	s := b.String()
+	if i := strings.LastIndex(s, ":"); i >= 0 && rng.Intn(3) == 0 {
+		s = s[:i+1] + []string{"1.2.3.4", "10.0.0.255", "192.168.99.100", "249.250.199.0", "1.2.3.256",
+			"01.2.3.4", "1.2.3", "1.2.3.4.5", "300.1.1.1"}[rng.Intn(9)]
+	}
+	switch rng.Intn(16) {
+	case 0:
+		return []string{"v1.x:y", "V1f.a", "v.a", "v1.", "v1", "v1.%41", "vg.a", "v1.a/b"}[rng.Intn(8)]
+	case 1:
+		i := rng.Intn(len(s) + 1)
+		return s[:i] + []string{":", "0", "f", ".", "%", "]"}[rng.Intn(6)] + s[i:]
+	}
+	return s
+}
+
+// randomHost is a host in brackets, valid or nearly so, with or without a port.
+func randomHost(rng *rand.Rand) string {
+	host := "[" + randomAddress(rng) + "]"
+	if rng.Intn(20) == 0 {
+		host = host[1:]
+	}
+	if rng.Intn(20) == 0 {
+		host = host[:len(host)-1]
+	}
+	return host + []string{"", "", "", ":80", ":", ":8080", ":x", "80"}[rng.Intn(8)]
+}
+
+// TestHostsAgreeWithModel compares the checks of hosts in brackets, in requests that are valid
+// but for the host, which is in Host or in the target.
+func TestHostsAgreeWithModel(t *testing.T) {
+	rng := rand.New(rand.NewSource(3))
+	inputs := make([]string, 50000)
+	queries := make([]string, len(inputs))
+	for i := range inputs {
+		target, host := "/", randomHost(rng)
+		if rng.Intn(2) == 0 {
+			target, host = "http://"+[]string{"", "u@", "u:p@"}[rng.Intn(3)]+host+[]string{"", "/", "/a?b"}[rng.Intn(3)], "x"
+		}
+		inputs[i] = "GET " + target + " HTTP/1.1\r\nHost: " + host + "\r\n\r\n"
+		queries[i] = "parse " + hx(inputs[i])
+	}
+	verdicts := map[string]int{}
+	for i, want := range askModel(t, queries) {
+		if got := describe(inputs[i]); got != want {
+			t.Fatalf("parseRequest(%q)\n   Go: %s\n Lean: %s", inputs[i], got, want)
+		}
+		verdicts[strings.Fields(want)[0]]++
+	}
+	t.Log("verdicts:", verdicts)
+	for _, v := range []string{"bad", "done"} {
+		if verdicts[v] < len(inputs)/5 {
+			t.Errorf("only %d inputs are %q: the comparison says little about it", verdicts[v], v)
+		}
+	}
+}
+
+// randomExtension is what may follow the size of a chunk, valid or nearly so.
+func randomExtension(rng *rand.Rand) string {
+	pick := func(s ...string) string {
+		if rng.Intn(12) > 0 {
+			return s[rng.Intn((len(s)+1)/2)]
+		}
+		return s[rng.Intn(len(s))]
+	}
+	var b strings.Builder
+	for range rng.Intn(4) {
+		b.WriteString(pick("", "", " ", "\t ", "a", "\r"))
+		b.WriteString(pick(";", ";", ";;", "", ":"))
+		b.WriteString(pick("", "", " ", " \t", "\x00"))
+		b.WriteString(pick("a", "ieof", "x-y", "", "a b", "\"a\"", "="))
+		if rng.Intn(2) == 0 {
+			b.WriteString(pick("=", "=", " =", "= ", "\t=\t", "==", "", " "))
+			b.WriteString(pick("b", "1", "\"\"", "\"b c\"", "\"b\\\"c\"", "\"\\\\\"", "\"=;\xff\"", "", "\"", "\"b",
+				"\"\\\"", "\"b\"c", "\"\x01\"", "\"\\\x7f\"", "b\""))
+		}
+	}
+	return b.String()
+}
+
+// randomTrailers is a trailer section, valid or nearly so, with the empty line after it.
+func randomTrailers(rng *rand.Rand) string {
+	var b strings.Builder
+	for range rng.Intn(3) {
+		b.WriteString([]string{"X", "Host", "Content-Length", "Transfer-Encoding", "x-checksum"}[rng.Intn(5)])
+		b.WriteString([]string{":", ":", ": ", ":\t"}[rng.Intn(4)])
+		b.WriteString([]string{"", "a b", "chunked", "1 ", "\xff"}[rng.Intn(5)])
+		b.WriteString("\r\n")
+		if rng.Intn(12) == 0 {
+			b.WriteString([]string{"X\r\n", ":a\r\n", " X: a\r\n", "X : a\r\n", "X: \x01\r\n", "X: a\n", "\r"}[rng.Intn(7)])
+		}
+	}
+	return b.String() + "\r\n"
+}
+
+// TestChunksAgreeWithModel compares the reading of chunked bodies with chunk extensions and trailer
+// fields, in requests that are valid but for those.
+func TestChunksAgreeWithModel(t *testing.T) {
+	rng := rand.New(rand.NewSource(4))
+	inputs := make([]string, 50000)
+	queries := make([]string, len(inputs))
+	for i := range inputs {
+		var b strings.Builder
+		b.WriteString("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n")
+		for range rng.Intn(3) {
+			n := 1 + rng.Intn(20)
+			b.WriteString(fmt.Sprintf([]string{"%x", "%X", "%020x"}[rng.Intn(3)], n))
+			b.WriteString(randomExtension(rng) + "\r\n" + strings.Repeat("a", n) + "\r\n")
+		}
+		b.WriteString([]string{"0", "0", "00", "00000000000000000000"}[rng.Intn(4)])
+		b.WriteString(randomExtension(rng) + "\r\n" + randomTrailers(rng) + []string{"", "GET "}[rng.Intn(2)])
+		inputs[i] = b.String()
+		if rng.Intn(8) == 0 {
+			inputs[i] = inputs[i][:rng.Intn(len(inputs[i])+1)]
+		}
+		queries[i] = "parse " + hx(inputs[i])
+	}
+	verdicts := map[string]int{}
+	for i, want := range askModel(t, queries) {
+		if got := describe(inputs[i]); got != want {
+			t.Fatalf("parseRequest(%q)\n   Go: %s\n Lean: %s", inputs[i], got, want)
+		}
+		verdicts[strings.Fields(want)[0]]++
+	}
+	t.Log("verdicts:", verdicts)
+	for _, v := range []string{"more", "bad", "done"} {
+		if verdicts[v] < len(inputs)/20 {
+			t.Errorf("only %d inputs are %q: the comparison says little about it", verdicts[v], v)
+		}
+	}
+}
+
 // randomRequest is a request made of pieces, then damaged a little. In half of them most pieces
 // are the first choice, which is a right one.
 func randomRequest(rng *rand.Rand) string {
@@ -180,12 +428,12 @@ func randomRequest(rng *rand.Rand) string {
 	b.WriteString(pick("GET", "GET", "POST", "PUT", "M-SEARCH", "HEAD", "CONNECT", "", "G T"))
 	b.WriteString(pick(" ", " ", " ", " ", "  ", "\t"))
 	b.WriteString(pick("/", "/a/b?c=d", "*", "http://x/", "", "/\x7f", "/\xc3\xa9", "/%41%zz", "/a?b?c#d",
-		"http://u:p@x:80/a?b", "http://[::1]/", "foo", "//x/y", "a:b", "http:", "http://x:y/", "/%4"))
+		"http://u:p@x:80/a?b", "http://[::1]/", "http://"+randomHost(rng)+"/", "foo", "//x/y", "a:b", "http:", "http://x:y/", "/%4"))
 	b.WriteString(pick(" HTTP/1.1", " HTTP/1.1", " HTTP/1.1", " HTTP/1.1", " HTTP/1.0", " HTTP/1.1 ", ""))
 	b.WriteString(pick("\r\n", "\r\n", "\r\n", "\r\n", "\n"))
 	if rng.Intn(10) > 0 {
 		b.WriteString(pick("Host: x\r\n", "host:x\r\n", "HOST: \t x \r\n", "Host: x:80\r\n", "Host:\r\n",
-			"Host: a b\r\n", "Host: x:y\r\n", "Host: [::1]\r\n", "Host: a@b\r\n", "Host: %41.b\r\n", "Host: x:\r\n"))
+			"Host: a b\r\n", "Host: x:y\r\n", "Host: [::1]\r\n", "Host: "+randomHost(rng)+"\r\n", "Host: a@b\r\n", "Host: %41.b\r\n", "Host: x:\r\n"))
 	}
 	if rng.Intn(2) == 0 {
 		b.WriteString(pick("Content-Length: 3\r\n", "CONTENT-LENGTH:0\r\n", "Content-Length: 1 \t\r\n"))
@@ -208,9 +456,10 @@ func randomRequest(rng *rand.Rand) string {
 	b.WriteString("\r\n")
 	for range rng.Intn(3) {
 		b.WriteString(pick("3\r\nabc\r\n", "3\r\nabc\r\n", "A\r\n0123456789\r\n", "a\r\n0123456789\r\n", "003\r\nabc\r\n",
-			"3\r\nabcd\r\n", "3;x\r\nabc\r\n", "3\nabc\r\n", "g\r\n", "\r\n", "11111111111111111\r\n", "3\r\nab"))
+			"3\r\nabcd\r\n", "3;x\r\nabc\r\n", "3"+randomExtension(rng)+"\r\nabc\r\n", "3\nabc\r\n", "g\r\n", "\r\n", "11111111111111111\r\n", "3\r\nab"))
 	}
-	b.WriteString(pick("0\r\n\r\n", "0\r\n\r\n", "000\r\n\r\n", "", "0\r\n", "0\r\nX: y\r\n\r\n", "0\r\r\n", "0;x\r\n\r\n"))
+	b.WriteString(pick("0\r\n\r\n", "0\r\n\r\n", "000\r\n\r\n", "", "0\r\n", "0\r\nX: y\r\n\r\n", "0\r\r\n", "0;x\r\n\r\n",
+		"0\r\n"+randomTrailers(rng)))
 	b.WriteString(pick("abc", "", "a", "abcdefghijklmnop", "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))
 	s := []byte(b.String())
 	switch rng.Intn(9) {
@@ -263,8 +512,8 @@ func TestParseAgreesWithModel(t *testing.T) {
 
 // randomField is a field that a handler may try to add. About half of them are refused.
 func randomField(rng *rand.Rand) Field {
-	names := []string{"Set-Cookie", "X-Y", "WWW-Authenticate", "x", "content-length", "Content-Length",
-		"TRANSFER-ENCODING", "Connection", "Connections", "", "X Y", "X:", "\r\nX"}
+	names := []string{"Set-Cookie", "X-Y", "Content-Type", "x", "content-length", "Content-Length",
+		"WWW-Authenticate", "Date", "TRANSFER-ENCODING", "Connection", "Connections", "", "X Y", "X:", "\r\nX"}
 	values := []string{"a=1; Path=/", "", "Basic realm=\"x\"", "a:b", "\xff", "a\tb", " a", "a ", "\t", "a\r\nX: b",
 		"a\nb", "\x7f"}
 	pick := func(s []string) string {
@@ -301,6 +550,11 @@ func TestRenderAgreesWithModel(t *testing.T) {
 		}
 		closing := rng.Intn(2) == 0
 		headOnly := rng.Intn(4) == 0
+		// the model counts the days one by one, so most times are soon after 1970
+		now := uint64(rng.Int63n(10 * 366 * 86400))
+		if rng.Intn(400) == 0 {
+			now = uint64(rng.Int63n(2 * int64(endOfDates)))
+		}
 		var fields []Field
 		var hexed []string
 		valid := !noBody(status) || body == ""
@@ -317,10 +571,10 @@ func TestRenderAgreesWithModel(t *testing.T) {
 		}
 		answer := "invalid"
 		if valid {
-			answer = hx(renderResponse(status, fields, []byte(body), closing, headOnly))
+			answer = hx(renderResponse(status, fields, []byte(body), closing, headOnly, dateLine(now)))
 		}
 		got = append(got, answer)
-		queries = append(queries, fmt.Sprintf("render %d %s %s %t %t", status, strings.Join(hexed, ","), hx(body), closing, headOnly))
+		queries = append(queries, fmt.Sprintf("render %d %d %s %s %t %t", now, status, strings.Join(hexed, ","), hx(body), closing, headOnly))
 	}
 	invalid := 0
 	for i, want := range askModel(t, queries) {

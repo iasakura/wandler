@@ -6,8 +6,9 @@ It reads one query per line, with byte strings in hex, and answers each on one l
 
 * `parse <bytes>`: `more`, `bad`, or
   `done <method> <target> <name>:<value>,... <body> <rest> <wantsClose> <proto>`
-* `render <status> <name>:<value>,... <body> <closing> <head>`: `invalid` if a handler may not give
-  the response, or its bytes, in answer to a `HEAD` request if `<head>` is `true`
+* `render <now> <status> <name>:<value>,... <body> <closing> <head>`: `invalid` if a handler may not
+  give the response, or its bytes at the time `<now>`, in answer to a `HEAD` request if `<head>` is
+  `true`
 * `segments <target>`: `none`, or `some <segment>,...`
 * `query <target>` and `form <Content-Type> <body>`: `none`, or `some <name>:<value>,...`
 * `route <method>:<pattern>,... <method> <target>`: `invalid` if a `Mux` may not have these routes, or

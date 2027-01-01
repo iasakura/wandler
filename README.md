@@ -82,6 +82,7 @@ of these relations that Wandler supports.
 | The history of HTTP/2 connections is well-formed exactly if the server has not sent what it may not send. No client can make it ill-formed, and a frame that `Sends` allows keeps it well-formed (`wf_recv`, `wf_send`, `wf_h2Of_iff`, `wf_send_frame` in `Wandler/Http/H2/HistoryFacts.lean`) | proved |
 | HPACK as the header compression of the HTTP/2 rules (`hpack`, `hpack_unique` in `Wandler/Http/H2/Hpack.lean`), and an exchange from octets to the HTTP history: the request of RFC 7541, C.3.1, and the response of C.5.1 (`exchange` in `Wandler/Http/H2/HpackTests.lean`) | proved |
 | The requests and the responses of HTTP/2 are read by functions that compute the relations (`readRequest_iff`, `readResponse_iff` in `Wandler/Http/H2/ReadMessage.lean`) | proved |
+| In HTTP/2, what Wandler writes for a response is read as what a client gets of it: the response, or for a `HEAD` request the response without its content. A response with the status 204 or 304 has no content and no `content-length` (`isResponse_responseSection` in `Wandler/Http/H2/ReadMessage.lean`) | proved |
 | The HTTP history of HTTP/2 connections can be run on octets: `h2Run` is `h2Of` with HPACK, as a program (`h2Run_eq` in `Wandler/Http/H2/Run.lean`). What the server may send is a function too (`sendPiece_iff` in `Wandler/Http/H2/Send.lean`) | proved |
 | Specifications of the network operations against the model (`Wandler/Net/Specs.lean`) | proved |
 | Accepting, receiving, taking a request to the handler, responding and closing keep the framework's invariant, and pass `queued`, `pre` and `post` between it and the connection (`Wandler/Framework/Steps.lean`) | proved |
@@ -139,7 +140,7 @@ token tells nothing about the document (`login_may_return_content`).
 
 | Path | |
 |---|---|
-| `wandler.go`, `server.go`, `reader.go`, `message.go` | the server and the HTTP/1.1 parser |
+| `wandler.go`, `server.go`, `reader.go`, `message.go`, `chunked.go`, `address.go` | the server and the HTTP/1.1 parser |
 | `url.go` | what handlers read of a request: header fields, path, query and forms |
 | `mux.go` | a router |
 | `tcp/` | the network, trusted |
@@ -190,15 +191,21 @@ section of `Wandler/Examples/DocsSnapServer.lean`. For the clock, read `Wandler/
 ## Limits
 
 The HTTP is a subset of HTTP/1.1, and of HTTP/1.0 without `Connection: keep-alive`: the body of a
-request has a `Content-Length` or is chunked, and chunk extensions, trailer fields, any other
-`Transfer-Encoding`, `CONNECT` and hosts in brackets (IPv6 addresses, in `Host` or in the target)
-get a 400. `Supported` in `Wandler/Http/Supported.lean` lists every valid request that is refused.
-Handlers cannot stream a response, and `Content-Length` and `Connection` are the server's to write.
-The names of the fields that a handler adds are kept and sent in lower case. A `Mux` answers 405 to
-a `HEAD` request where there is only a route for `GET`. The server disconnects a client that sends
-nothing for a minute, takes more than five minutes to send a request, or takes no data of a response
-for a minute. These limits are fixed (`tcp/internal/limit/`). There is no limit on the number of
-connections. All theorems are about safety: a server that never answers satisfies them.
+request has a `Content-Length` or is chunked, and any other `Transfer-Encoding` and `CONNECT` get a
+400. Chunk extensions and trailer fields are checked and dropped: a handler does not see them. A
+chunked body has at most 1 MiB of data and 1 MiB of everything else. `Supported` in
+`Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers cannot stream a
+response, and `Content-Length` and `Connection` are the server's to write. The names of the fields
+that a handler adds are kept and sent in lower case. A `Mux` answers 405 to a `HEAD` request where
+there is only a route for `GET`.
+
+The server disconnects a client that sends nothing for a minute, or takes no data of a response for
+a minute, or has not sent a whole request five minutes after it connected or after the response
+before. It serves 1000 connections at once, and other clients wait until one of them ends, so 1000
+clients that send nothing can keep others waiting for a minute. These limits are constants, in
+`wandler.go` and `tcp/internal/limit/`. All theorems are about safety: a server that never answers
+satisfies them. So they hold whatever the limits are, and none says that the server keeps them;
+tests do.
 
 To stop a server, call `tcp.CloseListener`. `Serve` then closes the connections that wait for a
 request, answers the requests that have begun to arrive, and returns. The limits above hold for the
