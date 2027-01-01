@@ -338,7 +338,7 @@ theorem wp_h2Conn_part (p st w : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
   subst isAnswer
   iNamed Hafter
   wp_auto
-  wp_apply wp_bytes_to_string $$ Hbody as -
+  wp_apply wp_ResponseWriter_take $$ Hbody as Hbody
   -- the handler gives the rest
   iunfold ownSerial at Hserial
   icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
@@ -382,11 +382,8 @@ theorem wp_h2Conn_part (p st w : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
   | true =>
     simp only [↓reduceIte]
     iframe Hafter Hbegun
-    iexists fields, slice.nil
+    iexists fields
     iframe
-    isplitl []
-    · iapply ownSlice_nil
-    · iapply ownSliceCap_nil
 
 /-! ## The link -/
 
@@ -609,8 +606,8 @@ theorem wp_h2Link_wait (mu : internal.sync.LockNames) (l s conn p reader jobs en
 /-! ## The handler gives a part, and waits -/
 
 omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] go_gctx names in
-theorem sum_small (sent rest : Nat) (sentSmall : sent < 2 ^ 63) (restSmall : rest < 2 ^ 63) :
-    decide (uint.Z (W64 (2 ^ 63 : Int)) ≤ uint.Z (W64 (sent : Int) + W64 (rest : Int))) =
+theorem sum_small (sent rest : Nat) (sentSmall : sent < 2 ^ 63) (restSmall : rest < 2 ^ 64) :
+    decide (uint.Z (W64 (2 ^ 63 : Int) - W64 (sent : Int)) ≤ uint.Z (W64 (rest : Int))) =
       decide (2 ^ 63 ≤ sent + rest) := decide_eq_decide.2 (by word)
 
 /-- The stream is as far as the handler knows. -/
@@ -778,12 +775,11 @@ theorem wp_h2Link_sendPart (mu : internal.sync.LockNames) (l s conn p reader job
   wp_auto
   iunfold ownWriterAfter at Hw
   iNamed Hw
-  ihave %Hlen := ownSlice_len $$ Hbody
-  wp_auto
-  rw [keeps.sent, show body.len = W64 (rest.length : Int) by word]
+  wp_apply wp_ResponseWriter_size $$ Hbody as ⟨Hbody, %Hlen⟩
+  rw [keeps.sent]
   have sentSmall := keeps.sentSmall
   rw [show W64 9223372036854775808 = W64 (2 ^ 63 : Int) from rfl,
-    sum_small kept.sent rest.length sentSmall (by word)]
+    sum_small kept.sent rest.length sentSmall Hlen]
   by_cases tooMuch : 2 ^ 63 ≤ kept.sent + rest.length
   · rw [decide_true_of tooMuch]
     wp_auto
@@ -810,9 +806,9 @@ theorem wp_h2Link_sendPart (mu : internal.sync.LockNames) (l s conn p reader job
   iNamed Hnext
   wp_auto
   ihave Hw : (ownWriterAfter true w { response with body := rest } : IProp GF)
-    $$ [Hstatus HfieldsAt HbodyAt Hflushed Hfields HfieldsCap Hbody HbodyCap]
+    $$ [Hstatus HfieldsAt Hflushed Hfields HfieldsCap Hbody]
   · unfold ownWriterAfter
-    iexists fields, body
+    iexists fields
     iframe
   -- How far the handler is with its response, and the stream.
   icases ownProgress_turn config C c heard v kept isActive job mine share request response before
@@ -1300,7 +1296,7 @@ theorem wp_ResponseWriter_Flush_http2 (mu : internal.sync.LockNames)
     isplitr
     · ipureintro; exact whole
     isplitr [Hbegun Hlost Hturn]
-    · iexists fields, body
+    · iexists fields
       iframe
     unfold partsTaken
     dsimp only
@@ -1316,10 +1312,10 @@ theorem wp_ResponseWriter_Flush_http2 (mu : internal.sync.LockNames)
     wp_auto
     wp_apply wp_h2Link_flush config C γ c R total mu l s conn p reader jobs ended maxBlock _ w
       stream headOnly request share v valid hasBody notHead begun ended' before rest whole isNone
-      $$ [$Hinv $Hlink $HisJob $Hhanded Hstatus HfieldsAt HbodyAt Hflushed Hfields HfieldsCap
-        Hbody HbodyCap $Hbegun $Hlost $Hturn $Howed] as %ok Hafter
+      $$ [$Hinv $Hlink $HisJob $Hhanded Hstatus HfieldsAt Hflushed Hfields HfieldsCap
+        Hbody $Hbegun $Hlost $Hturn $Howed] as %ok Hafter
     · unfold ownWriterAfter
-      iexists fields, body
+      iexists fields
       iframe
     iapply HΦ $$ %ok
     cases ok with
@@ -1366,12 +1362,12 @@ theorem wp_h2Conn_end (p st w : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Ke
   unfold maxSent sending
   unfold ownWriterAfter
   iNamed Hw
-  ihave %Hlen := ownSlice_len $$ Hbody
   wp_auto
-  rw [keeps.sent, show body.len = W64 (rest.length : Int) by word]
+  wp_apply wp_ResponseWriter_size $$ Hbody as ⟨Hbody, %Hlen⟩
+  rw [keeps.sent]
   have sentSmall := keeps.sentSmall
   rw [show W64 9223372036854775808 = W64 (2 ^ 63 : Int) from rfl,
-    sum_small kept.sent rest.length sentSmall (by word)]
+    sum_small kept.sent rest.length sentSmall Hlen]
   by_cases tooMuch : 2 ^ 63 ≤ kept.sent + rest.length
   · rw [decide_true_of tooMuch]
     wp_auto
@@ -1387,7 +1383,7 @@ theorem wp_h2Conn_end (p st w : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Ke
       iexact Hafter
   rw [decide_false_of tooMuch]
   wp_auto
-  wp_apply wp_bytes_to_string $$ Hbody as -
+  wp_apply wp_ResponseWriter_content $$ Hbody as -
   iunfold ownSerial at Hserial
   icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
   have isResponse : ({ response.onWire request.method with body := before ++ rest } : Response) =

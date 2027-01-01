@@ -361,7 +361,7 @@ func (p *h2Conn) deliver(job *h2Job, w *ResponseWriter, returned bool) bool {
 		}
 		return p.advance()
 	}
-	if !p.respond(st, w.status, w.fields, string(w.body), job.headOnly) {
+	if !p.respond(st, w.status, w.fields, w.content(), job.headOnly) {
 		return false
 	}
 	return p.advance()

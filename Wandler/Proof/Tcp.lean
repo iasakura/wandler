@@ -65,16 +65,17 @@ theorem wp_Accept (limits : Limits) (C : StreamContract GF) (γ : GName) (l max 
     simp only [↓reduceIte]
     iexact Hc
 
-theorem wp_Read (limits : Limits) (C : StreamContract GF) (γ : GName) (c max : w64)
-    (rs ss : Bytes) :
-    {{ httpInvAt limits γ C ∗ ownConn γ (tcpConn GF c) rs ss }}
-      (App (App (Val (@! tcp.Read)) (Val #c)) (Val #max))
-    {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
-        if ok then ownConn γ (tcpConn GF c) (rs ++ d) ss ∗
-          [∗list] k ↦ m ∈ newRequests limits rs d,
-            C.given ⟨tcpConn GF c, (requests limits rs).length + k⟩ m
-        else ownConn γ (tcpConn GF c) rs ss }} := by
-  wp_start as ⟨#Hinv, Hc⟩
+/-- The operation `Read` of the model, which `tcp.Read` and `tcp.ReadFull` are. -/
+theorem wp_readOp (limits : Limits) (C : StreamContract GF) (γ : GName) (c max : w64)
+    (rs ss : Bytes) (Φ : val → IProp GF) :
+    ⊢ httpInvAt limits γ C -∗ ownConn γ (tcpConn GF c) rs ss -∗
+      (∀ (d : GoString) (ok : Bool),
+        (if ok then ownConn γ (tcpConn GF c) (rs ++ d) ss ∗
+            [∗list] k ↦ m ∈ newRequests limits rs d,
+              C.given ⟨tcpConn GF c, (requests limits rs).length + k⟩ m
+          else ownConn γ (tcpConn GF c) rs ss) -∗ Φ (PairV #d #ok)) -∗
+      WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) {{ Φ }} := by
+  iintro #Hinv Hc HΦ
   iapply wp_httpRead limits C γ c max rs ss Φ $$ Hinv Hc
   isplit
   · iintro Hc
@@ -110,20 +111,22 @@ theorem wp_SetIdleTimeout (c seconds : w64) :
   itrivial
 
 /-- `d` is a piece of the bytes `a ++ d ++ b` of a response, and the whole of it if `a` and `b` are
-empty. What is owed for the response is taken with the last piece. -/
-theorem wp_Write (limits : Limits) (C : StreamContract GF) (γ : GName) (c : w64)
+empty. What is owed for the response is taken with the last piece. This is the operation `Write` of
+the model, which `tcp.Write` and `tcp.WriteParts` are. -/
+theorem wp_writeOp (limits : Limits) (C : StreamContract GF) (γ : GName) (c : w64)
     (rs buf ss a d b : Bytes) (n : Nat) (told : Bool) (m : Except Refusal Wandler.Request)
     (v : Response) (ended : Bool) (last : b = [] → ended = true)
     (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v (a ++ d ++ b))
-    (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m) :
-    {{ httpInvAt limits γ C ∗ ownConn γ (tcpConn GF c) rs (ss ++ a) ∗
-        C.owed ⟨tcpConn GF c, n⟩ v ended m }}
-      (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(d : GoString)))
-    {{ (ok : Bool), RET #ok;
-        if ok then ownConn γ (tcpConn GF c) rs (ss ++ a ++ d) ∗
-          (⌜b = []⌝ ∨ C.owed ⟨tcpConn GF c, n⟩ v ended m)
-        else True }} := by
-  wp_start as ⟨#Hinv, Hc, Howed⟩
+    (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m)
+    (Φ : val → IProp GF) :
+    ⊢ httpInvAt limits γ C -∗ ownConn γ (tcpConn GF c) rs (ss ++ a) -∗
+      C.owed ⟨tcpConn GF c, n⟩ v ended m -∗
+      (∀ ok : Bool,
+        (if ok then ownConn γ (tcpConn GF c) rs (ss ++ a ++ d) ∗
+            (⌜b = []⌝ ∨ C.owed ⟨tcpConn GF c, n⟩ v ended m)
+          else True) -∗ Φ #ok) -∗
+      WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(d : GoString)))) {{ Φ }} := by
+  iintro #Hinv Hc Howed HΦ
   iapply wp_httpSend limits C γ c rs buf ss a d b n told m v ended last hss hr hm hbuf Φ
     $$ Hinv Hc Howed
   isplit

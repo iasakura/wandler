@@ -389,17 +389,20 @@ theorem wp_renderHead (now : Nat) (v : Response) (fields : GoSlice) (dqf : DFrac
     iframe
     ipureintro; simp [Hsplit]
 
-theorem wp_renderResponse (now : Nat) (v : Response) (fields body : GoSlice) (dqf dqb : DFrac)
-    (closing headOnly : Bool)
-    (hv : v.status < 2 ^ 64) :
-    {{ (fields ↦*{dqf} v.fields.map Wandler.Field.toGo ∗ body ↦*{dqb} v.body : IProp GF) }}
+/-- `renderResponse` returns the bytes of the response `v` in two parts, `head` and `body`. -/
+theorem wp_renderResponse (now : Nat) (v : Response) (fields : GoSlice) (dqf : DFrac)
+    (closing headOnly : Bool) (hv : v.status < 2 ^ 64) :
+    {{ (fields ↦*{dqf} v.fields.map Wandler.Field.toGo : IProp GF) }}
       (App (App (App (App (App (App (Val (@! renderResponse)) (Val #(W64 (v.status : Int))))
-        (Val #fields)) (Val #body)) (Val #closing)) (Val #headOnly)) (Val #(Wandler.dateLine now)))
-    {{ RET #(v.render now closing headOnly);
-        fields ↦*{dqf} v.fields.map Wandler.Field.toGo ∗ body ↦*{dqb} v.body }} := by
-  wp_start as ⟨Hs, Hbody⟩
-  ihave %Hbodylen := ownSlice_len $$ Hbody
+        (Val #fields)) (Val #(v.body : GoString))) (Val #closing)) (Val #headOnly))
+        (Val #(Wandler.dateLine now)))
+    {{ (head body : GoString), RET (PairV #head #body);
+        ⌜head ++ body = v.render now closing headOnly⌝ ∗
+        fields ↦*{dqf} v.fields.map Wandler.Field.toGo }} := by
+  wp_start as Hs
   have Hno := noBody_eq v hv
+  have Hend : ascii "\r\n\r\n" = go!"\r\n\r\n" := by decide
+  have Hsize : ascii "\r\nContent-Length: " = go!"\r\nContent-Length: " := by decide
   wp_auto
   wp_apply wp_noBody
   rw [Hno]
@@ -408,44 +411,49 @@ theorem wp_renderResponse (now : Nat) (v : Response) (fields body : GoSlice) (dq
   | true =>
     wp_auto
     wp_apply wp_renderHead now v fields dqf (go!"") closing hv $$ Hs as Hs
-    rw [show ascii "\r\n\r\n" = go!"\r\n\r\n" by decide,
-      ite_eq_right (show ¬ v.hasLength headOnly = true by simp [Response.hasLength, Hb]),
-      Bool.true_or, ite_eq_left rfl, List.append_nil]
-    iapply HΦ $$ [$Hs $Hbody]
+    iapply HΦ $$ %_ %_
+    iframe Hs
+    ipureintro
+    rw [Hend, ite_eq_right (show ¬ v.hasLength headOnly = true by simp [Response.hasLength, Hb]),
+      Bool.true_or, ite_eq_left rfl]
   | false =>
     cases headOnly with
     | true =>
       wp_auto
+      wp_apply github_com.mit_pdos.perennial.goose.model.strings.wp_string_len as %Hlen
       by_cases Hempty : v.body = []
-      · rw [decide_eq_true (show body.len = W64 0 by rw [Hempty] at Hbodylen; simp at Hbodylen; word)]
+      · rw [decide_eq_true (show W64 (v.body.length : Int) = W64 0 by rw [Hempty]; rfl)]
         wp_auto
         wp_apply wp_renderHead now v fields dqf (go!"") closing hv $$ Hs as Hs
-        rw [show ascii "\r\n\r\n" = go!"\r\n\r\n" by decide,
-          ite_eq_right (show ¬ v.hasLength true = true by simp [Response.hasLength, Hempty]),
-          Bool.or_true, ite_eq_left rfl, List.append_nil]
-        iapply HΦ $$ [$Hs $Hbody]
-      · rw [decide_eq_false (show ¬ body.len = W64 0 by
-          intro h; exact Hempty (List.length_eq_zero_iff.1 (by rw [h] at Hbodylen; word)))]
+        iapply HΦ $$ %_ %_
+        iframe Hs
+        ipureintro
+        rw [Hend, ite_eq_right (show ¬ v.hasLength true = true by simp [Response.hasLength, Hempty]),
+          Bool.or_true, ite_eq_left rfl]
+      · rw [decide_eq_false (show ¬ W64 (v.body.length : Int) = W64 0 by
+          intro h; exact Hempty (List.length_eq_zero_iff.1 (by word)))]
         wp_auto
+        wp_apply github_com.mit_pdos.perennial.goose.model.strings.wp_string_len as -
         wp_apply wp_decimal
-        rw [show uint.nat body.len = List.length v.body by word]
+        rw [show uint.nat (W64 (v.body.length : Int)) = v.body.length by word]
         wp_apply wp_renderHead now v fields dqf _ closing hv $$ Hs as Hs
-        rw [show ascii "\r\n\r\n" = go!"\r\n\r\n" by decide,
-          show ascii "\r\nContent-Length: " = go!"\r\nContent-Length: " by decide,
+        iapply HΦ $$ %_ %_
+        iframe Hs
+        ipureintro
+        rw [Hend, Hsize,
           ite_eq_left (show v.hasLength true = true by simp [Response.hasLength, Hb, Hempty]),
-          Bool.or_true, ite_eq_left rfl, List.append_nil]
-        iapply HΦ $$ [$Hs $Hbody]
+          Bool.or_true, ite_eq_left rfl]
     | false =>
       wp_auto
+      wp_apply github_com.mit_pdos.perennial.goose.model.strings.wp_string_len as %Hlen
       wp_apply wp_decimal
-      rw [show uint.nat body.len = List.length v.body by word]
+      rw [show uint.nat (W64 (v.body.length : Int)) = v.body.length by word]
       wp_apply wp_renderHead now v fields dqf _ closing hv $$ Hs as Hs
-      wp_apply wp_bytes_to_string $$ Hbody as Hbody
-      rw [show ascii "\r\n\r\n" = go!"\r\n\r\n" by decide,
-        show ascii "\r\nContent-Length: " = go!"\r\nContent-Length: " by decide,
-        ite_eq_left (show v.hasLength false = true by simp [Response.hasLength, Hb]),
+      iapply HΦ $$ %_ %_
+      iframe Hs
+      ipureintro
+      rw [Hend, Hsize, ite_eq_left (show v.hasLength false = true by simp [Response.hasLength, Hb]),
         Bool.false_or, ite_eq_right (by decide)]
-      iapply HΦ $$ [$Hs $Hbody]
 
 omit [GooseSemantics] [GooseInterp] in
 /-- The slice `digits[k : k+1]` of `hexDigits`. -/

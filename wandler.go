@@ -64,9 +64,12 @@ func (r *Request) Cookie(name string) string {
 
 // A ResponseWriter collects the response to one request.
 type ResponseWriter struct {
-	status  uint64
-	fields  []Field
-	body    []byte          // what was written and not sent
+	status uint64
+	fields []Field
+	// first and then body are what was written and not sent. first is the string of the first Write, as the
+	// handler gave it. So a body that is written at once is not copied.
+	first   string
+	body    []byte
 	flushed bool            // the handler has called Flush
 	stream  *responseStream // where Flush sends parts of the response, or nil if it cannot
 	link    *h2Link         // the same on a connection of HTTP/2, for the request job
@@ -119,10 +122,32 @@ func ValidHeader(name string, value string) bool {
 
 // Write appends p to the body. The body is not sent if the status is 204 or 304.
 func (w *ResponseWriter) Write(p string) {
+	if w.first == "" && len(w.body) == 0 {
+		w.first = p
+		return
+	}
 	w.body = append(w.body, p...)
 }
 
-// readSize is the most Serve reads at once.
+// size returns the length of what was written and not sent.
+func (w *ResponseWriter) size() uint64 {
+	return uint64(len(w.first)) + uint64(len(w.body))
+}
+
+// content returns what was written and not sent. It is the string of Write itself if there was one only.
+func (w *ResponseWriter) content() string {
+	return w.first + string(w.body)
+}
+
+// take is content for a caller that sends it: w does not have it any more.
+func (w *ResponseWriter) take() string {
+	content := w.content()
+	w.first = ""
+	w.body = nil
+	return content
+}
+
+// readSize is the most Serve reads at once, unless it knows that more of a body is coming.
 const readSize uint64 = 16384
 
 // Serve answers the requests that arrive on the connections to l, until l is closed
@@ -178,6 +203,15 @@ func (s *server) serveRequests(c *conn, h Handler, config Config, reader *reques
 					break
 				}
 			}
+			missing := reader.missing()
+			if missing > readSize {
+				data, ok := tcp.ReadFull(c.number, missing)
+				if !ok {
+					break
+				}
+				reader.add(data)
+				continue
+			}
 			data, ok := s.read(c, reader.isEmpty())
 			if !ok {
 				break
@@ -188,8 +222,8 @@ func (s *server) serveRequests(c *conn, h Handler, config Config, reader *reques
 		if verdict != complete {
 			e := refusedEntry(config.Log, "")
 			text := refusal(verdict)
-			sent := tcp.Write(c.number, renderResponse(verdict, nil, []byte(text), true, false,
-				dates.at(unixTime())))
+			head, body := renderResponse(verdict, nil, text, true, false, dates.at(unixTime()))
+			sent := tcp.WriteParts(c.number, head, body, "")
 			conclude(config.Log, e, verdict, sentBytes(sent, verdict, uint64(len(text)), false), !sent)
 			break
 		}
@@ -217,15 +251,15 @@ func (s *server) serveRequests(c *conn, h Handler, config Config, reader *reques
 		}
 		if !returned {
 			text := "Internal Server Error\n"
-			sent := tcp.Write(c.number, renderResponse(500, nil, []byte(text), true, headOnly,
-				dates.at(unixTime())))
+			head, body := renderResponse(500, nil, text, true, headOnly, dates.at(unixTime()))
+			sent := tcp.WriteParts(c.number, head, body, "")
 			conclude(config.Log, e, 500, sentBytes(sent, 500, uint64(len(text)), headOnly), !sent)
 			break
 		}
 		closing = closing || s.isStopping()
-		response := renderResponse(w.status, w.fields, w.body, closing, headOnly, dates.at(unixTime()))
-		sent := tcp.Write(c.number, response)
-		conclude(config.Log, e, w.status, sentBytes(sent, w.status, uint64(len(w.body)), headOnly), !sent)
+		head, body := renderResponse(w.status, w.fields, w.content(), closing, headOnly, dates.at(unixTime()))
+		sent := tcp.WriteParts(c.number, head, body, "")
+		conclude(config.Log, e, w.status, sentBytes(sent, w.status, w.size(), headOnly), !sent)
 		if !sent || closing {
 			break
 		}
