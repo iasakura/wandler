@@ -7,8 +7,8 @@ invariant (`httpInv`, `Wandler/Framework/Contract.lean`), and the specs below ar
 atomic: they borrow it for one step. They also hand over the later credit of that step, to strip
 the later of what comes out of the invariant with it.
 
-`tcpRun` is the run of the server that a proof is about, and `tcpConn c` the connection that this
-run knows by the number `c`.
+`tcpRun` is the run of the server that a proof is about: one node, between two of its crashes.
+`tcpConn c` is the connection that this run knows by the number `c`.
 -/
 module
 
@@ -26,24 +26,34 @@ namespace Wandler
 
 open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
 
-instance conn_countable : Pos.Countable Conn :=
-  .ofInjective (fun c => Pos.Countable.encode (c.run, c.number)) fun c d h => by
-    have h := Pos.encode_inj h
-    cases c; cases d; cases h; rfl
+def Conn.repr' (c : Conn) : (Nat × Nat) × w64 := ((c.run.node, c.run.starts), c.number)
 
-def NetEvent.repr' :
-    NetEvent → ((Nat × w64) ⊕ ((Nat × w64) × Bytes)) ⊕ (((Nat × w64) × Bytes) ⊕ (Nat × w64))
-  | .accept c => .inl (.inl (c.run, c.number))
-  | .recv c d => .inl (.inr ((c.run, c.number), d))
-  | .send c d => .inr (.inl ((c.run, c.number), d))
-  | .close c => .inr (.inr (c.run, c.number))
+theorem Conn.repr'_inj {c d : Conn} (h : c.repr' = d.repr') : c = d := by
+  obtain ⟨⟨_, _⟩, _⟩ := c
+  obtain ⟨⟨_, _⟩, _⟩ := d
+  cases h; rfl
+
+instance conn_countable : Pos.Countable Conn :=
+  .ofInjective (fun c => Pos.Countable.encode c.repr') fun _ _ h =>
+    Conn.repr'_inj (Pos.encode_inj h)
+
+def NetEvent.repr' : NetEvent →
+    (((Nat × Nat) × w64) ⊕ (((Nat × Nat) × w64) × Bytes)) ⊕
+      ((((Nat × Nat) × w64) × Bytes) ⊕ ((Nat × Nat) × w64))
+  | .accept c => .inl (.inl c.repr')
+  | .recv c d => .inl (.inr (c.repr', d))
+  | .send c d => .inr (.inl (c.repr', d))
+  | .close c => .inr (.inr c.repr')
 
 instance netEvent_countable : Pos.Countable NetEvent :=
   .ofInjective (fun e => Pos.Countable.encode e.repr') fun a b h => by
     have h := Pos.encode_inj h
-    rcases a with ⟨⟨_, _⟩⟩ | ⟨⟨_, _⟩, _⟩ | ⟨⟨_, _⟩, _⟩ | ⟨⟨_, _⟩⟩ <;>
-      rcases b with ⟨⟨_, _⟩⟩ | ⟨⟨_, _⟩, _⟩ | ⟨⟨_, _⟩, _⟩ | ⟨⟨_, _⟩⟩ <;>
-      simp_all [NetEvent.repr']
+    cases a <;> cases b <;> simp only [NetEvent.repr', Sum.inl.injEq, Sum.inr.injEq,
+      Prod.mk.injEq, reduceCtorEq] at h
+    · rw [Conn.repr'_inj h]
+    · rw [Conn.repr'_inj h.1, h.2]
+    · rw [Conn.repr'_inj h.1, h.2]
+    · rw [Conn.repr'_inj h]
 
 /-! ## Ghost state -/
 
@@ -54,7 +64,7 @@ structure TcpGS (GF : BundledGFunctors) where
 
 /-- What a run of the server knows of the network: which run it is. -/
 structure TcpRunGS where
-  run : Nat
+  run : Run
 
 section ghost
 variable {GF : BundledGFunctors}
@@ -111,21 +121,21 @@ instance tcp_init_compat : ExtInitCompat tcpExt where
   initgP_of_init _ _ := trivial
   initP_of_init _ _ _ := trivial
 
-theorem tcp_local_crash (GF : BundledGFunctors) (hL : TcpRunGS) (run : Nat) :
+theorem tcp_local_crash (GF : BundledGFunctors) (hL : TcpRunGS) (run : Run) :
     ⊢@{IProp GF} iprop(⌜hL.run = run⌝) ==∗
-      ∃ hL' : TcpRunGS, iprop(⌜hL'.run = run + 1⌝) ∗ iprop(⌜hL'.run = hL.run + 1⌝) := by
+      ∃ hL' : TcpRunGS, iprop(⌜hL'.run = run.next⌝) ∗ iprop(⌜hL'.run = hL.run.next⌝) := by
   iintro %Hrun
   imodintro
-  iexists (⟨run + 1⟩ : TcpRunGS)
+  iexists (⟨run.next⟩ : TcpRunGS)
   isplit
   · ipureintro; rfl
-  · ipureintro; exact congrArg (· + 1) Hrun.symm
+  · ipureintro; rw [Hrun]
 
-/-- After a crash the server is in its next run. The history is as it was. -/
+/-- After a crash the node is in its next run. The history is as it was. -/
 instance tcp_crash_interp : ExtCrashInterp tcpExt where
-  crashStart hL hL' := iprop(⌜hL'.run = hL.run + 1⌝)
+  crashStart hL hL' := iprop(⌜hL'.run = hL.run.next⌝)
   local_crash GF _ hL run run' crashed := by
-    obtain rfl : run' = run + 1 := crashed
+    obtain rfl : run' = Run.next run := crashed
     exact tcp_local_crash GF hL run
 
 /-! ## Specs -/
@@ -141,13 +151,13 @@ abbrev tcpHist (h : List NetEvent) : IProp GF := tcpHalf (extGlobalGS tcpExt) h
 
 variable (GF) in
 /-- The run of the server that the proof is about. -/
-abbrev tcpRun : Nat := (extLocalGS (GF := GF) tcpExt).run
+abbrev tcpRun : Run := (extLocalGS (GF := GF) tcpExt).run
 
 variable (GF) in
 /-- The connection that this run of the server knows by the number `c`. -/
 abbrev tcpConn (c : w64) : Conn := ⟨tcpRun GF, c⟩
 
-theorem tcp_local_ctx_eq (run : Nat) :
+theorem tcp_local_ctx_eq (run : Run) :
     ExtInterp.localCtx (E := tcpExt) (GF := GF) (extLocalGS tcpExt) run ⊣⊢
       ⌜tcpRun GF = run⌝ := .rfl
 

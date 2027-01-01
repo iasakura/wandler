@@ -1,0 +1,120 @@
+/-
+Several processes of the program `cmd/docsdb/main.go` that use one database.
+
+The theorems of `Wandler/Examples/DocsDbServer.lean` are about one process. These are about any
+number of them, the nodes, which all use one database, and each of which may crash and start again
+at any time (`DbNodesExecution`, Wandler/Kv/Nodes.lean). They do not mention Iris, and hold
+whatever the database `store` holds when the nodes first start. The history is that of all the
+nodes and all their runs together, in the order in which things happened:
+
+* `nodes_correct`: the HTTP history is well-formed and in the order of HTTP/1.1, and it is one that
+  the model produces. The model is that of one server: a client cannot tell several nodes from one.
+* `nodes_safe`: no thread of any node panics or gets stuck.
+* `nodes_content_needs_login`: a response that shows the content of a document leaves only after
+  a request with the password of one of its readers arrived, at the same node or at another.
+* `nodes_logout_works`: after a logout at one node, a GET request with the token does not succeed
+  at any node.
+
+The proof about the program is the one for one process (`wp_program`): it uses only what all nodes
+share.
+-/
+module
+
+public import Wandler.Kv.Nodes
+public import Wandler.Examples.DocsDbServer
+
+@[expose] public section
+
+noncomputable section
+
+namespace Perennial
+
+open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
+
+namespace github_com.iasakura.wandler.cmd.docsdb
+
+section executions
+attribute [local instance] dbExts dbExtsSemantics dbExtsInterp dbExts_hasTcp dbExts_hasKv
+  dbExtsCrashInterp
+
+variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumptions]
+  {store : KvStore} {history : List NetEvent} {system : DistCfg}
+
+theorem nodes_adequate (execution : DbNodesExecution program store history system) :
+    (Wf (httpOf Limits.default history) ∧
+      (docsApp store).ProducesOnWire (httpOf Limits.default history)) ∧
+      ∀ (node : Nat) (threads : List Expr) (σ : state),
+        system.nodes[node]? = some (threads, σ) →
+        ∀ thread ∈ threads,
+          RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread := by
+  refine (docsApp store).adequacy_database_nodes Limits.default program store
+    (Docs.Stores (Docs.settingsOf store)) (Docs.stores_stateOf store)
+    (fun {hG} names sameContext => ?_) execution
+  obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
+  cases sameContext
+  letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
+  exact wp_program store names
+
+/-- What clients see of all the nodes together is what the framework promises to every application
+(`Wf`), the order of HTTP/1.1 (`InOrder`) and what the model allows (`App.ProducesOnWire`), for
+the passwords, documents, readers and sessions that the database holds when the nodes first
+start. -/
+theorem nodes_correct (execution : DbNodesExecution program store history system) :
+    Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧
+      (docsApp store).ProducesOnWire (httpOf Limits.default history) :=
+  ⟨(nodes_adequate execution).1.1, inOrder_httpOf Limits.default history,
+    (nodes_adequate execution).1.2⟩
+
+/-- No thread of any node has panicked, and none is stuck. -/
+theorem nodes_safe (execution : DbNodesExecution program store history system)
+    {node : Nat} {threads : List Expr} {σ : state}
+    (at_node : system.nodes[node]? = some (threads, σ)) :
+    ∀ thread ∈ threads, RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread :=
+  (nodes_adequate execution).2 node threads σ at_node
+
+/-- Before a response shows the content of a document, a request arrived, at the same node or at
+another, that logs in, with the password that the database had for them, a user whom the database
+named as a reader of the document. The database had no session when the nodes first started. The
+response to a `HEAD` request shows nothing: it has no body. -/
+theorem nodes_content_needs_login (execution : DbNodesExecution program store history system)
+    (noSessions : ∀ token : Docs.Token, store !! (ascii "sessions", token) = none)
+    {before after : List Event} {requestId : ReqId} {response : Response}
+    (sent : httpOf Limits.default history = before ++ .resp requestId response :: after)
+    (notFixed : response.body ∉ Docs.fixedBodies) (notRefused : ∀ why, response ≠ .refusal why)
+    (notHead : response.body = [] → ∀ request : Wandler.Request,
+      .req requestId request ∈ before → request.method ≠ ascii "HEAD") :
+    ∃ doc : Docs.DocName, response.body = (store !! (ascii "contents", doc)).getD [] ∧
+      ∃ (loginId : ReqId) (login : Wandler.Request) (user : Docs.UserName)
+        (password : Docs.Password),
+        (store !! (ascii "readers/" ++ doc, user)).isSome ∧
+        store !! (ascii "passwords", user) = some password ∧
+        .req loginId login ∈ before ∧
+        login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user] ∧
+        login.body = password := by
+  obtain ⟨⟨_, produces⟩, -⟩ := nodes_adequate execution
+  rw [sent] at produces
+  exact content_needs_login_of_produces noSessions produces notFixed notRefused notHead
+
+/-- Once the response to a logout has left a node, a GET request that arrives later with the same
+token does not succeed, at that node or at another, in the same run or in a later one. -/
+theorem nodes_logout_works (execution : DbNodesExecution program store history system)
+    {beforeResponse between afterArrival later : List Event}
+    {logoutId getId : ReqId} {logout get : Wandler.Request} {loggedOut response : Response}
+    (order : httpOf Limits.default history = beforeResponse ++ .resp logoutId loggedOut ::
+      (between ++
+      .req getId get :: (afterArrival ++ .resp getId response :: later)))
+    (asked : .req logoutId logout ∈ beforeResponse)
+    (isLogout : logout.method = ascii "POST" ∧ logout.pathSegments = some [ascii "logout"])
+    (succeeded : loggedOut.status = 200)
+    (isGet : get.method = ascii "GET")
+    (sameToken : get.cookie (ascii "token") = logout.cookie (ascii "token")) :
+    response.status ≠ 200 := by
+  obtain ⟨⟨wf, produces⟩, -⟩ := nodes_adequate execution
+  rw [order] at wf produces
+  exact Docs.no_get_after_logout_onWire produces wf asked isLogout succeeded isGet sameToken
+
+end executions
+
+end github_com.iasakura.wandler.cmd.docsdb
+
+end Perennial

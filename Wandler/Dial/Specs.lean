@@ -96,11 +96,11 @@ instance dial_init_compat : ExtInitCompat dialExt where
   initgP_of_init _ _ := trivial
   initP_of_init _ _ _ := trivial
 
-/-- After a crash the server is in its next run. The history is as it was. -/
+/-- After a crash the node is in its next run. The history is as it was. -/
 instance dial_crash_interp : ExtCrashInterp dialExt where
-  crashStart hL hL' := iprop(⌜hL'.run = hL.run + 1⌝)
+  crashStart hL hL' := iprop(⌜hL'.run = hL.run.next⌝)
   local_crash GF _ hL run run' crashed := by
-    obtain rfl : run' = run + 1 := crashed
+    obtain rfl : run' = Run.next run := crashed
     exact tcp_local_crash GF hL run
 
 /-! ## Specs -/
@@ -116,13 +116,13 @@ abbrev dialHist (h : List DialEvent) : IProp GF := dialHalf (extGlobalGS dialExt
 
 variable (GF) in
 /-- The run of the server that the proof is about, as this history counts them. -/
-abbrev dialRun : Nat := (extLocalGS (GF := GF) dialExt).run
+abbrev dialRun : Run := (extLocalGS (GF := GF) dialExt).run
 
 variable (GF) in
 /-- The connection of this history that this run of the server knows by the number `c`. -/
 abbrev dialConn (c : w64) : Conn := ⟨dialRun GF, c⟩
 
-theorem dial_local_ctx_eq (run : Nat) :
+theorem dial_local_ctx_eq (run : Run) :
     ExtInterp.localCtx (E := dialExt) (GF := GF) (extLocalGS dialExt) run ⊣⊢
       ⌜dialRun GF = run⌝ := .rfl
 
