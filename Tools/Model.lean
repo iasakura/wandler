@@ -10,6 +10,10 @@ It reads one query per line, with byte strings in hex, and answers each on one l
 * `render <now> <status> <name>:<value>,... <body> <closing> <head>`: `invalid` if a handler may not
   give the response, or its bytes at the time `<now>`, in answer to a `HEAD` request if `<head>` is
   `true`
+* `answer <method> <bytes>`: `none`, or `some <status> <name>:<value>,... <body>`: the response to a
+  request with this method, in what came back on a connection (`readAnswer`)
+* `ask <address> <method> <target> <name>:<value>,... <body>`: `invalid` if a program may not send this
+  request to the server at the address, or its bytes
 * `segments <target>`: `none`, or `some <segment>,...`
 * `query <target>` and `form <Content-Type> <body>`: `none`, or `some <name>:<value>,...`
 * `route <method>:<pattern>,... <method> <target>`: `invalid` if a `Mux` may not have these routes, or
@@ -35,6 +39,7 @@ It reads one query per line, with byte strings in hex, and answers each on one l
   `bad <connection> <stream> <status>`, `resp <connection> <stream> <status> <name>:<value>,... <body>`,
   and `junk <connection>` if the server has sent what it may not send
 -/
+import Wandler.Http.Answer
 import Wandler.Http.Message
 import Wandler.Http.H2.DatedSection
 import Wandler.Http.H2.Run
@@ -198,10 +203,27 @@ where
     | none | some 0 => byDefault
     | some n => n
 
+/-- `readAnswer`. -/
+def answerAnswer (method received : Bytes) : String :=
+  match readAnswer method received with
+  | none => "none"
+  | some response =>
+    s!"some {response.status} {writeFields response.fields} {toHex response.body}"
+
+/-- `Request.asSent`, as bytes. -/
+def answerAsk (address : Bytes) (request : Request) : String :=
+  if request.Askable address then toHex (request.asSent address).bytes else "invalid"
+
 def answer (line : String) : String :=
   let words := line.splitOn " "
   if ["segments", "query", "form"].contains (words.headD "") then
     answerUrl (words.headD "") (words.tail.map fun word => ofHex word.toList)
+  else if let ["answer", method, received] := words then
+    answerAnswer (ofHex method.toList) (ofHex received.toList)
+  else if let ["ask", address, method, target, fields, body] := words then
+    answerAsk (ofHex address.toList)
+      { method := ofHex method.toList, target := ofHex target.toList
+        fields := readFields fields.toList, body := ofHex body.toList }
   else if let ["route", routes, method, target] := words then answerRoute routes method target
   else if let "hpack" :: maxList :: blocks := words then
     " ".intercalate (answerHpack (maxList.toNat?.getD 0) ⟨[], Hpack.maxTable⟩ blocks)

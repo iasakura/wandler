@@ -31,20 +31,45 @@ func Dial(addr string) (uint64, bool) {
 	if err != nil {
 		return 0, false
 	}
-	return dialed.Add(text.NewConn(conn)), true
+	return AddDialed(conn), true
+}
+
+// AddDialed gives conn a number, as Dial does. It is for callers that already have a connection (tests),
+// and is not part of the model.
+func AddDialed(conn net.Conn) uint64 {
+	return dialed.Add(text.NewConn(conn))
+}
+
+// LimitDialed gives everything that is still to happen on c this many seconds from now: after that,
+// ReadDialed and WriteDialed fail, however much the other server sends. Each call alone still waits
+// for a minute at most.
+func LimitDialed(c uint64, seconds uint64) {
+	if conn := dialed.Get(c); conn != nil {
+		conn.SetEnd(time.Now().Add(duration(seconds)))
+	}
 }
 
 // ReadDialed waits for data on c and returns some of it: at least one byte, at most max, and never more
 // than 64 KiB. It returns false when there will be no more data, the server takes too long, or the
-// connection failed or is closed. It does not say which.
+// connection failed or is closed. EndedDialed says whether it was the first.
 func ReadDialed(c uint64, max uint64) (string, bool) {
 	conn := dialed.Get(c)
 	if conn == nil || max == 0 {
 		return "", false
 	}
-	conn.SetReadDeadline(time.Now().Add(patience))
+	conn.SetReadDeadline(conn.Within(patience))
 	data, err := conn.Read(max)
 	return data, err == nil
+}
+
+// EndedDialed says why ReadDialed returned false: the other server has ended what it sends, and
+// ReadDialed has returned all of it. If it is false, there may have been more, which was lost or late.
+//
+// It is for messages that end with the connection, where a part of a message looks like a whole one.
+// The model says nothing about the result: it may be true or false at any time.
+func EndedDialed(c uint64) bool {
+	conn := dialed.Get(c)
+	return conn != nil && conn.Ended()
 }
 
 // WriteDialed sends data on c. It returns false if that takes too long, or the connection failed or
@@ -55,7 +80,7 @@ func WriteDialed(c uint64, data string) bool {
 	if conn == nil {
 		return data == ""
 	}
-	conn.SetWriteDeadline(time.Now().Add(patience))
+	conn.SetWriteDeadline(conn.Within(patience))
 	return conn.Write(data) == nil
 }
 

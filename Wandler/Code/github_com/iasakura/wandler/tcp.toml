@@ -3,8 +3,8 @@
 translate = ["!*"]
 imports = ["!*"]
 trusted = ["Listen", "ListenTLS", "CloseListener", "Accept", "Read", "SetReadDeadline",
-  "SetIdleTimeout", "Write", "RemoteAddr", "Close", "Dial", "DialTLS", "ReadDialed", "WriteDialed",
-  "CloseDialed"]
+  "SetIdleTimeout", "Write", "RemoteAddr", "Close", "Dial", "DialTLS", "ReadDialed",
+  "EndedDialed", "LimitDialed", "WriteDialed", "CloseDialed"]
 
 [[skip]]
 names = ["listeners", "conns", "dialed"]

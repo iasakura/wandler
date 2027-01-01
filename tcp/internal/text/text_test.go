@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 // pieces is a connection on which these pieces arrive.
@@ -102,5 +103,34 @@ func TestDataWithError(t *testing.T) {
 	}
 	if data, err := c.Read(100); data != "" || err != failure {
 		t.Errorf("Read = %q, %v", data, err)
+	}
+}
+
+// Ended is for the end of what the other side sends, and not for other errors.
+func TestEnded(t *testing.T) {
+	for _, test := range []struct {
+		err  error
+		want bool
+	}{{io.EOF, true}, {io.ErrUnexpectedEOF, false}, {net.ErrClosed, false}} {
+		c := NewConn(&failing{data: "last", err: test.err})
+		if c.Read(100); c.Ended() {
+			t.Errorf("%v: Ended before the error", test.err)
+		}
+		if c.Read(100); c.Ended() != test.want {
+			t.Errorf("%v: Ended = %v", test.err, !test.want)
+		}
+	}
+}
+
+// Within is never later than SetEnd, if that was called.
+func TestWithin(t *testing.T) {
+	c, now := NewConn(nil), time.Now()
+	if d := c.Within(time.Minute).Sub(now); d < time.Minute || d > 2*time.Minute {
+		t.Errorf("Within(a minute) is in %v", d)
+	}
+	end := now.Add(time.Hour)
+	c.SetEnd(end)
+	if !c.Within(time.Minute).Before(end) || c.Within(2*time.Hour) != end {
+		t.Error("not the earlier time")
 	}
 }
