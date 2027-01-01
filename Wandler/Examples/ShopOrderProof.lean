@@ -15,7 +15,7 @@ that `New` makes such a server.
 -/
 module
 
-public import Wandler.Examples.ShopProof
+public import Wandler.Examples.ShopListProof
 public import Wandler.Proof.AskLine
 public import Wandler.Proof.Url
 public import Wandler.Service.Asker
@@ -701,6 +701,51 @@ theorem serveRead_does (s : Loc) :
       iframe
       ipureintro; decide
 
+theorem serveList_does (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop -∗
+      isServer settings provider initial names s -∗
+      (app settings provider initial).does names.calls.app
+        (methods (go.GoType.PointerType Server.ty) go!"serveList" #s)
+        fun request _ => Shop.withToken request fun token =>
+          match Shop.pageOf request with
+          | some page => Shop.actOnce (.list token page ·)
+          | none => .respond Shop.badRequest := by
+  iintro #Hpkg #Hserver
+  unfold App.does
+  simp only [left_request]
+  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
+  wp_method_call
+  wp_call
+  wp_auto
+  wp_apply wp_requireToken $$ [$Hr $Hw] as ⟨Hr, Hw⟩
+  by_cases isEmpty : Shop.tokenOf request = []
+  · simp only [Shop.withToken, isEmpty, ↓reduceIte, _root_.decide_true, Bool.not_true]
+    wp_auto
+    iapply HΦ $$ %Shop.Result.refused.response
+    iframe
+    ipureintro; decide
+  · simp only [Shop.withToken, isEmpty, ↓reduceIte, _root_.decide_false, Bool.not_false]
+    wp_auto
+    wp_apply wp_pageOf $$ [$Hr] as %after %limit %isPage ⟨Hr, %Hpage⟩
+    rw [Hpage]
+    cases isPage with
+    | true =>
+      simp only [↓reduceIte]
+      wp_auto
+      icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
+      unfold Shop.actOnce
+      wp_apply wp_look settings provider initial names w requestId _
+        $$ [$Hpkg $Hdb $Hcalls $Happ $Hw $Hleft] as %now ⟨%Hnow, Hw, Hleft⟩
+      wp_apply wp_list $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
+      iapply HΦ $$ Hanswer
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      wp_auto
+      wp_apply wp_reject $$ [$Hw] as Hw
+      iapply HΦ $$ %Shop.badRequest
+      iframe
+      ipureintro; decide
+
 theorem serveOrder_does (s : Loc) :
     ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop -∗
       isServer settings provider initial names s -∗
@@ -848,6 +893,9 @@ theorem serverRoutes_do (s : Loc) :
   · iapply serveRead_does settings provider initial names s $$ Hpkg Hserver
   iapply BigSepL.bigSepL_cons.2
   isplitl []
+  · iapply serveList_does settings provider initial names s $$ Hpkg Hserver
+  iapply BigSepL.bigSepL_cons.2
+  isplitl []
   · iapply serveHealth_does settings provider initial names s $$ Hpkg Hserver
   iapply BigSepL.bigSepL_nil.2
   iempintro
@@ -912,6 +960,9 @@ theorem wp_New (lifetime : w64) (newToken stop : GoFunc) (health : Loc)
   wp_apply wandler.wp_Mux_Handle m _ go!"/orders/{key}"
     ⟨go!"GET", [.constant go!"orders", .named go!"key"],
       methods (go.GoType.PointerType Server.ty) go!"serveRead" #server⟩
+    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
+  wp_apply wandler.wp_Mux_Handle m _ go!"/orders" ⟨go!"GET", [.constant go!"orders"],
+    methods (go.GoType.PointerType Server.ty) go!"serveList" #server⟩
     rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
   wp_apply wandler.wp_Mux_Handle m _ go!"/healthz" ⟨go!"GET", [.constant go!"healthz"],
     methods (go.GoType.PointerType Server.ty) go!"serveHealth" #server⟩

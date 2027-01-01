@@ -425,6 +425,9 @@ While nodes are replaced, two versions run at the same time. The theorems also h
 * the settings marked with **yes** [above](#settings) are the same. `cmd/shopv1` has the provider
   `localhost:8081` and the lifetime 43200, and no settings for them.
 
+A node that was built before the shop had the list of orders answers 404 to `GET /orders`. So let clients
+use it only after all nodes have been replaced.
+
 Going back to the old version has the same conditions. If they do not hold, as when the new version
 has another model or other tables, stop all nodes, change the database, and start the new version.
 Its theorems ask that the database then holds a state of its model.

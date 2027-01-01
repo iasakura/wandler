@@ -89,7 +89,7 @@ def serverRoutes (s : Loc) :
   let method (name : GoString) : GoFunc := methods (go.GoType.PointerType Server.ty) name #s
   List.zipWith (fun f route => route.map (f, ·))
     [method go!"serveLogin", method go!"serveLogout", method go!"serveOrder", method go!"serveRead",
-      method go!"serveHealth"]
+      method go!"serveList", method go!"serveHealth"]
     (Shop.routes provider)
 
 /-- `s` is a server for the model whose state is in the database. -/
@@ -158,7 +158,7 @@ theorem response_valid (result : Shop.Result)
     result.response.Valid := by
   cases result with
   | issued token => exact examples.docs.loggedIn_valid token (isToken token rfl)
-  | order found =>
+  | order _ | page _ =>
     exact ⟨⟨(by decide : 200 ≤ 200), (by decide : 200 ≤ 599), fun h => nomatch h⟩,
       fun _ h => nomatch h⟩
   | settled outcome => cases outcome <;> decide

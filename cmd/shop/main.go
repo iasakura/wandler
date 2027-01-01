@@ -9,6 +9,7 @@
 //	curl -i -d alice-secret localhost:8080/login/alice
 //	curl -b token=TOKEN -X PUT -d 100 localhost:8080/orders/k1
 //	curl -b token=TOKEN localhost:8080/orders/k1
+//	curl -b token=TOKEN 'localhost:8080/orders?limit=10'
 //
 // Its settings (package settings) are arguments -name=value or variables NAME of the environment:
 //

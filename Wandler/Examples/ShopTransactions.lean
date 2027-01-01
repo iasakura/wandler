@@ -156,9 +156,10 @@ theorem FindsUser.commits_logout {txn : KvTxn} {token : Token} {now : Seconds} {
   rw [KvTxn.apply_put, KvTxn.apply_of_writes_nil writes]
   exact stores.setSession token (session := .ended) fun _ _ same => by cases same
 
-/-- The actions that need a tenant: those about an order. -/
+/-- The actions that need a tenant: those about orders. -/
 def NeedsTenant (token : Token) (now : Seconds) : Action → Prop
-  | .place token' _ _ now' | .read token' _ now' => token' = token ∧ now' = now
+  | .place token' _ _ now' | .read token' _ now' | .list token' _ now' =>
+    token' = token ∧ now' = now
   | .clock | .login _ _ _ | .logout _ _ | .settle _ _ _ | .find _ _ | .health => False
 
 /-- What the transaction `txn` has found out about the tenant for whom the session `token` acts at the

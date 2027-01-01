@@ -93,13 +93,25 @@ theorem procedure_read {key : OrderKey} (method : request.method = ascii "GET")
   · simp [routes, Route.matches, Pattern.matches, method, ascii]
   · simp [routes, Pattern.values, segmentOf, Param.values]
 
-theorem procedure_health (method : request.method = ascii "GET")
-    (path : request.pathSegments = some [ascii "healthz"]) :
-    routedProcedure (routes provider) request = actOnce fun _ => .health := by
+theorem procedure_list (method : request.method = ascii "GET")
+    (path : request.pathSegments = some [ascii "orders"]) :
+    routedProcedure (routes provider) request = withToken request fun token =>
+      match pageOf request with
+      | some page => actOnce (.list token page ·)
+      | none => .respond badRequest := by
   refine (routedProcedure_only (route := (routes provider)[4]'(by simp [routes]))
     routes_unambiguous path (by simp) ?_ ?_).trans ?_
   · simp [routes, Route.matches, Pattern.matches, PatternSegment.matches, method]
-  · simp [routes, Route.matches, Pattern.matches, method, ascii]
+  · simp [routes, Route.matches, Pattern.matches, PatternSegment.matches, method, ascii]
+  · rfl
+
+theorem procedure_health (method : request.method = ascii "GET")
+    (path : request.pathSegments = some [ascii "healthz"]) :
+    routedProcedure (routes provider) request = actOnce fun _ => .health := by
+  refine (routedProcedure_only (route := (routes provider)[5]'(by simp [routes]))
+    routes_unambiguous path (by simp) ?_ ?_).trans ?_
+  · simp [routes, Route.matches, Pattern.matches, PatternSegment.matches, method]
+  · simp [routes, Route.matches, Pattern.matches, PatternSegment.matches, method, ascii]
   · simp [routes]
 
 /-- What a request may ask for. Whatever it does, it does with the user name, the password, the token
@@ -120,6 +132,9 @@ def Asks (request : Request) : Action → Prop
   | .read token key _ =>
     request.method = ascii "GET" ∧ request.pathSegments = some [ascii "orders", key] ∧
       tokenOf request = token ∧ IsKey key
+  | .list token page _ =>
+    request.method = ascii "GET" ∧ request.pathSegments = some [ascii "orders"] ∧
+      tokenOf request = token ∧ pageOf request = some page
   | .health => request.method = ascii "GET" ∧ request.pathSegments = some [ascii "healthz"]
   | .find _ _ => False
 
@@ -147,7 +162,7 @@ theorem procedure_cases (provider : Bytes) (request : Request) :
     ⟨route, mem, values, ⟨method, segments, path, hmatch, rfl⟩, does⟩ | ⟨response, isMux, does⟩
   · rw [does]
     simp only [routes, List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with rfl | rfl | rfl | rfl | rfl
+    rcases mem with rfl | rfl | rfl | rfl | rfl | rfl
     · obtain ⟨user, rfl, -, value⟩ := Pattern.matches_constant_named hmatch
       dsimp only; rw [value]
       exact .once (fun _ => ⟨method, path, rfl⟩) (by simp) (by simp)
@@ -157,6 +172,14 @@ theorem procedure_cases (provider : Bytes) (request : Request) :
       · exact .once (fun _ => ⟨method, by rw [path, Pattern.matches_constant hmatch], rfl⟩) (by simp)
           (by simp)
     rotate_left 2
+    · dsimp only [withToken]
+      split
+      · exact .respond (.inl rfl)
+      split
+      · next page isPage =>
+        exact .once (fun _ => ⟨method, by rw [path, Pattern.matches_constant hmatch], rfl, isPage⟩)
+          (by simp) (by simp)
+      · exact .respond (.inr (.inl rfl))
     · exact .once (fun _ => ⟨method, by rw [path, Pattern.matches_constant hmatch]⟩) (by simp)
         (by simp)
     all_goals
