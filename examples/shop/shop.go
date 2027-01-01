@@ -54,13 +54,9 @@
 //	states/TENANT     KEY      its state: "placed", "paid" or "declined"
 //	unsettled         "KEY TENANT"   nothing: the row is there as long as the order is "placed"
 //
-// The provider is a server that gets one line on each connection,
-//
-//	charge TENANT KEY AMOUNT
-//
-// and answers with the line "paid" or "declined". It must charge the order KEY of TENANT once at most,
-// and answer the same whenever it is asked about it again, because the shop asks again after a crash
-// or a lost answer. The name of a tenant must have no spaces and no newlines.
+// The provider is a server with an HTTP API, which Provider describes: PUT /charges/TENANT/KEY with the amount, and
+// {"state":"paid"} or {"state":"declined"} as the answer. It must charge an order once at most, and answer the same
+// whenever it is asked about it again.
 //
 // The shop counts these events for its operators (observe.Event):
 //
@@ -86,14 +82,14 @@ import (
 // A Server is the application. It is a wandler.Handler. It keeps nothing in memory.
 type Server struct {
 	mux      *wandler.Mux
-	provider string
+	provider Provider
 	lifetime uint64
 	newToken func() string
 	stop     func()
 	health   *wandler.Health
 }
 
-// New makes a server that has orders charged by the provider at the TCP address provider.
+// New makes a server that has orders charged by provider. All servers of one database must have the same.
 //
 // A session lasts for lifetime seconds after the login. All servers of one database must have the same
 // lifetime, less than 1 << 63.
@@ -105,7 +101,7 @@ type Server struct {
 // server does not know what to answer, so stop must not return: it should end the process.
 //
 // health answers GET /healthz. The program calls its Stop before it ends. Then ResumeAll begins no more orders.
-func New(provider string, lifetime uint64, newToken func() string, stop func(), health *wandler.Health) *Server {
+func New(provider Provider, lifetime uint64, newToken func() string, stop func(), health *wandler.Health) *Server {
 	m := wandler.NewMux()
 	s := &Server{mux: m, provider: provider, lifetime: lifetime, newToken: newToken, stop: stop, health: health}
 	m.Handle("POST", "/login/{user}", s.serveLogin)
@@ -499,15 +495,12 @@ func (s *Server) find(tenant string, key string) (string, bool) {
 // the state of the order after that, or "" if the transaction failed.
 func (s *Server) charge(tenant string, key string, amount string) string {
 	observe.Event("provider_asked")
-	answer, _ := wandler.AskLine(s.provider, "charge "+tenant+" "+key+" "+amount+"\n")
-	if answer == "paid\n" {
-		return s.settle(tenant, key, "paid")
+	outcome := s.provider.ask(tenant, key, amount)
+	if outcome == "" {
+		observe.Event("provider_failed")
+		return "placed"
 	}
-	if answer == "declined\n" {
-		return s.settle(tenant, key, "declined")
-	}
-	observe.Event("provider_failed")
-	return "placed"
+	return s.settle(tenant, key, outcome)
 }
 
 // settle notes the outcome of the order, unless it has one, in one transaction. It returns the outcome that is then

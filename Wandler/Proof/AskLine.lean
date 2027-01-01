@@ -105,7 +105,7 @@ theorem wp_AskLine (Left : Procedure (CallAction Action) (CallResult Result) →
   wp_apply tcp.wp_DialAs (State := State) names Left ⟨address, message⟩ next $$ [$Hasks $Hleft]
     as %c %ok Hleft
   unfold mayAsk
-  icases Hasks with ⟨#Hcalls, -, #Hanswer, #Hfail⟩
+  icases Hasks with ⟨#Hcalls, -, -, #Hanswer, #Hfail⟩
   cases ok with
   | false =>
     wp_auto

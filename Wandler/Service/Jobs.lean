@@ -11,9 +11,10 @@ job `number`. It is for a job what `App.remaining` is for a request. The rules:
 * `App.startJob`: the server starts a job, at any time. A program does this where it starts the
   thread of the job, with a `go` statement.
 * `App.wp_startJobCall`, for `Dial`: the job takes the action `start` at the step that opens the
-  connection. `App.answerJobCall` and `App.failJobCall` take the action `finish`. Sending, receiving
-  and closing need no action, so their rules are those of requests (`wp_sendCall`, `wp_receiveCall`,
-  `wp_closeCall`).
+  connection. `App.wp_tryJobCall` is the same for a program that does something else if there is no
+  connection, and `App.noJobCall` is for a job that does not make the call. `App.answerJobCall` and
+  `App.failJobCall` take the action `finish`. Sending, receiving and closing need no action, so their
+  rules are those of requests (`wp_sendCall`, `wp_receiveCall`, `wp_closeCall`).
 * `App.commitOwnJob`: the job takes an action of the application itself.
 
 Where the jobs are is kept in an invariant, `jobsInv`, with the state of the application itself and
@@ -396,8 +397,35 @@ theorem App.failJobCall (Keeps : State → IProp GF) [∀ value, Timeless (Keeps
     (fun | .answered answer => next (some answer) | _ => next none)
     .failed .failed (fun _ _ waiting => .noAnswer waiting) fun _ same => nomatch same
 
-/-- `Dial(call.address)` takes the action `start call` of a job. -/
-theorem App.wp_startJobCall [go.IntoValInj GoString] [go.IntoValInj w64]
+/-- The job does not make the call. It is no step of the network: in the model, there may always be no
+connection. -/
+theorem App.noJobCall (Keeps : State → IProp GF) [∀ value, Timeless (Keeps value)] (number : Nat)
+    (call : Call) (next : CallResult Result → Procedure (CallAction Action) (CallResult Result)) :
+    ⊢ callsInv (GF := GF) (WithJobs State Job (CallResult Result)) names.calls -∗
+      (App.withJobs initial step procedure work).isApp names.calls.app -∗
+      jobsInv Job Result names Keeps -∗
+      jobLeft work names number (.perform (.start call) next) ={⊤}=∗
+      jobLeft work names number (next .failed) := by
+  iintro #Hcalls #Happ #Hjobs Hleft
+  unfold callsInv
+  imod inv_acc (E := ⊤) (N := callN) (fun _ _ => CoPset.mem_full) $$ Hcalls with ⟨>Hbody, Hclose⟩
+  unfold callsBody
+  icases Hbody with ⟨%own, %calls, %dialed, %unfinished, Hdial, Hstate, Hown, HU, %agree⟩
+  imod App.jobCallStep names Keeps jobsN_sub_call appN_sub_call_jobs number (.start call) next
+    .failed own calls calls (fun _ => .noConnection) $$ Happ Hjobs [Hstate] Hown Hleft
+    with ⟨%ownAfter, Hstate, Hown, Hleft⟩
+  · unfold App.modelState; iexact Hstate
+  imod Hclose $$ [Hdial Hstate Hown HU] with -
+  · inext
+    iexists ownAfter, calls, dialed, unfinished
+    unfold App.modelState
+    iframe Hdial Hstate Hown HU
+    ipureintro; exact agree
+  imodintro
+  iexact Hleft
+
+/-- `Dial(call.address)` takes the action `start call` of a job, or does nothing. -/
+theorem App.wp_tryJobCall [go.IntoValInj GoString] [go.IntoValInj w64]
     (Keeps : State → IProp GF) [∀ value, Timeless (Keeps value)] (number : Nat) (call : Call)
     (next : CallResult Result → Procedure (CallAction Action) (CallResult Result))
     (Φ : val → IProp GF) :
@@ -405,7 +433,7 @@ theorem App.wp_startJobCall [go.IntoValInj GoString] [go.IntoValInj w64]
       (App.withJobs initial step procedure work).isApp names.calls.app -∗
       jobsInv Job Result names Keeps -∗
       jobLeft work names number (.perform (.start call) next) -∗
-      ((jobLeft work names number (next .failed) -∗ Φ (PairV #(W64 0) #false)) ∧
+      ((jobLeft work names number (.perform (.start call) next) -∗ Φ (PairV #(W64 0) #false)) ∧
        (∀ (c : w64) (callNumber : Nat), onCall names.calls c call callNumber [] [] -∗
           jobLeft work names number (next (.started callNumber)) -∗
           Φ (PairV #c #true))) -∗
@@ -429,14 +457,9 @@ theorem App.wp_startJobCall [go.IntoValInj GoString] [go.IntoValInj w64]
     icases Hdial with ⟨%zero, Hdial⟩
     subst zero
     imod Hmask
-    imod App.jobCallStep names Keeps jobsN_sub_call appN_sub_call_jobs number (.start call) next
-      .failed own calls calls (fun _ => .noConnection) $$ Happ Hjobs [Hstate] Hown Hleft
-      with ⟨%ownAfter, Hstate, Hown, Hleft⟩
-    · unfold App.modelState; iexact Hstate
     imod Hclose $$ [Hdial Hstate Hown HU] with -
     · inext
-      iexists ownAfter, calls, dialed, unfinished
-      unfold App.modelState
+      iexists own, calls, dialed, unfinished
       iframe Hdial Hstate Hown HU
       ipureintro; exact agree
     iintro !> -
@@ -463,6 +486,34 @@ theorem App.wp_startJobCall [go.IntoValInj GoString] [go.IntoValInj w64]
     iintro !> -
     icases HΦ with ⟨-, HΦ⟩
     unfold onCall
+    iapply HΦ $$ Hcall Hleft
+
+/-- `Dial(call.address)` takes the action `start call` of a job. -/
+theorem App.wp_startJobCall [go.IntoValInj GoString] [go.IntoValInj w64]
+    (Keeps : State → IProp GF) [∀ value, Timeless (Keeps value)] (number : Nat) (call : Call)
+    (next : CallResult Result → Procedure (CallAction Action) (CallResult Result))
+    (Φ : val → IProp GF) :
+    ⊢ callsInv (WithJobs State Job (CallResult Result)) names.calls -∗
+      (App.withJobs initial step procedure work).isApp names.calls.app -∗
+      jobsInv Job Result names Keeps -∗
+      jobLeft work names number (.perform (.start call) next) -∗
+      ((jobLeft work names number (next .failed) -∗ Φ (PairV #(W64 0) #false)) ∧
+       (∀ (c : w64) (callNumber : Nat), onCall names.calls c call callNumber [] [] -∗
+          jobLeft work names number (next (.started callNumber)) -∗
+          Φ (PairV #c #true))) -∗
+      WP (ExternalOp dialExt.name "Dial" (Val #(call.address : GoString))) {{ Φ }} := by
+  iintro #Hcalls #Happ #Hjobs Hleft HΦ
+  iapply wp_fupd
+  iapply App.wp_tryJobCall names Keeps number call next _ $$ Hcalls Happ Hjobs Hleft
+  isplit
+  · iintro Hleft
+    imod App.noJobCall names Keeps number call next $$ Hcalls Happ Hjobs Hleft with Hleft
+    icases HΦ with ⟨HΦ, -⟩
+    imodintro
+    iapply HΦ $$ Hleft
+  · iintro %c %callNumber Hcall Hleft
+    icases HΦ with ⟨-, HΦ⟩
+    imodintro
     iapply HΦ $$ Hcall Hleft
 
 end jobs

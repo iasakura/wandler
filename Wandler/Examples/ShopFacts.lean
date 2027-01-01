@@ -13,6 +13,7 @@ module
 
 public import Wandler.App.JobFacts
 public import Wandler.Examples.Shop
+public import Wandler.Json.Agree
 
 @[expose] public section
 
@@ -25,7 +26,7 @@ open Perennial
 /-! ## What a request does -/
 
 section requests
-variable {provider : Bytes} {request : Request}
+variable {provider : Provider} {request : Request}
 
 /-- The only route that matches a request gets it. -/
 theorem routedProcedure_only {Action Result : Type}
@@ -143,7 +144,7 @@ def TakesNoAction (response : Response) : Prop :=
   response = Result.refused.response ∨ response = badRequest ∨ IsMuxResponse response
 
 /-- The cases of what a request does. -/
-inductive ShopRequest (provider : Bytes) (request : Request) : ShopProcedure → Prop
+inductive ShopRequest (provider : Provider) (request : Request) : ShopProcedure → Prop
   | once {action : Seconds → Action} : (∀ now : Seconds, Asks request (action now)) →
       (∀ (now now' : Seconds) (token : Token) (key : OrderKey) (amount : Amount),
         action now ≠ .place token key amount now') →
@@ -156,7 +157,7 @@ inductive ShopRequest (provider : Bytes) (request : Request) : ShopProcedure →
   | respond {response : Response} : TakesNoAction response →
       ShopRequest provider request (.respond response)
 
-theorem procedure_cases (provider : Bytes) (request : Request) :
+theorem procedure_cases (provider : Provider) (request : Request) :
     ShopRequest provider request (routedProcedure (routes provider) request) := by
   rcases routedProcedure_cases (routes provider) request with
     ⟨route, mem, values, ⟨method, segments, path, hmatch, rfl⟩, does⟩ | ⟨response, isMux, does⟩
@@ -199,7 +200,7 @@ end requests
 /-! ## How far a procedure has got -/
 
 section procedures
-variable {provider : Bytes} {possible : CallAction Action → CallResult Result → Prop}
+variable {provider : Provider} {possible : CallAction Action → CallResult Result → Prop}
   {token : Token} {key : OrderKey}
   {amount : Amount} {rest : ShopProcedure}
 
@@ -249,48 +250,144 @@ theorem onceAt {action : Seconds → Action} (follows : (actOnce action).Follows
   · exact .acts (answerAt follows)
   · exact .failed
 
+/-- The call with which the provider is asked to charge an order. -/
+def chargeCall (provider : Provider) (tenant : TenantName) (key : OrderKey) (amount : Amount) : Call :=
+  httpCall provider.address (chargeRequest provider tenant key amount)
+
+/-- The bytes `received`, which came back from the provider, have a response in them that says `outcome`. -/
+def Says (received : Bytes) (outcome : Outcome) : Prop :=
+  ∃ response : Response, readAnswer (ascii "PUT") received = some response ∧
+    outcomeOf response = some outcome
+
+/-- What the shop does with what came back when it has asked the provider for the second time. -/
+def afterSecond (tenant : TenantName) (key : OrderKey) (next : Result → ShopProcedure) :
+    Option Bytes → ShopProcedure :=
+  fun received => settleProcedure tenant key next (received.bind (readAnswer (ascii "PUT")))
+
+/-- What it does after the first time. If there is no response, it asks a second time. -/
+def afterFirst (provider : Provider) (tenant : TenantName) (key : OrderKey) (amount : Amount)
+    (next : Result → ShopProcedure) : Option Bytes → ShopProcedure :=
+  fun received => match received.bind (readAnswer (ascii "PUT")) with
+    | some response => settleProcedure tenant key next (some response)
+    | none => .ask (chargeCall provider tenant key amount) (afterSecond tenant key next)
+
+/-- `after` is what the shop does with what came back, after the first time or the second. -/
+inductive AfterAsking (provider : Provider) (tenant : TenantName) (key : OrderKey) (amount : Amount)
+    (next : Result → ShopProcedure) : (after : Option Bytes → ShopProcedure) → Prop
+  | first : AfterAsking provider tenant key amount next (afterFirst provider tenant key amount next)
+  | second : AfterAsking provider tenant key amount next (afterSecond tenant key next)
+
+/-- The shop settles the order, if the provider has said what has become of it, or asks a second time. -/
+theorem AfterAsking.cases {provider : Provider} {tenant : TenantName}
+    {next : Result → ShopProcedure} {after : Option Bytes → ShopProcedure}
+    (isAfter : AfterAsking provider tenant key amount next after) (received : Option Bytes) :
+    after received = settleProcedure tenant key next (received.bind (readAnswer (ascii "PUT"))) ∨
+      after received =
+        .ask (chargeCall provider tenant key amount) (afterSecond tenant key next) := by
+  cases isAfter with
+  | second => exact .inl rfl
+  | first =>
+    unfold afterFirst
+    split
+    · next same => rw [same]; exact .inl rfl
+    · exact .inr rfl
+
+theorem chargeProcedure_eq {provider : Provider} {tenant : TenantName}
+    (askable : (chargeRequest provider tenant key amount).Askable provider.address)
+    (next : Result → ShopProcedure) :
+    chargeProcedure provider tenant key amount next =
+      .ask (chargeCall provider tenant key amount) (afterFirst provider tenant key amount next) := by
+  have idempotent : (chargeRequest provider tenant key amount).Idempotent := by
+    change ascii "PUT" ∈ _; decide
+  unfold chargeProcedure Procedure.askHttp Procedure.askHttpOnce
+  rw [ite_eq_left askable]
+  congr 1
+  funext received
+  unfold afterFirst
+  change (match received.bind (readAnswer (ascii "PUT")) with
+    | some response => settleProcedure tenant key next (some response)
+    | none => if (chargeRequest provider tenant key amount).Idempotent then _ else _) = _
+  split
+  · rfl
+  · rw [ite_eq_left idempotent, ite_eq_left askable]; rfl
+
+/-- If the tenant has a name that is not allowed in a path, nobody is asked. -/
+theorem chargeProcedure_refused {provider : Provider} {tenant : TenantName}
+    (refused : ¬ (chargeRequest provider tenant key amount).Askable provider.address)
+    (next : Result → ShopProcedure) :
+    chargeProcedure provider tenant key amount next = next (.charge tenant) := by
+  unfold chargeProcedure Procedure.askHttp Procedure.askHttpOnce
+  simp only [ite_eq_right refused, ite_self]
+  rfl
+
 /-- What is left when the provider is asked for an order and `next` goes on with the result, and
 what has happened until then. -/
-inductive ChargeAt (provider : Bytes) (possible : CallAction Action → CallResult Result → Prop)
+inductive ChargeAt (provider : Provider) (possible : CallAction Action → CallResult Result → Prop)
     (tenant : TenantName) (key : OrderKey) (amount : Amount) (next : Result → ShopProcedure) :
     ShopProcedure → Prop
-  | asks : ChargeAt provider possible tenant key amount next
-      (.ask (chargeCall provider tenant key amount) (settleProcedure tenant key next))
-  | waits {number : Nat} :
-      possible (.start (chargeCall provider tenant key amount)) (.started number) →
+  | asks {after : Option Bytes → ShopProcedure} :
+      (chargeRequest provider tenant key amount).Askable provider.address →
       ChargeAt provider possible tenant key amount next
-        (.await number (settleProcedure tenant key next))
+        (.ask (chargeCall provider tenant key amount) after)
+  | waits {number : Nat} {after : Option Bytes → ShopProcedure} :
+      ChargeAt provider possible tenant key amount next (.await number after)
   /-- Without an answer that the shop understands. -/
   | unanswered {rest : ShopProcedure} : (next (.charge tenant)).Follows possible rest →
       ChargeAt provider possible tenant key amount next rest
-  | settles {number : Nat} {answer : Bytes} {outcome : Outcome} {rest : ShopProcedure} :
+  | settles {number : Nat} {received : Bytes} {outcome : Outcome} {rest : ShopProcedure} :
+      (chargeRequest provider tenant key amount).Askable provider.address →
       possible (.start (chargeCall provider tenant key amount)) (.started number) →
-      possible (.finish number) (.answered answer) → outcomeOf answer = some outcome →
+      possible (.finish number) (.answered received) → Says received outcome →
       (act (.settle tenant key outcome) next).Follows possible rest →
       ChargeAt provider possible tenant key amount next rest
 
 theorem chargeAt {tenant : TenantName} {next : Result → ShopProcedure}
     (follows : (chargeProcedure provider tenant key amount next).Follows possible rest) :
     ChargeAt provider possible tenant key amount next rest := by
-  rcases Procedure.Follows.head follows with rfl | ⟨result, started, follows⟩
-  · exact .asks
-  cases result with
-  | started number =>
-    rcases Procedure.Follows.head follows with rfl | ⟨result, finished, follows⟩
-    · exact .waits started
+  by_cases askable : (chargeRequest provider tenant key amount).Askable provider.address
+  case neg => rw [chargeProcedure_refused askable] at follows; exact .unanswered follows
+  rw [chargeProcedure_eq askable] at follows
+  -- one call: what came back settles the order, or the rest is as `again` says
+  have asked {after : Option Bytes → ShopProcedure}
+      (again : ∀ received : Option Bytes, (after received).Follows possible rest →
+        after received = settleProcedure tenant key next (received.bind (readAnswer (ascii "PUT"))) ∨
+          ChargeAt provider possible tenant key amount next rest)
+      (follows : (Procedure.ask (chargeCall provider tenant key amount) after).Follows possible rest) :
+      ChargeAt provider possible tenant key amount next rest := by
+    have unanswered (follows : (after none).Follows possible rest) :
+        ChargeAt provider possible tenant key amount next rest := by
+      rcases again none follows with same | done
+      · rw [same] at follows; exact .unanswered follows
+      · exact done
+    rcases Procedure.Follows.head follows with rfl | ⟨result, started, follows⟩
+    · exact .asks askable
     cases result with
-    | answered answer =>
-      change (settleProcedure tenant key next (some answer)).Follows possible rest at follows
-      unfold settleProcedure at follows
-      rw [Option.bind_some] at follows
-      split at follows
-      · next outcome understood => exact .settles started finished understood follows
-      · exact .unanswered follows
-    | _ => exact .unanswered follows
-  | _ => exact .unanswered follows
+    | started number =>
+      rcases Procedure.Follows.head follows with rfl | ⟨result, finished, follows⟩
+      · exact .waits
+      cases result with
+      | answered received =>
+        rcases again (some received) follows with same | done
+        rotate_left
+        · exact done
+        change (after (some received)).Follows possible rest at follows
+        rw [same, Option.bind_some] at follows
+        unfold settleProcedure at follows
+        split at follows
+        · next outcome understood =>
+          obtain ⟨response, read, says⟩ := Option.bind_eq_some_iff.1 understood
+          exact .settles askable started finished ⟨response, read, says⟩ follows
+        · exact .unanswered follows
+      | _ => exact unanswered follows
+    | _ => exact unanswered follows
+  refine asked (fun received follows => ?_) follows
+  rcases AfterAsking.cases (.first (provider := provider) (amount := amount)) received with same | same
+  · exact .inl same
+  · rw [same] at follows
+    exact .inr (asked (fun _ _ => .inl rfl) follows)
 
 /-- What is left of a job, and what has happened until then. -/
-inductive JobAt (provider : Bytes) (possible : CallAction Action → CallResult Result → Prop)
+inductive JobAt (provider : Provider) (possible : CallAction Action → CallResult Result → Prop)
     (tenant : TenantName) (key : OrderKey) : ShopProcedure → Prop
   | start : JobAt provider possible tenant key (jobProcedure provider (tenant, key))
   | charges {amount : Amount} {rest : ShopProcedure} :
@@ -315,7 +412,7 @@ theorem jobAt {tenant : TenantName}
   | _ => cases Procedure.Follows.of_respond follows; exact .ended
 
 /-- What is left of a `PUT`, and what has happened until then. -/
-inductive PlaceAt (provider : Bytes) (possible : CallAction Action → CallResult Result → Prop)
+inductive PlaceAt (provider : Provider) (possible : CallAction Action → CallResult Result → Prop)
     (token : Token) (key : OrderKey) (amount : Amount) : ShopProcedure → Prop
   | start : PlaceAt provider possible token key amount (placeProcedure provider token key amount)
   | places {now : Seconds} {next : CallResult Result → ShopProcedure} :
@@ -325,21 +422,18 @@ inductive PlaceAt (provider : Bytes) (possible : CallAction Action → CallResul
       possible (.own (.place token key amount now)) (.own result) →
       PlaceAt provider possible token key amount (.respond (result.responseAt now))
   | failed : PlaceAt provider possible token key amount (.respond Result.unavailable.response)
-  | asks {now : Seconds} {tenant : TenantName} :
+  | asks {now : Seconds} {tenant : TenantName} {after : Option Bytes → ShopProcedure} :
       possible (.own (.place token key amount now)) (.own (.charge tenant)) →
-      PlaceAt provider possible token key amount
-        (.ask (chargeCall provider tenant key amount)
-          (settleProcedure tenant key (respondAt now)))
-  | waits {now : Seconds} {tenant : TenantName} {number : Nat} :
-      possible (.own (.place token key amount now)) (.own (.charge tenant)) →
-      possible (.start (chargeCall provider tenant key amount)) (.started number) →
-      PlaceAt provider possible token key amount
-        (.await number (settleProcedure tenant key (respondAt now)))
-  | settles {now : Seconds} {tenant : TenantName} {number : Nat} {answer : Bytes}
+      (chargeRequest provider tenant key amount).Askable provider.address →
+      PlaceAt provider possible token key amount (.ask (chargeCall provider tenant key amount) after)
+  | waits {number : Nat} {after : Option Bytes → ShopProcedure} :
+      PlaceAt provider possible token key amount (.await number after)
+  | settles {now : Seconds} {tenant : TenantName} {number : Nat} {received : Bytes}
       {outcome : Outcome} {rest : ShopProcedure} :
       possible (.own (.place token key amount now)) (.own (.charge tenant)) →
+      (chargeRequest provider tenant key amount).Askable provider.address →
       possible (.start (chargeCall provider tenant key amount)) (.started number) →
-      possible (.finish number) (.answered answer) → outcomeOf answer = some outcome →
+      possible (.finish number) (.answered received) → Says received outcome →
       AnswerAt possible now (.settle tenant key outcome) rest →
       PlaceAt provider possible token key amount rest
 
@@ -356,10 +450,10 @@ theorem placeAt (follows : (placeProcedure provider token key amount).Follows po
     cases result with
     | charge tenant =>
       cases chargeAt follows with
-      | asks => exact .asks placed
-      | waits started => exact .waits placed started
-      | settles started finished understood follows =>
-        exact .settles placed started finished understood (answerAt follows)
+      | asks askable => exact .asks placed askable
+      | waits => exact .waits
+      | settles askable started finished says follows =>
+        exact .settles placed askable started finished says (answerAt follows)
       | unanswered follows =>
         cases Procedure.Follows.of_respond follows
         exact .answered placed
@@ -489,23 +583,36 @@ end steps
 
 /-! ## Runs -/
 
-theorem outcomeOf_eq {answer : Bytes} {outcome : Outcome} :
-    outcomeOf answer = some outcome ↔ answer = outcome.line := by
+/-- The status and the body say what the shop understands. -/
+theorem outcomeOf_iff {response : Response} {outcome : Outcome} :
+    outcomeOf response = some outcome ↔
+      (response.status = 200 ∨ response.status = 201) ∧
+        Json.IsText 128 response.body outcome.json := by
+  rw [← Json.parse_eq_some]
   unfold outcomeOf
-  constructor
-  · intro h
-    split at h
-    · next paid => cases h; exact paid
-    split at h
-    · next declined => cases h; exact declined
-    · cases h
-  · rintro rfl
-    cases outcome
-    · rfl
-    · rw [ite_eq_right (by decide), ite_eq_left rfl]
+  by_cases status : response.status = 200 ∨ response.status = 201
+  rotate_left
+  · simp [status]
+  simp only [status, ite_true, true_and]
+  cases Json.parse 128 response.body with
+  | none => simp
+  | some answer =>
+    have differ : Outcome.paid.json ≠ Outcome.declined.json := by decide
+    simp only [Option.some.injEq]
+    by_cases paid : answer = Outcome.paid.json
+    · subst paid
+      cases outcome with
+      | paid => simp
+      | declined => simp [differ]
+    by_cases declined : answer = Outcome.declined.json
+    · subst declined
+      cases outcome with
+      | paid => simp [differ.symm]
+      | declined => simp [differ.symm]
+    · cases outcome <;> simp [paid, declined]
 
 section runs
-variable {settings : Settings} {provider : Bytes} {initial : State}
+variable {settings : Settings} {provider : Provider} {initial : State}
   {trace : List (TraceItem (app settings provider initial))}
   {state : AppState} {pending : (app settings provider initial).Pending}
   {actor : Actor}
@@ -564,8 +671,9 @@ theorem DidBy.by_job (run : (app settings provider initial).Run trace state pend
       ∃ (outcome : Outcome) (amount : Amount) (stateAtFind : State),
         action = .settle tenant key outcome ∧
         DidBy trace (.job number) (.find tenant key) (.order ⟨amount, .placed⟩) stateAtFind ∧
-        (⟨chargeCall provider tenant key amount, .answered outcome.line⟩ : Called) ∈
-          state.calls := by
+        (chargeRequest provider tenant key amount).Askable provider.address ∧
+          ∃ received : Bytes, Says received outcome ∧
+            (⟨chargeCall provider tenant key amount, .answered received⟩ : Called) ∈ state.calls := by
   obtain ⟨before, rfl, item, here, acts⟩ := did
   obtain ⟨past, rest, rfl⟩ := List.append_of_mem here
   obtain ⟨_, _, _, next, -, does, follows, -⟩ := run.at_action_by acts
@@ -579,9 +687,9 @@ theorem DidBy.by_job (run : (app settings provider initial).Run trace state pend
   | ended => cases isLeft
   | charges found charges =>
     cases charges with
-    | asks | waits _ => cases isLeft
+    | asks _ | waits => cases isLeft
     | unanswered follows => cases isLeft.trans (Procedure.Follows.of_respond follows)
-    | settles started finished understood follows =>
+    | settles askable started finished says follows =>
       rcases Procedure.Follows.head follows with same | ⟨_, _, follows⟩
       · cases isLeft.trans same
         obtain ⟨stateAtFind, found⟩ := didBy_of_performed (found.append _)
@@ -589,8 +697,7 @@ theorem DidBy.by_job (run : (app settings provider initial).Run trace state pend
         obtain ⟨call, called'⟩ := run.answered_by (finished.append _)
         rw [called] at called'
         cases called'
-        rw [outcomeOf_eq.1 understood] at called
-        exact .inr ⟨_, _, stateAtFind, rfl, found, List.mem_of_getElem? called⟩
+        exact .inr ⟨_, _, stateAtFind, rfl, found, askable, _, says, List.mem_of_getElem? called⟩
       · rename_i result _
         cases result <;> cases isLeft.trans (Procedure.Follows.of_respond follows)
 
@@ -628,23 +735,36 @@ theorem DidBy.asked (run : (app settings provider initial).Run trace state pendi
   | @place key asks =>
     refine timed fun now => ⟨fun _ same => by cases same; exact asks now, fun result => ?_⟩
     have asks := asks now
-    have settles (tenant : TenantName) (answer : Option Bytes) :
+    have settles (tenant : TenantName) (answer : Option Response) :
         (settleProcedure tenant key (respondAt now) answer).AllActions fun action => ∀ own : Action,
           action = .own own → Asks request own := by
       unfold settleProcedure
       split
       · exact acts ⟨asks.1, asks.2.1, asks.2.2.1⟩
       · trivial
+    have asked {call : Call} {after : Option Bytes → ShopProcedure}
+        (ok : ∀ received : Option Bytes, (after received).AllActions fun action => ∀ own : Action,
+          action = .own own → Asks request own) :
+        (Procedure.ask call after).AllActions fun action => ∀ own : Action,
+          action = .own own → Asks request own := by
+      refine ⟨(fun _ same => by cases same), fun result => ?_⟩
+      cases result with
+      | started number =>
+        refine ⟨(fun _ same => by cases same), fun result => ?_⟩
+        cases result <;> exact ok _
+      | _ => exact ok none
     cases result with
     | own result =>
       cases result with
       | charge tenant =>
-        refine ⟨(fun _ same => by cases same), fun result => ?_⟩
-        cases result with
-        | started number =>
-          refine ⟨(fun _ same => by cases same), fun result => ?_⟩
-          cases result <;> exact settles tenant _
-        | _ => exact settles tenant none
+        change (chargeProcedure _ _ _ _ _).AllActions _
+        by_cases askable : (chargeRequest provider tenant key request.body).Askable provider.address
+        · rw [chargeProcedure_eq askable]
+          refine asked fun received => ?_
+          rcases AfterAsking.cases .first received with same | same <;> rw [same]
+          · exact settles tenant _
+          · exact asked fun _ => settles tenant _
+        · rw [chargeProcedure_refused askable]; trivial
       | _ => trivial
     | _ => trivial
 
@@ -979,7 +1099,9 @@ theorem settle_from_provider (run : (app settings provider initial).Run trace st
     {stateBefore : State}
     (did : DidBy trace actor (.settle tenant key outcome) result stateBefore) :
     ∃ amount : Amount, LearnedBy trace actor (HasAmount (tenant, key) amount) ∧
-      (⟨chargeCall provider tenant key amount, .answered outcome.line⟩ : Called) ∈ state.calls := by
+      (chargeRequest provider tenant key amount).Askable provider.address ∧
+        ∃ received : Bytes, Says received outcome ∧
+          (⟨chargeCall provider tenant key amount, .answered received⟩ : Called) ∈ state.calls := by
   cases actor with
   | job _ =>
     obtain ⟨_, _, h | ⟨_, amount, _, h, found, called⟩⟩ := did.by_job run
@@ -1013,29 +1135,29 @@ theorem settle_from_provider (run : (app settings provider initial).Run trace st
   | @place key' asks =>
     cases placeAt follows with
     | start => unfold placeProcedure atTime act at isSettle; cases isSettle
-    | settles placed started finished understood settles =>
+    | settles placed askable started finished says settles =>
       cases settles with
       | start =>
         unfold answer act at isSettle
         cases isSettle
         obtain ⟨stateAtPlace, placed⟩ := did_of_performed (inTrace placed)
-        refine ⟨request.body, (placed.charge_learns run).2, ?_⟩
+        refine ⟨request.body, (placed.charge_learns run).2, askable, _, says, ?_⟩
         obtain ⟨status, here⟩ := run.started_by (performedBy_request.2 (inTrace started))
         obtain ⟨call, here'⟩ := run.answered_by (performedBy_request.2 (inTrace finished))
         rw [here] at here'
         simp only [Option.some.injEq, Called.mk.injEq] at here'
         obtain ⟨-, rfl⟩ := here'
-        rw [← outcomeOf_eq.1 understood]
         exact List.mem_of_getElem? here
       | _ => cases isSettle
     | _ => cases isSettle
 
-/-- Whoever calls the provider has learned that there is an order, and sends the line for this order
-with its amount. -/
+/-- Whoever calls the provider has learned that there is an order, and sends the request to charge this
+order with its amount. -/
 theorem call_for_order (run : (app settings provider initial).Run trace state pending)
     {called : Called} (made : called ∈ state.calls) :
     ∃ (actor : Actor) (tenant : TenantName) (key : OrderKey) (amount : Amount),
       LearnedBy trace actor (HasAmount (tenant, key) amount) ∧
+      (chargeRequest provider tenant key amount).Askable provider.address ∧
       called.call = chargeCall provider tenant key amount := by
   obtain ⟨actor, number, _, here, _, acts⟩ := run.caller_by made
   obtain ⟨past, rest, rfl⟩ := List.append_of_mem here
@@ -1049,14 +1171,14 @@ theorem call_for_order (run : (app settings provider initial).Run trace state pe
     | ended => cases isStart
     | charges found charges =>
       cases charges with
-      | asks =>
+      | asks askable =>
         unfold Procedure.ask at isStart
         simp only [Procedure.perform.injEq, CallAction.start.injEq] at isStart
         obtain ⟨_, found⟩ := didBy_of_performed (found.append _)
-        exact ⟨_, _, _, found.find_learns, isStart.1⟩
-      | waits _ => cases isStart
+        exact ⟨_, _, _, found.find_learns, askable, isStart.1⟩
+      | waits => cases isStart
       | unanswered follows => cases isStart.trans (Procedure.Follows.of_respond follows)
-      | settles _ _ _ follows =>
+      | settles _ _ _ _ follows =>
         rcases Procedure.Follows.head follows with same | ⟨result, _, follows⟩
         · cases isStart.trans same
         · cases result <;> cases isStart.trans (Procedure.Follows.of_respond follows)
@@ -1076,12 +1198,12 @@ theorem call_for_order (run : (app settings provider initial).Run trace state pe
   | @place key asks =>
     cases placeAt follows with
     | start => unfold placeProcedure atTime act at isStart; cases isStart
-    | @asks _ tenant placed =>
+    | @asks _ tenant _ placed askable =>
       unfold Procedure.ask at isStart
       simp only [Procedure.perform.injEq, CallAction.start.injEq] at isStart
       obtain ⟨_, placed⟩ := didBy_of_performed (placed.append _)
-      exact ⟨tenant, key, _, (placed.charge_learns run).2, isStart.1⟩
-    | settles _ _ _ _ settles =>
+      exact ⟨tenant, key, _, (placed.charge_learns run).2, askable, isStart.1⟩
+    | settles _ _ _ _ _ settles =>
       cases settles with
       | start => unfold answer act at isStart; cases isStart
       | _ => cases isStart
@@ -1289,8 +1411,8 @@ theorem place_answered (run : (app settings provider initial).Run trace state pe
   cases placeAt reaches with
   | start => unfold placeProcedure atTime act at isResponse; cases isResponse
   | places => cases isResponse
-  | asks _ => cases isResponse
-  | waits _ _ => cases isResponse
+  | asks _ _ => cases isResponse
+  | waits => cases isResponse
   | failed => cases isResponse; exact .refused (by decide)
   | answered happened =>
     cases isResponse
@@ -1302,7 +1424,7 @@ theorem place_answered (run : (app settings provider initial).Run trace state pe
     | placeSettled session here => exact .settled did session here
     | placeConflict session _ _ => exact .conflict did session
     | _ => exact .refused (.at (by decide) _)
-  | settles placed _ _ _ settles =>
+  | settles placed _ _ _ _ settles =>
     obtain ⟨stateBefore, placed⟩ := did_of_performed placed
     cases settles with
     | start => unfold answer act at isResponse; cases isResponse

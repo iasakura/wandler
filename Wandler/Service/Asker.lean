@@ -41,12 +41,16 @@ theorem App.mayAsk_job (Keeps : State → IProp GF) [∀ value, Timeless (Keeps 
   isplit
   · iintro !> %call %next %Φ Hleft HΦ
     unfold Procedure.ask
-    iapply App.wp_startJobCall names Keeps number call _ Φ $$ Hcalls Happ Hjobs Hleft
+    iapply App.wp_tryJobCall names Keeps number call _ Φ $$ Hcalls Happ Hjobs Hleft
     isplit
     · icases HΦ with ⟨HΦ, -⟩
       iexact HΦ
     · icases HΦ with ⟨-, HΦ⟩
       iexact HΦ
+  isplit
+  · iintro !> %call %next Hleft
+    unfold Procedure.ask
+    iapply App.noJobCall names Keeps number call _ $$ Hcalls Happ Hjobs Hleft
   isplit
   · iintro !> %call %next %c %callNumber %received Hcall Hleft
     iapply App.answerJobCall names Keeps number c call callNumber received next

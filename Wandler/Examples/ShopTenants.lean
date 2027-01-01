@@ -484,18 +484,18 @@ end without
 /-! ## The run without the other tenants -/
 
 section run
-variable {settings : Settings} {provider : Bytes} {tenant : TenantName}
+variable {settings : Settings} {provider : Provider} {tenant : TenantName}
   {issued : Digest → UserName → Prop}
   {flags : List Bool} {mine : Bool}
 
 /-- A `PUT` that has read the clock. -/
-def placesAt (provider : Bytes) (token : Token) (key : OrderKey) (amount : Amount) (now : Seconds) :
+def placesAt (provider : Provider) (token : Token) (key : OrderKey) (amount : Amount) (now : Seconds) :
     ShopProcedure :=
   act (.place token key amount now) fun
     | .charge tenant => chargeProcedure provider tenant key amount (respondAt now)
     | result => respondAt now result
 
-theorem placeProcedure_eq (provider : Bytes) (token : Token) (key : OrderKey) (amount : Amount) :
+theorem placeProcedure_eq (provider : Provider) (token : Token) (key : OrderKey) (amount : Amount) :
     placeProcedure provider token key amount = atTime (placesAt provider token key amount) := rfl
 
 /-- Nothing is left to do after `next`. -/
@@ -520,22 +520,25 @@ inductive Left (settings : Settings) (tenant : TenantName) (issued : Digest → 
       Left settings tenant issued flags mine (act action next) (act action next)
   | nobody {now : Seconds} {action : Action} : ForNobody action →
       Left settings tenant issued flags mine (answer now action) (answer now action)
-  | place {provider : Bytes} {token : Token} {key : OrderKey} {amount : Amount} {now : Seconds} :
+  | place {provider : Provider} {token : Token} {key : OrderKey} {amount : Amount} {now : Seconds} :
       (IsOurs settings tenant issued (settings.digest token) ↔ mine = true) →
       Left settings tenant issued flags mine (placesAt provider token key amount now)
         (placesAt provider token key amount now)
-  | job {provider : Bytes} {tenant' : TenantName} {key : OrderKey} :
+  | job {provider : Provider} {tenant' : TenantName} {key : OrderKey} :
       (tenant' = tenant ↔ mine = true) →
       Left settings tenant issued flags mine (jobProcedure provider (tenant', key))
         (jobProcedure provider (tenant', key))
-  | ask {tenant' : TenantName} {key : OrderKey} {call : Call} {next : Result → ShopProcedure} :
+  | ask {provider : Provider} {tenant' : TenantName} {key : OrderKey} {amount : Amount} {call : Call}
+      {next : Result → ShopProcedure} {after : Option Bytes → ShopProcedure} :
       Ends next → (tenant' = tenant ↔ mine = true) →
-      Left settings tenant issued flags mine (.ask call (settleProcedure tenant' key next))
-        (.ask call (settleProcedure tenant' key next))
-  | await {tenant' : TenantName} {key : OrderKey} {number : Nat} {next : Result → ShopProcedure} :
-      Ends next → (tenant' = tenant ↔ mine = true) → flags[number]? = some mine →
-      Left settings tenant issued flags mine (.await number (settleProcedure tenant' key next))
-        (.await (position flags number) (settleProcedure tenant' key next))
+      AfterAsking provider tenant' key amount next after →
+      Left settings tenant issued flags mine (.ask call after) (.ask call after)
+  | await {provider : Provider} {tenant' : TenantName} {key : OrderKey} {amount : Amount}
+      {number : Nat} {next : Result → ShopProcedure} {after : Option Bytes → ShopProcedure} :
+      Ends next → (tenant' = tenant ↔ mine = true) →
+      AfterAsking provider tenant' key amount next after → flags[number]? = some mine →
+      Left settings tenant issued flags mine (.await number after)
+        (.await (position flags number) after)
 
 /-- After its last action nothing is left. -/
 theorem Ends.left {next : Result → ShopProcedure} (ends : Ends next) (result : Result) :
@@ -554,11 +557,11 @@ theorem Left.more {procedure procedure' : ShopProcedure}
   | nobody forNobody => exact .nobody forNobody
   | place whose => exact .place whose
   | job whose => exact .job whose
-  | ask ends whose => exact .ask ends whose
-  | @await _ _ number _ ends whose here =>
+  | ask ends whose isAfter => exact .ask ends whose isAfter
+  | @await _ _ _ _ number _ _ ends whose isAfter here =>
     have inside := (List.getElem?_eq_some_iff.1 here).1
     rw [← position_append inside [flag]]
-    exact .await ends whose (by rw [List.getElem?_append_left inside]; exact here)
+    exact .await ends whose isAfter (by rw [List.getElem?_append_left inside]; exact here)
 
 theorem Left.grown {procedure procedure' : ShopProcedure}
     (left : Left settings tenant issued flags mine procedure procedure') {flags' : List Bool}
@@ -569,13 +572,31 @@ theorem Left.grown {procedure procedure' : ShopProcedure}
   · exact left.more flag
 
 theorem Left.settle {tenant' : TenantName} (whose : tenant' = tenant ↔ mine = true)
-    (key : OrderKey) {next : Result → ShopProcedure} (ends : Ends next) (answer : Option Bytes) :
+    (key : OrderKey) {next : Result → ShopProcedure} (ends : Ends next) (answer : Option Response) :
     Left settings tenant issued flags mine (settleProcedure tenant' key next answer)
       (settleProcedure tenant' key next answer) := by
   unfold settleProcedure
   split
   · exact .acts ends whose
   · exact ends.left _
+
+/-- After a call. -/
+theorem Left.after {provider : Provider} {tenant' : TenantName} {key : OrderKey} {amount : Amount}
+    {next : Result → ShopProcedure} {after : Option Bytes → ShopProcedure}
+    (whose : tenant' = tenant ↔ mine = true) (ends : Ends next)
+    (isAfter : AfterAsking provider tenant' key amount next after) (received : Option Bytes) :
+    Left settings tenant issued flags mine (after received) (after received) := by
+  rcases isAfter.cases received with same | same <;> rw [same]
+  · exact .settle whose key ends _
+  · exact .ask ends whose (.second (provider := provider) (amount := amount))
+
+theorem Left.charge {provider : Provider} {tenant' : TenantName} {key : OrderKey} {amount : Amount}
+    {next : Result → ShopProcedure} (whose : tenant' = tenant ↔ mine = true) (ends : Ends next) :
+    Left settings tenant issued flags mine (chargeProcedure provider tenant' key amount next)
+      (chargeProcedure provider tenant' key amount next) := by
+  by_cases askable : (chargeRequest provider tenant' key amount).Askable provider.address
+  · rw [chargeProcedure_eq askable]; exact .ask ends whose .first
+  · rw [chargeProcedure_refused askable]; exact ends.left _
 
 /-- The states of the two runs: `flags` says which calls are of the second run, too. -/
 structure Beside (settings : Settings) (tenant : TenantName) (issued : Digest → UserName → Prop)
@@ -646,7 +667,7 @@ theorem Beside.both (beside : Beside settings tenant issued flags state state')
       refine ⟨flags, _, _, _, _, rfl, .own step', ⟨hides', length, rfl⟩, ?_, .inl rfl⟩
       dsimp only
       split
-      · exact .ask (fun _ => ⟨_, rfl⟩) whose
+      · exact .charge whose fun _ => ⟨_, rfl⟩
       · exact .respond _
   | nobody forNobody =>
     unfold answer act at isNext ⊢
@@ -669,17 +690,17 @@ theorem Beside.both (beside : Beside settings tenant issued flags state state')
       dsimp only
       split
       · next tenant' =>
-        refine .ask (ends_respondAt now) ⟨fun _ => rfl, fun _ => ?_⟩
+        refine .charge ⟨fun _ => rfl, fun _ => ?_⟩ (ends_respondAt now)
         cases step with
         | place acts _ => exact hides.isTenant ours acts
         | placeAgain acts _ => exact hides.isTenant ours acts
       · exact .respond _
-  | @ask tenant' key call _ ends whose =>
+  | @ask _ tenant' key _ call _ _ ends whose isAfter =>
     unfold Procedure.ask at isNext ⊢
     cases isNext
     cases step with
     | noConnection =>
-      exact ⟨flags, _, _, _, _, rfl, .noConnection, ⟨hides, length, rfl⟩, .settle whose _ ends _,
+      exact ⟨flags, _, _, _, _, rfl, .noConnection, ⟨hides, length, rfl⟩, .after whose ends isAfter _,
         .inl rfl⟩
     | started =>
       refine ⟨flags ++ [true], _, _, _, _, rfl, .started,
@@ -687,19 +708,19 @@ theorem Beside.both (beside : Beside settings tenant issued flags state state')
       have number := position_length length true
       dsimp only
       rw [← number, ← length]
-      exact .await ends whose (by simp)
-  | @await tenant' key number _ ends whose here =>
+      exact .await ends whose isAfter (by simp)
+  | @await _ tenant' key _ number _ _ ends whose isAfter here =>
     unfold Procedure.await at isNext ⊢
     cases isNext
     cases step with
     | @answered _ _ _ call answer waiting =>
       refine ⟨flags, _, _, _, _, rfl, .answered (call := call) (answer := answer) ?_,
-        ⟨hides, by simp [length], ?_⟩, .settle whose _ ends _, .inl rfl⟩
+        ⟨hides, by simp [length], ?_⟩, .after whose ends isAfter _, .inl rfl⟩
       · rw [pick_kept here]; exact waiting
       · exact (pick_set here _ _).symm
     | @noAnswer _ _ _ call waiting =>
       refine ⟨flags, _, _, _, _, rfl, .noAnswer (call := call) ?_,
-        ⟨hides, by simp [length], ?_⟩, .settle whose _ ends _, .inl rfl⟩
+        ⟨hides, by simp [length], ?_⟩, .after whose ends isAfter _, .inl rfl⟩
       · rw [pick_kept here]; exact waiting
       · exact (pick_set here _ _).symm
 
@@ -752,7 +773,7 @@ theorem Beside.first (beside : Beside settings tenant issued flags state state')
         (fun ours => by cases whose.1 ours) (fun _ _ _ _ h _ => by cases h) step
       dsimp only
       split
-      · exact ⟨flags, _, ⟨hides', length, rfl⟩, .ask (fun _ => ⟨_, rfl⟩) whose, .inl rfl⟩
+      · exact ⟨flags, _, ⟨hides', length, rfl⟩, .charge whose fun _ => ⟨_, rfl⟩, .inl rfl⟩
       · exact ⟨flags, _, ⟨hides', length, rfl⟩, .respond _, .inl rfl⟩
   | nobody forNobody =>
     unfold answer act at isNext
@@ -775,29 +796,29 @@ theorem Beside.first (beside : Beside settings tenant issued flags state state')
       split
       · next tenant' =>
         refine ⟨flags, _, ⟨hides', length, rfl⟩,
-          .ask (ends_respondAt now) ⟨fun same => ?_, fun h => by cases h⟩, .inl rfl⟩
+          .charge ⟨fun same => ?_, fun h => by cases h⟩ (ends_respondAt now), .inl rfl⟩
         cases step with
         | place acts _ => exact (hides.notTenant one others acts same).elim
         | placeAgain acts _ => exact (hides.notTenant one others acts same).elim
       · exact ⟨flags, _, ⟨hides', length, rfl⟩, .respond _, .inl rfl⟩
-  | @ask tenant' key call _ ends whose =>
+  | @ask _ tenant' key _ call _ _ ends whose isAfter =>
     unfold Procedure.ask at isNext
     cases isNext
     cases step with
-    | noConnection => exact ⟨flags, _, ⟨hides, length, rfl⟩, .settle whose _ ends _, .inl rfl⟩
+    | noConnection => exact ⟨flags, _, ⟨hides, length, rfl⟩, .after whose ends isAfter _, .inl rfl⟩
     | started =>
       refine ⟨flags ++ [false], _, ⟨hides, by simp [length], ?_⟩,
-        .await ends whose (by simp [← length]), .inr rfl⟩
+        .await ends whose isAfter (by simp [← length]), .inr rfl⟩
       simp [pick_append length]
-  | @await tenant' key number _ ends whose here =>
+  | @await _ tenant' key _ number _ _ ends whose isAfter here =>
     unfold Procedure.await at isNext
     cases isNext
     cases step with
     | answered waiting =>
-      exact ⟨flags, _, ⟨hides, by simp [length], by simp [pick_set here]⟩, .settle whose _ ends _,
+      exact ⟨flags, _, ⟨hides, by simp [length], by simp [pick_set here]⟩, .after whose ends isAfter _,
         .inl rfl⟩
     | noAnswer waiting =>
-      exact ⟨flags, _, ⟨hides, by simp [length], by simp [pick_set here]⟩, .settle whose _ ends _,
+      exact ⟨flags, _, ⟨hides, by simp [length], by simp [pick_set here]⟩, .after whose ends isAfter _,
         .inl rfl⟩
 
 end act
@@ -828,7 +849,7 @@ theorem LeftFor.more {left left' : Option ShopProcedure} {flags' : List Bool} {f
 
 /-- The jobs that were started in the two runs, each with the results of its actions. Those for
 `tenant` are in both, in the same order, and have the same left to do. -/
-inductive JobsBeside (settings : Settings) (provider : Bytes) (tenant : TenantName)
+inductive JobsBeside (settings : Settings) (provider : Provider) (tenant : TenantName)
     (issued : Digest → UserName → Prop) (flags : List Bool) :
     (jobs jobs' : List (OrderJob × List (CallResult Result))) → Prop
   | nil : JobsBeside settings provider tenant issued flags [] []
@@ -1214,7 +1235,7 @@ and false for those of other users. For a request that is from nobody, neither a
 token that somebody got, nothing is said. The `kept` requests and the answers to them are also what
 clients of the shop may see if there are no other requests, and then `exchanges'`, a part of
 `exchanges`, is what goes over the connections to the provider. -/
-theorem other_tenants_change_nothing {settings : Settings} {provider : Bytes} {history : List Event}
+theorem other_tenants_change_nothing {settings : Settings} {provider : Provider} {history : List Event}
     {exchanges : List Exchange} (serves : Serves settings provider history exchanges)
     (tenant : TenantName) :
     ∃ kept : ReqId → Bool,

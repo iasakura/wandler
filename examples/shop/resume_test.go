@@ -1,11 +1,11 @@
 package shop_test
 
 import (
-	"bufio"
 	"crypto/rand"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -21,7 +21,7 @@ import (
 // server makes a server without a listener: only its jobs run.
 func server(provider string, stop func()) (*shop.Server, *wandler.Health) {
 	health := wandler.NewHealth()
-	return shop.New(provider, lifetime, rand.Text, stop, health), health
+	return newServer(provider, rand.Text, stop, health), health
 }
 
 // unsettled returns the rows of the table unsettled.
@@ -143,34 +143,19 @@ func TestResumeOtherRows(t *testing.T) {
 // ResumeAll(n) has n calls at once, and not more.
 func TestResumeAtOnce(t *testing.T) {
 	_, _, send := start(t, rand.Text, unexpected(t))
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
 	var mu sync.Mutex
 	now, most := 0, 0
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				bufio.NewReader(c).ReadString('\n')
-				mu.Lock()
-				now++
-				most = max(most, now)
-				mu.Unlock()
-				time.Sleep(50 * time.Millisecond)
-				mu.Lock()
-				now--
-				mu.Unlock()
-				io.WriteString(c, "paid\n")
-			}()
-		}
-	}()
+	address := serveCharges(t, func(w http.ResponseWriter, line string) {
+		mu.Lock()
+		now++
+		most = max(most, now)
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		mu.Lock()
+		now--
+		mu.Unlock()
+		io.WriteString(w, `{"state":"paid"}`)
+	})
 	check := checker(t, send)
 	alice := check("POST", "/login/alice", "", "alice-secret", 200, "Logged in\n")
 	nobody, err := net.Listen("tcp", "127.0.0.1:0")
@@ -182,7 +167,7 @@ func TestResumeAtOnce(t *testing.T) {
 	for i := range 10 {
 		check("PUT", fmt.Sprint("/orders/k", i), alice, "5", 202, "pending\n")
 	}
-	s, _ := server(l.Addr().String(), unexpected(t))
+	s, _ := server(address, unexpected(t))
 	s.ResumeAll(4)
 	if most != 4 {
 		t.Errorf("the provider was asked about %d orders at once", most)

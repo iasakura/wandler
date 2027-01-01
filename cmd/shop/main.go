@@ -15,6 +15,12 @@
 //
 //	listen         the address to listen on; localhost:8080 if it is not set
 //	provider       the address of the payment provider; localhost:8081 if it is not set
+//	provider-scheme
+//	               http, or https if the provider speaks TLS; http if it is not set. With https the certificate must
+//	               be for the host in provider, and from an authority that the computer trusts
+//	provider-key   the secret that the shop sends to the provider, in the field Authorization: Bearer; demo, which
+//	               cmd/provider takes, if it is not set. Others can see the arguments of a process, so set the
+//	               variable PROVIDER_KEY
 //	lifetime       how long a session lasts, in seconds; 43200 (12 hours) if it is not set
 //	driver         the database/sql driver; without it, a database in memory
 //	dsn            the data source name for the driver
@@ -89,7 +95,16 @@ func main() {
 		fail("cannot listen on " + address)
 		return
 	}
-	provider := setting("provider", "localhost:8081")
+	scheme := setting("provider-scheme", "http")
+	if scheme != "http" && scheme != "https" {
+		fail("provider-scheme is neither http nor https")
+		return
+	}
+	provider := shop.Provider{
+		Address: setting("provider", "localhost:8081"),
+		TLS:     scheme == "https",
+		Key:     setting("provider-key", "demo"),
+	}
 	lifetime, isNumber := wandler.ParseUint(setting("lifetime", "43200"), 1<<40)
 	if !isNumber {
 		fail("lifetime is not a number of seconds")
@@ -205,7 +220,7 @@ func halt() {
 // connect tells package kv which database to use, before any transaction. In the model it does nothing:
 // the model has one database, which holds anything when the program starts.
 func connect() {
-	names := []string{"listen", "provider", "lifetime", "driver", "dsn", "table", "numbered", "postgres",
+	names := []string{"listen", "provider", "provider-scheme", "provider-key", "lifetime", "driver", "dsn", "table", "numbered", "postgres",
 		"connections", "drain", "interval", "asking", "metrics", "requests"}
 	if argument, found := unknown(os.Args[1:], names); found {
 		log.Fatalf("%q is not an argument of this program: write -name=value, with a name of %q", argument, names)
@@ -224,6 +239,10 @@ func connect() {
 	}
 	if requests := setting("requests", "false"); requests != "true" && requests != "false" {
 		log.Fatalf("requests: %q is neither true nor false", requests)
+	}
+	// The shop could not send such a key. It is often a line break at the end of a file.
+	if strings.ContainsFunc(settings.Get("provider-key"), func(r rune) bool { return r <= ' ' || r > '~' }) {
+		log.Fatal("provider-key: it has a space, a line break or another character that no such key has")
 	}
 	driver := settings.Get("driver")
 	if driver == "" {

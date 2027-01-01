@@ -157,7 +157,7 @@ theorem Refused.listsNothing {response : Response} (refused : Refused response) 
   exact fun here => listed_ne (lines _ here) key order rfl
 
 section runs
-variable {settings : Settings} {provider : Bytes}
+variable {settings : Settings} {provider : Provider}
   {trace : List (TraceItem (app settings provider))}
   {state : AppState} {pending : (app settings provider).Pending}
   {requestId : ReqId} {request : Request} {response : Response}
