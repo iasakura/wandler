@@ -189,7 +189,7 @@ theorem wp_waitAnHour :
 
 theorem wp_main :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.expiry ∗
-        httpInv (Contract.ofApp documentApp names).toOrdered ∗ documentApp.isApp names ∗
+        httpInv (Contract.ofApp documentApp names).toOrdered.onWire ∗ documentApp.isApp names ∗
         documentApp.modelState names .shown }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -291,8 +291,8 @@ def program : Expr :=
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
 theorem wp_program :
-    ⊢@{IProp GF} httpInv (Contract.ofApp documentApp names).toOrdered -∗ documentApp.isApp names -∗
-      documentApp.modelState names .shown -∗ ownGoState ∅ -∗
+    ⊢@{IProp GF} httpInv (Contract.ofApp documentApp names).toOrdered.onWire -∗
+      documentApp.isApp names -∗ documentApp.modelState names .shown -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ Hstate Hgs
   unfold program
@@ -320,7 +320,7 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : Execution program history threads machine) :
-    (Wf (httpOf history) ∧ documentApp.Produces (httpOf history)) ∧
+    (Wf (httpOf history) ∧ documentApp.ProducesOnWire (httpOf history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   refine documentApp.adequacy program (fun {hG} names sameContext => ?_) execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
@@ -329,9 +329,9 @@ theorem program_adequate (execution : Execution program history threads machine)
   exact wp_program names
 
 /-- What clients see is what the framework promises to every application (`Wf`), the order of
-HTTP/1.1 (`InOrder`) and what the model allows. -/
+HTTP/1.1 (`InOrder`) and what the model allows (`App.ProducesOnWire`). -/
 theorem program_correct (execution : Execution program history threads machine) :
-    Wf (httpOf history) ∧ InOrder (httpOf history) ∧ documentApp.Produces (httpOf history) :=
+    Wf (httpOf history) ∧ InOrder (httpOf history) ∧ documentApp.ProducesOnWire (httpOf history) :=
   ⟨(program_adequate execution).1.1, inOrder_httpOf history, (program_adequate execution).1.2⟩
 
 theorem program_safe (execution : Execution program history threads machine) :
@@ -339,17 +339,47 @@ theorem program_safe (execution : Execution program history threads machine) :
   (program_adequate execution).2
 
 /-- Once a response with the status 410 has left, a request that arrives later does not get the
-document. -/
+document. It is told that the document is gone; for a `HEAD` request, this is sent without its
+body. -/
 theorem gone_for_good (execution : Execution program history threads machine)
     {beforeResponse between afterArrival later : List Event}
     {goneId laterId : ReqId} {laterRequest : Wandler.Request} {gone response : Response}
     (order : httpOf history = beforeResponse ++ .resp goneId gone :: (between ++
       .req laterId laterRequest :: (afterArrival ++ .resp laterId response :: later)))
     (isGone : gone.status = 410) :
+    response = Response.onWire laterRequest.method { status := 410, body := ascii "Gone\n" } := by
+  obtain ⟨⟨wf, answers, produces, onWire⟩, -⟩ := program_adequate execution
+  have wf' : Wf answers := (wf_wire answers).1 (by rw [onWire]; exact wf)
+  -- the same events, in the history of what the model answered
+  rw [order] at onWire
+  obtain ⟨before', gone', rest, rfl, rfl, sentAs, onWire⟩ := wire_split onWire
+  obtain ⟨between', rest, rfl, -, onWire⟩ := wireFrom_eq_append onWire
+  obtain ⟨arrival, rest, rfl, isRequest, onWire⟩ := wireFrom_eq_cons onWire
+  obtain rfl := wireEvent_eq_req isRequest
+  obtain ⟨afterArrival', rest, rfl, -, onWire⟩ := wireFrom_eq_append onWire
+  obtain ⟨answer, later', rfl, isResponse, -⟩ := wireFrom_eq_cons onWire
+  obtain ⟨response', rfl, rfl⟩ := wireEvent_eq_resp isResponse
+  have goneAnswer : gone'.status = 410 := by rw [← isGone, ← sentAs, Response.onWire_status]
+  rw [Expiry.gone_for_good produces wf' goneAnswer, methodIn_req (r := laterRequest) ?_ (by simp)]
+  · rfl
+  · rw [show before' ++ .resp goneId gone' :: (between' ++ .req laterId laterRequest ::
+      (afterArrival' ++ .resp laterId response' :: later')) =
+      ([] ++ before' ++ [.resp goneId gone'] ++ between' ++ [.req laterId laterRequest] ++
+        afterArrival') ++ .resp laterId response' :: later' by simp] at wf'
+    simpa using ((wf_append _ _).1 wf').1
+
+/-- To a client that sends no `HEAD` request, every response after a 410 is the same. -/
+theorem gone_for_good_of_no_head (execution : Execution program history threads machine)
+    (noHead : ∀ (i : ReqId) (request : Wandler.Request),
+      .req i request ∈ httpOf history → request.method ≠ ascii "HEAD")
+    {beforeResponse between afterArrival later : List Event}
+    {goneId laterId : ReqId} {laterRequest : Wandler.Request} {gone response : Response}
+    (order : httpOf history = beforeResponse ++ .resp goneId gone :: (between ++
+      .req laterId laterRequest :: (afterArrival ++ .resp laterId response :: later)))
+    (isGone : gone.status = 410) :
     response = { status := 410, body := ascii "Gone\n" } := by
-  obtain ⟨wf, -, produces⟩ := program_correct execution
-  rw [order] at wf produces
-  exact Expiry.gone_for_good produces wf isGone
+  rw [gone_for_good execution order isGone,
+    Response.onWire_of_ne (noHead laterId laterRequest (by rw [order]; simp))]
 
 end executions
 

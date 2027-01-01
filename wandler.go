@@ -143,19 +143,21 @@ func (s *server) serveConn(c *conn, h Handler) {
 			continue
 		}
 		if verdict == refused {
-			tcp.Write(c.number, renderResponse(400, nil, []byte("Bad Request\n"), true))
+			tcp.Write(c.number, renderResponse(400, nil, []byte("Bad Request\n"), true, false))
 			break
 		}
-		// The request belongs to the handler from its call on.
+		// The request belongs to the handler from its call on. A HEAD request is answered as any
+		// other, and the response is sent without its body.
 		closing := wantsClose(r)
 		r.RemoteAddr = addr
+		headOnly := r.Method == "HEAD"
 		w := &ResponseWriter{status: 200}
 		if !callHandler(h, w, r) {
-			tcp.Write(c.number, renderResponse(500, nil, []byte("Internal Server Error\n"), true))
+			tcp.Write(c.number, renderResponse(500, nil, []byte("Internal Server Error\n"), true, headOnly))
 			break
 		}
 		closing = closing || s.isStopping()
-		if !tcp.Write(c.number, renderResponse(w.status, w.fields, w.body, closing)) || closing {
+		if !tcp.Write(c.number, renderResponse(w.status, w.fields, w.body, closing, headOnly)) || closing {
 			break
 		}
 	}

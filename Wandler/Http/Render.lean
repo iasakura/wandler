@@ -229,8 +229,9 @@ def closeField : Field := ⟨ascii "Connection", ascii "close"⟩
 def renderedFields (close : Bool) (v : Response) : List Field :=
   (if v.noBody then [] else [lengthField v]) ++ v.fields ++ if close then [closeField] else []
 
-/-- The body that is sent. -/
-def sentBody (v : Response) : Bytes := if v.noBody then [] else v.body
+/-- The body that is sent. In answer to a `HEAD` request (`head`), none. -/
+def sentBody (v : Response) (head : Bool := false) : Bytes :=
+  if v.noBody || head then [] else v.body
 
 theorem noBody_iff (v : Response) : v.noBody = true ↔ v.status = 204 ∨ v.status = 304 := by
   simp [Response.noBody]
@@ -241,8 +242,9 @@ theorem sentBody_eq {v : Response} (hv : v.Valid) : sentBody v = v.body := by
   | false => rfl
   | true => exact (hv.1.2.2 hb).symm
 
-theorem render_eq (close : Bool) (v : Response) :
-    v.render close = renderHead (statusLine v) (renderedFields close v) ++ crlf2 ++ sentBody v := by
+theorem render_eq (close : Bool) (v : Response) (head : Bool := false) :
+    v.render close head =
+      renderHead (statusLine v) (renderedFields close v) ++ crlf2 ++ sentBody v head := by
   have h1 : ascii "\r\nContent-Length: " = crlf ++ ascii "Content-Length: " := by decide
   have h2 : ascii "\r\nConnection: close" = crlf ++ closeField.render := by decide
   have h3 : (lengthField v).render = ascii "Content-Length: " ++ Bytes.ofNat v.body.length := by
@@ -251,7 +253,7 @@ theorem render_eq (close : Bool) (v : Response) :
   have h4 : ascii " " = [32] := by decide
   unfold Response.render renderHead renderedFields statusLine sentBody
   rw [h1, h2, h4]
-  cases v.noBody <;> cases close <;> simp [h3]
+  cases v.noBody <;> cases close <;> cases head <;> simp [h3]
 
 theorem statusLine_plain (v : Response) : Plain (statusLine v) :=
   .append (.append (by unfold Plain; decide) (ofNat_plain _)) (by unfold Plain; decide)
@@ -355,30 +357,46 @@ theorem readStatusLine_statusLine {v : Response} (hv : v.Valid) :
   simp only [cutByte_append hsp]
   rw [ite_eq_left ⟨trivial, status_length hv, List.all_eq_true.2 hdig, rfl⟩, Bytes.toNat?_ofNat]
 
-theorem readResponseHead_render (close : Bool) {v : Response} (hv : v.Valid) :
-    readResponseHead (renderHead (statusLine v) (renderedFields close v)) =
-      some (⟨v.status, v.fields, []⟩, v.body.length) := by
+theorem readResponseHead_render (method : Bytes) (close : Bool) {v : Response} (hv : v.Valid) :
+    readResponseHead method (renderHead (statusLine v) (renderedFields close v)) =
+      some (⟨v.status, v.fields, []⟩, (sentBody v (method = ascii "HEAD")).length) := by
   obtain ⟨hte, hcl⟩ := values_rendered close hv
   have hs := hv.1
-  unfold readResponseHead
+  unfold readResponseHead sentBody
   rw [readLines_renderHead (statusLine_plain v) (renderedFields_wellFormed close hv)]
   simp only [readStatusLine_statusLine hv, hte, hcl, filter_rendered close hv]
   rw [ite_eq_right (by simp; omega)]
-  cases hb : v.noBody with
-  | true => rw [ite_eq_left ((noBody_iff v).1 hb), hs.2.2 hb]; rfl
-  | false =>
-    rw [ite_eq_right (fun h => by rw [(noBody_iff v).2 h] at hb; cases hb)]
-    simp [Bytes.toNat?_ofNat]
+  by_cases hm : method = ascii "HEAD"
+  · rw [ite_eq_left (.inl hm)]
+    simp [hm]
+  · cases hb : v.noBody with
+    | true =>
+      rw [ite_eq_left (.inr ((noBody_iff v).1 hb))]
+      simp
+    | false =>
+      rw [ite_eq_right (by
+        rintro (h | h)
+        · exact hm h
+        · rw [(noBody_iff v).2 h] at hb; cases hb)]
+      simp [Bytes.toNat?_ofNat, hm]
 
-/-- A response a handler may give reads back as itself, whatever follows it. -/
-theorem parseResponse_render (close : Bool) {v : Response} (hv : v.Valid) (rest : Bytes) :
-    parseResponse (v.render close ++ rest) = .done v rest := by
-  have : parse none readResponseHead (v.render close ++ rest) =
-      .done (⟨v.status, v.fields, []⟩, v.body) rest := by
+/-- What the server writes for a response that a handler may give, in answer to a request with the
+method `method`, reads back as what a client gets of that response, whatever follows it. -/
+theorem parseResponse_render (method : Bytes) (close : Bool) {v : Response} (hv : v.Valid)
+    (rest : Bytes) :
+    parseResponse method (v.render close (method = ascii "HEAD") ++ rest) =
+      .done (v.onWire method) rest := by
+  have : parse none (readResponseHead method) (v.render close (method = ascii "HEAD") ++ rest) =
+      .done (⟨v.status, v.fields, []⟩, sentBody v (method = ascii "HEAD")) rest := by
     unfold parse
-    rw [render_eq, sentBody_eq hv, List.append_assoc,
+    rw [render_eq close v (decide (method = ascii "HEAD")), List.append_assoc,
       splitHead_renderHead (statusLine_plain v) (renderedFields_wellFormed close hv)]
-    simp [readResponseHead_render close hv]
+    simp [readResponseHead_render method close hv]
   rw [parseResponse, this]
+  by_cases hm : method = ascii "HEAD"
+  · simp [Response.onWire, hm, sentBody]
+  · have := sentBody_eq hv
+    simp only [Response.onWire, hm, ↓reduceIte, decide_false]
+    rw [this]
 
 end Wandler

@@ -93,17 +93,18 @@ theorem clockStart {GF : BundledGFunctors} [G : GooseGlobalGS .hasLC GF]
   sep_elim_left
 
 /-- If `program` is proved with the resources of the application `A`, then in each of its executions
-the HTTP history is one that `A` produces, no thread has panicked, and none is stuck. -/
+the HTTP history is what clients see of a history that `A` produces (`App.ProducesOnWire`), no
+thread has panicked, and none is stuck. -/
 theorem App.adequacy_clock (A : App) [Pos.Countable A.State] [Pos.Countable A.Result]
     (program : Expr)
     (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : AppNames),
       hG.goose_localGS.goose_go_local_context = lctx →
-      ⊢@{IProp serverGF} httpInv (Contract.ofApp A names).toOrdered -∗ A.isApp names -∗
+      ⊢@{IProp serverGF} httpInv (Contract.ofApp A names).toOrdered.onWire -∗ A.isApp names -∗
         A.modelState names A.initial -∗
         ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
     {history : List NetEvent} {threads : List Expr} {machine : CfgState}
     (execution : ClockExecution program history threads machine) :
-    (Wf (httpOf history) ∧ A.Produces (httpOf history)) ∧
+    (Wf (httpOf history) ∧ A.ProducesOnWire (httpOf history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, start, steps, rfl⟩ := execution
   refine A.adequacy_on (GF := serverGF) program σ g ⟨trivial, trivial, trivial, trivial⟩

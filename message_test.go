@@ -47,7 +47,8 @@ func TestParseRequest(t *testing.T) {
 		{"GET / HTTP/1.1\r\nHost: x\r\nhost: y\r\n\r\n", refused, ""},
 		{"GET / HTTP/1.0\r\nHost: x\r\n\r\n", refused, ""},
 		{"GET  HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
-		{"HEAD / HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
+		{"HEAD / HTTP/1.1\r\nHost: x\r\n\r\n", complete, ""},
+		{"CONNECT x:443 HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
 		{"GET / HTTP/1.1\r\nHost: a b/c@@\r\n\r\n", refused, ""},
 		{"GET / HTTP/1.1\r\nHost: x:port\r\n\r\n", refused, ""},
 		{"GET foo HTTP/1.1\r\nHost: x\r\n\r\n", refused, ""},
@@ -261,6 +262,7 @@ func TestRenderAgreesWithModel(t *testing.T) {
 			body = ""
 		}
 		closing := rng.Intn(2) == 0
+		headOnly := rng.Intn(4) == 0
 		var fields []Field
 		var hexed []string
 		valid := !noBody(status) || body == ""
@@ -277,10 +279,10 @@ func TestRenderAgreesWithModel(t *testing.T) {
 		}
 		answer := "invalid"
 		if valid {
-			answer = hx(renderResponse(status, fields, []byte(body), closing))
+			answer = hx(renderResponse(status, fields, []byte(body), closing, headOnly))
 		}
 		got = append(got, answer)
-		queries = append(queries, fmt.Sprintf("render %d %s %s %t", status, strings.Join(hexed, ","), hx(body), closing))
+		queries = append(queries, fmt.Sprintf("render %d %s %s %t %t", status, strings.Join(hexed, ","), hx(body), closing, headOnly))
 	}
 	invalid := 0
 	for i, want := range askModel(t, queries) {
