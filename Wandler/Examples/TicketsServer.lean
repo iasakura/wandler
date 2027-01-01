@@ -145,7 +145,7 @@ abbrev app : Wandler.App := examples.tickets.app (W64 60000000000)
 
 theorem wp_main (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.tickets ∗
-        httpInv (Contract.ofApp app names).toOrdered.onWire ∗ app.isApp names ∗
+        httpInv Limits.default (Contract.ofApp app names).toOrdered.onWire ∗ app.isApp names ∗
         app.modelState names app.initial }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -161,8 +161,9 @@ theorem wp_main (names : AppNames) :
   · iframe # ∗
     iapply newTicket_isTicketSource
   wp_apply wandler.wp_Serve (Contract.ofApp app names).toOrdered l
-    (interface.mk (go.PointerType examples.tickets.Office.ty) #o) $$ []
-  · iframe #
+    (interface.mk (go.PointerType examples.tickets.Office.ty) #o) _ $$ []
+  · rw [limitsOf_zero]
+    iframe #
     rw [Contract.toOrdered_pre, Contract.toOrdered_post]
     iapply examples.tickets.isOffice_isHandler (W64 60000000000) names o $$ [] Hoffice
     iPkgInit
@@ -264,7 +265,8 @@ def program : Expr :=
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
 theorem wp_program (names : AppNames) :
-    ⊢@{IProp GF} httpInv (Contract.ofApp app names).toOrdered.onWire -∗ app.isApp names -∗
+    ⊢@{IProp GF} httpInv Limits.default (Contract.ofApp app names).toOrdered.onWire -∗
+      app.isApp names -∗
       app.modelState names app.initial -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ Hstate Hgs
@@ -294,9 +296,11 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : ClockExecution program history threads machine) :
-    (Wf (httpOf history) ∧ ticketsApp.ProducesOnWire (httpOf history)) ∧
+    (Wf (httpOf Limits.default history) ∧
+      ticketsApp.ProducesOnWire (httpOf Limits.default history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
-  refine ticketsApp.adequacy_clock program (fun {hG} names sameContext => ?_) execution
+  refine ticketsApp.adequacy_clock Limits.default program (fun {hG} names sameContext => ?_)
+    execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
   cases sameContext
   letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
@@ -305,8 +309,10 @@ theorem program_adequate (execution : ClockExecution program history threads mac
 /-- What clients see is what the framework promises to every application (`Wf`), the order of
 HTTP/1.1 (`InOrder`) and what the model allows (`App.ProducesOnWire`). -/
 theorem program_correct (execution : ClockExecution program history threads machine) :
-    Wf (httpOf history) ∧ InOrder (httpOf history) ∧ ticketsApp.ProducesOnWire (httpOf history) :=
-  ⟨(program_adequate execution).1.1, inOrder_httpOf history, (program_adequate execution).1.2⟩
+    Wf (httpOf Limits.default history) ∧ InOrder (httpOf Limits.default history) ∧
+      ticketsApp.ProducesOnWire (httpOf Limits.default history) :=
+  ⟨(program_adequate execution).1.1, inOrder_httpOf Limits.default history,
+    (program_adequate execution).1.2⟩
 
 theorem program_safe (execution : ClockExecution program history threads machine) :
     ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread :=
@@ -319,7 +325,7 @@ theorem refused_ticket_stays_refused (execution : ClockExecution program history
     {beforeTicket beforeFirst duringFirst beforeSecond duringSecond later : List Event}
     {issueId firstId secondId : ReqId} {ticket : Tickets.Ticket} {first second : Wandler.Request}
     {firstResponse secondResponse : Response}
-    (order : httpOf history =
+    (order : httpOf Limits.default history =
       beforeTicket ++ .resp issueId (issuedOnWire ticket) :: (beforeFirst ++
         .req firstId first :: (duringFirst ++ .resp firstId firstResponse :: (beforeSecond ++
         .req secondId second :: (duringSecond ++ .resp secondId secondResponse :: later)))))

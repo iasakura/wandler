@@ -139,7 +139,7 @@ theorem App.Run.snoc {trace : List (TraceItem A)} {item : TraceItem A} {state : 
     cases hl
     exact ⟨_, _, run, rfl, rfl, he⟩
   | requestArrives _ _ run | responseLeaves run _
-  | malformedArrives _ run | malformedRefused run _ =>
+  | refusedArrives _ _ run | refusalLeaves run _ =>
     obtain ⟨rfl, hl⟩ := List.append_inj' hU rfl
     cases hl
     exact ⟨_, _, run, rfl⟩
@@ -210,17 +210,17 @@ theorem App.Run.pending_follows {trace : List (TraceItem A)} {state : A.State} {
     split at h
     · cases h
     · exact grow _ (ih h)
-  | malformedArrives _ _ ih => exact grow _ (ih h)
-  | malformedRefused _ _ ih => exact grow _ (ih h)
+  | refusedArrives _ _ _ ih => exact grow _ (ih h)
+  | refusalLeaves _ _ ih => exact grow _ (ih h)
   | environmentActs _ _ ih => exact grow _ (ih h)
 
-/-- A response is the framework's 400 to bytes that are not a request, or what the procedure of its
+/-- A response is the framework's own answer to bytes that it refuses, or what the procedure of its
 request computes from the results of the request's own actions. -/
 theorem App.Run.response_explained {trace : List (TraceItem A)} {state : A.State}
     {pending : A.Pending} (run : A.Run trace state pending)
     (requestId : ReqId) (response : Response)
     (sent : .resp requestId response ∈ httpEvents trace) :
-    (.bad requestId ∈ httpEvents trace ∧ response = .badRequest) ∨
+    (∃ why, .bad requestId why ∈ httpEvents trace ∧ response = .refusal why) ∨
     ∃ request : Request,
       .req requestId request ∈ httpEvents trace ∧
       (A.procedure request).Reaches (Performed trace requestId) response := by
@@ -238,10 +238,10 @@ theorem App.Run.response_explained {trace : List (TraceItem A)} {state : A.State
     cases hl
     obtain ⟨r, h1, h2⟩ := run.pending_follows hp
     exact .inr ⟨r, inBefore _ h1, h2.mono fun _ _ => .append _⟩
-  | malformedRefused _ hb =>
+  | refusalLeaves _ hb =>
     obtain ⟨rfl, hl⟩ := List.append_inj' hU rfl
     cases hl
-    exact .inl ⟨inBefore _ hb, rfl⟩
+    exact .inl ⟨_, inBefore _ hb, rfl⟩
   | _ => cases (List.append_inj' hU rfl).2
 
 /-- Where an action happened: its request had arrived, and `step` allowed it in the state before. -/
@@ -283,7 +283,7 @@ theorem App.Run.single_action_response {actionOf : Request → A.Action}
     {trace : List (TraceItem A)} {state : A.State} {pending : A.Pending}
     (run : A.Run trace state pending) (requestId : ReqId) (response : Response)
     (sent : .resp requestId response ∈ httpEvents trace) :
-    (.bad requestId ∈ httpEvents trace ∧ response = .badRequest) ∨
+    (∃ why, .bad requestId why ∈ httpEvents trace ∧ response = .refusal why) ∨
     ∃ (request : Request) (result : A.Result),
       .req requestId request ∈ httpEvents trace ∧
       Performed trace requestId (actionOf request) result ∧
@@ -329,7 +329,8 @@ theorem req_unique {H : List Event} (wf : Wf H) {i : ReqId} {r r' : Request}
     · cases h'; rfl
 
 theorem not_bad_of_req {H : List Event} (wf : Wf H) {i : ReqId} {r : Request} (h : .req i r ∈ H) :
-    .bad i ∉ H := by
+    ∀ why, .bad i why ∉ H := by
+  intro why
   induction H using snocInduction with
   | nil => simp at h
   | snoc H e ih =>
@@ -339,7 +340,7 @@ theorem not_bad_of_req {H : List Event} (wf : Wf H) {i : ReqId} {r : Request} (h
     rintro (hb | rfl)
     · rcases h with h | rfl
       · exact ih wf' h hb
-      · exact (req_fresh wf).2 hb
+      · exact (req_fresh wf).2 why hb
     · rcases h with h | h
       · exact ha (.inl ⟨r, h⟩)
       · cases h
@@ -375,10 +376,10 @@ theorem App.Run.answered_done {trace : List (TraceItem A)} {state : A.State} {pe
     · rfl
     · next hi =>
       exact ih ((wf_snoc _ _).1 wf).1 ((List.mem_append.1 sent).resolve_right (by simp [hi]))
-  | malformedArrives _ run ih =>
+  | refusedArrives _ _ run ih =>
     rw [httpEvents_append, httpEvents_http] at wf sent
     exact ih ((wf_snoc _ _).1 wf).1 ((List.mem_append.1 sent).resolve_right (by simp))
-  | @malformedRefused _ _ pending i run hb ih =>
+  | @refusalLeaves _ _ pending i why run hb ih =>
     rw [httpEvents_append, httpEvents_http] at wf sent
     have wf' := ((wf_snoc _ _).1 wf).1
     rcases List.mem_append.1 sent with sent | sent
@@ -388,7 +389,7 @@ theorem App.Run.answered_done {trace : List (TraceItem A)} {state : A.State} {pe
       | none => rfl
       | some rest =>
         obtain ⟨r, h, -⟩ := run.pending_follows hp
-        exact absurd hb (not_bad_of_req wf' h)
+        exact absurd hb (not_bad_of_req wf' h why)
   | environmentActs _ _ ih =>
     rw [httpEvents_append, httpEvents_environment, List.append_nil] at wf sent
     exact ih wf sent

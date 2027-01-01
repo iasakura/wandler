@@ -110,18 +110,6 @@ func (w *ResponseWriter) Write(p string) {
 // readSize is the most Serve reads at once.
 const readSize uint64 = 16384
 
-// Limits on clients, which package tcp keeps. Package limit in tcp/internal has those on a single Read
-// or Write.
-const (
-	// maxConns is how many connections of one call of Serve are open at most. Other clients wait
-	// until one of them ends. Each may hold a request of the size that maxHead, maxBody and
-	// maxOverhead allow.
-	maxConns uint64 = 1000
-	// requestSeconds is how long the server waits for a whole request, from the start of the
-	// connection or the end of the response before it.
-	requestSeconds uint64 = 300
-)
-
 // Serve answers the requests that arrive on the connections to l, until l is closed
 // (tcp.CloseListener). Then it closes the connections that wait for a request, and returns when the
 // others have ended: each of them ends after the response to the request that it is receiving or
@@ -129,30 +117,45 @@ const (
 //
 // Serve waits as long as a handler runs. A program that does not want that can end before Serve
 // returns.
-func Serve(l uint64, h Handler) {
+//
+// config has the limits on the requests and on the clients. What is not a request is answered with 400,
+// a request with a head that is too long with 431, and one with a body that is too long with 413. Then
+// the connection is closed. h does not see them.
+func Serve(l uint64, h Handler, config Config) {
+	limits := config.withDefaults()
 	s := newServer()
 	for {
-		number, ok := tcp.Accept(l, maxConns)
+		number, ok := tcp.Accept(l, limits.MaxConns)
 		if !ok {
 			break
 		}
 		c := s.start(number)
-		go s.serveConn(c, h)
+		go s.serveConn(c, h, limits)
 	}
 	s.stop()
 }
 
 // serveConn answers the requests that arrive on c one after the other, until the client or
 // the server ends the connection.
-func (s *server) serveConn(c *conn, h Handler) {
+func (s *server) serveConn(c *conn, h Handler, config Config) {
 	defer s.finish(c)
 	addr := tcp.RemoteAddr(c.number)
-	reader := &requestReader{}
+	reader := newReader(config)
 	var dates dateCache
-	tcp.SetReadDeadline(c.number, requestSeconds)
+	// checked says that the server has seen the head of the next request, and has sent
+	// continueResponse if the client expects it.
+	checked := false
+	tcp.SetReadDeadline(c.number, config.RequestSeconds)
 	for {
 		verdict, r := reader.next()
 		if verdict == needMore {
+			next := reader.waiting()
+			if !checked && next != nil {
+				checked = true
+				if expectsContinue(next) && !tcp.Write(c.number, continueResponse) {
+					break
+				}
+			}
 			data, ok := s.read(c, reader.isEmpty())
 			if !ok {
 				break
@@ -160,8 +163,9 @@ func (s *server) serveConn(c *conn, h Handler) {
 			reader.add(data)
 			continue
 		}
-		if verdict == refused {
-			tcp.Write(c.number, renderResponse(400, nil, []byte("Bad Request\n"), true, false, dates.at(unixTime())))
+		if verdict != complete {
+			tcp.Write(c.number, renderResponse(verdict, nil, []byte(refusal(verdict)), true, false,
+				dates.at(unixTime())))
 			break
 		}
 		// The request belongs to the handler from its call on. A HEAD request is answered as any
@@ -180,8 +184,9 @@ func (s *server) serveConn(c *conn, h Handler) {
 		if !tcp.Write(c.number, response) || closing {
 			break
 		}
+		checked = false
 		// The next request may have begun to arrive, but it gets its own time.
-		tcp.SetReadDeadline(c.number, requestSeconds)
+		tcp.SetReadDeadline(c.number, config.RequestSeconds)
 	}
 }
 

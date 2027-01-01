@@ -249,8 +249,8 @@ theorem ok_explained
     (sent : .resp requestId ok ∈ httpEvents trace) :
     ∃ storeBefore : GMap Doctor Bool,
       .action requestId (.transaction (off doctor)) (.returned true) storeBefore ∈ trace := by
-  rcases run.response_explained requestId ok sent with ⟨-, isBad⟩ | ⟨other, isRequest, reaches⟩
-  · cases isBad
+  rcases run.response_explained requestId ok sent with ⟨why, -, isBad⟩ | ⟨other, isRequest, reaches⟩
+  · cases why <;> cases isBad
   · have reaches : (offProcedure (off doctor)).Reaches (Performed trace requestId) ok := by
       rw [← does, ← arrived other isRequest]
       exact reaches

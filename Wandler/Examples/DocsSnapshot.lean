@@ -484,7 +484,7 @@ theorem snapshot_document_needs_login (initial : stateOf store = settings.initia
     {before after : List Event} {requestId : ReqId} {response : Response}
     (produced : (snapshotDocs settings store retries).Produces
       (before ++ .resp requestId response :: after))
-    (notFixed : response.body ∉ fixedBodies) (notRefused : response ≠ .badRequest) :
+    (notFixed : response.body ∉ fixedBodies) (notRefused : ∀ why, response ≠ .refusal why) :
     ∃ doc, response.body = settings.initial.content doc ∧
       ∃ (loginId : ReqId) (loginRequest : Request) (user : UserName) (password : Password),
         user ∈ settings.initial.readersOf doc ∧ settings.passwordOf user = some password ∧

@@ -306,14 +306,15 @@ theorem wp_server_isStopping (s : Loc) :
 
 /-- `read` is `tcp.Read`, except that it may fail and drop the data. Then the connection is of no more
 use. -/
-theorem wp_server_read (C : OrderedContract GF) (γhttp : GName) (s c : Loc) (number : w64) (q : Qp)
-    (idle : Bool) (rs ss : Bytes) :
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt γhttp C ∗
+theorem wp_server_read (limits : Limits) (C : OrderedContract GF) (γhttp : GName) (s c : Loc)
+    (number : w64) (q : Qp) (idle : Bool) (rs ss : Bytes) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt limits γhttp C ∗
         isServer γ R s ∗ ownStarted γ c number q ∗ ownConn γhttp (tcpConn GF number) rs ss }}
       (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"read")) (Val #c)) (Val #idle))
     {{ (d : GoString) (ok : Bool), RET (PairV #d #ok); ownStarted γ c number q ∗
         if ok then ownConn γhttp (tcpConn GF number) (rs ++ d) ss ∗
-          [∗list] k ↦ m ∈ newRequests rs d, C.given ⟨tcpConn GF number, (requests rs).length + k⟩ m
+          [∗list] k ↦ m ∈ newRequests limits rs d,
+            C.given ⟨tcpConn GF number, (requests limits rs).length + k⟩ m
         else True }} := by
   wp_start as ⟨#Hhttp, #Hserver, Hstarted, Hconn⟩
   ihave #Hnumber : isConn c number $$ [Hstarted]
@@ -322,7 +323,7 @@ theorem wp_server_read (C : OrderedContract GF) (γhttp : GName) (s c : Loc) (nu
   cases idle with
   | false =>
     wp_auto
-    wp_apply wp_Read C γhttp number (W64 16384) rs ss $$ [$Hhttp $Hconn] as %d %ok Hread
+    wp_apply wp_Read limits C γhttp number (W64 16384) rs ss $$ [$Hhttp $Hconn] as %d %ok Hread
     iapply HΦ
     iframe Hstarted
     cases ok with
@@ -339,7 +340,7 @@ theorem wp_server_read (C : OrderedContract GF) (γhttp : GName) (s c : Loc) (nu
       iframe Hstarted
     | true =>
     wp_auto
-    wp_apply wp_Read C γhttp number (W64 16384) rs ss $$ [$Hhttp $Hconn] as %d %ok Hread
+    wp_apply wp_Read limits C γhttp number (W64 16384) rs ss $$ [$Hhttp $Hconn] as %d %ok Hread
     wp_apply wp_server_setIdle γ R s c number q false $$ [$Hserver $Hstarted] as %running Hstarted
     cases running with
     | false =>
@@ -356,8 +357,9 @@ theorem wp_server_read (C : OrderedContract GF) (γhttp : GName) (s c : Loc) (nu
       | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
 
 /-- A connection ends, and gives its share back. -/
-theorem wp_server_finish (C : OrderedContract GF) (γhttp : GName) (s c : Loc) (number : w64) (q : Qp) :
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt γhttp C ∗
+theorem wp_server_finish (limits : Limits) (C : OrderedContract GF) (γhttp : GName) (s c : Loc)
+    (number : w64) (q : Qp) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt limits γhttp C ∗
         isServer γ R s ∗ ownStarted γ c number q ∗ R q }}
       (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"finish")) (Val #c))
     {{ RET #(); (True : IProp GF) }} := by
@@ -367,7 +369,7 @@ theorem wp_server_finish (C : OrderedContract GF) (γhttp : GName) (s c : Loc) (
   icases Hstarted with ⟨#Hnumber, Hshare⟩
   unfold isConn
   wp_auto
-  wp_apply wp_Close C γhttp number $$ Hhttp
+  wp_apply wp_Close limits C γhttp number $$ Hhttp
   wp_apply sync.Mutex.wp_Lock $$ [$Hmu] as ⟨Hlocked, Hinv⟩
   iunfold serverInv at Hinv
   iNamed Hinv
@@ -406,8 +408,8 @@ theorem wp_server_finish (C : OrderedContract GF) (γhttp : GName) (s c : Loc) (
   itrivial
 
 /-- `stop` ends when all connections have given their shares back. -/
-theorem wp_server_stop (C : OrderedContract GF) (γhttp : GName) (s : Loc) :
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt γhttp C ∗
+theorem wp_server_stop (limits : Limits) (C : OrderedContract GF) (γhttp : GName) (s : Loc) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ httpInvAt limits γhttp C ∗
         isServer γ R s ∗ ownServing γ }}
       (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"stop")) (Val #()))
     {{ RET #(); R 1 }} := by
@@ -432,7 +434,7 @@ theorem wp_server_stop (C : OrderedContract GF) (γhttp : GName) (s : Loc) :
     cases b with
     | true =>
       wp_auto
-      wp_apply wp_Close C γhttp number $$ Hhttp
+      wp_apply wp_Close limits C γhttp number $$ Hhttp
       unfold forMapPostcondition
       iright; ileft
       isplitr

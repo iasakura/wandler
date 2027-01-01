@@ -37,7 +37,7 @@ func main() {
 		fail("cannot listen on localhost:8080")
 		return
 	}
-	wandler.Serve(l, docsdb.New(newToken, halt))
+	wandler.Serve(l, docsdb.New(newToken, halt), wandler.Config{})
 }
 
 // newToken returns 128 random bits in hexadecimal.

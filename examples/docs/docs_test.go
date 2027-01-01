@@ -26,7 +26,7 @@ func start(t *testing.T, newToken func() string) func(method, path, token, body 
 		map[string]string{"alice": "a-secret", "bob": "b-secret"},
 		map[string]string{"plan": "the plan"},
 		map[docs.Access]bool{{Doc: "plan", User: "alice"}: true})
-	go wandler.Serve(tcp.AddListener(l), server)
+	go wandler.Serve(tcp.AddListener(l), server, wandler.Config{})
 	return func(method, path, token, body string) (int, string, string) {
 		t.Helper()
 		req, err := http.NewRequest(method, "http://"+l.Addr().String()+path, strings.NewReader(body))

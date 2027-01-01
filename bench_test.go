@@ -112,7 +112,7 @@ func benchmarkServers(b *testing.B, request string, responseSize int, bytes int)
 	b.Run("server=wandler", func(b *testing.B) {
 		// Serve returns when send closes the listener.
 		send(b, request, bytes, func(l net.Listener) {
-			Serve(tcp.AddListener(l), HandlerFunc(func(w *ResponseWriter, r *Request) { w.Write(body) }))
+			Serve(tcp.AddListener(l), HandlerFunc(func(w *ResponseWriter, r *Request) { w.Write(body) }), Config{})
 		})
 	})
 	b.Run("server=nethttp", func(b *testing.B) {

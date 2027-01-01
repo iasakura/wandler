@@ -23,7 +23,7 @@ theorem document_needs_login_onWire (login : settings.loginOf = loginOf)
     {before after : List Event} {requestId : ReqId} {response : Response}
     (produces : (docApp settings docProcedure).ProducesOnWire
       (before ++ .resp requestId response :: after))
-    (notFixed : response.body ∉ fixedBodies) (notRefused : response ≠ .badRequest)
+    (notFixed : response.body ∉ fixedBodies) (notRefused : ∀ why, response ≠ .refusal why)
     (notHead : response.body = [] →
       ∀ request, .req requestId request ∈ before → request.method ≠ ascii "HEAD") :
     ∃ doc, response.body = settings.initial.content doc ∧
@@ -45,7 +45,7 @@ theorem document_needs_login_onWire (login : settings.loginOf = loginOf)
     · rw [← sentAs, Response.onWire_of_body (by rw [sentAs]; exact body)]
   obtain ⟨doc, content, loginId, loginRequest, user, password, reader, right, arrived, asks⟩ :=
     document_needs_login login token noTokens produces (by rwa [sent] at notFixed)
-      (by rintro rfl; exact notRefused (by rw [sent]; decide))
+      (by rintro why rfl; exact notRefused why (by rw [sent]; cases why <;> decide))
   exact ⟨doc, by rw [sent]; exact content, loginId, loginRequest, user, password, reader, right,
     mem_wire_req.2 arrived, asks⟩
 

@@ -212,10 +212,11 @@ noncomputable def Reading.send (hpack : Compression) (connection : Conn)
 
 /-! ## The history -/
 
-/-- The event of a request that arrives on the connection `connection`. -/
+/-- The event of a request that arrives on the connection `connection`. A message that is no request
+that Wandler serves is `.malformed`, also if the reason is that its content is too long. -/
 def arrivedEvent (connection : Conn) : Nat × Option Request → Event
   | (stream, some request) => .req ⟨connection, stream⟩ request
-  | (stream, none) => .bad ⟨connection, stream⟩
+  | (stream, none) => .bad ⟨connection, stream⟩ .malformed
 
 /-- The HTTP events of the network events `history`, after `readings`. -/
 noncomputable def h2From (hpack : Compression) (readings : Conn → Reading hpack.Table) :

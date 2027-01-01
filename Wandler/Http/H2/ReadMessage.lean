@@ -47,7 +47,8 @@ def readRequest (fields : List Field) (content : Bytes) : Option Request :=
         isPath method path = true ∧
         (∀ field ∈ regular, ValidField field) ∧ NoConnectionFields regular ∧
         HostAgrees authority regular ∧ ContentLengthIs regular content.length ∧
-        hostSupported (handlerFields authority regular) = true ∧ content.length ≤ maxBody then
+        hostSupported (handlerFields authority regular) = true ∧
+        content.length ≤ Limits.default.body then
       some ⟨method, path, handlerFields authority regular, content, ascii "HTTP/2.0"⟩
     else none
   | _, _, _ => none
