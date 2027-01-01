@@ -178,14 +178,14 @@ theorem tracks_owned {M : GMap Conn (Bytes × Bytes)} {h : List NetEvent} {c : C
 /-- Receiving: the bytes `d` bring the requests they complete, each with its `queued`. If the read
 fails, nothing happens. -/
 theorem http_recv (c : Conn) (rs ss : Bytes) :
-    ⊢ httpInvAt limits γ C -∗ ownConn γ c rs ss -∗ £ 1 ={⊤,∅}=∗ ∃ h, tcpHist h ∗
+    ⊢ httpInvAt limits γ C -∗ ownConn γ c rs ss ={⊤,∅}=∗ ∃ h, tcpHist h ∗
       ((tcpHist h ={∅,⊤}=∗ ownConn γ c rs ss) ∧
-       (∀ d, tcpHist (h ++ [.recv c d]) ={∅,⊤}=∗ ownConn γ c (rs ++ d) ss ∗
+       (∀ d, £ 1 -∗ tcpHist (h ++ [.recv c d]) ={∅,⊤}=∗ ownConn γ c (rs ++ d) ss ∗
          [∗list] k ↦ m ∈ newRequests limits rs d,
            C.given
              ⟨c, (messages (parseRequest limits) parseRequest_stable.lt rs).length + k⟩ m)) := by
   unfold httpInvAt httpState ownConn
-  iintro #Hinv Hc Hlc
+  iintro #Hinv Hc
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
     with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
@@ -204,7 +204,7 @@ theorem http_recv (c : Conn) (rs ss : Bytes) :
       ipureintro; exact ⟨Ht, Hwf⟩
     imodintro
     iexact Hc
-  · iintro %d Hh
+  · iintro %d Hlc Hh
     imod Hmask
     imod lc_fupd_elim_later $$ Hlc HC with HC
     have Hwf' := wf_recv c d Hwf
@@ -423,22 +423,29 @@ theorem wp_httpAccept (l : w64) (Φ : val → IProp GF) :
       WP (ExternalOp tcpExt.name "Accept" (Val #l)) {{ Φ }} := by
   iintro #Hinv HΦ
   iapply wp_tcpAccept
-  iintro -
+  rw [Std.LawfulSet.diff_empty]
+  inext
   imod http_accept limits C γ $$ Hinv with ⟨%h, Hh, Hdone⟩
   imodintro
   iexists h
   iframe Hh
-  isplit
-  · iintro Hh
+  iintro %c %ok ⟨-, Hh⟩
+  cases ok with
+  | false =>
+    rw [ite_eq_right (by decide)]
+    icases Hh with ⟨%zero, Hh⟩
+    subst zero
     icases Hdone with ⟨Hdone, -⟩
     imod Hdone $$ Hh with -
-    imodintro
+    iintro !> -
     icases HΦ with ⟨HΦ, -⟩
     iexact HΦ
-  · iintro %c %Hc Hh
+  | true =>
+    rw [ite_eq_left rfl]
+    icases Hh with ⟨%fresh, Hh⟩
     icases Hdone with ⟨-, Hdone⟩
-    imod Hdone $$ %(tcpConn GF c) %Hc Hh with Hc
-    imodintro
+    imod Hdone $$ %(tcpConn GF c) %fresh Hh with Hc
+    iintro !> -
     icases HΦ with ⟨-, HΦ⟩
     iapply HΦ $$ Hc
 
@@ -453,24 +460,31 @@ theorem wp_httpRead (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
       WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) {{ Φ }} := by
   iintro #Hinv Hc HΦ
   iapply wp_tcpRead
-  iintro Hlc
-  imod http_recv limits C γ (tcpConn GF c) rs ss $$ Hinv Hc Hlc with ⟨%h, Hh, Hdone⟩
+  rw [Std.LawfulSet.diff_empty]
+  inext
+  imod http_recv limits C γ (tcpConn GF c) rs ss $$ Hinv Hc with ⟨%h, Hh, Hdone⟩
   imodintro
   iexists h
   iframe Hh
-  isplit
-  · iintro Hh
+  iintro %d %ok ⟨Hlc, Hh⟩
+  cases ok with
+  | false =>
+    rw [ite_eq_right (by decide)]
+    icases Hh with ⟨%nothing, Hh⟩
+    subst nothing
     icases Hdone with ⟨Hdone, -⟩
     imod Hdone $$ Hh with Hc
-    imodintro
+    iintro !> -
     icases HΦ with ⟨HΦ, -⟩
     iapply HΦ $$ Hc
-  · iintro %d %Hd Hh
+  | true =>
+    rw [ite_eq_left rfl]
+    icases Hh with ⟨%got, Hh⟩
     icases Hdone with ⟨-, Hdone⟩
-    imod Hdone $$ %d Hh with ⟨Hc, Hgiven⟩
-    imodintro
+    imod Hdone $$ %d Hlc Hh with ⟨Hc, Hgiven⟩
+    iintro !> -
     icases HΦ with ⟨-, HΦ⟩
-    iapply HΦ $$ %d %(Hd.1) Hc Hgiven
+    iapply HΦ $$ %d %(got.1) Hc Hgiven
 
 /-- Sending a whole response. If the write succeeds, the connection is ready for the next one.
 If it fails, some of the response may have been sent, and the connection can only be closed. -/
@@ -563,13 +577,15 @@ theorem wp_httpClose (c : w64) (Φ : val → IProp GF) :
     ⊢ httpInvAt limits γ C -∗ Φ #() -∗ WP (ExternalOp tcpExt.name "Close" (Val #c)) {{ Φ }} := by
   iintro #Hinv HΦ
   iapply wp_tcpClose
+  rw [Std.LawfulSet.diff_empty]
+  inext
   imod http_close limits C γ (tcpConn GF c) $$ Hinv with ⟨%h, Hh, Hdone⟩
   imodintro
   iexists h
   iframe Hh
-  iintro Hh
+  iintro ⟨-, Hh⟩
   imod Hdone $$ Hh with -
-  imodintro
+  iintro !> -
   iexact HΦ
 
 end ops

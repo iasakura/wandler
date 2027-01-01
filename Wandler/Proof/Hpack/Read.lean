@@ -127,8 +127,8 @@ open github_com.mit_pdos.perennial.goose.model.strings (wp_string_len)
 
 /-! ## Integers -/
 
-/-- `readInteger` refuses the integers from `2 ^ 63`. The length of `s` is less than that, which it
-finds out while it reads. -/
+/-- An integer that `readInteger` refuses is at least `2 ^ 63`. The length of `s` is less than that,
+which it finds out while it reads. -/
 theorem wp_readInteger (s : GoString) (mask : w64) (N : Nat) (hN : N ≤ 7)
     (hmask : uint.nat mask = 2 ^ N - 1) :
     {{ (True : IProp GF) }} (App (App (Val (@! readInteger)) (Val #s)) (Val #mask))
