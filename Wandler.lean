@@ -37,6 +37,7 @@ import Wandler.Examples.WriteSkew
 import Wandler.Examples.ExpiryServer
 import Wandler.Examples.FirstServer
 import Wandler.Kv.ServerAll
+import Wandler.Service.Adequacy
 import Wandler.Examples.GateServer
 import Wandler.Examples.TicketsHistory
 import Wandler.Examples.TicketsProof
