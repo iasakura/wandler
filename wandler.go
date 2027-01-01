@@ -106,6 +106,18 @@ func (w *ResponseWriter) Write(p string) {
 // readSize is the most Serve reads at once.
 const readSize uint64 = 16384
 
+// Limits on clients, which package tcp keeps. Package limit in tcp/internal has those on a single Read
+// or Write.
+const (
+	// maxConns is how many connections of one call of Serve are open at most. Other clients wait
+	// until one of them ends. Each may hold a request of the size that maxHead, maxBody and
+	// maxOverhead allow.
+	maxConns uint64 = 1000
+	// requestSeconds is how long the server waits for a whole request, from the start of the
+	// connection or the end of the response before it.
+	requestSeconds uint64 = 300
+)
+
 // Serve answers the requests that arrive on the connections to l, until l is closed
 // (tcp.CloseListener). Then it closes the connections that wait for a request, and returns when the
 // others have ended: each of them ends after the response to the request that it is receiving or
@@ -116,7 +128,7 @@ const readSize uint64 = 16384
 func Serve(l uint64, h Handler) {
 	s := newServer()
 	for {
-		number, ok := tcp.Accept(l)
+		number, ok := tcp.Accept(l, maxConns)
 		if !ok {
 			break
 		}
@@ -132,6 +144,7 @@ func (s *server) serveConn(c *conn, h Handler) {
 	defer s.finish(c)
 	addr := tcp.RemoteAddr(c.number)
 	reader := &requestReader{}
+	tcp.SetReadDeadline(c.number, requestSeconds)
 	for {
 		verdict, r := reader.next()
 		if verdict == needMore {
@@ -160,6 +173,8 @@ func (s *server) serveConn(c *conn, h Handler) {
 		if !tcp.Write(c.number, renderResponse(w.status, w.fields, w.body, closing, headOnly)) || closing {
 			break
 		}
+		// The next request may have begun to arrive, but it gets its own time.
+		tcp.SetReadDeadline(c.number, requestSeconds)
 	}
 }
 
