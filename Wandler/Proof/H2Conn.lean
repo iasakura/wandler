@@ -176,14 +176,14 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p 
     rw [isFrame]
     wp_auto
     rw [← isFrame]
-    wp_apply wp_h2Conn_receiveWindowUpdate config C.onWire γ c p streams s stream increment fits heard
-      next agrees started $$ [$Hinv $Hc $Hp $Hstreams] as %ok Hafter
+    wp_apply wp_h2Conn_receiveWindowUpdate config C.onWire γ c p streams s stream increment fits
+      heard next agrees started $$ [$Hinv $Hc $Hp $Hstreams] as %ok Hafter
     iapply HΦ
     iframe HR Hafter
   | rstStream stream code =>
     have isFrame : (H2.Frame.rstStream stream code).toGo s =
-      (⟨W64 3, W64 (stream : Int), false, false, false, [], W64 0, slice.nil, W64 (code : Int), W64 0,
-        W64 0⟩ : h2.Frame) := rfl
+      (⟨W64 3, W64 (stream : Int), false, false, false, [], W64 0, slice.nil, W64 (code : Int),
+        W64 0, W64 0⟩ : h2.Frame) := rfl
     rw [isFrame]
     wp_auto
     rw [← isFrame]
@@ -194,8 +194,8 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p 
   | pushPromise stream endHeaders promised fragment padding =>
     have isFrame : (H2.Frame.pushPromise stream endHeaders promised fragment
         padding).toGo s =
-      (⟨W64 5, W64 (stream : Int), false, endHeaders, false, fragment, W64 0, slice.nil, W64 0, W64 0,
-        W64 0⟩ : h2.Frame) := rfl
+      (⟨W64 5, W64 (stream : Int), false, endHeaders, false, fragment, W64 0, slice.nil, W64 0,
+        W64 0, W64 0⟩ : h2.Frame) := rfl
     rw [isFrame]
     iunfold ownConn at Hp
     icases Hp with ⟨%pv, Hp, %same, -, -⟩
@@ -212,8 +212,8 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p 
     cases ack with
     | true =>
       have isFrame : (H2.Frame.ping true data).toGo s =
-        (⟨W64 6, W64 0, false, false, true, data, W64 0, slice.nil, W64 0, W64 0, W64 0⟩ : h2.Frame) :=
-          rfl
+        (⟨W64 6, W64 0, false, false, true, data, W64 0, slice.nil, W64 0, W64 0,
+          W64 0⟩ : h2.Frame) := rfl
       rw [isFrame]
       wp_auto
       iapply HΦ $$ %true
@@ -223,15 +223,16 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p 
       iframe
     | false =>
       have isFrame : (H2.Frame.ping false data).toGo s =
-        (⟨W64 6, W64 0, false, false, false, data, W64 0, slice.nil, W64 0, W64 0, W64 0⟩ : h2.Frame) :=
-          rfl
+        (⟨W64 6, W64 0, false, false, false, data, W64 0, slice.nil, W64 0, W64 0,
+          W64 0⟩ : h2.Frame) := rfl
       rw [isFrame]
       wp_auto
       wp_apply h2.wp_Encode_plain (.ping true data) trivial fits rfl
         (by unfold H2.Frame.toGo; rfl)
       obtain ⟨client, receives, less, after⟩ := agrees.ping (limits := config.words) started data
       obtain ⟨server, maySend, sent⟩ := after.sendPong fits less
-      ihave Hc := http2_piece config.words H2.hpack C.onWire γ (tcpConn GF c) heard next receives $$ Hc
+      ihave Hc := http2_piece config.words H2.hpack C.onWire γ (tcpConn GF c) heard next receives
+        $$ Hc
       icases Hc with ⟨Hc, -⟩
       rw [Option.toList_none, List.nil_append]
       wp_apply wp_h2Conn_write config C.onWire γ c p pv same.number (seen.withClient client) rest
@@ -363,10 +364,11 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) (γs : ServerNames) (s conn : Loc) (
         started' := false, last' := 0, window' := W64 65535, consumed' := 0, initial' := W64 65535,
         maxFrame' := W64 16384, streams' := slice.nil } slice.nil (H2.Serial.new H2.hpack) :=
     { number := rfl, maxHead := rfl, maxBody := rfl, started := rfl, last := rfl, window := rfl
-      windowSmall := by decide, consumed := (by decide : uint.nat (W64 0) < 32768), initial := rfl, maxFrame := rfl
+      windowSmall := by decide, consumed := (by decide : uint.nat (W64 0) < 32768)
+      initial := rfl, maxFrame := rfl
       streams := rfl }
-  wp_apply wp_h2Conn_write config C.onWire γ c _ _ keeps.number (H2.Reading.start H2.hpack) octets []
-    _ server [] maySend $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
+  wp_apply wp_h2Conn_write config C.onWire γ c _ _ keeps.number (H2.Reading.start H2.hpack) octets
+    [] _ server [] maySend $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
   · iapply BigSepL.bigSepL_nil.2; itrivial
   cases ok with
   | false =>
@@ -452,7 +454,8 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) (γs : ServerNames) (s conn : Loc) (
     icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
     subst isReceiving
     ihave Hc := http2_step config.words H2.hpack C.onWire γ (tcpConn GF c) seen
-      { seen with receiving := receiving' } octets rest heard none maxBlock (by rw [next]; rfl) $$ Hc
+      { seen with receiving := receiving' } octets rest heard none maxBlock (by rw [next]; rfl)
+      $$ Hc
     icases Hc with ⟨Hc, -⟩
     rw [Option.toList_none, List.nil_append]
     unfold ownSerial

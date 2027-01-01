@@ -4,8 +4,8 @@
 `serveAnyConn` reads until the bytes of the client say which version of HTTP it speaks. Until then
 the history says nothing about the connection. The bytes that decide for HTTP/1.1 bring all the
 requests among those received, and `serveRequests` goes on, as it does for `Serve`
-(`Wandler/Proof/Serve.lean`). Those that decide for HTTP/2 bring what the frames among them complete,
-and `serveHTTP2` goes on (`Wandler/Proof/H2Conn.lean`).
+(`Wandler/Proof/Serve.lean`). Those that decide for HTTP/2 bring what the frames among them
+complete, and `serveHTTP2` goes on (`Wandler/Proof/H2Conn.lean`).
 -/
 module
 

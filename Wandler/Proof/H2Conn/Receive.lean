@@ -316,8 +316,8 @@ theorem wp_h2Conn_receiveSettings (p : Loc) (streams s : GoSlice) (list : List (
     dsimp only at result
     rw [decide_false_of result.1]
     wp_auto
-    wp_apply wp_h2Conn_goaway config C γ c p pv same.number (by word) code result.2 seen octets heard
-      serial agrees $$ [$Hinv $Hc $Hp]
+    wp_apply wp_h2Conn_goaway config C γ c p pv same.number (by word) code result.2 seen octets
+      heard serial agrees $$ [$Hinv $Hc $Hp]
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     itrivial
@@ -632,7 +632,8 @@ theorem wp_h2Conn_fail_connection (p : Loc) (streams : GoSlice) (code : H2.Error
 
 /-- `fail` ends a stream for an error of the stream. The frame is read. -/
 theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
-    (fits : stream ≠ 0 ∧ stream < 2 ^ 31) (code : H2.ErrorCode) {seen : H2.Reading H2.hpack.Table} {octets rest : Bytes}
+    (fits : stream ≠ 0 ∧ stream < 2 ^ 31) (code : H2.ErrorCode)
+    {seen : H2.Reading H2.hpack.Table} {octets rest : Bytes}
     (heard : List (Nat × Except Refusal Wandler.Request)) {maxBlock : Nat}
     (next : H2.nextStep maxBlock seen.receiving octets = .streamError stream code rest)
     {serial : H2.Serial H2.hpack.Table} (agrees : serial.Agrees seen.state) :
@@ -715,8 +716,8 @@ theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
     iexact Hmessage
   rw [decide_false_of isDiscarding]
   wp_auto
-  wp_apply wp_h2Conn_reset config C γ c p st v { kept with progress := .discarding } { keeps with } _
-    isCode streams none rest heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
+  wp_apply wp_h2Conn_reset config C γ c p st v { kept with progress := .discarding } { keeps with }
+    _ isCode streams none rest heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
   iapply HΦ
   cases ok with
   | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial

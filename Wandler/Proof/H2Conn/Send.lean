@@ -147,8 +147,9 @@ theorem wp_h2Conn_finish (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
     iframe
   | false =>
     wp_auto
-    wp_apply wp_h2Conn_reset config C γ c p st v { kept with progress := .discarding } { keeps with }
-      (W64 0) (by decide) streams receiving octets heard front back $$ [$Hinv $Hserial $Hst]
+    wp_apply wp_h2Conn_reset config C γ c p st v { kept with progress := .discarding }
+      { keeps with } (W64 0) (by decide) streams receiving octets heard front back
+      $$ [$Hinv $Hserial $Hst]
       as %ok Hafter
     iapply HΦ $$ Hafter
 
@@ -234,8 +235,8 @@ theorem wp_h2Conn_sendable (p st : Loc) (pv : h2Conn) (v : h2Stream) (streams : 
     ipureintro
     exact ⟨by word, by word, by word, fun _ => by word⟩
 
-/-- The server gives what the handler has returned with the last octets of the response, and keeps it
-before that. -/
+/-- The server gives what the handler has returned with the last octets of the response, and keeps
+it before that. -/
 theorem completes_lastPart (heard : List (Nat × Except Refusal Wandler.Request)) (stream : Nat)
     (response : Response) (rest : Bytes) :
     C.completes (tcpConn GF c) heard (stream, .ended response) ⊢
@@ -346,11 +347,13 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
   have positive : uint.nat size ≠ 0 := fun h => blocked (by word)
   obtain ⟨server, maySend, next⟩ := agrees.sendData isAll rfl isPart fits window
     (streamWindow positive)
-  have isStream := agrees.isStream (kept := ⟨stream, credit, sent, .sending request response v.rest'⟩) (by rw [isAll]; simp)
+  have isStream := agrees.isStream
+    (kept := ⟨stream, credit, sent, .sending request response v.rest'⟩) (by rw [isAll]; simp)
   dsimp only at maySend isStream
   have maxFrame := agrees.sizes.2
   wp_apply h2.wp_Encode_plain
-    (.data stream (decide (v.rest'.drop (uint.nat size) = [])) (v.rest'.take (uint.nat size)) none) rfl
+    (.data stream (decide (v.rest'.drop (uint.nat size) = [])) (v.rest'.take (uint.nat size)) none)
+      rfl
     ⟨isStream.1, isStream.2, trivial⟩ rfl (by
       unfold H2.Frame.toGo
       dsimp only
@@ -723,8 +726,8 @@ theorem wp_h2Conn_refuse (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
   · rw [show bare.fields.map Wandler.Field.toGo = [] from rfl]; iapply ownSlice_nil
   wp_apply wp_string_to_bytes as %body ⟨Hbody, -⟩
   unfold refusedWith
-  wp_apply wp_h2Conn_respond config C γ c p st v kept keeps streams receiving octets heard front back
-    (.error why) arrived unsent bare (by cases why <;> decide) slice.nil body _ _ false rfl
+  wp_apply wp_h2Conn_respond config C γ c p st v kept keeps streams receiving octets heard front
+    back (.error why) arrived unsent bare (by cases why <;> decide) slice.nil body _ _ false rfl
     $$ [$Hinv $Hserial $Hst $Hnil $Hbody] as %ok Hafter
   · unfold Contract.completes
     iexists .error why

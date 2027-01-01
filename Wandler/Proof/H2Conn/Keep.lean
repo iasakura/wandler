@@ -274,7 +274,8 @@ theorem ownKept_not_null (heard : List (Nat × Except Refusal Wandler.Request)) 
 theorem wp_h2Conn_isIdle (p : Loc) (v : h2Conn) (id : w64) :
     {{ (p ↦ v : IProp GF) }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"isIdle")) (Val #id))
-    {{ RET #(decide (¬ (H2.byClient (uint.nat id) ∧ uint.nat id ≤ uint.nat v.last'))); p ↦ v }} := by
+    {{ RET #(decide (¬ (H2.byClient (uint.nat id) ∧ uint.nat id ≤ uint.nat v.last')));
+        p ↦ v }} := by
   wp_start as Hp
   wp_auto
   unfold H2.byClient

@@ -36,8 +36,7 @@ well-formed and is the history on the wire of one that `C.inv` accepts.
 responses may leave in any order, so an application may not rely on the order of HTTP/1.1.
 
 It is a safety property. It does not say that a request is ever answered, or that `ServeAll` ever
-returns. In particular it does not say that a client of HTTP/2 gets a response. For now none does:
-`ServeAll` closes the connection, and sends nothing on it. -/
+returns. -/
 abbrev github_com.iasakura.wandler.ServeAll.spec : Prop :=
   ∀ (C : Contract GF) (l : w64) (h : GoInterfaceOk) (config : Config),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
