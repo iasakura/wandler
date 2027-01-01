@@ -106,7 +106,7 @@ def receiveBlock (state : State hpack.Table) (stream : Nat) (endStream : Bool) (
           else if endStream = true then
             .next
               ({ state with decoder, lastStream := stream }.setStream stream
-                (some ⟨if (readRequest fields []).isSome then .ended else .refused, .none,
+                (some ⟨.arrived (readRequest fields []), .none,
                   state.client.initialWindowSize⟩))
               (some (stream, readRequest fields []))
           else
@@ -125,8 +125,8 @@ def receiveBlock (state : State hpack.Table) (stream : Nat) (endStream : Bool) (
             ({ state with decoder }.setStream stream
               { found with
                 request :=
-                  if (if IsTrailerSection fields then readRequest requestFields content
-                    else none).isSome then .ended else .refused }.closedIfEnded)
+                  .arrived (if IsTrailerSection fields then readRequest requestFields content
+                    else none) }.closedIfEnded)
             (some (stream,
               if IsTrailerSection fields then readRequest requestFields content else none))
         else
@@ -149,9 +149,7 @@ def receiveData (state : State Table) (stream : Nat) (endStream : Bool) (data : 
           .next
             (state.setStream stream
               { found with
-                request :=
-                  if (readRequest fields (content ++ data)).isSome then .ended
-                  else .refused }.closedIfEnded)
+                request := .arrived (readRequest fields (content ++ data)) }.closedIfEnded)
             (some (stream, readRequest fields (content ++ data)))
         else
           .next

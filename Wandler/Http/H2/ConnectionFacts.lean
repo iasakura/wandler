@@ -243,8 +243,7 @@ noncomputable def receiveBlock (hpack : Compression) (state : State hpack.Table)
           else if endStream = true then
             .next
               ({ state with decoder, lastStream := stream }.setStream stream
-                (some ⟨if (arrival fields []).isSome then .ended else .refused, .none,
-                  state.client.initialWindowSize⟩))
+                (some ⟨.arrived (arrival fields []), .none, state.client.initialWindowSize⟩))
               (some (stream, arrival fields []))
           else
             .next
@@ -262,8 +261,8 @@ noncomputable def receiveBlock (hpack : Compression) (state : State hpack.Table)
             ({ state with decoder }.setStream stream
               { found with
                 request :=
-                  if (if IsTrailerSection fields then arrival requestFields content
-                    else none).isSome then .ended else .refused }.closedIfEnded)
+                  .arrived (if IsTrailerSection fields then arrival requestFields content
+                    else none) }.closedIfEnded)
             (some (stream, if IsTrailerSection fields then arrival requestFields content else none))
         else
           .next
@@ -288,9 +287,7 @@ noncomputable def receiveData (state : State Table) (stream : Nat) (endStream : 
           .next
             (state.setStream stream
               { found with
-                request :=
-                  if (arrival fields (content ++ data)).isSome then .ended
-                  else .refused }.closedIfEnded)
+                request := .arrived (arrival fields (content ++ data)) }.closedIfEnded)
             (some (stream, arrival fields (content ++ data)))
         else
           .next
@@ -444,8 +441,8 @@ theorem receiveBlock_receives {state : State hpack.Table} (started : state.clien
         refine .headersAfterEnd started isBlock isStream ?_
         cases request : found.request with
         | started requestFields content => exact (notStarted requestFields content request).elim
-        | ended => exact .inl (.inl rfl)
-        | refused => exact .inl (.inr rfl)
+        | ended method => exact .inl trivial
+        | refused => exact .inl trivial
         | failed => exact .inr rfl
 
 theorem receiveData_receives {state : State hpack.Table} (started : state.clientStarted = true)
@@ -627,12 +624,18 @@ theorem Receives.eq_receive (unique : hpack.Unique) {state : State hpack.Table} 
     simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock, isStream,
       isStarted]
     rfl
-  | headersAfterEnd started isBlock isStream ended =>
+  | @headersAfterEnd identifier stream endStream block fields decoder started isBlock isStream
+      ended =>
     simp only [receive_started started, receiveBlock, decode_eq_some unique isBlock, isStream]
-    rcases ended with (ended | refused) | failed
-    · simp only [ended]
-    · simp only [refused]
-    · simp only [failed]
+    cases request : stream.request with
+    | started fields content =>
+      rw [request] at ended
+      rcases ended with arrived | failed
+      · exact arrived.elim
+      · cases failed
+    | ended method => rfl
+    | refused => rfl
+    | failed => rfl
   | dataOnIdle started idle =>
     simp only [receive_started started, receiveFrame, receiveData]
     rw [ite_eq_left idle]
@@ -726,9 +729,10 @@ theorem Receives.unique (unique : hpack.Unique) {state : State hpack.Table} {pie
 /-! ## What the server may send is determined -/
 
 /-- Fields and content are at most one response. -/
-theorem IsResponse.unique {fields : List Field} {content : Bytes} {response response' : Response}
-    (h : IsResponse fields content response) (h' : IsResponse fields content response') :
-    response = response' := by
+theorem IsResponse.unique {method : Bytes} {fields : List Field} {content : Bytes}
+    {response response' : Response}
+    (h : IsResponse method fields content response)
+    (h' : IsResponse method fields content response') : response = response' := by
   obtain ⟨⟨code, isFields, -, isStatus, -⟩, -⟩ := h
   obtain ⟨⟨code', isFields', -, isStatus', -⟩, -⟩ := h'
   rw [isFields] at isFields'
