@@ -601,7 +601,7 @@ theorem routing_refused_valid {routes : List (Route Handler)} (tokens : MethodsA
     · cases h; decide
     · next hne =>
       cases h
-      refine ⟨by simp, fun field hfield => ?_⟩
+      refine ⟨by simp [Response.noBody], fun field hfield => ?_⟩
       obtain rfl := List.mem_singleton.1 hfield
       refine allow_addable (fun h => hne h) fun method hm => ?_
       obtain ⟨route, mem, -, rfl⟩ := mem_allowedMethods.1 hm

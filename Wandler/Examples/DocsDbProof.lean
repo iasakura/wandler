@@ -286,7 +286,7 @@ theorem wp_read (s w : Loc) (token doc : GoString) :
       iapply HΦ $$ %({ status := 200, body := content.join.getD [] } : Response)
       iframe
       ipureintro
-      exact ⟨by simp, fun _ h => nomatch h⟩
+      exact ⟨by simp [Response.noBody], fun _ h => nomatch h⟩
 
 theorem wp_logout (s w : Loc) (token : GoString) :
     Answers (GF := GF) settings names s w (Docs.logoutProcedure token)

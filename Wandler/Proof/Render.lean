@@ -159,6 +159,15 @@ theorem wp_isAddable (field : Wandler.Field) :
   simp only [Bool.true_and]
   iapply HΦ; ipureintro; trivial
 
+theorem wp_noBody (status : w64) :
+    {{ (True : IProp GF) }} (App (Val (@! noBody)) (Val #status))
+    {{ RET #(Bool.or (decide (status = W64 204)) (decide (status = W64 304))); (True : IProp GF) }} := by
+  wp_start
+  wp_auto
+  wp_if_destruct
+  · iapply HΦ; itrivial
+  · iapply HΦ; itrivial
+
 theorem wp_renderResponse (v : Response) (fields body : GoSlice) (dqf dqb : DFrac) (closing : Bool)
     (hv : v.status < 2 ^ 64) :
     {{ (fields ↦*{dqf} v.fields.map Wandler.Field.toGo ∗ body ↦*{dqb} v.body : IProp GF) }}
@@ -168,14 +177,41 @@ theorem wp_renderResponse (v : Response) (fields body : GoSlice) (dqf dqb : DFra
         fields ↦*{dqf} v.fields.map Wandler.Field.toGo ∗ body ↦*{dqb} v.body }} := by
   wp_start as ⟨Hs, Hbody⟩
   ihave %Hbodylen := ownSlice_len $$ Hbody
+  have Hno : Bool.or (decide (W64 (v.status : Int) = W64 204)) (decide (W64 (v.status : Int) = W64 304)) =
+      v.noBody := by
+    rw [Response.noBody, Bool.eq_iff_iff]
+    simp only [Bool.or_eq_true, decide_eq_true_eq]
+    constructor <;> rintro (h | h) <;> first | (left; word) | (right; word)
   wp_auto
   wp_apply wp_decimal
-  wp_apply wp_decimal
-  rw [show uint.nat (W64 (v.status : Int)) = v.status by word,
-    show uint.nat body.len = List.length v.body by word]
-  generalize Hstart : go!"HTTP/1.1 " ++ Bytes.ofNat v.status ++ go!" \r\nContent-Length: " ++
-    Bytes.ofNat (List.length v.body) = start
+  rw [show uint.nat (W64 (v.status : Int)) = v.status by word]
   wp_apply wp_string_to_bytes as %head₀ ⟨Hhead, Hcap⟩
+  wp_apply wp_noBody
+  rw [Hno]
+  generalize Hb : v.noBody = nb
+  generalize Hstart : go!"HTTP/1.1 " ++ Bytes.ofNat v.status ++ go!" " ++
+    (if nb then [] else go!"\r\nContent-Length: " ++ Bytes.ofNat (List.length v.body)) = start
+  generalize Hc : (!nb) = c
+  wp_join iprop(∃ h : GoSlice, "head" ∷ head_ptr ↦ h ∗ "Hhead" ∷ h ↦* start ∗
+      "Hcap" ∷ ownSliceCap w8 h (DFrac.own 1) ∗ "body" ∷ body_ptr ↦ body)
+    with [head Hhead Hcap body] as Hh
+  · obtain rfl : nb = true := by cases nb <;> simp_all
+    simp only [↓reduceIte, List.append_nil] at Hstart
+    rw [← Hstart]
+    iexists head₀
+    iframe
+  · obtain rfl : nb = false := by cases nb <;> simp_all
+    simp only [Bool.false_eq_true, ↓reduceIte] at Hstart
+    wp_apply wp_decimal
+    rw [show uint.nat body.len = List.length v.body by word]
+    wp_apply wp_string_to_bytes as %length ⟨Hlength, -⟩
+    wp_apply wp_slice_append $$ [$Hhead $Hcap $Hlength] as %h' ⟨Hhead, Hcap, -⟩
+    rw [Hstart]
+    isplitr
+    · ipureintro; rfl
+    iexists h'
+    iframe
+  icases Hh with ⟨%head₁, head, Hhead, Hcap, body⟩
   ihave %Hlen := ownSlice_len $$ Hs
   have Hlen' : v.fields.length = sint.nat fields.len ∧ v.fields.length < 2 ^ 63 := by
     simp only [List.length_map] at Hlen; constructor <;> word
@@ -207,13 +243,26 @@ theorem wp_renderResponse (v : Response) (fields body : GoSlice) (dqf dqb : DFra
       iexists h'
       iframe
     icases Hh with ⟨%h', head, Hhead⟩
-    wp_auto
-    wp_apply wp_bytes_to_string $$ Hhead as -
-    wp_apply wp_bytes_to_string $$ Hbody as Hbody
-    rw [show Response.render closing v = start ++ before.flatMap (crlf ++ ·.render) ++
-      (if closing then ascii "\r\nConnection: close" else []) ++ go!"\r\n\r\n" ++ v.body by
-        rw [Response.render, ← Hstart, Hsplit]; rfl]
-    iapply HΦ $$ [$Hs $Hbody]
+    wp_apply wp_noBody
+    rw [Hno, Hb]
+    have Hrender : Response.render closing v = start ++ before.flatMap (crlf ++ ·.render) ++
+        (if closing then ascii "\r\nConnection: close" else []) ++ go!"\r\n\r\n" ++
+        (if nb then [] else v.body) := by
+      rw [Response.render, Hb, ← Hstart, Hsplit]; rfl
+    cases nb with
+    | true =>
+      simp only [↓reduceIte, List.append_nil] at Hrender
+      wp_auto
+      wp_apply wp_bytes_to_string $$ Hhead as -
+      rw [Hrender]
+      iapply HΦ $$ [$Hs $Hbody]
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at Hrender
+      wp_auto
+      wp_apply wp_bytes_to_string $$ Hhead as -
+      wp_apply wp_bytes_to_string $$ Hbody as Hbody
+      rw [Hrender]
+      iapply HΦ $$ [$Hs $Hbody]
   | cons field after =>
     have Hlt : before.length + after.length + 1 = v.fields.length := by simp [Hsplit]; omega
     rw [loop_on (by word)]
