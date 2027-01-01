@@ -5,6 +5,7 @@ The theorems are about what clients see, `history`, and what went over the conne
 provider, `exchanges`. They do not mention the actions and the state of the model. For a program
 that serves the shop, `history` and `exchanges` are those of all its nodes together, over all their
 crashes and restarts, if it is proved that they are of one run of the model (`Serves`).
+`Wandler/Examples/ShopGuarantees.lean` has these theorems about the executions of `cmd/shop`.
 
 * Who may see and place orders: `orders_need_login`, `no_order_after_logout`.
 * Tenants are apart: `shown_order_was_placed`. That a tenant cannot tell that there are others is
