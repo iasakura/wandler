@@ -47,7 +47,8 @@ theorem Arrives.why {fields : List Field} {content : Bytes} {request : Request} 
   | .headTooLong, long => exact Nat.lt_of_lt_of_le long supported.head
   | .bodyTooLong, ⟨_, long⟩ => exact Nat.lt_of_lt_of_le long body
   | .malformed, ⟨fits, fitsBody, noRequest⟩ =>
-    exact noRequest request ⟨isRequest, fits, supported.host, by rwa [isRequest.body_eq]⟩
+    exact noRequest request ⟨isRequest, fits, supported.host, supported.length, by
+      rwa [isRequest.body_eq]⟩
 
 /-! ## One stream, as two servers read it -/
 
