@@ -5,11 +5,20 @@
 // Wandler/Spec.
 package wandler
 
-import "github.com/iasakura/wandler/tcp"
+import (
+	"log"
+	"runtime/debug"
+
+	"github.com/iasakura/wandler/tcp"
+)
 
 // A Handler answers requests. ServeHTTP is called once for each request, on the goroutine of
 // its connection. The response is sent after it returns. The handler may keep and change r, but not
 // use w after it returns.
+//
+// If ServeHTTP panics, the server logs the panic, answers 500 instead of what w holds, and closes
+// the connection. Other connections go on. A mutex that the handler has locked stays locked, unless
+// the handler unlocks it with defer.
 type Handler interface {
 	ServeHTTP(w *ResponseWriter, r *Request)
 }
@@ -122,11 +131,33 @@ func serveConn(c uint64, h Handler) {
 		// The request belongs to the handler from its call on.
 		closing := wantsClose(r)
 		w := &ResponseWriter{status: 200}
-		h.ServeHTTP(w, r)
+		if !callHandler(h, w, r) {
+			tcp.Write(c, renderResponse(500, nil, []byte("Internal Server Error\n"), true))
+			break
+		}
 		if !tcp.Write(c, renderResponse(w.status, w.fields, w.body, closing)) || closing {
 			break
 		}
 		buf = rest
 	}
 	tcp.Close(c)
+}
+
+// callHandler calls h, and says whether it returned. If it panics, callHandler logs the panic and
+// returns false.
+func callHandler(h Handler, w *ResponseWriter, r *Request) (returned bool) {
+	defer func() {
+		if p := recover(); p != nil {
+			logPanic(p)
+		}
+	}()
+	h.ServeHTTP(w, r)
+	return true
+}
+
+// logPanic logs the value p of a panic, and the stack of the goroutine. It is not translated: in
+// the model a call of logPanic is stuck, so the proofs show that a verified handler never leads to
+// one.
+func logPanic(p any) {
+	log.Printf("wandler: a handler panicked: %v\n%s", p, debug.Stack())
 }
