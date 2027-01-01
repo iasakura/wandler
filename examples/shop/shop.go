@@ -28,7 +28,7 @@
 //
 // A key is 1 to 64 letters, digits, "-" and "_", and an amount 1 to 18 digits. Everything else gets a
 // 400. A request without a valid token gets a 403, and one whose transaction failed a 503: then
-// nothing has changed in that transaction.
+// nothing has changed in that transaction. A transaction that fails is tried again a few times first.
 //
 // The database is that of package kv. Its tables:
 //
@@ -52,6 +52,7 @@ import (
 	"github.com/iasakura/wandler"
 	"github.com/iasakura/wandler/clock"
 	"github.com/iasakura/wandler/kv"
+	"github.com/iasakura/wandler/kv/retry"
 	"github.com/iasakura/wandler/tcp"
 )
 
@@ -214,42 +215,49 @@ func unavailable(w *wandler.ResponseWriter) {
 	w.Write("Service Unavailable\n")
 }
 
-// commit ends the transaction t and says whether it was committed. If not, what t has read may be
-// wrong, and nothing was written. If the database cannot say, commit does not return.
-func (s *Server) commit(t uint64) bool {
-	outcome := kv.Commit(t)
+// tries is how many times a request does a transaction, if it fails because another one has changed what it
+// has read. What a transaction here reads changes three times at most: an order is placed once and settled
+// once, and a session ends once. So the fourth try does not fail for that reason. This is also why no key
+// is locked with kv.GetForUpdate.
+const tries uint64 = 4
+
+// transact does the transaction f, and says whether it was committed: see retry.Do. If not, nothing was
+// written, and what f has found out may be wrong. If the database cannot say, transact does not return.
+//
+// All tries are for the time that the request has read from the clock, which is the one in the response.
+func (s *Server) transact(f func(t uint64) bool) bool {
+	outcome := retry.Do(tries, f)
 	if outcome == kv.Unknown {
 		s.stop()
 	}
 	return outcome == kv.Committed
 }
 
-// refuse ends the transaction t, in which the request turned out to have no right to what it asks.
-func (s *Server) refuse(w *wandler.ResponseWriter, t uint64) {
-	if !s.commit(t) {
-		unavailable(w)
-		return
-	}
-	forbid(w)
-}
+// A transaction that finds no right to what the request asks is committed too. Then the 403 is true at the moment
+// of the commit.
 
 func (s *Server) login(w *wandler.ResponseWriter, user string, password string, now uint64) {
 	token := s.newToken()
-	t := kv.Begin()
-	expected, isUser := kv.Get(t, "passwords", user)
-	if !isUser || password != expected {
-		s.refuse(w, t)
-		return
-	}
-	_, isUsed := kv.Get(t, "sessions", token)
-	if isUsed {
-		kv.Abort(t)
+	isRight := false
+	committed := s.transact(func(t uint64) bool {
+		expected, isUser := kv.Get(t, "passwords", user)
+		isRight = isUser && password == expected
+		if !isRight {
+			return true
+		}
+		_, isUsed := kv.Get(t, "sessions", token)
+		if isUsed {
+			return false
+		}
+		kv.Put(t, "sessions", token, wandler.FormatUint(now+s.lifetime)+" "+user)
+		return true
+	})
+	if !committed {
 		unavailable(w)
 		return
 	}
-	kv.Put(t, "sessions", token, wandler.FormatUint(now+s.lifetime)+" "+user)
-	if !s.commit(t) {
-		unavailable(w)
+	if !isRight {
+		forbid(w)
 		return
 	}
 	w.AddHeader("Set-Cookie", "token="+token+"; Path=/; HttpOnly; SameSite=Strict")
@@ -257,15 +265,20 @@ func (s *Server) login(w *wandler.ResponseWriter, user string, password string, 
 }
 
 func (s *Server) logout(w *wandler.ResponseWriter, token string, now uint64) {
-	t := kv.Begin()
-	_, found := userOf(t, token, now)
-	if !found {
-		s.refuse(w, t)
+	found := false
+	committed := s.transact(func(t uint64) bool {
+		_, found = userOf(t, token, now)
+		if found {
+			kv.Put(t, "sessions", token, "")
+		}
+		return true
+	})
+	if !committed {
+		unavailable(w)
 		return
 	}
-	kv.Put(t, "sessions", token, "")
-	if !s.commit(t) {
-		unavailable(w)
+	if !found {
+		forbid(w)
 		return
 	}
 	w.Write("Logged out\n")
@@ -301,26 +314,35 @@ func tenantOf(t uint64, token string, now uint64) (string, bool) {
 // place places the order unless it is there, in one transaction. If the order then waits for the
 // provider, place returns its tenant. Otherwise it answers the request and returns false.
 func (s *Server) place(w *wandler.ResponseWriter, token string, key string, amount string, now uint64) (string, bool) {
-	t := kv.Begin()
-	tenant, found := tenantOf(t, token, now)
-	if !found {
-		s.refuse(w, t)
-		return "", false
-	}
-	placedAmount, isPlaced := kv.Get(t, "amounts/"+tenant, key)
-	if !isPlaced {
-		kv.Put(t, "amounts/"+tenant, key, amount)
-		kv.Put(t, "states/"+tenant, key, "placed")
-		if !s.commit(t) {
-			unavailable(w)
-			return "", false
+	tenant := ""
+	found := false
+	placedAmount := ""
+	isPlaced := false
+	state := ""
+	committed := s.transact(func(t uint64) bool {
+		tenant, found = tenantOf(t, token, now)
+		if !found {
+			return true
 		}
-		return tenant, true
-	}
-	state, _ := kv.Get(t, "states/"+tenant, key)
-	if !s.commit(t) {
+		placedAmount, isPlaced = kv.Get(t, "amounts/"+tenant, key)
+		if !isPlaced {
+			kv.Put(t, "amounts/"+tenant, key, amount)
+			kv.Put(t, "states/"+tenant, key, "placed")
+			return true
+		}
+		state, _ = kv.Get(t, "states/"+tenant, key)
+		return true
+	})
+	if !committed {
 		unavailable(w)
 		return "", false
+	}
+	if !found {
+		forbid(w)
+		return "", false
+	}
+	if !isPlaced {
+		return tenant, true
 	}
 	if amount != placedAmount {
 		w.WriteHeader(409)
@@ -337,13 +359,16 @@ func (s *Server) place(w *wandler.ResponseWriter, token string, key string, amou
 // settle notes the outcome of the order, unless it has one, in one transaction. It answers with the
 // outcome that is then in the database.
 func (s *Server) settle(w *wandler.ResponseWriter, tenant string, key string, outcome string) {
-	t := kv.Begin()
-	state, _ := kv.Get(t, "states/"+tenant, key)
-	if state == "placed" {
-		kv.Put(t, "states/"+tenant, key, outcome)
-		state = outcome
-	}
-	if !s.commit(t) {
+	state := ""
+	committed := s.transact(func(t uint64) bool {
+		state, _ = kv.Get(t, "states/"+tenant, key)
+		if state == "placed" {
+			kv.Put(t, "states/"+tenant, key, outcome)
+			state = outcome
+		}
+		return true
+	})
+	if !committed {
 		unavailable(w)
 		return
 	}
@@ -365,16 +390,26 @@ func writeOutcome(w *wandler.ResponseWriter, state string) {
 }
 
 func (s *Server) read(w *wandler.ResponseWriter, token string, key string, now uint64) {
-	t := kv.Begin()
-	tenant, found := tenantOf(t, token, now)
-	if !found {
-		s.refuse(w, t)
+	found := false
+	amount := ""
+	isPlaced := false
+	state := ""
+	committed := s.transact(func(t uint64) bool {
+		tenant, isUser := tenantOf(t, token, now)
+		found = isUser
+		if !found {
+			return true
+		}
+		amount, isPlaced = kv.Get(t, "amounts/"+tenant, key)
+		state, _ = kv.Get(t, "states/"+tenant, key)
+		return true
+	})
+	if !committed {
+		unavailable(w)
 		return
 	}
-	amount, isPlaced := kv.Get(t, "amounts/"+tenant, key)
-	state, _ := kv.Get(t, "states/"+tenant, key)
-	if !s.commit(t) {
-		unavailable(w)
+	if !found {
+		forbid(w)
 		return
 	}
 	if !isPlaced {

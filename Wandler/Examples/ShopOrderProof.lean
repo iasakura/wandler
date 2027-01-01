@@ -366,51 +366,66 @@ theorem wp_settle (s w : Loc) (now : Shop.Seconds) (tenant key : GoString)
   intro requestId
   wp_start as ⟨#Hserver, Hw, Hleft⟩
   icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
-  unfold Shop.answer Shop.act
+  unfold Shop.answer
   wp_auto
-  rw [show (go!"states/" : GoString) = ascii "states/" from rfl]
-  wp_apply kv.wp_Begin as %t Ht
-  wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %seen Ht
-  by_cases waits : seen.join.getD [] = ascii "placed"
-  · rw [decide_true_of (show seen.join.getD (go!"") = go!"placed" from waits)]
+  ipersist tenant
+  ipersist key
+  ipersist outcome
+  ihave Hstate : (∃ state : GoString, state_ptr ↦ state : IProp GF) $$ [state]
+  · iexists _
+    iframe
+  wp_apply wp_transact settings provider initial names s requestId (.settle tenant key outcome) _ _
+    iprop(∃ state : GoString, state_ptr ↦ state)
+    (fun result => iprop(∃ state : GoString, state_ptr ↦ state ∗ ⌜result = Shop.settledResult state⌝))
+    (fun result => by iintro ⟨%state, state, -⟩; iexists state; iframe)
+    $$ [$Hpkg $Hserver $Hleft $Hstate] as %committed Hout
+  · iintro !> %t %Ψ !> ⟨⟨%before, state⟩, Ht⟩ HΨ
+    rw [← recv_eq_func_mk BAnon (BNamed "t")]
+    wp_call
     wp_auto
-    wp_apply kv.wp_Put $$ [$Ht] as Ht
-    wp_apply wp_commit settings provider initial names s requestId
-      (.settle tenant key outcome) _ t _
-      (.settled outcome) (Shop.commits_settle waits) $$ [$Hpkg $Hserver $Ht $Hleft]
-      as %committed Hleft
-    cases committed with
-    | false =>
+    rw [show (go!"states/" : GoString) = ascii "states/" from rfl]
+    wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %seen Ht
+    by_cases waits : seen.join.getD [] = ascii "placed"
+    · rw [decide_true_of (show seen.join.getD (go!"") = go!"placed" from waits)]
       wp_auto
-      wp_apply wp_unavailable $$ [$Hw] as Hw
-      iapply HΦ $$ %(Shop.Result.unavailable.responseAt now)
-      iframe
-      ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
-    | true =>
+      wp_apply kv.wp_Put $$ [$Ht] as Ht
+      iapply HΨ $$ %true %_
+      iframe Ht
+      simp only [↓reduceIte]
+      iexists _
+      isplitr
+      · ipureintro; exact Shop.commits_settle waits
+      iexists _
+      iframe state
+      ipureintro; exact (Shop.settledResult_text outcome).symm
+    · rw [decide_false_of (show ¬ seen.join.getD (go!"") = go!"placed" from waits)]
       wp_auto
-      wp_apply wp_writeOutcome $$ [$Hw] as Hw
-      rw [Shop.settledResult_text]
-      iapply HΦ $$ %((Shop.Result.settled outcome).responseAt now)
-      iframe
-      ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
-  · rw [decide_false_of (show ¬ seen.join.getD (go!"") = go!"placed" from waits)]
+      iapply HΨ $$ %true %_
+      iframe Ht
+      simp only [↓reduceIte]
+      iexists _
+      isplitr
+      · ipureintro; exact Shop.commits_settleAgain waits
+      iexists _
+      iframe state
+      ipureintro; rfl
+  cases committed with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
     wp_auto
-    wp_apply wp_commit settings provider initial names s requestId
-      (.settle tenant key outcome) _ t _
-      _ (Shop.commits_settleAgain waits) $$ [$Hpkg $Hserver $Ht $Hleft] as %committed Hleft
-    cases committed with
-    | false =>
-      wp_auto
-      wp_apply wp_unavailable $$ [$Hw] as Hw
-      iapply HΦ $$ %(Shop.Result.unavailable.responseAt now)
-      iframe
-      ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
-    | true =>
-      wp_auto
-      wp_apply wp_writeOutcome $$ [$Hw] as Hw
-      iapply HΦ $$ %((Shop.settledResult (seen.join.getD [])).responseAt now)
-      iframe
-      ipureintro; exact responseAt_valid _ _ fun _ h => absurd h (Shop.settledResult_ne_issued _ _)
+    wp_apply wp_unavailable $$ [$Hw] as Hw
+    iapply HΦ $$ %(Shop.Result.unavailable.responseAt now)
+    iframe
+    ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
+  | true =>
+    simp only [↓reduceIte]
+    icases Hout with ⟨%result, Hleft, %state, state, %Hresult⟩
+    subst Hresult
+    wp_auto
+    wp_apply wp_writeOutcome $$ [$Hw] as Hw
+    iapply HΦ $$ %((Shop.settledResult state).responseAt now)
+    iframe
+    ipureintro; exact responseAt_valid _ _ fun _ h => absurd h (Shop.settledResult_ne_issued _ _)
 
 /-- What is left of a `PUT` when it has read `now` on the clock. -/
 def placing (provider : Bytes) (token : Shop.Token) (key : Shop.OrderKey) (amount : Shop.Amount)
@@ -445,71 +460,121 @@ theorem wp_place (s w : Loc) (requestId : ReqId) (token key amount : GoString)
   unfold placing
   icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
   wp_auto
-  rw [show (go!"amounts/" : GoString) = ascii "amounts/" from rfl,
-    show (go!"states/" : GoString) = ascii "states/" from rfl]
-  wp_apply kv.wp_Begin as %t Ht
-  wp_apply wp_tenantOf settings provider initial names $$ [$Hdb $Hcalls $Happ $Ht]
-    as %found %txn ⟨Ht, %Hfinds⟩
-  cases found with
-  | none =>
-    simp only [Option.isSome_none, Option.getD_none]
+  ipersist token
+  ipersist key
+  ipersist amount
+  ipersist now
+  ihave Hfound : (∃ (tenant placedAmount state : GoString) (found isPlaced : Bool),
+      tenant_ptr ↦ tenant ∗ placedAmount_ptr ↦ placedAmount ∗ state_ptr ↦ state ∗
+      found_ptr ↦ found ∗ isPlaced_ptr ↦ isPlaced : IProp GF)
+    $$ [tenant placedAmount state found isPlaced]
+  · iexists _, _, _, _, _
+    iframe
+  wp_apply wp_transact settings provider initial names s requestId
+    (.place token key amount (uint.nat now)) _ _
+    iprop(∃ (tenant placedAmount state : GoString) (found isPlaced : Bool),
+      tenant_ptr ↦ tenant ∗ placedAmount_ptr ↦ placedAmount ∗ state_ptr ↦ state ∗
+      found_ptr ↦ found ∗ isPlaced_ptr ↦ isPlaced)
+    (fun result => iprop(∃ (tenant placedAmount state : GoString) (found isPlaced : Bool),
+      tenant_ptr ↦ tenant ∗ placedAmount_ptr ↦ placedAmount ∗ state_ptr ↦ state ∗
+      found_ptr ↦ found ∗ isPlaced_ptr ↦ isPlaced ∗
+      ⌜result = if found then
+        if isPlaced then Shop.placeResult tenant amount placedAmount state else .charge tenant
+        else .refused⌝))
+    (fun result => by
+      iintro ⟨%tenant, %placedAmount, %state, %found, %isPlaced, tenant, placedAmount, state, found,
+        isPlaced, -⟩
+      iexists _, _, _, _, _
+      iframe)
+    $$ [$Hpkg $Hserver $Hleft $Hfound] as %committed Hout
+  · iintro !> %t %Ψ !> ⟨⟨%tenant, %placedAmount, %state, %found, %isPlaced, tenant, placedAmount, state,
+      found, isPlaced⟩, Ht⟩ HΨ
+    rw [← recv_eq_func_mk BAnon (BNamed "t")]
+    wp_call
     wp_auto
-    wp_apply wp_refuse settings provider initial names s w requestId _
-      (.place token key amount (uint.nat now)) _ t _ (Hfinds _ ⟨rfl, rfl⟩) rfl rfl
-      $$ [$Hpkg $Hserver $Hw $Ht $Hleft] as %response Hanswer
+    rw [show (go!"amounts/" : GoString) = ascii "amounts/" from rfl,
+      show (go!"states/" : GoString) = ascii "states/" from rfl]
+    wp_apply wp_tenantOf settings provider initial names $$ [$Hdb $Hcalls $Happ $Ht]
+      as %owner %txn ⟨Ht, %Hfinds⟩
+    cases owner with
+    | none =>
+      simp only [Option.isSome_none, Option.getD_none]
+      wp_auto
+      iapply HΨ $$ %true %_
+      iframe Ht
+      simp only [↓reduceIte]
+      iexists _
+      isplitr
+      · ipureintro; exact Hfinds _ ⟨rfl, rfl⟩
+      iexists _, _, _, false, _
+      iframe
+      ipureintro; rfl
+    | some owner =>
+      simp only [Option.isSome_some, Option.getD_some]
+      wp_auto
+      wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %seen Ht
+      cases Hseen : seen.join with
+      | none =>
+        simp only [Option.isSome_none, Option.getD_none]
+        wp_auto
+        rw [show (go!"placed" : GoString) = ascii "placed" from rfl]
+        wp_apply kv.wp_Put $$ [$Ht] as Ht
+        wp_apply kv.wp_Put $$ [$Ht] as Ht
+        iapply HΨ $$ %true %_
+        iframe Ht
+        simp only [↓reduceIte]
+        iexists _
+        isplitr
+        · ipureintro; exact Hfinds.commits_place key amount Hseen
+        iexists _, _, _, true, false
+        iframe
+        ipureintro; rfl
+      | some there =>
+        simp only [Option.isSome_some, Option.getD_some]
+        wp_auto
+        wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %text Ht
+        iapply HΨ $$ %true %_
+        iframe Ht
+        simp only [↓reduceIte]
+        iexists _
+        isplitr
+        · ipureintro; exact Hfinds.commits_placeAgain key amount Hseen
+        iexists _, _, _, true, true
+        iframe
+        ipureintro; rfl
+  cases committed with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    wp_auto
+    wp_apply wp_unavailable $$ [$Hw] as Hw
     iapply HΦ $$ %(go!"") %false
     simp only [Bool.false_eq_true, ↓reduceIte]
-    iexists response
-    iexact Hanswer
-  | some tenant =>
-  simp only [Option.isSome_some, Option.getD_some]
-  wp_auto
-  wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %seen Ht
-  cases Hseen : seen.join with
-  | none =>
-    simp only [Option.isSome_none, Option.getD_none]
+    iexists (Shop.Result.unavailable.responseAt (uint.nat now))
+    iframe
+    ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
+  | true =>
+  simp only [↓reduceIte]
+  icases Hout with ⟨%result, Hleft, %tenant, %placedAmount, %state, %found, %isPlaced, tenant,
+    placedAmount, state, found, isPlaced, %Hresult⟩
+  subst Hresult
+  cases found with
+  | false =>
     wp_auto
-    rw [show (go!"placed" : GoString) = ascii "placed" from rfl]
-    wp_apply kv.wp_Put $$ [$Ht] as Ht
-    wp_apply kv.wp_Put $$ [$Ht] as Ht
-    unfold Shop.act
-    wp_apply wp_commit settings provider initial names s requestId
-      (.place token key amount (uint.nat now)) _ t _
-      (.charge tenant) (Hfinds.commits_place key amount Hseen) $$ [$Hpkg $Hserver $Ht $Hleft]
-      as %committed Hleft
-    cases committed with
-    | false =>
-      wp_auto
-      wp_apply wp_unavailable $$ [$Hw] as Hw
-      iapply HΦ $$ %(go!"") %false
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      iexists (Shop.Result.unavailable.responseAt (uint.nat now))
-      iframe
-      ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
-    | true =>
-      wp_auto
-      iapply HΦ $$ %tenant %true
-      simp only [↓reduceIte]
-      iframe
-  | some placedAmount =>
-    simp only [Option.isSome_some, Option.getD_some]
+    unfold timed
+    wp_apply wp_forbid w [Shop.timeField (uint.nat now)] $$ [$Hw] as Hw
+    iapply HΦ $$ %(go!"") %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    iexists (Shop.Result.refused.responseAt (uint.nat now))
+    iframe
+    ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
+  | true =>
+  cases isPlaced with
+  | false =>
     wp_auto
-    wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %text Ht
-    unfold Shop.act
-    wp_apply wp_commit settings provider initial names s requestId
-      (.place token key amount (uint.nat now)) _ t _
-      _ (Hfinds.commits_placeAgain key amount Hseen) $$ [$Hpkg $Hserver $Ht $Hleft]
-      as %committed Hleft
-    cases committed with
-    | false =>
-      wp_auto
-      wp_apply wp_unavailable $$ [$Hw] as Hw
-      iapply HΦ $$ %(go!"") %false
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      iexists (Shop.Result.unavailable.responseAt (uint.nat now))
-      iframe
-      ipureintro; exact responseAt_valid _ _ fun _ h => nomatch h
-    | true =>
+    iapply HΦ $$ %tenant %true
+    simp only [↓reduceIte]
+    iframe
+  | true =>
     simp only [↓reduceIte]
     wp_auto
     by_cases same : amount = placedAmount
@@ -526,20 +591,20 @@ theorem wp_place (s w : Loc) (requestId : ReqId) (token key amount : GoString)
     subst same
     rw [decide_true_of rfl]
     wp_auto
-    by_cases waits : text.join.getD [] = ascii "placed"
-    · rw [decide_true_of (show text.join.getD (go!"") = go!"placed" from waits), waits,
+    by_cases waits : state = ascii "placed"
+    · rw [decide_true_of (show state = go!"placed" from waits), waits,
         Shop.placeResult_placed]
       wp_auto
       iapply HΦ $$ %tenant %true
       simp only [↓reduceIte]
       iframe
-    · rw [decide_false_of (show ¬ text.join.getD (go!"") = go!"placed" from waits),
+    · rw [decide_false_of (show ¬ state = go!"placed" from waits),
         Shop.placeResult_settled waits]
       wp_auto
       wp_apply wp_writeOutcome $$ [$Hw] as Hw
       iapply HΦ $$ %(go!"") %false
       simp only [Bool.false_eq_true, ↓reduceIte]
-      rcases Shop.settledResult_cases (text.join.getD []) with ⟨outcome, isSettled⟩ | isNone
+      rcases Shop.settledResult_cases (state) with ⟨outcome, isSettled⟩ | isNone
       · rw [isSettled]
         iexists ((Shop.Result.settled outcome).responseAt (uint.nat now))
         iframe

@@ -26,18 +26,26 @@ const lifetime = 3600
 // A flaky database is a store.Memory whose next calls can be made to fail.
 type flaky struct {
 	*store.Memory
-	mu      sync.Mutex
-	failGet string // the next Get in this table fails
-	// What the Commit after the next skip ones returns: store.Committed for what the database says.
-	next uint64
-	skip int
+	mu       sync.Mutex
+	failGet  string // the next Gets in this table fail,
+	getsLeft int    // so many
+	// What the Commits after the next skip ones return, so many: store.Committed for what the database says.
+	next        uint64
+	skip        int
+	commitsLeft int
 }
+
+// tries is how often the shop does a transaction that fails.
+const tries = 4
 
 func (f *flaky) Get(table string, key string) (string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if table == f.failGet {
-		f.failGet = ""
+		f.getsLeft--
+		if f.getsLeft == 0 {
+			f.failGet = ""
+		}
 		return "", false, errors.New("cannot read")
 	}
 	return f.Memory.Get(table, key)
@@ -51,24 +59,28 @@ func (f *flaky) Commit(reads []store.Read, writes []store.Write) uint64 {
 		return f.Memory.Commit(reads, writes)
 	}
 	outcome := f.next
-	f.next = store.Committed
+	f.commitsLeft--
+	if f.commitsLeft == 0 {
+		f.next = store.Committed
+	}
 	if outcome == store.Unknown {
 		f.Memory.Commit(reads, writes)
 	}
 	return outcome
 }
 
-func (f *flaky) failNextGet(table string) {
+// failGets makes the next Gets in table fail, so many times.
+func (f *flaky) failGets(table string, times int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.failGet = table
+	f.failGet, f.getsLeft = table, times
 }
 
-// failCommit makes the Commit after the next skip ones return outcome.
-func (f *flaky) failCommit(outcome uint64, skip int) {
+// failCommits makes the Commits after the next skip ones return outcome, so many times.
+func (f *flaky) failCommits(outcome uint64, skip int, times int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.next, f.skip = outcome, skip
+	f.next, f.skip, f.commitsLeft = outcome, skip, times
 }
 
 // get returns what the database has for a key, or "-".
@@ -302,7 +314,7 @@ func TestExpiry(t *testing.T) {
 		}
 		// If the transaction fails, the client is not told that the session is over.
 		db.Set("sessions", "t", in(-1))
-		db.failCommit(store.Failed, 0)
+		db.failCommits(store.Failed, 0, tries)
 		check(c.method, c.path, "t", c.body, 503, unavailable)
 		if got := db.get("sessions", "t"); got != in(-1) {
 			t.Errorf("%s %s: after the failure, the session is %q", c.method, c.path, got)
@@ -427,10 +439,10 @@ func TestDatabaseFails(t *testing.T) {
 		{"GET", "/orders/new", "", []string{"sessions", "tenants", "amounts/north"}},
 	} {
 		for _, table := range c.tables {
-			db.failNextGet(table)
+			db.failGets(table, tries)
 			check(c.method, c.path, alice, c.body, 503, unavailable)
 		}
-		db.failCommit(store.Failed, 0)
+		db.failCommits(store.Failed, 0, tries)
 		check(c.method, c.path, alice, c.body, 503, unavailable)
 	}
 	if got := p.calls(); len(got) != 0 {
@@ -441,7 +453,7 @@ func TestDatabaseFails(t *testing.T) {
 
 	// The order is placed and charged, and then the database does not take the outcome. The order
 	// waits, and sending it again settles it.
-	db.failCommit(store.Failed, 1)
+	db.failCommits(store.Failed, 1, tries)
 	check("PUT", "/orders/new", alice, "5", 503, unavailable)
 	check("GET", "/orders/new", alice, "", 200, "placed 5\n")
 	check("PUT", "/orders/new", alice, "5", 200, "paid\n")
@@ -514,7 +526,8 @@ func TestTokensAreNew(t *testing.T) {
 }
 
 // Many clients send the same orders at once, to two servers. Every order has one amount and one
-// outcome, and the provider gets one message about it.
+// outcome, and the provider gets one message about it. No request gets a 503: each transaction is tried
+// more often than what it reads can change.
 func TestConcurrent(t *testing.T) {
 	db, p, first := start(t, rand.Text, unexpected(t))
 	servers := []request{first, serve(t, p.address, rand.Text, unexpected(t))}
@@ -527,20 +540,11 @@ func TestConcurrent(t *testing.T) {
 			for order := range orders {
 				key := fmt.Sprint("k", order)
 				amount := fmt.Sprint(1 + client/2%2) // two amounts for each key
-				for {
-					status, answer, _ := servers[(client+order)%2]("PUT", "/orders/"+key, token, amount)
-					if status == 503 {
-						continue // another client changed the order at the same time
-					}
-					if !(status == 200 && answer == "paid\n" || status == 409 && answer == "Conflict\n") {
-						t.Errorf("PUT %s: %d %q", key, status, answer)
-					}
-					break
+				status, answer, _ := servers[(client+order)%2]("PUT", "/orders/"+key, token, amount)
+				if !(status == 200 && answer == "paid\n" || status == 409 && answer == "Conflict\n") {
+					t.Errorf("PUT %s: %d %q", key, status, answer)
 				}
-				status, answer, _ := send("GET", "/orders/"+key, token, "")
-				for status == 503 {
-					status, answer, _ = send("GET", "/orders/"+key, token, "")
-				}
+				status, answer, _ = send("GET", "/orders/"+key, token, "")
 				if status != 200 || !strings.HasSuffix(answer, " "+db.get("amounts/north", key)+"\n") {
 					t.Errorf("GET %s: %d %q", key, status, answer)
 				}
@@ -566,6 +570,37 @@ func TestConcurrent(t *testing.T) {
 	}
 }
 
+// A transaction that fails fewer times than it is tried is none that the client sees, but for the time.
+func TestTriesAgain(t *testing.T) {
+	db, p, send := start(t, rand.Text, unexpected(t))
+	check := checker(t, send)
+	alice := check("POST", "/login/alice", "", "alice-secret", 200, "Logged in\n")
+	again := func(method, path, body string, tables []string, status int, want string) {
+		t.Helper()
+		for _, table := range tables {
+			db.failGets(table, tries-1)
+			check(method, path, alice, body, status, want)
+		}
+		db.failCommits(store.Failed, 0, tries-1)
+		check(method, path, alice, body, status, want)
+	}
+	again("POST", "/login/alice", "alice-secret", []string{"passwords", "sessions"}, 200, "Logged in\n")
+	again("POST", "/login/alice", "wrong", []string{"passwords"}, 403, "Forbidden\n")
+	again("GET", "/orders/k", "", []string{"sessions", "tenants", "amounts/north"}, 404, "Not Found\n")
+	again("PUT", "/orders/k", "5", []string{"sessions", "tenants", "amounts/north", "states/north"}, 200, "paid\n")
+	again("PUT", "/orders/k", "6", []string{"amounts/north"}, 409, "Conflict\n")
+	again("GET", "/orders/k", "", []string{"states/north"}, 200, "paid 5\n")
+	if got := p.calls(); len(got) != 1 {
+		t.Errorf("the provider was asked %q", got)
+	}
+	// Here each transaction of the PUT fails, the one that places the order and the one that settles it.
+	db.failCommits(store.Failed, 1, tries-1)
+	check("PUT", "/orders/k2", alice, "5", 200, "paid\n")
+	db.failCommits(store.Failed, 0, tries-1)
+	check("POST", "/logout", alice, "", 200, "Logged out\n")
+	again("POST", "/logout", "", []string{"sessions"}, 403, "Forbidden\n")
+}
+
 // When the database cannot say whether it committed, the server calls stop and does not answer.
 // Another server finds out from the database.
 func TestUnknownOutcome(t *testing.T) {
@@ -584,7 +619,7 @@ func TestUnknownOutcome(t *testing.T) {
 				select {}
 			})
 			_, _, token := send("POST", "/login/alice", "", "alice-secret")
-			db.failCommit(store.Unknown, c.skip)
+			db.failCommits(store.Unknown, c.skip, 1)
 			answered := make(chan int)
 			go func() {
 				status, _, _ := send("PUT", "/orders/k", token, "5")

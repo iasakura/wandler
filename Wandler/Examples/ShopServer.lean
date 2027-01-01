@@ -271,7 +271,8 @@ theorem examples_shop_initialize' [github_com.iasakura.wandler.examples.shop.Ass
   iframe Hown
   iintro Hown
   wp_auto
-  wp_apply wandler.tcp.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
+  wp_apply wandler.tcp.wp_initialize' _ Hinit.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
+  wp_apply kv.retry.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Hretry⟩
   wp_apply kv.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hkv⟩
   wp_apply clock.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hclock⟩
   wp_apply wandler.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
@@ -315,6 +316,8 @@ def table (package : GoString) : IProp GF :=
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.h2
   else if package = pkg_id.github_com.iasakura.wandler.kv then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv
+  else if package = pkg_id.github_com.iasakura.wandler.kv.retry then
+    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv.retry
   else if package = pkg_id.github_com.iasakura.wandler.clock then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.clock
   else if package = pkg_id.time then isPkgInit (PROP := IProp GF) pkg_id.time
@@ -348,6 +351,7 @@ theorem table_ok :
   have hpack : table (GF := GF) pkg_id.github_com.iasakura.wandler.hpack = isPkgInit _ := rfl
   have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.h2 = isPkgInit _ := rfl
   have h5 : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv = isPkgInit _ := rfl
+  have retry : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv.retry = isPkgInit _ := rfl
   have clock : table (GF := GF) pkg_id.github_com.iasakura.wandler.clock = isPkgInit _ := rfl
   have time : table (GF := GF) pkg_id.time = isPkgInit _ := rfl
   have errors : table (GF := GF) pkg_id.errors = isPkgInit _ := rfl
