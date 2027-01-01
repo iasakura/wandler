@@ -1,7 +1,7 @@
 /-
 The program `cmd/shopv1/main.go`, the first version of `cmd/shop`. It asks the payment provider at
-`localhost:8081`, whatever its settings are. This file has the proof about it (`wp_program`), with
-the same model and the same invariants as the one about `cmd/shop`
+`localhost:8081`, and a session lasts 12 hours, whatever its settings are. This file has the proof
+about it (`wp_program`), with the same model and the same invariants as the one about `cmd/shop`
 (`Wandler/Examples/ShopServer.lean`). What follows for services that run both versions at a time is
 in `Wandler/Examples/ShopNodes.lean`.
 -/
@@ -24,8 +24,12 @@ namespace github_com.iasakura.wandler.cmd.shopv1
 /-- The address of the payment provider, which is fixed in this version. -/
 def provider : Bytes := ascii "localhost:8081"
 
+/-- How many seconds a session lasts, which is fixed in this version. -/
+def lifetime : Shop.Seconds := 43200
+
 section proof
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
+variable [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt]
 variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
@@ -40,7 +44,8 @@ instance get_isPkgInit_wf_inst :
 
 /-! ## Tokens -/
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] in
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
+  [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_random :
     {{ (True : IProp GF) }} (App (Val (@! random)) (Val #()))
     {{ (n : w64), RET #n; True }} := by
@@ -48,7 +53,8 @@ theorem wp_random :
   wp_apply wp_ArbitraryInt as %n
   iapply HΦ
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] in
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
+  [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_hex (n : w64) :
     {{ (True : IProp GF) }} (App (Val (@! hex)) (Val #n))
     {{ (s : GoString), RET #s; ⌜s.all Byte.isToken⌝ }} := by
@@ -74,7 +80,8 @@ theorem wp_hex (n : w64) :
   · iapply HΦ
     ipureintro; exact Hs
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] in
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
+  [HasExt clockExt] [HasExt reflectExt] in
 theorem newToken_isTokenSource :
     ⊢ examples.docs.isTokenSource (GF := GF) (functions newToken []) := by
   unfold examples.docs.isTokenSource
@@ -90,25 +97,29 @@ theorem newToken_isTokenSource :
   ipureintro
   rw [List.all_append, Hs, Hs']
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] in
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
+  [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_fail (message : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! fail)) (Val #message)) {{ RET #(); True }} := by
   wp_start
   iapply HΦ; itrivial
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] in
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
+  [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_waitForSignal :
     {{ (True : IProp GF) }} (App (Val (@! waitForSignal)) (Val #())) {{ RET #(); True }} := by
   wp_start
   iapply HΦ; itrivial
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] in
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
+  [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_waitForBalancers :
     {{ (True : IProp GF) }} (App (Val (@! waitForBalancers)) (Val #())) {{ RET #(); True }} := by
   wp_start
   iapply HΦ; itrivial
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] in
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
+  [HasExt clockExt] [HasExt reflectExt] in
 /-- `halt` does not return. -/
 theorem halt_isStop : ⊢ examples.shop.isStop (GF := GF) (functions halt []) := by
   unfold examples.shop.isStop
@@ -118,7 +129,8 @@ theorem halt_isStop : ⊢ examples.shop.isStop (GF := GF) (functions halt []) :=
   wp_call
   iapply IH $$ HΦ
 
-omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] in
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
+  [HasExt clockExt] [HasExt reflectExt] in
 theorem wp_connect :
     {{ (True : IProp GF) }} (App (Val (@! connect)) (Val #()))
     {{ (address : GoString), RET #address; True }} := by
@@ -128,7 +140,7 @@ theorem wp_connect :
 
 /-! ## The program -/
 
-theorem wp_main :
+theorem wp_main (lasts : lifetime = settings.lifetime) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.shopv1 ∗
         httpInv Limits.default
           (Contract.ofApp (Shop.app settings provider initial) names.app).toOrdered.onWire ∗
@@ -154,8 +166,8 @@ theorem wp_main :
     wp_apply wandler.wp_CloseListener
     ipureintro; simp
   rw [show go!"localhost:8081" = provider from rfl]
-  wp_apply examples.shop.wp_New settings provider initial names (functions newToken [])
-    (functions halt []) health $$ [] as %s #Hserver
+  wp_apply examples.shop.wp_New settings provider initial names (W64 43200) (functions newToken [])
+    (functions halt []) health (by rw [← lasts]; decide) $$ [] as %s #Hserver
   · iframe #
     isplit
     · iapply newToken_isTokenSource
@@ -206,6 +218,15 @@ def table (package : GoString) : IProp GF :=
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.h2
   else if package = pkg_id.github_com.iasakura.wandler.kv then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv
+  else if package = pkg_id.github_com.iasakura.wandler.clock then
+    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.clock
+  else if package = pkg_id.time then isPkgInit (PROP := IProp GF) pkg_id.time
+  else if package = pkg_id.errors then isPkgInit (PROP := IProp GF) pkg_id.errors
+  else if package = pkg_id.internal.reflectlite then
+    isPkgInit (PROP := IProp GF) pkg_id.internal.reflectlite
+  else if package = pkg_id.internal.reflectcore then
+    isPkgInit (PROP := IProp GF) pkg_id.internal.reflectcore
+  else if package = pkg_id.internal.abi then isPkgInit (PROP := IProp GF) pkg_id.internal.abi
   else if package = pkg_id.sync then isPkgInit (PROP := IProp GF) pkg_id.sync
   else if package = pkg_id.sync.atomic then isPkgInit (PROP := IProp GF) pkg_id.sync.atomic
   else if package = pkg_id.internal.gomodel then
@@ -217,8 +238,8 @@ def table (package : GoString) : IProp GF :=
   else if package = pkg_id.unsafe then isPkgInit (PROP := IProp GF) pkg_id.unsafe
   else iprop(True)
 
-omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
-  go_gctx hG sem package_sem in
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [ExtSemantics clockExt] [ClockSemOk]
+  [HasExt clockExt] [HasExt reflectExt] package_sem in
 theorem table_ok :
     GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.cmd.shopv1 (table (GF := GF)) := by
   have h1 : table (GF := GF) pkg_id.github_com.iasakura.wandler.cmd.shopv1 = isPkgInit _ := rfl
@@ -229,6 +250,12 @@ theorem table_ok :
   have hpack : table (GF := GF) pkg_id.github_com.iasakura.wandler.hpack = isPkgInit _ := rfl
   have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.h2 = isPkgInit _ := rfl
   have h5 : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv = isPkgInit _ := rfl
+  have clock : table (GF := GF) pkg_id.github_com.iasakura.wandler.clock = isPkgInit _ := rfl
+  have time : table (GF := GF) pkg_id.time = isPkgInit _ := rfl
+  have errors : table (GF := GF) pkg_id.errors = isPkgInit _ := rfl
+  have reflectlite : table (GF := GF) pkg_id.internal.reflectlite = isPkgInit _ := rfl
+  have reflectcore : table (GF := GF) pkg_id.internal.reflectcore = isPkgInit _ := rfl
+  have abi : table (GF := GF) pkg_id.internal.abi = isPkgInit _ := rfl
   have h6 : table (GF := GF) pkg_id.sync = isPkgInit _ := rfl
   have h7 : table (GF := GF) pkg_id.sync.atomic = isPkgInit _ := rfl
   have h8 : table (GF := GF) pkg_id.internal.gomodel = isPkgInit _ := rfl
@@ -243,7 +270,7 @@ def program : Expr :=
   Seq (App (Val initialize') (Val #()))
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
-theorem wp_program :
+theorem wp_program (lasts : lifetime = settings.lifetime) :
     ⊢@{IProp GF} httpInv Limits.default
         (Contract.ofApp (Shop.app settings provider initial) names.app).toOrdered.onWire -∗
       (Shop.app settings provider initial).isApp names.app -∗ callsInv Shop.State names -∗
@@ -260,7 +287,7 @@ theorem wp_program :
     iapply BigSepM.bigSepM_empty.2
     iempintro
   wp_pures
-  wp_apply wp_main settings initial names $$ []
+  wp_apply wp_main settings initial names lasts $$ []
   · iframe #
   ipureintro; rfl
 

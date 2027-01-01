@@ -272,6 +272,9 @@ noncomputable def isFieldByte [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def orDefault [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.orDefault"
 
+noncomputable def Cut [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.Cut"
+
 noncomputable def unixTime [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.unixTime"
 
@@ -559,6 +562,12 @@ noncomputable def allowedMethods [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def nextMethod [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.nextMethod"
+
+noncomputable def FormatUint [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.FormatUint"
+
+noncomputable def ParseUint [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.ParseUint"
 
 noncomputable def newReader [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.newReader"

@@ -1,4 +1,4 @@
-// Package clock measures time for handlers, so that what they give out can expire.
+// Package clock tells handlers the time, so that what they give out can expire.
 //
 // It is written on top of package time, and proved in Wandler/Proof/Clock.lean: a Clock never goes
 // back, whatever happens to the computer's date.
