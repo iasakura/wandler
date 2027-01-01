@@ -64,23 +64,55 @@ variable {initial : State} {step : State → Action → Result → State → Pro
 set_option warn.classDefReducibility false in
 attribute [local instance] GooseGlobalGS.gooseInvGS
 
+/-! ## How an application keeps its own state -/
+
+/-- How an application keeps the state of its own, as the theorems about executions need it: an
+invariant that all nodes and all runs share, made when the nodes first start, from what the
+database holds then and the state of the application itself. `Keeper.database` is the one of an
+application that keeps this state in the database. -/
+structure Keeper (State : Type) [Pos.Countable State] (initial : State) (store : KvStore) where
+  /-- The invariant, for these ghost names. -/
+  holds : ∀ [HeapGS .hasLC serverGF], CallNames → IProp serverGF
+  persistent : ∀ [HeapGS .hasLC serverGF] (names : CallNames), Persistent (holds names)
+  /-- It does not depend on the local ghost state: it holds in the next run after a crash, and for
+  every node. -/
+  next : ∀ [G : GooseGlobalGS .hasLC serverGF] (L L' : GooseLocalGS serverGF)
+      (names : CallNames), @holds ⟨G, L⟩ names ⊢ @holds ⟨G, L'⟩ names
+  /-- It holds from the first start on. -/
+  start : ∀ [HeapGS .hasLC serverGF] (names : CallNames),
+    ⊢ kvDb { store := store } -∗ ownState names initial ={⊤}=∗ holds names
+
+attribute [instance] Keeper.persistent
+
+omit lctx in
+/-- The application keeps its own state in the database (`ownInDatabase`). -/
+def Keeper.database (step : State → Action → Result → State → Prop)
+    (procedure : Request → Procedure (CallAction Action) (CallResult Result))
+    (environment : WithCalls State → WithCalls State → Prop) {store : KvStore}
+    (Stores : KvStore → State → Prop) (stores : Stores store initial) :
+    Keeper State initial store where
+  holds names := ownInDatabase initial step procedure names Stores environment
+  persistent _ := inferInstance
+  next _ _ _ := .rfl
+  start names := ownInDatabase_alloc initial step procedure names Stores environment store stores
+
 /-! ## The invariants, for every node and every run -/
 
 /-- The invariants of the framework, of the model, of its calls and of the database, in the run
 with the local ghost state `L`. -/
 def CallsServer.invariants (server : CallsServer serverGF initial step procedure environment)
-    (Stores : KvStore → State → Prop) (names : CallNames) [G : GooseGlobalGS .hasLC serverGF]
+    (keeper : Keeper State initial store) (names : CallNames) [G : GooseGlobalGS .hasLC serverGF]
     (L : GooseLocalGS serverGF) : IProp serverGF :=
   letI : HeapGS .hasLC serverGF := ⟨G, L⟩
   iprop(server.invariant names.app ∗
     (App.withCalls initial step procedure environment).isApp names.app ∗
-    callsInv State names ∗ ownInDatabase initial step procedure names Stores environment)
+    callsInv State names ∗ keeper.holds names)
 
 omit lctx in
 instance CallsServer.invariants_persistent
     (server : CallsServer serverGF initial step procedure environment)
-    (Stores : KvStore → State → Prop) (names : CallNames) [G : GooseGlobalGS .hasLC serverGF]
-    (L : GooseLocalGS serverGF) : Persistent (server.invariants Stores names L) := by
+    (keeper : Keeper State initial store) (names : CallNames) [G : GooseGlobalGS .hasLC serverGF]
+    (L : GooseLocalGS serverGF) : Persistent (server.invariants keeper names L) := by
   unfold CallsServer.invariants; infer_instance
 
 omit lctx in
@@ -89,55 +121,57 @@ ghost state of the model, which all runs of all nodes share. So they hold in the
 crash, and for every node. -/
 theorem CallsServer.invariants_next
     (server : CallsServer serverGF initial step procedure environment)
-    (Stores : KvStore → State → Prop) (names : CallNames) [G : GooseGlobalGS .hasLC serverGF]
+    (keeper : Keeper State initial store) (names : CallNames) [G : GooseGlobalGS .hasLC serverGF]
     (L L' : GooseLocalGS serverGF) :
-    server.invariants Stores names L ⊢ server.invariants Stores names L' :=
-  sep_mono_left (server.next L L' names.app)
+    server.invariants keeper names L ⊢ server.invariants keeper names L' :=
+  sep_mono (server.next L L' names.app)
+    (sep_mono .rfl (sep_mono .rfl (keeper.next L L' names)))
 
 omit lctx in
 theorem CallsServer.invariants_iff
     (server : CallsServer serverGF initial step procedure environment)
-    (Stores : KvStore → State → Prop) (names : CallNames) [hG : HeapGS .hasLC serverGF] :
-    server.invariants Stores names hG.goose_localGS ⊣⊢
+    (keeper : Keeper State initial store) (names : CallNames) [hG : HeapGS .hasLC serverGF] :
+    server.invariants keeper names hG.goose_localGS ⊣⊢
       iprop(server.invariant names.app ∗
         (App.withCalls initial step procedure environment).isApp names.app ∗
-        callsInv State names ∗ ownInDatabase initial step procedure names Stores environment)
+        callsInv State names ∗ keeper.holds names)
           := .rfl
 
 /-- What every run of a node with the settings `settings` starts from: no package is initialized,
 the run knows the settings, and the invariants hold. -/
 def CallsServer.restart (server : CallsServer serverGF initial step procedure environment)
-    (Stores : KvStore → State → Prop) (settings : Settings) [G : GooseGlobalGS .hasLC serverGF]
+    (keeper : Keeper State initial store) (settings : Settings)
+    [G : GooseGlobalGS .hasLC serverGF]
     (L : GooseLocalGS serverGF) : IProp serverGF :=
   iprop(ownGoState (hG := L.goose_go_stateGS) ∅ ∗
     ⌜nodeSettings serverGF (L := L) = settings⌝ ∗
-    ∃ names : CallNames, server.invariants Stores names L)
+    ∃ names : CallNames, server.invariants keeper names L)
 
 /-- A run of a node that is proved with the invariants: the program, and what the run after its
 crash starts from. -/
 theorem CallsServer.restart_run (server : CallsServer serverGF initial step procedure environment)
-    (program : Expr) (Stores : KvStore → State → Prop) (settings : Settings)
+    (program : Expr) (keeper : Keeper State initial store) (settings : Settings)
     (proof : ∀ [hG : HeapGS .hasLC serverGF] (names : CallNames),
       hG.goose_localGS.goose_go_local_context = lctx →
       nodeSettings serverGF = settings →
       ⊢@{IProp serverGF} server.invariant names.app -∗
         (App.withCalls initial step procedure environment).isApp names.app -∗
         callsInv State names -∗
-        ownInDatabase initial step procedure names Stores environment -∗
+        keeper.holds names -∗
         ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
     [hG : HeapGS .hasLC serverGF]
     (sameContext : hG.goose_localGS.goose_go_local_context = lctx) :
-    ⊢@{IProp serverGF} server.restart Stores settings hG.goose_localGS ={⊤}=∗
+    ⊢@{IProp serverGF} server.restart keeper settings hG.goose_localGS ={⊤}=∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} ∗
       ∀ L' : GooseLocalGS serverGF, crashed (hC := hG.goose_localGS.goose_crashGS) -∗
         extsCrashStart hG.goose_localGS L' -∗
         ownGoState (hG := L'.goose_go_stateGS) ∅ -∗ £ 1 ={⊤}=∗
-        server.restart Stores settings L' := by
+        server.restart keeper settings L' := by
   unfold CallsServer.restart
   iintro ⟨Hgs, %known, %names, #Hinvs⟩
   imodintro
   isplitl [Hgs]
-  · icases (server.invariants_iff Stores names).mp $$ Hinvs with ⟨#Hhttp, #Happ, #Hcalls, #Hdb⟩
+  · icases (server.invariants_iff keeper names).mp $$ Hinvs with ⟨#Hhttp, #Happ, #Hcalls, #Hdb⟩
     iapply proof names sameContext known $$ Hhttp Happ Hcalls Hdb Hgs
   · iintro %L' - Hcrash Hgs -
     icases serviceSettings_of_crash hG.goose_localGS L' $$ Hcrash with %same
@@ -146,7 +180,7 @@ theorem CallsServer.restart_run (server : CallsServer serverGF initial step proc
     isplitr
     · ipureintro; exact same.trans known
     iexists names
-    iapply server.invariants_next Stores names hG.goose_localGS L' $$ Hinvs
+    iapply server.invariants_next keeper names hG.goose_localGS L' $$ Hinvs
 
 omit lctx in
 /-- What the nodes share: the invariants, from the two empty records and the database, and how to
@@ -154,12 +188,12 @@ read the theorem's conclusion off any later state. The invariants are stated wit
 state, on which they do not depend (`CallsServer.invariants_next`). -/
 theorem CallsServer.invariants_alloc
     (server : CallsServer serverGF initial step procedure environment)
-    (store : KvStore) (Stores : KvStore → State → Prop) (stores : Stores store initial)
+    (keeper : Keeper State initial store)
     (g : GlobalState) (shared : ServiceSharedStart store g)
     [G : GooseGlobalGS .hasLC serverGF] :
     ⊢@{IProp serverGF} extsGlobalStart (GF := serverGF) g.globalWorld ={⊤}=∗
       (∃ (names : CallNames) (L : GooseLocalGS serverGF),
-        □ server.invariants Stores names L) ∗
+        □ server.invariants keeper names L) ∗
       (∀ w, extsGlobalCtx (GF := serverGF) w ={⊤,∅}=∗
         ⌜Wf (server.history (extGlobal tcpExt w)) ∧
           (App.withCalls initial step procedure environment).ProducesWithCalls WithCalls.calls
@@ -176,13 +210,12 @@ theorem CallsServer.invariants_alloc
   unfold App.modelState
   imod callsInv_alloc app initial $$ Hd Hstate with ⟨%names, %same, #Hcalls, Hown⟩
   subst same
-  imod ownInDatabase_alloc initial step procedure names Stores environment store stores $$ Hs Hown
-    with #Hdb
+  imod keeper.start names $$ Hs Hown with #Hdb
   imodintro
   isplitr
   · iexists names, L
     imodintro
-    iapply (server.invariants_iff Stores names).mpr
+    iapply (server.invariants_iff keeper names).mpr
     iframe #
   · iintro %w Hw
     icases serviceRecords_of_ctx w $$ Hw with ⟨Hh, Hd⟩
@@ -193,15 +226,14 @@ theorem CallsServer.invariants_alloc
 /-- `App.adequacy_service_of`, for any kind of server. -/
 theorem CallsServer.adequacy_service_of
     (server : CallsServer serverGF initial step procedure environment)
-    (allowed : Expr → Settings → Prop) (store : KvStore)
-    (Stores : KvStore → State → Prop) (stores : Stores store initial)
+    (allowed : Expr → Settings → Prop) (store : KvStore) (keeper : Keeper State initial store)
     (proof : ∀ (program : Expr) [hG : HeapGS .hasLC serverGF] (names : CallNames),
       hG.goose_localGS.goose_go_local_context = lctx →
       allowed program (nodeSettings serverGF) →
       ⊢@{IProp serverGF} server.invariant names.app -∗
         (App.withCalls initial step procedure environment).isApp names.app -∗
         callsInv State names -∗
-        ownInDatabase initial step procedure names Stores environment -∗
+        keeper.holds names -∗
         ownGoState ∅ -∗ WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }})
     {history : List NetEvent} {dialed : List DialEvent} {system : DistCfg}
     (execution : ServiceExecutionOf allowed store history dialed system) :
@@ -236,9 +268,9 @@ theorem CallsServer.adequacy_service_of
   -- the first run of every node: its settings, and the invariants, which all nodes share
   have first [G : GooseGlobalGS .hasLC serverGF] (names : CallNames)
       (L : GooseLocalGS serverGF) :
-      □ server.invariants Stores names L ⊢
+      □ server.invariants keeper names L ⊢
         [∗list] i ↦ node ∈ nodes,
-          nodeStart (n + 2) node.2 (server.restart Stores (settingsAt i)) := by
+          nodeStart (n + 2) node.2 (server.restart keeper (settingsAt i)) := by
     refine BigSepL.bigSepL_intro fun i node hi => ?_
     unfold nodeStart CallsServer.restart
     iintro #Hinvs %L' _ _ Hlocal Hgs
@@ -249,12 +281,12 @@ theorem CallsServer.adequacy_service_of
     isplitr
     · ipureintro; exact known.trans (settings_here i node.1 node.2 hi).symm
     iexists names
-    iapply server.invariants_next Stores names L L' $$ Hinvs
+    iapply server.invariants_next keeper names L L' $$ Hinvs
   -- every run of every node: its program, which is proved for its settings
   have run [hG : HeapGS .hasLC serverGF] (i : Nat) (e : Expr) (σ : state)
       (hi : nodes[i]? = some (e, σ))
       (sameContext : hG.goose_localGS.goose_go_local_context = σ.goState.goLctx) :=
-    server.restart_run e Stores (settingsAt i)
+    server.restart_run e keeper (settingsAt i)
       (fun {_} names same known => proof e names same
         (by rw [known, settings_here i e σ hi]; exact (fresh i e σ hi).1))
       (sameContext.trans (fresh i e σ hi).2.goLctx)
@@ -263,11 +295,11 @@ theorem CallsServer.adequacy_service_of
       (fun w => Wf (server.history (extGlobal tcpExt w)) ∧
         (App.withCalls initial step procedure environment).ProducesWithCalls WithCalls.calls
           (server.history (extGlobal tcpExt w)) (exchanges (extGlobal dialExt w)))
-      initGlobal initLocal (fun {_} i => server.restart Stores (settingsAt i)) ?_ ?_ n κs
+      initGlobal initLocal (fun {_} i => server.restart keeper (settingsAt i)) ?_ ?_ n κs
       system steps (by omega) oneThread below
     · intro G _
       iintro Hg
-      imod server.invariants_alloc store Stores stores g shared $$ Hg
+      imod server.invariants_alloc keeper g shared $$ Hg
         with ⟨⟨%names, %L, #Hinvs⟩, Hφ⟩
       imodintro
       iframe Hφ
@@ -281,14 +313,14 @@ theorem CallsServer.adequacy_service_of
       iintro %v _; itrivial
   · have := goose_dist_crash_adequacy (GF := serverGF) (n + 1) (n + 2) nodes g
       (fun _ v => v = #()) (fun _ p h => intoVal_ne_PanicV () p h.symm)
-      initGlobal initLocal (fun {_} i => server.restart Stores (settingsAt i)) ?_ ?_ n κs
+      initGlobal initLocal (fun {_} i => server.restart keeper (settingsAt i)) ?_ ?_ n κs
       system steps (by omega) oneThread below
     · intro node threads σ at_node thread h
       obtain ⟨-, notStuck, noPanic⟩ := this node threads σ at_node
       exact ⟨notStuck thread h, noPanic thread h⟩
     · intro G _
       iintro Hg
-      imod server.invariants_alloc store Stores stores g shared $$ Hg
+      imod server.invariants_alloc keeper g shared $$ Hg
         with ⟨⟨%names, %L, #Hinvs⟩, -⟩
       imodintro
       iapply first names L $$ Hinvs
@@ -324,7 +356,8 @@ theorem App.adequacy_service (initial : State) (step : State → Action → Resu
         system.nodes[node]? = some (threads, σ) →
         ∀ thread ∈ threads,
           RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread :=
-  (CallsServer.http1 initial step procedure limits).adequacy_service_of _ store Stores stores
+  (CallsServer.http1 initial step procedure limits).adequacy_service_of _ store
+    (Keeper.database step procedure (fun _ _ => False) Stores stores)
     (fun other {_} names sameContext ok => by
       obtain ⟨rfl, ok⟩ := ok
       exact proof names sameContext ok)
@@ -356,8 +389,8 @@ theorem App.adequacy_service_of (initial : State)
         system.nodes[node]? = some (threads, σ) →
         ∀ thread ∈ threads,
           RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread :=
-  (CallsServer.http1 initial step procedure limits).adequacy_service_of allowed store Stores
-    stores proof execution
+  (CallsServer.http1 initial step procedure limits).adequacy_service_of allowed store
+    (Keeper.database step procedure (fun _ _ => False) Stores stores) proof execution
 
 /-- `App.adequacy_service`, for a program that calls `ServeAll`: each client may speak HTTP/1.1 or
 HTTP/2, the program is proved with the invariant that `ServeAll` keeps, and the HTTP history is
@@ -385,7 +418,8 @@ theorem App.adequacy_service_all (initial : State)
         system.nodes[node]? = some (threads, σ) →
         ∀ thread ∈ threads,
           RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread :=
-  (CallsServer.all initial step procedure limits).adequacy_service_of _ store Stores stores
+  (CallsServer.all initial step procedure limits).adequacy_service_of _ store
+    (Keeper.database step procedure (fun _ _ => False) Stores stores)
     (fun other {_} names sameContext ok => by
       obtain ⟨rfl, ok⟩ := ok
       exact proof names sameContext ok)
@@ -415,8 +449,8 @@ theorem App.adequacy_service_all_of (initial : State)
         system.nodes[node]? = some (threads, σ) →
         ∀ thread ∈ threads,
           RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread :=
-  (CallsServer.all initial step procedure limits).adequacy_service_of allowed store Stores
-    stores proof execution
+  (CallsServer.all initial step procedure limits).adequacy_service_of allowed store
+    (Keeper.database step procedure (fun _ _ => False) Stores stores) proof execution
 
 end adequacy
 
