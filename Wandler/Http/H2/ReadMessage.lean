@@ -405,7 +405,8 @@ theorem not_connectionSpecific_of_addable {field : Field} (addable : field.Addab
     rcases names field.name mem with reserved | connection
     · exact absurd (addable.not_reserved.symm.trans reserved) (by decide)
     · exact absurd (addable.not_ofConnection.symm.trans connection) (by decide)
-  exact ⟨fun mem => notIn (List.mem_cons_of_mem _ mem), fun isTe => notIn (isTe ▸ List.mem_cons_self)⟩
+  exact ⟨fun mem => notIn (List.mem_cons_of_mem _ mem),
+    fun isTe => notIn (isTe ▸ List.mem_cons_self)⟩
 
 /-- What Wandler writes for the response `v` of a handler (`responseSection`) is read as what a
 client gets of `v` (`Response.onWire`, as in HTTP/1.1): with its type, and without its content if the
@@ -421,7 +422,8 @@ theorem isResponse_responseSection {method : Bytes} {v : Response} (valid : v.Va
   have noTe : ∀ field ∈ v.sentFields, field.name ≠ ascii "te" := fun field mem =>
     (not_connectionSpecific_of_addable (addable field mem)).2
   have noConnection : NoConnectionFields v.sentFields := fun field mem =>
-    ⟨(not_connectionSpecific_of_addable (addable field mem)).1, fun isTe => absurd isTe (noTe field mem)⟩
+    ⟨(not_connectionSpecific_of_addable (addable field mem)).1,
+      fun isTe => absurd isTe (noTe field mem)⟩
   have status : (Bytes.ofNat v.status).length = 3 := status_length valid
   obtain ⟨⟨final, bounded, empty⟩, fields⟩ := valid
   have lowerCase : ∀ field ∈ v.sentFields, Bytes.toLower field.name = field.name := fun field mem =>

@@ -174,7 +174,9 @@ To review the specification, read `Wandler/Http/History.lean`, `Wandler/Net/Impl
 is, put RFC 9112 beside `Wandler/Http/Rfc9112.lean` (and RFC 3986 and RFC 9110 beside the files with
 their numbers), then read `Wandler/Http/Supported.lean` and the statements of the theorems in
 `Wandler/Http/Agree.lean` and `Wandler/Http/Unique.lean`. The parsers in `Wandler/Http/Message.lean`
-and their proofs need no review. For applications,
+and their proofs need no review. For the date and the type of a response, read
+`Wandler/Http/Date.lean`, `render_date` in `Wandler/Http/DateAgree.lean`, and `Response.onWire`.
+For applications,
 read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
 `Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`, and
 for which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in

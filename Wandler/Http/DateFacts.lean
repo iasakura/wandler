@@ -230,8 +230,10 @@ theorem httpDate_imfFixdate {now : Nat} (h : now < endOfDates) : imfFixdate (htt
   have date1 : Rfc9110.date1 _ :=
     cat (cat (cat (cat (twoDigits_digits (show date.day < 100 by omega)) space) month) space) year
   have time : timeOfDay _ :=
-    cat (cat (cat (cat (twoDigits_digits (show now / 3600 % 24 < 100 by omega)) (show (":" : Rule) (ascii ":") from rfl))
-      (twoDigits_digits (show now / 60 % 60 < 100 by omega))) (show (":" : Rule) (ascii ":") from rfl))
+    cat (cat (cat (cat (twoDigits_digits (show now / 3600 % 24 < 100 by omega))
+      (show (":" : Rule) (ascii ":") from rfl))
+      (twoDigits_digits (show now / 60 % 60 < 100 by omega)))
+      (show (":" : Rule) (ascii ":") from rfl))
       (twoDigits_digits (show now % 60 < 100 by omega))
   have all : imfFixdate _ :=
     cat (cat (cat (cat (cat (cat (cat name (show ("," : Rule) (ascii ",") from rfl)) space) date1)

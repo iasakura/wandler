@@ -61,8 +61,12 @@ theorem wp_isLeap (year : w64) :
   | true =>
   wp_auto
   cases decide (year % W64 100 = W64 0) with
-  | false => wp_auto; simp only [Bool.not_false, Bool.true_or, Bool.and_true]; iapply HΦ; ipureintro; trivial
-  | true => wp_auto; simp only [Bool.not_true, Bool.false_or, Bool.true_and]; iapply HΦ; ipureintro; trivial
+  | false =>
+    wp_auto; simp only [Bool.not_false, Bool.true_or, Bool.and_true]
+    iapply HΦ; ipureintro; trivial
+  | true =>
+    wp_auto; simp only [Bool.not_true, Bool.false_or, Bool.true_and]
+    iapply HΦ; ipureintro; trivial
 
 theorem wp_daysInYear (year : w64) :
     {{ (True : IProp GF) }} (App (Val (@! daysInYear)) (Val #year))

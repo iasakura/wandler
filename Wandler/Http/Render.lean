@@ -366,8 +366,8 @@ theorem Field.addable_lower (f : Field) :
   have tokens : (Bytes.toLower f.name).all Byte.isToken = f.name.all Byte.isToken := by
     simp [Bytes.toLower, List.all_map, Function.comp_def, token]
   have empty : Bytes.toLower f.name = [] ↔ f.name = [] := by simp [Bytes.toLower]
-  simp only [Field.Addable, Field.WellFormed, Field.isReserved, Field.isOfConnection, tokens, Bytes.toLower_toLower,
-    ne_eq, empty]
+  simp only [Field.Addable, Field.WellFormed, Field.isReserved, Field.isOfConnection, tokens,
+    Bytes.toLower_toLower, ne_eq, empty]
 
 theorem Field.Addable.not_reserved {f : Field} (h : f.Addable) : f.isReserved = false :=
   (Bool.or_eq_false_iff.1 h.2).1

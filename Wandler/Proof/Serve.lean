@@ -153,8 +153,8 @@ theorem wp_serveConn (R : Qp → IProp GF) (C : OrderedContract GF) (γ : GName)
     wp_apply wp_dateCache_at $$ Hdates as -
     wp_apply wp_renderResponse (uint.nat now) refusal slice.nil body _ _ true false (by decide)
       $$ [$Hnil $Hbody] as -
-    have Hrefused : refusal.render (uint.nat now) true = Response.badRequest.render (uint.nat now) true :=
-      rfl
+    have Hrefused : refusal.render (uint.nat now) true =
+        Response.badRequest.render (uint.nat now) true := rfl
     rw [Hrefused]
     wp_apply wp_Write C.onWire γ c rs ss n none .badRequest _ Hss (renders_badRequest _)
       (by rw [Hnext, show requests buf = [none] from messages_bad parseRequest_stable Hparse]; rfl)

@@ -259,7 +259,8 @@ def pipelined : List NetEvent :=
 
 -- A server that answers before the request is complete, or twice, or with junk, is caught.
 #guard ¬ Wf (httpOf [.accept 1, .recv 1 (get.take 9), .send 1 (ok.render now false)])
-#guard ¬ Wf (httpOf [.accept 1, .recv 1 get, .send 1 (ok.render now false), .send 1 (ok.render now false)])
+#guard ¬ Wf (httpOf [.accept 1, .recv 1 get, .send 1 (ok.render now false),
+  .send 1 (ok.render now false)])
 #guard ¬ Wf (httpOf [.accept 1, .recv 1 get, .send 1 (ascii "hello\r\n\r\n")])
 
 -- What is read is in order also then: the order is how HTTP/1.1 names messages.
@@ -278,11 +279,13 @@ def interleaved : List Event :=
 #guard ¬ Wf (interleaved ++ [.req ⟨1, 3⟩ getReq])
 #guard ¬ Wf (interleaved ++ [.resp ⟨1, 1⟩ sent])
 -- A response without a body is a response: the next one answers the next request.
-#guard httpOf [.accept 1, .recv 1 (get ++ get), .send 1 (notModified.render now false ++ ok.render now false)] =
+#guard httpOf [.accept 1, .recv 1 (get ++ get),
+    .send 1 (notModified.render now false ++ ok.render now false)] =
   [.req ⟨1, 0⟩ getReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ notModified, .resp ⟨1, 1⟩ sent]
 
 -- The response to a HEAD request ends with its head, so the bytes after it answer the next request.
-#guard httpOf [.accept 1, .recv 1 (head ++ get), .send 1 (ok.render now false true ++ ok.render now false)] =
+#guard httpOf [.accept 1, .recv 1 (head ++ get),
+    .send 1 (ok.render now false true ++ ok.render now false)] =
   [.req ⟨1, 0⟩ headReq, .req ⟨1, 1⟩ getReq, .resp ⟨1, 0⟩ (ok.onWire (ascii "HEAD")), .resp ⟨1, 1⟩ sent]
 -- Bytes that are sent when every request has its response are not a response.
 #guard ¬ Wf (httpOf [.accept 1, .recv 1 get, .send 1 (ok.render now false ++ ascii "HTTP")])

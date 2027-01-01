@@ -319,7 +319,8 @@ theorem wp_renderResponse (now : Nat) (v : Response) (fields body : GoSlice) (dq
         if !nb && decide (Fields.values v.fields (ascii "content-type") = []) then
           ascii "\r\ncontent-type: text/plain; charset=utf-8" else [] := by
       rw [← Hsplit, Response.sentFields, Hb]
-      have Htype : ascii "\r\ncontent-type: text/plain; charset=utf-8" = crlf ++ Wandler.defaultType.render := by
+      have Htype : ascii "\r\ncontent-type: text/plain; charset=utf-8" =
+          crlf ++ Wandler.defaultType.render := by
         decide
       cases nb <;> by_cases h : Fields.values v.fields (ascii "content-type") = [] <;>
         simp [h, Htype]
