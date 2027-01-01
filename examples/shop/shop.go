@@ -19,10 +19,11 @@
 //
 // The client chooses the key of an order. It can send a PUT again whenever it got no answer, a 202 or
 // a 503: an order has one amount and is settled once, however often it is sent, and to however many
-// servers. The answers to PUT:
+// servers. An order that is placed needs no second PUT: a server finds the orders that wait for the
+// provider, also those of servers that have ended, and goes on with them (ResumeAll). The answers to PUT:
 //
 //	200 paid        the provider has charged the order
-//	202 pending     the order is placed, and the provider gave no answer: send the PUT again
+//	202 pending     the order is placed, and the provider gave no answer: the shop asks it again
 //	402 declined    the provider has refused to charge it
 //	409 Conflict    there is an order with this key and another amount
 //
@@ -38,6 +39,7 @@
 //	                           since the start of 1970; "" if it has ended
 //	amounts/TENANT    KEY      the amount of the order KEY of TENANT
 //	states/TENANT     KEY      its state: "placed", "paid" or "declined"
+//	unsettled         "KEY TENANT"   nothing: the row is there as long as the order is "placed"
 //
 // The provider is a server that gets one line on each connection,
 //
@@ -49,6 +51,8 @@
 package shop
 
 import (
+	"sync"
+
 	"github.com/iasakura/wandler"
 	"github.com/iasakura/wandler/clock"
 	"github.com/iasakura/wandler/kv"
@@ -76,7 +80,7 @@ type Server struct {
 // stop is called when the database cannot say whether a transaction was committed. Then the
 // server does not know what to answer, so stop must not return: it should end the process.
 //
-// health answers GET /healthz. The program calls its Stop before it ends.
+// health answers GET /healthz. The program calls its Stop before it ends. Then ResumeAll begins no more orders.
 func New(provider string, lifetime uint64, newToken func() string, stop func(), health *wandler.Health) *Server {
 	m := wandler.NewMux()
 	s := &Server{mux: m, provider: provider, lifetime: lifetime, newToken: newToken, stop: stop, health: health}
@@ -119,7 +123,7 @@ func (s *Server) serveRead(w *wandler.ResponseWriter, r *wandler.Request, values
 }
 
 // serveOrder places the order, has it charged and settles it, each in a step of its own. The server
-// may stop between two steps. Then the order stays placed, and the next PUT goes on from there.
+// may stop between two steps. Then the order stays placed, and the next PUT, or ResumeAll, goes on from there.
 func (s *Server) serveOrder(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
 	token, ok := requireToken(w, r)
 	if !ok {
@@ -135,17 +139,50 @@ func (s *Server) serveOrder(w *wandler.ResponseWriter, r *wandler.Request, value
 	if !isPlaced {
 		return
 	}
-	answer, _ := wandler.AskLine(s.provider, "charge "+tenant+" "+key+" "+amount+"\n")
-	if answer == "paid\n" {
-		s.settle(w, tenant, key, "paid")
-		return
+	writeState(w, s.charge(tenant, key, amount))
+}
+
+// ResumeAll goes on with the orders that are placed and wait for the provider, of all tenants: it has each charged
+// and settles it, as a PUT does. It returns when it has been through all of them, or soon after health.Stop. An order
+// for which the provider has no answer stays placed, until the next call of ResumeAll.
+//
+// It asks the provider about atOnce orders at the same time (1000 at most); with 0 it does nothing. Requests and
+// other servers may ask about the same orders meanwhile, because the provider charges an order once. If the process
+// ends, the orders that it was asking about stay placed or are settled, as if a request had been cut off.
+func (s *Server) ResumeAll(atOnce uint64) {
+	after := ""
+	for s.health.Serving() {
+		// The rows are only hints: resume reads the order again. So this transaction need not commit. It writes
+		// nothing, so that nobody waits for it.
+		t := kv.Begin()
+		rows := kv.List(t, "unsettled", after, atOnce)
+		kv.Abort(t)
+		if len(rows) == 0 {
+			return
+		}
+		var jobs sync.WaitGroup
+		for _, row := range rows {
+			jobs.Add(1)
+			go func() {
+				s.resume(row.Key)
+				jobs.Done()
+			}()
+		}
+		jobs.Wait()
+		after = rows[len(rows)-1].Key
 	}
-	if answer == "declined\n" {
-		s.settle(w, tenant, key, "declined")
-		return
+}
+
+// resume goes on with the order that a row of the table unsettled names, if it still waits for the provider.
+func (s *Server) resume(row string) {
+	key, tenant, isOrder := wandler.Cut(row, ' ')
+	if !isOrder {
+		return // the shop writes no such row
 	}
-	w.WriteHeader(202)
-	w.Write("pending\n")
+	amount, waits := s.find(tenant, key)
+	if waits {
+		s.charge(tenant, key, amount)
+	}
 }
 
 // serveHealth tells a load balancer whether to send requests here. It does not ask the database.
@@ -328,6 +365,7 @@ func (s *Server) place(w *wandler.ResponseWriter, token string, key string, amou
 		}
 		placedAmount, isPlaced = kv.Get(t, "amounts/"+tenant, key)
 		if !isPlaced {
+			kv.Put(t, "unsettled", key+" "+tenant, "")
 			kv.Put(t, "amounts/"+tenant, key, amount)
 			kv.Put(t, "states/"+tenant, key, "placed")
 			return true
@@ -354,31 +392,69 @@ func (s *Server) place(w *wandler.ResponseWriter, token string, key string, amou
 	if state == "placed" {
 		return tenant, true
 	}
-	writeOutcome(w, state)
+	writeState(w, state)
 	return "", false
 }
 
-// settle notes the outcome of the order, unless it has one, in one transaction. It answers with the
-// outcome that is then in the database.
-func (s *Server) settle(w *wandler.ResponseWriter, tenant string, key string, outcome string) {
+// find reads the amount of an order that is in the table unsettled, and whether it is still placed. If not, find
+// removes it from the table. That is only needed for orders that were settled by a program of before there was this
+// table: settle removes them too.
+func (s *Server) find(tenant string, key string) (string, bool) {
+	amount := ""
+	state := ""
+	committed := s.transact(func(t uint64) bool {
+		amount, _ = kv.Get(t, "amounts/"+tenant, key)
+		state, _ = kv.Get(t, "states/"+tenant, key)
+		if state != "placed" {
+			kv.Delete(t, "unsettled", key+" "+tenant)
+		}
+		return true
+	})
+	if !committed || state != "placed" {
+		return "", false
+	}
+	return amount, true
+}
+
+// charge has the provider charge an order that is placed, and settles the order if the provider answers. It returns
+// the state of the order after that, or "" if the transaction failed.
+func (s *Server) charge(tenant string, key string, amount string) string {
+	answer, _ := wandler.AskLine(s.provider, "charge "+tenant+" "+key+" "+amount+"\n")
+	if answer == "paid\n" {
+		return s.settle(tenant, key, "paid")
+	}
+	if answer == "declined\n" {
+		return s.settle(tenant, key, "declined")
+	}
+	return "placed"
+}
+
+// settle notes the outcome of the order, unless it has one, in one transaction. It returns the outcome that is then
+// in the database, or "" if the transaction failed.
+func (s *Server) settle(tenant string, key string, outcome string) string {
 	state := ""
 	committed := s.transact(func(t uint64) bool {
 		state, _ = kv.Get(t, "states/"+tenant, key)
 		if state == "placed" {
 			kv.Put(t, "states/"+tenant, key, outcome)
+			kv.Delete(t, "unsettled", key+" "+tenant)
 			state = outcome
 		}
 		return true
 	})
 	if !committed {
-		unavailable(w)
-		return
+		return ""
 	}
-	writeOutcome(w, state)
+	return state
 }
 
-// writeOutcome answers with the state of an order that is settled.
-func writeOutcome(w *wandler.ResponseWriter, state string) {
+// writeState answers a PUT with the state of its order, or with a 503 if state is "".
+func writeState(w *wandler.ResponseWriter, state string) {
+	if state == "placed" {
+		w.WriteHeader(202)
+		w.Write("pending\n")
+		return
+	}
 	if state == "paid" {
 		w.Write("paid\n")
 		return
@@ -388,7 +464,7 @@ func writeOutcome(w *wandler.ResponseWriter, state string) {
 		w.Write("declined\n")
 		return
 	}
-	unavailable(w) // no order has another state
+	unavailable(w)
 }
 
 func (s *Server) read(w *wandler.ResponseWriter, token string, key string, now uint64) {

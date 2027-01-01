@@ -20,7 +20,8 @@ public import Wandler.Proof.Clock
 public import Wandler.Proof.Health
 public import Wandler.Proof.Number
 public import Wandler.Proof.Retry
-public import Wandler.Service.Kv
+public import Wandler.Service.JobsKv
+public import Wandler.Service.JobsRetry
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.shop
 
 @[expose] public section
@@ -51,15 +52,29 @@ instance get_isPkgInit_wf_inst :
 
 /-! ## What a `Server` is -/
 
-variable (settings : Shop.Settings) (provider : Bytes) (initial : Shop.State) (names : CallNames)
+variable (settings : Shop.Settings) (provider : Bytes) (initial : Shop.State) (names : JobNames)
 
 /-- The application that the server follows. -/
 abbrev app : Wandler.App := Shop.app settings provider initial
 
 /-- The state of the shop is in the database. -/
 abbrev inDatabase : IProp GF :=
-  ownInDatabase initial (Shop.Step settings) (routedProcedure (Shop.routes provider)) names
-    (Shop.Stores settings)
+  jobsInDatabase initial (Shop.Step settings) (routedProcedure (Shop.routes provider))
+    (Shop.jobProcedure provider) names (Shop.Stores settings)
+
+/-- The calls of the model are the connections that the servers open. -/
+abbrev callsMade : IProp GF :=
+  callsInv (WithJobs Shop.State Shop.OrderJob (CallResult Shop.Result)) names.calls
+
+/-- `procedure` is left to do for `actor`, a request or a job. -/
+abbrev left (actor : Actor) (procedure : Shop.ShopProcedure) : IProp GF :=
+  actorLeft initial (Shop.Step settings) (routedProcedure (Shop.routes provider))
+    (Shop.jobProcedure provider) names actor procedure
+
+/-- For a request this is what the proofs of `Wandler/App/Mux.lean` call `remaining`. -/
+theorem left_request (requestId : ReqId) (procedure : Shop.ShopProcedure) :
+    (app settings provider initial).remaining names.calls.app requestId procedure =
+      left (GF := GF) settings provider initial names (.request requestId) procedure := rfl
 
 /-- `f()` does not return. -/
 def isStop (f : GoFunc) : IProp GF :=
@@ -88,8 +103,8 @@ def isServer (s : Loc) : IProp GF :=
     "#Hhealth" ∷ wandler.isHealth server.health' ∗
     "#Hmux" ∷ wandler.isMux server.mux' ((serverRoutes (GF := GF) provider s).map
       (Route.map (·.1))) ∗
-    "#Happ" ∷ (app settings provider initial).isApp names.app ∗
-    "#Hcalls" ∷ callsInv Shop.State names ∗
+    "#Happ" ∷ (app settings provider initial).isApp names.calls.app ∗
+    "#Hcalls" ∷ callsMade names ∗
     "#Hdb" ∷ inDatabase settings provider initial names)
 
 instance isServer_persistent (s : Loc) :
@@ -99,7 +114,7 @@ instance isServer_persistent (s : Loc) :
 /-- What a proof about a transaction needs. -/
 theorem isServer_db (s : Loc) :
     ⊢ isServer (GF := GF) settings provider initial names s -∗
-      (app settings provider initial).isApp names.app ∗ callsInv Shop.State names ∗
+      (app settings provider initial).isApp names.calls.app ∗ callsMade names ∗
         inDatabase settings provider initial names := by
   iintro #Hserver
   unfold isServer
@@ -126,6 +141,15 @@ theorem isServer_provider (s : Loc) :
   iexists server
   iframe #
   ipureintro; exact Hprovider
+
+theorem isServer_health (s : Loc) :
+    ⊢ isServer (GF := GF) settings provider initial names s -∗
+      ∃ server : Server, s ↦□ server ∗ wandler.isHealth server.health' := by
+  iintro #Hserver
+  unfold isServer
+  iNamed Hserver
+  iexists server
+  iframe #
 
 /-! ## Responses -/
 
@@ -203,17 +227,17 @@ theorem wp_unavailable (w : Loc) (now : Shop.Seconds) :
 /-- `look` reads the clock, which is the first action of a request. -/
 theorem wp_look (w : Loc) (requestId : ReqId) (next : Shop.Seconds → Shop.ShopProcedure) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
-        inDatabase settings provider initial names ∗ callsInv Shop.State names ∗
-        (app settings provider initial).isApp names.app ∗ ownWriter w .initial ∗
-        (app settings provider initial).remaining names.app requestId (Shop.atTime next) }}
+        inDatabase settings provider initial names ∗ callsMade names ∗
+        (app settings provider initial).isApp names.calls.app ∗ ownWriter w .initial ∗
+        left settings provider initial names (.request requestId) (Shop.atTime next) }}
       (App (Val (@! look)) (Val #w))
     {{ (now : w64), RET #now; ⌜uint.nat now < 2 ^ 63⌝ ∗ ownWriter w (timed (uint.nat now)) ∗
-        (app settings provider initial).remaining names.app requestId (next (uint.nat now)) }} := by
+        left settings provider initial names (.request requestId) (next (uint.nat now)) }} := by
   wp_start as ⟨#Hdb, #Hcalls, #Happ, Hw, Hleft⟩
   wp_auto
   wp_apply clock.wp_Unix as %now %Hnow
   unfold Shop.atTime Shop.act
-  imod App.refuseOwn names (Shop.Stores settings) requestId _ _ (.time (uint.nat now))
+  imod App.refuseAs names (Shop.Stores settings) (.request requestId) _ _ (.time (uint.nat now))
     (fun _ => .clock) $$ Hdb Hcalls Happ Hleft with Hleft
   wp_apply wp_FormatUint
   have Hname : Bytes.toLower go!"Shop-Time" = ascii "shop-time" := by decide
@@ -228,16 +252,17 @@ theorem wp_look (w : Loc) (requestId : ReqId) (next : Shop.Seconds → Shop.Shop
 /-! ## Transactions -/
 
 /-- `transact` takes the action `action` at the step at which a transaction that `f` has built
-commits. If no try commits, the action has the result `unavailable`. `transact` does not return when the
-database cannot say whether a try has committed: the transaction is then in doubt, and the action is
-taken if the database commits it later. Each run of `f` begins with `before` and a new transaction, and if
-it returns true, the transaction is the action, with some result, and `f` has found out `after result`. -/
-theorem wp_transact (s : Loc) (requestId : ReqId) (action : Shop.Action)
+commits, for a request or a job. If no try commits, the action has the result `unavailable`.
+`transact` does not return when the database cannot say whether a try has committed: the transaction
+is then in doubt, and the action is taken if the database commits it later. Each run of `f` begins
+with `before` and a new transaction, and if it returns true, the transaction is the action, with
+some result, and `f` has found out `after result`. -/
+theorem wp_transact (s : Loc) (actor : Actor) (action : Shop.Action)
     (next : Shop.Result → Shop.ShopProcedure) (f : GoFunc) (before : IProp GF)
     (after : Shop.Result → IProp GF) (again : ∀ result : Shop.Result, after result ⊢ before) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
         isServer settings provider initial names s ∗
-        (app settings provider initial).remaining names.app requestId (Shop.act action next) ∗ before ∗
+        left settings provider initial names actor (Shop.act action next) ∗ before ∗
         □ (∀ t : w64, {{ before ∗ kvTxn t {} }} (App (Val #f) (Val #t))
           {{ (ok : Bool) (txn : KvTxn), RET #ok; kvTxn t txn ∗
             if ok then ∃ result : Shop.Result,
@@ -246,8 +271,8 @@ theorem wp_transact (s : Loc) (requestId : ReqId) (action : Shop.Action)
       (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"transact")) (Val #f))
     {{ (committed : Bool), RET #committed;
         if committed then ∃ result : Shop.Result,
-          (app settings provider initial).remaining names.app requestId (next result) ∗ after result
-        else (app settings provider initial).remaining names.app requestId (next .unavailable) }} := by
+          left settings provider initial names actor (next result) ∗ after result
+        else left settings provider initial names actor (next .unavailable) }} := by
   wp_start as ⟨#Hserver, Hleft, Hbefore, #Hf⟩
   unfold isServer
   iNamed Hserver
@@ -255,7 +280,7 @@ theorem wp_transact (s : Loc) (requestId : ReqId) (action : Shop.Action)
   iStructNamed Hfields
   unfold Shop.act
   wp_auto
-  wp_apply kv.retry.wp_DoOwn names (Shop.Stores settings) requestId action _ _ f before after again
+  wp_apply kv.retry.wp_DoAs names (Shop.Stores settings) actor action _ _ f before after again
     $$ [$Hdb $Hcalls $Happ $Hleft $Hbefore $Hf] as %outcome Hout
   have notUnknown : decide (kvCommitted = W64 2) = false ∧ decide (kvFailed = W64 2) = false ∧
       decide (retryRefused = W64 2) = false ∧ decide (kvUnknown = W64 2) = true := by decide
@@ -266,7 +291,7 @@ theorem wp_transact (s : Loc) (requestId : ReqId) (action : Shop.Action)
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     iexact Hout
-  · imod App.refuseOwn names (Shop.Stores settings) requestId _ _ .unavailable
+  · imod App.refuseAs names (Shop.Stores settings) actor _ _ .unavailable
       (fun _ => .unavailable) $$ Hdb Hcalls Happ Hleft with Hleft
     rcases Hf with rfl | rfl
     · rw [notUnknown.2.1]
@@ -292,10 +317,10 @@ abbrev Answers (s w : Loc) (now : Shop.Seconds) (action : Shop.Action) (call : E
   ∀ requestId : ReqId,
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
         isServer settings provider initial names s ∗ ownWriter w (timed now) ∗
-        (app settings provider initial).remaining names.app requestId (Shop.answer now action) }}
+        left settings provider initial names (.request requestId) (Shop.answer now action) }}
       call
     {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
-        (app settings provider initial).remaining names.app requestId (.respond response) }}
+        left settings provider initial names (.request requestId) (.respond response) }}
 
 omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
   [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] go_gctx hG sem package_sem in
@@ -321,8 +346,8 @@ theorem parsed_number {digits : GoString} {number : w64} {ok : Bool}
 /-- `userOf` finds the user who has the session `token`, if there is one. It ends a session that is
 over. -/
 theorem wp_userOf (t : w64) (token : GoString) (now : w64) :
-    {{ inDatabase (GF := GF) settings provider initial names ∗ callsInv Shop.State names ∗
-        (app settings provider initial).isApp names.app ∗ kvTxn t {} }}
+    {{ inDatabase (GF := GF) settings provider initial names ∗ callsMade names ∗
+        (app settings provider initial).isApp names.calls.app ∗ kvTxn t {} }}
       (App (App (App (Val (@! userOf)) (Val #t)) (Val #token)) (Val #now))
     {{ (user : Option GoString) (txn : KvTxn),
         RET (PairV #(user.getD (go!"")) #user.isSome);
@@ -330,7 +355,7 @@ theorem wp_userOf (t : w64) (token : GoString) (now : w64) :
   wp_start as ⟨#Hdb, #Hcalls, #Happ, Ht⟩
   wp_auto
   rw [show (go!"sessions" : GoString) = ascii "sessions" from rfl]
-  wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %row Ht
+  wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %row Ht
   have noUser : (PairV #(go!"") #false : val) =
       PairV #((none : Option GoString).getD (go!"")) #(none : Option GoString).isSome := rfl
   wp_apply wp_Cut as %digits %user %isOpen %cut
@@ -363,8 +388,8 @@ theorem wp_userOf (t : w64) (token : GoString) (now : w64) :
 
 /-- `tenantOf` reads the tenant of the user who has the session `token`, if there is one. -/
 theorem wp_tenantOf (t : w64) (token : GoString) (now : w64) :
-    {{ inDatabase (GF := GF) settings provider initial names ∗ callsInv Shop.State names ∗
-        (app settings provider initial).isApp names.app ∗ kvTxn t {} }}
+    {{ inDatabase (GF := GF) settings provider initial names ∗ callsMade names ∗
+        (app settings provider initial).isApp names.calls.app ∗ kvTxn t {} }}
       (App (App (App (Val (@! tenantOf)) (Val #t)) (Val #token)) (Val #now))
     {{ (tenant : Option GoString) (txn : KvTxn),
         RET (PairV #(tenant.getD (go!"")) #tenant.isSome);
@@ -386,7 +411,7 @@ theorem wp_tenantOf (t : w64) (token : GoString) (now : w64) :
     simp only [Option.isSome_some, Option.getD_some]
     wp_auto
     rw [show (go!"tenants" : GoString) = ascii "tenants" from rfl]
-    wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %tenant Ht
+    wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %tenant Ht
     iapply HΦ $$ %tenant.join %_
     iframe Ht
     ipureintro; exact Hfinds.tenant tenant
@@ -417,7 +442,7 @@ theorem wp_login (s w : Loc) (user password : GoString) (now : w64) (Hnow : uint
   ihave Hfound : (∃ isRight : Bool, isRight_ptr ↦ isRight : IProp GF) $$ [isRight]
   · iexists _
     iframe
-  wp_apply wp_transact settings provider initial names s requestId
+  wp_apply wp_transact settings provider initial names s (.request requestId)
     (.login user password (uint.nat now)) _ _
     iprop(∃ isRight : Bool, isRight_ptr ↦ isRight)
     (fun result => iprop(∃ isRight : Bool, isRight_ptr ↦ isRight ∗
@@ -430,7 +455,7 @@ theorem wp_login (s w : Loc) (user password : GoString) (now : w64) (Hnow : uint
     wp_auto
     rw [show (go!"passwords" : GoString) = ascii "passwords" from rfl,
       show (go!"sessions" : GoString) = ascii "sessions" from rfl]
-    wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %expected Ht
+    wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %expected Ht
     cases Hexpected : expected.join with
     | none =>
       simp only [Option.isSome_none, Option.getD_none]
@@ -466,7 +491,7 @@ theorem wp_login (s w : Loc) (user password : GoString) (now : w64) (Hnow : uint
       rw [decide_true_of Hpassword]
       subst Hpassword
       wp_auto
-      wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %used Ht
+      wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %used Ht
       cases Hused : used.join.isSome with
       | true =>
         wp_auto
@@ -549,7 +574,8 @@ theorem wp_logout (s w : Loc) (token : GoString) (now : w64) :
   ihave Hfound : (∃ found : Bool, found_ptr ↦ found : IProp GF) $$ [found]
   · iexists _
     iframe
-  wp_apply wp_transact settings provider initial names s requestId (.logout token (uint.nat now)) _ _
+  wp_apply wp_transact settings provider initial names s (.request requestId)
+    (.logout token (uint.nat now)) _ _
     iprop(∃ found : Bool, found_ptr ↦ found)
     (fun result => iprop(∃ found : Bool, found_ptr ↦ found ∗
       ⌜result = if found then .loggedOut else .refused⌝))
@@ -633,7 +659,8 @@ theorem wp_read (s w : Loc) (token key : GoString) (now : w64) :
     $$ [found isPlaced amount state]
   · iexists _, _, _, _
     iframe
-  wp_apply wp_transact settings provider initial names s requestId (.read token key (uint.nat now)) _
+  wp_apply wp_transact settings provider initial names s (.request requestId)
+    (.read token key (uint.nat now)) _
     _ iprop(∃ (found isPlaced : Bool) (amount state : GoString), found_ptr ↦ found ∗
       isPlaced_ptr ↦ isPlaced ∗ amount_ptr ↦ amount ∗ state_ptr ↦ state)
     (fun result => iprop(∃ (found : Bool) (amount text : Option GoString) (read state : GoString),
@@ -671,8 +698,8 @@ theorem wp_read (s w : Loc) (token key : GoString) (now : w64) :
     | some tenant =>
       simp only [Option.isSome_some, Option.getD_some]
       wp_auto
-      wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %stored Ht
-      wp_apply kv.wp_GetOwn names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %text Ht
+      wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %stored Ht
+      wp_apply kv.wp_GetAs names (Shop.Stores settings) $$ [$Hdb $Hcalls $Happ $Ht] as %text Ht
       iapply HΨ $$ %true %_
       iframe Ht
       simp only [↓reduceIte]

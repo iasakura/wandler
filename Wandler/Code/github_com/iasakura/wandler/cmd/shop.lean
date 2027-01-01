@@ -28,6 +28,9 @@ namespace github_com.iasakura.wandler.cmd.shop
 noncomputable def drain [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/shop.drain"
 
+noncomputable def interval [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/cmd/shop.interval"
+
 noncomputable def main [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/shop.main"
 
@@ -49,6 +52,9 @@ noncomputable def waitForSignal [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def waitForBalancers [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/shop.waitForBalancers"
 
+noncomputable def pause [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/cmd/shop.pause"
+
 noncomputable def fail [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/shop.fail"
 
@@ -61,7 +67,7 @@ noncomputable def connect [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def unknown [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/shop.unknown"
 
-/-- go: main.go:68:6 -/
+/-- go: main.go:77:6 -/
 noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Seq (App (Val exceptionDo)
@@ -101,8 +107,43 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (Let "$a0" (Val #(go!"asking"))
+  (Let "$a1" (Val #(go!"8"))
+  (App (App (App (Val (GoInstruction (FuncResolve setting []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$a1" (Val #(W64 1000))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.ParseUint []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "asking" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.NewHealth []))) (Val #())) (Val #()))
   (Let "health" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "provider"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "lifetime"))
+  (Let "$a2" (App (Val (GoInstruction (FuncResolve newToken []))) (Val #()))
+  (Let "$a3" (App (Val (GoInstruction (FuncResolve halt []))) (Val #()))
+  (Let "$a4" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (Var "health"))
+  (App (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.examples.shop.New []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))
+  (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.examples.shop.Server.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.examples.shop.Server.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$go" (Lam BAnon
+  (Seq (App (Val exceptionDo)
+  (App (App (App (Val doFor) (Lam BAnon
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty) go!"Serving"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (Var "health"))) (Val #())))) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (FuncResolve pause []))) (Val #())) (Val #())))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "asking"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.examples.shop.Server.ty) go!"ResumeAll"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.examples.shop.Server.ty)))) (Var "s"))) (Var "$a0")))))))
+  (Lam BAnon
+  (Val #()))))
+  (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$go" (Lam BAnon
   (Seq (App (Val exceptionDo)
@@ -122,19 +163,32 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "l"))
-  (Let "$a1" (App (Val (GoInstruction (Convert (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.examples.shop.Server.ty) _root_.Perennial.github_com.iasakura.wandler.Handler.ty))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "provider"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "lifetime"))
-  (Let "$a2" (App (Val (GoInstruction (FuncResolve newToken []))) (Val #()))
-  (Let "$a3" (App (Val (GoInstruction (FuncResolve halt []))) (Val #()))
-  (Let "$a4" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (Var "health"))
-  (App (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.examples.shop.New []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4"))))))))
+  (Let "$a1" (App (Val (GoInstruction (Convert (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.examples.shop.Server.ty) _root_.Perennial.github_com.iasakura.wandler.Handler.ty))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.examples.shop.Server.ty)))) (Var "s")))
   (Let "$a2" (App (Val (GoInstruction (CompositeLiteral _root_.Perennial.github_com.iasakura.wandler.Config.ty))) (LiteralValue []))
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Serve []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
   (App (Val doExecute)
   (Fork
   (App (Var "$go") (Val #()))))))))
   (App (Val doExecute)
+  (Fork
+  (App (Var "$go") (Val #()))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.examples.shop.Server.ty)))) (Pair (Var "s") (Var "$r0")))))))))
+  (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (Pair (Var "health") (Var "$r0")))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "isNumber")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"asking is not a number of orders, 1000 at most"))
+  (App (App (Val (GoInstruction (FuncResolve fail []))) (Val #())) (Var "$a0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "isNumber") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "asking") (Var "$r0")))))))))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "isNumber")))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -171,7 +225,7 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- setting returns the setting name, or otherwise if it is not set.
 
-    go: main.go:93:6 -/
+    go: main.go:114:6 -/
 noncomputable def setting.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "otherwise"
@@ -205,7 +259,7 @@ noncomputable def setting.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- newToken returns 128 random bits in hexadecimal.
 
-    go: main.go:102:6 -/
+    go: main.go:123:6 -/
 noncomputable def newToken.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -220,7 +274,7 @@ noncomputable def newToken.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- go: main.go:106:6 -/
+/-- go: main.go:127:6 -/
 noncomputable def hex.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -288,6 +342,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   random_unfold : FuncUnfold random [] random.impl
   waitForSignal_unfold : FuncUnfold waitForSignal [] waitForSignal.impl
   waitForBalancers_unfold : FuncUnfold waitForBalancers [] waitForBalancers.impl
+  pause_unfold : FuncUnfold pause [] pause.impl
   fail_unfold : FuncUnfold fail [] fail.impl
   halt_unfold : FuncUnfold halt [] halt.impl
   connect_unfold : FuncUnfold connect [] connect.impl
@@ -303,6 +358,7 @@ attribute [instance] Assumptions.main_unfold
   Assumptions.random_unfold
   Assumptions.waitForSignal_unfold
   Assumptions.waitForBalancers_unfold
+  Assumptions.pause_unfold
   Assumptions.fail_unfold
   Assumptions.halt_unfold
   Assumptions.connect_unfold

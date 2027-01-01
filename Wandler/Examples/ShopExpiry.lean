@@ -64,7 +64,7 @@ def ClocksWithin (skew : Seconds) (timeOf : ReqId → Seconds) (history : List E
 section proofs
 variable {settings : Settings} {provider : Bytes}
   {trace : List (TraceItem (app settings provider))}
-  {state : WithCalls State} {pending : (app settings provider).Pending}
+  {state : AppState} {pending : (app settings provider).Pending}
   {requestId : ReqId} {request : Request} {answer : Response}
 
 theorem time_of_sent {now : Seconds} (time : timeField now ∈ answer.sentFields) :
@@ -144,7 +144,7 @@ theorem accepted_acts (run : (app settings provider).Run trace state pending)
     · cases Procedure.Follows.of_respond reaches; exact absurd accepted (by decide)
     rcases once_answered reaches with rfl | ⟨now, result, stateBefore, did, rfl⟩
     · exact absurd accepted (by decide)
-    obtain ⟨_, step⟩ := Did.step run did
+    obtain ⟨_, step⟩ := DidBy.step run did
     cases step with
     | logout session notOver => exact ⟨_, _, _, _, _, _, did, session, notOver, List.mem_cons_self⟩
     | _ => exact absurd accepted (by simp [Result.responseAt, Result.response])
@@ -208,7 +208,7 @@ theorem turned_away_acts (run : (app settings provider).Run trace state pending)
         cases isResponse
         obtain ⟨stateBefore, did⟩ := did_of_performed happened
         cases refused_of_status status
-        obtain ⟨_, step⟩ := Did.step run did
+        obtain ⟨_, step⟩ := DidBy.step run did
         cases step with
         | refused refuses => exact refuses.elim
         | expired uses _ _ => cases uses

@@ -2,9 +2,9 @@
 A tenant of the shop cannot tell that there are others.
 
 `other_tenants_change_nothing`: take away all requests of the users of other tenants from what
-clients see, with the answers to them, and the calls for their orders. What is left is again
-something that the shop may do. So no answer to a tenant says anything about what others did, not
-even that they did something: the same answers can come when there is nobody else.
+clients see, with the answers to them, and the calls for their orders, also those of jobs. What is
+left is again something that the shop may do. So no answer to a tenant says anything about what
+others did, not even that they did something: the same answers can come when there is nobody else.
 
 The proof runs the shop twice, side by side, once with all requests and once with those that are kept
 (`runs_without`). The second shop has the same sessions and orders of the tenant, and no others
@@ -247,13 +247,13 @@ def Ours (settings : Settings) (tenant : TenantName) (issued : Token → UserNam
     Action → Prop
   | .login user _ _ => settings.tenantOf user = some tenant
   | .logout token _ | .place token _ _ _ | .read token _ _ => IsOurs settings tenant issued token
-  | .settle tenant' _ _ => tenant' = tenant
+  | .settle tenant' _ _ | .find tenant' _ => tenant' = tenant
   | .clock | .health => True
 
 /-- To read the clock and to check the health is for nobody, whatever token comes with it. -/
 def ForNobody : Action → Prop
   | .clock | .health => True
-  | .login _ _ _ | .logout _ _ | .place _ _ _ _ | .settle _ _ _ | .read _ _ _ => False
+  | .login _ _ _ | .logout _ _ | .place _ _ _ _ | .settle _ _ _ | .find _ _ | .read _ _ _ => False
 
 theorem ForNobody.ours {action : Action} (forNobody : ForNobody action) :
     Ours settings tenant issued action := by
@@ -380,6 +380,12 @@ theorem Hides.same (hides : Hides settings tenant issued state state')
   | settleAgain here =>
     cases ours
     exact ⟨_, .settleAgain (by rw [hides.orders]; exact here), hides⟩
+  | find here =>
+    cases ours
+    exact ⟨_, .find (by rw [hides.orders]; exact here), hides⟩
+  | findMissing none =>
+    cases ours
+    exact ⟨_, .findMissing (by rw [hides.orders]; exact none), hides⟩
   | read acts here =>
     cases hides.isTenant ours acts
     exact ⟨_, .read (by rw [hides.tenantOf ours]; exact acts) (by rw [hides.orders]; exact here),
@@ -395,7 +401,7 @@ theorem Hides.same (hides : Hides settings tenant issued state state')
     | logout token _ => intro user ends; rw [hides.ours token ours]; exact refuses user ends
     | place token _ _ _ | read token _ _ =>
       intro user ends; rw [hides.ours token ours]; exact refuses user ends
-    | clock | settle _ _ _ | health => exact refuses
+    | clock | settle _ _ _ | find _ _ | health => exact refuses
   | health => exact ⟨_, .health, hides⟩
   | unavailable => exact ⟨_, .unavailable, hides⟩
 
@@ -467,15 +473,21 @@ variable {settings : Settings} {provider : Bytes} {tenant : TenantName}
 def placesAt (provider : Bytes) (token : Token) (key : OrderKey) (amount : Amount) (now : Seconds) :
     ShopProcedure :=
   act (.place token key amount now) fun
-    | .charge tenant => .ask (chargeCall provider tenant key amount) (settleProcedure now tenant key)
-    | result => .respond (result.responseAt now)
+    | .charge tenant => chargeProcedure provider tenant key amount (respondAt now)
+    | result => respondAt now result
 
 theorem placeProcedure_eq (provider : Bytes) (token : Token) (key : OrderKey) (amount : Amount) :
     placeProcedure provider token key amount = atTime (placesAt provider token key amount) := rfl
 
-/-- What is left to do for a request, in the run with all requests and in the run with those that
-are kept. It is the same, but the calls of the second run have other numbers. `mine` says whether it
-is for `tenant`, and `flags` which calls are. -/
+/-- Nothing is left to do after `next`. -/
+def Ends (next : Result → ShopProcedure) : Prop :=
+  ∀ result : Result, ∃ response : Response, next result = .respond response
+
+theorem ends_respondAt (now : Seconds) : Ends (respondAt now) := fun _ => ⟨_, rfl⟩
+
+/-- What is left to do for a request or a job, in the run with all of them and in the run with those
+that are kept. It is the same, but the calls of the second run have other numbers. `mine` says
+whether it is for `tenant`, and `flags` which calls are. -/
 inductive Left (settings : Settings) (tenant : TenantName) (issued : Token → UserName → Prop)
     (flags : List Bool) (mine : Bool) : ShopProcedure → ShopProcedure → Prop
   | respond (response : Response) :
@@ -484,22 +496,34 @@ inductive Left (settings : Settings) (tenant : TenantName) (issued : Token → U
   | timed {next : Seconds → ShopProcedure} :
       (∀ now : Seconds, Left settings tenant issued flags mine (next now) (next now)) →
       Left settings tenant issued flags mine (atTime next) (atTime next)
-  | acts {now : Seconds} {action : Action} : (Ours settings tenant issued action ↔ mine = true) →
-      Left settings tenant issued flags mine (answer now action) (answer now action)
+  | acts {action : Action} {next : Result → ShopProcedure} : Ends next →
+      (Ours settings tenant issued action ↔ mine = true) →
+      Left settings tenant issued flags mine (act action next) (act action next)
   | nobody {now : Seconds} {action : Action} : ForNobody action →
       Left settings tenant issued flags mine (answer now action) (answer now action)
   | place {provider : Bytes} {token : Token} {key : OrderKey} {amount : Amount} {now : Seconds} :
       (IsOurs settings tenant issued token ↔ mine = true) →
       Left settings tenant issued flags mine (placesAt provider token key amount now)
         (placesAt provider token key amount now)
-  | ask {tenant' : TenantName} {key : OrderKey} {call : Call} {now : Seconds} :
+  | job {provider : Bytes} {tenant' : TenantName} {key : OrderKey} :
       (tenant' = tenant ↔ mine = true) →
-      Left settings tenant issued flags mine (.ask call (settleProcedure now tenant' key))
-        (.ask call (settleProcedure now tenant' key))
-  | await {tenant' : TenantName} {key : OrderKey} {number : Nat} {now : Seconds} :
-      (tenant' = tenant ↔ mine = true) → flags[number]? = some mine →
-      Left settings tenant issued flags mine (.await number (settleProcedure now tenant' key))
-        (.await (position flags number) (settleProcedure now tenant' key))
+      Left settings tenant issued flags mine (jobProcedure provider (tenant', key))
+        (jobProcedure provider (tenant', key))
+  | ask {tenant' : TenantName} {key : OrderKey} {call : Call} {next : Result → ShopProcedure} :
+      Ends next → (tenant' = tenant ↔ mine = true) →
+      Left settings tenant issued flags mine (.ask call (settleProcedure tenant' key next))
+        (.ask call (settleProcedure tenant' key next))
+  | await {tenant' : TenantName} {key : OrderKey} {number : Nat} {next : Result → ShopProcedure} :
+      Ends next → (tenant' = tenant ↔ mine = true) → flags[number]? = some mine →
+      Left settings tenant issued flags mine (.await number (settleProcedure tenant' key next))
+        (.await (position flags number) (settleProcedure tenant' key next))
+
+/-- After its last action nothing is left. -/
+theorem Ends.left {next : Result → ShopProcedure} (ends : Ends next) (result : Result) :
+    Left settings tenant issued flags mine (next result) (next result) := by
+  obtain ⟨response, same⟩ := ends result
+  rw [same]
+  exact .respond response
 
 theorem Left.more {procedure procedure' : ShopProcedure}
     (left : Left settings tenant issued flags mine procedure procedure') (flag : Bool) :
@@ -507,23 +531,32 @@ theorem Left.more {procedure procedure' : ShopProcedure}
   induction left with
   | respond response => exact .respond response
   | timed _ more => exact .timed more
-  | acts whose => exact .acts whose
+  | acts ends whose => exact .acts ends whose
   | nobody forNobody => exact .nobody forNobody
   | place whose => exact .place whose
-  | ask whose => exact .ask whose
-  | @await _ _ number _ whose here =>
+  | job whose => exact .job whose
+  | ask ends whose => exact .ask ends whose
+  | @await _ _ number _ ends whose here =>
     have inside := (List.getElem?_eq_some_iff.1 here).1
     rw [← position_append inside [flag]]
-    exact .await whose (by rw [List.getElem?_append_left inside]; exact here)
+    exact .await ends whose (by rw [List.getElem?_append_left inside]; exact here)
+
+theorem Left.grown {procedure procedure' : ShopProcedure}
+    (left : Left settings tenant issued flags mine procedure procedure') {flags' : List Bool}
+    {flag : Bool} (grows : flags' = flags ∨ flags' = flags ++ [flag]) :
+    Left settings tenant issued flags' mine procedure procedure' := by
+  rcases grows with rfl | rfl
+  · exact left
+  · exact left.more flag
 
 theorem Left.settle {tenant' : TenantName} (whose : tenant' = tenant ↔ mine = true)
-    (now : Seconds) (key : OrderKey) (answer : Option Bytes) :
-    Left settings tenant issued flags mine (settleProcedure now tenant' key answer)
-      (settleProcedure now tenant' key answer) := by
+    (key : OrderKey) {next : Result → ShopProcedure} (ends : Ends next) (answer : Option Bytes) :
+    Left settings tenant issued flags mine (settleProcedure tenant' key next answer)
+      (settleProcedure tenant' key next answer) := by
   unfold settleProcedure
   split
-  · exact .acts whose
-  · exact .respond _
+  · exact .acts ends whose
+  · exact ends.left _
 
 /-- The states of the two runs: `flags` says which calls are of the second run, too. -/
 structure Beside (settings : Settings) (tenant : TenantName) (issued : Token → UserName → Prop)
@@ -537,8 +570,8 @@ variable {state state' stateAfter : WithCalls State} {action : CallAction Action
   {result : CallResult Result} {next : CallResult Result → ShopProcedure}
   {procedure' : ShopProcedure}
 
-/-- A request that is kept acts in both runs, and gets the same result, but for the number of a
-call. -/
+/-- A request or a job that is kept acts in both runs, and gets the same result, but for the number
+of a call. -/
 theorem Beside.both (beside : Beside settings tenant issued flags state state')
     (one : ∀ {token : Token} {user user' : UserName}, issued token user → issued token user' →
       user = user')
@@ -574,15 +607,27 @@ theorem Beside.both (beside : Beside settings tenant issued flags state state')
       | unavailable =>
         exact ⟨flags, _, _, _, _, rfl, .own .unavailable, ⟨hides, length, rfl⟩, .respond _,
           .inl rfl⟩
-  | @acts now own whose =>
-    unfold answer act at isNext ⊢
+  | @acts own _ ends whose =>
+    unfold act at isNext ⊢
     cases isNext
     cases step with
     | own step =>
       obtain ⟨_, step', hides⟩ := hides.same one (whose.2 rfl)
         (fun user password start token h h' =>
           issues user password start token (h ▸ rfl) (h' ▸ rfl)) step
-      exact ⟨flags, _, _, _, _, rfl, .own step', ⟨hides, length, rfl⟩, .respond _, .inl rfl⟩
+      exact ⟨flags, _, _, _, _, rfl, .own step', ⟨hides, length, rfl⟩, ends.left _, .inl rfl⟩
+  | @job provider tenant' key whose =>
+    unfold jobProcedure act at isNext ⊢
+    cases isNext
+    cases step with
+    | own step =>
+      obtain ⟨_, step', hides'⟩ := hides.same one (action := .find tenant' key) (whose.2 rfl)
+        (fun _ _ _ _ h _ => by cases h) step
+      refine ⟨flags, _, _, _, _, rfl, .own step', ⟨hides', length, rfl⟩, ?_, .inl rfl⟩
+      dsimp only
+      split
+      · exact .ask (fun _ => ⟨_, rfl⟩) whose
+      · exact .respond _
   | nobody forNobody =>
     unfold answer act at isNext ⊢
     cases isNext
@@ -604,17 +649,17 @@ theorem Beside.both (beside : Beside settings tenant issued flags state state')
       dsimp only
       split
       · next tenant' =>
-        refine .ask ⟨fun _ => rfl, fun _ => ?_⟩
+        refine .ask (ends_respondAt now) ⟨fun _ => rfl, fun _ => ?_⟩
         cases step with
         | place acts _ => exact hides.isTenant ours acts
         | placeAgain acts _ => exact hides.isTenant ours acts
       · exact .respond _
-  | @ask tenant' key call now whose =>
+  | @ask tenant' key call _ ends whose =>
     unfold Procedure.ask at isNext ⊢
     cases isNext
     cases step with
     | noConnection =>
-      exact ⟨flags, _, _, _, _, rfl, .noConnection, ⟨hides, length, rfl⟩, .settle whose _ _ _,
+      exact ⟨flags, _, _, _, _, rfl, .noConnection, ⟨hides, length, rfl⟩, .settle whose _ ends _,
         .inl rfl⟩
     | started =>
       refine ⟨flags ++ [true], _, _, _, _, rfl, .started,
@@ -622,23 +667,23 @@ theorem Beside.both (beside : Beside settings tenant issued flags state state')
       have number := position_length length true
       dsimp only
       rw [← number, ← length]
-      exact .await whose (by simp)
-  | @await tenant' key number now whose here =>
+      exact .await ends whose (by simp)
+  | @await tenant' key number _ ends whose here =>
     unfold Procedure.await at isNext ⊢
     cases isNext
     cases step with
     | @answered _ _ _ call answer waiting =>
       refine ⟨flags, _, _, _, _, rfl, .answered (call := call) (answer := answer) ?_,
-        ⟨hides, by simp [length], ?_⟩, .settle whose _ _ _, .inl rfl⟩
+        ⟨hides, by simp [length], ?_⟩, .settle whose _ ends _, .inl rfl⟩
       · rw [pick_kept here]; exact waiting
       · exact (pick_set here _ _).symm
     | @noAnswer _ _ _ call waiting =>
       refine ⟨flags, _, _, _, _, rfl, .noAnswer (call := call) ?_,
-        ⟨hides, by simp [length], ?_⟩, .settle whose _ _ _, .inl rfl⟩
+        ⟨hides, by simp [length], ?_⟩, .settle whose _ ends _, .inl rfl⟩
       · rw [pick_kept here]; exact waiting
       · exact (pick_set here _ _).symm
 
-/-- What a request of another tenant does is nothing in the second run. -/
+/-- What a request or a job of another tenant does is nothing in the second run. -/
 theorem Beside.first (beside : Beside settings tenant issued flags state state')
     (one : ∀ {token : Token} {user user' : UserName}, issued token user → issued token user' →
       user = user')
@@ -668,15 +713,26 @@ theorem Beside.first (beside : Beside settings tenant issued flags state state')
       | expired uses _ _ => cases uses
       | refused refuses => exact refuses.elim
       | unavailable => exact ⟨flags, _, ⟨hides, length, rfl⟩, .respond _, .inl rfl⟩
-  | @acts now own whose =>
-    unfold answer act at isNext
+  | @acts own _ ends whose =>
+    unfold act at isNext
     cases isNext
     cases step with
     | own step =>
       have hides := hides.other one (fun ours => by cases whose.1 ours)
         (fun user password start token h h' =>
           issues user password start token (h ▸ rfl) (h' ▸ rfl)) step
-      exact ⟨flags, _, ⟨hides, length, rfl⟩, .respond _, .inl rfl⟩
+      exact ⟨flags, _, ⟨hides, length, rfl⟩, ends.left _, .inl rfl⟩
+  | @job provider tenant' key whose =>
+    unfold jobProcedure act at isNext
+    cases isNext
+    cases step with
+    | own step =>
+      have hides' := hides.other one (action := .find tenant' key)
+        (fun ours => by cases whose.1 ours) (fun _ _ _ _ h _ => by cases h) step
+      dsimp only
+      split
+      · exact ⟨flags, _, ⟨hides', length, rfl⟩, .ask (fun _ => ⟨_, rfl⟩) whose, .inl rfl⟩
+      · exact ⟨flags, _, ⟨hides', length, rfl⟩, .respond _, .inl rfl⟩
   | nobody forNobody =>
     unfold answer act at isNext
     cases isNext
@@ -696,30 +752,30 @@ theorem Beside.first (beside : Beside settings tenant issued flags state state')
       dsimp only
       split
       · next tenant' =>
-        refine ⟨flags, _, ⟨hides', length, rfl⟩, .ask ⟨fun same => ?_, fun h => by cases h⟩,
-          .inl rfl⟩
+        refine ⟨flags, _, ⟨hides', length, rfl⟩,
+          .ask (ends_respondAt now) ⟨fun same => ?_, fun h => by cases h⟩, .inl rfl⟩
         cases step with
         | place acts _ => exact (hides.notTenant one others acts same).elim
         | placeAgain acts _ => exact (hides.notTenant one others acts same).elim
       · exact ⟨flags, _, ⟨hides', length, rfl⟩, .respond _, .inl rfl⟩
-  | @ask tenant' key call now whose =>
+  | @ask tenant' key call _ ends whose =>
     unfold Procedure.ask at isNext
     cases isNext
     cases step with
-    | noConnection => exact ⟨flags, _, ⟨hides, length, rfl⟩, .settle whose _ _ _, .inl rfl⟩
+    | noConnection => exact ⟨flags, _, ⟨hides, length, rfl⟩, .settle whose _ ends _, .inl rfl⟩
     | started =>
       refine ⟨flags ++ [false], _, ⟨hides, by simp [length], ?_⟩,
-        .await whose (by simp [← length]), .inr rfl⟩
+        .await ends whose (by simp [← length]), .inr rfl⟩
       simp [pick_append length]
-  | @await tenant' key number now whose here =>
+  | @await tenant' key number _ ends whose here =>
     unfold Procedure.await at isNext
     cases isNext
     cases step with
     | answered waiting =>
-      exact ⟨flags, _, ⟨hides, by simp [length], by simp [pick_set here]⟩, .settle whose _ _ _,
+      exact ⟨flags, _, ⟨hides, by simp [length], by simp [pick_set here]⟩, .settle whose _ ends _,
         .inl rfl⟩
     | noAnswer waiting =>
-      exact ⟨flags, _, ⟨hides, by simp [length], by simp [pick_set here]⟩, .settle whose _ _ _,
+      exact ⟨flags, _, ⟨hides, by simp [length], by simp [pick_set here]⟩, .settle whose _ ends _,
         .inl rfl⟩
 
 end act
@@ -745,6 +801,127 @@ theorem LeftFor.more {left left' : Option ShopProcedure} {flags' : List Bool} {f
   | none => exact .none
   | both left => exact .both (left.more flag)
   | first left => exact .first (left.more flag)
+
+/-! ### Jobs -/
+
+/-- The jobs that were started in the two runs, each with the results of its actions. Those for
+`tenant` are in both, in the same order, and have the same left to do. -/
+inductive JobsBeside (settings : Settings) (provider : Bytes) (tenant : TenantName)
+    (issued : Token → UserName → Prop) (flags : List Bool) :
+    (jobs jobs' : List (OrderJob × List (CallResult Result))) → Prop
+  | nil : JobsBeside settings provider tenant issued flags [] []
+  | both {job : OrderJob} {results results' : List (CallResult Result)}
+      {left left' : ShopProcedure} {jobs jobs' : List (OrderJob × List (CallResult Result))} :
+      (jobProcedure provider job).after results = some left →
+      (jobProcedure provider job).after results' = some left' →
+      Left settings tenant issued flags true left left' →
+      JobsBeside settings provider tenant issued flags jobs jobs' →
+      JobsBeside settings provider tenant issued flags ((job, results) :: jobs)
+        ((job, results') :: jobs')
+  | first {job : OrderJob} {results : List (CallResult Result)} {left left' : ShopProcedure}
+      {jobs jobs' : List (OrderJob × List (CallResult Result))} :
+      (jobProcedure provider job).after results = some left →
+      Left settings tenant issued flags false left left' →
+      JobsBeside settings provider tenant issued flags jobs jobs' →
+      JobsBeside settings provider tenant issued flags ((job, results) :: jobs) jobs'
+
+section jobs
+variable {jobs jobs' : List (OrderJob × List (CallResult Result))} {job : OrderJob}
+  {results : List (CallResult Result)}
+
+theorem JobsBeside.more (beside : JobsBeside settings provider tenant issued flags jobs jobs')
+    {flags' : List Bool} {flag : Bool} (grows : flags' = flags ∨ flags' = flags ++ [flag]) :
+    JobsBeside settings provider tenant issued flags' jobs jobs' := by
+  rcases grows with rfl | rfl
+  · exact beside
+  induction beside with
+  | nil => exact .nil
+  | both isLeft isLeft' left _ ih => exact .both isLeft isLeft' (left.more flag) ih
+  | first isLeft left _ ih => exact .first isLeft (left.more flag) ih
+
+/-- A job is started in the first run, and in the second if it is for `tenant`. -/
+theorem JobsBeside.starts (beside : JobsBeside settings provider tenant issued flags jobs jobs')
+    (job : OrderJob) :
+    JobsBeside settings provider tenant issued flags (jobs ++ [(job, [])]) (jobs' ++ [(job, [])]) ∧
+        job.1 = tenant ∨
+      JobsBeside settings provider tenant issued flags (jobs ++ [(job, [])]) jobs' := by
+  by_cases mine : job.1 = tenant
+  · refine .inl ⟨?_, mine⟩
+    induction beside with
+    | nil =>
+      exact .both (Procedure.after_nil _) (Procedure.after_nil _)
+        (.job (tenant' := job.1) (key := job.2) ⟨fun _ => rfl, fun _ => mine⟩) .nil
+    | both isLeft isLeft' left _ ih => exact .both isLeft isLeft' left ih
+    | first isLeft left _ ih => exact .first isLeft left ih
+  · refine .inr ?_
+    induction beside with
+    | nil =>
+      exact .first (Procedure.after_nil _)
+        (.job (tenant' := job.1) (key := job.2) ⟨fun same => absurd same mine, fun h => by cases h⟩)
+        .nil
+    | both isLeft isLeft' left _ ih => exact .both isLeft isLeft' left ih
+    | first isLeft left _ ih => exact .first isLeft left ih
+
+/-- The job `number` of the first run is the job `number'` of the second, or is not there. Then the
+jobs are beside each other again when it has acted. -/
+theorem JobsBeside.at (beside : JobsBeside settings provider tenant issued flags jobs jobs')
+    {number : Nat} (here : jobs[number]? = some (job, results)) {left : ShopProcedure}
+    (isLeft : (jobProcedure provider job).after results = some left) :
+    (∃ (number' : Nat) (results' : List (CallResult Result)) (left' : ShopProcedure),
+      jobs'[number']? = some (job, results') ∧
+      (jobProcedure provider job).after results' = some left' ∧
+      Left settings tenant issued flags true left left' ∧
+      ∀ (flags' : List Bool) (flag : Bool) (after after' : List (CallResult Result))
+        (rest rest' : ShopProcedure), (flags' = flags ∨ flags' = flags ++ [flag]) →
+        (jobProcedure provider job).after after = some rest →
+        (jobProcedure provider job).after after' = some rest' →
+        Left settings tenant issued flags' true rest rest' →
+        JobsBeside settings provider tenant issued flags' (jobs.set number (job, after))
+          (jobs'.set number' (job, after'))) ∨
+    (∃ left' : ShopProcedure, Left settings tenant issued flags false left left' ∧
+      ∀ (flags' : List Bool) (flag : Bool) (after : List (CallResult Result))
+        (rest rest' : ShopProcedure), (flags' = flags ∨ flags' = flags ++ [flag]) →
+        (jobProcedure provider job).after after = some rest →
+        Left settings tenant issued flags' false rest rest' →
+        JobsBeside settings provider tenant issued flags' (jobs.set number (job, after))
+          jobs') := by
+  induction beside generalizing number with
+  | nil => cases here
+  | @both _ _ _ _ _ _ _ isLeft₁ isLeft₂ left₁ beside ih =>
+    cases number with
+    | zero =>
+      cases here
+      cases isLeft.symm.trans isLeft₁
+      exact .inl ⟨0, _, _, rfl, isLeft₂, left₁, fun _ _ _ _ _ _ grows after after' left =>
+        .both after after' left (beside.more grows)⟩
+    | succ number =>
+      rcases ih here with ⟨number', results', left', here', isLeft', left, again⟩ |
+        ⟨left', left, again⟩
+      · exact .inl ⟨number' + 1, results', left', here', isLeft', left,
+          fun _ flag _ _ _ _ grows after after' left =>
+            .both isLeft₁ isLeft₂ (left₁.grown grows)
+              (again _ flag _ _ _ _ grows after after' left)⟩
+      · exact .inr ⟨left', left, fun _ flag _ _ _ grows after left =>
+          .both isLeft₁ isLeft₂ (left₁.grown grows) (again _ flag _ _ _ grows after left)⟩
+  | @first _ _ _ _ _ _ isLeft₁ left₁ beside ih =>
+    cases number with
+    | zero =>
+      cases here
+      cases isLeft.symm.trans isLeft₁
+      exact .inr ⟨_, left₁, fun _ _ _ _ _ grows after left =>
+        .first after left (beside.more grows)⟩
+    | succ number =>
+      rcases ih here with ⟨number', results', left', here', isLeft', left, again⟩ |
+        ⟨left', left, again⟩
+      · exact .inl ⟨number', results', left', here', isLeft', left,
+          fun _ flag _ _ _ _ grows after after' left =>
+            .first isLeft₁ (left₁.grown grows) (again _ flag _ _ _ _ grows after after' left)⟩
+      · exact .inr ⟨left', left, fun _ flag _ _ _ grows after left =>
+          .first isLeft₁ (left₁.grown grows) (again _ flag _ _ _ grows after left)⟩
+
+end jobs
+
+/-! ### Requests -/
 
 /-- The requests that are kept: the logins of users of `tenant`, and what has no token of another
 tenant. -/
@@ -787,30 +964,31 @@ theorem left_procedure {request : Request}
     cases action with
     | clock | health => exact .nobody trivial
     | login user password _ =>
-      exact .acts (Iff.trans (keeps_login ⟨asks.1, asks.2.1⟩).symm keeps.symm)
+      exact .acts (ends_respondAt now) (Iff.trans (keeps_login ⟨asks.1, asks.2.1⟩).symm keeps.symm)
     | logout token _ =>
-      refine .acts (Iff.trans ?_ keeps.symm)
+      refine .acts (ends_respondAt now) (Iff.trans ?_ keeps.symm)
       obtain ⟨-, path, rfl⟩ := asks
       exact (keeps_token fun user isLogin => by
         have := path.symm.trans isLogin.2; simp at this).symm
     | read token key _ =>
-      refine .acts (Iff.trans ?_ keeps.symm)
+      refine .acts (ends_respondAt now) (Iff.trans ?_ keeps.symm)
       obtain ⟨-, path, rfl, -⟩ := asks
       exact (keeps_token fun user isLogin => by
         have := path.symm.trans isLogin.2; simp [ascii] at this).symm
     | place token key amount now' => exact absurd rfl (notPlace now' token key amount)
     | settle tenant' key outcome => exact absurd rfl (notSettle tenant' key outcome)
+    | find _ _ => exact asks.elim
   | place asks =>
     rw [placeProcedure_eq]
     refine .timed fun now => .place (Iff.trans ?_ keeps.symm)
     exact (keeps_token fun user isLogin => by
       have := (asks now).2.1.symm.trans isLogin.2; simp [ascii] at this).symm
 
-/-- The run without the requests that are not kept. -/
+/-- The run without the requests that are not kept, and without the jobs for orders of others. -/
 theorem runs_without {kept : ReqId → Bool}
     (one : ∀ {token : Token} {user user' : UserName}, issued token user → issued token user' →
       user = user')
-    {trace : List (TraceItem (app settings provider))} {state : WithCalls State}
+    {trace : List (TraceItem (app settings provider))} {state : AppState}
     {pending : (app settings provider).Pending}
     (run : (app settings provider).Run trace state pending)
     (keeps : ∀ (requestId : ReqId) (request : Request), .req requestId request ∈ httpEvents trace →
@@ -819,11 +997,12 @@ theorem runs_without {kept : ReqId → Bool}
       (token : Token) (stateBefore : State),
       Did trace requestId (.login user password start) (.issued token) stateBefore →
       issued token user) :
-    ∃ (trace' : List (TraceItem (app settings provider))) (state' : WithCalls State)
+    ∃ (trace' : List (TraceItem (app settings provider))) (state' : AppState)
       (pending' : (app settings provider).Pending) (flags : List Bool),
       (app settings provider).Run trace' state' pending' ∧
       httpEvents trace' = onlyKept kept (httpEvents trace) ∧
-      Beside settings tenant issued flags state state' ∧
+      Beside settings tenant issued flags state.withoutJobs state'.withoutJobs ∧
+      JobsBeside settings provider tenant issued flags state.value.jobs state'.value.jobs ∧
       ∀ requestId : ReqId,
         LeftFor settings tenant issued flags (kept requestId) (pending requestId)
           (pending' requestId) := by
@@ -831,10 +1010,10 @@ theorem runs_without {kept : ReqId → Bool}
   | start =>
     exact ⟨[], _, _, [], .start, rfl,
       ⟨⟨fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ _ here => by cases here⟩, rfl, rfl⟩,
-      fun _ => .none⟩
+      .nil, fun _ => .none⟩
   | @requestArrives trace state pending requestId request run ih =>
     rw [httpEvents_append, httpEvents_http] at keeps ⊢
-    obtain ⟨trace', state', pending', flags, run', same, beside, left⟩ :=
+    obtain ⟨trace', state', pending', flags, run', same, beside, jobs, left⟩ :=
       ih (fun _ _ here => keeps _ _ (List.mem_append_left _ here))
         fun _ _ _ _ _ _ did => issues _ _ _ _ _ _ (did.append _)
     have whose := keeps requestId request (by simp)
@@ -842,14 +1021,15 @@ theorem runs_without {kept : ReqId → Bool}
     rw [onlyKept_append, ← same]
     cases keep : kept requestId with
     | true =>
-      refine ⟨_, _, _, flags, run'.requestArrives requestId request, ?_, beside, fun otherId => ?_⟩
+      refine ⟨_, _, _, flags, run'.requestArrives requestId request, ?_, beside, jobs,
+        fun otherId => ?_⟩
       · rw [httpEvents_append, httpEvents_http, onlyKept_kept keep]
       · unfold App.Pending.set
         split
         · next same => subst same; rw [keep] at start ⊢; exact .both start
         · exact left otherId
     | false =>
-      refine ⟨_, _, _, flags, run', ?_, beside, fun otherId => ?_⟩
+      refine ⟨_, _, _, flags, run', ?_, beside, jobs, fun otherId => ?_⟩
       · rw [onlyKept_hidden keep, List.append_nil]
       · unfold App.Pending.set
         split
@@ -863,15 +1043,16 @@ theorem runs_without {kept : ReqId → Bool}
         · exact left otherId
   | @actionHappens trace stateBefore stateAfter pending requestId action next result run here step
       ih =>
-    obtain ⟨trace', state', pending', flags, run', same, beside, left⟩ :=
+    obtain ⟨trace', state', pending', flags, run', same, beside, jobs, left⟩ :=
       ih (fun _ _ here => keeps _ _ (by rw [httpEvents_append]; exact List.mem_append_left _ here))
         fun _ _ _ _ _ _ did => issues _ _ _ _ _ _ (did.append _)
     have issuesNow (user : UserName) (password : Password) (start : Seconds) (token : Token)
         (isLogin : action = .own (.login user password start)) (isToken : result = .own (.issued token)) :
         issued token user := by
       subst isLogin isToken
-      exact issues requestId user password start token stateBefore.value
-        ⟨stateBefore.calls, List.mem_append_right _ (List.mem_singleton.2 rfl)⟩
+      exact issues requestId user password start token _
+        (did_of_mem (List.mem_append_right _ (List.mem_singleton.2 rfl)))
+    obtain ⟨step, sameJobs⟩ := step.withoutJobs
     have leftHere := left requestId
     rw [here] at leftHere
     rw [httpEvents_append, httpEvents_action, List.append_nil]
@@ -881,7 +1062,8 @@ theorem runs_without {kept : ReqId → Bool}
     | both leftHere =>
       obtain ⟨flags', _, _, _, _, rfl, step', beside', left', grows⟩ :=
         beside.both one leftHere issuesNow step
-      refine ⟨_, _, _, flags', run'.actionHappens isLeft' step', ?_, beside', fun otherId => ?_⟩
+      refine ⟨_, _, _, flags', run'.actionHappens isLeft' (step'.withJobs _), ?_, beside',
+        sameJobs ▸ jobs.more grows, fun otherId => ?_⟩
       · rw [httpEvents_append, httpEvents_action, List.append_nil, same]
       · unfold App.Pending.set
         split
@@ -889,14 +1071,14 @@ theorem runs_without {kept : ReqId → Bool}
         · exact (left otherId).more grows
     | first leftHere =>
       obtain ⟨flags', _, beside', left', grows⟩ := beside.first one leftHere issuesNow step
-      refine ⟨_, _, _, flags', run', same, beside', fun otherId => ?_⟩
+      refine ⟨_, _, _, flags', run', same, beside', sameJobs ▸ jobs.more grows, fun otherId => ?_⟩
       unfold App.Pending.set
       split
       · next same => subst same; rw [isKept, isLeft']; exact .first left'
       · exact (left otherId).more grows
   | @responseLeaves trace state pending requestId response run here ih =>
     rw [httpEvents_append, httpEvents_http] at keeps ⊢
-    obtain ⟨trace', state', pending', flags, run', same, beside, left⟩ :=
+    obtain ⟨trace', state', pending', flags, run', same, beside, jobs, left⟩ :=
       ih (fun _ _ here => keeps _ _ (List.mem_append_left _ here))
         fun _ _ _ _ _ _ did => issues _ _ _ _ _ _ (did.append _)
     have leftHere := left requestId
@@ -911,19 +1093,21 @@ theorem runs_without {kept : ReqId → Bool}
         cases leftHere with
         | respond _ => rfl
         | timed _ => unfold atTime act at isHere; cases isHere
-        | acts _ | nobody _ => unfold answer act at isHere; cases isHere
+        | acts _ _ => unfold act at isHere; cases isHere
+        | nobody _ => unfold answer act at isHere; cases isHere
         | place _ => unfold placesAt act at isHere; cases isHere
-        | ask _ => cases isHere
-        | await _ _ => cases isHere
+        | job _ => unfold jobProcedure act at isHere; cases isHere
+        | ask _ _ => cases isHere
+        | await _ _ _ => cases isHere
       subst isResponse
-      refine ⟨_, _, _, flags, run'.responseLeaves isLeft', ?_, beside, fun otherId => ?_⟩
+      refine ⟨_, _, _, flags, run'.responseLeaves isLeft', ?_, beside, jobs, fun otherId => ?_⟩
       · rw [httpEvents_append, httpEvents_http, onlyKept_kept isKept]
       · unfold App.Pending.set
         split
         · exact .none
         · exact left otherId
     | first leftHere =>
-      refine ⟨_, _, _, flags, run', ?_, beside, fun otherId => ?_⟩
+      refine ⟨_, _, _, flags, run', ?_, beside, jobs, fun otherId => ?_⟩
       · rw [onlyKept_hidden isKept, List.append_nil]
       · unfold App.Pending.set
         split
@@ -931,19 +1115,20 @@ theorem runs_without {kept : ReqId → Bool}
         · exact left otherId
   | @refusedArrives trace state pending requestId why run ih =>
     rw [httpEvents_append, httpEvents_http] at keeps ⊢
-    obtain ⟨trace', state', pending', flags, run', same, beside, left⟩ :=
+    obtain ⟨trace', state', pending', flags, run', same, beside, jobs, left⟩ :=
       ih (fun _ _ here => keeps _ _ (List.mem_append_left _ here))
         fun _ _ _ _ _ _ did => issues _ _ _ _ _ _ (did.append _)
     rw [onlyKept_append, ← same]
     cases keep : kept requestId with
     | true =>
-      refine ⟨_, _, _, flags, run'.refusedArrives requestId why, ?_, beside, left⟩
+      refine ⟨_, _, _, flags, run'.refusedArrives requestId why, ?_, beside, jobs, left⟩
       rw [httpEvents_append, httpEvents_http, onlyKept_kept keep]
     | false =>
-      exact ⟨_, _, _, flags, run', by rw [onlyKept_hidden keep, List.append_nil], beside, left⟩
+      exact ⟨_, _, _, flags, run', by rw [onlyKept_hidden keep, List.append_nil], beside, jobs,
+        left⟩
   | @refusalLeaves trace state pending requestId why run bad ih =>
     rw [httpEvents_append, httpEvents_http] at keeps ⊢
-    obtain ⟨trace', state', pending', flags, run', same, beside, left⟩ :=
+    obtain ⟨trace', state', pending', flags, run', same, beside, jobs, left⟩ :=
       ih (fun _ _ here => keeps _ _ (List.mem_append_left _ here))
         fun _ _ _ _ _ _ did => issues _ _ _ _ _ _ (did.append _)
     rw [onlyKept_append]
@@ -951,12 +1136,45 @@ theorem runs_without {kept : ReqId → Bool}
     | true =>
       have bad' : .bad requestId why ∈ httpEvents trace' := by
         rw [same]; exact List.mem_filter.2 ⟨bad, keep⟩
-      refine ⟨_, _, _, flags, run'.refusalLeaves bad', ?_, beside, left⟩
+      refine ⟨_, _, _, flags, run'.refusalLeaves bad', ?_, beside, jobs, left⟩
       rw [httpEvents_append, httpEvents_http, onlyKept_kept keep, same]
     | false =>
       exact ⟨_, _, _, flags, run', by rw [onlyKept_hidden keep, List.append_nil, same], beside,
-        left⟩
-  | environmentActs _ acts _ => exact acts.elim
+        jobs, left⟩
+  | @environmentActs trace stateBefore stateAfter pending run acts ih =>
+    rw [httpEvents_append, httpEvents_environment, List.append_nil] at keeps ⊢
+    obtain ⟨trace', state', pending', flags, run', same, beside, jobs, left⟩ :=
+      ih keeps fun _ _ _ _ _ _ did => issues _ _ _ _ _ _ (did.append _)
+    obtain ⟨⟨value', jobs'⟩, calls'⟩ := state'
+    rcases JobActs.cases acts with ⟨job, rfl⟩ | ⟨number, action, result, performs⟩
+    · rcases jobs.starts job with ⟨jobs, -⟩ | jobs
+      · refine ⟨_, _, _, flags, run'.environmentActs (.starts job), ?_, beside, jobs, left⟩
+        rw [httpEvents_append, httpEvents_environment, List.append_nil, same]
+      · exact ⟨_, _, _, flags, run', same, beside, jobs, left⟩
+    have step := JobActs.performs acts performs
+    have notLogin (user : UserName) (password : Password) (start : Seconds) (token : Token)
+        (isLogin : action = .own (.login user password start))
+        (isToken : result = .own (.issued token)) : issued token user := by
+      subst isLogin isToken
+      obtain ⟨_, _, h | ⟨_, _, _, h, -⟩⟩ :=
+        DidBy.by_job (run.environmentActs acts) (number := number) ⟨stateBefore, rfl, _,
+          List.mem_append_right _ (List.mem_singleton.2 rfl), _, rfl, performs⟩
+        <;> cases h
+    obtain ⟨job, results, next, here, isLeft, after⟩ := performs
+    rcases jobs.at here isLeft with ⟨number', results', left', here', isLeft', leftHere, again⟩ |
+      ⟨left', leftHere, again⟩
+    · obtain ⟨flags', _, result', _, _, rfl, step', beside', left', grows⟩ :=
+        beside.both one leftHere notLogin step
+      refine ⟨_, _, _, flags', run'.environmentActs (.acts here' isLeft' step'), ?_, beside', ?_,
+        fun otherId => (left otherId).more grows⟩
+      · rw [httpEvents_append, httpEvents_environment, List.append_nil, same]
+      · rw [after]
+        exact again flags' true _ _ _ _ grows (Procedure.after_snoc _ isLeft)
+          (Procedure.after_snoc _ isLeft') left'
+    · obtain ⟨flags', _, beside', left', grows⟩ := beside.first one leftHere notLogin step
+      refine ⟨_, _, _, flags', run', same, beside', ?_, fun otherId => (left otherId).more grows⟩
+      rw [after]
+      exact again flags' false _ _ _ grows (Procedure.after_snoc _ isLeft) left'
 
 end run
 
@@ -1003,13 +1221,14 @@ theorem other_tenants_change_nothing {settings : Settings} {provider : Bytes} {h
     · rw [keeps_token notLogin]
       have got := got.issued run wf'
       exact ⟨fun ours => ours user got, fun ofTenant user' got' => one got got' ▸ ofTenant⟩
-  · obtain ⟨trace', state', pending', flags, run', same, beside, -⟩ :=
+  · obtain ⟨trace', state', pending', flags, run', same, beside, -, -⟩ :=
       runs_without (kept := kept) (issued := issued) one run keeps
         fun requestId user password start token stateBefore did =>
           ⟨requestId, password, start, stateBefore, did⟩
     refine ⟨pick flags exchanges, pick_sublist _ _, wf_onlyKept wf, trace', state', pending', run',
       ?_, ?_⟩
     · rw [same, wire_onlyKept]
-    · rw [beside.calls]; exact pick_forall₂ carried flags
+    · rw [show state'.calls = pick flags state.calls from beside.calls]
+      exact pick_forall₂ carried flags
 
 end Wandler.Shop

@@ -2,7 +2,8 @@
 // always on localhost:8081, and a session always lasts 12 hours. It is kept as an example of an update:
 // a service that runs it can be updated to cmd/shop one process at a time, while the other processes go
 // on, and the theorems of Wandler/Examples/ShopGuarantees.lean hold all the time.
-// Wandler/Examples/ShopNodes.lean says which processes may run together.
+// Wandler/Examples/ShopNodes.lean says which processes may run together. This one does not look for orders that
+// wait for the provider; the processes of cmd/shop do that for its orders too.
 //
 //	go build -tags pgx ./cmd/shopv1
 //	./shopv1 -driver pgx -dsn postgres://localhost/shop -postgres -listen localhost:8080

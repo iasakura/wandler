@@ -2,12 +2,14 @@
 The program `cmd/shop/main.go`, which serves the shop with its data in a database and asks a payment
 provider. This file has the proof about the program (`wp_program`): a node whose settings name the
 provider at `provider` (`providerOf`) and say how long a session lasts (`lifetimeOf`) does what the
-model of the shop with this provider and this lifetime says. What follows for the executions of
+model of the shop with this provider and this lifetime says. That holds for its jobs too, with any
+settings `interval` and `asking`: the model lets a server start a job at any time, so the proof
+needs to know nothing of how long `pause` waits (`wp_pause`). What follows for the executions of
 several nodes is in `Wandler/Examples/ShopNodes.lean`.
 -/
 module
 
-public import Wandler.Examples.ShopOrderProof
+public import Wandler.Examples.ShopJobsProof
 public import Wandler.Proof.Init
 public import Wandler.Proof.Serve
 public import Wandler.Proof.Settings
@@ -58,7 +60,7 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.cmd.shop.Assumptions]
-variable (settings : Shop.Settings) (provider : Bytes) (initial : Shop.State) (names : CallNames)
+variable (settings : Shop.Settings) (provider : Bytes) (initial : Shop.State) (names : JobNames)
 
 instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.cmd.shop :=
   define_is_pkg_init iprop(True)
@@ -159,6 +161,14 @@ theorem wp_waitForBalancers :
 
 omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt]
   [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt] in
+/-- `pause` may return at any time. -/
+theorem wp_pause :
+    {{ (True : IProp GF) }} (App (Val (@! pause)) (Val #())) {{ RET #(); True }} := by
+  wp_start
+  iapply HΦ; itrivial
+
+omit [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt] [HasExt settingsExt]
+  [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt] in
 /-- `halt` does not return. -/
 theorem halt_isStop : ⊢ examples.shop.isStop (GF := GF) (functions halt []) := by
   unfold examples.shop.isStop
@@ -198,8 +208,8 @@ theorem wp_main (asks : providerOf (nodeSettings GF) = provider)
     (lasts : lifetimeOf (nodeSettings GF) = settings.lifetime) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.shop ∗
         httpInv Limits.default
-          (Contract.ofApp (Shop.app settings provider initial) names.app).toOrdered.onWire ∗
-        (Shop.app settings provider initial).isApp names.app ∗ callsInv Shop.State names ∗
+          (Contract.ofApp (Shop.app settings provider initial) names.calls.app).toOrdered.onWire ∗
+        (Shop.app settings provider initial).isApp names.calls.app ∗ examples.shop.callsMade names ∗
         examples.shop.inDatabase settings provider initial names }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -231,23 +241,57 @@ theorem wp_main (asks : providerOf (nodeSettings GF) = provider)
     have limit : uint.nat (W64 1099511627776) < 2 ^ 63 := by decide
     exact ⟨same, same ▸ Nat.lt_of_le_of_lt fits limit⟩
   wp_auto
+  wp_apply wp_setting
+  wp_apply wandler.wp_ParseUint as %asking %isCount %count
+  cases isCount with
+  | false =>
+    wp_auto
+    wp_apply wp_fail
+    iapply HΦ; itrivial
+  | true =>
+  have few : uint.nat asking < 2 ^ 31 - 1 := by
+    obtain ⟨-, -, -, fits⟩ := count
+    have limit : uint.nat (W64 1000) < 2 ^ 31 - 1 := by decide
+    exact Nat.lt_of_le_of_lt fits limit
+  wp_auto
   ipersist l
+  ipersist asking
   wp_apply wandler.wp_NewHealth as %health #Hhealth
   ipersist health
-  wp_apply wp_fork
-  · wp_apply wp_waitForSignal
-    wp_apply wandler.wp_Health_Stop $$ [$Hhealth]
-    wp_apply wp_waitForBalancers
-    wp_apply wandler.wp_CloseListener
-    ipureintro; simp
   wp_apply examples.shop.wp_New settings provider initial names lifetime (functions newToken [])
     (functions halt []) health Hlifetime $$ [] as %s #Hserver
   · iframe #
     isplit
     · iapply newToken_isTokenSource
     · iapply halt_isStop
+  ipersist s
+  wp_apply wp_fork
+  · wp_auto
+    ihave HI : (True : IProp GF) $$ []
+    · itrivial
+    wp_for HI
+    wp_apply wandler.wp_Health_Serving $$ [$Hhealth] as %serving -
+    cases serving with
+    | false =>
+      rw [loop_false]
+      wp_auto
+      itrivial
+    | true =>
+      rw [loop_true]
+      wp_auto
+      wp_apply examples.shop.wp_ResumeAll settings provider initial names s asking few
+        $$ [$Hserver]
+      wp_apply wp_pause
+      wp_for_post
+      itrivial
+  wp_apply wp_fork
+  · wp_apply wp_waitForSignal
+    wp_apply wandler.wp_Health_Stop $$ [$Hhealth]
+    wp_apply wp_waitForBalancers
+    wp_apply wandler.wp_CloseListener
+    ipureintro; simp
   wp_apply wandler.wp_Serve
-    (Contract.ofApp (Shop.app settings provider initial) names.app).toOrdered l
+    (Contract.ofApp (Shop.app settings provider initial) names.calls.app).toOrdered l
     (interface.mk (go.PointerType examples.shop.Server.ty) #s) _ $$ []
   · rw [limitsOf_zero]
     iframe #
@@ -271,10 +315,11 @@ theorem examples_shop_initialize' [github_com.iasakura.wandler.examples.shop.Ass
   iframe Hown
   iintro Hown
   wp_auto
-  wp_apply kv.retry.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Hretry⟩
-  wp_apply kv.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hkv⟩
-  wp_apply clock.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hclock⟩
-  wp_apply wandler.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
+  wp_apply kv.retry.wp_initialize' _ Hinit.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hretry⟩
+  wp_apply kv.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Hkv⟩
+  wp_apply clock.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hclock⟩
+  wp_apply wandler.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
+  wp_apply sync.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hsync⟩
   iframe Hown
   is_pkg_init_finish
 
@@ -374,8 +419,8 @@ def program : Expr :=
 theorem wp_program (asks : providerOf (nodeSettings GF) = provider)
     (lasts : lifetimeOf (nodeSettings GF) = settings.lifetime) :
     ⊢@{IProp GF} httpInv Limits.default
-        (Contract.ofApp (Shop.app settings provider initial) names.app).toOrdered.onWire -∗
-      (Shop.app settings provider initial).isApp names.app -∗ callsInv Shop.State names -∗
+        (Contract.ofApp (Shop.app settings provider initial) names.calls.app).toOrdered.onWire -∗
+      (Shop.app settings provider initial).isApp names.calls.app -∗ examples.shop.callsMade names -∗
       examples.shop.inDatabase settings provider initial names -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ #Hcalls #Hdb Hgs

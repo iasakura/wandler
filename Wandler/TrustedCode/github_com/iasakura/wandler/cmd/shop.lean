@@ -1,5 +1,5 @@
 /-
-Trusted Go model of the six functions of `cmd/shop/main.go` that use the standard library or
+Trusted Go model of the seven functions of `cmd/shop/main.go` that use the standard library or
 choose the database.
 -/
 module
@@ -25,6 +25,9 @@ def waitForSignal.impl : val := λ: <>, #()
 
 /-- It may return at any time: the model has no time. Type: func() -/
 def waitForBalancers.impl : val := λ: <>, #()
+
+/-- It may return at any time: the model has no time. Type: func() -/
+def pause.impl : val := λ: <>, #()
 
 /-- In Go it never returns. The model lets it return, and says no more. Type: func(string) -/
 def fail.impl : val := λ: "message", #()

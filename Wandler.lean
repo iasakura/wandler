@@ -56,6 +56,7 @@ import Wandler.Service.Example
 import Wandler.Service.Jobs
 import Wandler.Service.JobsDatabase
 import Wandler.Service.JobsKv
+import Wandler.Service.JobsRetry
 import Wandler.Service.Asker
 import Wandler.Service.JobsAdequacy
 import Wandler.Examples.GateServer
@@ -63,6 +64,7 @@ import Wandler.Examples.GateNodes
 import Wandler.Examples.GuardServer
 import Wandler.Examples.HeraldServer
 import Wandler.Examples.ShopOrderProof
+import Wandler.Examples.ShopJobsProof
 import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.shop
 import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.shopv1
 import Wandler.Examples.ShopExample

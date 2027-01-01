@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Run the example application cmd/shop as two servers on one PostgreSQL, with cmd/provider as the
 # payment provider, and check what clients see: orders are charged once at most, also when the provider
-# does not answer and when a server is killed in the middle and started again. The first server runs
-# cmd/shopv1, the first version of cmd/shop, until it is updated.
+# does not answer and when a server is killed in the middle and started again. An order that waits is paid
+# in the end, although its client does not ask again. The first server runs cmd/shopv1, the first version
+# of cmd/shop, until it is updated.
 #
 # It needs go, curl, and the programs of PostgreSQL (initdb, pg_ctl, psql), which it looks for in
 # $PG_BIN, on the PATH and in /usr/lib/postgresql. It starts a database of its own in a new directory,
@@ -79,9 +80,14 @@ go build -o "$dir/provider" ./cmd/provider
 go build -tags pgx -o "$dir/shop" ./cmd/shop
 go build -tags pgx -o "$dir/shopv1" ./cmd/shopv1
 record=$dir/record
-"$dir/provider" -record "$record" -delay 2s &
-pids+=($!)
-disown
+start_provider() { # sets $provider to the process
+  "$dir/provider" -record "$record" -delay 2s &
+  provider=$!
+  pids+=("$provider")
+  disown
+  await bash -c 'exec 3<> /dev/tcp/127.0.0.1/8081'
+}
+start_provider
 dsn="postgres://postgres@127.0.0.1:$PG_PORT/postgres"
 start() { # start PORT PROGRAM ARGUMENTS...: sets $server to the process
   "$dir/$2" "${@:3}" &
@@ -90,14 +96,14 @@ start() { # start PORT PROGRAM ARGUMENTS...: sets $server to the process
   disown
   await curl -s "localhost:$1"
 }
-start_current() { # start_current PORT: starts cmd/shop
-  start "$1" shop "-listen=localhost:$1" -provider=localhost:8081 -driver=pgx -postgres=true "-dsn=$dsn"
+start_current() { # start_current PORT [ARGUMENTS...]: starts cmd/shop
+  start "$1" shop "-listen=localhost:$1" -provider=localhost:8081 -driver=pgx -postgres=true "-dsn=$dsn" "${@:2}"
 }
+by_requests_only=-asking=0 # orders wait until the client sends the PUT again
 start 8080 shopv1 -listen localhost:8080 -driver pgx -postgres -dsn "$dsn"
 first=$server
-start_current 8082
+start_current 8082 $by_requests_only
 second=$server
-await bash -c 'exec 3<> /dev/tcp/127.0.0.1/8081'
 
 # login PORT USER: prints the token.
 login() {
@@ -143,7 +149,8 @@ kill -9 "$second"
 wait "$client"
 check "000 " cat "$dir/lost"
 check "200 placed 104" request GET 8080 k4 "$alice"
-start_current 8082
+start_current 8082 $by_requests_only
+second=$server
 echo "   the second server runs again"
 check "200 paid" request PUT 8082 k4 "$alice" 104
 check "200 paid 104" request GET 8080 k4 "$alice"
@@ -152,16 +159,37 @@ check "1" grep -c "^charged north k4 " "$record"
 say "update the first server to this version, while the second goes on"
 kill -9 "$first"
 check "200 paid" request PUT 8082 k6 "$alice" 100
-start_current 8080
+start_current 8080 $by_requests_only
+first=$server
 echo "   the first server runs the new version"
 check "200 paid 100" request GET 8080 k6 "$alice"
 check "200 paid" request PUT 8080 k1 "$alice" 100
 check "1" grep -c "^charged north k1 " "$record"
 
 say "without the provider, orders wait"
-kill -9 "${pids[0]}"
+kill -9 "$provider"
 check "202 pending" request PUT 8080 k5 "$alice" 100
 check "200 placed 100" request GET 8082 k5 "$alice"
+
+say "kill -9 of both servers; then the provider and a server start again, and nobody sends the order again"
+kill -9 "$first" "$second"
+start_provider
+start_current 8082 -interval=1s
+is_paid() { [ "$(request GET 8082 k5 "$alice")" = "200 paid 100" ]; }
+await is_paid
+check "200 paid 100" request GET 8082 k5 "$alice"
+check "1" grep -c "^charged north k5 " "$record"
+start_current 8080 -interval=1s
+check "200 paid" request PUT 8080 k5 "$alice" 100
+
+say "the same while the servers run: they ask again after each interval"
+kill -9 "$provider"
+check "202 pending" request PUT 8080 k7 "$alice" 100
+start_provider
+is_paid() { [ "$(request GET 8080 k7 "$alice")" = "200 paid 100" ]; }
+await is_paid
+check "200 paid 100" request GET 8082 k7 "$alice"
+check "1" grep -c "^charged north k7 " "$record"
 
 say "after a logout at one server the token is good at neither"
 curl -s -X POST -b "token=$alice" localhost:8082/logout | sed 's/^/   /'
@@ -183,7 +211,7 @@ while read -r tenant key amount state; do
   fi
   orders=$((orders + 1))
 done < "$dir/orders"
-if [ "$orders" != 7 ] || grep "^mismatch" "$record"; then
+if [ "$orders" != 8 ] || grep "^mismatch" "$record"; then
   echo "FAILED: $orders orders"
   exit 1
 fi
