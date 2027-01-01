@@ -29,7 +29,9 @@ func (l *h2Link) flush(job *h2Job, w *ResponseWriter) bool {
 	l.mu.Lock()
 	sent := l.sendPart(job, w) && l.drain(job)
 	w.lost = !sent
+	over := l.log.take()
 	l.mu.Unlock()
+	l.log.tell(over)
 	return sent
 }
 
@@ -145,7 +147,7 @@ func (p *h2Conn) part(st *h2Stream, w *ResponseWriter) bool {
 	}
 	st.rest = string(w.body)
 	w.body = nil
-	return p.send(st)
+	return p.send(st, "")
 }
 
 // head sends the header section of a response of which nobody knows how long it is.
@@ -164,7 +166,7 @@ func (p *h2Conn) end(st *h2Stream, w *ResponseWriter, returned bool) bool {
 	st.rest = string(w.body)
 	st.job = nil
 	if st.rest != "" {
-		return p.send(st)
+		return p.send(st, "")
 	}
 	// A frame without content ends the stream, whatever the windows are (section 6.9.1).
 	if !p.write(h2.Encode(h2.Frame{Type: h2.DataFrame, Stream: st.id, EndStream: true})) {

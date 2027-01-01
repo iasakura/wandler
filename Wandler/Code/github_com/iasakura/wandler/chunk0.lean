@@ -213,6 +213,9 @@ attribute [irreducible] ResponseWriter.ty
 @[reducible] noncomputable def defaultAskSeconds [GooseExts] [GoGlobalContext] : val :=
   #(W64 60)
 
+@[reducible] noncomputable def maxCalls [GooseExts] [GoGlobalContext] : val :=
+  #(W64 100)
+
 /-- undecided: a prefix of a request -/
 @[reducible] noncomputable def needMore [GooseExts] [GoGlobalContext] : val :=
   #(W64 0)
@@ -1099,14 +1102,18 @@ structure h2Log [GooseExts] where
   log' : GoFunc
   mu' : _root_.Perennial.sync.Mutex
   open' : GoMap
+  over' : GoSlice
+  calls' : w64
 
 noncomputable instance h2Log.zero_val [GooseExts] : ZeroVal h2Log :=
-  ⟨h2Log.mk zeroValDef zeroValDef zeroValDef⟩
+  ⟨h2Log.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def h2Log.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"log" (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false []))),
 (go.field_decl.FieldDecl go!"mu" _root_.Perennial.sync.Mutex.ty),
-(go.field_decl.FieldDecl go!"open" (go.GoType.MapType go.uint64 LogEntry.ty))]
+(go.field_decl.FieldDecl go!"open" (go.GoType.MapType go.uint64 LogEntry.ty)),
+(go.field_decl.FieldDecl go!"over" (go.GoType.SliceType LogEntry.ty)),
+(go.field_decl.FieldDecl go!"calls" go.uint64)]
 
 @[irreducible] noncomputable def h2Log.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
   h2Log.fieldsUnsealed

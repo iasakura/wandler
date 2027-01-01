@@ -370,6 +370,9 @@ Prometheus, on a port of its own (`cmd/docs`, `cmd/shop`). A handler can count w
 questions to the payment provider and those without an answer, and the orders that wait.
 [docs/operations.md](docs/operations.md#what-to-watch) says what to look for.
 
+The server waits until `Log` returns. Over HTTP/2, the responses to the other requests of the connection
+leave meanwhile.
+
 The specifications of `Serve` and `ServeAll` have one assumption about this function: that it returns
 if it is called, whatever it gets, and that what the caller knows still holds then (`isLog` in
 `Wandler/Spec/Serve.lean`). It is for the proof of the program to show this, and it is immediate for a
