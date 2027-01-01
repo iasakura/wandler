@@ -6755,9 +6755,10 @@ noncomputable def noBody.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- renderResponse is the bytes of a response. A response that has no body has no Content-Length
     either. With headOnly, the bytes answer a HEAD request: the body is not sent, and Content-Length is
-    its length. The other arguments are those of renderHead.
+    its length. If the handler has not written one, there is no Content-Length, because the answer to GET
+    may have a body. The other arguments are those of renderHead.
 
-    go: message.go:542:6 -/
+    go: message.go:543:6 -/
 noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "status"
   (Lam "fields"
@@ -6802,8 +6803,9 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "head") (Var "$r0")))))))))
-  (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
-  (App (App (Val (GoInstruction (FuncResolve noBody []))) (Val #())) (Var "$a0")))
+  (If (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
+  (App (App (Val (GoInstruction (FuncResolve noBody []))) (Val #())) (Var "$a0"))) (Val #true) (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly")) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "body"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0"))) (Val #(W64 0)))) (Val #false)))
   (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
   (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "fields"))
   (Let "$a2" (Val #(go!""))
@@ -6825,7 +6827,7 @@ noncomputable def renderResponse.impl [GooseExts] [GoGlobalContext] : val :=
 
     If the handler has not added a Content-Type, a response that has a body gets defaultType.
 
-    go: message.go:558:6 -/
+    go: message.go:559:6 -/
 noncomputable def renderHead.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "status"
   (Lam "fields"
@@ -6905,7 +6907,7 @@ noncomputable def renderHead.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- decimal writes n in decimal.
 
-    go: message.go:574:6 -/
+    go: message.go:575:6 -/
 noncomputable def decimal.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))

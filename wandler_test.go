@@ -223,6 +223,35 @@ func TestHead(t *testing.T) {
 	}
 }
 
+// If the handler writes no body for a HEAD request, the response does not say that the one to GET
+// has none, and the connection goes on after it.
+func TestHeadWithoutLength(t *testing.T) {
+	addr := serve(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		if r.Method == "GET" {
+			w.Write("hello")
+		}
+	})
+	client := &http.Client{Transport: &http.Transport{MaxConnsPerHost: 1}, Timeout: 10 * time.Second}
+	for _, test := range []struct {
+		method string
+		length int64
+	}{{"HEAD", -1}, {"GET", 5}, {"HEAD", -1}, {"POST", 0}} {
+		req, err := http.NewRequest(test.method, "http://"+addr+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 || resp.ContentLength != test.length {
+			t.Errorf("%s: %s, Content-Length %d, %v", test.method, resp.Status, resp.ContentLength, err)
+		}
+	}
+}
+
 // A response with the status 204 or 304 has no body and no Content-Length, and the connection
 // goes on after it: the client reads the next response where this one ends.
 func TestNoBody(t *testing.T) {

@@ -858,6 +858,14 @@ MUST NOT send content in the response" (RFC 9110, 9.3.2). -/
 def Response.onWire (method : Bytes) (v : Response) : Response :=
   ⟨v.status, v.sentFields, if method = ascii "HEAD" then [] else v.body⟩
 
+/-- Whether the head of a response says how long the body is. With `head`, it answers a `HEAD` request.
+Then "a server MUST NOT send Content-Length in such a response unless its field value equals the
+decimal number of octets that would have been sent in the content of a response if the same request
+had used the GET method" (RFC 9110, 8.6). A handler that gives no body may have left it out because
+it is not sent, so the head says nothing. -/
+def Response.hasLength (v : Response) (head : Bool) : Bool :=
+  !v.noBody && !(head && v.body.isEmpty)
+
 /-- The bytes of a response that is sent at the time `now` (`httpDate`). `close` announces that the
 server closes the connection. A response that has no body has no `Content-Length` either: "A server
 MUST NOT send a Content-Length header field in any response with a status code of 1xx (Informational)
@@ -871,10 +879,10 @@ NOT generate a Date header field" (RFC 9110, 6.6.1). A clock that shows no time 
 counts as none.
 
 With `head`, the bytes answer a `HEAD` request: the body is not sent, and `Content-Length` is the
-length that it has. -/
+length that it has, if there is one (`Response.hasLength`). -/
 def Response.render (now : Nat) (close : Bool) (v : Response) (head : Bool := false) : Bytes :=
   ascii "HTTP/1.1 " ++ Bytes.ofNat v.status ++ ascii " " ++
-    (if v.noBody then [] else ascii "\r\nContent-Length: " ++ Bytes.ofNat v.body.length) ++
+    (if v.hasLength head then ascii "\r\nContent-Length: " ++ Bytes.ofNat v.body.length else []) ++
     (if now < endOfDates then ascii "\r\nDate: " ++ httpDate now else []) ++
     v.sentFields.flatMap (crlf ++ ·.render) ++
     (if close then ascii "\r\nConnection: close" else []) ++ crlf2 ++
