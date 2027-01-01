@@ -91,13 +91,17 @@ def Asks (request : Request) : Action → Prop
   | .login user password =>
     request.method = ascii "POST" ∧ request.pathSegments = some [ascii "login", user] ∧
       request.body = password
-  | .logout token => tokenOf request = token
+  | .logout token =>
+    request.method = ascii "POST" ∧ request.pathSegments = some [ascii "logout"] ∧
+      tokenOf request = token
   | .place token key amount =>
     request.method = ascii "PUT" ∧ request.pathSegments = some [ascii "orders", key] ∧ key ≠ [] ∧
       tokenOf request = token ∧ request.body = amount ∧ IsKey key ∧ IsAmount amount
   | .settle _ key _ =>
     request.method = ascii "PUT" ∧ request.pathSegments = some [ascii "orders", key] ∧ key ≠ []
-  | .read token _ => tokenOf request = token
+  | .read token key =>
+    request.method = ascii "GET" ∧ request.pathSegments = some [ascii "orders", key] ∧
+      tokenOf request = token
 
 /-- The cases of what a request does. -/
 inductive ShopRequest (request : Request) : ShopProcedure → Prop
@@ -123,7 +127,7 @@ theorem procedure_cases (request : Request) :
     · dsimp only [withToken]
       split
       · exact .respond
-      · exact .once rfl (by simp) (by simp)
+      · exact .once ⟨method, by rw [path, Pattern.matches_constant hmatch], rfl⟩ (by simp) (by simp)
     all_goals
       obtain ⟨key, rfl, nonempty, value⟩ := Pattern.matches_constant_named hmatch
       dsimp only [withToken]; rw [value]
@@ -132,7 +136,7 @@ theorem procedure_cases (request : Request) :
       split
     · next valid => exact .place ⟨method, path, nonempty, rfl, rfl, valid.1, valid.2⟩
     · exact .respond
-    · exact .once rfl (by simp) (by simp)
+    · exact .once ⟨method, path, rfl⟩ (by simp) (by simp)
     · exact .respond
   · rw [does]; exact .respond
 
@@ -490,6 +494,37 @@ theorem same_user (run : (app settings initial).Run trace state pending)
       (session_lasts token other) run ⟨_, late⟩
     rw [unused step] at this
     rcases this with h | h <;> cases h
+
+/-- A token that was issued is not issued again. -/
+theorem not_issued_again {past rest : List (TraceItem (app settings initial))}
+    (run : (app settings initial).Run (past ++ rest) state pending) {loginId loginId' : ReqId}
+    {user user' : UserName} {password password' : Password} {token : Token}
+    {stateBefore stateBefore' : State}
+    (issued : Did past loginId (.login user password) (.issued token) stateBefore)
+    (issued' : Did rest loginId' (.login user' password') (.issued token) stateBefore') : False := by
+  have used := issued.login_learns.later (session_lasts token user) run issued'
+  obtain ⟨_, step⟩ := Did.step run (let ⟨calls, here⟩ := issued'
+    ⟨calls, List.mem_append_right _ here⟩)
+  cases step with
+  | login _ fresh => rw [fresh] at used; rcases used with h | h <;> cases h
+
+/-- So a token is issued to one user. -/
+theorem issued_once (run : (app settings initial).Run trace state pending) {loginId loginId' : ReqId}
+    {user user' : UserName} {password password' : Password} {token : Token}
+    {stateBefore stateBefore' : State}
+    (issued : Did trace loginId (.login user password) (.issued token) stateBefore)
+    (issued' : Did trace loginId' (.login user' password') (.issued token) stateBefore') :
+    user = user' := by
+  obtain ⟨calls, here⟩ := issued
+  obtain ⟨calls', here'⟩ := issued'
+  obtain ⟨past, rest, rfl⟩ := List.append_of_mem here
+  rcases List.mem_append.1 here' with early | late
+  · exact (not_issued_again run ⟨_, early⟩ ⟨_, List.mem_cons_self⟩).elim
+  rcases List.mem_cons.1 late with same | late
+  · cases same; rfl
+  · rw [List.append_cons] at run
+    exact (not_issued_again run ⟨_, List.mem_append_right _ (List.mem_singleton.2 rfl)⟩
+      ⟨_, late⟩).elim
 
 /-- The run before an action. -/
 theorem Did.before (run : (app settings initial).Run trace state pending) {requestId : ReqId}
