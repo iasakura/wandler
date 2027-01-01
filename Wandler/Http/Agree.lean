@@ -353,43 +353,25 @@ theorem requestWith_iff {method target proto : Bytes} {fields : List Field} {r :
     requestWith method target proto fields = some (r, kind) ↔
       r = ⟨method, target, fields, [], proto⟩ ∧ Fields.bodyKind fields = some kind ∧
         kind.ok proto = true ∧ hostOk proto (Fields.values fields (ascii "host")) = true := by
-  unfold requestWith shortBodyKind
-  cases hb : Fields.bodyKind fields with
+  unfold requestWith
+  cases Fields.bodyKind fields with
   | none => simp
   | some k =>
-    cases k with
-    | length n =>
-      by_cases hn : n ≤ maxBody
-      · simp only [Option.filter_some, hn, decide_true, ↓reduceIte, reduceCtorEq, false_imp_iff,
-          and_true]
-        constructor
-        · intro h
-          split at h
-          · next hh => cases h; exact ⟨rfl, rfl, by simp [BodyKind.ok, hn], hh⟩
-          · cases h
-        · rintro ⟨rfl, hk, -, hh⟩
-          cases hk
-          rw [ite_eq_left hh]
-      · simp only [Option.filter_some, hn, decide_false, Bool.false_eq_true, ↓reduceIte,
-          reduceCtorEq, false_iff, not_and]
-        rintro - hk hok
-        cases hk
-        simp [BodyKind.ok, hn] at hok
-    | chunked =>
-      simp only [Option.filter_some, ↓reduceIte, forall_const]
-      constructor
-      · intro h
-        split at h
-        · next hh => cases h; exact ⟨rfl, rfl, by simp [BodyKind.ok, hh.2], hh.1⟩
-        · cases h
-      · rintro ⟨rfl, hk, hok, hh⟩
-        cases hk
-        rw [ite_eq_left ⟨hh, by simpa [BodyKind.ok] using hok⟩]
+    have hok : k.ok proto = true ↔ (k = .chunked → proto = ascii "HTTP/1.1") := by
+      cases k <;> simp [BodyKind.ok]
+    dsimp only
+    constructor
+    · intro h
+      split at h
+      · next hh => cases h; exact ⟨rfl, rfl, hok.2 hh.2, hh.1⟩
+      · cases h
+    · rintro ⟨rfl, hk, hv, hh⟩
+      cases hk
+      rw [ite_eq_left ⟨hh, hok.1 hv⟩]
 
-/-- What the parser makes of the framing of a request: a length of at most `maxBody`, or the
-chunked coding. -/
+/-- What the parser makes of the framing of a request: a length, or the chunked coding. -/
 def KindOf (framing : Framing) : BodyKind → Prop
-  | .length n => framing.length? = some n ∧ n ≤ maxBody
+  | .length n => framing.length? = some n
   | .chunked => framing = .chunked
 
 /-- The transfer codings that the parser reads: none, or `chunked` alone, without a
@@ -439,7 +421,7 @@ theorem bodyKind_iff {version : Version} (hversion : version = .http11 ∨ versi
       rw [hte] at hkind
       obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.1 hkind
       obtain ⟨-, framing, hframing, hlen⟩ := (bodyLength_iff (version := version)).1 hn
-      exact ⟨.inl hte, framing, hframing, hlen, by simpa [BodyKind.ok] using hok⟩
+      exact ⟨.inl hte, framing, hframing, hlen⟩
     | cons value values =>
       cases values with
       | cons _ _ => rw [hte] at hkind; cases hkind
@@ -460,11 +442,10 @@ theorem bodyKind_iff {version : Version} (hversion : version = .http11 ∨ versi
     rcases hcoded with hte | ⟨⟨value, hte, hvalue⟩, hcl⟩
     · cases kind with
       | length n =>
-        obtain ⟨hlen, hn⟩ := hkind
-        refine ⟨?_, by simp [BodyKind.ok, hn]⟩
+        refine ⟨?_, rfl⟩
         rw [Fields.bodyKind, hte]
         simp only
-        rw [bodyLength_iff.2 ⟨hte, framing, hframing, hlen⟩]
+        rw [bodyLength_iff.2 ⟨hte, framing, hframing, hkind⟩]
         rfl
       | chunked =>
         cases hkind
@@ -477,7 +458,7 @@ theorem bodyKind_iff {version : Version} (hversion : version = .http11 ∨ versi
         | none h _ => exact absurd h hne
       subst hchunked
       cases kind with
-      | length n => cases hkind.1
+      | length n => cases hkind
       | chunked =>
         have hv : version = .http11 := by
           rcases hversion with h | h
@@ -533,18 +514,18 @@ theorem isChunkedBody_chunked {bytes : Bytes} {body : Body} (h : IsChunkedBody b
   | last _ _ => exact ⟨_, _, _, rfl⟩
   | chunk _ _ => exact ⟨_, _, _, rfl⟩
 
-/-- A request is read exactly where the bytes start with a request of RFC 9112 that Wandler
-supports. It is the request that the tree of those bytes stands for, and `rest` is what follows
+/-- A request is read exactly where the bytes start with a request of RFC 9112 that a server with
+these limits supports. It is the request that the tree of those bytes stands for, and `rest` is what follows
 them. -/
-theorem parseRequest_done {bs rest : Bytes} {r : Request} :
-    parseRequest bs = .done r rest ↔
+theorem parseRequest_done {limits : Limits} {bs rest : Bytes} {r : Request} :
+    parseRequest limits bs = .done r rest ↔
       ∃ (message : Bytes) (tree : RequestTree),
-        bs = message ++ rest ∧ IsRequest message tree ∧ Supported message tree ∧
+        bs = message ++ rest ∧ IsRequest message tree ∧ Supported limits message tree ∧
           tree.toRequest = r := by
   constructor
   · intro h
     unfold parseRequest at h
-    cases hp : parse (some maxHead) readRequestHead readBody bs with
+    cases hp : parse (some limits.head) readRequestHead (readBody limits) bs with
     | more => rw [hp] at h; cases h
     | bad => rw [hp] at h; cases h
     | done a rest' =>
@@ -566,14 +547,18 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
         rw [ht, hproto]
       cases kind with
       | length n =>
+        simp only [readBody] at hg
+        split at hg
+        · cases hg
+        next hshort =>
         obtain ⟨rfl, rfl⟩ := readLength_iff.1 hg
         refine ⟨joinLines start lines ++ crlf2 ++ body,
           ⟨⟨r0.method, target, version⟩, r0.fields, .plain body⟩, by rw [hbs]; simp, ?_,
-          ⟨⟨_, _, rfl, by omega⟩, hkind.2, hversion, hconnect, hcoded, ?_⟩,
+          ⟨⟨_, _, rfl, by omega⟩, Nat.le_of_not_lt hshort, hversion, hconnect, hcoded, ?_⟩,
           (hreq hbytes).symm⟩
         · rw [← section_eq]
           exact IsRequest.mk hrl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩) hhv hframing
-            ((isBody_iff hkind.1).2 ⟨rfl, rfl⟩)
+            ((isBody_iff hkind).2 ⟨rfl, rfl⟩)
         · intro chunks last trailers e
           cases e
       | chunked =>
@@ -600,12 +585,13 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
       dsimp only at hv hnc hcoded hchunks hhost hframing hbodylen
       -- what the parser makes of the framing, and what it reads of the body
       have key : ∃ kind, KindOf framing kind ∧
-          readBody kind (bodyBytes ++ rest) = .done body.data rest := by
+          readBody limits kind (bodyBytes ++ rest) = .done body.data rest := by
         cases hbody with
         | none =>
-          exact ⟨.length 0, ⟨rfl, Nat.zero_le _⟩, readLength_iff.2 ⟨rfl, rfl⟩⟩
+          exact ⟨.length 0, rfl, (ite_eq_right (by omega)).trans (readLength_iff.2 ⟨rfl, rfl⟩)⟩
         | length =>
-          exact ⟨.length bodyBytes.length, ⟨rfl, hbodylen⟩, readLength_iff.2 ⟨rfl, rfl⟩⟩
+          exact ⟨.length bodyBytes.length, rfl,
+            (ite_eq_right (Nat.not_lt.2 hbodylen)).trans (readLength_iff.2 ⟨rfl, rfl⟩)⟩
         | chunked hchunked =>
           obtain ⟨chunks, last, trailers, rfl⟩ := isChunkedBody_chunked hchunked
           obtain ⟨hall, hext, hzeros, rfl⟩ := hchunks chunks last trailers rfl
@@ -624,7 +610,7 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
           rest) = some (joinLines startLine lines, bodyBytes ++ rest) := by
         rw [section_eq, List.append_assoc]
         exact splitHead_joinLines hstart hfl.plain _
-      have hlim : (some maxHead).any (· < (joinLines startLine lines).length + 4) = false := by
+      have hlim : (some limits.head).any (· < (joinLines startLine lines).length + 4) = false := by
         have hs' := hs
         rw [hsplit, List.append_assoc] at hs'
         have := splitHead_first hs'
@@ -634,15 +620,15 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
       rw [parse_done_iff.2 ⟨_, _, kind, hs, hlim, hf, hread⟩]
       rfl
 
-/-- Bytes that are refused do not start with a request that Wandler supports, whatever follows
-them. -/
-theorem parseRequest_bad {bs later message rest : Bytes} {tree : RequestTree}
-    (refused : parseRequest bs = .bad) (split : bs ++ later = message ++ rest)
-    (isRequest : IsRequest message tree) : ¬ Supported message tree := by
+/-- Bytes that are refused do not start with a request that a server with these limits supports,
+whatever follows them. -/
+theorem parseRequest_bad {limits : Limits} {bs later message rest : Bytes} {tree : RequestTree}
+    (refused : parseRequest limits bs = .bad) (split : bs ++ later = message ++ rest)
+    (isRequest : IsRequest message tree) : ¬ Supported limits message tree := by
   intro supported
-  have done : parseRequest (bs ++ later) = .done tree.toRequest rest :=
+  have done : parseRequest limits (bs ++ later) = .done tree.toRequest rest :=
     parseRequest_done.2 ⟨message, tree, split, isRequest, supported, rfl⟩
-  have bad : parseRequest (bs ++ later) = .bad := by
+  have bad : parseRequest limits (bs ++ later) = .bad := by
     unfold parseRequest at refused ⊢
     split at refused
     · cases refused

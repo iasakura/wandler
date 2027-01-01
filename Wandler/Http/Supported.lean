@@ -46,15 +46,16 @@ def Rfc9112.RequestTree.toRequest (tree : RequestTree) : Request where
   body := tree.body.data
   proto := tree.line.version.bytes
 
-/-- Wandler serves the request with the tree `tree`, which was sent as the bytes `message`. -/
-structure Supported (message : Bytes) (tree : RequestTree) : Prop where
-  /-- The start line, the fields and the empty line after them have at most `maxHead` bytes.
+/-- A server with the limits `limits` serves the request with the tree `tree`, which was sent as the
+bytes `message`. -/
+structure Supported (limits : Limits) (message : Bytes) (tree : RequestTree) : Prop where
+  /-- The start line, the fields and the empty line after them have at most `limits.head` bytes.
   `crlf2` is the CRLF that ends a line and the empty line after it (4 bytes). The first one in a
-  request ends its fields, so the request has one that ends in its first `maxHead` bytes. (The
+  request ends its fields, so the request has one that ends in its first `limits.head` bytes. (The
   bytes of a chunked body are more than its data, so the length of `message` does not say this.) -/
-  head : ∃ head rest : Bytes, message = head ++ crlf2 ++ rest ∧ head.length + 4 ≤ maxHead
-  /-- The body, without its transfer coding, has at most `maxBody` bytes. -/
-  body : tree.body.data.length ≤ maxBody
+  head : ∃ head rest : Bytes, message = head ++ crlf2 ++ rest ∧ head.length + 4 ≤ limits.head
+  /-- The body, without its transfer coding, has at most `limits.body` bytes. -/
+  body : tree.body.data.length ≤ limits.body
   /-- The version is HTTP/1.1 or HTTP/1.0. -/
   version : tree.line.version = .http11 ∨ tree.line.version = .http10
   /-- Not `CONNECT`: after its response the connection is a tunnel. -/

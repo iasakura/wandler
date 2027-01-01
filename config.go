@@ -18,6 +18,14 @@ const (
 	defaultMaxBody uint64 = 1048576
 )
 
+// withDefaults returns config with each 0 replaced by the default that it stands for.
+func (config Config) withDefaults() Config {
+	return Config{
+		MaxHead: orDefault(config.MaxHead, defaultMaxHead),
+		MaxBody: orDefault(config.MaxBody, defaultMaxBody),
+	}
+}
+
 // orDefault returns value, or byDefault if value is 0.
 func orDefault(value uint64, byDefault uint64) uint64 {
 	if value == 0 {

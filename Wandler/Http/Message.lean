@@ -307,10 +307,9 @@ def Fields.bodyKind (fs : List Field) : Option BodyKind :=
     else none
   | _ => none
 
-/-- A body of this kind is read, in a request with this version: its declared length is at most
-`maxBody`, and only HTTP/1.1 has chunked bodies. -/
+/-- A request with this version may have a body of this kind: only HTTP/1.1 has chunked bodies. -/
 def BodyKind.ok (version : Bytes) : BodyKind → Bool
-  | .length n => n ≤ maxBody
+  | .length _ => true
   | .chunked => version = ascii "HTTP/1.1"
 
 /-! ## Chunked bodies -/
@@ -562,23 +561,36 @@ theorem readChunksFuel_bad {fuel : Nat} {body bs : Bytes} (x : Bytes)
               exact ih h (by omega)
             · next hc => rw [ite_eq_right hc]
 
-/-- The body of a request, delimited in one of the two ways. -/
-def readBody : BodyKind → Bytes → Parse Bytes
-  | .length n, bs => readLength n bs
+/-- The body of a request, delimited in one of the two ways. A declared length that exceeds the
+limit is refused before the body arrives. -/
+def readBody (limits : Limits) : BodyKind → Bytes → Parse Bytes
+  | .length n, bs => if limits.body < n then .bad else readLength n bs
   | .chunked, bs => readChunks [] bs
 
-theorem readBody_stable : StableBody readBody where
+theorem readBody_stable {limits : Limits} : StableBody (readBody limits) where
   le {kind bs body rest} h := by
     cases kind with
-    | length n => exact readLength_stable.le h
+    | length n =>
+      simp only [readBody] at h
+      split at h
+      · cases h
+      · exact readLength_stable.le h
     | chunked => exact (readChunksFuel_done [] h (Nat.le_refl _)).2
   bad {kind bs} x h := by
     cases kind with
-    | length n => exact readLength_stable.bad x h
+    | length n =>
+      simp only [readBody] at h ⊢
+      split at h
+      · next hlong => exact ite_eq_left hlong
+      · next hshort => rw [ite_eq_right hshort]; exact readLength_stable.bad x h
     | chunked => exact readChunksFuel_bad x h (by simp)
   done {kind bs body rest} x h := by
     cases kind with
-    | length n => exact readLength_stable.done x h
+    | length n =>
+      simp only [readBody] at h ⊢
+      split at h
+      · cases h
+      · next hshort => rw [ite_eq_right hshort]; exact readLength_stable.done x h
     | chunked => exact (readChunksFuel_done x h (by simp)).1
 
 /-- The start line and the fields of a head. -/
@@ -630,7 +642,7 @@ def readRequestHead (head : Bytes) : Option (Request × BodyKind) :=
 
 /-- The request at the start of `bs`, for a server with the limits `limits`. -/
 def parseRequest (limits : Limits) (bs : Bytes) : Parse Request :=
-  match parse (some limits.head) readRequestHead readBody bs with
+  match parse (some limits.head) readRequestHead (readBody limits) bs with
   | .more => .more
   | .bad => .bad
   | .done (r, body) rest => .done { r with body } rest

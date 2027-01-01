@@ -232,10 +232,6 @@ theorem wantsClose_eq (r : Request) :
 
 /-! ## The head -/
 
-/-- The length of the body, if it is not too long. -/
-def shortBodyLength (fields : List Field) : Option Nat :=
-  (Fields.bodyLength fields).filter (· ≤ maxBody)
-
 theorem readLines_eq (head : Bytes) :
     readLines head = match cutLine head with
       | none => none
@@ -261,46 +257,19 @@ theorem le_digitsFrom (n : Nat) (bs : Bytes) : n ≤ digitsFrom n bs := by
   | nil => exact Nat.le_refl n
   | cons b bs ih => exact Nat.le_trans (by omega) (ih (10 * n + (b.toNat - 48)))
 
-theorem shortBodyLength_eq (fields : List Field) :
-    shortBodyLength fields =
+theorem bodyLength_eq (fields : List Field) :
+    Fields.bodyLength fields =
       if Fields.values fields (ascii "transfer-encoding") ≠ [] then none
       else match Fields.values fields (ascii "content-length") with
         | [] => some 0
         | [value] =>
-          if value ≠ [] ∧ value.all Byte.isDigit ∧ digitsFrom 0 value ≤ maxBody then
-            some (digitsFrom 0 value)
-          else none
+          if value ≠ [] ∧ value.all Byte.isDigit then some (digitsFrom 0 value) else none
         | _ => none := by
-  rw [shortBodyLength, Fields.bodyLength]
-  split
-  · rfl
-  · cases Fields.values fields (ascii "content-length") with
-    | nil => rfl
-    | cons value values =>
-      cases values with
-      | cons _ _ => rfl
-      | nil =>
-        simp only [Bytes.toNat?, digitsFrom]
-        by_cases h : value ≠ [] ∧ value.all Byte.isDigit
-        · rw [ite_eq_left h, Option.filter_some]
-          grind
-        · rw [ite_eq_right h, Option.filter_none]
-          grind
+  rw [Fields.bodyLength]; rfl
 
-theorem shortBodyLength_le {fields : List Field} {n : Nat} (h : shortBodyLength fields = some n) :
-    n ≤ maxBody := by
-  simpa using (Option.filter_eq_some_iff.1 h).2
-
-/-- How the body is delimited, if its declared length is not too long. -/
-def shortBodyKind (fields : List Field) : Option BodyKind :=
-  (Fields.bodyKind fields).filter fun kind =>
-    match kind with
-    | .length n => n ≤ maxBody
-    | .chunked => true
-
-/-- `shortBodyKind`, as the Go code computes it: the transfer coding first. -/
-theorem shortBodyKind_eq (fields : List Field) :
-    shortBodyKind fields =
+/-- `Fields.bodyKind`, as the Go code computes it: the transfer coding first. -/
+theorem bodyKind_eq (fields : List Field) :
+    Fields.bodyKind fields =
       if Fields.values fields (ascii "transfer-encoding") ≠ [] then
         if (Fields.values fields (ascii "transfer-encoding")).length = 1 ∧
             Bytes.toLower ((Fields.values fields (ascii "transfer-encoding")).headD []) =
@@ -308,26 +277,19 @@ theorem shortBodyKind_eq (fields : List Field) :
             (Fields.values fields (ascii "content-length")).length = 0 then
           some .chunked
         else none
-      else (shortBodyLength fields).map .length := by
-  rw [shortBodyKind, Fields.bodyKind, shortBodyLength]
+      else (Fields.bodyLength fields).map .length := by
+  rw [Fields.bodyKind]
   cases hte : Fields.values fields (ascii "transfer-encoding") with
-  | nil =>
-    simp only [ne_eq, not_true_eq_false, ↓reduceIte]
-    cases Fields.bodyLength fields with
-    | none => rfl
-    | some n => by_cases hn : n ≤ maxBody <;> simp [Option.filter, hn]
+  | nil => simp
   | cons coding codings =>
     cases codings with
-    | cons _ _ => simp [Option.filter]
-    | nil =>
-      simp only [ne_eq, List.cons_ne_self, not_false_eq_true, ↓reduceIte, List.length_cons,
-        List.length_nil, Nat.zero_add, List.headD_cons, true_and, List.length_eq_zero_iff]
-      split <;> simp [Option.filter]
+    | cons _ _ => simp
+    | nil => simp [List.length_eq_zero_iff]
 
 /-- The request with these fields and no body, and how its body is delimited. -/
 def requestWith (method target version : Bytes) (fields : List Field) :
     Option (Request × BodyKind) :=
-  match shortBodyKind fields with
+  match Fields.bodyKind fields with
   | none => none
   | some kind =>
     if hostOk version (Fields.values fields (ascii "host")) ∧
@@ -337,7 +299,7 @@ def requestWith (method target version : Bytes) (fields : List Field) :
 
 /-- `requestWith`, in the order of the Go code: the transfer coding first, then the host. -/
 theorem requestWith_eq (method target version : Bytes) (fields : List Field) :
-    requestWith method target version fields = match shortBodyKind fields with
+    requestWith method target version fields = match Fields.bodyKind fields with
       | none => none
       | some kind =>
         if kind = .chunked ∧ ¬ version = ascii "HTTP/1.1" then none
@@ -345,7 +307,7 @@ theorem requestWith_eq (method target version : Bytes) (fields : List Field) :
           some (⟨method, target, fields, [], version⟩, kind)
         else none := by
   unfold requestWith
-  cases shortBodyKind fields with
+  cases Fields.bodyKind fields with
   | none => rfl
   | some kind =>
     dsimp only
@@ -355,10 +317,6 @@ theorem requestWith_eq (method target version : Bytes) (fields : List Field) :
       by_cases hh : hostOk version (Fields.values fields (ascii "host")) = true
       · rw [ite_eq_left hh, ite_eq_left ⟨hh, fun hk => Decidable.byContradiction fun h => hv ⟨hk, h⟩⟩]
       · rw [ite_eq_right hh, ite_eq_right fun h => hh h.1]
-
-theorem shortBodyKind_le {fields : List Field} {n : Nat}
-    (h : shortBodyKind fields = some (.length n)) : n ≤ maxBody := by
-  simpa using (Option.filter_eq_some_iff.1 h).2
 
 /-- A request's head, step by step. -/
 theorem readRequestHead_eq (head : Bytes) :
@@ -404,17 +362,16 @@ theorem readRequestHead_eq (head : Bytes) :
             | nil => exact absurd h (splitAt_ne_nil 32 more)
             | cons _ _ => rfl
           | none =>
-            simp only [requestWith, shortBodyKind]
+            simp only [requestWith]
             cases Fields.bodyKind fields with
-            | none => simp only [Option.filter_none]; split <;> rfl
+            | none => dsimp only; split <;> rfl
             | some kind =>
               cases kind with
               | length n =>
-                simp only [Option.filter_some, BodyKind.ok, decide_eq_true_eq]
+                simp only [BodyKind.ok]
                 grind
               | chunked =>
-                simp only [Option.filter_some, BodyKind.ok, decide_eq_true_eq, forall_const,
-                  ↓reduceIte]
+                simp only [BodyKind.ok, decide_eq_true_eq, forall_const]
                 grind
 
 /-! ## Chunked bodies -/

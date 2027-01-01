@@ -14,7 +14,7 @@ import (
 // parseRequest reads the first request of a stream that arrives in these pieces. It returns the
 // verdict, the request if there is one, and the bytes after it.
 func parseRequest(pieces ...string) (uint64, *Request, string) {
-	in := newReader(Config{})
+	in := newReader(Config{}.withDefaults())
 	for i, piece := range pieces {
 		in.add(piece)
 		verdict, r := in.next()

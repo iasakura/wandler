@@ -22,12 +22,9 @@ type requestReader struct {
 	body    []byte
 }
 
-// newReader returns a reader that has received nothing, with the limits of config.
+// newReader returns a reader that has received nothing. config has no 0 that stands for a default.
 func newReader(config Config) *requestReader {
-	return &requestReader{
-		maxHead: orDefault(config.MaxHead, defaultMaxHead),
-		maxBody: orDefault(config.MaxBody, defaultMaxBody),
-	}
+	return &requestReader{maxHead: config.MaxHead, maxBody: config.MaxBody}
 }
 
 // add adds data that has arrived.
@@ -72,7 +69,11 @@ func (in *requestReader) readHead() uint64 {
 	if end+4 > in.maxHead {
 		return refused
 	}
-	r, length, chunked, ok := parseHead(string(in.buf[:end]), in.maxBody)
+	r, digits, chunked, ok := parseHead(string(in.buf[:end]))
+	if !ok {
+		return refused
+	}
+	length, ok := parseLength(digits, in.maxBody)
 	if !ok {
 		return refused
 	}

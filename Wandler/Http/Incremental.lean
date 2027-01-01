@@ -108,33 +108,34 @@ def Parse.asBodyOf (r : Request) : Parse Bytes → Parse Request
 
 /-- `bs` starts with a head, which says that the request is `r`, and how its body is delimited.
 `rest` follows the head. -/
-def HeadRead (bs : Bytes) (r : Request) (kind : BodyKind) (rest : Bytes) : Prop :=
-  ∃ head : Bytes, splitHead bs = some (head, rest) ∧ head.length + 4 ≤ maxHead ∧
+def HeadRead (limits : Limits) (bs : Bytes) (r : Request) (kind : BodyKind) (rest : Bytes) : Prop :=
+  ∃ head : Bytes, splitHead bs = some (head, rest) ∧ head.length + 4 ≤ limits.head ∧
     readRequestHead head = some (r, kind)
 
 namespace HeadRead
-variable {bs rest : Bytes} {r : Request} {kind : BodyKind}
+variable {limits : Limits} {bs rest : Bytes} {r : Request} {kind : BodyKind}
 
-theorem append (h : HeadRead bs r kind rest) (d : Bytes) :
-    HeadRead (bs ++ d) r kind (rest ++ d) := by
+theorem append (h : HeadRead limits bs r kind rest) (d : Bytes) :
+    HeadRead limits (bs ++ d) r kind (rest ++ d) := by
   obtain ⟨head, hsplit, hlong, hread⟩ := h
   exact ⟨head, splitHead_append d hsplit, hlong, hread⟩
 
 /-- The head does not have to be read again. -/
-theorem parse (h : HeadRead bs r kind rest) :
-    parseRequest bs = (readBody kind rest).asBodyOf r := by
+theorem parse (h : HeadRead limits bs r kind rest) :
+    parseRequest limits bs = (readBody limits kind rest).asBodyOf r := by
   obtain ⟨head, hsplit, hlong, hread⟩ := h
   simp only [parseRequest, Wandler.parse, hsplit, hread, Option.any_some, decide_eq_true_eq]
   rw [ite_eq_right (by omega)]
-  cases readBody kind rest <;> rfl
+  cases readBody limits kind rest <;> rfl
 
-theorem parse_length {n : Nat} (h : HeadRead bs r (.length n) rest) :
-    parseRequest bs =
+theorem parse_length {n : Nat} (h : HeadRead limits bs r (.length n) rest)
+    (hn : n ≤ limits.body) :
+    parseRequest limits bs =
       if n ≤ rest.length then .done { r with body := rest.take n } (rest.drop n) else .more := by
-  rw [h.parse, readBody, readLength]
+  rw [h.parse, readBody, ite_eq_right (Nat.not_lt.2 hn), readLength]
   split <;> rfl
 
-theorem ne_nil (h : HeadRead bs r kind rest) : bs ≠ [] := by
+theorem ne_nil (h : HeadRead limits bs r kind rest) : bs ≠ [] := by
   rintro rfl
   obtain ⟨head, hsplit, -⟩ := h
   cases hsplit
@@ -184,31 +185,31 @@ theorem readChunks_eq (body bs : Bytes) :
 
 /-- `bs` starts with the head of the request `r`, and then with chunks that have the data `data`.
 `rest` follows them, and is read as the rest of the body, whatever arrives after `bs`. -/
-def ChunksRead (bs : Bytes) (r : Request) (data rest : Bytes) : Prop :=
+def ChunksRead (limits : Limits) (bs : Bytes) (r : Request) (data rest : Bytes) : Prop :=
   bs ≠ [] ∧ data.length ≤ maxBody ∧
-    ∀ x : Bytes, parseRequest (bs ++ x) = (readChunks data (rest ++ x)).asBodyOf r
+    ∀ x : Bytes, parseRequest limits (bs ++ x) = (readChunks data (rest ++ x)).asBodyOf r
 
-theorem HeadRead.chunksRead {bs rest : Bytes} {r : Request} (h : HeadRead bs r .chunked rest) :
-    ChunksRead bs r [] rest :=
+theorem HeadRead.chunksRead {limits : Limits} {bs rest : Bytes} {r : Request}
+    (h : HeadRead limits bs r .chunked rest) : ChunksRead limits bs r [] rest :=
   ⟨h.ne_nil, Nat.zero_le _, fun x => (h.append x).parse⟩
 
 namespace ChunksRead
-variable {bs data rest : Bytes} {r : Request}
+variable {limits : Limits} {bs data rest : Bytes} {r : Request}
 
-theorem append (h : ChunksRead bs r data rest) (d : Bytes) :
-    ChunksRead (bs ++ d) r data (rest ++ d) :=
+theorem append (h : ChunksRead limits bs r data rest) (d : Bytes) :
+    ChunksRead limits (bs ++ d) r data (rest ++ d) :=
   ⟨by simp [h.1], h.2.1, fun x => by rw [List.append_assoc, List.append_assoc, h.2.2]⟩
 
 /-- The chunks do not have to be read again. -/
-theorem parse (h : ChunksRead bs r data rest) :
-    parseRequest bs = (readChunks data rest).asBodyOf r := by
+theorem parse (h : ChunksRead limits bs r data rest) :
+    parseRequest limits bs = (readChunks data rest).asBodyOf r := by
   simpa using h.2.2 []
 
 /-- One more chunk has been read. -/
-theorem next (h : ChunksRead bs r data rest) {chunk after : Bytes}
+theorem next (h : ChunksRead limits bs r data rest) {chunk after : Bytes}
     (hsize : readChunkSize rest = .done chunk.length (chunk ++ (crlf ++ after)))
     (hpos : chunk.length ≠ 0) (hmax : data.length + chunk.length ≤ maxBody) :
-    ChunksRead bs r (data ++ chunk) after := by
+    ChunksRead limits bs r (data ++ chunk) after := by
   refine ⟨h.1, by rwa [List.length_append], fun x => ?_⟩
   rw [h.2.2, readChunks_eq, readChunkSize_done x hsize]
   dsimp only
@@ -218,16 +219,24 @@ theorem next (h : ChunksRead bs r data rest) {chunk after : Bytes}
 end ChunksRead
 
 /-- `parseRequest` before the head is complete. -/
-theorem parseRequest_none {bs : Bytes} (h : splitHead bs = none) :
-    parseRequest bs = if maxHead ≤ bs.length then .bad else .more := by
+theorem parseRequest_none {limits : Limits} {bs : Bytes} (h : splitHead bs = none) :
+    parseRequest limits bs = if limits.head < bs.length then .bad else .more := by
   simp only [parseRequest, parse, h, Option.any_some, decide_eq_true_eq]
-  by_cases hlong : maxHead ≤ bs.length <;> simp only [hlong, ↓reduceIte]
+  by_cases hlong : limits.head < bs.length <;> simp only [hlong, ↓reduceIte]
+
+/-- `parseRequest` when the head says that the body is longer than the limit. -/
+theorem HeadRead.parse_tooLong {limits : Limits} {bs rest : Bytes} {r : Request} {n : Nat}
+    (h : HeadRead limits bs r (.length n) rest) (hn : limits.body < n) :
+    parseRequest limits bs = .bad := by
+  rw [h.parse, readBody, ite_eq_left hn]; rfl
 
 /-- `parseRequest` when the head is complete, but too long or not the head of a request. -/
-theorem parseRequest_badHead {bs head rest : Bytes} (h : splitHead bs = some (head, rest))
-    (bad : maxHead < head.length + 4 ∨ readRequestHead head = none) : parseRequest bs = .bad := by
+theorem parseRequest_badHead {limits : Limits} {bs head rest : Bytes}
+    (h : splitHead bs = some (head, rest))
+    (bad : limits.head < head.length + 4 ∨ readRequestHead head = none) :
+    parseRequest limits bs = .bad := by
   simp only [parseRequest, parse, h, Option.any_some, decide_eq_true_eq]
-  by_cases hlong : maxHead < head.length + 4
+  by_cases hlong : limits.head < head.length + 4
   · rw [ite_eq_left hlong]
   · rw [ite_eq_right hlong, bad.resolve_left hlong]
 

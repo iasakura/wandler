@@ -27,39 +27,39 @@ const (
 )
 
 // parseHead reads the start line and the fields. It returns a request without a body, and how
-// the body is delimited: by its length, which is at most maxBody, or by the chunked transfer coding.
-func parseHead(head string, maxBody uint64) (*Request, uint64, bool, bool) {
+// the body is delimited, as bodyLength does.
+func parseHead(head string) (*Request, string, bool, bool) {
 	line, rest, more, ok := cutLine(head)
 	if !ok {
-		return nil, 0, false, false
+		return nil, "", false, false
 	}
 	method, target, proto, ok := parseRequestLine(line)
 	if !ok {
-		return nil, 0, false, false
+		return nil, "", false, false
 	}
 	var fields []Field
 	for more {
 		line, rest, more, ok = cutLine(rest)
 		if !ok {
-			return nil, 0, false, false
+			return nil, "", false, false
 		}
 		f, ok := parseField(line)
 		if !ok {
-			return nil, 0, false, false
+			return nil, "", false, false
 		}
 		fields = append(fields, f)
 	}
 	// Only HTTP/1.1 has transfer codings.
-	length, chunked, ok := bodyLength(fields, maxBody)
+	digits, chunked, ok := bodyLength(fields)
 	if !ok || chunked && proto != "HTTP/1.1" {
-		return nil, 0, false, false
+		return nil, "", false, false
 	}
 	// One Host at most, and in HTTP/1.1 one at least. Without a Host, host is "", which is valid.
 	host, hosts := lookup(fields, "host")
 	if hosts > 1 || !isHostPort(host) || hosts == 0 && proto != "HTTP/1.0" {
-		return nil, 0, false, false
+		return nil, "", false, false
 	}
-	return &Request{Method: method, Target: target, Fields: fields, Proto: proto}, length, chunked, true
+	return &Request{Method: method, Target: target, Fields: fields, Proto: proto}, digits, chunked, true
 }
 
 // cutLine cuts s at the first CRLF. more says whether there was one; ok is false if the line
@@ -147,36 +147,38 @@ func lookup(fields []Field, name string) (string, uint64) {
 }
 
 // bodyLength says how the body is delimited: by its length, from Content-Length, or, if chunked
-// is true, by the one transfer coding "chunked". Fields that could disagree are refused, not
-// reconciled: two Content-Length fields, or a Content-Length with a Transfer-Encoding. So is a
-// length of more than maxBody.
-func bodyLength(fields []Field, maxBody uint64) (uint64, bool, bool) {
+// is true, by the one transfer coding "chunked". The length is in decimal digits, and "" if there is
+// no body. Fields that could disagree are refused, not reconciled: two Content-Length fields, or a
+// Content-Length with a Transfer-Encoding.
+func bodyLength(fields []Field) (string, bool, bool) {
 	coding, codings := lookup(fields, "transfer-encoding")
 	value, lengths := lookup(fields, "content-length")
 	if codings != 0 {
 		if codings != 1 || !equalLower(coding, "chunked") || lengths != 0 {
-			return 0, false, false
+			return "", false, false
 		}
-		return 0, true, true
+		return "", true, true
 	}
 	if lengths == 0 {
-		return 0, false, true
+		return "", false, true
 	}
-	if lengths != 1 || value == "" {
-		return 0, false, false
+	if lengths != 1 || value == "" || !isDigits(value) {
+		return "", false, false
 	}
+	return value, false, true
+}
+
+// parseLength returns the number with these decimal digits, or false if it is more than limit.
+func parseLength(digits string, limit uint64) (uint64, bool) {
 	n := uint64(0)
-	for i := uint64(0); i < uint64(len(value)); i++ {
-		if value[i] < '0' || value[i] > '9' {
-			return 0, false, false
-		}
-		digit := uint64(value[i] - '0')
-		if digit > maxBody || n > (maxBody-digit)/10 {
-			return 0, false, false // n*10 + digit is more than maxBody, or even more than a uint64
+	for i := uint64(0); i < uint64(len(digits)); i++ {
+		digit := uint64(digits[i] - '0')
+		if digit > limit || n > (limit-digit)/10 {
+			return 0, false // n*10 + digit is more than limit, and may be more than a uint64 can hold
 		}
 		n = n*10 + digit
 	}
-	return n, false, true
+	return n, true
 }
 
 // chunkSize reads the first line of a chunk at the start of buf (RFC 9112, section 7.1): at most 16

@@ -17,7 +17,7 @@ const chunks = chunkedHead + "3\r\nabc\r\n0A\r\n0123456789\r\n00\r\n\r\n"
 func TestReaderPieces(t *testing.T) {
 	const stream = post + get + chunks + post + chunks + get
 	read := func(size int) string {
-		in := newReader(Config{})
+		in := newReader(Config{}.withDefaults())
 		var got strings.Builder
 		for i := 0; i < len(stream); i += size {
 			in.add(stream[i:min(i+size, len(stream))])
@@ -55,7 +55,7 @@ func TestReaderIsLinear(t *testing.T) {
 	const size = 100
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	in := newReader(Config{})
+	in := newReader(Config{}.withDefaults())
 	for i := 0; i < len(stream); i += size {
 		in.add(stream[i:min(i+size, len(stream))])
 		verdict, r := in.next()
@@ -94,7 +94,7 @@ func TestChunkedReaderIsLinear(t *testing.T) {
 		stream := chunkedRequest(size, chunk)
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
-		in := newReader(Config{})
+		in := newReader(Config{}.withDefaults())
 		for i := 0; i < len(stream); i += piece {
 			in.add(stream[i:min(i+piece, len(stream))])
 			verdict, r := in.next()
@@ -128,7 +128,7 @@ func TestChunkedReaderTime(t *testing.T) {
 		best := time.Hour
 		for range 5 {
 			start := time.Now()
-			in := newReader(Config{})
+			in := newReader(Config{}.withDefaults())
 			var verdict uint64
 			for i := 0; i < len(stream); i += piece {
 				in.add(stream[i:min(i+piece, len(stream))])
