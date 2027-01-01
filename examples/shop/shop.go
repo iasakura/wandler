@@ -5,6 +5,7 @@
 //	POST /logout          revokes the token
 //	PUT  /orders/KEY      places an order, with the amount in the body, and has it charged
 //	GET  /orders/KEY      the state and the amount of the order
+//	GET  /healthz         200 if a load balancer should send requests here, and 503 if not
 //
 // The users belong to tenants. A user places and reads the orders of their own tenant only, and two
 // tenants may use the same key for different orders.
@@ -51,6 +52,7 @@ type Server struct {
 	provider string
 	newToken func() string
 	stop     func()
+	health   *wandler.Health
 }
 
 // New makes a server that has orders charged by the provider at the TCP address provider.
@@ -60,13 +62,16 @@ type Server struct {
 //
 // stop is called when the database cannot say whether a transaction was committed. Then the
 // server does not know what to answer, so stop must not return: it should end the process.
-func New(provider string, newToken func() string, stop func()) *Server {
+//
+// health answers GET /healthz. The program calls its Stop before it ends.
+func New(provider string, newToken func() string, stop func(), health *wandler.Health) *Server {
 	m := wandler.NewMux()
-	s := &Server{mux: m, provider: provider, newToken: newToken, stop: stop}
+	s := &Server{mux: m, provider: provider, newToken: newToken, stop: stop, health: health}
 	m.Handle("POST", "/login/{user}", s.serveLogin)
 	m.Handle("POST", "/logout", s.serveLogout)
 	m.Handle("PUT", "/orders/{key}", s.serveOrder)
 	m.Handle("GET", "/orders/{key}", s.serveRead)
+	m.Handle("GET", "/healthz", s.serveHealth)
 	return s
 }
 
@@ -128,6 +133,15 @@ func (s *Server) serveOrder(w *wandler.ResponseWriter, r *wandler.Request, value
 	}
 	w.WriteHeader(202)
 	w.Write("pending\n")
+}
+
+// serveHealth tells a load balancer whether to send requests here. It does not ask the database.
+func (s *Server) serveHealth(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	if !s.health.Serving() {
+		unavailable(w)
+		return
+	}
+	w.Write("OK\n")
 }
 
 // requireToken returns the token of r. A request without one gets a 403.

@@ -161,7 +161,7 @@ func serve(t *testing.T, provider string, newToken func() string, stop func()) r
 	if err != nil {
 		t.Fatal(err)
 	}
-	go wandler.Serve(tcp.AddListener(l), shop.New(provider, newToken, stop), wandler.Config{})
+	go wandler.Serve(tcp.AddListener(l), shop.New(provider, newToken, stop, wandler.NewHealth()), wandler.Config{})
 	return func(method, path, token, body string) (int, string, string) {
 		t.Helper()
 		req, err := http.NewRequest(method, "http://"+l.Addr().String()+path, strings.NewReader(body))
@@ -546,4 +546,44 @@ func TestUnknownOutcome(t *testing.T) {
 			check("GET", "/orders/k", token, "", 200, "paid 5\n")
 		})
 	}
+}
+
+// GET /healthz says 200 until the program is about to end, and then 503. All else goes on.
+func TestHealth(t *testing.T) {
+	db := store.NewMemory()
+	db.Set("passwords", "alice", "alice-secret")
+	kv.Use(db)
+	health := wandler.NewHealth()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	number := tcp.AddListener(l)
+	t.Cleanup(func() { tcp.CloseListener(number) })
+	newToken := func() string { return "t" }
+	go wandler.Serve(number, shop.New("", newToken, unexpected(t), health), wandler.Config{})
+	url := "http://" + l.Addr().String()
+	check := func(what string, resp *http.Response, err error, status int, body string) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		got, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != status || string(got) != body {
+			t.Errorf("%s: %d %q, %v", what, resp.StatusCode, got, err)
+		}
+	}
+	login := func() {
+		t.Helper()
+		resp, err := http.Post(url+"/login/alice", "text/plain", strings.NewReader("alice-secret"))
+		check("login", resp, err, 200, "Logged in\n")
+	}
+	resp, err := http.Get(url + "/healthz")
+	check("while it serves", resp, err, 200, "OK\n")
+	health.Stop()
+	health.Stop() // again does nothing
+	resp, err = http.Get(url + "/healthz")
+	check("before it ends", resp, err, 503, "Service Unavailable\n")
+	login()
 }
