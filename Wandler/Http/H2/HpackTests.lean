@@ -135,7 +135,7 @@ theorem response_sends :
   ⟨_, Sends.responseWithoutContent (state := acknowledged) (stream := 1)
     (method := ascii "GET") (fields := c51Fields) (encoder := c51Table) rfl
     ⟨by decide, ⟨.ended (ascii "GET"), rfl, trivial, rfl⟩, by decide⟩ rfl c51_isFieldBlock
-    c51_isResponse,
+    (.inl (by decide)) c51_isResponse,
     rfl⟩
 
 /-! What the octets of each frame do. -/
@@ -434,6 +434,48 @@ def junk (received sent : Bytes) : Bool :=
 #guard junk (headers 1 false careful) (headers 1 false [field ":status" "103"])
 #guard junk (headers 1 false careful) (headers 1 false [field ":status" "100", field "a" "b"])
 #guard junk (headers 1 false careful) answer
+
+/-! Rules for the server that the client cannot see from one frame alone. -/
+
+/-- A request without content on each of these streams. -/
+def gets (streams : List Nat) : Bytes :=
+  streams.flatMap fun stream => headers stream true (asks "GET" "/" (some "example.org") [])
+
+/-- The header section of a response whose content has five octets, and content of it. -/
+def fiveOctets : Bytes := headers 1 false (responseSection ⟨200, [], ascii "hello"⟩)
+def someOf (data : String) : Bytes := (Frame.data 1 false (ascii data) none).encode
+
+-- 8.1.1: content, as long as the whole can still be a response (`Sends.content`).
+#guard !junk (gets [1]) (fiveOctets ++ someOf "hel" ++ someOf "lo" ++ someOf "")
+#guard junk (gets [1]) (fiveOctets ++ someOf "hel" ++ someOf "lo!")
+-- 8.7: REFUSED_STREAM, and GOAWAY without the stream, only before the response has begun.
+#guard !junk (gets [1]) (Frame.rstStream 1 7).encode
+#guard junk (gets [1]) (fiveOctets ++ (Frame.rstStream 1 7).encode)
+#guard !junk (gets [1]) (fiveOctets ++ (Frame.rstStream 1 2).encode)
+#guard !junk (gets [1, 3]) (fiveOctets ++ (Frame.goaway 1 0 []).encode)
+#guard junk (gets [1, 3]) (fiveOctets ++ (Frame.goaway 0 0 []).encode)
+-- 6.9.1: the window of the client has at most 2^31-1 octets. It starts with 65535, and the content of
+-- the client makes it smaller.
+#guard !junk [] (Frame.windowUpdate 0 (2 ^ 31 - 65536)).encode
+#guard junk [] (Frame.windowUpdate 0 (2 ^ 31 - 65535)).encode
+#guard !junk (headers 1 false post ++ content true "hi") (Frame.windowUpdate 0 (2 ^ 31 - 65534)).encode
+#guard junk (headers 1 false post ++ content true "hi") (Frame.windowUpdate 0 (2 ^ 31 - 65533)).encode
+
+-- 4.3.1: a response enters a field into the table, and the next one refers to it. In between the
+-- server acknowledges that the client has made the table smaller and larger again. Then the block has
+-- to begin with the smaller size (RFC 7541, 4.2).
+def lowered (between : Bytes) (block : Bytes) : Bool :=
+  let sized (size : Nat) := (Frame.settings [(0x01, size)]).encode
+  let response (stream : Nat) (block : Bytes) := (Frame.headers stream true true none block none).encode
+  junk (gets [1, 3] ++ sized 0 ++ sized 4096)
+    (Frame.settingsAck.encode ++ response 1 (hex "88 40 01 61 01 62") ++ between ++ response 3 block)
+#guard !lowered [] (hex "88 be")
+#guard lowered (Frame.settingsAck.encode ++ Frame.settingsAck.encode) (hex "88 be")
+#guard lowered (Frame.settingsAck.encode ++ Frame.settingsAck.encode) (hex "88")
+#guard !lowered (Frame.settingsAck.encode ++ Frame.settingsAck.encode) (hex "20 3f e1 1f 88")
+-- A block that begins with the size 0 is right in every case: so does `Hpack.encode`.
+#guard !lowered (Frame.settingsAck.encode ++ Frame.settingsAck.encode)
+  (Hpack.encode (responseSection ⟨204, [], []⟩))
 
 def ok (body : String) : List Field :=
   responseSection ⟨200, [], ascii body⟩

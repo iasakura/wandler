@@ -41,10 +41,12 @@ structure Kept where
   credit : Nat
   /-- How many octets of DATA the server has sent. -/
   sent : Nat
+  /-- How many octets of DATA the server has read, and not let the client send again. -/
+  consumed : Nat
   progress : Progress
 
 /-- A stream that the client has just opened. -/
-def Kept.new (stream : Nat) (progress : Progress) : Kept := ⟨stream, 0, 0, progress⟩
+def Kept.new (stream : Nat) (progress : Progress) : Kept := ⟨stream, 0, 0, 0, progress⟩
 
 /-- What the server keeps of a connection. -/
 structure Serial (Table : Type) where
@@ -56,6 +58,9 @@ structure Serial (Table : Type) where
   last : Nat
   /-- How many octets of DATA the server may send on the connection. -/
   window : Nat
+  /-- How many octets of DATA the server has read on the connection, and not let the client send again.
+  It is negative if the server lets the client send them before the step that reads them. -/
+  consumed : Int
   /-- SETTINGS_INITIAL_WINDOW_SIZE of the client. -/
   initial : Nat
   /-- SETTINGS_MAX_FRAME_SIZE of the client. -/
@@ -64,7 +69,7 @@ structure Serial (Table : Type) where
 
 /-- A new connection. -/
 def Serial.new (hpack : Compression) : Serial hpack.Table :=
-  ⟨false, hpack.initial, 0, 65535, 65535, 16384, []⟩
+  ⟨false, hpack.initial, 0, 65535, 0, 65535, 16384, []⟩
 
 variable {Table : Type}
 
@@ -88,6 +93,8 @@ structure Kept.Agrees (state : State Table) (kept : Kept) : Prop where
   opened : ¬ state.client.Idle kept.stream
   credit : kept.credit ≤ state.client.streamCredit kept.stream
   sent : state.server.streamSent kept.stream = kept.sent
+  /-- 6.9: the server lets the client send as many octets again as it has read. -/
+  granted : state.server.granted kept.stream + kept.consumed ≤ state.client.received kept.stream
   progress : kept.progress.Agrees state kept.stream
 
 /-- What the server keeps of a connection is right, but for the streams. -/
@@ -101,12 +108,17 @@ structure Serial.AgreesWithout (state : State Table) (serial : Serial Table) : P
   continued : ∀ stream ∈ state.server.continued, stream ≤ serial.last
   unopened : ∀ stream, serial.last < stream →
     state.server.responses stream = .none ∧ state.server.streamSent stream = 0
+  /-- 8.7: GOAWAY with `last` is right. -/
+  lastResponse : state.server.lastResponse ≤ serial.last
+  ungranted : ∀ stream, serial.last < stream → state.server.granted stream = 0
   /-- 6.5.3: the server acknowledges settings as soon as it has read them. -/
   acknowledged : state.server.acknowledged = state.client.settings.length
   initial : (state.client.settings.getLastD {}).initialWindowSize = serial.initial
   maxFrame : (state.client.settings.getLastD {}).maxFrameSize = serial.maxFrame
   /-- The server may take the window for smaller than it is. -/
   window : (serial.window : Int) ≤ state.window
+  /-- 6.9: the server lets the client send as many octets again as it has read. -/
+  granted : (state.server.granted 0 : Int) + serial.consumed ≤ state.client.received 0
   /-- 6.7: the server answers a PING frame as soon as it has read it. -/
   answered : ∀ data, state.server.answered.count data ≤ state.client.pings.count data
   /-- 4.1, 6.5.2, 6.9.1: streams and windows have 31 bits. -/
@@ -130,10 +142,12 @@ structure Elsewhere (stream : Nat) (before after : State Table) : Prop where
     after.client.requests other = before.client.requests other
   credit : ∀ other, other ≠ stream →
     before.client.streamCredit other ≤ after.client.streamCredit other
+  received : ∀ other, before.client.received other ≤ after.client.received other
   responses : ∀ other, other ≠ stream →
     after.server.responses other = before.server.responses other
   sent : ∀ other, other ≠ stream →
     after.server.streamSent other = before.server.streamSent other
+  granted : ∀ other, other ≠ stream → after.server.granted other = before.server.granted other
   ignores : ∀ other, other ≠ stream → after.server.Ignores other → before.server.Ignores other
 
 theorem Kept.Agrees.elsewhere {before after : State Table} {kept : Kept} {stream : Nat}
@@ -144,6 +158,9 @@ theorem Kept.Agrees.elsewhere {before after : State Table} {kept : Kept} {stream
     exact not_idle_iff.2 ⟨client, fun above => below (Nat.lt_of_le_of_lt same.last above)⟩
   credit := Nat.le_trans agrees.credit (same.credit _ other)
   sent := (same.sent _ other).trans agrees.sent
+  granted := by
+    rw [same.granted _ other]
+    exact Nat.le_trans agrees.granted (same.received _)
   progress := by
     have progress := agrees.progress
     have heard := mt (same.ignores _ other)
@@ -285,9 +302,11 @@ theorem elsewhere_client {stream : Nat} {state : State Table} {client : ClientSi
     (last : state.client.lastStream ≤ client.lastStream)
     (requests : ∀ other, other ≠ stream → client.requests other = state.client.requests other)
     (credit : ∀ other, other ≠ stream →
-      state.client.streamCredit other ≤ client.streamCredit other) :
+      state.client.streamCredit other ≤ client.streamCredit other)
+    (received : ∀ other, state.client.received other ≤ client.received other := by
+      exact fun _ => Nat.le_refl _) :
     Elsewhere stream state { state with client } :=
-  ⟨last, requests, credit, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id⟩
+  ⟨last, requests, credit, received, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id⟩
 
 theorem requests_setRequest (client : ClientSide Table) (stream : Nat) (request : RequestState) :
     (client.setRequest stream request).requests stream = some request := by
@@ -369,8 +388,8 @@ theorem Serial.Agrees.settings {state : State hpack.Table} {serial : Serial hpac
     rw [isNext]
   · simp [agrees.acknowledged]
   · refine agrees.others (stream := 0) rfl ?_ agrees.ne_zero
-      ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ _ => rfl, fun _ _ => rfl,
-        fun _ _ => id⟩
+      ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _,
+        fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id⟩
     exact
       { agrees.toAgreesWithout with
         started := rfl
@@ -432,29 +451,36 @@ theorem Serial.Agrees.at {state : State Table} {serial : Serial Table} {front ba
     kept.Agrees state :=
   agrees.streams kept (by rw [isAt]; simp)
 
-/-- What a step of the client about a stream changes: the table, and what it says of this stream. -/
+/-- What a step of the client about a stream changes: the table, and what it says of this stream. Octets
+of DATA count for the connection too. -/
 structure AboutStream (stream : Nat) (decoder : Table) (before after : ClientSide Table) :
     Prop where
   same : after = { before with
-    decoder, requests := after.requests, streamCredit := after.streamCredit }
+    decoder, requests := after.requests, streamCredit := after.streamCredit
+    received := after.received }
   requests : ∀ other, other ≠ stream → after.requests other = before.requests other
   credit : ∀ other, other ≠ stream → before.streamCredit other ≤ after.streamCredit other
+  received : ∀ other, before.received other ≤ after.received other
 
 theorem AboutStream.without {stream : Nat} {decoder : Table} {state : State Table}
     {client : ClientSide Table} {serial : Serial Table}
     (about : AboutStream stream decoder state.client client)
     (agrees : serial.AgreesWithout state) (streams : List Kept) :
     { serial with decoder, streams }.AgreesWithout { state with client } := by
+  have received := about.received 0
+  have granted := agrees.granted
   rw [about.same]
   exact
     { agrees with
       decoder := rfl
-      window := agrees.window }
+      window := agrees.window
+      granted := by dsimp only; omega }
 
 theorem AboutStream.elsewhere {stream : Nat} {decoder : Table} {state : State Table}
     {client : ClientSide Table} (about : AboutStream stream decoder state.client client) :
     Elsewhere stream state { state with client } :=
   elsewhere_client (by rw [about.same]; exact Nat.le_refl _) about.requests about.credit
+    about.received
 
 /-- A stream that the client has opened stays so. -/
 theorem AboutStream.opened {stream : Nat} {decoder : Table} {before after : ClientSide Table}
@@ -466,11 +492,47 @@ theorem aboutStream_setRequest (client : ClientSide Table) (stream : Nat) (decod
     (request : RequestState) :
     AboutStream stream decoder client ({ client with decoder }.setRequest stream request) :=
   ⟨rfl, fun _ ne => requests_setRequest_ne { client with decoder } request ne,
-    fun _ _ => Nat.le_refl _⟩
+    fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 
 theorem aboutStream_decoder (client : ClientSide Table) (stream : Nat) (decoder : Table) :
     AboutStream stream decoder client { client with decoder } :=
-  ⟨rfl, fun _ _ => rfl, fun _ _ => Nat.le_refl _⟩
+  ⟨rfl, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
+
+/-- 6.1: a DATA frame whose content is discarded. -/
+theorem aboutStream_takes (client : ClientSide Table) (stream length : Nat) :
+    AboutStream stream client.decoder client (client.takes stream length) :=
+  ⟨rfl, fun _ _ => rfl, fun _ _ => Nat.le_refl _, client.takes_received stream length⟩
+
+/-- 6.1: a DATA frame of a request that is arriving. -/
+theorem aboutStream_content (client : ClientSide Table) (stream length : Nat)
+    (request : RequestState) :
+    AboutStream stream client.decoder client
+      ((client.takes stream length).setRequest stream request) :=
+  ⟨rfl, fun _ ne => requests_setRequest_ne (client.takes stream length) request ne,
+    fun _ _ => Nat.le_refl _, client.takes_received stream length⟩
+
+/-- 6.9: the server has read a DATA frame whose payload has `length` octets. -/
+abbrev Serial.reads (serial : Serial Table) (length : Nat) : Serial Table :=
+  { serial with consumed := serial.consumed + length }
+
+/-- A DATA frame counts for the connection, whatever becomes of its content. -/
+theorem AboutStream.reads {stream length : Nat} {state : State Table} {client : ClientSide Table}
+    {serial : Serial Table} (about : AboutStream stream state.client.decoder state.client client)
+    (received : client.received = (state.client.takes stream length).received)
+    (agrees : serial.AgreesWithout state) (streams : List Kept) :
+    ((serial.reads length).keep streams).AgreesWithout { state with client } := by
+  have without := about.without agrees streams
+  rw [agrees.decoder] at without
+  exact
+    { without with
+      window := without.window
+      granted := by
+        have granted := agrees.granted
+        have counted : client.received 0 = state.client.received 0 + length := by
+          rw [received]; rfl
+        dsimp only [Serial.keep, Serial.reads]
+        rw [counted]
+        omega }
 
 /-- 6.9: a WINDOW_UPDATE frame for a stream that the server keeps. -/
 theorem Serial.Agrees.streamWindow {state : State hpack.Table} {serial : Serial hpack.Table}
@@ -485,7 +547,7 @@ theorem Serial.Agrees.streamWindow {state : State hpack.Table} {serial : Serial 
       streamCredit := fun other =>
         if other = kept.stream then state.client.streamCredit other + increment
         else state.client.streamCredit other } :=
-    ⟨rfl, fun _ _ => rfl, fun _ ne => by simp [ne]⟩
+    ⟨rfl, fun _ _ => rfl, fun _ ne => by simp [ne], fun _ => Nat.le_refl _⟩
   refine ⟨_, ?_, agrees.update isAt rfl ?_ rfl about.elsewhere ?_⟩
   · unfold receive
     rw [ite_eq_right (by rw [agrees.started, started]; simp)]
@@ -494,7 +556,7 @@ theorem Serial.Agrees.streamWindow {state : State hpack.Table} {serial : Serial 
     rw [ite_eq_right right.ne_zero, ite_eq_right right.opened]
   · have := about.without agrees.toAgreesWithout (front ++ { kept with credit } :: back)
     rwa [agrees.decoder] at this
-  · refine ⟨right.opened, ?_, right.sent, right.progress⟩
+  · refine ⟨right.opened, ?_, right.sent, right.granted, right.progress⟩
     have := right.credit
     simp only [↓reduceIte]
     omega
@@ -510,7 +572,7 @@ theorem Serial.Agrees.windowElsewhere {state : State hpack.Table} {serial : Seri
       streamCredit := fun other =>
         if other = stream then state.client.streamCredit other + increment
         else state.client.streamCredit other } :=
-    ⟨rfl, fun _ _ => rfl, fun _ ne => by simp [ne]⟩
+    ⟨rfl, fun _ _ => rfl, fun _ ne => by simp [ne], fun _ => Nat.le_refl _⟩
   refine ⟨_, ?_, agrees.others rfl ?_ absent about.elsewhere⟩
   · unfold receive
     rw [ite_eq_right (by rw [agrees.started, started]; simp)]
@@ -557,7 +619,8 @@ theorem Serial.Agrees.resetByClient {state : State hpack.Table} {serial : Serial
       Nat.le_trans right.credit (by
         unfold receiveReset at resets
         rw [ite_eq_right right.opened] at resets
-        split at resets <;> (cases resets; exact Nat.le_refl _)), right.sent, known right.known⟩
+        split at resets <;> (cases resets; exact Nat.le_refl _)), right.sent,
+      Nat.le_trans right.granted (about.received _), known right.known⟩
 
 /-- 6.4: a RST_STREAM frame for a stream that the server does not keep. -/
 theorem Serial.Agrees.resetElsewhere {state : State hpack.Table} {serial : Serial hpack.Table}
@@ -643,6 +706,9 @@ theorem Serial.Agrees.opens (unique : hpack.Unique) {state : State hpack.Table}
       (by rw [agrees.last]; exact Nat.le_of_lt isNew)
       (fun other ne => requests_setRequest_ne _ request ne) fun _ _ => Nat.le_refl _)
       ⟨not_idle_iff.2 ⟨byClient, Nat.lt_irrefl _⟩, Nat.zero_le _, zero,
+        by
+          show state.server.granted stream + 0 ≤ _
+          rw [agrees.ungranted stream isNew]; exact Nat.zero_le _,
         right ⟨_, state.server⟩ (requests_setRequest _ _ _) rfl⟩
     exact
       { agrees.toAgreesWithout with
@@ -652,6 +718,8 @@ theorem Serial.Agrees.opens (unique : hpack.Unique) {state : State hpack.Table}
         continued := fun other mem =>
           Nat.le_trans (agrees.continued other mem) (Nat.le_of_lt isNew)
         unopened := fun other above => agrees.unopened other (Nat.lt_trans isNew above)
+        lastResponse := Nat.le_trans agrees.lastResponse (Nat.le_of_lt isNew)
+        ungranted := fun other above => agrees.ungranted other (Nat.lt_trans isNew above)
         bounds := ⟨small, agrees.bounds.2⟩ }
   have reads : receive limits hpack state (.block stream endStream block) =
       receiveBlock limits hpack state stream endStream block := by
@@ -714,7 +782,7 @@ theorem Serial.Agrees.section (unique : hpack.Unique) {state : State hpack.Table
             state.server⟩ := fun request => by
     have about := aboutStream_setRequest state.client kept.stream decoder (.arrived request)
     exact agrees.update isAt rfl (about.without agrees.toAgreesWithout _) rfl about.elsewhere
-      ⟨about.opened right.opened, right.credit, right.sent,
+      ⟨about.opened right.opened, right.credit, right.sent, right.granted,
         requests_setRequest _ _ _, none, heard⟩
   obtain ⟨client, below⟩ := not_idle_iff.1 right.opened
   have reads : receive limits hpack state (.block kept.stream endStream block) =
@@ -747,7 +815,8 @@ theorem Serial.Agrees.content {state : State hpack.Table}
     ∃ client, receive limits hpack state (.frame (.data kept.stream endStream data padding)) =
         .next client ((withData limits fields content endStream data).request.map
           (kept.stream, ·)) ∧
-      (serial.keep (front ++ { kept with
+      ((serial.reads (dataLength data padding)).keep (front ++ { kept with
+        consumed := kept.consumed + dataLength data padding
         progress := withData limits fields content endStream data } :: back)).Agrees
           { state with client } := by
   have right := agrees.at isAt
@@ -757,19 +826,22 @@ theorem Serial.Agrees.content {state : State hpack.Table}
   have keeps : ∀ (request : RequestState) (progress : Progress),
       (∀ state' : State hpack.Table, state'.client.requests kept.stream = some request →
         state'.server = state.server → progress.Agrees state' kept.stream) →
-      (serial.keep (front ++ { kept with progress } :: back)).Agrees
-        { state with client := state.client.setRequest kept.stream request } := by
+      ((serial.reads (dataLength data padding)).keep (front ++ { kept with
+        consumed := kept.consumed + dataLength data padding, progress } :: back)).Agrees
+        ⟨(state.client.takes kept.stream (dataLength data padding)).setRequest kept.stream request,
+          state.server⟩ := by
     intro request progress isRight
-    have about := aboutStream_setRequest state.client kept.stream state.client.decoder request
-    have without := about.without agrees.toAgreesWithout (front ++ { kept with progress } :: back)
-    rw [agrees.decoder] at without
-    rw [show { state.client with decoder := serial.decoder } = state.client by
-      rw [← agrees.decoder]] at without
-    exact agrees.update isAt rfl without rfl about.elsewhere
-      ⟨about.opened right.opened, right.credit, right.sent,
+    have about := aboutStream_content state.client kept.stream (dataLength data padding) request
+    exact agrees.update isAt rfl (about.reads rfl agrees.toAgreesWithout _) rfl about.elsewhere
+      ⟨about.opened right.opened, right.credit, right.sent, by
+        have := right.granted
+        show _ ≤ if kept.stream = 0 ∨ kept.stream = kept.stream then _ else _
+        rw [ite_eq_left (.inr rfl)]
+        dsimp only
+        omega,
         isRight ⟨_, state.server⟩ (requests_setRequest _ _ _) rfl⟩
   have reads : receive limits hpack state (.frame (.data kept.stream endStream data padding)) =
-      receiveData limits state kept.stream endStream data := by
+      receiveData limits state kept.stream endStream data (dataLength data padding) := by
     unfold receive
     rw [ite_eq_right (by rw [agrees.started, started]; simp)]
     rfl
@@ -814,7 +886,8 @@ theorem Serial.Agrees.pastSection (unique : hpack.Unique) {state : State hpack.T
       kept.progress.Agrees { state with client } kept.stream →
       { serial with decoder }.Agrees { state with client } := fun client about credit isRight =>
     agrees.update isAt isAt (about.without agrees.toAgreesWithout _) rfl about.elsewhere
-      ⟨about.opened right.opened, by rw [credit]; exact right.credit, right.sent, isRight⟩
+      ⟨about.opened right.opened, by rw [credit]; exact right.credit, right.sent,
+        Nat.le_trans right.granted (about.received _), isRight⟩
   have reads : receive limits hpack state (.block kept.stream endStream block) =
       receiveBlock limits hpack state kept.stream endStream block := by
     unfold receive
@@ -846,7 +919,8 @@ theorem Serial.Agrees.pastSection (unique : hpack.Unique) {state : State hpack.T
     | ended | refused | failed =>
       exact ⟨_, _, rfl, keeps _ (aboutStream_decoder _ _ _) rfl ⟨_, isRequest⟩⟩
 
-/-- 6.1: content on a stream whose message the server does not read any more. It changes nothing. -/
+/-- 6.1: content on a stream whose message the server does not read any more. It only counts for the
+window of the connection. -/
 theorem Serial.Agrees.pastContent {state : State hpack.Table}
     {serial : Serial hpack.Table} {front back : List Kept} {kept : Kept}
     (agrees : serial.Agrees state) (started : serial.started = true)
@@ -854,22 +928,21 @@ theorem Serial.Agrees.pastContent {state : State hpack.Table}
     (endStream : Bool) (data : Bytes) (padding : Option Bytes) :
     ∃ client arrived, receive limits hpack state
         (.frame (.data kept.stream endStream data padding)) = .next client arrived ∧
-      serial.Agrees { state with client } := by
+      (serial.reads (dataLength data padding)).Agrees { state with client } := by
   have right := agrees.at isAt
   have progress := right.progress
-  have keeps : ∀ request, kept.progress.Agrees
-      ⟨state.client.setRequest kept.stream request, state.server⟩ kept.stream →
-      serial.Agrees { state with client := state.client.setRequest kept.stream request } := by
-    intro request isRight
-    have about := aboutStream_setRequest state.client kept.stream state.client.decoder request
-    have without := about.without agrees.toAgreesWithout serial.streams
-    rw [agrees.decoder] at without
-    rw [show { state.client with decoder := serial.decoder } = state.client by
-      rw [← agrees.decoder]] at without
-    exact agrees.update isAt isAt without rfl about.elsewhere
-      ⟨about.opened right.opened, right.credit, right.sent, isRight⟩
+  have keeps : ∀ client, AboutStream kept.stream state.client.decoder state.client client →
+      client.received =
+        (state.client.takes kept.stream (dataLength data padding)).received →
+      client.streamCredit = state.client.streamCredit →
+      kept.progress.Agrees { state with client } kept.stream →
+      (serial.reads (dataLength data padding)).Agrees { state with client } :=
+    fun client about received credit isRight =>
+      agrees.update isAt isAt (about.reads received agrees.toAgreesWithout serial.streams) rfl
+        about.elsewhere ⟨about.opened right.opened, by rw [credit]; exact right.credit, right.sent,
+          Nat.le_trans right.granted (about.received _), isRight⟩
   have reads : receive limits hpack state (.frame (.data kept.stream endStream data padding)) =
-      receiveData limits state kept.stream endStream data := by
+      receiveData limits state kept.stream endStream data (dataLength data padding) := by
     unfold receive
     rw [ite_eq_right (by rw [agrees.started, started]; simp)]
     rfl
@@ -881,7 +954,8 @@ theorem Serial.Agrees.pastContent {state : State hpack.Table}
   | receiving | arrived => exact past.elim
   | sending request response rest =>
     rw [progress.1]
-    cases request <;> exact ⟨_, _, rfl, agrees⟩
+    cases request <;>
+      exact ⟨_, _, rfl, keeps _ (aboutStream_takes _ _ _) rfl rfl progress⟩
   | discarding =>
     obtain ⟨request, isRequest⟩ := progress
     rw [isRequest]
@@ -889,11 +963,15 @@ theorem Serial.Agrees.pastContent {state : State hpack.Table}
     | started fields content =>
       dsimp only
       split
-      · exact ⟨_, _, rfl, keeps _ ⟨_, requests_setRequest _ _ _⟩⟩
-      · split <;> exact ⟨_, _, rfl, keeps _ ⟨_, requests_setRequest _ _ _⟩⟩
-    | ended | refused | failed => exact ⟨_, _, rfl, agrees⟩
+      · exact ⟨_, _, rfl, keeps _ (aboutStream_content _ _ _ _) rfl rfl
+          ⟨_, requests_setRequest _ _ _⟩⟩
+      · split <;> exact ⟨_, _, rfl, keeps _ (aboutStream_content _ _ _ _) rfl rfl
+          ⟨_, requests_setRequest _ _ _⟩⟩
+    | ended | refused | failed =>
+      exact ⟨_, _, rfl, keeps _ (aboutStream_takes _ _ _) rfl rfl ⟨_, isRequest⟩⟩
 
-/-- 6.1: content on a stream that the server does not keep. It changes nothing. -/
+/-- 6.1: content on a stream that the server does not keep. It only counts for the window
+of the connection. -/
 theorem Serial.Agrees.contentElsewhere {state : State hpack.Table} {serial : Serial hpack.Table}
     (agrees : serial.Agrees state) (started : serial.started = true) {stream : Nat}
     (opened : byClient stream ∧ stream ≤ serial.last)
@@ -901,18 +979,15 @@ theorem Serial.Agrees.contentElsewhere {state : State hpack.Table} {serial : Ser
     (padding : Option Bytes) :
     ∃ client arrived, receive limits hpack state
         (.frame (.data stream endStream data padding)) = .next client arrived ∧
-      serial.Agrees { state with client } := by
-  have keeps : ∀ request, serial.Agrees
-      { state with client := state.client.setRequest stream request } := by
-    intro request
-    have about := aboutStream_setRequest state.client stream state.client.decoder request
-    have without := about.without agrees.toAgreesWithout serial.streams
-    rw [agrees.decoder] at without
-    rw [show { state.client with decoder := serial.decoder } = state.client by
-      rw [← agrees.decoder]] at without
-    exact agrees.others rfl without absent about.elsewhere
+      (serial.reads (dataLength data padding)).Agrees { state with client } := by
+  have keeps : ∀ client, AboutStream stream state.client.decoder state.client client →
+      client.received = (state.client.takes stream (dataLength data padding)).received →
+      (serial.reads (dataLength data padding)).Agrees { state with client } :=
+    fun client about received =>
+      agrees.others rfl (about.reads received agrees.toAgreesWithout serial.streams) absent
+        about.elsewhere
   have reads : receive limits hpack state (.frame (.data stream endStream data padding)) =
-      receiveData limits state stream endStream data := by
+      receiveData limits state stream endStream data (dataLength data padding) := by
     unfold receive
     rw [ite_eq_right (by rw [agrees.started, started]; simp)]
     rfl
@@ -921,9 +996,9 @@ theorem Serial.Agrees.contentElsewhere {state : State hpack.Table} {serial : Ser
   rw [ite_eq_right (not_idle_iff.2 ⟨opened.1, by rw [agrees.last]; exact Nat.not_lt.2 opened.2⟩)]
   split
   · split
-    · exact ⟨_, _, rfl, keeps _⟩
-    · split <;> exact ⟨_, _, rfl, keeps _⟩
-  · exact ⟨_, _, rfl, agrees⟩
+    · exact ⟨_, _, rfl, keeps _ (aboutStream_content _ _ _ _) rfl⟩
+    · split <;> exact ⟨_, _, rfl, keeps _ (aboutStream_content _ _ _ _) rfl⟩
+  · exact ⟨_, _, rfl, keeps _ (aboutStream_takes _ _ _) rfl⟩
 
 /-! ## Errors of a stream -/
 
@@ -948,7 +1023,7 @@ theorem Serial.Agrees.fail {state : State hpack.Table} {serial : Serial hpack.Ta
   rw [agrees.decoder] at without
   obtain ⟨request, isRequest⟩ := right.known
   refine agrees.update isAt rfl without rfl about.elsewhere
-    ⟨about.opened right.opened, ?_, right.sent, ?_⟩
+    ⟨about.opened right.opened, ?_, right.sent, Nat.le_trans right.granted (about.received _), ?_⟩
   · refine Nat.le_trans right.credit ?_
     unfold ClientSide.failStream
     split <;> exact Nat.le_refl _

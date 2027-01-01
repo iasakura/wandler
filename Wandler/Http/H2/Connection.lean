@@ -45,12 +45,16 @@ namespace Wandler.H2
 
 /-- Header compression. `IsFieldBlock limit before block fields after`: `block` is an encoding of
 `fields` for a receiver whose table is `before`, which may be as large as `limit`, and the table is
-`after` once the block is read (RFC 7541). -/
+`after` once the block is read (RFC 7541).
+
+`Signals lowest before block`: if the table `before` may be larger than `lowest`, the block begins by
+making it at most as large. -/
 structure Compression where
   Table : Type
   /-- 4.3.1: the table when a connection is established. -/
   initial : Table
   IsFieldBlock : (limit : Nat) → Table → Bytes → List Field → Table → Prop
+  Signals : (lowest : Nat) → Table → Bytes → Prop
 
 /-! ## Settings -/
 
@@ -228,6 +232,10 @@ structure ClientSide (Table : Type) where
   credit : Nat := 0
   /-- 6.9.1: the same for each stream. -/
   streamCredit : Nat → Nat := fun _ => 0
+  /-- 6.9.1: how many octets of DATA frames the client has sent on each stream, and on the
+  connection, which is the stream 0. A frame that is too large (4.2) is not counted, so the server may
+  let the client send a little less than the RFC allows (`Sends.windowUpdate`). -/
+  received : Nat → Nat := fun _ => 0
   /-- 6.7: the opaque data of the PING frames of the client, the oldest first. -/
   pings : List Bytes := []
 
@@ -239,14 +247,22 @@ structure ServerSide (Table : Type) where
   encoder : Table
   /-- 6.5.3: how many SETTINGS frames of the client the server has acknowledged. -/
   acknowledged : Nat := 0
+  /-- 4.3.1: the smallest SETTINGS_HEADER_TABLE_SIZE of the client that has bound the server since its
+  last field block. Of several values in one SETTINGS frame, only the last binds the server. -/
+  lowestTable : Nat := 4096
   /-- 8.1: the response of every stream. -/
   responses : Nat → ResponseState := fun _ => .none
+  /-- 8.7: the greatest stream whose response has begun to leave. -/
+  lastResponse : Nat := 0
   /-- 8.1: the streams on which the server has sent 100 Continue. -/
   continued : List Nat := []
   /-- 6.9.1: how many octets of DATA frames the server has sent on the connection. -/
   sent : Nat := 0
   /-- 6.9.1: the same for each stream. -/
   streamSent : Nat → Nat := fun _ => 0
+  /-- 6.9.1: the sums of the increments of the server's WINDOW_UPDATE frames, for each stream, and for
+  the connection, which is the stream 0. -/
+  granted : Nat → Nat := fun _ => 0
   /-- 6.7: the opaque data of the PING frames that the server has answered. -/
   answered : List Bytes := []
   /-- 5.1: the streams that the server has reset. -/
@@ -273,7 +289,25 @@ def ClientSide.setRequest (client : ClientSide Table) (stream : Nat) (request : 
 def ServerSide.setResponse (server : ServerSide Table) (stream : Nat)
     (response : ResponseState) : ServerSide Table :=
   { server with
-    responses := fun other => if other = stream then response else server.responses other }
+    responses := fun other => if other = stream then response else server.responses other
+    lastResponse := max server.lastResponse stream }
+
+/-- 6.1, 6.9.1: "The entire DATA frame payload is included in flow control, including the Pad
+Length and Padding fields if present." -/
+def dataLength (data : Bytes) (padding : Option Bytes) : Nat :=
+  data.length + match padding with
+    | none => 0
+    | some padding => 1 + padding.length
+
+/-- 6.9.1: a DATA frame on the stream whose payload has `length` octets has arrived. It counts for the
+window of the stream and for that of the connection, also if its content is discarded. 6.9: "A
+receiver that receives a flow-controlled frame MUST always account for its contribution against the
+connection flow-control window". -/
+def ClientSide.takes (client : ClientSide Table) (stream length : Nat) : ClientSide Table :=
+  { client with
+    received := fun other =>
+      if other = 0 ∨ other = stream then client.received other + length
+      else client.received other }
 
 /-- 5.1.1: "Streams initiated by a client MUST use odd-numbered stream identifiers; those initiated
 by the server MUST use even-numbered stream identifiers." -/
@@ -526,7 +560,8 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       {padding : Option Bytes} :
       state.client.started = true → ¬ state.client.Idle stream →
       (∀ fields content, state.client.requests stream ≠ some (.started fields content)) →
-      Receives state (.frame (.data stream endStream data padding)) (.next state.client none)
+      Receives state (.frame (.data stream endStream data padding))
+        (.next (state.client.takes stream (dataLength data padding)) none)
   /-- 6.1, 8.1: "zero or more DATA frames containing the message content". It is within the limits
   so far. -/
   | content {state : State hpack.Table} {stream : Nat} {data : Bytes}
@@ -535,7 +570,10 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       state.client.requests stream = some (.started fields content) →
       (content ++ data).length ≤ limits.body →
       Receives state (.frame (.data stream false data padding))
-        (.next (state.client.setRequest stream (.started fields (content ++ data))) none)
+        (.next
+          ((state.client.takes stream (dataLength data padding)).setRequest stream
+            (.started fields (content ++ data)))
+          none)
   /-- RFC 9110, 15.5.14: "The 413 (Content Too Large) status code indicates that the server is
   refusing to process a request because the request content is larger than the server is willing or
   able to process." The message is refused before it ends, as in `opensTooLong`. -/
@@ -545,7 +583,8 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       state.client.requests stream = some (.started fields content) →
       limits.body < (content ++ data).length →
       Receives state (.frame (.data stream false data padding))
-        (.next (state.client.setRequest stream .refused)
+        (.next
+          ((state.client.takes stream (dataLength data padding)).setRequest stream .refused)
           (state.server.hears stream (.error .bodyTooLong)))
   /-- 8.1: "The request ends with a frame with the END_STREAM flag set". If the fields and the
   content are no request that Wandler serves, the message is refused. -/
@@ -556,7 +595,9 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       state.client.requests stream = some (.started fields content) →
       Arrives limits fields (content ++ data) request →
       Receives state (.frame (.data stream true data padding))
-        (.next (state.client.setRequest stream (.arrived request))
+        (.next
+          ((state.client.takes stream (dataLength data padding)).setRequest stream
+            (.arrived request))
           (state.server.hears stream request))
   -- RST_STREAM
   /-- 6.4: "If a RST_STREAM frame identifying an idle stream is received, the recipient MUST treat
@@ -654,13 +695,6 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
 
 /-! ## What the server may send -/
 
-/-- 6.1, 6.9.1: "The entire DATA frame payload is included in flow control, including the Pad
-Length and Padding fields if present." -/
-def dataLength (data : Bytes) (padding : Option Bytes) : Nat :=
-  data.length + match padding with
-    | none => 0
-    | some padding => 1 + padding.length
-
 /-- What a piece of the server shows to the client of a response. -/
 inductive Part where
   /-- The header section has left: the status and the fields of the response. -/
@@ -708,8 +742,8 @@ structure State.MayContinue (state : State Table) (stream : Nat) : Prop where
 /-- Which pieces a server may send, and what they do: the next server's side, and the parts of
 responses that the piece shows to the client, each with its stream. It changes the server's side
 only. Of the client's side it reads what can only grow: that a request has arrived, or the start of
-one whose client may wait, a setting or a PING frame that has arrived, the windows that the client
-has opened.
+one whose client may wait, a setting, a PING frame or content that has arrived, the windows that the
+client has opened.
 
 Wandler's server sends less than the RFC allows: see the end of this file. -/
 inductive Sends : State hpack.Table → Piece → ServerSide hpack.Table → List (Nat × Part) → Prop
@@ -723,12 +757,17 @@ inductive Sends : State hpack.Table → Piece → ServerSide hpack.Table → Lis
       Sends state (.frame (.settings settings)) { state.server with started := true } []
   /-- 6.5.3: "Once all values have been processed, the recipient MUST immediately emit a SETTINGS
   frame with the ACK flag set." The oldest SETTINGS frame of the client that the server has not
-  acknowledged is acknowledged, and its values bind the server from now on (`State.peer`). -/
+  acknowledged is acknowledged, and its values bind the server from now on (`State.peer`). 4.3.1:
+  its next field block has to respect the smallest table that the client has asked for
+  (`ServerSide.lowestTable`), even if the client has made it larger again. -/
   | settingsAck {state : State hpack.Table} :
       state.server.started = true →
       state.server.acknowledged < state.client.settings.length →
       Sends state (.frame .settingsAck)
-        { state.server with acknowledged := state.server.acknowledged + 1 } []
+        { state.server with
+          acknowledged := state.server.acknowledged + 1
+          lowestTable := min state.server.lowestTable
+            (state.client.settings.getD state.server.acknowledged {}).headerTableSize } []
   /-- 8.1: "An interim response consists of a HEADERS frame (which might be followed by zero or more
   CONTINUATION frames) containing the control data and header section of an interim (1xx) HTTP
   response … A HEADERS frame with the END_STREAM flag set that carries an informational status code
@@ -737,19 +776,29 @@ inductive Sends : State hpack.Table → Piece → ServerSide hpack.Table → Lis
       state.server.started = true → state.MayContinue stream →
       hpack.IsFieldBlock state.peer.headerTableSize state.server.encoder block continueSection
         encoder →
+      hpack.Signals state.server.lowestTable state.server.encoder block →
       Sends state (.block stream false block)
-        { state.server with encoder, continued := stream :: state.server.continued } []
+        { state.server with
+          encoder
+          lowestTable := state.peer.headerTableSize
+          continued := stream :: state.server.continued } []
   /-- 8.1: "one HEADERS frame (followed by zero or more CONTINUATION frames) containing the header
   section". Content follows, and with some content the fields are a response. 4.3.1: the table of
-  the encoder is at most as large as the client's SETTINGS_HEADER_TABLE_SIZE. -/
+  the encoder is at most as large as the client's SETTINGS_HEADER_TABLE_SIZE. "Once an endpoint
+  acknowledges a change to SETTINGS_HEADER_TABLE_SIZE that reduces the maximum below the current size
+  of the dynamic table, its HPACK encoder MUST start the next field block with a Dynamic Table Size
+  Update instruction that sets the dynamic table to a size that is less than or equal to the reduced
+  maximum". -/
   | responseHead {state : State hpack.Table} {stream : Nat} {method block : Bytes}
       {fields : List Field} {encoder : hpack.Table} {content : Bytes} {response : Response} :
       state.server.started = true →
       state.Answers stream method → state.server.responses stream = .none →
       hpack.IsFieldBlock state.peer.headerTableSize state.server.encoder block fields encoder →
+      hpack.Signals state.server.lowestTable state.server.encoder block →
       IsResponse method fields content response →
       Sends state (.block stream false block)
-        ({ state.server with encoder }.setResponse stream (.started fields []))
+        ({ state.server with encoder, lowestTable := state.peer.headerTableSize }.setResponse stream
+          (.started fields []))
         [(stream, .head response.status response.fields)]
   /-- 8.1: the same with END_STREAM: a response without content. -/
   | responseWithoutContent {state : State hpack.Table} {stream : Nat} {method block : Bytes}
@@ -757,20 +806,25 @@ inductive Sends : State hpack.Table → Piece → ServerSide hpack.Table → Lis
       state.server.started = true →
       state.Answers stream method → state.server.responses stream = .none →
       hpack.IsFieldBlock state.peer.headerTableSize state.server.encoder block fields encoder →
+      hpack.Signals state.server.lowestTable state.server.encoder block →
       IsResponse method fields [] response →
       Sends state (.block stream true block)
-        ({ state.server with encoder }.setResponse stream .ended)
+        ({ state.server with encoder, lowestTable := state.peer.headerTableSize }.setResponse stream
+          .ended)
         [(stream, .head response.status response.fields), (stream, .ended response)]
   /-- 6.1, 6.9.1: "The sender MUST NOT send a flow-controlled frame with a length that exceeds the
   space available in either of the flow-control windows advertised by the receiver." "After
   sending a flow-controlled frame, the sender reduces the space available in both windows by the
-  length of the transmitted frame." -/
+  length of the transmitted frame." 8.1.1: with the content that has left and some more, the fields
+  are still a response. So there is no content in the response to HEAD, and none beyond
+  `content-length`. -/
   | content {state : State hpack.Table} {stream : Nat} {method data : Bytes}
-      {padding : Option Bytes} {fields : List Field} {content : Bytes} :
+      {padding : Option Bytes} {fields : List Field} {content more : Bytes} {response : Response} :
       state.server.started = true →
       state.Answers stream method → state.server.responses stream = .started fields content →
       (dataLength data padding : Int) ≤ state.streamWindow stream →
       (dataLength data padding : Int) ≤ state.window →
+      IsResponse method fields (content ++ data ++ more) response →
       Sends state (.frame (.data stream false data padding))
         ({ state.server with
             sent := state.server.sent + dataLength data padding
@@ -798,9 +852,11 @@ inductive Sends : State hpack.Table → Piece → ServerSide hpack.Table → Lis
         (dataPart stream data ++ [(stream, .ended response)])
   /-- 6.4: "RST_STREAM frames MUST NOT be sent for a stream in the "idle" state." The server does
   not answer the stream any more, and a request that arrives on it later does not arrive
-  (`ServerSide.hears`). -/
+  (`ServerSide.hears`). 8.7: REFUSED_STREAM means "that the stream is being closed prior to any
+  processing having occurred", so the server does not say it of a stream whose response has begun. -/
   | reset {state : State hpack.Table} {stream code : Nat} :
       state.server.started = true → ¬ state.client.Idle stream →
+      (code = ErrorCode.refusedStream.toNat → state.server.responses stream = .none) →
       Sends state (.frame (.rstStream stream code))
         { state.server with reset := stream :: state.server.reset } []
   /-- 6.7: "An endpoint MUST set this flag in PING responses", which have "an identical frame
@@ -812,15 +868,26 @@ inductive Sends : State hpack.Table → Piece → ServerSide hpack.Table → Lis
         { state.server with answered := data :: state.server.answered } []
   /-- 6.8: "Endpoints MUST NOT increase the value they send in the last stream identifier". The
   server does not answer the streams above the last stream any more: it has said that it does not
-  process them (8.7). -/
+  process them (8.7: "Requests on streams with higher numbers are therefore guaranteed to be safe to
+  retry"). So no response has begun on any of them. -/
   | goaway {state : State hpack.Table} {lastStream code : Nat} {debug : Bytes} :
       state.server.started = true → (∀ before ∈ state.server.goaway, lastStream ≤ before) →
+      state.server.lastResponse ≤ lastStream →
       Sends state (.frame (.goaway lastStream code debug))
         { state.server with goaway := some lastStream } []
-  /-- 6.9: the server lets the client send more content. 5.1: not on an idle stream. -/
+  /-- 6.9: the server lets the client send more content. 5.1: not on an idle stream. 6.9.1: "A sender
+  MUST NOT allow a flow-control window to exceed 2^31-1 octets." So the window is at most as large
+  when the client has the frame: it starts with 65535 octets, and the client has sent at least what
+  has arrived. -/
   | windowUpdate {state : State hpack.Table} {stream increment : Nat} :
       state.server.started = true → stream = 0 ∨ ¬ state.client.Idle stream →
-      Sends state (.frame (.windowUpdate stream increment)) state.server []
+      (serverSettings.initialWindowSize + state.server.granted stream + increment : Int) ≤
+        maxWindow + state.client.received stream →
+      Sends state (.frame (.windowUpdate stream increment))
+        { state.server with
+          granted := fun other =>
+            if other = stream then state.server.granted other + increment
+            else state.server.granted other } []
 
 /-- 4.2: "The size of a frame payload is limited by the maximum size that a receiver advertises in
 the SETTINGS_MAX_FRAME_SIZE setting." 6: the frame has octets (`Frame.Sendable`). -/
@@ -831,7 +898,7 @@ def MaySend (state : State Table) (frame : Frame) : Prop :=
 
 A server learns of a frame of the client some time after its octets have arrived. These rules
 are about the octets, so they cannot ask of the server what it can only do once it has read the
-frame. In three places they allow more than the RFC:
+frame. In four places they allow more than the RFC:
 
 * 6.4: "After receiving a RST_STREAM on a stream, the receiver MUST NOT send additional frames for
   that stream". Here a request that has arrived may be answered, whatever arrives after it
@@ -845,6 +912,13 @@ frame. In three places they allow more than the RFC:
   MUST treat that as a connection error". Here such a frame is discarded
   (`Receives.headersAfterEnd`, `Receives.dataDiscarded`). Whether the stream is closed or
   half-closed depends on whether the response has ended.
+* 8.7: "If frames that are on a stream are passed to the application layer for any stream, then
+  REFUSED_STREAM MUST NOT be used for that stream, and a GOAWAY frame MUST include a stream identifier
+  that is greater than or equal to the given stream identifier." Here this is so once a response has
+  begun (`Sends.reset`, `Sends.goaway`). Before that, a request that has arrived may be refused: it may
+  have arrived while the server refused the stream. So these rules also let a server give a request to
+  a handler and then say that it has not processed it. A client sends such a request again, whatever
+  its method is, and it may be processed twice. The octets do not show whether a handler was called.
 
 A server can still do what the RFC says, once it has read the frame: it may always stop sending on
 a stream, reset it, or send GOAWAY and close the connection.

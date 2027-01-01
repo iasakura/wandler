@@ -470,6 +470,16 @@ func TestH2SendsInTurn(t *testing.T) {
 		}
 	})
 
+	// 6.9.1: content that has arrived makes the window smaller, so the server may make it larger by as much.
+	run("the largest windows after content", http.HTTP2Config{}, func(s *h2Sender) {
+		s.started(1)
+		s.send(windowUpdate(0, mostStreams-(1<<16-1)+1000) + bare(1, ok()))
+	}, func(x *h2Exchange) {
+		if err := x.do(x.newRequest("POST", "/", strings.NewReader(strings.Repeat("a", 1000))), nil); err != nil {
+			x.t.Error(err)
+		}
+	})
+
 	// 4.2, 6.5.3: larger frames, once the client has asked for them and the server has acknowledged it
 	run("larger frames", http.HTTP2Config{MaxReadFrameSize: 1 << 20}, func(s *h2Sender) {
 		s.started(1)
@@ -581,43 +591,80 @@ func TestH2SendsInTurn(t *testing.T) {
 	})
 }
 
-// tooMuchCases are frames that the specification allows now and the RFCs do not. So a theorem that says
-// that a server sends what the specification allows does not rule them out. A case belongs in no table any
-// more when the specification refuses it.
-var tooMuchCases = []struct {
+// notAllowedCases are frames that the specification does not let a server send.
+var notAllowedCases = []struct {
 	name string
 	asks string
 	sent string
-	// What the client says, or "" if it reads the responses all the same, and how often the first request
-	// arrives.
-	says  string
-	times int
+	junk string // the frame that the server may not send
+	says string // the error of the client, or "" if it reads the responses all the same
 }{
 	// 8.1.1: a response is malformed if content-length "does not equal the sum of the DATA frame payload
-	// lengths". Sends.lastContent checks this, and Sends.content does not: no frame can end these responses.
+	// lengths". No frame could end these responses.
 	{"more content than the length", "GET", head(1, ok("content-length", "2")) + some(1, "abc") + resetStream(1, 8),
-		"more than declared Content-Length", 1},
-	{"content in the response to HEAD", "HEAD", head(1, ok()) + some(1, "ab") + resetStream(1, 8), "", 1},
-	{"content of a 204", "GET", head(1, h2Block(":status", "204")) + some(1, "ab") + resetStream(1, 8), "CANCEL", 1},
+		"DATA with the flags 0x0 on the stream 1", "more than declared Content-Length"},
+	{"more content in the second frame", "GET", head(1, ok("content-length", "2")) + some(1, "ab") + some(1, "c") + resetStream(1, 8),
+		"DATA with the flags 0x0 on the stream 1", "more than declared Content-Length"},
+	{"content in the response to HEAD", "HEAD", head(1, ok()) + some(1, "ab") + resetStream(1, 8),
+		"DATA with the flags 0x0 on the stream 1", ""},
+	{"content of a 204", "GET", head(1, h2Block(":status", "204")) + some(1, "ab") + resetStream(1, 8),
+		"DATA with the flags 0x0 on the stream 1", "CANCEL"},
 	// 6.9.1: "A sender MUST NOT allow a flow-control window to exceed 2^31-1 octets." A client that gets such a
 	// frame "MUST terminate either the stream or the connection".
-	{"too large a window of the connection", "GET", windowUpdate(0, mostStreams) + bare(1, ok()), "FLOW_CONTROL_ERROR", 1},
-	{"too large a window of a stream", "GET", windowUpdate(1, mostStreams) + bare(1, ok()), "FLOW_CONTROL_ERROR", 1},
-	// 8.7: "If frames that are on a stream are passed to the application layer for any stream, then
-	// REFUSED_STREAM MUST NOT be used for that stream, and a GOAWAY frame MUST include a stream identifier that
-	// is greater than or equal to the given stream identifier." The client sends the request again, whatever its
-	// method is, and it is served twice.
-	{"REFUSED_STREAM for a request that has arrived", "POST", resetStream(1, 7), "", 2},
-	{"GOAWAY without a request that has arrived", "POST", goaway(0, 0, ""), "", 2},
-	{"GOAWAY without a request that has an answer", "GET", head(1, ok()) + some(1, "ab") + goaway(0, 0, ""), "GOAWAY", 1},
-	// 5.1: "An endpoint MUST NOT send frames other than PRIORITY on a closed stream." net/http discards them.
-	{"RST_STREAM on a closed stream", "GET", bare(1, ok()) + resetStream(1, 0) + resetStream(1, 0), "", 1},
-	{"WINDOW_UPDATE on a closed stream", "GET", bare(1, ok()) + windowUpdate(1, 1), "", 1},
+	{"too large a window of the connection", "GET", windowUpdate(0, mostStreams-(1<<16-1)+1) + bare(1, ok()),
+		"WINDOW_UPDATE with the flags 0x0 on the stream 0", "FLOW_CONTROL_ERROR"},
+	{"too large a window of a stream", "GET", windowUpdate(1, mostStreams-(1<<16-1)) + windowUpdate(1, 1) + bare(1, ok()),
+		"WINDOW_UPDATE with the flags 0x0 on the stream 1", "FLOW_CONTROL_ERROR"},
+	// 8.7: the server has processed a request whose response has begun.
+	{"GOAWAY without a request that has an answer", "GET", head(1, ok()) + some(1, "ab") + goaway(0, 0, ""),
+		"GOAWAY with the flags 0x0 on the stream 0", "GOAWAY"},
+	{"REFUSED_STREAM for a request that has an answer", "GET", head(1, ok()) + some(1, "ab") + resetStream(1, 7),
+		"RST_STREAM with the flags 0x0 on the stream 1", "REFUSED_STREAM"},
 }
 
-func TestH2SendsTooMuch(t *testing.T) {
+func TestH2SendsNotAllowed(t *testing.T) {
 	modelPath(t)
-	for _, c := range tooMuchCases {
+	for _, c := range notAllowedCases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			x := startSender(t, http.HTTP2Config{}, func(s *h2Sender) {
+				s.started(1)
+				s.send(c.sent)
+			})
+			err := errors.Join(x.ask(x.requestsWith(c.asks)...)...)
+			if (err == nil) != (c.says == "") || err != nil && !strings.Contains(err.Error(), c.says) {
+				t.Errorf("the error %v, want %q", err, c.says)
+			}
+			if junk := findJunk(t, large, x.stop()); junk != c.junk {
+				t.Errorf("the server may not send: %q, want %q", junk, c.junk)
+			}
+		})
+	}
+}
+
+// lenientCases are frames that the specification allows and the RFC does not. So a theorem that says that a
+// server sends what the specification allows does not rule them out.
+var lenientCases = []struct {
+	name  string
+	asks  string
+	sent  string
+	times int // how often the request arrives
+}{
+	// 8.7: "If frames that are on a stream are passed to the application layer for any stream, then
+	// REFUSED_STREAM MUST NOT be used for that stream, and a GOAWAY frame MUST include a stream identifier that
+	// is greater than or equal to the given stream identifier." The octets do not show whether the server has
+	// called a handler. The client sends the request again, whatever its method is, so it may be served twice.
+	// See "Where the rules are lenient" in Wandler/Http/H2/Connection.lean.
+	{"REFUSED_STREAM for a request that has arrived", "POST", resetStream(1, 7), 2},
+	{"GOAWAY without a request that has arrived", "POST", goaway(0, 0, ""), 2},
+	// 5.1: "An endpoint MUST NOT send frames other than PRIORITY on a closed stream." net/http discards them.
+	{"RST_STREAM on a closed stream", "GET", bare(1, ok()) + resetStream(1, 0) + resetStream(1, 0), 1},
+	{"WINDOW_UPDATE on a closed stream", "GET", bare(1, ok()) + windowUpdate(1, 1), 1},
+}
+
+func TestH2SendsLenient(t *testing.T) {
+	modelPath(t)
+	for _, c := range lenientCases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			x := startSender(t, http.HTTP2Config{}, func(s *h2Sender) {
@@ -632,9 +679,8 @@ func TestH2SendsTooMuch(t *testing.T) {
 					}
 				}
 			})
-			err := errors.Join(x.ask(x.requestsWith(c.asks)...)...)
-			if (err == nil) != (c.says == "") || err != nil && !strings.Contains(err.Error(), c.says) {
-				t.Errorf("the error %v, want %q", err, c.says)
+			if err := errors.Join(x.ask(x.requestsWith(c.asks)...)...); err != nil {
+				t.Error(err)
 			}
 			if _, arrived := x.readResponses(); arrived["0"] != c.times {
 				t.Errorf("the request arrives %d times, want %d", arrived["0"], c.times)

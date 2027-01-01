@@ -82,24 +82,29 @@ def receiveBlock (limits : Limits) (state : State hpack.Table) (stream : Nat) (e
 
 /-- What a DATA frame does. -/
 def receiveData (limits : Limits) (state : State Table) (stream : Nat) (endStream : Bool)
-    (data : Bytes) : Outcome Table :=
+    (data : Bytes) (length : Nat) : Outcome Table :=
   if state.client.Idle stream then .error .protocolError
   else
     match state.client.requests stream with
     | some (.started fields content) =>
       if endStream = true then
         .next
-          (state.client.setRequest stream (.arrived (readRequest limits fields (content ++ data))))
+          ((state.client.takes stream length).setRequest stream
+            (.arrived (readRequest limits fields (content ++ data))))
           (state.server.hears stream (readRequest limits fields (content ++ data)))
       else if limits.body < (content ++ data).length then
-        .next (state.client.setRequest stream .refused)
+        .next ((state.client.takes stream length).setRequest stream .refused)
           (state.server.hears stream (.error .bodyTooLong))
-      else .next (state.client.setRequest stream (.started fields (content ++ data))) none
-    | _ => .next state.client none
+      else
+        .next
+          ((state.client.takes stream length).setRequest stream (.started fields (content ++ data)))
+          none
+    | _ => .next (state.client.takes stream length) none
 
 /-- What a frame that is a piece does. -/
 def receiveFrame (limits : Limits) (state : State Table) : Frame → Outcome Table
-  | .data stream endStream data _ => receiveData limits state stream endStream data
+  | .data stream endStream data padding =>
+    receiveData limits state stream endStream data (dataLength data padding)
   | .rstStream stream _ => receiveReset state stream
   | .settings settings => receiveSettings state settings
   | .settingsAck => .next state.client none
@@ -247,9 +252,10 @@ theorem receiveBlock_eq (state : State hpack.Table) (stream : Nat) (endStream : 
   | none => rfl
   | some result => rfl
 
-theorem receiveData_eq (state : State Table) (stream : Nat) (endStream : Bool) (data : Bytes) :
-    receiveData limits state stream endStream data =
-      H2.receiveData limits state stream endStream data := by
+theorem receiveData_eq (state : State Table) (stream : Nat) (endStream : Bool) (data : Bytes)
+    (length : Nat) :
+    receiveData limits state stream endStream data length =
+      H2.receiveData limits state stream endStream data length := by
   unfold receiveData H2.receiveData
   simp only [arrival_eq_readRequest]
   rfl

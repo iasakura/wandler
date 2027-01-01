@@ -22,6 +22,7 @@ def hpack : Compression where
   Table := Hpack.Table
   initial := ⟨[], 4096⟩
   IsFieldBlock := Hpack.IsFieldBlock
+  Signals := Hpack.Signals
 
 /-- HPACK reads a block in at most one way. -/
 theorem hpack_unique : hpack.Unique := fun h h' => Hpack.IsFieldBlock.unique h h'

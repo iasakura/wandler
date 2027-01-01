@@ -316,8 +316,8 @@ theorem wp_h2Conn_receiveSettings (p : Loc) (streams s : GoSlice) (list : List (
     dsimp only at result
     rw [decide_false_of result.1]
     wp_auto
-    wp_apply wp_h2Conn_goaway config C γ c p pv same.number (by word) code result.2 seen octets
-      heard serial agrees $$ [$Hinv $Hc $Hp]
+    wp_apply wp_h2Conn_goaway config C γ c p pv same.number code result.2 seen octets
+      heard serial agrees same.last $$ [$Hinv $Hc $Hp]
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     itrivial
@@ -405,8 +405,8 @@ theorem wp_h2Conn_receiveWindowUpdate (p : Loc) (streams s : GoSlice) (stream in
     by_cases large : 2 ^ 31 - 1 < serial.window + increment
     · rw [decide_true_of (by word)]
       wp_auto
-      wp_apply wp_h2Conn_goaway config C γ c p pv same.number (by word) _ (by decide) seen octets
-        heard serial agrees $$ [$Hinv $Hc $Hp]
+      wp_apply wp_h2Conn_goaway config C γ c p pv same.number _ (by decide) seen octets
+        heard serial agrees same.last $$ [$Hinv $Hc $Hp]
       iapply HΦ $$ %false
       simp only [Bool.false_eq_true, ↓reduceIte]
       itrivial
@@ -440,8 +440,8 @@ theorem wp_h2Conn_receiveWindowUpdate (p : Loc) (streams s : GoSlice) (stream in
   case neg =>
     rw [decide_false_of opened]
     wp_auto
-    wp_apply wp_h2Conn_goaway config C γ c p pv same.number (by word) _ (by decide) seen octets
-      heard serial agrees $$ [$Hinv $Hc $Hp]
+    wp_apply wp_h2Conn_goaway config C γ c p pv same.number _ (by decide) seen octets
+      heard serial agrees same.last $$ [$Hinv $Hc $Hp]
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     itrivial
@@ -496,8 +496,8 @@ theorem wp_h2Conn_receiveWindowUpdate (p : Loc) (streams s : GoSlice) (stream in
     icases ownSerial_piece config C γ c next receives (same.keep config c _) after
       $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, -⟩
     rw [Option.toList_none, List.nil_append, same.streams]
-    wp_apply wp_h2Conn_reset config C γ c p st v kept keeps _ (by decide) streams none rest heard
-      front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
+    wp_apply wp_h2Conn_reset config C γ c p st v kept keeps _ (by decide)
+      (fun refused => absurd refused (by decide)) streams none rest heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
     iapply HΦ
     cases ok with
     | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
@@ -563,8 +563,8 @@ theorem wp_h2Conn_receiveReset (p : Loc) (streams s : GoSlice) (stream code : Na
   case neg =>
     rw [decide_false_of opened]
     wp_auto
-    wp_apply wp_h2Conn_goaway config C γ c p pv same.number (by word) _ (by decide) seen octets
-      heard serial agrees $$ [$Hinv $Hc $Hp]
+    wp_apply wp_h2Conn_goaway config C γ c p pv same.number _ (by decide) seen octets
+      heard serial agrees same.last $$ [$Hinv $Hc $Hp]
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     itrivial
@@ -625,8 +625,8 @@ theorem wp_h2Conn_fail_connection (p : Loc) (streams : GoSlice) (code : H2.Error
   unfold H2.Error.toGo H2.ErrorCode.toGo
   dsimp only
   wp_auto
-  wp_apply wp_h2Conn_goaway config C γ c p pv same.number (by word) _
-    (by cases code <;> decide) seen octets heard serial agrees $$ [$Hinv $Hc $Hp]
+  wp_apply wp_h2Conn_goaway config C γ c p pv same.number _
+    (by cases code <;> decide) seen octets heard serial agrees same.last $$ [$Hinv $Hc $Hp]
   iapply HΦ
   itrivial
 
@@ -649,6 +649,9 @@ theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
   have bounds := agrees.bounds
   have isLast := same.last
   have isCode : uint.nat (W64 (code.toNat : Int)) < 2 ^ 32 := by cases code <;> decide
+  have notRefused {P : Prop} : uint.nat (W64 (code.toNat : Int)) = 7 → P := fun refused =>
+    absurd (show code = .refusedStream by revert refused; cases code <;> decide)
+      (H2.nextStep_notRefused next)
   unfold H2.Error.toGo H2.ErrorCode.toGo
   dsimp only
   wp_auto
@@ -661,8 +664,8 @@ theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
   case neg =>
     rw [decide_false_of opened]
     wp_auto
-    wp_apply wp_h2Conn_goaway config C γ c p pv same.number (by word) _ isCode seen octets
-      heard serial agrees $$ [$Hinv $Hc $Hp]
+    wp_apply wp_h2Conn_goaway config C γ c p pv same.number _ isCode seen octets
+      heard serial agrees same.last $$ [$Hinv $Hc $Hp]
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     itrivial
@@ -717,7 +720,7 @@ theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
   rw [decide_false_of isDiscarding]
   wp_auto
   wp_apply wp_h2Conn_reset config C γ c p st v { kept with progress := .discarding } { keeps with }
-    _ isCode streams none rest heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
+    _ isCode notRefused streams none rest heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
   iapply HΦ
   cases ok with
   | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
