@@ -124,6 +124,9 @@ noncomputable def entryValues [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def total [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/examples/ledger.total"
 
+noncomputable def sumOf [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/examples/ledger.sumOf"
+
 /-- New makes a server.
 
     stop is called when the database cannot say whether a transfer was done. Then the server does not know
@@ -1585,12 +1588,15 @@ noncomputable def entryValues.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (Val doFor) (Lam BAnon
   (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows"))
   (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)]))) (Val #())) (Var "$a0")))))))) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows")) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i"))))))
+  (Let "row" (App (Val (GoInstruction (GoAlloc _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (App (Val (GoInstruction (GoZeroVal _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.json.Value.ty)))) (Var "values"))
   (Let "$a1" (Let "$sl0" (Let "$a0" (Let "$v0" (Val #(go!"number"))
   (Let "$v1" (Let "$a0" (App (Val (GoInstruction (Convert go.uint64 go.int64))) (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "after")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")))) (Val #(W64 1)))))
   (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.Int' []))) (Val #())) (Var "$a0")))
   (Let "$v2" (Val #(go!"transfer"))
-  (Let "$v3" (App (App (Val (GoInstruction (MethodResolve transfer.ty go!"value"))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty go!"Value"))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows")) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")))))))
+  (Let "$v3" (App (App (Val (GoInstruction (MethodResolve transfer.ty go!"value"))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty go!"Value"))) (Var "row")))
   (App (App (Val (GoInstruction (FuncResolve transferIn []))) (Val #())) (Var "$a0")))) (Val #()))
   (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.json.Member.ty)))) (LiteralValue [(KeyedElement none (ElementLiteralValue [(KeyedElement (some (KeyField go!"Name")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"Value")) (ElementExpression _root_.Perennial.github_com.iasakura.wandler.json.Value.ty (Var "$v1")))])), (KeyedElement none (ElementLiteralValue [(KeyedElement (some (KeyField go!"Name")) (ElementExpression go.string (Var "$v2"))), (KeyedElement (some (KeyField go!"Value")) (ElementExpression _root_.Perennial.github_com.iasakura.wandler.json.Value.ty (Var "$v3")))]))]))))))
   (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.Object []))) (Val #())) (Var "$a0")))
@@ -1598,6 +1604,8 @@ noncomputable def entryValues.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.json.Value.ty)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.json.Value.ty)))) (Pair (Var "values") (Var "$r0")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (Pair (Var "row") (Var "$r0")))))))))
   (Lam BAnon
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (Val #(W64 1)))))))))))
@@ -1607,7 +1615,7 @@ noncomputable def entryValues.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- total answers with the sum of all balances at one moment.
 
-    go: ledger.go:392:6 -/
+    go: ledger.go:393:6 -/
 noncomputable def total.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -1650,41 +1658,23 @@ noncomputable def total.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "rows" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows")) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoOp GoSub go.uint64))) (Pair (Val atOnce) (Val #(W64 1))))))))
+  (Let "last" (App (Val (GoInstruction (GoAlloc _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (App (Val (GoInstruction (GoZeroVal _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty go!"Key"))) (Var "last")))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "after") (Var "$r0")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (Pair (Var "last") (Var "$r0")))))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows"))
   (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)]))) (Val #())) (Var "$a0")))) (Val atOnce))))
   (App (Val doBreak) (Val #()))
   (App (Val doExecute)
-  (Val #())))))
-  (Let "$range" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows"))
-  (Let "row" (App (Val (GoInstruction (GoAlloc _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (App (Val (GoInstruction (GoZeroVal _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (Val #())))
-  (App (App (Val (slice.forRange _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)) (Var "$range"))
-  (Lam "$key"
-  (Lam "$value"
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty go!"Value"))) (Var "row")))
-  (App (App (Val (GoInstruction (FuncResolve accountIn []))) (Val #())) (Var "$a0")))
-  (Let "$ret0" (Fst (Var "__p"))
-  (Let "$ret1" (Snd (Var "__p"))
-  (Let "$r0" (Var "$ret0")
-  (Let "$r1" (Var "$ret1")
-  (Let "balance" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty go!"Key"))) (Var "row")))
+  (Val #()))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "after") (Var "$r0")))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "sum") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "sum")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "balance"))))))))))
-  (App (Val doExecute)
-  (Var "$r1")))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "balance") (Var "$r0")))))))))))))
-  (App (Val doExecute)
-  (Var "$key")))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (Pair (Var "row") (Var "$value")))))))))))))
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "sum") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "sum")) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows"))
+  (App (App (Val (GoInstruction (FuncResolve sumOf []))) (Val #())) (Var "$a0")))))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Pair (Var "rows") (Var "$r0")))))))))
   (Lam BAnon
@@ -1696,6 +1686,59 @@ noncomputable def total.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "sum") (Var "$r0")))))))))
   (Val #())))
+
+/-- sumOf adds the balances in rows of the table accounts.
+
+    go: ledger.go:414:6 -/
+noncomputable def sumOf.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "rows"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "rows" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows"))
+  (Let "$r0" (Val #(W64 0))
+  (Let "sum" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "sum"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (Let "$r0" (Val #(W64 0))
+  (Let "i" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (App (Val doFor) (Lam BAnon
+  (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)]))) (Val #())) (Var "$a0")))))))) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows")) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i"))))))
+  (Let "row" (App (Val (GoInstruction (GoAlloc _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (App (Val (GoInstruction (GoZeroVal _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty go!"Value"))) (Var "row")))
+  (App (App (Val (GoInstruction (FuncResolve accountIn []))) (Val #())) (Var "$a0")))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "balance" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "sum") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "sum")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "balance")))))))))
+  (App (Val doExecute)
+  (Var "$r1")))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "balance") (Var "$r0")))))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (Pair (Var "row") (Var "$r0")))))))))
+  (Lam BAnon
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (Val #(W64 1)))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "sum") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")))))
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.examples.ledger where
   pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.json, pkg_id.github_com.iasakura.wandler.kv, pkg_id.github_com.iasakura.wandler.kv.retry]
@@ -1910,6 +1953,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   entries_unfold : FuncUnfold entries [] entries.impl
   entryValues_unfold : FuncUnfold entryValues [] entryValues.impl
   total_unfold : FuncUnfold total [] total.impl
+  sumOf_unfold : FuncUnfold sumOf [] sumOf.impl
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
   import_json_Assumption : _root_.Perennial.github_com.iasakura.wandler.json.Assumptions
   import_kv_Assumption : _root_.Perennial.github_com.iasakura.wandler.kv.Assumptions
@@ -1937,6 +1981,7 @@ attribute [instance] Assumptions.Server_instance
   Assumptions.entries_unfold
   Assumptions.entryValues_unfold
   Assumptions.total_unfold
+  Assumptions.sumOf_unfold
   Assumptions.import_wandler_Assumption
   Assumptions.import_json_Assumption
   Assumptions.import_kv_Assumption

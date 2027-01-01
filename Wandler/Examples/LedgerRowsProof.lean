@@ -507,6 +507,154 @@ theorem wp_transfer_value (x : Ledger.Transfer) (fits : x.amount < 2 ^ 63) :
     (go!"to", .string x.target), (go!"amount", .int x.amount)] from rfl]
   iexact Hv
 
+/-- `entryValues` is the page `listed` in JSON, if the rows are those of `listed`, which come after the
+entry `after`. -/
+theorem wp_entryValues (rows : GoSlice) (listed : List Ledger.Entry) (after : w64)
+    (numbered : ∀ (i : Nat) (entry : Ledger.Entry), listed[i]? = some entry →
+      entry.number = uint.nat after + i + 1)
+    (valid : ∀ entry ∈ listed, entry.transfer.Valid ∧ entry.transfer.amount < 2 ^ 63)
+    (few : uint.nat after + listed.length < 2 ^ 63) :
+    {{ (rows ↦* listed.map fun entry =>
+        KvRow.toGo (Ledger.entryKey entry.number, entry.transfer.row) : IProp GF) }}
+      (App (App (Val (@! entryValues)) (Val #rows)) (Val #after))
+    {{ (values : GoSlice) (vs : List Value), RET #values; values ↦* vs ∗
+        areElements vs (listed.map Ledger.Entry.toJson) }} := by
+  wp_start as Hrows
+  wp_auto
+  ihave %rowsLen := ownSlice_len $$ Hrows
+  simp only [List.length_map] at rowsLen
+  ihave HI : (∃ (done : Nat) (sl : GoSlice) (vs : List Value),
+      "i" ∷ i_ptr ↦ W64 (done : Int) ∗ "values" ∷ values_ptr ↦ sl ∗
+      "Hvalues" ∷ sl ↦* vs ∗ "Hcap" ∷ ownSliceCap Value sl (DFrac.own 1) ∗
+      "#Hvs" ∷ areElements vs ((listed.take done).map Ledger.Entry.toJson) ∗
+      "Hrows" ∷ (rows ↦* listed.map fun entry =>
+        KvRow.toGo (Ledger.entryKey entry.number, entry.transfer.row)) ∗
+      "%Hdone" ∷ ⌜done ≤ listed.length⌝ : IProp GF) $$ [i values Hrows]
+  · iexists 0, slice.nil, []
+    rw [show (zero_val GoSlice) = slice.nil from rfl]
+    iframe
+    isplitr
+    · unfold named; iapply ownSlice_nil
+    isplitr
+    · iapply ownSliceCap_empty _ rfl (by decide)
+    isplitr
+    · rw [List.take_zero, List.map_nil, areElements]; ipureintro; rfl
+    ipureintro; exact Nat.zero_le _
+  wp_for HI
+  by_cases more : done < listed.length
+  rotate_left
+  · obtain rfl : done = listed.length := by omega
+    rw [decide_false_of (by word), ite_eq_right Bool.false_ne_true, ite_eq_right Bool.false_ne_true]
+    wp_auto
+    iapply HΦ $$ %sl %vs
+    rw [List.take_length]
+    iframe # ∗
+  rw [loop_on (by word)]
+  wp_auto
+  rw [ite_eq_left (by word)]
+  have here : listed[done]? = some listed[done] := List.getElem?_eq_getElem more
+  have number := numbered done _ here
+  obtain ⟨isValid, small⟩ := valid _ (List.getElem_mem more)
+  wp_apply wp_load_slice_index rows _ _ _ (KvRow.toGo (Ledger.entryKey listed[done].number,
+    listed[done].transfer.row)) (by word) $$ [Hrows] as Hrows
+  · iframe Hrows
+    ipureintro
+    rw [show (sint.Z (W64 (done : Int))).toNat = done by word, List.getElem?_map, here]
+    rfl
+  generalize isEntry : listed[done] = entry at *
+  wp_apply json.wp_Int as %number' #Hnumber
+  rw [show sint.Z (after + W64 (done : Int) + W64 1) = (entry.number : Int) by word]
+  wp_apply wp_transferIn entry.transfer isValid (by omega)
+  wp_apply wp_transfer_value entry.transfer small as %v #Hv
+  wp_apply wp_slice_literal
+  isplitr
+  · ipureintro; rfl
+  iintro %members ⟨Hmembers, -⟩
+  wp_auto
+  wp_apply json.wp_Object _ _ _ [(go!"number", .int entry.number),
+    (go!"transfer", entry.transfer.toJson)] $$ [$Hmembers] as %object #Hobject
+  · rw [show ∀ a b z : json.Member, [a, z].set (sint.nat (W64 (0 + 1))) b = [a, b] from
+      fun _ _ _ => rfl]
+    iapply json.areMembers_cons
+    iframe Hnumber
+    iapply json.areMembers_cons
+    iframe Hv
+    iapply json.areMembers_nil
+  wp_apply wp_slice_literal
+  isplitr
+  · ipureintro; rfl
+  iintro %one ⟨Hone, -⟩
+  wp_auto
+  wp_apply wp_slice_append $$ [$Hvalues $Hcap $Hone] as %sl' ⟨Hvalues, Hcap, -⟩
+  wp_for_post
+  iframe
+  iexists done + 1, sl', vs ++ [object]
+  rw [show W64 ((done + 1 : Nat) : Int) = W64 (done : Int) + W64 1 by word,
+    ← List.take_append_getElem more, isEntry, List.map_append, List.map_cons, List.map_nil]
+  iframe
+  isplitl
+  · unfold named
+    iapply json.areElements_snoc
+    iframe Hvs
+    rw [show entry.toJson = .object [(go!"number", .int entry.number),
+      (go!"transfer", entry.transfer.toJson)] from rfl]
+    iexact Hobject
+  ipureintro; exact more
+
+/-- `sumOf` adds the balances `has` that the rows say, in the arithmetic of 64-bit numbers. -/
+theorem wp_sumOf (slice : GoSlice) (rows : List KvRow) :
+    {{ (slice ↦* rows.map KvRow.toGo : IProp GF) }} (App (Val (@! sumOf)) (Val #slice))
+    {{ (sum : w64), RET #sum; slice ↦* rows.map KvRow.toGo ∗
+        ⌜∀ has : KvRow → Nat, (∀ row ∈ rows, ∃ count : Nat,
+            row.2 = Ledger.accountRow (has row) count ∧ has row < 2 ^ 64 ∧ count < 2 ^ 64) →
+          sum = W64 (rows.map fun row => (has row : Int)).sum⌝ }} := by
+  wp_start as Hrows
+  wp_auto
+  ihave %rowsLen := ownSlice_len $$ Hrows
+  simp only [List.length_map] at rowsLen
+  ihave HI : (∃ (done : Nat) (sum : w64),
+      "i" ∷ i_ptr ↦ W64 (done : Int) ∗ "sum" ∷ sum_ptr ↦ sum ∗
+      "Hrows" ∷ slice ↦* rows.map KvRow.toGo ∗
+      "%Hdone" ∷ ⌜done ≤ rows.length⌝ ∗
+      "%Hsum" ∷ ⌜∀ has : KvRow → Nat, (∀ row ∈ rows, ∃ count : Nat,
+            row.2 = Ledger.accountRow (has row) count ∧ has row < 2 ^ 64 ∧ count < 2 ^ 64) →
+          sum = W64 ((rows.take done).map fun row => (has row : Int)).sum⌝ : IProp GF)
+    $$ [i sum Hrows]
+  · iexists 0, _
+    iframe
+    ipureintro; exact ⟨Nat.zero_le _, fun _ _ => rfl⟩
+  wp_for HI
+  by_cases more : done < rows.length
+  rotate_left
+  · obtain rfl : done = rows.length := by omega
+    rw [decide_false_of (by word), ite_eq_right Bool.false_ne_true, ite_eq_right Bool.false_ne_true]
+    wp_auto
+    iapply HΦ $$ %sum
+    iframe
+    ipureintro; rwa [List.take_length] at Hsum
+  rw [loop_on (by word)]
+  wp_auto
+  rw [ite_eq_left (by word)]
+  wp_apply wp_load_slice_index slice _ _ _ rows[done].toGo (by word) $$ [Hrows] as Hrows
+  · iframe Hrows
+    ipureintro
+    rw [show (sint.Z (W64 (done : Int))).toNat = done by word, List.getElem?_map,
+      List.getElem?_eq_getElem more]
+    rfl
+  wp_apply wp_accountIn as %has' %count' %isRow
+  wp_for_post
+  iframe
+  iexists done + 1, _
+  rw [show W64 ((done + 1 : Nat) : Int) = W64 (done : Int) + W64 1 by word]
+  iframe
+  ipureintro
+  refine ⟨more, fun has are => ?_⟩
+  obtain ⟨count, same, small, small'⟩ := are _ (List.getElem_mem more)
+  have same := (isRow _ _ same small small').1
+  rw [← List.take_append_getElem more, List.map_append, List.sum_append, Hsum has are]
+  simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil]
+  word
+
 end proof
 
 end github_com.iasakura.wandler.examples.ledger

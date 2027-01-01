@@ -377,9 +377,10 @@ func entries(w *wandler.ResponseWriter, name string, after uint64, limit uint64)
 func entryValues(rows []kv.Row, after uint64) []json.Value {
 	var values []json.Value
 	for i := uint64(0); i < uint64(len(rows)); i++ {
+		row := rows[i]
 		values = append(values, json.Object([]json.Member{
 			{Name: "number", Value: json.Int(int64(after + i + 1))},
-			{Name: "transfer", Value: transferIn(rows[i].Value).value()},
+			{Name: "transfer", Value: transferIn(row.Value).value()},
 		}))
 	}
 	return values
@@ -395,18 +396,27 @@ func total(w *wandler.ResponseWriter) {
 	v := kv.BeginView()
 	for {
 		rows := v.List("accounts", after, atOnce)
-		for _, row := range rows {
-			balance, _ := accountIn(row.Value)
-			sum += balance
-			after = row.Key
-		}
+		sum += sumOf(rows)
 		if uint64(len(rows)) < atOnce {
 			break
 		}
+		last := rows[atOnce-1]
+		after = last.Key
 	}
 	if !v.End() {
 		unavailable(w)
 		return
 	}
 	json.Respond(w, 200, json.Object([]json.Member{{Name: "total", Value: json.Int(int64(sum))}}))
+}
+
+// sumOf adds the balances in rows of the table accounts.
+func sumOf(rows []kv.Row) uint64 {
+	sum := uint64(0)
+	for i := uint64(0); i < uint64(len(rows)); i++ {
+		row := rows[i]
+		balance, _ := accountIn(row.Value)
+		sum += balance
+	}
+	return sum
 }
