@@ -104,7 +104,7 @@ theorem HttpServer.adequacy_clock {A : App} [Pos.Countable A.State] [Pos.Countab
     {history : List NetEvent} {threads : List Expr} {machine : CfgState}
     (execution : ClockExecution program history threads machine) :
     ((Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
-        PartsFit A.ProducesOnWire (server.stream history)) ∧
+        server.Parts history) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, start, steps, rfl⟩ := execution
   refine server.adequacy_on program σ g ⟨trivial, trivial, trivial, trivial⟩

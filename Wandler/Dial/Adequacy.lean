@@ -161,7 +161,7 @@ theorem HttpServer.adequacy_dial {A : App} [Pos.Countable A.State] [Pos.Countabl
     {history : List NetEvent} {dialed : List DialEvent} {threads : List Expr} {machine : CfgState}
     (execution : DialExecution program history dialed threads machine) :
     ((Wf (server.history history) ∧ A.ProducesOnWire (server.history history)) ∧
-        PartsFit A.ProducesOnWire (server.stream history)) ∧
+        server.Parts history) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, start, steps, rfl, -⟩ := execution
   refine server.adequacy_on program σ g ⟨trivial, trivial, trivial⟩
