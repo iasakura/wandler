@@ -41,16 +41,16 @@ func getDialed(c uint64) net.Conn {
 	return dialed[c]
 }
 
-// ReadDialed waits for data on c and returns some of it: at least one byte, at most max. It returns
-// false when there will be no more data, the server takes too long, or the connection failed or is
-// closed. It does not say which.
+// ReadDialed waits for data on c and returns some of it: at least one byte, at most max, and never more
+// than 64 KiB. It returns false when there will be no more data, the server takes too long, or the
+// connection failed or is closed. It does not say which.
 func ReadDialed(c uint64, max uint64) (string, bool) {
 	conn := getDialed(c)
 	if conn == nil || max == 0 {
 		return "", false
 	}
 	conn.SetReadDeadline(time.Now().Add(patience))
-	buf := make([]byte, max)
+	buf := make([]byte, min(max, maxRead))
 	for {
 		n, err := conn.Read(buf)
 		if n > 0 {
