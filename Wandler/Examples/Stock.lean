@@ -1,8 +1,8 @@
 /-
 The model of an example application that speaks JSON: a list of the items that a store has.
 
-`POST /items` adds an item, which the body of the request describes, and `GET /items` answers with all
-of them. An action is one step, so each `GET` sees the items that there are at one moment.
+`POST /items` adds an item, which the body of the request describes, and `GET /items` answers with
+all of them. An action is one step, so each `GET` sees the items that there are at one moment.
 
 Two theorems say what clients can rely on, in terms of JSON values (RFC 8259):
 
@@ -32,8 +32,8 @@ deriving Repr, DecidableEq
 def Item.toJson (item : Item) : Json :=
   .object [(ascii "name", .string item.name), (ascii "quantity", .int item.quantity)]
 
-/-- The item that a client describes: an object with a string as `name`, and as `quantity` an integer that
-is not negative and fits into 64 bits. Other members do not matter. -/
+/-- The item that a client describes: an object with a string as `name`, and as `quantity` an
+integer that is not negative and fits into 64 bits. Other members do not matter. -/
 def itemOf? (json : Json) : Option Item :=
   match (json.get (ascii "name")).string?, (json.get (ascii "quantity")).int64? with
   | some name, some quantity => if 0 ≤ quantity then some ⟨name, quantity⟩ else none
@@ -83,8 +83,8 @@ def stockProcedure (request : Request) : Procedure StockAction (List Item) :=
   else if IsList request then .perform .list fun items => .respond (listResponse items)
   else .respond notFound
 
-/-- The application. Its state is the list of the items, in the order in which they were added. An action
-returns the items that there were before it. -/
+/-- The application. Its state is the list of the items, in the order in which they were added. An
+action returns the items that there were before it. -/
 abbrev stockApp : App where
   State := List Item
   Action := StockAction
@@ -237,7 +237,8 @@ inductive Explained (trace : List (TraceItem stockApp)) (requestId : ReqId) (req
   | error {response : Response} : ¬ IsList request → response.status = 400 ∨ response.status = 404 →
       Explained trace requestId request response
 
-theorem IsAdd.method {request : Request} (isAdd : IsAdd request) : request.method = ascii "POST" := by
+theorem IsAdd.method {request : Request} (isAdd : IsAdd request) :
+    request.method = ascii "POST" := by
   unfold IsAdd Request.match? at isAdd
   split at isAdd
   · next post => exact post.1
@@ -319,7 +320,8 @@ theorem list_explained {history before later : List Event} (produces : stockApp.
     obtain ⟨addId, add, arrived, described⟩ := added_before run h
     exact ⟨addId, add, by rw [httpEvents_append]; exact List.mem_append_left _ arrived, described⟩
 
-/-- An item that the server has confirmed is in every list that is asked for later, on any connection. -/
+/-- An item that the server has confirmed is in every list that is asked for later, on any
+connection. -/
 theorem list_has_added {history before between during later : List Event}
     (produces : stockApp.Produces history) (wf : Wf history) {addId listId : ReqId} {list : Request}
     {added listed : Response}
@@ -378,12 +380,14 @@ theorem list_has_added {history before between during later : List Event}
       obtain ⟨stateAtAdd, performed⟩ := performed
       obtain ⟨c, d, rfl⟩ := List.append_of_mem performed
       simp only [List.append_assoc, List.cons_append] at run
-      have same : c ++ .action addId (.add item) before stateAtAdd :: (d ++ .http (.resp addId (addedResponse item)) ::
-          (t2 ++ .http (.req listId list) :: (a ++ .action listId .list items stateBefore ::
-            (b ++ .http (.resp listId (listResponse items)) :: t4)))) =
-        (c ++ .action addId (.add item) before stateAtAdd :: (d ++ .http (.resp addId (addedResponse item)) ::
-          (t2 ++ .http (.req listId list) :: a))) ++ .action listId .list items stateBefore ::
-            (b ++ .http (.resp listId (listResponse items)) :: t4) := by simp
+      have same : c ++ .action addId (.add item) before stateAtAdd :: (d ++
+          .http (.resp addId (addedResponse item)) :: (t2 ++ .http (.req listId list) :: (a ++
+          .action listId .list items stateBefore :: (b ++
+          .http (.resp listId (listResponse items)) :: t4)))) =
+        (c ++ .action addId (.add item) before stateAtAdd :: (d ++
+          .http (.resp addId (addedResponse item)) :: (t2 ++ .http (.req listId list) :: a))) ++
+          .action listId .list items stateBefore :: (b ++
+          .http (.resp listId (listResponse items)) :: t4) := by simp
       rw [same] at run
       obtain ⟨_, _, _, run, -, rfl, -⟩ := run.at_action
       refine ⟨stays run, fun other h => ?_⟩

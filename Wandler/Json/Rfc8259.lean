@@ -4,18 +4,19 @@ text are.
 
 `IsText text tree` says that the octets `text` are a JSON text, and that `tree` is its syntax tree.
 
-To review this file, put RFC 8259 beside it. Each definition is one rule of the RFC, under the number of
-its section, and quotes it. It is that rule in the notation of `Wandler/Http/Abnf.lean`, or a relation
-with the same parts in the same order. The grammar of the RFC is about characters, and `IsChar` says
-where they become octets: in UTF-8 (8.1). All other characters of the grammar are in ASCII.
+To review this file, put RFC 8259 beside it. Each definition is one rule of the RFC, under the
+number of its section, and quotes it. Rules that others use come first, so sections 6 and 7 are
+before 3 to 5. It is that rule in the notation of `Wandler/Http/Abnf.lean`, or a relation with the
+same parts in the same order. The grammar of the RFC is about characters, and `IsChar` says where
+they become octets: in UTF-8 (8.1). All other characters of the grammar are in ASCII.
 
-A tree keeps what the text says: the order of members and elements, the names that an object has twice,
-how a number is written, and how each character of a string is. It drops white space and the
+A tree keeps what the text says: the order of members and elements, the names that an object has
+twice, how a number is written, and how each character of a string is. It drops white space and the
 delimiters.
 
-What a tree stands for is in `Wandler/Json/Meaning.lean`, with the texts that Wandler does not accept.
-This file has no theorems. `Wandler/Json/Agree.lean` proves that a text has one tree, and that the
-reader reads exactly these texts.
+What a tree stands for is in `Wandler/Json/Meaning.lean`, with the texts that Wandler does not
+accept. This file has no theorems. `Wandler/Json/Agree.lean` proves that a text has one tree, and
+that the reader reads exactly these texts.
 -/
 module
 
@@ -115,7 +116,8 @@ def Unescaped (character : Nat) : Prop :=
   (0x20 ≤ character ∧ character ≤ 0x21) ∨ (0x23 ≤ character ∧ character ≤ 0x5B) ∨
     (0x5D ≤ character ∧ character ≤ 0x10FFFF)
 
-/-- The characters that can follow `escape`, except `u`, and the character that each escape stands for:
+/-- The characters that can follow `escape`, except `u`, and the character that each escape stands
+for:
 
 ```
 %x22 /          ; "    quotation mark  U+0022
@@ -133,8 +135,8 @@ def escapes : List (Byte × Nat) :=
 
 /-- `char = unescaped / escape ( ... / %x75 4HEXDIG )`, where `...` is in `escapes`. -/
 inductive IsChar : Bytes → Char → Prop
-  /-- 8.1: "JSON text exchanged between systems that are not part of a closed ecosystem MUST be encoded
-  using UTF-8 [RFC3629]." -/
+  /-- 8.1: "JSON text exchanged between systems that are not part of a closed ecosystem MUST be
+  encoded using UTF-8 [RFC3629]." -/
   | unescaped {character : Nat} :
       Unescaped character → IsCharacter character →
       IsChar (utf8 character) (.unescaped character)
@@ -179,9 +181,9 @@ abbrev Member : Type := List Char × Value
 
 mutual
 
-/-- 3: `value = false / null / true / object / array / number / string`, where
-`false = %x66.61.6c.73.65  ; false`, `null = %x6e.75.6c.6c  ; null` and `true = %x74.72.75.65  ; true`.
-"The literal names MUST be lowercase." -/
+/-- 3: `value = false / null / true / object / array / number / string`, where `false =
+%x66.61.6c.73.65  ; false`, `null = %x6e.75.6c.6c  ; null` and `true = %x74.72.75.65  ; true`. "The
+literal names MUST be lowercase." -/
 inductive IsValue : Bytes → Value → Prop
   | false : IsValue (ascii "false") .false
   | null : IsValue (ascii "null") .null

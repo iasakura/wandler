@@ -1,6 +1,6 @@
 /-
-Integers in the Go package `json`: `formatInt` writes the text of `Json.int`, and `parseInt` reads the
-texts of `Json.decimalInt?` that fit into 64 bits.
+Integers in the Go package `json`: `formatInt` writes the text of `Json.int`, and `parseInt` reads
+the texts of `Json.decimalInt?` that fit into 64 bits.
 -/
 module
 

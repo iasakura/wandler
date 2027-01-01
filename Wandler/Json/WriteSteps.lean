@@ -75,8 +75,8 @@ theorem encodeElements_snoc (before : List Json) (element : Json) :
 
 theorem encodeMembers_snoc (before : List (Bytes × Json)) (name : Bytes) (value : Json) :
     Json.encodeMembers (before ++ [(name, value)]) =
-      (((Json.encodeMembers before ++ if before = [] then [] else [0x2C]) ++ Json.quote name) ++ [0x3A]) ++
-        value.encode := by
+      (((Json.encodeMembers before ++ if before = [] then [] else [0x2C]) ++ Json.quote name) ++
+        [0x3A]) ++ value.encode := by
   induction before with
   | nil => simp [Json.encodeMembers, ascii]
   | cons first before ih =>

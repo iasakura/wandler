@@ -11,8 +11,8 @@ public import Wandler.Json.EncodeFacts
 
 namespace Wandler
 
-/-- The media type of JSON (RFC 8259, 11). It has no parameter for the encoding: "No "charset" parameter
-is defined for this registration." -/
+/-- The media type of JSON (RFC 8259, 11). It has no parameter for the encoding: "No "charset"
+parameter is defined for this registration." -/
 def Json.mediaType : Bytes := ascii "application/json"
 
 /-- How deep the arrays and objects of a text that the Go function `json.Parse` accepts may be
@@ -46,7 +46,8 @@ theorem Response.json_valid {status : Nat} {value : Json}
     rw [List.mem_singleton.1 hfield]
     decide +kernel
 
-/-- A client that reads the body of the response gets the value, if it allows values that are as deep. -/
+/-- A client that reads the body of the response gets the value, if it allows values that are as
+deep. -/
 theorem Response.json_read {status depth : Nat} {value : Json} (h : value.WellFormed depth) :
     Json.IsText depth (Response.json status value).body value :=
   Json.parse_eq_some.1 (Json.parse_encode.2 h)

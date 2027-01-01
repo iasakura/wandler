@@ -161,7 +161,8 @@ theorem writesValue_array {elements : List Json}
     iintro -
     wp_auto
     wp_join iprop(∃ out' : GoSlice, "b" ∷ b_ptr ↦ out' ∗
-        "Hb" ∷ out' ↦* (text ++ [W8 91] ++ (Json.encodeElements before ++ if before = [] then [] else [0x2C])) ∗
+        "Hb" ∷ out' ↦* (text ++ [W8 91] ++
+          (Json.encodeElements before ++ if before = [] then [] else [0x2C])) ∗
         "Hcap" ∷ ownSliceCap w8 out' (DFrac.own 1)) with [b Hb Hcap] as ⟨%out', b, Hb, Hcap⟩
     · have hbefore : before = [] := List.length_eq_zero_iff.1 (by rw [Hsame]; word)
       subst hbefore
@@ -215,8 +216,8 @@ theorem writesValue_object {members : List (Bytes × Json)}
   ihave %Hlen := ownSlice_len $$ Hs
   rename_i index_ptr
   irename i => Hi
-  ihave HI : (∃ (before after : List (Bytes × Json)) (first rest : List Member) (e : Member) (index : w64)
-      (out : GoSlice), "Hi" ∷ i_ptr ↦ W64 (first.length : Int) ∗ "member" ∷ member_ptr ↦ e ∗
+  ihave HI : (∃ (before after : List (Bytes × Json)) (first rest : List Member) (e : Member)
+      (index : w64) (out : GoSlice), "Hi" ∷ i_ptr ↦ W64 (first.length : Int) ∗ "member" ∷ member_ptr ↦ e ∗
       "i" ∷ index_ptr ↦ index ∗ "b" ∷ b_ptr ↦ out ∗
       "Hb" ∷ out ↦* (text ++ [W8 123] ++ Json.encodeMembers before) ∗
       "Hcap" ∷ ownSliceCap w8 out (DFrac.own 1) ∗
@@ -266,7 +267,8 @@ theorem writesValue_object {members : List (Bytes × Json)}
     iintro -
     wp_auto
     wp_join iprop(∃ out' : GoSlice, "b" ∷ b_ptr ↦ out' ∗
-        "Hb" ∷ out' ↦* (text ++ [W8 123] ++ (Json.encodeMembers before ++ if before = [] then [] else [0x2C])) ∗
+        "Hb" ∷ out' ↦* (text ++ [W8 123] ++
+          (Json.encodeMembers before ++ if before = [] then [] else [0x2C])) ∗
         "Hcap" ∷ ownSliceCap w8 out' (DFrac.own 1)) with [b Hb Hcap] as ⟨%out', b, Hb, Hcap⟩
     · have hbefore : before = [] := List.length_eq_zero_iff.1 (by rw [Hsame]; word)
       subst hbefore
@@ -297,8 +299,8 @@ theorem writesValue_object {members : List (Bytes × Json)}
     wp_apply ih (name, json) (by simp) _ _ _ $$ [$Hw $Hb $Hcap] as %b₂ ⟨Hb, Hcap⟩
     wp_for_post
     iframe
-    iexists before ++ [(name, json)], after, first ++ [(Member.mk name w)], rest', (Member.mk name w), _, b₂
-    rw [show W64 (first.length : Int) + W64 1 = W64 ((first ++ [(Member.mk name w)]).length : Int) by
+    iexists before ++ [(name, json)], after, first ++ [Member.mk name w], rest', Member.mk name w, _, b₂
+    rw [show W64 (first.length : Int) + W64 1 = W64 ((first ++ [Member.mk name w]).length : Int) by
       simp only [List.length_append, List.length_singleton]; word]
     iframe ∗ #
     rw [encodeMembers_snoc]

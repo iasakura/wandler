@@ -1,6 +1,6 @@
 /-
-UTF-8 in the Go package `json`: `characterSize` and `appendCharacter` compute `Rfc3629.characterSize`
-and `Rfc3629.utf8`.
+UTF-8 in the Go package `json`: `characterSize` and `appendCharacter` compute
+`Rfc3629.characterSize` and `Rfc3629.utf8`.
 -/
 module
 

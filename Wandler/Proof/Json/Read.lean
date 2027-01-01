@@ -220,7 +220,8 @@ theorem wp_readUnit (s : GoString) :
     rfl
   rw [decide_false_of (by word)]
   wp_auto
-  obtain ⟨digits, rest, rfl, Hdigits⟩ : ∃ digits rest : GoString, s = digits ++ rest ∧ digits.length = 4 :=
+  obtain ⟨digits, rest, rfl, Hdigits⟩ :
+      ∃ digits rest : GoString, s = digits ++ rest ∧ digits.length = 4 :=
     ⟨s.take 4, s.drop 4, by simp, by rw [List.length_take]; omega⟩
   have Hread : Rfc8259.readUnit (digits ++ rest) =
       if digits.all Byte.isHex then some (Wandler.hexadecimal digits, rest) else none := by

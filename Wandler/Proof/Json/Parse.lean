@@ -1,6 +1,6 @@
 /-
-The Go function `json.Parse` computes `Json.parse` (`Wandler/Json/Read.lean`), which finds exactly the
-texts of RFC 8259 that Wandler accepts, and their values (`Json.parse_eq_some`).
+The Go function `json.Parse` computes `Json.parse` (`Wandler/Json/Read.lean`), which finds exactly
+the texts of RFC 8259 that Wandler accepts, and their values (`Json.parse_eq_some`).
 -/
 module
 

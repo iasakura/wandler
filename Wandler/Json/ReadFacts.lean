@@ -1,6 +1,7 @@
 /-
-The parts of a JSON text: white space, numbers and strings. The functions of `Wandler/Json/Read.lean`
-read exactly what the rules of RFC 8259 allow. `Wandler/Json/Agree.lean` has the same for whole texts.
+The parts of a JSON text: white space, numbers and strings. The functions of
+`Wandler/Json/Read.lean` read exactly what the rules of RFC 8259 allow. `Wandler/Json/Agree.lean`
+has the same for whole texts.
 -/
 module
 
@@ -62,7 +63,8 @@ theorem structural_iff (n : Nat) (bs : Bytes) (h : n < 256) :
 
 /-! ## Numbers -/
 
-/-- A number that is before `rest` ends there: none of the characters that go on a number follows. -/
+/-- A number that is before `rest` ends there: none of the characters that go on a number follows.
+-/
 def NumberEnds (rest : Bytes) : Prop :=
   ∀ b, rest.head? = some b → b.isDigit = false ∧ b ≠ 0x2E ∧ b ≠ 0x65 ∧ b ≠ 0x45
 

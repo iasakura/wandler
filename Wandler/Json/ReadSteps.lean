@@ -1,6 +1,6 @@
 /-
-The reader of strings in the steps of the Go code, which writes the text of a string while it reads it,
-and reads the two halves of a surrogate pair at once. For `Wandler/Proof/Json/Read.lean`.
+The reader of strings in the steps of the Go code, which writes the text of a string while it reads
+it, and reads the two halves of a surrogate pair at once. For `Wandler/Proof/Json/Read.lean`.
 -/
 module
 
@@ -14,7 +14,8 @@ namespace Wandler.Rfc8259
 
 open Rfc3629
 
-/-- The character of an escape without its reverse solidus, or of the two escapes of a surrogate pair. -/
+/-- The character of an escape without its reverse solidus, or of the two escapes of a surrogate
+pair. -/
 def escapeAt : (s : Bytes) → Option (Nat × Bytes)
   | [] => none
   | letter :: rest =>

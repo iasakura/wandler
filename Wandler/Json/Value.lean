@@ -1,11 +1,10 @@
 /-
 JSON values, and the functions on them that models of applications use.
 
-`Json` is what a JSON text stands for (`Wandler/Json/Meaning.lean`) and what the Go type `json.Value`
-holds (`Wandler/Proof/Json.lean`). `Json.encode` is the text that Wandler writes for a value, and
-`Json.parse` the value that it reads in a text. That they are right is proved against RFC 8259 in
-`Wandler/Json/Agree.lean` and `Wandler/Json/EncodeFacts.lean`.
--/
+`Json` is what a JSON text stands for (`Wandler/Json/Meaning.lean`) and what the Go type
+`json.Value` holds (`isValue` in `Wandler/Proof/Json/Value.lean`). `Json.encode` is the text that
+Wandler writes for a value, and `Json.parse` the value that it reads in a text. That they are right
+is proved against RFC 8259 in `Wandler/Json/Agree.lean` and `Wandler/Json/EncodeFacts.lean`. -/
 module
 
 public import Wandler.Http.Bytes
@@ -14,8 +13,9 @@ public import Wandler.Http.Bytes
 
 namespace Wandler
 
-/-- A JSON value. Strings and names are in UTF-8, as in Go. A number is as it is written: no range or
-precision is lost, and `1.0` and `1` are two values. The members of an object are in their order. -/
+/-- A JSON value. Strings and names are in UTF-8, as in Go. A number is as it is written: no range
+or precision is lost, and `1.0` and `1` are two values. The members of an object are in their order.
+-/
 inductive Json where
   | null
   | bool (b : Bool)
@@ -66,8 +66,8 @@ def object? : Json → Option (List (Bytes × Json))
   | .object members => some members
   | _ => none
 
-/-- The value of the member called `name`. Of several, which a text that Wandler reads does not have,
-it is the first. -/
+/-- The value of the member called `name`. Of several, which a text that Wandler reads does not
+have, it is the first. -/
 def lookup (name : Bytes) : Json → Option Json
   | .object members => members.lookup name
   | _ => none

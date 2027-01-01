@@ -1,11 +1,12 @@
 /-
 The text that Wandler writes for a JSON value. The Go code computes `Json.encode`
-(`Wandler/Proof/Json.lean`), so a model of an application can say with it what the body of a response
-is. `Wandler/Json/EncodeFacts.lean` proves that a reader gets the same value (`Json.parse_encode`).
+(`Wandler/Proof/Json/Encode.lean`), so a model of an application can say with it what the body of a
+response is. `Wandler/Json/EncodeFacts.lean` proves that a reader gets the same value
+(`Json.parse_encode`).
 
-The text has no white space, and escapes only what RFC 8259 says must be: "All Unicode characters may be
-placed within the quotation marks, except for the characters that MUST be escaped: quotation mark,
-reverse solidus, and the control characters (U+0000 through U+001F)."
+The text has no white space, and escapes only what RFC 8259 says must be: "All Unicode characters
+may be placed within the quotation marks, except for the characters that MUST be escaped: quotation
+mark, reverse solidus, and the control characters (U+0000 through U+001F)."
 -/
 module
 
@@ -30,8 +31,9 @@ def escapeOctet (b : Byte) : Bytes :=
   else if b.toNat < 0x20 then ascii "\\u00" ++ [hexDigitOf (b.toNat / 16), hexDigitOf (b.toNat % 16)]
   else [b]
 
-/-- `text` with escapes, where the first `left` octets belong to a character that is written already in
-part. An octet that is not part of a character in UTF-8 becomes `\ufffd`, the replacement character. -/
+/-- `text` with escapes, where the first `left` octets belong to a character that is written already
+in part. An octet that is not part of a character in UTF-8 becomes `\ufffd`, the replacement
+character. -/
 def escapeFrom : (left : Nat) → (text : Bytes) → Bytes
   | _, [] => []
   | left + 1, b :: rest => b :: escapeFrom left rest

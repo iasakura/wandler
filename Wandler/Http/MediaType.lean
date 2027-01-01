@@ -9,8 +9,8 @@ public import Wandler.Http.Url
 
 namespace Wandler
 
-/-- The value of a `Content-Type` field is the media type `mediaType`, which is in lower case, with any
-parameters. "The type and subtype tokens are case-insensitive" (RFC 9110, 8.3.1). -/
+/-- The value of a `Content-Type` field is the media type `mediaType`, which is in lower case, with
+any parameters. "The type and subtype tokens are case-insensitive" (RFC 9110, 8.3.1). -/
 def isMediaType (mediaType contentType : Bytes) : Bool :=
   Bytes.toLower (Bytes.trim ((Bytes.splitAt Byte.semicolon contentType).headD [])) = mediaType
 

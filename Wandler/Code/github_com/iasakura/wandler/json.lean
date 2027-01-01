@@ -462,7 +462,7 @@ noncomputable def parseUint.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Null returns null.
 
-    go: json.go:46:6 -/
+    go: json.go:47:6 -/
 noncomputable def Null.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Let "$res0" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
@@ -477,7 +477,7 @@ noncomputable def Null.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Bool returns true or false.
 
-    go: json.go:51:6 -/
+    go: json.go:52:6 -/
 noncomputable def Bool.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
@@ -505,7 +505,7 @@ noncomputable def Bool.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- String returns a string. s should be in UTF-8: Encode writes U+FFFD in place of each byte that is not.
 
-    go: json.go:59:6 -/
+    go: json.go:60:6 -/
 noncomputable def String.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
@@ -524,7 +524,7 @@ noncomputable def String.impl [GooseExts] [GoGlobalContext] : val :=
 /-- Int returns a number. Many programs that read JSON, such as those in JavaScript, keep numbers as
     float64, and change integers from 2^53 on (RFC 8259, section 6): send a larger one as a string.
 
-    go: json.go:65:6 -/
+    go: json.go:66:6 -/
 noncomputable def Int.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
@@ -543,7 +543,7 @@ noncomputable def Int.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Array returns an array. The caller must not change elements after this.
 
-    go: json.go:70:6 -/
+    go: json.go:71:6 -/
 noncomputable def Array.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "elements"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
@@ -563,7 +563,7 @@ noncomputable def Array.impl [GooseExts] [GoGlobalContext] : val :=
 /-- Object returns an object. The names should differ: Parse refuses an object that has a name twice. The
     caller must not change members after this.
 
-    go: json.go:76:6 -/
+    go: json.go:77:6 -/
 noncomputable def Object.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "members"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
@@ -582,7 +582,7 @@ noncomputable def Object.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- IsNull says whether v is null.
 
-    go: json.go:81:16 -/
+    go: json.go:82:16 -/
 noncomputable def Value.IsNull.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -599,7 +599,7 @@ noncomputable def Value.IsNull.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- AsBool returns the boolean v. It returns false as the second result if v is not a boolean.
 
-    go: json.go:86:16 -/
+    go: json.go:87:16 -/
 noncomputable def Value.AsBool.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -624,7 +624,7 @@ noncomputable def Value.AsBool.impl [GooseExts] [GoGlobalContext] : val :=
     The result is a copy. A Value that Parse returns keeps the whole text in memory, and the result does
     not.
 
-    go: json.go:94:16 -/
+    go: json.go:95:16 -/
 noncomputable def Value.AsString.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -662,7 +662,7 @@ noncomputable def Value.AsString.impl [GooseExts] [GoGlobalContext] : val :=
 /-- AsInt returns the integer v. It returns false if v is not a number, if the number is written with a
     fraction or an exponent, such as 1.0 or 1e3, and if it does not fit into an int64.
 
-    go: json.go:103:16 -/
+    go: json.go:104:16 -/
 noncomputable def Value.AsInt.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -703,7 +703,7 @@ noncomputable def Value.AsInt.impl [GooseExts] [GoGlobalContext] : val :=
 /-- AsNumber returns the number v as it is written in JSON, such as "-1.50e3". It returns false if v is
     not a number.
 
-    go: json.go:112:16 -/
+    go: json.go:113:16 -/
 noncomputable def Value.AsNumber.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -741,7 +741,7 @@ noncomputable def Value.AsNumber.impl [GooseExts] [GoGlobalContext] : val :=
 /-- AsArray returns the elements of the array v. It returns false if v is not an array. The caller must
     not change them.
 
-    go: json.go:121:16 -/
+    go: json.go:122:16 -/
 noncomputable def Value.AsArray.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -778,7 +778,7 @@ noncomputable def Value.AsArray.impl [GooseExts] [GoGlobalContext] : val :=
 /-- AsObject returns the members of the object v, in the order of the text. It returns false if v is not
     an object. The caller must not change them.
 
-    go: json.go:130:16 -/
+    go: json.go:131:16 -/
 noncomputable def Value.AsObject.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -815,7 +815,7 @@ noncomputable def Value.AsObject.impl [GooseExts] [GoGlobalContext] : val :=
 /-- Lookup returns the value of the member of v with this name. It returns false if v is not an object, or
     has no such member.
 
-    go: json.go:139:16 -/
+    go: json.go:140:16 -/
 noncomputable def Value.Lookup.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam "name"
@@ -878,7 +878,7 @@ noncomputable def Value.Lookup.impl [GooseExts] [GoGlobalContext] : val :=
 /-- Get is Lookup, with null for a value that is not there. So v.Get("a").Get("b").AsString() is a string
     only if all of it is there.
 
-    go: json.go:153:16 -/
+    go: json.go:154:16 -/
 noncomputable def Value.Get.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam "name"
@@ -907,7 +907,7 @@ noncomputable def Value.Get.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore Value.ty))) (Pair (Var "member") (Var "$r0"))))))))))))))
   (App (Val (GoInstruction (GoLoad Value.ty))) (Var "$res0"))))))
 
-/-- go: json.go:158:6 -/
+/-- go: json.go:159:6 -/
 noncomputable def clone.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))

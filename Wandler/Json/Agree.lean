@@ -1,10 +1,11 @@
 /-
-The reader of JSON (`Json.parse` in `Wandler/Json/Read.lean`) finds exactly the texts of RFC 8259 that
-Wandler accepts, and the values that they stand for.
+The reader of JSON (`Json.parse` in `Wandler/Json/Read.lean`) finds exactly the texts of RFC 8259
+that Wandler accepts, and the values that they stand for.
 
 To review it, read the statements of
 
-* `Json.parse_eq_some`: `Json.parse` computes the relation `Json.IsText` (`Wandler/Json/Meaning.lean`);
+* `Json.parse_eq_some`: `Json.parse` computes the relation `Json.IsText`
+  (`Wandler/Json/Meaning.lean`);
 * `isText_unique`: a text has one syntax tree, whether Wandler accepts it or not;
 * `Json.IsText.unique`: so it stands for one value.
 -/
@@ -192,7 +193,8 @@ inductive Readable (strict : Bool) : (depth : Nat) → (tree : Value) → Prop
       (strict = .true → (members.map fun member => stringText member.1).Nodup) →
       Readable strict (depth + 1) (.object members)
 
-theorem readable_true {depth : Nat} {tree : Value} : Readable true depth tree ↔ Json.Supported depth tree := by
+theorem readable_true {depth : Nat} {tree : Value} :
+    Readable true depth tree ↔ Json.Supported depth tree := by
   constructor
   · intro h
     induction h with
@@ -590,8 +592,8 @@ end Rfc8259
 
 /-! ## The theorems -/
 
-/-- `Json.parse` accepts exactly the texts of RFC 8259 that are `Json.Supported`, and its result is what they
-stand for. -/
+/-- `Json.parse` accepts exactly the texts of RFC 8259 that are `Json.Supported`, and its result is
+what they stand for. -/
 theorem Json.parse_eq_some {depth : Nat} {text : Bytes} {json : Json} :
     Json.parse depth text = some json ↔ Json.IsText depth text json := by
   simp only [Json.parse, Option.map_eq_some_iff, Rfc8259.readText_eq_some, Rfc8259.readable_true,

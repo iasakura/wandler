@@ -4,11 +4,12 @@ What Wandler writes for a JSON value (`Json.encode`) is a JSON text that stands 
 To review it, read `Json.WellFormed` and the statements of
 
 * `Json.encode_isText`: the text stands for the value;
-* `Json.parse_encode`: a reader gets the same value, for the values that have a text at all, and only
-  for these;
+* `Json.parse_encode`: a reader gets the same value, for the values that have a text at all, and
+  only for these;
 * `Json.encode_grammar`: the text follows the grammar for the other values too, if their numbers are
   numbers;
-* `Json.int?_int` and `Json.int_wellFormed`: an integer is written as a number, and read as the same.
+* `Json.int?_int` and `Json.int_wellFormed`: an integer is written as a number, and read as the
+same.
 -/
 module
 
@@ -24,8 +25,8 @@ namespace Wandler
 
 open Rfc3629
 
-/-- There is a text that stands for `json`, where arrays and objects are nested at most `depth` deep:
-its strings are in UTF-8, its numbers are numbers of JSON, and no object has a name twice. -/
+/-- There is a text that stands for `json`, where arrays and objects are nested at most `depth`
+deep: its strings are in UTF-8, its numbers are numbers of JSON, and no object has a name twice. -/
 inductive Json.WellFormed : (depth : Nat) → (json : Json) → Prop
   | null {depth : Nat} : WellFormed depth .null
   | bool {depth : Nat} {b : Bool} : WellFormed depth (.bool b)
@@ -46,7 +47,8 @@ inductive Json.Numbers (P : Bytes → Prop) : Json → Prop
   | bool {b : Bool} : Numbers P (.bool b)
   | number {text : Bytes} : P text → Numbers P (.number text)
   | string {text : Bytes} : Numbers P (.string text)
-  | array {elements : List Json} : (∀ element ∈ elements, Numbers P element) → Numbers P (.array elements)
+  | array {elements : List Json} :
+      (∀ element ∈ elements, Numbers P element) → Numbers P (.array elements)
   | object {members : List (Bytes × Json)} :
       (∀ member ∈ members, Numbers P member.2) → Numbers P (.object members)
 
@@ -177,7 +179,8 @@ theorem characters_cons_charOf {character : Nat} (h : IsCharacter character) (re
 theorem quote_isString {text : Bytes} (h : IsUtf8 text) :
     ∃ chars, IsString (Json.quote text) chars ∧ characters chars ≠ none ∧ stringText chars = text := by
   obtain ⟨cs, hcs, rfl⟩ := h
-  have key : ∃ chars, IsChars (Json.escapeFrom 0 (cs.flatMap utf8)) chars ∧ characters chars = some cs := by
+  have key : ∃ chars, IsChars (Json.escapeFrom 0 (cs.flatMap utf8)) chars ∧
+      characters chars = some cs := by
     induction cs with
     | nil => exact ⟨[], .nil, rfl⟩
     | cons c cs ih =>
@@ -313,7 +316,8 @@ theorem encode_isValue {depth : Nat} {json : Json} (h : json.WellFormed depth) :
         (bracket 0x5D (by decide))), .array (by simp), rfl⟩
     obtain ⟨trees, htrees, hall⟩ := encodeElements_grammar elements hne ih
     exact ⟨.array trees, .array (.elements (bracket 0x5B (by decide)) htrees (bracket 0x5D (by decide))),
-      .array (hall.left fun _ _ h => h.1), by rw [Value.toJson, elementsToJson_eq hall fun _ _ h => h.2]⟩
+      .array (hall.left fun _ _ h => h.1),
+      by rw [Value.toJson, elementsToJson_eq hall fun _ _ h => h.2]⟩
   | @object depth members _ hnames hdistinct ih =>
     by_cases hne : members = []
     · subst hne
@@ -350,7 +354,8 @@ theorem characters_isCharacter {text : Bytes} {chars : List Char} (h : IsChars t
       | nil => cases hcs; simp
       | @cons first rest char chars hchar hrest =>
         have step {c : Nat} {cs' : List Nat} (hc : IsCharacter c) {text : Bytes} {chars' : List Char}
-            (hlen : chars'.length ≤ n) (hchars : IsChars text chars') (hcs' : characters chars' = some cs')
+            (hlen : chars'.length ≤ n) (hchars : IsChars text chars')
+            (hcs' : characters chars' = some cs')
             (e : c :: cs' = cs) : ∀ c ∈ cs, IsCharacter c := by
           subst e
           intro d hd
@@ -419,7 +424,8 @@ theorem IsItems.mem {α : Type} {item : Bytes → α → Prop} {text : Bytes} {x
     · exact ⟨_, h⟩
     · exact ih x hx
 
-theorem elementsToJson_map (elements : List Value) : elementsToJson elements = elements.map (·.toJson) := by
+theorem elementsToJson_map (elements : List Value) :
+    elementsToJson elements = elements.map (·.toJson) := by
   induction elements with
   | nil => rfl
   | cons _ _ ih => rw [elementsToJson, ih]; rfl
@@ -495,7 +501,8 @@ theorem int_ofNat (n : Nat) : int (Bytes.ofNat n) := by
   · rw [ite_eq_left h, Nat.mod_eq_of_lt h, List.nil_append]
     by_cases hzero : n = 0
     · subst hzero; exact .inl ((char_iff 0x30 _ (by decide)).2 rfl)
-    · exact .inr ⟨[_], [], rfl, ⟨_, rfl, by simp; omega, by simp; omega⟩, (Rule.many_byte digit_iff _).2 rfl⟩
+    · exact .inr ⟨[_], [], rfl, ⟨_, rfl, by simp; omega, by simp; omega⟩,
+        (Rule.many_byte digit_iff _).2 rfl⟩
   · rw [ite_eq_right h]
     have hpos : n / 10 ≠ 0 := by omega
     rcases ih (n / 10) (by omega) with hzero | ⟨first, rest, e, hfirst, hrest⟩
@@ -559,14 +566,14 @@ theorem Json.IsText.wellFormed {depth : Nat} {text : Bytes} {json : Json}
   obtain ⟨tree, ⟨_, hvalue, _⟩, hsupported, rfl⟩ := h
   exact Rfc8259.toJson_wellFormed hsupported ⟨_, hvalue⟩
 
-/-- A reader with the limit `depth` gets the value that Wandler wrote, if some text stands for it. There
-is no such text for a value with a string that is not in UTF-8, for example. -/
+/-- A reader with the limit `depth` gets the value that Wandler wrote, if some text stands for it.
+There is no such text for a value with a string that is not in UTF-8, for example. -/
 theorem Json.parse_encode {depth : Nat} {json : Json} :
     Json.parse depth json.encode = some json ↔ json.WellFormed depth :=
   ⟨fun h => (Json.parse_eq_some.1 h).wellFormed, fun h => Json.parse_eq_some.2 (Json.encode_isText h)⟩
 
-/-- The text that Wandler writes follows the grammar for every value whose numbers are numbers: also where
-a string is not in UTF-8, or a name is in an object twice. -/
+/-- The text that Wandler writes follows the grammar for every value whose numbers are numbers: also
+where a string is not in UTF-8, or a name is in an object twice. -/
 theorem Json.encode_grammar {json : Json} (h : json.Numbers Rfc8259.number) :
     ∃ tree, Rfc8259.IsText json.encode tree := by
   obtain ⟨tree, hvalue⟩ := Rfc8259.encode_isValue_of_numbers h
@@ -589,7 +596,8 @@ theorem Json.int?_int (n : Int) : (Json.int n).int? = some n := by
   rw [Json.int, Json.int?, Json.decimalInt?]
   split
   · next h =>
-    rw [ite_eq_left (by rfl), show (ascii "-" ++ Bytes.ofNat n.natAbs).tail = Bytes.ofNat n.natAbs from rfl,
+    rw [ite_eq_left (by rfl),
+      show (ascii "-" ++ Bytes.ofNat n.natAbs).tail = Bytes.ofNat n.natAbs from rfl,
       Bytes.toNat?_ofNat, Option.map_some]
     congr 1
     omega

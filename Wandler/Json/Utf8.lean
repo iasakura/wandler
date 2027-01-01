@@ -86,11 +86,13 @@ theorem characterSize_utf8 {character : Nat} (h : IsCharacter character) (rest :
     rfl
   split
   · simp only [List.cons_append, List.nil_append, characterSize, IsTail, h4, h6]
-    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left (by omega),
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_right (by omega), ite_eq_left (by omega),
       ite_eq_right (by omega)]
     rfl
   · simp only [List.cons_append, List.nil_append, characterSize, IsTail, h3, h6]
-    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_right (by omega), ite_eq_right (by omega),
       ite_eq_right (by omega)]
     rfl
 
@@ -169,8 +171,10 @@ theorem utf8_characterNumber {s : Bytes} (h : characterSize s ≠ 0) :
       rw [ite_eq_right h9]
       simp only [IsTail, not_or, Decidable.not_not] at h9
       obtain ⟨⟨h9, h10⟩, h11, h12⟩ := h9
-      show IsCharacter ((((a.toNat - 0xF0) * 64 + (b.toNat - 0x80)) * 64 + (c.toNat - 0x80)) * 64 + (d.toNat - 0x80)) ∧
-        utf8 ((((a.toNat - 0xF0) * 64 + (b.toNat - 0x80)) * 64 + (c.toNat - 0x80)) * 64 + (d.toNat - 0x80)) = [a, b, c, d] ∧ _
+      show IsCharacter ((((a.toNat - 0xF0) * 64 + (b.toNat - 0x80)) * 64 + (c.toNat - 0x80)) * 64 +
+          (d.toNat - 0x80)) ∧
+        utf8 ((((a.toNat - 0xF0) * 64 + (b.toNat - 0x80)) * 64 + (c.toNat - 0x80)) * 64 +
+          (d.toNat - 0x80)) = [a, b, c, d] ∧ _
       refine ⟨⟨by omega, by omega⟩, ?_, by simp⟩
       rw [utf8, ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
         octet_eq (b := a) (by decide) (by omega), octet_eq (b := b) (by decide) (by omega),
@@ -205,7 +209,35 @@ theorem characterNumber_utf8 {character : Nat} (h : character < 0x200000) :
       ((octet _ _ _).toNat - 0x80)) * 64 + ((octet _ _ _).toNat - 0x80) = _
     rw [h3, h6, h6, h6]; omega
 
-/-- ASCII text is UTF-8. For the names of members, as in `isUtf8_of_ascii (text := ascii "name") (by decide)`. -/
+/-- An octet string is the encoding of at most one sequence of characters. -/
+theorem utf8_unique {cs ds : List Nat} (hc : ∀ c ∈ cs, IsCharacter c) (hd : ∀ d ∈ ds, IsCharacter d)
+    (h : cs.flatMap utf8 = ds.flatMap utf8) : cs = ds := by
+  have nonempty (c : Nat) (rest : Bytes) : utf8 c ++ rest ≠ [] := by
+    unfold utf8
+    repeat' split
+    all_goals exact List.cons_ne_nil _ _
+  induction cs generalizing ds with
+  | nil =>
+    cases ds with
+    | nil => rfl
+    | cons d ds => exact absurd h.symm (nonempty d _)
+  | cons c cs ih =>
+    cases ds with
+    | nil => exact absurd h (nonempty c _)
+    | cons d ds =>
+      have isC := hc c (by simp)
+      have isD := hd d (by simp)
+      rw [List.flatMap_cons, List.flatMap_cons] at h
+      have size := characterSize_utf8 isC (cs.flatMap utf8)
+      rw [h, characterSize_utf8 isD] at size
+      obtain ⟨first, rest⟩ := List.append_inj h size.symm
+      have same := congrArg characterNumber first
+      rw [characterNumber_utf8 (by unfold IsCharacter at isC; omega),
+        characterNumber_utf8 (by unfold IsCharacter at isD; omega)] at same
+      rw [same, ih (fun c h => hc c (by simp [h])) (fun d h => hd d (by simp [h])) rest]
+
+/-- ASCII text is UTF-8. For the names of members, as in `isUtf8_of_ascii (text := ascii "name") (by
+decide)`. -/
 theorem isUtf8_of_ascii {text : Bytes} (h : text.all fun b => b.toNat < 0x80) : IsUtf8 text := by
   refine ⟨text.map BitVec.toNat, fun character hc => ?_, ?_⟩
   · obtain ⟨b, hb, rfl⟩ := List.mem_map.1 hc

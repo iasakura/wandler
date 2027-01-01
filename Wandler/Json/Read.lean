@@ -1,11 +1,11 @@
 /-
-A reader of JSON texts, as functions. The Go code computes `Json.parse` (`Wandler/Proof/Json.lean`),
-and `Wandler/Json/Agree.lean` proves that it finds exactly the texts of RFC 8259 that Wandler accepts
-(`Json.IsText`), so this file needs no review.
+A reader of JSON texts, as functions. The Go code computes `Json.parse`
+(`Wandler/Proof/Json/Parse.lean`), and `Wandler/Json/Agree.lean` proves that it finds exactly the
+texts of RFC 8259 that Wandler accepts (`Json.IsText`), so this file needs no review.
 
 Each function reads one part of a text at the start of `s`, and returns its syntax tree with what is
-after it. Where white space is allowed after the part, that is skipped. Where it is allowed before the
-part, the caller has skipped it.
+after it. Where white space is allowed after the part, that is skipped. Where it is allowed before
+the part, the caller has skipped it.
 
 With `strict := false`, strings with half of a surrogate pair and objects with a name twice are read
 too. This is for the proof that a text has one tree.
@@ -69,8 +69,8 @@ def readChar (s : Bytes) : Option (Char × Bytes) :=
   else if characterSize s = 0 ∨ s.head? = some quotationMark ∨ s.head?.any (·.toNat < 0x20) then none
   else some (.unescaped (characterNumber (s.take (characterSize s))), s.drop (characterSize s))
 
-/-- The characters of a string, and the quotation mark after them. `fuel` is at least the length of `s`
-and 1 more. -/
+/-- The characters of a string, and the quotation mark after them. `fuel` is at least the length of
+`s` and 1 more. -/
 def readChars : (fuel : Nat) → (s : Bytes) → Option (List Char × Bytes)
   | 0, _ => none
   | fuel + 1, s =>

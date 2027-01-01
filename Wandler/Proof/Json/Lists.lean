@@ -1,6 +1,6 @@
 /-
-The Go functions that read numbers, arrays and objects compute those of `Wandler/Json/Read.lean`. The
-last two are for a function `readValue` that reads the values in them (`ReadsValue`).
+The Go functions that read numbers, arrays and objects compute those of `Wandler/Json/Read.lean`.
+The last two are for a function `readValue` that reads the values in them (`ReadsValue`).
 -/
 module
 
@@ -287,7 +287,8 @@ theorem wp_readNumber (s : GoString) :
       (by rw [Rfc8259.skipNumber, H₁, ite_eq_left rfl, Option.bind_some, H₂, ite_eq_left rfl,
         Option.bind_some, H₃]; rfl)
     rw [h, List.length_append]; omega
-  have Hsub : W64 (s.length : Int) - W64 (r₃.length : Int) = W64 ((s.length - r₃.length : Nat) : Int) := by
+  have Hsub : W64 (s.length : Int) - W64 (r₃.length : Int) =
+      W64 ((s.length - r₃.length : Nat) : Int) := by
     clear Hnumber H₁ H₂ H₃; word
   rw [Hsub, ite_eq_left (by clear Hnumber H₁ H₂ H₃ Hsub; word), List.drop_zero, Nat.sub_zero,
     show sint.nat (W64 ((s.length - r₃.length : Nat) : Int)) = s.length - r₃.length by
@@ -314,7 +315,8 @@ theorem readLiteral_of_cutPrefix {literal s rest : GoString} {ok : Bool} (value 
 
 omit package_sem in
 theorem areElements_snoc {vs : List Value} {elements : List Json} (v : Value) (element : Json) :
-    areElements vs elements ∗ isValue v element ⊢ (areElements (vs ++ [v]) (elements ++ [element]) : IProp GF) := by
+    areElements vs elements ∗ isValue v element ⊢
+      (areElements (vs ++ [v]) (elements ++ [element]) : IProp GF) := by
   induction elements generalizing vs with
   | nil =>
     rw [areElements]

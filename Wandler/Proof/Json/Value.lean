@@ -59,7 +59,8 @@ def isValue (v : Value) : Json → IProp GF
 /-- `isValue` of each element. -/
 def areElements (vs : List Value) : List Json → IProp GF
   | [] => iprop(⌜vs = []⌝)
-  | element :: elements => iprop(∃ v rest, ⌜vs = v :: rest⌝ ∗ isValue v element ∗ areElements rest elements)
+  | element :: elements =>
+    iprop(∃ v rest, ⌜vs = v :: rest⌝ ∗ isValue v element ∗ areElements rest elements)
 
 /-- Each Go member has the name, and `isValue` of the value. -/
 def areMembers (vs : List Member) : List (Bytes × Json) → IProp GF

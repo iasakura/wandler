@@ -1,7 +1,7 @@
 /-
-The program `cmd/stock/main.go`, which serves the stock application, in which requests and responses are
-JSON. The last section has theorems about its executions, which the operational semantics of Go defines
-(`Execution`, Wandler/Framework/Adequacy.lean). They do not mention Iris:
+The program `cmd/stock/main.go`, which serves the stock application, in which requests and responses
+are JSON. The last section has theorems about its executions, which the operational semantics of Go
+defines (`Execution`, Wandler/Framework/Adequacy.lean). They do not mention Iris:
 
 * `program_correct`: the HTTP history is well-formed, and the model produces it
   (`Wandler/Examples/Stock.lean`).
@@ -9,8 +9,8 @@ JSON. The last section has theorems about its executions, which the operational 
 * `added_item_is_listed`: an item that the server has confirmed is in every later list.
 * `listed_items_were_added`: each item of a list is as a client has described it before.
 
-The last two say what the bodies are by RFC 8259 (`Json.IsText`, Wandler/Json/Meaning.lean), for clients
-of all versions of HTTP.
+The last two say what the bodies are by RFC 8259 (`Json.IsText`, Wandler/Json/Meaning.lean), for
+clients of all versions of HTTP.
 -/
 module
 
@@ -230,9 +230,10 @@ theorem ListsItems.isList {request : Wandler.Request} (lists : ListsItems reques
 theorem onWire_body {method : Bytes} (h : method ≠ ascii "HEAD") (response : Response) :
     (response.onWire method).body = response.body := ite_eq_right h
 
-/-- The client that added an item got it in the response with the status 201 (Created). Then it is in the
-list that anybody gets for a `GET /items` that arrives later, on any connection: both bodies are JSON
-texts, and the value of the first is an element of the array that is the value of the second. -/
+/-- The client that added an item got it in the response with the status 201 (Created). Then it is
+in the list that anybody gets for a `GET /items` that arrives later, on any connection: both bodies
+are JSON texts, and the value of the first is an element of the array that is the value of the
+second. -/
 theorem added_item_is_listed (execution : Execution program history threads machine)
     {before between during later : List Event} {addId listId : ReqId} {list : Wandler.Request}
     {added listed : Response}
@@ -269,8 +270,8 @@ theorem added_item_is_listed (execution : Execution program history threads mach
   · rw [sameAdded]; exact addedResponse_isText (itemOf_utf8 described)
   · rw [sameListed]; exact listResponse_isText utf8
 
-/-- The response to `GET /items` is a JSON array. Each element is an item that some client has asked for
-in a `POST` request before, whose body was a JSON object with this name and this quantity. -/
+/-- The response to `GET /items` is a JSON array. Each element is an item that some client has asked
+for in a `POST` request before, whose body was a JSON object with this name and this quantity. -/
 theorem listed_items_were_added (execution : Execution program history threads machine)
     {before later : List Event} {listId : ReqId} {list : Wandler.Request} {listed : Response}
     (order : historyOf Limits.default H2.hpack history = before ++ .resp listId listed :: later)

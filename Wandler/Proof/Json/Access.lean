@@ -99,8 +99,8 @@ theorem wp_Int (n : w64) :
   ipureintro
   exact ⟨rfl, rfl⟩
 
-/-- `Array(elements)` is the array of the values in the slice. The slice is given up: nobody may change it
-after this. -/
+/-- `Array(elements)` is the array of the values in the slice. The slice is given up: nobody may
+change it after this. -/
 theorem wp_Array (s : GoSlice) (dq : DFrac) (vs : List Value) (elements : List Json) :
     {{ (s ↦*{dq} vs ∗ areElements vs elements : IProp GF) }} (App (Val (@! Array)) (Val #s))
     {{ (v : Value), RET #v; isValue v (.array elements) }} := by

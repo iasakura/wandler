@@ -1,7 +1,8 @@
 // Package json reads and writes JSON (RFC 8259), and has helpers for handlers that speak it.
 //
-// What a text means is defined in Wandler/Json/Rfc8259.lean and Wandler/Json/Meaning.lean, and Parse
-// and Encode are proved to follow it (Wandler/Proof/Json.lean).
+// What a text means is defined in Wandler/Json/Rfc8259.lean and Wandler/Json/Meaning.lean. Parse and
+// Encode are proved to follow it (wp_Parse in Wandler/Proof/Json/Parse.lean, and wp_Value_Encode in
+// Wandler/Proof/Json/Encode.lean).
 //
 //	v, ok := json.Parse(`{"name": "milk", "amount": 2}`)
 //	name, ok := v.Get("name").AsString()
