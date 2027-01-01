@@ -422,7 +422,8 @@ theorem wp_skipExtension (s : GoString) :
   case neg =>
     rw [decide_false_of H61]
     wp_auto
-    rw [ite_eq_right (show (c :: tail').head? ≠ some 61 from fun h => H61 (Option.some.inj h))] at Hr
+    rw [ite_eq_right (show (c :: tail').head? ≠ some 61 from
+      fun h => H61 (Option.some.inj h))] at Hr
     iapply HΦ
     ipureintro; exact Hr.symm
   rw [decide_true_of H61]
@@ -457,7 +458,8 @@ theorem wp_skipExtension (s : GoString) :
     ipureintro; rw [← Hr]; exact Hafter
   · rw [decide_false_of H34]
     wp_auto
-    rw [ite_eq_right (show (d :: value).head? ≠ some 34 from fun h => H34 (Option.some.inj h))] at Hr
+    rw [ite_eq_right (show (d :: value).head? ≠ some 34 from
+      fun h => H34 (Option.some.inj h))] at Hr
     wp_apply wp_skipToken as %after %ok %Hafter
     iapply HΦ
     ipureintro; rw [← Hr]; exact Hafter

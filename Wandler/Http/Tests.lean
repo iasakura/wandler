@@ -111,7 +111,8 @@ def bodyOf (s : String) : Option (Bytes × Bytes) :=
 #guard parseRequest (ascii (chunked ++ "3\r\nab")) = .more
 #guard refused (chunked ++ "3\r\nabcd\r\n0\r\n\r\n")
 #guard bodyOf (chunked ++ "3;a=b\r\nabc\r\n0\r\n\r\n") = some (ascii "abc", [])
-#guard bodyOf (chunked ++ "3 ;\ta = \"b;\\\"\" ;c\r\nabc\r\n0;d\r\n\r\nrest") = some (ascii "abc", ascii "rest")
+#guard bodyOf (chunked ++ "3 ;\ta = \"b;\\\"\" ;c\r\nabc\r\n0;d\r\n\r\nrest") =
+  some (ascii "abc", ascii "rest")
 #guard refused (chunked ++ "3;\r\nabc\r\n0\r\n\r\n")
 #guard refused (chunked ++ "3 \r\nabc\r\n0\r\n\r\n")
 #guard refused (chunked ++ "3;a=\"b\r\nabc\r\n0\r\n\r\n")

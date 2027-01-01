@@ -184,8 +184,8 @@ theorem wp_parseField (line : GoString) :
   simp only [↓reduceIte]
   exact ⟨⟨name, Bytes.trim value⟩, by grind, rfl⟩
 
-/-- `chunkedEnd` gives the verdict of `readTrailers`, and with the verdict `complete` the data of the
-chunks and the bytes after the body. -/
+/-- `chunkedEnd` gives the verdict of `readTrailers`, and with the verdict `complete` the data of
+the chunks and the bytes after the body. -/
 theorem wp_chunkedEnd (body s : GoString) (left : w64) :
     {{ (True : IProp GF) }}
       (App (App (App (Val (@! chunkedEnd)) (Val #body)) (Val #s)) (Val #left))

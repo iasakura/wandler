@@ -111,7 +111,8 @@ theorem readLine_plain {left : Nat} {line : Bytes} (h : Plain line) (hlen : line
   rw [readLine, cutCrlf_plain h]
   exact ite_eq_left hlen
 
-theorem readLine_split {left : Nat} {bs line rest : Bytes} (h : readLine left bs = .done line rest) :
+theorem readLine_split {left : Nat} {bs line rest : Bytes}
+    (h : readLine left bs = .done line rest) :
     bs = line ++ (crlf ++ rest) ∧ line.length + 2 ≤ left := by
   refine ⟨?_, (readLine_length h).2⟩
   unfold readLine at h
@@ -125,7 +126,8 @@ theorem readLine_split {left : Nat} {bs line rest : Bytes} (h : readLine left bs
 /-- The size in the line of a chunk. -/
 theorem readChunkSize_iff {line : Bytes} {n : Nat} :
     readChunkSize line = some n ↔
-      ∃ size ext, line = size ++ ext ∧ chunkSize size ∧ opt chunkExt ext ∧ n = hexadecimal size := by
+      ∃ size ext, line = size ++ ext ∧ chunkSize size ∧ opt chunkExt ext ∧
+        n = hexadecimal size := by
   constructor
   · intro h
     unfold readChunkSize at h
@@ -285,7 +287,8 @@ theorem readChunksFuel_iff {fuel left : Nat} {body bs data rest : Bytes} (hf : b
             (by rw [List.length_append]; omega) (trailerBytes ++ (crlf ++ rest))
         rw [readChunksFuel_step (by simp only [List.length_append, two]; omega), hs]
         simp only
-        rw [readChunkSize_iff.2 ⟨zeros, ext, rfl, (chunkSize_iff _).2 ⟨hne, zeros_hex hall⟩, hext, rfl⟩,
+        rw [readChunkSize_iff.2
+            ⟨zeros, ext, rfl, (chunkSize_iff _).2 ⟨hne, zeros_hex hall⟩, hext, rfl⟩,
           hexadecimal_zeros hall]
         simp only [↓reduceIte, List.flatMap_nil, List.append_nil]
         refine (readTrailersFuel_iff (Nat.lt_succ_self _)).2

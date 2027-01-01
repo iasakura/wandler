@@ -526,8 +526,8 @@ theorem readRequestHead_iff {head : Bytes} {r : Request} {kind : BodyKind} :
     subst hbody
     rfl
 
-/-- The first empty line leaves the most bytes: `body` is what follows it in `head ++ crlf2 ++ body`,
-and `body'` is what follows any other. -/
+/-- The first empty line leaves the most bytes: `body` is what follows it, and `body'` is what
+follows any other. -/
 theorem body_longest {head body head' body' : Bytes}
     (first : splitHead (head ++ crlf2 ++ body) = some (head, body))
     (e : head ++ crlf2 ++ body = head' ++ crlf2 ++ body') : body'.length ≤ body.length := by
@@ -585,7 +585,8 @@ theorem parseRequest_done {bs rest : Bytes} {r : Request} :
         · rw [← section_eq]
           exact IsRequest.mk hrl (isFieldSection_iff.2 ⟨lines, rfl, hfl⟩) hhv hframing
             ((isBody_iff hkind.1).2 ⟨rfl, rfl⟩)
-        · exact fun head' body' e => Nat.le_trans (hlongest body head' body' e) (by simp [Body.data])
+        · exact fun head' body' e =>
+            Nat.le_trans (hlongest body head' body' e) (by simp [Body.data])
       | chunked =>
         obtain ⟨bytes, tree, rfl, hchunked, rfl, hsize, hover⟩ := readChunks_iff.1 hg
         cases hkind

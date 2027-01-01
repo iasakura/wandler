@@ -265,7 +265,8 @@ theorem afterExtension_some {bs rest : Bytes} (h : afterExtension bs = some rest
       obtain ⟨name, e3, hname⟩ := afterToken_some hname
       have start : ∀ {o : Bytes}, opt (BWS ++ "=" ++ BWS ++ chunkExtVal) o →
           extension (b1 ++ [59] ++ b2 ++ name ++ o) := fun ho =>
-        ⟨_, _, rfl, ⟨_, _, rfl, ⟨_, _, rfl, ⟨_, _, rfl, h1, (text_semicolon _).2 rfl⟩, h2⟩, hname⟩, ho⟩
+        ⟨_, _, rfl, ⟨_, _, rfl, ⟨_, _, rfl,
+          ⟨_, _, rfl, h1, (text_semicolon _).2 rfl⟩, h2⟩, hname⟩, ho⟩
       split at h
       · next h61 =>
         obtain ⟨b3, tail', rfl, h3, e4⟩ := cut h61

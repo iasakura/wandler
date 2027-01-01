@@ -310,12 +310,12 @@ def BodyKind.ok (version : Bytes) : BodyKind → Bool
 
 /-! ## Chunked bodies
 
-The size of a chunk, its extensions, the trailer fields and the CRLFs are not data. A client can make
-them as long as it likes, so the parser counts them: `left` is how many more it reads, and the
-bytes are refused when they need more. -/
+The size of a chunk, its extensions, the trailer fields and the CRLFs are not data. A client can
+make them as long as it likes, so the parser counts them: `left` is how many more there may be, and
+a body that has more is refused. -/
 
-/-- The first line of `bs`, without its CRLF, and what follows it. With the CRLF it has at most `left`
-bytes. `more` if the line may still end in time. -/
+/-- The first line of `bs`, without its CRLF, and what follows it. With the CRLF it has at most
+`left` bytes. The answer is `more` if the line may still end within them. -/
 def readLine (left : Nat) (bs : Bytes) : Parse Bytes :=
   match cutCrlf bs with
   | some (line, rest) => if line.length + 2 ≤ left then .done line rest else .bad
@@ -366,9 +366,9 @@ def readChunksFuel : Nat → Nat → Bytes → Bytes → Parse Bytes
         else .bad
 
 /-- The data of the chunks at the start of `bs`, after the data `body` of the chunks before them,
-and what follows the chunked body. The data has at most `maxBody` bytes, and the bytes at the start
-of `bs` that are not data are at most `left`. A chunk has more than one byte, so there are fewer chunks
-than bytes. -/
+and what follows the chunked body. The data has at most `maxBody` bytes, and the chunked body has at
+most `left` bytes that are not data. A chunk has more than one byte, so there are fewer chunks than
+bytes. -/
 def readChunks (left : Nat) (body bs : Bytes) : Parse Bytes :=
   readChunksFuel (bs.length + 1) left body bs
 
@@ -433,7 +433,8 @@ theorem cutCrlf_late {bs x line rest : Bytes} (h : cutCrlf bs = none)
         have := ih (Option.map_eq_none_iff.1 h) h''
         simp only [List.length_cons]; omega
 
-theorem readLine_length {left : Nat} {bs line rest : Bytes} (h : readLine left bs = .done line rest) :
+theorem readLine_length {left : Nat} {bs line rest : Bytes}
+    (h : readLine left bs = .done line rest) :
     bs.length = line.length + 2 + rest.length ∧ line.length + 2 ≤ left := by
   unfold readLine at h
   split at h
@@ -448,7 +449,8 @@ theorem readLine_length {left : Nat} {bs line rest : Bytes} (h : readLine left b
   · split at h <;> cases h
 
 theorem readLine_done {left : Nat} {bs line rest : Bytes} (x : Bytes)
-    (h : readLine left bs = .done line rest) : readLine left (bs ++ x) = .done line (rest ++ x) := by
+    (h : readLine left bs = .done line rest) :
+    readLine left (bs ++ x) = .done line (rest ++ x) := by
   unfold readLine at h ⊢
   split at h
   · next hc =>
@@ -529,7 +531,8 @@ theorem readTrailersFuel_bad {fuel left : Nat} {body bs : Bytes} (x : Bytes)
 
 theorem readChunksFuel_done {fuel left : Nat} {body bs data rest : Bytes} (x : Bytes)
     (h : readChunksFuel fuel left body bs = .done data rest) {fuel' : Nat} (hf : fuel ≤ fuel') :
-    readChunksFuel fuel' left body (bs ++ x) = .done data (rest ++ x) ∧ rest.length ≤ bs.length := by
+    readChunksFuel fuel' left body (bs ++ x) = .done data (rest ++ x) ∧
+      rest.length ≤ bs.length := by
   induction fuel generalizing left body bs fuel' with
   | zero => cases h
   | succ fuel ih =>

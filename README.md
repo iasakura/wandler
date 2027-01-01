@@ -124,7 +124,8 @@ last section of `Wandler/Examples/DocsServer.lean`.
 ## Limits
 
 The HTTP is a subset of HTTP/1.1, and of HTTP/1.0 without `Connection: keep-alive`: the body of a request has a
-`Content-Length` or is chunked, and chunk extensions, trailer fields, any other `Transfer-Encoding` and `CONNECT` get a 400. `Supported`
+`Content-Length` or is chunked, and any other `Transfer-Encoding` and `CONNECT` get a 400. Chunk extensions and trailer fields are checked
+and dropped: a handler does not see them. A chunked body has at most 1 MiB of data and 1 MiB of everything else. `Supported`
 in `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers cannot stream a response, and `Content-Length` and `Connection`
 are the server's to write. There are no timeouts. All theorems are about safety: a server that never answers satisfies them.
 
