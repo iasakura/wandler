@@ -101,6 +101,7 @@ of these relations that Wandler supports.
 | Any application can give its handlers the fact that every earlier request of the connection has its response (`OrderedContract.withEarlierDone`) | proved |
 | The Go parser and printer compute the Lean ones, and the parser does so however the stream is cut into reads (`Wandler/Proof/Parse.lean`, `Wandler/Proof/Reader.lean`, `Wandler/Proof/Render.lean`) | proved |
 | **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`), and when it returns, no handler is running (`wp_Serve_returns`). The invariant is about what clients see: what the handlers answer, with a `Content-Type` where they chose none, and the responses to `HEAD` requests sent without their bodies (`OrderedContract.onWire` in `Wandler/Framework/Wire.lean`) | proved |
+| **`ServeAll` meets its specification** (`Wandler/Spec/ServeAll.lean`). It is `Serve` for clients that speak HTTP/1.1 or HTTP/2: for every application whose contract does not use the order of HTTP/1.1, it keeps the invariant about the history of both versions (`httpInvAll` in `Wandler/Framework/All.lean`) and does not panic (`wp_ServeAll`), and when it returns, no handler is running (`wp_ServeAll_returns`). It does not answer clients that speak HTTP/2 yet: it closes their connections, and sends nothing on them | proved |
 | Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
 | Every target and every form has one reading or none (`Wandler/Http/Url.lean`), and whatever segments and parameters a client encodes, these are read (`read_encoded_target`, `read_encoded_form` in `Wandler/Http/UrlFacts.lean`) | proved |
 | `Header`, `PathSegments`, `Query`, `Form` and `Lookup` compute these readings (`Wandler/Proof/Url.lean`) | proved |
@@ -180,7 +181,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, the framework's invariant, and what clients see of what handlers answer (`Wire.lean`) |
 | `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, their contract, and what a proof in Iris says of executions; models in two layers, and a database with snapshot isolation as the lower one |
 | `Wandler/Examples/` | the models of these applications, the proofs that their handlers follow them, and the theorems about the programs; the model of `examples/docs` over a database with snapshot isolation, and write skew |
-| `Wandler/Spec/` | the specification of `Serve` |
+| `Wandler/Spec/` | the specifications of `Serve` and `ServeAll` |
 | `Wandler/Proof/` | the proofs about the Go code |
 | `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
 

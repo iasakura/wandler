@@ -8,6 +8,8 @@ in the form that the proof of a server uses.
   (`versionEventsAt_http1`), and keeps the history well-formed if it keeps `httpOf` of the
   connection well-formed (`wf_historyOf_snoc_http1`). So the theorems about one connection of
   HTTP/1.1 (`Wandler/Http/Progress.lean`) are used as they are.
+* The bytes that decide that a client speaks HTTP/1.1 bring all the messages received so far
+  (`versionEventsAt_decided_http1`).
 -/
 module
 
