@@ -357,7 +357,8 @@ has nothing that is there to be secret: no header fields, no bodies, and of the 
 before the first `?`, as queries often carry tokens. It does not get the address of the client either.
 What clients put into a path is in it, so an application should not put secrets there.
 `observe.Count` and `observe.Print` are such functions, and `observe.Serve` shows the counters to
-Prometheus, on a port of its own (`cmd/docs`).
+Prometheus, on a port of its own (`cmd/docs`). The server waits until `Log` returns. Over HTTP/2,
+the responses to the other requests of the connection leave meanwhile.
 
 The specifications of `Serve` and `ServeAll` have one assumption about this function: that it returns
 if it is called, whatever it gets, and that what the caller knows still holds then (`isLog` in

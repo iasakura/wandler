@@ -625,6 +625,8 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInte
   icases ownJobs_running R q jobs $$ HR with ⟨%running, Hrunning, Hclose⟩
   wp_apply wp_map_len $$ Hrunning as Hrunning
   ihave HR := Hclose $$ Hrunning
+  ihave #Hlog := ownNotes_log _ _ _ $$ Hdates
+  wp_apply wp_h2Log_inside $$ Hlog as %calls -
   iunfold ownStreams at Hstreams
   icases Hstreams with ⟨%pointers, Hs, Hcap, Hall⟩
   wp_apply wp_slice_literal

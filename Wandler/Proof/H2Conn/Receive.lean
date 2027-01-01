@@ -525,7 +525,9 @@ theorem wp_h2Conn_receiveWindowUpdate (p : Loc) (streams s : GoSlice) (stream in
   have right : KeepsStream { v with credit' := v.credit' + W64 (increment : Int) }
       { kept with credit := kept.credit + increment } :=
     { keeps with credit := by dsimp only; word, creditSmall := by dsimp only; omega }
-  wp_apply wp_h2Conn_send config C γ c p st streams none rest heard front back _
+  ihave Hserial := (ownAhead_nothing config C γ c p streams none rest heard _
+    { kept with credit := kept.credit + increment }).1 $$ Hserial
+  wp_apply wp_h2Conn_send config C γ c p st streams none rest heard front back _ _
     $$ [$Hinv $Hserial Hst Hmessage] as %ok Hafter
   · iapply ownKept_intro config C c right
     iframe Hst
