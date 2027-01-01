@@ -24,7 +24,7 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
-variable (limits : Limits) (hpack : H2.Compression) (C : Contract GF) (γ : GName)
+variable (limits : Limits) (hpack : H2.Compression) (C : PartsContract GF) (γ : GName)
 
 namespace github_com.iasakura.wandler
 
@@ -81,9 +81,8 @@ theorem wp_Read_all1 (c max : w64) (rs ss : Bytes) :
     {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
         if ok then ownHttp1 γ (tcpConn GF c) (rs ++ d) ss ∗
           [∗list] k ↦ m ∈ newRequests limits rs d,
-            C.toOrdered.toStream.given ⟨tcpConn GF c, (requests limits rs).length + k⟩ m
+            C.toStream.given ⟨tcpConn GF c, (requests limits rs).length + k⟩ m
         else ownHttp1 γ (tcpConn GF c) rs ss }} := by
-  rw [OrderedContract.toStream_given]
   wp_start as ⟨#Hinv, Hc⟩
   iapply wp_all1Read limits hpack C γ c max rs ss Φ $$ Hinv Hc
   isplit
@@ -102,15 +101,15 @@ theorem wp_Write_all1 (c : w64) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool
     (hss : Sent limits rs buf ss n told) (hr : Renders (questionOf m) v (a ++ d ++ b))
     (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m) :
     {{ httpInvAllAt limits hpack γ C ∗ ownHttp1 γ (tcpConn GF c) rs (ss ++ a) ∗
-        C.toOrdered.toStream.owed ⟨tcpConn GF c, n⟩ v ended m }}
+        C.toStream.owed ⟨tcpConn GF c, n⟩ v ended m }}
       (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(d : GoString)))
     {{ (ok : Bool), RET #ok;
         if ok then ownHttp1 γ (tcpConn GF c) rs (ss ++ a ++ d) ∗
-          (⌜b = []⌝ ∨ C.toOrdered.toStream.owed ⟨tcpConn GF c, n⟩ v ended m)
+          (⌜b = []⌝ ∨ C.toStream.owed ⟨tcpConn GF c, n⟩ v ended m)
         else True }} := by
   wp_start as ⟨#Hinv, Hc, Howed⟩
-  iapply wp_all1Send limits hpack C γ c rs buf ss a d b n told m v _
-    (fun none => by rw [last none]; exact C.toOrdered.toStream_owed _ v m) hss hr hm hbuf Φ
+  iapply wp_all1Send limits hpack C γ c rs buf ss a d b n told m v ended last
+    hss hr hm hbuf Φ
     $$ Hinv Hc Howed
   isplit
   · iintro Hc Howed
@@ -141,7 +140,7 @@ theorem wp_Write_continue_all1 (c : w64) (rs buf ss : Bytes) (n : Nat)
 
 /-- A server that keeps `httpInvAllAt limits hpack γ C` serves connections of HTTP/1.1. It gives the
 handler the same at the turn of a request as at its arrival. -/
-def Http1Conn.ofAll : Http1Conn limits C.toOrdered.toStream where
+def Http1Conn.ofAll : Http1Conn limits C.toStream where
   inv := httpInvAllAt limits hpack γ C
   own c rs ss := ownHttp1 γ (tcpConn GF c) rs ss
   persistent := inferInstance
@@ -156,8 +155,8 @@ def Http1Conn.ofAll : Http1Conn limits C.toOrdered.toStream where
     imodintro
     isplitl [Hc]
     · iexact Hc
-    · iapply (show C.toOrdered.toStream.queued ⟨tcpConn GF c, n⟩ r ⊢
-        C.toOrdered.toStream.pre ⟨tcpConn GF c, n⟩ r from .rfl) $$ Hpre
+    · iapply (show C.toStream.queued ⟨tcpConn GF c, n⟩ r ⊢
+        C.toStream.pre ⟨tcpConn GF c, n⟩ r from .rfl) $$ Hpre
 
 theorem Http1Conn.ofAll_inv :
     (Http1Conn.ofAll limits hpack C γ).inv = httpInvAllAt limits hpack γ C := rfl

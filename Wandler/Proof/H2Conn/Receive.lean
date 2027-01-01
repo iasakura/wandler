@@ -23,7 +23,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
 variable [names : LinkNames]
-variable (config : Config) (C : Contract GF) (γ : GName) (c : w64)
+variable (config : Config) (C : PartsContract GF) (γ : GName) (c : w64)
 
 namespace github_com.iasakura.wandler
 
@@ -340,8 +340,7 @@ theorem wp_h2Conn_receiveSettings (p : Loc) (streams s : GoSlice) (list : List (
     wp_apply h2.wp_Encode_plain .settingsAck trivial trivial rfl
       (by unfold H2.Frame.toGo; rfl)
     wp_apply wp_h2Conn_write config C γ c p _ (by exact same.number) (seen.withClient client) rest
-      heard _ server [] maySend $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
-    · iapply BigSepL.bigSepL_nil.2; itrivial
+      heard _ server maySend $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
     cases ok with
     | false =>
       wp_auto

@@ -307,8 +307,9 @@ theorem MaySendAll.sendParts (unique : hpack.Unique) {connection : Conn} {state 
     exact ih (now := now.withServer server) whole between clean (sends.sound sound) grows rfl
 
 /-- What the server may send by what it has read adds the parts that `Sends` says. -/
-theorem Behind.sendParts (unique : hpack.Unique) {connection : Conn} {now seen : Reading hpack.Table}
-    {octets out : Bytes} {server : ServerSide hpack.Table} {parts : List (Nat × Part)}
+theorem Behind.sendParts (unique : hpack.Unique) {connection : Conn}
+    {now seen : Reading hpack.Table} {octets out : Bytes} {server : ServerSide hpack.Table}
+    {parts : List (Nat × Part)}
     (behind : Behind limits hpack now seen octets)
     (maySend : MaySendAll hpack seen.state out server parts) :
     now.sendParts hpack connection out = parts.map (partEvent connection) := by
@@ -332,8 +333,8 @@ def Shows (events : List StreamEvent) (i : ReqId) : (response : ResponseState) �
           IsResponse method fields content response → response.head = head
   | .ended => True
 
-/-- The state `state` of the connection `connection` knows which parts of each response have left, by
-the history `events`. -/
+/-- The state `state` of the connection `connection` knows which parts of each response have left,
+by the history `events`. -/
 def TracksParts {Table : Type} (connection : Conn) (state : State Table)
     (events : List StreamEvent) : Prop :=
   ∀ stream : Nat, Shows events ⟨connection, stream⟩ (state.server.responses stream)

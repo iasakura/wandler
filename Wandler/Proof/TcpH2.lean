@@ -25,7 +25,7 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
-variable (limits : Limits) (hpack : H2.Compression) (C : Contract GF) (γ : GName)
+variable (limits : Limits) (hpack : H2.Compression) (C : PartsContract GF) (γ : GName)
 
 namespace github_com.iasakura.wandler
 
@@ -50,27 +50,30 @@ theorem wp_Read_http2 (c max : w64) (seen : H2.Reading hpack.Table) (octets : By
     simp only [↓reduceIte]
     iexact Hc
 
-/-- The server sends octets that it may send by what it has read. For each response that they
-complete, it gives what the handler has returned. -/
+/-- The server sends octets that it may send by what it has read. They show the next parts of
+`answer`. The server keeps what it needs for the answer until the response is complete. -/
 theorem wp_Write_http2 (unique : hpack.Unique) (c : w64) (seen : H2.Reading hpack.Table)
     (octets : Bytes) (heard : List (Nat × Except Refusal Wandler.Request)) (out : Bytes)
     (server : H2.ServerSide hpack.Table) (parts : List (Nat × H2.Part))
-    (maySend : H2.MaySendAll hpack seen.state out server parts) :
+    (maySend : H2.MaySendAll hpack seen.state out server parts) (answer : Option H2.Answer)
+    (answers : H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer) :
     {{ httpInvAllAt limits hpack γ C ∗
         ownHttp2 limits hpack C γ (tcpConn GF c) seen octets heard ∗
-        [∗list] _k ↦ part ∈ parts, C.completes (tcpConn GF c) heard part }}
+        C.owes (tcpConn GF c) answer }}
       (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(out : GoString)))
     {{ (ok : Bool), RET #ok;
-        if ok then ownHttp2 limits hpack C γ (tcpConn GF c) (seen.withServer server) octets heard
+        if ok then
+          ownHttp2 limits hpack C γ (tcpConn GF c) (seen.withServer server) octets heard ∗
+            C.owesAfter (tcpConn GF c) parts answer
         else True }} := by
-  wp_start as ⟨#Hinv, Hc, Hparts⟩
-  iapply wp_http2Write limits hpack C γ unique c seen octets heard out server parts maySend Φ
-    $$ Hinv Hc Hparts
+  wp_start as ⟨#Hinv, Hc, Howed⟩
+  iapply wp_http2Write limits hpack C γ unique c seen octets heard out server parts maySend answer
+    answers Φ $$ Hinv Hc Howed
   isplit
-  · iintro Hc
+  · iintro Hc Howed
     iapply HΦ $$ %true
     simp only [↓reduceIte]
-    iexact Hc
+    iframe Hc Howed
   · iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     itrivial

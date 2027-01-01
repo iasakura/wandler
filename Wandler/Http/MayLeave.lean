@@ -92,6 +92,15 @@ theorem MayLeave.wholeOf {new : List StreamEvent} (follows : MayLeave stream i r
       have rest := ih follows.2
       simpa [Wandler.wholeOf] using rest
 
+/-- The history stays well-formed if the whole response could be added to it. -/
+theorem MayLeave.wf {new : List StreamEvent} (leave : MayLeave stream i response new)
+    (wf : Wf (Wandler.wholeOf stream ++ [.resp i response])) :
+    Wf (Wandler.wholeOf (stream ++ new)) := by
+  rw [wholeOf_append, leave.wholeOf]
+  split
+  · exact wf
+  · rw [List.append_nil]; exact ((wf_append _ _).1 wf).1
+
 /-! ## HTTP/1.1 -/
 
 /-- The parts that leave as what is read of `response` grows from `old` to `new`. -/
@@ -158,8 +167,8 @@ theorem mayLeave_partsOf {old : Option Seen} {new : Seen}
   obtain ⟨followsData, head'', shown'', noData⟩ := second _ isSecond.symm _ head' shown'
   -- the whole response, if it is complete
   constructor
-  · refine mayLeave_append.2 ⟨mayLeave_append.2 ⟨followsHead, followsData, fun mem => absurd mem noHead⟩,
-      ?_, fun mem => ?_⟩
+  · refine mayLeave_append.2 ⟨mayLeave_append.2
+      ⟨followsHead, followsData, fun mem => absurd mem noHead⟩, ?_, fun mem => ?_⟩
     · rw [← List.append_assoc]
       split
       · next done =>

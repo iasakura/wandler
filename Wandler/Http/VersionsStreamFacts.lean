@@ -57,7 +57,8 @@ theorem wholeOf_streamAllOf (limits : Limits) (hpack : H2.Compression) (h : List
     wholeOf (streamAllOf limits hpack h) = historyOf limits hpack h := by
   induction h using snocInduction with
   | nil => rfl
-  | snoc h e ih => rw [streamAllOf_snoc, historyOf_snoc, wholeOf_append, ih, wholeOf_versionStreamAt]
+  | snoc h e ih =>
+    rw [streamAllOf_snoc, historyOf_snoc, wholeOf_append, ih, wholeOf_versionStreamAt]
 
 /-! ## Events that add no parts -/
 
@@ -74,14 +75,24 @@ theorem versionStreamAt_other {own : List NetEvent} {e : NetEvent}
     · next same => cases same
     · rfl
 
+/-- On a connection of HTTP/2, the server adds the parts that its frames show. -/
+theorem versionStreamAt_http2 {c : Conn} {own : List NetEvent} (octets : Bytes)
+    (version : versionOf (received c own) = .http2) :
+    versionStreamAt limits hpack own (.send c octets) =
+      (H2.readingsAfter limits hpack own c).sendParts hpack c octets := by
+  unfold versionStreamAt
+  simp only [NetEvent.conn, version]
+
 theorem streamAllOf_accept (h : List NetEvent) (c : Conn) :
     streamAllOf limits hpack (h ++ [.accept c]) = streamAllOf limits hpack h := by
-  rw [streamAllOf_snoc, versionStreamAt_other (fun _ _ same => by cases same), versionEventsAt_accept]
+  rw [streamAllOf_snoc, versionStreamAt_other (fun _ _ same => by cases same),
+    versionEventsAt_accept]
   exact List.append_nil _
 
 theorem streamAllOf_close (h : List NetEvent) (c : Conn) :
     streamAllOf limits hpack (h ++ [.close c]) = streamAllOf limits hpack h := by
-  rw [streamAllOf_snoc, versionStreamAt_other (fun _ _ same => by cases same), versionEventsAt_close]
+  rw [streamAllOf_snoc, versionStreamAt_other (fun _ _ same => by cases same),
+    versionEventsAt_close]
   exact List.append_nil _
 
 /-! ## The parts of a response -/
@@ -192,11 +203,14 @@ theorem parts_streamAllOf_http1 {c : Conn} (own : List NetEvent)
         cases isConn
         exact absurd ⟨own, octets, [], rfl, known⟩ notEarly
       | accept other =>
-        rw [versionStreamAt_other (fun _ _ same => by cases same)]; exact (noParts_whole _ i).same (noParts_whole _ i)
+        rw [versionStreamAt_other (fun _ _ same => by cases same)]
+        exact (noParts_whole _ i).same (noParts_whole _ i)
       | recv other octets =>
-        rw [versionStreamAt_other (fun _ _ same => by cases same)]; exact (noParts_whole _ i).same (noParts_whole _ i)
+        rw [versionStreamAt_other (fun _ _ same => by cases same)]
+        exact (noParts_whole _ i).same (noParts_whole _ i)
       | close other =>
-        rw [versionStreamAt_other (fun _ _ same => by cases same)]; exact (noParts_whole _ i).same (noParts_whole _ i)
+        rw [versionStreamAt_other (fun _ _ same => by cases same)]
+        exact (noParts_whole _ i).same (noParts_whole _ i)
 
 /-- On a connection that does not speak HTTP/1.1, the state of the connection knows the parts. -/
 theorem tracksParts_streamAllOf {c : Conn} (own : List NetEvent)
@@ -233,12 +247,36 @@ theorem tracksParts_streamAllOf {c : Conn} (own : List NetEvent)
       | http1 => exact absurd known wasNot
       | undecided => exact absurd ⟨own, octets, [], rfl, known⟩ notEarly
       | http2 =>
-        have added : versionStreamAt limits hpack own (.send other octets) =
-            (H2.readingsAfter limits hpack own other).sendParts hpack other octets := by
-          unfold versionStreamAt
-          simp only [NetEvent.conn, known]
-        rw [added]
+        rw [versionStreamAt_http2 octets known]
         simp only [H2.readingsFrom, ↓reduceIte]
         exact was.send octets
+
+/-! ## One connection in the whole history -/
+
+/-- What the server sends on the connection `c` adds what it adds to the octets `own` of `c`. -/
+theorem streamAllOf_send {c : Conn} {h own : List NetEvent} (same : octetsOn c h = own)
+    (octets : Bytes) :
+    streamAllOf limits hpack (h ++ [.send c octets]) =
+      streamAllOf limits hpack h ++ versionStreamAt limits hpack own (.send c octets) := by
+  subst same
+  exact streamAllOf_snoc h (.send c octets)
+
+/-- What is in the history of a connection is in the whole history. -/
+theorem mem_historyOf_of_own {c : Conn} {h own : List NetEvent} (same : octetsOn c h = own)
+    {event : Event} (mem : event ∈ historyOf limits hpack own) :
+    event ∈ historyOf limits hpack h := by
+  subst same
+  rw [← historyOf_conn] at mem
+  exact (List.mem_filter.1 mem).1
+
+/-- A response that may be added to the history of its connection may be added to the whole
+history. -/
+theorem wf_historyOf_resp {i : ReqId} {h own : List NetEvent} (same : octetsOn i.conn h = own)
+    {response : Response} (wf : Wf (historyOf limits hpack h))
+    (allowed : Allowed (historyOf limits hpack own) (.resp i response)) :
+    Wf (historyOf limits hpack h ++ [.resp i response]) := by
+  subst same
+  rw [← historyOf_conn] at allowed
+  exact (wf_snoc _ _).2 ⟨wf, (allowed_filter _ (.resp i response)).1 allowed⟩
 
 end Wandler

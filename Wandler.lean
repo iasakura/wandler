@@ -20,6 +20,7 @@ import Wandler.Http.H2.SerialSend
 import Wandler.Http.H2.HpackTests
 import Wandler.Http.VersionsRequest
 import Wandler.Http.VersionsTests
+import Wandler.Http.VersionsStreamTests
 import Wandler.Framework.Order
 import Wandler.Framework.Prod
 import Wandler.Framework.Pure

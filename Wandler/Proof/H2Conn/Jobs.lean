@@ -335,7 +335,7 @@ theorem ownJobs_return (jobs job : Loc) (share : Qp) (request : Wandler.Request)
 
 /-! ## The goroutine of a handler -/
 
-variable (C : Contract GF) (c : w64)
+variable (C : PartsContract GF) (c : w64)
 
 /-- What `handle` is given: the job, the request of the job, what the application gives the handler
 of that request, and a part of what the handlers use. `handle` is called on the link `l` with the

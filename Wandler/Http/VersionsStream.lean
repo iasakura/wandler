@@ -15,8 +15,8 @@ public import Wandler.Http.Versions
 
 namespace Wandler
 
-/-- What the network event `e` adds to the history with parts, after the events `own` in which octets
-were received or sent on its connection.
+/-- What the network event `e` adds to the history with parts, after the events `own` in which
+octets were received or sent on its connection.
 
 * The client speaks HTTP/1.1: what `streamOf` reads.
 * It speaks HTTP/2, and the server sends: the parts that the frames show.
