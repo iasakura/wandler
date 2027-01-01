@@ -3502,9 +3502,10 @@ noncomputable def h2Conn.refuse.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))))
 
-/-- respond sends the response on st, as much of it as the windows allow.
+/-- respond sends the response on st, as much of it as the windows allow. If the handler has written no
+    body for a HEAD request, the response does not say its length, as in renderResponse.
 
-    go: h2conn.go:744:18 -/
+    go: h2conn.go:745:18 -/
 noncomputable def h2Conn.respond.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -3520,13 +3521,18 @@ noncomputable def h2Conn.respond.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "fields" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Field.ty)))) (Var "fields"))
   (Let "status" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "status"))
   (Let "st" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
+  (Let "$r0" (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly"))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "body"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0"))) (Val #(W64 0))))))
+  (Let "sized" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
   (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "fields"))
   (Let "$a2" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "body"))
   (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0"))))
-  (Let "$a3" (Let "$a0" (App (App (Val (GoInstruction (FuncResolve unixTime []))) (Val #())) (Val #()))
+  (Let "$a3" (App (Val (GoInstruction (GoLoad go.bool))) (Var "sized"))
+  (Let "$a4" (Let "$a0" (App (App (Val (GoInstruction (FuncResolve unixTime []))) (Val #())) (Val #()))
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType dateCache.ty) go!"at"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType dateCache.ty)))) (App (Val (GoInstruction (StructFieldRef h2Conn.ty go!"dates"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))))) (Var "$a0")))
-  (App (App (App (App (App (Val (GoInstruction (FuncResolve h2ResponseFields []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (App (App (App (App (App (App (Val (GoInstruction (FuncResolve h2ResponseFields []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))
   (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.hpack.Encode []))) (Val #())) (Var "$a0")))
   (Let "block" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -3597,13 +3603,15 @@ noncomputable def h2Conn.respond.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "content") (Var "$r0")))))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "block") (Var "$r0"))))))))))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "block") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "sized") (Var "$r0"))))))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))))))
 
 /-- finish ends st after the last frame of its response. If the client has not ended its message, the
     server asks it to stop (section 8.1).
 
-    go: h2conn.go:766:18 -/
+    go: h2conn.go:768:18 -/
 noncomputable def h2Conn.finish.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -3637,7 +3645,7 @@ noncomputable def h2Conn.finish.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- sendAll sends as much of all responses as the windows allow.
 
-    go: h2conn.go:775:18 -/
+    go: h2conn.go:777:18 -/
 noncomputable def h2Conn.sendAll.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam BAnon
@@ -3676,7 +3684,7 @@ noncomputable def h2Conn.sendAll.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- send sends as much of the response of st as the windows allow. It does nothing if there is none.
 
-    go: h2conn.go:785:18 -/
+    go: h2conn.go:787:18 -/
 noncomputable def h2Conn.send.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -3761,7 +3769,7 @@ noncomputable def h2Conn.send.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- sendable is how many octets of the response of st may leave in one frame (section 6.9.1).
 
-    go: h2conn.go:807:18 -/
+    go: h2conn.go:809:18 -/
 noncomputable def h2Conn.sendable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -4790,18 +4798,21 @@ noncomputable def isH2Trailer.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
 /-- h2ResponseFields is the header section of a response (section 8.3.2). length is the length of the
-    body that the handler wrote, also if it is not sent, in the response to a HEAD request. date is the
-    line of Date, as dateLine gives it. The fields are the same as those of renderResponse.
+    body that the handler wrote, also if it is not sent, in the response to a HEAD request. If sized is
+    false, the section does not say the length. date is the line of Date, as dateLine gives it. The
+    fields are the same as those of renderResponse.
 
-    go: h2message.go:234:6 -/
+    go: h2message.go:235:6 -/
 noncomputable def h2ResponseFields.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "status"
   (Lam "fields"
   (Lam "length"
+  (Lam "sized"
   (Lam "date"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty)))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "date" (App (Val (GoInstruction (GoAlloc go.string))) (Var "date"))
+  (Let "sized" (App (Val (GoInstruction (GoAlloc go.bool))) (Var "sized"))
   (Let "length" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "length"))
   (Let "fields" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Field.ty)))) (Var "fields"))
   (Let "status" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "status"))
@@ -4879,8 +4890,8 @@ noncomputable def h2ResponseFields.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty)))) (Pair (Var "out") (Var "$r0")))))
   (App (Val doExecute)
   (Val #()))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
-  (App (App (Val (GoInstruction (FuncResolve noBody []))) (Val #())) (Var "$a0"))))
+  (If (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "sized")) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
+  (App (App (Val (GoInstruction (FuncResolve noBody []))) (Val #())) (Var "$a0")))) (Val #false))
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty)))) (Var "out"))
   (Let "$a1" (Let "$sl0" (Let "$v0" (Val #(go!"content-length"))
   (Let "$v1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "length"))
@@ -4893,8 +4904,8 @@ noncomputable def h2ResponseFields.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty)))) (Pair (Var "out") (Var "$r0"))))))))))))
-  (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty)))) (Var "$res0"))))))))
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty)))) (Pair (Var "out") (Var "$r0")))))))))))))
+  (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty)))) (Var "$res0")))))))))
 
 /-- go: health.go:17:6 -/
 noncomputable def NewHealth.impl [GooseExts] [GoGlobalContext] : val :=

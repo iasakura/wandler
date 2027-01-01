@@ -276,11 +276,14 @@ and the fields that are sent for it (`Response.sentFields`: those of the handler
 content if it has not said one), with their names in lower case. The length is that of the content of
 the handler's response, also where the content is not sent: in a response to HEAD. A response with
 the status 204 or 304 has no content, and no `content-length` (RFC 9110, 8.6). For 304 the RFC
-allows one, the length of the response to GET, which a handler does not give. -/
-def responseSection (response : Response) : List Field :=
+allows one, the length of the response to GET, which a handler does not give.
+
+If `sized` is false, the section does not say the length. That is how the server answers HEAD if the
+handler gave no content: the response to GET may have some (`Response.hasLength`). -/
+def responseSection (response : Response) (sized : Bool := true) : List Field :=
   ⟨ascii ":status", Bytes.ofNat response.status⟩ ::
-    ((if response.noBody then []
-        else [⟨ascii "content-length", Bytes.ofNat response.body.length⟩]) ++
+    ((if sized && !response.noBody then
+          [⟨ascii "content-length", Bytes.ofNat response.body.length⟩] else []) ++
       response.sentFields.map fun field => ⟨Bytes.toLower field.name, field.value⟩)
 
 end Wandler.H2
