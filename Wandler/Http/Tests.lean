@@ -297,6 +297,12 @@ def headReq : Request := { getReq with method := ascii "HEAD" }
   .done (ok.onWire (ascii "HEAD")) []
 #guard parseResponse { method := ascii "GET" } (ok.render now false true) = .more
 
+-- without a body, the response to HEAD does not say that the one to GET has none
+#guard ({ ok with body := [] } : Response).render endOfDates false true =
+  ascii "HTTP/1.1 200 \r\ncontent-type: text/plain; charset=utf-8\r\n\r\n"
+#guard ({ ok with body := [] } : Response).render endOfDates false =
+  ascii "HTTP/1.1 200 \r\nContent-Length: 0\r\ncontent-type: text/plain; charset=utf-8\r\n\r\n"
+
 def addable (name value : String) : Bool := (⟨ascii name, ascii value⟩ : Field).Addable
 
 #guard addable "WWW-Authenticate" "Basic realm=\"x\""
