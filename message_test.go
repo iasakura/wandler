@@ -512,7 +512,8 @@ func TestParseAgreesWithModel(t *testing.T) {
 
 // randomField is a field that a handler may try to add. About half of them are refused.
 func randomField(rng *rand.Rand) Field {
-	names := []string{"Set-Cookie", "X-Y", "WWW-Authenticate", "x", "content-length", "Content-Length",
+	names := []string{"Set-Cookie", "X-Y", "Content-Type", "x", "content-length", "Content-Length",
+		"WWW-Authenticate", "Date", "Keep-Alive", "proxy-connection", "TE", "Upgrade",
 		"TRANSFER-ENCODING", "Connection", "Connections", "", "X Y", "X:", "\r\nX"}
 	values := []string{"a=1; Path=/", "", "Basic realm=\"x\"", "a:b", "\xff", "a\tb", " a", "a ", "\t", "a\r\nX: b",
 		"a\nb", "\x7f"}
@@ -550,6 +551,11 @@ func TestRenderAgreesWithModel(t *testing.T) {
 		}
 		closing := rng.Intn(2) == 0
 		headOnly := rng.Intn(4) == 0
+		// the model counts the days one by one, so most times are soon after 1970
+		now := uint64(rng.Int63n(10 * 366 * 86400))
+		if rng.Intn(400) == 0 {
+			now = uint64(rng.Int63n(2 * int64(endOfDates)))
+		}
 		var fields []Field
 		var hexed []string
 		valid := !noBody(status) || body == ""
@@ -566,10 +572,10 @@ func TestRenderAgreesWithModel(t *testing.T) {
 		}
 		answer := "invalid"
 		if valid {
-			answer = hx(renderResponse(status, fields, []byte(body), closing, headOnly))
+			answer = hx(renderResponse(status, fields, []byte(body), closing, headOnly, dateLine(now)))
 		}
 		got = append(got, answer)
-		queries = append(queries, fmt.Sprintf("render %d %s %s %t %t", status, strings.Join(hexed, ","), hx(body), closing, headOnly))
+		queries = append(queries, fmt.Sprintf("render %d %d %s %s %t %t", now, status, strings.Join(hexed, ","), hx(body), closing, headOnly))
 	}
 	invalid := 0
 	for i, want := range askModel(t, queries) {

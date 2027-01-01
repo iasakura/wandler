@@ -91,6 +91,35 @@ the message, by appending each subsequent field line value to the initial field 
 separated by a comma (",") and optional whitespace". The values `values` of these lines, as one. -/
 def combined (values : List Bytes) : Bytes := (ascii ", ").intercalate values
 
+/-- 5.6.7: `day-name = %s"Mon" / %s"Tue" / %s"Wed" / %s"Thu" / %s"Fri" / %s"Sat" / %s"Sun"` -/
+def dayName : Rule :=
+  exact "Mon" ||| exact "Tue" ||| exact "Wed" ||| exact "Thu" ||| exact "Fri" ||| exact "Sat"
+  ||| exact "Sun"
+
+/-- 5.6.7: `day = 2DIGIT` -/
+def day : Rule := times 2 DIGIT
+
+/-- 5.6.7: `month = %s"Jan" / %s"Feb" / %s"Mar" / %s"Apr" / %s"May" / %s"Jun" / %s"Jul" / %s"Aug" /
+%s"Sep" / %s"Oct" / %s"Nov" / %s"Dec"` -/
+def month : Rule :=
+  exact "Jan" ||| exact "Feb" ||| exact "Mar" ||| exact "Apr" ||| exact "May" ||| exact "Jun"
+  ||| exact "Jul" ||| exact "Aug" ||| exact "Sep" ||| exact "Oct" ||| exact "Nov" ||| exact "Dec"
+
+/-- 5.6.7: `year = 4DIGIT` -/
+def year : Rule := times 4 DIGIT
+
+/-- 5.6.7: `date1 = day SP month SP year ; e.g., 02 Jun 1982` -/
+def date1 : Rule := day ++ SP ++ month ++ SP ++ year
+
+/-- 5.6.7: `hour = 2DIGIT`, `minute = 2DIGIT`, `second = 2DIGIT`, and
+`time-of-day = hour ":" minute ":" second ; 00:00:00 - 23:59:60 (leap second)` -/
+def timeOfDay : Rule := times 2 DIGIT ++ ":" ++ times 2 DIGIT ++ ":" ++ times 2 DIGIT
+
+/-- 5.6.7: `IMF-fixdate = day-name "," SP date1 SP time-of-day SP GMT`, where `GMT = %s"GMT"`. "When a
+sender generates a field that contains one or more timestamps defined as HTTP-date, the sender MUST
+generate those timestamps in the IMF-fixdate format." The other formats of `HTTP-date` are obsolete. -/
+def imfFixdate : Rule := dayName ++ "," ++ SP ++ date1 ++ SP ++ timeOfDay ++ SP ++ exact "GMT"
+
 /-! ## 7. Routing HTTP Messages -/
 
 /-- 7.2: `Host = uri-host [ ":" port ]` -/
