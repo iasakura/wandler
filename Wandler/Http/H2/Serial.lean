@@ -26,6 +26,10 @@ inductive Progress where
   /-- The message has arrived, and nothing of the response has left. It is a request, or it is
   refused. -/
   | arrived (request : Except Refusal Request)
+  /-- The request has arrived, and a handler has got it. Nothing of the response has left: the
+  server answers when the handler returns. 8.7: from here on, the server may not say that it has not
+  processed the request. -/
+  | handling (request : Request)
   /-- The header section of the response to `request` has left, and the octets `rest` of its content
   have not. -/
   | sending (request : Except Refusal Request) (response : Response) (rest : Bytes)
@@ -80,6 +84,9 @@ def Progress.Agrees (state : State Table) (stream : Nat) : Progress → Prop
       state.server.responses stream = .none ∧ ¬ state.server.Ignores stream
   | .arrived request =>
     state.client.requests stream = some (.arrived request) ∧
+      state.server.responses stream = .none ∧ ¬ state.server.Ignores stream
+  | .handling request =>
+    state.client.requests stream = some (.arrived (.ok request)) ∧
       state.server.responses stream = .none ∧ ¬ state.server.Ignores stream
   | .sending request response rest =>
     state.client.requests stream = some (.arrived request) ∧
@@ -170,6 +177,7 @@ theorem Kept.Agrees.elsewhere {before after : State Table} {kept : Kept} {stream
     cases how with
     | receiving fields content => exact ⟨progress.1, progress.2.1, heard progress.2.2⟩
     | arrived request => exact ⟨progress.1, progress.2.1, heard progress.2.2⟩
+    | handling request => exact ⟨progress.1, progress.2.1, heard progress.2.2⟩
     | sending request response rest => exact ⟨progress.1, heard progress.2.1, progress.2.2⟩
     | discarding => exact progress
 
@@ -179,7 +187,7 @@ theorem Kept.Agrees.known {state : State Table} {kept : Kept} (agrees : kept.Agr
   have progress := agrees.progress
   generalize kept.progress = how at progress
   cases how with
-  | receiving | arrived | sending => exact ⟨_, progress.1⟩
+  | receiving | arrived | handling | sending => exact ⟨_, progress.1⟩
   | discarding => exact progress
 
 theorem Kept.Agrees.ne_zero {state : State Table} {kept : Kept} (agrees : kept.Agrees state) :
@@ -645,9 +653,11 @@ def Progress.request : Progress → Option (Except Refusal Request)
   | .arrived request => some request
   | _ => none
 
-/-- The server does not read the message of the stream any more. -/
+/-- The server does not read the message of the stream any more: a handler has got the request, or
+the response has begun, or the server has nothing more to do with the stream. 8.7: the server does
+not refuse such a stream (`Serial.Agrees.sendReset`). -/
 def Progress.Past : Progress → Prop
-  | .sending .. | .discarding => True
+  | .handling .. | .sending .. | .discarding => True
   | _ => False
 
 /-- 8.1: what the header section that opens a stream makes of it. -/
@@ -900,6 +910,9 @@ theorem Serial.Agrees.pastSection (unique : hpack.Unique) {state : State hpack.T
   generalize kept.progress = how at past progress keeps
   cases how with
   | receiving | arrived => exact past.elim
+  | handling request =>
+    rw [progress.1]
+    exact ⟨_, _, rfl, keeps _ (aboutStream_decoder _ _ _) rfl progress⟩
   | sending request response rest =>
     rw [progress.1]
     cases request <;>
@@ -952,6 +965,9 @@ theorem Serial.Agrees.pastContent {state : State hpack.Table}
   generalize kept.progress = how at past progress keeps
   cases how with
   | receiving | arrived => exact past.elim
+  | handling request =>
+    rw [progress.1]
+    exact ⟨_, _, rfl, keeps _ (aboutStream_takes _ _ _) rfl rfl progress⟩
   | sending request response rest =>
     rw [progress.1]
     cases request <;>

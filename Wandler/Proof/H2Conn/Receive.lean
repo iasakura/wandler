@@ -22,6 +22,7 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
+variable [names : LinkNames]
 variable (config : Config) (C : Contract GF) (γ : GName) (c : w64)
 
 namespace github_com.iasakura.wandler
@@ -66,6 +67,10 @@ theorem ownProgress_discarding (heard : List (Nat × Except Refusal Wandler.Requ
     rw [isDiscarding] at right
     exact absurd right.1 (by decide)
   | arrived request => iintro H; iexfalso; iexact H
+  | handling request =>
+    iintro ⟨%right, -⟩
+    rw [isDiscarding] at right
+    exact absurd right.1 (by decide)
   | sending request response rest =>
     iintro ⟨%right, -⟩
     rw [isDiscarding] at right

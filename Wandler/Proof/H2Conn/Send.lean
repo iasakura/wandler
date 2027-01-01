@@ -5,9 +5,8 @@ write has failed or the server has ended the connection, and the caller closes i
 -/
 module
 
-public import Wandler.Proof.H2Conn.Keep
+public import Wandler.Proof.H2Conn.Jobs
 public import Wandler.Proof.H2Message
-public import Wandler.Proof.Serve
 
 @[expose] public section
 
@@ -23,6 +22,7 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
+variable [names : LinkNames]
 variable (config : Config) (C : Contract GF) (γ : GName) (c : w64)
 
 namespace github_com.iasakura.wandler
@@ -296,6 +296,10 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
     icases Hmessage with ⟨%right, -⟩
     exact absurd (right.1.symm.trans isSending) (by decide)
   | arrived request => unfold ownProgress; iexfalso; iexact Hmessage
+  | handling request =>
+    unfold ownProgress
+    icases Hmessage with ⟨%right, -⟩
+    exact absurd (right.1.symm.trans isSending) (by decide)
   | discarding =>
     unfold ownProgress
     icases Hmessage with %right
@@ -630,7 +634,7 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
   have isStream := agrees.isStream (kept := kept) (by rw [isAll]; simp)
   wp_auto
   ihave Hst : (st ↦ (⟨v.id', W64 1, v.ended', v.credit', v.sent', v.consumed', slice.nil,
-    slice.nil, answer.body⟩ : h2Stream) : IProp GF) $$ [Hst]
+    slice.nil, answer.body, null, v.large'⟩ : h2Stream) : IProp GF) $$ [Hst]
   · iexact Hst
   have sizes := agrees.sizes
   rw [keeps.id, same.maxFrame]
@@ -653,7 +657,7 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
   | true =>
   simp only [↓reduceIte]
   have right : KeepsStream (⟨W64 (kept.stream : Int), W64 1, v.ended', v.credit', v.sent',
-      v.consumed', slice.nil, slice.nil, answer.body⟩ : h2Stream)
+      v.consumed', slice.nil, slice.nil, answer.body, null, v.large'⟩ : h2Stream)
       { kept with progress := H2.leftover request answer answer.body } := { keeps with id := rfl }
   ihave Hserial : (ownSerial config C γ c p streams receiving octets heard
       (front ++ { kept with progress := H2.leftover request answer answer.body } :: back) :
@@ -735,29 +739,33 @@ theorem wp_h2Conn_refuse (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
     cases why <;> rfl
   iapply HΦ $$ Hafter
 
-/-- `answer` answers the message on a stream whose header section has the fields `fields`. If it is
-a request that Wandler serves, the handler gets the share of the connection while it runs. -/
-theorem wp_h2Conn_answer (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p st : Loc)
-    (v : h2Stream) (kept : H2.Kept) (keeps : KeepsStream v kept) (streams : GoSlice)
-    (receiving : Option H2.Unfinished) (octets : Bytes)
+/-- `answer` has the message on a stream answered whose header section has the fields `fields`. If it
+is a request that Wandler serves, a handler gets it: `answer` starts the goroutine of the handler,
+with a part of the share of the connection, and the stream waits for it. -/
+theorem wp_h2Conn_answer (R : Qp → IProp GF) [Fractional R] (total : Qp) (h : GoInterfaceOk)
+    (p st l jobs : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : KeepsStream v kept)
+    (streams : GoSlice) (receiving : Option H2.Unfinished) (octets : Bytes)
     (heard : List (Nat × Except Refusal Wandler.Request)) (front back : List H2.Kept)
     (fields : List Wandler.Field) (content : Bytes)
     (isArrived : kept.progress = .arrived (H2.readRequest config.words fields content))
     (unsent : kept.sent = 0) (notLong : Hpack.listSize fields ≤ config.words.head)
     (mem : (kept.stream, H2.readRequest config.words fields content) ∈ heard) :
-    {{ httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandlerUsing R C.pre C.post h ∗
+    {{ httpInvAllAt config.words H2.hpack γ C.onWire ∗ isHandle R C c h l ∗
+        structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
         ownSerial config C.onWire γ c p streams receiving octets heard (front ++ kept :: back) ∗
         st ↦ v ∗ v.fields' ↦* fields.map Wandler.Field.toHpack ∗ v.content' ↦* content ∗
         C.onWire.arrival (H2.arrivedEvent (tcpConn GF c)
-          (kept.stream, H2.readRequest config.words fields content)) ∗ R q }}
-      (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"answer")) (Val #st))
-        (Val #(interface.ok h)))
-    {{ (ok : Bool), RET #ok; R q ∗
+          (kept.stream, H2.readRequest config.words fields content)) ∗ ownJobs R total jobs }}
+      (App (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"answer")) (Val #st))
+        (Val #l)) (Val #(interface.ok h)))
+    {{ (ok : Bool), RET #ok; ownJobs R total jobs ∗
         if ok then ∃ kept,
           ownSerial config C.onWire γ c p streams receiving octets heard (front ++ kept :: back) ∗
           ownKept config C.onWire c heard st kept
         else True }} := by
-  wp_start as ⟨#Hinv, #Hhandler, Hserial, Hst, Hfields, Hcontent, Hgiven, HR⟩
+  wp_start as ⟨#Hinv, #Hhandle, #Hjobs, Hserial, Hst, Hfields, Hcontent, Hgiven, Hrunning⟩
+  iunfold isHandle at Hhandle
+  unfold handling
   iunfold ownSerial at Hserial
   icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
   iunfold ownConn at Hp
@@ -769,13 +777,13 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p s
     as %verdict %request Hr
   · simp only [Bool.false_eq_true, ↓reduceIte]
     iexact Hfields
-  ihave Hserial : (ownSerial config C.onWire γ c p streams receiving octets heard
-      (front ++ kept :: back) : IProp GF) $$ [Hc Hp Hdecoder Hdates]
-  · iapply ownSerial_intro config C.onWire γ c same agrees isReceiving isAll
-    iframe
   generalize H2.readRequest config.words fields content = message at isArrived mem ⊢
   cases message with
   | error why =>
+    ihave Hserial : (ownSerial config C.onWire γ c p streams receiving octets heard
+        (front ++ kept :: back) : IProp GF) $$ [Hc Hp Hdecoder Hdates]
+    · iapply ownSerial_intro config C.onWire γ c same agrees isReceiving isAll
+      iframe
     iunfold arrived at Hr
     icases Hr with %isVerdict
     subst isVerdict
@@ -784,67 +792,55 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p s
     wp_apply wp_h2Conn_refuse config C.onWire γ c p st v kept keeps streams receiving octets heard
       front back why isArrived unsent mem $$ [$Hinv $Hserial $Hst] as %ok Hafter
     iapply HΦ
-    iframe HR Hafter
+    iframe Hrunning Hafter
   | ok r =>
     iunfold arrived at Hr
     icases Hr with ⟨%isVerdict, Hr⟩
     subst isVerdict
     iunfold ownRequest at Hr
     icases Hr with ⟨%reqFields, %-, Hr, HreqFields⟩
-    iunfold ownSerial at Hserial
-    icases Hserial with ⟨%seen', %serial', Hc, Hp, %agrees', %isReceiving', %isAll'⟩
-    iunfold ownConn at Hp
-    icases Hp with ⟨%pv', Hp, %same', Hdecoder, Hdates⟩
     wp_auto
-    ihave Hserial : (ownSerial config C.onWire γ c p streams receiving octets heard
-        (front ++ kept :: back) : IProp GF) $$ [Hc Hp Hdecoder Hdates]
-    · iapply ownSerial_intro config C.onWire γ c same' agrees' isReceiving' isAll'
-      iframe
-    ihave Hw : (ownWriter «$r0_ptr» .initial : IProp GF) $$ [«$r0»]
-    · unfold ownWriter Response.initial
-      iexists slice.nil, slice.nil
-      iframe
-      rw [List.map_nil]
-      isplitl []
-      · iapply ownSlice_nil
-      isplitl []
-      · iapply ownSliceCap_nil
-      isplitl []
-      · iapply ownSlice_nil
-      · iapply ownSliceCap_nil
-    wp_apply wp_callHandler R C.toOrdered h _ _ ⟨tcpConn GF c, kept.stream⟩ r q
-      $$ [Hr HreqFields $Hw Hgiven $HR] as %response ⟨Hw, %valid, Hpost, HR⟩
-    · isplitr
-      · rw [Contract.toOrdered_pre, Contract.toOrdered_post]
-        iexact Hhandler
-      isplitl [Hr HreqFields]
-      · unfold ownRequest
-        iexists reqFields, _
-        iframe
-      · rw [Contract.toOrdered_pre, show C.pre ⟨tcpConn GF c, kept.stream⟩ r =
-          C.onWire.arrival (H2.arrivedEvent (tcpConn GF c) (kept.stream, .ok r)) from rfl]
-        iexact Hgiven
-    unfold ownWriter
-    icases Hw with ⟨%responseFields, %body, Hw, HresponseFields, -, Hbody, -⟩
-    wp_auto
+    irename «$r0» => Hjob
+    generalize «$r0_ptr» = job at *
+    iStructNamed Hjob
     rw [show go!"HEAD" = ascii "HEAD" by decide]
-    wp_apply wp_h2Conn_respond config C.onWire γ c p st v kept keeps streams receiving octets heard
-      front back (.ok r) isArrived unsent response valid responseFields body _ _
-      (decide (r.method = ascii "HEAD")) rfl
-      $$ [$Hinv $Hserial $Hst $HresponseFields $Hbody Hpost] as %ok Hafter
-    · unfold Contract.completes
-      iexists .ok r
-      isplitr
-      · ipureintro; exact mem
-      rw [Contract.onWire_toOrdered]
-      unfold OrderedContract.owed
-      rw [show H2.RequestState.method (.arrived (.ok r)) = r.method from rfl]
+    imod ownJobs_hand R total jobs job v.id' (decide (r.method = ascii "HEAD")) r
+      $$ Hrunning stream headOnly with ⟨%share, %running, #HisJob, #Hhanded, Hlent, Hrunning, Hclose⟩
+    wp_apply wp_mapInsert $$ Hrunning with Hrunning
+    ihave Hrunning := Hclose $$ Hrunning
+    have isStream : uint.nat v.id' = kept.stream := by
+      rw [keeps.id]; have := keeps.stream; word
+    wp_apply wp_fork $$ [Hr HreqFields Hgiven Hlent]
+    · wp_apply Hhandle $$ [Hr HreqFields Hgiven $Hlent]
+      · iframe #
+        isplitl [Hr HreqFields]
+        · unfold ownRequest
+          iexists reqFields, _
+          iframe
+        · rw [isStream, show C.pre ⟨tcpConn GF c, kept.stream⟩ r =
+            C.onWire.arrival (H2.arrivedEvent (tcpConn GF c) (kept.stream, .ok r)) from rfl]
+          iexact Hgiven
+      itrivial
+    iapply HΦ $$ %true
+    simp only [↓reduceIte]
+    iframe Hrunning
+    have right : KeepsStream (⟨v.id', W64 4, v.ended', v.credit', v.sent', v.consumed', slice.nil,
+        slice.nil, v.rest', job, v.large'⟩ : h2Stream) { kept with progress := .handling r } :=
+      { keeps with }
+    iexists { kept with progress := .handling r }
+    isplitl [Hc Hp Hdecoder Hdates]
+    · iapply ownSerial_intro config C.onWire γ c (same.keep config c _) (agrees.hand isAll isArrived)
+        isReceiving rfl
+      iframe
+    · iapply ownKept_intro config C.onWire c right
+      iframe Hst
+      unfold ownProgress
       dsimp only
-      iapply onWire_post C.toOrdered ⟨tcpConn GF c, kept.stream⟩ r response
-      rw [Contract.toOrdered_post]
-      iexact Hpost
-    iapply HΦ
-    iframe HR Hafter
+      isplitr
+      · ipureintro; exact ⟨rfl, unsent, mem⟩
+      · iexists share
+        unfold isHanded
+        iexact Hhanded
 
 end github_com.iasakura.wandler
 

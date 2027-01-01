@@ -78,10 +78,10 @@ theorem github_com.iasakura.wandler.wp_initialize' (get_is_pkg_init : GoString �
   iframe Hown
   iintro Hown
   wp_auto
-  wp_apply sync.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Hsync⟩
-  wp_apply github_com.iasakura.wandler.tcp.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
-  wp_apply github_com.iasakura.wandler.hpack.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hhpack⟩
-  wp_apply github_com.iasakura.wandler.h2.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hh2⟩
+  wp_apply github_com.iasakura.wandler.tcp.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
+  wp_apply github_com.iasakura.wandler.hpack.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hhpack⟩
+  wp_apply github_com.iasakura.wandler.h2.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hh2⟩
+  wp_apply sync.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hsync⟩
   iframe Hown
   is_pkg_init_finish
 
