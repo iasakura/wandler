@@ -20,8 +20,15 @@ It reads one query per line, with byte strings in hex, and answers each on one l
 * `frames <max block> <bytes>`: what an HTTP/2 server does with these bytes after the preface, one
   word for each frame (`showFrame`, `part`, `stream:<id>:<error code>`), and at last `more` or
   `connection:<error code>`
+* `h2-request <head> <body> <name>:<value>,... <content>`: `bad <status>`, or
+  `done <method> <target> <name>:<value>,... <body> <proto>`: the request that a header section of
+  HTTP/2 and content are, for a server with these limits
+* `h2-trailer <name>:<value>,...`: whether these fields are a trailer section
+* `h2-response <now> <status> <name>:<value>,... <body>`: the header section of a response at the time
+  `<now>`
 -/
 import Wandler.Http.Message
+import Wandler.Http.H2.DatedSection
 import Wandler.Http.H2.Step
 import Wandler.Http.Hpack.Decode
 import Wandler.Http.RoutesFacts
@@ -137,6 +144,14 @@ where
       | .streamError stream code rest => s!"stream:{stream}:{code.toNat}" :: go fuel none rest
       | .connectionError code => [s!"connection:{code.toNat}"]
 
+/-- `H2.readRequest`. -/
+def answerH2Request (limits : Limits) (fields : List Field) (content : Bytes) : String :=
+  match H2.readRequest limits fields content with
+  | .error why => s!"bad {(Response.refusal why).status}"
+  | .ok request =>
+    s!"done {toHex request.method} {toHex request.target} {writeFields request.fields} " ++
+      s!"{toHex request.body} {toHex request.proto}"
+
 /-- The limits of a `Config` with these fields, as `limitsOf` in `Wandler/Spec/Serve.lean`. -/
 def readLimits (head body overhead : List Char) : Limits where
   head := orDefault head Limits.default.head
@@ -157,6 +172,14 @@ def answer (line : String) : String :=
     " ".intercalate (answerHpack (maxList.toNat?.getD 0) ⟨[], Hpack.maxTable⟩ blocks)
   else if let ["frames", maxBlock, octets] := words then
     " ".intercalate (answerFrames (maxBlock.toNat?.getD 0) none (ofHex octets.toList))
+  else if let ["h2-request", head, body, fields, content] := words then
+    answerH2Request ⟨head.toNat?.getD 0, body.toNat?.getD 0, 0⟩ (readFields fields.toList)
+      (ofHex content.toList)
+  else if let ["h2-trailer", fields] := words then
+    toString (decide (H2.IsTrailerSection (readFields fields.toList)))
+  else if let ["h2-response", now, status, fields, body] := words then
+    writeFields (H2.datedSection (now.toNat?.getD 0)
+      ⟨status.toNat?.getD 0, readFields fields.toList, ofHex body.toList⟩)
   else match words.map String.toList with
   | [_, head, body, overhead, bs] =>
     match parseRequest (readLimits head body overhead) (ofHex bs) with
