@@ -15,7 +15,7 @@ type Value struct {
 	kind uint64
 	// text has the characters of a string, in UTF-8, or a number as it is written in JSON.
 	text string
-	// parts is nil unless this is an array or an object that is not empty.
+	// parts is nil unless this is an array or an object.
 	parts *parts
 }
 

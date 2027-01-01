@@ -2,6 +2,7 @@
 module
 
 public import Perennial.Proof.ProofPrelude
+public import Wandler.GeneratedProof.github_com.iasakura.wandler
 public import Perennial.Golang.Theory
 public import Wandler.Code.github_com.iasakura.wandler.json
 

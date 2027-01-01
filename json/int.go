@@ -9,12 +9,11 @@ func formatInt(n int64) string {
 }
 
 func formatUint(n uint64) string {
-	s := ""
-	for n >= 10 {
-		s = string([]byte{'0' + byte(n%10)}) + s
-		n = n / 10
+	digits := "0123456789"
+	if n < 10 {
+		return digits[n : n+1]
 	}
-	return string([]byte{'0' + byte(n)}) + s
+	return formatUint(n/10) + digits[n%10:n%10+1]
 }
 
 // parseInt reads the integer s, a number of JSON. It returns false if s has a fraction or an exponent,
@@ -28,7 +27,7 @@ func parseInt(s string) (int64, bool) {
 	return int64(n), ok && n < 1<<63
 }
 
-// parseUint reads decimal digits. It returns false if s has another character, or does not fit.
+// parseUint reads decimal digits. It returns false if s has another character or none, or does not fit.
 func parseUint(s string) (uint64, bool) {
 	n := uint64(0)
 	for i := uint64(0); i < uint64(len(s)); i++ {
@@ -41,5 +40,5 @@ func parseUint(s string) (uint64, bool) {
 		}
 		n = n*10 + digit
 	}
-	return n, true
+	return n, s != ""
 }

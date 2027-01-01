@@ -38,6 +38,11 @@ def bool? : Json → Option Bool
   | .bool b => some b
   | _ => none
 
+/-- The text of a number. -/
+def number? : Json → Option Bytes
+  | .number text => some text
+  | _ => none
+
 /-- The integer that `text` writes, which is decimal digits after an optional minus sign. -/
 def decimalInt? (text : Bytes) : Option Int :=
   if text.head? = some 0x2D then (Bytes.toNat? text.tail).map fun n : Nat => -(n : Int)
@@ -48,6 +53,10 @@ read as integers. -/
 def int? : Json → Option Int
   | .number text => decimalInt? text
   | _ => none
+
+/-- `int?`, if it fits into a 64-bit integer. -/
+def int64? (json : Json) : Option Int :=
+  json.int?.filter fun n => decide (-2 ^ 63 ≤ n ∧ n < 2 ^ 63)
 
 def array? : Json → Option (List Json)
   | .array elements => some elements

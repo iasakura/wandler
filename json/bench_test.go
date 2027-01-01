@@ -2,7 +2,6 @@ package json
 
 import (
 	stdjson "encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 )
@@ -39,11 +38,11 @@ func BenchmarkParse(b *testing.B) {
 			b.SetBytes(int64(len(c.text)))
 			b.ReportAllocs()
 			type item struct {
-				Name   string   `json:"name"`
-				Amount int      `json:"amount"`
-				Price  int      `json:"price"`
-				Gift   bool     `json:"gift"`
-				Tags   []string `json:"tags"`
+				Name    string   `json:"name"`
+				Amount  int      `json:"amount"`
+				Price   int      `json:"price"`
+				Gift    bool     `json:"gift"`
+				Tags    []string `json:"tags"`
 				Address struct {
 					City string `json:"city"`
 					Note string `json:"note"`
@@ -90,12 +89,4 @@ func BenchmarkEncode(b *testing.B) {
 			}
 		})
 	}
-}
-
-func TestQuick(t *testing.T) {
-	v, ok := Parse(smallText)
-	fmt.Println(ok, v.Encode())
-	z := "[" + strings.Repeat("0,", 500000) + "0]"
-	r := testing.Benchmark(func(b *testing.B) { b.ReportAllocs(); for b.Loop() { Parse(z) } })
-	fmt.Println(r, r.AllocedBytesPerOp(), len(z))
 }
