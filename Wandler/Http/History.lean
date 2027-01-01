@@ -8,7 +8,9 @@ Histories: what a server has done, first as bytes, then as HTTP.
 * `Event` is one step of HTTP: a request arrived, a response left.
 * `httpOf : List NetEvent → List Event` reads the second off the first. It is a function: an
   HTTP history is computed from bytes, never declared by ghost code. A request happens when
-  its last byte is received, a response when its last byte is sent.
+  its last byte is received, a response when its last byte is sent. Where a response ends
+  depends on the method of the request that it answers (RFC 9112, 6.3), so a response is read
+  with the requests that were received on its connection.
 * `Wf` is what every HTTP history of a correct server satisfies, whatever the application and
   whatever the version of HTTP. `InOrder` is what HTTP/1.1 adds: the name of a message is its
   position. `wf_recv` in `Wandler/Http/InOrder.lean` says the clients cannot break `Wf`: only what
@@ -120,7 +122,7 @@ theorem parseRequest_stable : Stable parseRequest where
     · cases h
     · next hp => cases h; rw [parse_append_done x hp]
 
-theorem parseResponse_stable : Stable parseResponse where
+theorem parseResponse_stable (method : Bytes) : Stable (parseResponse method) where
   lt {bs a rest} h := by
     unfold parseResponse at h
     split at h
@@ -196,9 +198,27 @@ end messages
 def requestsOn (c : Conn) (h : List NetEvent) : List (Option Request) :=
   messages parseRequest parseRequest_stable.lt (received c h)
 
-/-- The responses sent on `c`, in order. -/
+/-- The method of a message that was received: that of a request, and none for bytes that are not
+a request. A response is read in the light of the method of the request that it answers. -/
+def methodOf : Option Request → Bytes
+  | some r => r.method
+  | none => []
+
+/-- The responses at the start of a stream, where `methods` are the methods of the messages that
+they answer, in order. `none` stands for bytes that are not a response, or that were sent when no
+message was left to answer; nothing after them is read. -/
+def responses : List Bytes → Bytes → List (Option Response)
+  | [], bs => if bs = [] then [] else [none]
+  | method :: methods, bs =>
+    match parseResponse method bs with
+    | .more => []
+    | .bad => [none]
+    | .done v rest => some v :: responses methods rest
+
+/-- The responses sent on `c`, in order: the `n`-th is read as the answer to the `n`-th message
+received on `c`. -/
 def responsesOn (c : Conn) (h : List NetEvent) : List (Option Response) :=
-  messages parseResponse parseResponse_stable.lt (sent c h)
+  responses ((requestsOn c h).map methodOf) (sent c h)
 
 /-! ## HTTP -/
 
@@ -238,11 +258,24 @@ def outEvent (c : Conn) (seq : Nat) : Option Response → Event
 def newEvents {α : Type} (f : Nat → Option α → Event) (old new : List (Option α)) : List Event :=
   (new.drop old.length).mapIdx fun k m => f (old.length + k) m
 
-/-- The HTTP events of the network event `e` after the history `h`: the messages it completes. -/
+/-- The server has sent on `c` what it may not send: at some time (`h.take n` is the history after
+its first `n` events), what it had sent was not responses to the requests that had arrived. -/
+def SentJunk (c : Conn) (h : List NetEvent) : Prop :=
+  ∃ n ≤ h.length, none ∈ responsesOn c (h.take n)
+
+instance (c : Conn) (h : List NetEvent) : Decidable (SentJunk c h) := by
+  unfold SentJunk; infer_instance
+
+/-- The HTTP events of the network event `e` after the history `h`: the messages it completes.
+Nothing is read of what the server sends on a connection after it has sent what it may not send.
+So bytes that it sent before the request that they would answer stay what they were, and are
+not read again as a response when that request arrives. -/
 def eventsAt (h : List NetEvent) (e : NetEvent) : List Event :=
   match e with
   | .recv c _ => newEvents (inEvent c) (requestsOn c h) (requestsOn c (h ++ [e]))
-  | .send c _ => newEvents (outEvent c) (responsesOn c h) (responsesOn c (h ++ [e]))
+  | .send c _ =>
+    if SentJunk c h then []
+    else newEvents (outEvent c) (responsesOn c h) (responsesOn c (h ++ [e]))
   | .accept _ | .close _ => []
 
 def httpFrom (past : List NetEvent) : List NetEvent → List Event
@@ -566,8 +599,11 @@ theorem asked_httpOf (c : Conn) (h : List NetEvent) :
     | accept c' => exact other (by simp [received_append, received]) (by simp [eventsAt])
     | close c' => exact other (by simp [received_append, received]) (by simp [eventsAt])
     | send c' d =>
-      refine other (by simp [received_append, received]) (asks_none _ _ ?_)
-      intro k m; cases m <;> rfl
+      refine other (by simp [received_append, received]) ?_
+      simp only [eventsAt]
+      split
+      · exact ⟨rfl, rfl⟩
+      · exact asks_none _ _ fun k m => by cases m <;> rfl
     | recv c' d =>
       by_cases hc : c' = c
       · subst hc

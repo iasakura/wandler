@@ -141,7 +141,7 @@ abbrev app : Wandler.App := examples.tickets.app (W64 60000000000)
 
 theorem wp_main (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.tickets ∗
-        httpInv (Contract.ofApp app names).toOrdered ∗ app.isApp names ∗
+        httpInv (Contract.ofApp app names).toOrdered.onWire ∗ app.isApp names ∗
         app.modelState names app.initial }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -260,7 +260,7 @@ def program : Expr :=
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
 theorem wp_program (names : AppNames) :
-    ⊢@{IProp GF} httpInv (Contract.ofApp app names).toOrdered -∗ app.isApp names -∗
+    ⊢@{IProp GF} httpInv (Contract.ofApp app names).toOrdered.onWire -∗ app.isApp names -∗
       app.modelState names app.initial -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ Hstate Hgs
@@ -290,7 +290,7 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : ClockExecution program history threads machine) :
-    (Wf (httpOf history) ∧ ticketsApp.Produces (httpOf history)) ∧
+    (Wf (httpOf history) ∧ ticketsApp.ProducesOnWire (httpOf history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   refine ticketsApp.adequacy_clock program (fun {hG} names sameContext => ?_) execution
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
@@ -299,9 +299,9 @@ theorem program_adequate (execution : ClockExecution program history threads mac
   exact wp_program names
 
 /-- What clients see is what the framework promises to every application (`Wf`), the order of
-HTTP/1.1 (`InOrder`) and what the model allows. -/
+HTTP/1.1 (`InOrder`) and what the model allows (`App.ProducesOnWire`). -/
 theorem program_correct (execution : ClockExecution program history threads machine) :
-    Wf (httpOf history) ∧ InOrder (httpOf history) ∧ ticketsApp.Produces (httpOf history) :=
+    Wf (httpOf history) ∧ InOrder (httpOf history) ∧ ticketsApp.ProducesOnWire (httpOf history) :=
   ⟨(program_adequate execution).1.1, inOrder_httpOf history, (program_adequate execution).1.2⟩
 
 theorem program_safe (execution : ClockExecution program history threads machine) :
@@ -322,8 +322,30 @@ theorem refused_ticket_stays_refused (execution : ClockExecution program history
     (firstShows : Shows first ticket) (firstRefused : firstResponse.status = 403)
     (secondShows : Shows second ticket) :
     secondResponse.status = 403 := by
-  obtain ⟨⟨wf, produces⟩, -⟩ := program_adequate execution
-  rw [Tickets.refused_for_ever produces wf order firstShows.entry firstRefused secondShows.entry]
+  obtain ⟨⟨wf, answers, produces, onWire⟩, -⟩ := program_adequate execution
+  have wf' : Wf answers := (wf_wire answers).1 (by rw [onWire]; exact wf)
+  -- the same events, in the history of what the model answered
+  rw [order] at onWire
+  obtain ⟨beforeTicket', issued, rest, rfl, rfl, sentAs, onWire⟩ := wire_split onWire
+  obtain rfl : issued = Tickets.issuedResponse ticket := by
+    have hasBody : (Tickets.issuedResponse ticket).body ≠ [] :=
+      show ascii "Here is your ticket\n" ≠ [] by decide
+    rw [← sentAs, Response.onWire_of_body (by rw [sentAs]; exact hasBody)]
+  obtain ⟨beforeFirst', rest, rfl, -, onWire⟩ := wireFrom_eq_append onWire
+  obtain ⟨firstArrival, rest, rfl, isFirst, onWire⟩ := wireFrom_eq_cons onWire
+  obtain rfl := wireEvent_eq_req isFirst
+  obtain ⟨duringFirst', rest, rfl, -, onWire⟩ := wireFrom_eq_append onWire
+  obtain ⟨firstAnswer, rest, rfl, isFirstAnswer, onWire⟩ := wireFrom_eq_cons onWire
+  obtain ⟨first', rfl, firstAs⟩ := wireEvent_eq_resp isFirstAnswer
+  obtain ⟨beforeSecond', rest, rfl, -, onWire⟩ := wireFrom_eq_append onWire
+  obtain ⟨secondArrival, rest, rfl, isSecond, onWire⟩ := wireFrom_eq_cons onWire
+  obtain rfl := wireEvent_eq_req isSecond
+  obtain ⟨duringSecond', rest, rfl, -, onWire⟩ := wireFrom_eq_append onWire
+  obtain ⟨secondAnswer, later', rfl, isSecondAnswer, -⟩ := wireFrom_eq_cons onWire
+  obtain ⟨second', rfl, secondAs⟩ := wireEvent_eq_resp isSecondAnswer
+  rw [← firstAs, Response.onWire_status] at firstRefused
+  rw [← secondAs, Response.onWire_status]
+  rw [Tickets.refused_for_ever produces wf' rfl firstShows.entry firstRefused secondShows.entry]
   rfl
 
 end executions

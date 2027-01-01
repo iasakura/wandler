@@ -140,13 +140,6 @@ theorem wp_parseRequestLine (line : GoString) :
   | false => wp_auto; iapply HΦ; ipureintro; grind
   | true =>
   wp_auto
-  by_cases Hhead : method = go!"HEAD"
-  · rw [decide_true_of Hhead]
-    have Hhead : method = ascii "HEAD" := Hhead
-    wp_auto; iapply HΦ; ipureintro; grind
-  rw [decide_false_of Hhead]
-  have Hhead : ¬ method = ascii "HEAD" := Hhead
-  wp_auto
   by_cases Hconnect : method = go!"CONNECT"
   · rw [decide_true_of Hconnect]
     have Hconnect : method = ascii "CONNECT" := Hconnect

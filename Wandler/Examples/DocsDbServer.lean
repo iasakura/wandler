@@ -20,8 +20,8 @@ translation of the program.
 module
 
 public import Wandler.Kv.Adequacy
-public import Wandler.Examples.DocsHistory
 public import Wandler.Examples.DocsDbProof
+public import Wandler.Examples.DocsWire
 public import Wandler.Proof.Init
 public import Wandler.Proof.Serve
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.docsdb
@@ -143,7 +143,8 @@ theorem wp_connect :
 
 theorem wp_main (store : KvStore) (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docsdb ∗
-        httpInv (Contract.ofApp (docsApp store) names).toOrdered ∗ (docsApp store).isApp names ∗
+        httpInv (Contract.ofApp (docsApp store) names).toOrdered.onWire ∗
+        (docsApp store).isApp names ∗
         (docsApp store).inDatabase names (Docs.Stores (Docs.settingsOf store)) }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
@@ -256,7 +257,7 @@ def program : Expr :=
     (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
 
 theorem wp_program (store : KvStore) (names : AppNames) :
-    ⊢@{IProp GF} httpInv (Contract.ofApp (docsApp store) names).toOrdered -∗
+    ⊢@{IProp GF} httpInv (Contract.ofApp (docsApp store) names).toOrdered.onWire -∗
       (docsApp store).isApp names -∗
       (docsApp store).inDatabase names (Docs.Stores (Docs.settingsOf store)) -∗ ownGoState ∅ -∗
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
@@ -287,7 +288,7 @@ variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumpt
   {store : KvStore} {history : List NetEvent} {threads : List Expr} {machine : CfgState}
 
 theorem program_adequate (execution : DbCrashExecution program store history threads machine) :
-    (Wf (httpOf history) ∧ (docsApp store).Produces (httpOf history)) ∧
+    (Wf (httpOf history) ∧ (docsApp store).ProducesOnWire (httpOf history)) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   refine (docsApp store).adequacy_database_crash program store
     (Docs.Stores (Docs.settingsOf store)) (Docs.stores_stateOf store)
@@ -298,10 +299,12 @@ theorem program_adequate (execution : DbCrashExecution program store history thr
   exact wp_program store names
 
 /-- What clients see of all the runs of the server together is what the framework promises to every
-application (`Wf`), the order of HTTP/1.1 (`InOrder`) and what the model allows, for the passwords,
-documents, readers and sessions that the database holds when the program first starts. -/
+application (`Wf`), the order of HTTP/1.1 (`InOrder`) and what the model allows
+(`App.ProducesOnWire`), for the passwords, documents, readers and sessions that the database holds
+when the program first starts. -/
 theorem program_correct (execution : DbCrashExecution program store history threads machine) :
-    Wf (httpOf history) ∧ InOrder (httpOf history) ∧ (docsApp store).Produces (httpOf history) :=
+    Wf (httpOf history) ∧ InOrder (httpOf history) ∧
+      (docsApp store).ProducesOnWire (httpOf history) :=
   ⟨(program_adequate execution).1.1, inOrder_httpOf history, (program_adequate execution).1.2⟩
 
 theorem program_safe (execution : DbCrashExecution program store history threads machine) :
@@ -310,12 +313,15 @@ theorem program_safe (execution : DbCrashExecution program store history threads
 
 /-- Before a response shows the content of a document, a request arrived that logs in, with the
 password that the database had for them, a user whom the database named as a reader of the
-document. The database had no session when the program first started. -/
+document. The database had no session when the program first started. The response to a `HEAD`
+request shows nothing: it has no body. -/
 theorem content_needs_login (execution : DbCrashExecution program store history threads machine)
     (noSessions : ∀ token : Docs.Token, store !! (ascii "sessions", token) = none)
     {before after : List Event} {requestId : ReqId} {response : Response}
     (sent : httpOf history = before ++ .resp requestId response :: after)
-    (notFixed : response.body ∉ Docs.fixedBodies) (notRefused : response ≠ .badRequest) :
+    (notFixed : response.body ∉ Docs.fixedBodies) (notRefused : response ≠ .badRequest)
+    (notHead : response.body = [] → ∀ request : Wandler.Request,
+      .req requestId request ∈ before → request.method ≠ ascii "HEAD") :
     ∃ doc : Docs.DocName, response.body = (store !! (ascii "contents", doc)).getD [] ∧
       ∃ (loginId : ReqId) (login : Wandler.Request) (user : Docs.UserName)
         (password : Docs.Password),
@@ -327,15 +333,36 @@ theorem content_needs_login (execution : DbCrashExecution program store history 
   obtain ⟨⟨_, produces⟩, -⟩ := program_adequate execution
   rw [sent] at produces
   obtain ⟨doc, content, loginId, login, user, password, reader, right, arrived, asks⟩ :=
-    Docs.document_needs_login (settings := Docs.settingsOf store) rfl rfl (fun token user h => by
+    Docs.document_needs_login_onWire (settings := Docs.settingsOf store) rfl rfl (fun token user h => by
         have status := (Docs.stores_stateOf store).token token
         rw [noSessions token] at status
         exact absurd (h.symm.trans status) (by simp [Docs.sessionStatus])) produces notFixed
-      notRefused
+      notRefused notHead
   obtain ⟨post, path, body⟩ := Docs.loginOf_some asks
   exact ⟨doc, content.trans ((Docs.stores_stateOf store).content doc), loginId, login, user,
     password, ((Docs.stores_stateOf store).reader doc user).1 reader, right, arrived, post, path,
     body⟩
+
+/-- `content_needs_login` asks nothing more of a client that sends no `HEAD` request: then it holds of
+every response, with or without a body. -/
+theorem content_needs_login_of_no_head
+    (execution : DbCrashExecution program store history threads machine)
+    (noHead : ∀ (i : ReqId) (request : Wandler.Request),
+      .req i request ∈ httpOf history → request.method ≠ ascii "HEAD")
+    (noSessions : ∀ token : Docs.Token, store !! (ascii "sessions", token) = none)
+    {before after : List Event} {requestId : ReqId} {response : Response}
+    (sent : httpOf history = before ++ .resp requestId response :: after)
+    (notFixed : response.body ∉ Docs.fixedBodies) (notRefused : response ≠ .badRequest) :
+    ∃ doc : Docs.DocName, response.body = (store !! (ascii "contents", doc)).getD [] ∧
+      ∃ (loginId : ReqId) (login : Wandler.Request) (user : Docs.UserName)
+        (password : Docs.Password),
+        (store !! (ascii "readers/" ++ doc, user)).isSome ∧
+        store !! (ascii "passwords", user) = some password ∧
+        .req loginId login ∈ before ∧
+        login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user] ∧
+        login.body = password :=
+  content_needs_login execution noSessions sent notFixed notRefused fun _ request arrived =>
+    noHead _ request (by rw [sent]; exact List.mem_append_left _ arrived)
 
 /-- Once the response to a logout has left, a GET request that arrives later with the same token
 does not succeed, in the same run of the server or in a later one. -/
@@ -352,7 +379,7 @@ theorem logout_works (execution : DbCrashExecution program store history threads
     response.status ≠ 200 := by
   obtain ⟨⟨wf, produces⟩, -⟩ := program_adequate execution
   rw [order] at wf produces
-  exact Docs.no_get_after_logout produces wf asked isLogout succeeded isGet sameToken
+  exact Docs.no_get_after_logout_onWire produces wf asked isLogout succeeded isGet sameToken
 
 end executions
 

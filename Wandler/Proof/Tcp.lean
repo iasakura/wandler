@@ -75,15 +75,14 @@ theorem wp_Read (C : OrderedContract GF) (γ : GName) (c max : w64) (rs ss : Byt
     iframe
 
 theorem wp_Write (C : OrderedContract GF) (γ : GName) (c : w64) (rs ss : Bytes) (n : Nat)
-    (m : Option Wandler.Request) (v : Response) (closing : Bool) (hv : v.Valid) (hss : Settled ss)
-    (hn : (messages Wandler.parseResponse parseResponse_stable.lt ss).length = n)
-    (hm : (requests rs)[n]? = some m) :
+    (m : Option Wandler.Request) (v : Response) (bytes : Bytes) (hss : Sent (methodsOf rs) ss n)
+    (hr : Renders (methodOf m) v bytes) (hm : (requests rs)[n]? = some m) :
     {{ httpInvAt γ C ∗ ownConn γ (tcpConn GF c) rs ss ∗ C.owed ⟨tcpConn GF c, n⟩ v m }}
-      (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(v.render closing : GoString)))
+      (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(bytes : GoString)))
     {{ (ok : Bool), RET #ok;
-        if ok then ownConn γ (tcpConn GF c) rs (ss ++ v.render closing) else True }} := by
+        if ok then ownConn γ (tcpConn GF c) rs (ss ++ bytes) else True }} := by
   wp_start as ⟨#Hinv, Hc, Howed⟩
-  iapply wp_httpRespond C γ c rs ss n m v closing hv hss hn hm Φ $$ Hinv Hc Howed
+  iapply wp_httpRespond C γ c rs ss n m v bytes hss hr hm Φ $$ Hinv Hc Howed
   isplit
   · iintro Hc
     iapply HΦ $$ %true

@@ -83,11 +83,11 @@ func cutLine(s string) (line string, rest string, more bool, ok bool) {
 	return s, "", false, true
 }
 
-// parseRequestLine reads "METHOD target HTTP/1.1". HEAD and CONNECT are refused: their
-// responses are delimited differently.
+// parseRequestLine reads "METHOD target HTTP/1.1". CONNECT is refused: after its response the
+// connection is a tunnel.
 func parseRequestLine(line string) (string, string, bool) {
 	method, rest, ok := cutByte(line, ' ')
-	if !ok || !isToken(method) || method == "HEAD" || method == "CONNECT" {
+	if !ok || !isToken(method) || method == "CONNECT" {
 		return "", "", false
 	}
 	target, version, ok := cutByte(rest, ' ')
@@ -415,8 +415,9 @@ func noBody(status uint64) bool {
 }
 
 // renderResponse is the bytes of a response. closing announces that the server closes the
-// connection after it. A response that has no body has no Content-Length either.
-func renderResponse(status uint64, fields []Field, body []byte, closing bool) string {
+// connection after it. A response that has no body has no Content-Length either. With headOnly,
+// the bytes answer a HEAD request: the body is not sent, and Content-Length is its length.
+func renderResponse(status uint64, fields []Field, body []byte, closing bool, headOnly bool) string {
 	head := []byte("HTTP/1.1 " + decimal(status) + " ")
 	if !noBody(status) {
 		head = append(head, "\r\nContent-Length: "+decimal(uint64(len(body)))...)
@@ -427,7 +428,7 @@ func renderResponse(status uint64, fields []Field, body []byte, closing bool) st
 	if closing {
 		head = append(head, "\r\nConnection: close"...)
 	}
-	if noBody(status) {
+	if noBody(status) || headOnly {
 		return string(head) + "\r\n\r\n"
 	}
 	return string(head) + "\r\n\r\n" + string(body)

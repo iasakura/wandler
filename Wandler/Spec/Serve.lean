@@ -4,7 +4,7 @@ The specification of `wandler.Serve`, the theorem this project is for. It is pro
 -/
 module
 
-public import Wandler.Framework.Contract
+public import Wandler.Framework.Wire
 public import Wandler.Proof.Base
 
 @[expose] public section
@@ -22,9 +22,12 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
 
-/-- `Serve(l, h)`, for any application `C` that `h` implements, keeps `httpInv C`: at every step while
-it runs, and also after it has returned, as `httpInv C` is an invariant. By `httpInv_good`, every
-history of the server is then well-formed and has whatever property `C.inv` implies.
+/-- `Serve(l, h)`, for any application `C` that `h` implements, keeps `httpInv C.onWire`: at every
+step while it runs, and also after it has returned, as `httpInv C.onWire` is an invariant. `C` is
+about what the handlers answer, and `C.onWire` is `C` for the history that clients see: the server
+sends the response to a `HEAD` request without its body (`Wandler/Framework/Wire.lean`). By
+`httpInv_good`, every history of the server is then well-formed and is the history on the wire of
+one that `C.inv` accepts.
 
 `Serve` speaks only HTTP/1.1, so `C` may rely on its order (`OrderedContract`). An application
 with a `Contract`, which does not, is served as `C.toOrdered`.
@@ -34,7 +37,7 @@ returns. -/
 abbrev github_com.iasakura.wandler.Serve.spec : Prop :=
   ∀ (C : OrderedContract GF) (l : w64) (h : GoInterfaceOk),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        isHandler C.pre C.post h ∗ httpInv C }}
+        isHandler C.pre C.post h ∗ httpInv C.onWire }}
       (App (App (Val (@! Serve)) (Val #l)) (Val #(interface.ok h)))
     {{ RET #(); True }}
 
@@ -67,7 +70,7 @@ may then close what the handlers used. -/
 abbrev github_com.iasakura.wandler.Serve.returns_spec : Prop :=
   ∀ (R : Qp → IProp GF) [Fractional R] (C : OrderedContract GF) (l : w64) (h : GoInterfaceOk),
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        isHandlerUsing R C.pre C.post h ∗ httpInv C ∗ R 1 }}
+        isHandlerUsing R C.pre C.post h ∗ httpInv C.onWire ∗ R 1 }}
       (App (App (Val (@! Serve)) (Val #l)) (Val #(interface.ok h)))
     {{ RET #(); R 1 }}
 
