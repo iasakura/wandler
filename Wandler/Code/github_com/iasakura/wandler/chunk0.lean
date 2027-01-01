@@ -316,6 +316,9 @@ noncomputable def refusal [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def parseHead [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.parseHead"
 
+noncomputable def resolveTarget [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.resolveTarget"
+
 noncomputable def cutLine [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.cutLine"
 
@@ -504,6 +507,9 @@ noncomputable def splitTarget [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def cutAuthority [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.cutAuthority"
+
+noncomputable def cutURL [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.cutURL"
 
 noncomputable def cutPrefixLower [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.cutPrefixLower"

@@ -696,6 +696,7 @@ def readLines (head : Bytes) : Option (Bytes × List Field) :=
 
 structure Request where
   method : Bytes
+  /-- A path with or without a query, or `*`. It is never a URI: the host is in the field `host`. -/
   target : Bytes
   fields : List Field
   body : Bytes
@@ -724,6 +725,28 @@ def hostOk (version : Bytes) (hosts : List Bytes) : Bool :=
   hosts.length ≤ 1 && isHostPort (hosts.headD []) &&
     (hosts.length = 0 → version = ascii "HTTP/1.0")
 
+/-- `fields` with the one field `host` that has the value `authority`, in place of those that are
+there. -/
+def Fields.withHost (authority : Bytes) (fields : List Field) : List Field :=
+  ⟨ascii "host", authority⟩ :: fields.filter fun field => Bytes.toLower field.name ≠ ascii "host"
+
+/-- The target and the fields that a handler gets, for a request with the method `method` that was
+sent with the target `target`, which `isTarget` accepts, and the fields `fields`. For a URI they are
+its path and query, and its host in the field `host`. The answer is `none` for a URI that is not
+served: one with another scheme than `http` and `https`, without a host, or with userinfo. -/
+def resolveTarget (method target : Bytes) (fields : List Field) : Option (Bytes × List Field) :=
+  if target.head? = some 47 ∨ target = ascii "*" then some (target, fields)
+  else match cutUrl target with
+    | none => none
+    | some (authority, resource) =>
+      if authority = [] ∨ authority.head? = some 58 ∨ isHostPort authority = false then none
+      else
+        let path :=
+          if resource = [] ∧ method = ascii "OPTIONS" then ascii "*"
+          else if resource.head? = some 47 then resource
+          else 47 :: resource
+        some (path, Fields.withHost authority fields)
+
 /-- A request's head, as a request with no body, and how its body is delimited. -/
 def readRequestHead (head : Bytes) : Option (Request × BodyKind) :=
   match readLines head with
@@ -736,7 +759,8 @@ def readRequestHead (head : Bytes) : Option (Request × BodyKind) :=
           isTarget method target ∧
           (version = ascii "HTTP/1.1" ∨ version = ascii "HTTP/1.0") ∧
           hostOk version (Fields.values fields (ascii "host")) ∧ kind.ok version then
-        some (⟨method, target, fields, [], version⟩, kind)
+        (resolveTarget method target fields).map fun (target, fields) =>
+          (⟨method, target, fields, [], version⟩, kind)
       else none
     | _, _ => none
 

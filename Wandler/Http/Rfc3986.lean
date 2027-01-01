@@ -143,4 +143,34 @@ def query : Rule := many (pchar ||| "/" ||| "?")
 /-- 4.3: `absolute-URI = scheme ":" hier-part [ "?" query ]` -/
 def absoluteURI : Rule := scheme ++ ":" ++ hierPart ++ opt ("?" ++ query)
 
+/-! ### The components of a URI
+
+3: "The generic URI syntax consists of a hierarchical sequence of components referred to as the
+scheme, authority, path, query, and fragment." An `absolute-URI` has no fragment. These relations are
+the two rules above, `hier-part` and `absolute-URI`, and say which part is which component. -/
+
+/-- `hier-part`, with its authority, if it has one, and its path. -/
+inductive IsHierPart : Bytes → (authority : Option Bytes) → (path : Bytes) → Prop
+  /-- `"//" authority path-abempty` -/
+  | authority {name path : Bytes} :
+      authority name → pathAbempty path →
+      IsHierPart (ascii "//" ++ name ++ path) (some name) path
+  /-- `path-absolute / path-rootless / path-empty` -/
+  | path {path : Bytes} :
+      (pathAbsolute ||| pathRootless ||| pathEmpty) path →
+      IsHierPart path none path
+
+/-- `absolute-URI = scheme ":" hier-part [ "?" query ]`, with its components. -/
+inductive IsAbsoluteURI :
+    Bytes → (scheme : Bytes) → (authority : Option Bytes) → (path : Bytes) →
+      (query : Option Bytes) → Prop
+  /-- Without a query. -/
+  | noQuery {name hier path : Bytes} {authority : Option Bytes} :
+      scheme name → IsHierPart hier authority path →
+      IsAbsoluteURI (name ++ ascii ":" ++ hier) name authority path none
+  /-- With a query. -/
+  | query {name hier path text : Bytes} {authority : Option Bytes} :
+      scheme name → IsHierPart hier authority path → query text →
+      IsAbsoluteURI (name ++ ascii ":" ++ hier ++ ascii "?" ++ text) name authority path (some text)
+
 end Wandler.Rfc3986

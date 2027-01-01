@@ -96,19 +96,26 @@ func cutAuthority(target string) (string, bool) {
 	if target != "" && target[0] == '/' {
 		return target, true
 	}
-	rest, ok := cutPrefixLower(target, "http://")
+	authority, rest, ok := cutURL(target)
+	return rest, ok && authority != ""
+}
+
+// cutURL cuts an http or https URL after its host and port: it returns them, and the path and the query.
+// It returns false for another string.
+func cutURL(url string) (string, string, bool) {
+	rest, ok := cutPrefixLower(url, "http://")
 	if !ok {
-		rest, ok = cutPrefixLower(target, "https://")
+		rest, ok = cutPrefixLower(url, "https://")
 	}
 	if !ok {
-		return "", false
+		return "", "", false
 	}
 	n := uint64(len(rest))
 	i := uint64(0)
 	for i < n && rest[i] != '/' && rest[i] != '?' {
 		i++
 	}
-	return rest[i:], i != 0
+	return rest[:i], rest[i:], true
 }
 
 // cutPrefixLower returns what follows prefix in s, if s in lower case starts with prefix.

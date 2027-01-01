@@ -182,4 +182,18 @@ def isOriginForm (bs : Bytes) : Bool :=
 def isTarget (method target : Bytes) : Bool :=
   (method = ascii "OPTIONS" && target = ascii "*") || isOriginForm target || isAbsoluteURI target
 
+/-! ## The parts of a URL -/
+
+/-- What follows `pre` in `bs`, if `bs` starts with `pre` in upper or lower case. -/
+def dropPrefixLower (pre bs : Bytes) : Option Bytes :=
+  if Bytes.toLower (bs.take pre.length) = pre then some (bs.drop pre.length) else none
+
+/-- A byte of the authority of a URL: the first slash or question mark ends it. -/
+def Byte.inAuthority (b : Byte) : Bool := b ≠ 47 && b ≠ 63
+
+/-- The authority of an `http` or `https` URL, and what follows it. -/
+def cutUrl (url : Bytes) : Option (Bytes × Bytes) :=
+  ((dropPrefixLower (ascii "http://") url).or (dropPrefixLower (ascii "https://") url)).map
+    fun rest => (rest.takeWhile Byte.inAuthority, rest.dropWhile Byte.inAuthority)
+
 end Wandler

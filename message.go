@@ -10,6 +10,8 @@ type Field struct {
 // "HTTP/1.0".
 type Request struct {
 	Method string
+	// Target is a path with or without a query, or "*". If the client sent a URL, its host is in the
+	// field host, in place of what the client sent there.
 	Target string
 	Fields []Field
 	Body   string
@@ -73,7 +75,31 @@ func parseHead(head string) (*Request, string, bool, bool) {
 	if hosts > 1 || !isHostPort(host) || hosts == 0 && proto != "HTTP/1.0" {
 		return nil, "", false, false
 	}
+	target, fields, ok = resolveTarget(method, target, fields)
+	if !ok {
+		return nil, "", false, false
+	}
 	return &Request{Method: method, Target: target, Fields: fields, Proto: proto}, digits, chunked, true
+}
+
+// resolveTarget returns the target and the fields that a handler gets, for a request with a valid
+// target. A URL stands for its path and query, and its host replaces the field Host (RFC 9112, section
+// 3.2.2). This is what the same request has in HTTP/2. It returns false for a URL with another scheme
+// than http and https, without a host, or with user information.
+func resolveTarget(method string, target string, fields []Field) (string, []Field, bool) {
+	if target == "*" || target != "" && target[0] == '/' {
+		return target, fields, true
+	}
+	authority, resource, ok := cutURL(target)
+	if !ok || authority == "" || authority[0] == ':' || !isHostPort(authority) {
+		return "", nil, false
+	}
+	if resource == "" && method == "OPTIONS" {
+		resource = "*" // the server as a whole (section 3.2.4)
+	} else if resource == "" || resource[0] != '/' {
+		resource = "/" + resource
+	}
+	return resource, withHost(authority, fields), true
 }
 
 // cutLine cuts s at the first CRLF. more says whether there was one; ok is false if the line

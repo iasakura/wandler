@@ -294,7 +294,8 @@ def requestWith (method target version : Bytes) (fields : List Field) :
   | some kind =>
     if hostOk version (Fields.values fields (ascii "host")) ∧
         (kind = .chunked → version = ascii "HTTP/1.1") then
-      some (⟨method, target, fields, [], version⟩, kind)
+      (resolveTarget method target fields).map fun (target, fields) =>
+        (⟨method, target, fields, [], version⟩, kind)
     else none
 
 /-- `requestWith`, in the order of the Go code: the transfer coding first, then the host. -/
@@ -304,7 +305,8 @@ theorem requestWith_eq (method target version : Bytes) (fields : List Field) :
       | some kind =>
         if kind = .chunked ∧ ¬ version = ascii "HTTP/1.1" then none
         else if hostOk version (Fields.values fields (ascii "host")) = true then
-          some (⟨method, target, fields, [], version⟩, kind)
+          (resolveTarget method target fields).map fun (target, fields) =>
+            (⟨method, target, fields, [], version⟩, kind)
         else none := by
   unfold requestWith
   cases Fields.bodyKind fields with

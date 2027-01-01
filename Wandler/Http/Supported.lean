@@ -25,11 +25,17 @@ open Rfc9112
 
 /-! ## Requests -/
 
+/-- A path, and a query if there is one. -/
+def withQuery (path : Bytes) : (query : Option Bytes) → Bytes
+  | none => path
+  | some query => path ++ ascii "?" ++ query
+
 /-- The bytes of a request target. -/
 def Rfc9112.Target.bytes : Target → Bytes
-  | .origin path none => path
-  | .origin path (some query) => path ++ ascii "?" ++ query
-  | .absolute uri => uri
+  | .origin path query => withQuery path query
+  | .absolute scheme none path query => withQuery (scheme ++ ascii ":" ++ path) query
+  | .absolute scheme (some name) path query =>
+    withQuery (scheme ++ ascii "://" ++ name ++ path) query
   | .authority host port => host ++ ascii ":" ++ port
   | .asterisk => ascii "*"
 
@@ -37,14 +43,58 @@ def Rfc9112.Target.bytes : Target → Bytes
 def Rfc9112.Version.bytes (version : Version) : Bytes :=
   ascii "HTTP/" ++ version.major ++ ascii "." ++ version.minor
 
-/-- The request that a tree stands for. The target and the version stay as they were sent, and the
-body is without its transfer coding. -/
+/-- The target that a handler gets, for a request with the method `method`. It is a path with or
+without a query, or `*`, in every form of the target. It is what HTTP/2 has in ":path" (`H2.IsPath`).
+
+A target in absolute-form stands for the one that a client sends "directly to an origin server":
+
+* 3.2.1: "a client MUST send only the absolute path and query components of the target URI as the
+  request-target. If the target URI's path component is empty, the client MUST send "/" as the path".
+* 3.2.4: for "an OPTIONS request with an absolute-form of request-target in which the URI has an
+  empty path and no query component", it is "*".
+
+The other forms stay as they were sent. -/
+def Rfc9112.Target.forHandler (method : Bytes) : Target → Bytes
+  | .absolute _ _ path query =>
+    if method = ascii "OPTIONS" ∧ path = [] ∧ query = none then ascii "*"
+    else withQuery (if path = [] then ascii "/" else path) query
+  | target => target.bytes
+
+/-- The fields that a handler gets, for a request with the fields `fields`. 3.2.2: "When an origin
+server receives a request with an absolute-form of request-target, the origin server MUST ignore the
+received Host header field (if any) and instead use the host information of the request-target." So
+the field `host` has the authority of the target, in place of what the client sent there. In HTTP/2
+it has the ":authority" in the same way (`H2.handlerFields`). -/
+def Rfc9112.Target.fieldsForHandler (fields : List Field) : Target → List Field
+  | .absolute _ (some name) _ _ => Fields.withHost name fields
+  | _ => fields
+
+/-- The request that a tree stands for. The version stays as it was sent, and the body is without its
+transfer coding. -/
 def Rfc9112.RequestTree.toRequest (tree : RequestTree) : Request where
   method := tree.line.method
-  target := tree.line.target.bytes
-  fields := tree.fields
+  target := tree.line.target.forHandler tree.line.method
+  fields := tree.line.target.fieldsForHandler tree.fields
   body := tree.body.data
   proto := tree.line.version.bytes
+
+/-- The URI of a target in absolute-form is an `http` or `https` URI that Wandler serves, as far as
+its scheme and its authority say.
+
+* The scheme is `http` or `https`, in upper or lower case (RFC 3986, 3.1). Other schemes need not have
+  a host, or a path that starts with a slash.
+* The authority is `uri-host [ ":" port ]`, and the host is not empty. RFC 9110, 4.2.1, of a URI
+  "with an empty host identifier": "A recipient that processes such a URI reference MUST reject it as
+  invalid." 4.2.2 says the same for `https`.
+* So it has no userinfo. RFC 9110, 4.2.4: "a recipient SHOULD parse for userinfo and treat its
+  presence as an error". HTTP/2 refuses it too (`H2.IsAuthority`).
+
+Wandler has no TLS. A request for an `https` URI comes from a gateway that has it, and the server
+takes the gateway's word, as it does for ":scheme" in HTTP/2 (RFC 9110, 7.4). -/
+def IsHttpUri (scheme : Bytes) (authority : Option Bytes) : Prop :=
+  (Bytes.toLower scheme = ascii "http" ∨ Bytes.toLower scheme = ascii "https") ∧
+    ∃ host port : Bytes, authority = some (host ++ port) ∧ Rfc9110.uriHost host ∧ host ≠ [] ∧
+      Rule.opt (":" ++ Rfc3986.port) port
 
 /-- A server with the limits `limits` serves the request with the tree `tree`, which was sent as the
 bytes `message`. -/
@@ -60,6 +110,9 @@ structure Supported (limits : Limits) (message : Bytes) (tree : RequestTree) : P
   version : tree.line.version = .http11 ∨ tree.line.version = .http10
   /-- Not `CONNECT`: after its response the connection is a tunnel. -/
   notConnect : tree.line.method ≠ ascii "CONNECT"
+  /-- A target in absolute-form is an `http` or `https` URI with a host and without userinfo. -/
+  target : ∀ scheme authority path query,
+    tree.line.target = .absolute scheme authority path query → IsHttpUri scheme authority
   /-- No transfer coding but `chunked`: there is no `Transfer-Encoding`, or one whose value is
   `chunked`, and then there is no `Content-Length`. A request with both may be an attempt to let two
   servers see different requests (RFC 9112, 6.3, rule 3). -/

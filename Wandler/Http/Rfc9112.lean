@@ -60,8 +60,9 @@ def method : Rule := token
 inductive Target where
   /-- `origin-form = absolute-path [ "?" query ]` -/
   | origin (path : Bytes) (query : Option Bytes)
-  /-- `absolute-form = absolute-URI` -/
-  | absolute (uri : Bytes)
+  /-- `absolute-form = absolute-URI`. 3.3: "a server will parse the URI into its generic components
+  for further evaluation." -/
+  | absolute (scheme : Bytes) (authority : Option Bytes) (path : Bytes) (query : Option Bytes)
   /-- `authority-form = uri-host ":" port` -/
   | authority (host port : Bytes)
   /-- `asterisk-form = "*"` -/
@@ -85,9 +86,9 @@ inductive IsTarget (method : Bytes) : Bytes → Target → Prop
       method ≠ ascii "CONNECT" → absolutePath path → Rfc3986.query query →
       IsTarget method (path ++ ascii "?" ++ query) (.origin path (some query))
   /-- 3.2.2: `absolute-form = absolute-URI` -/
-  | absolute {uri : Bytes} :
-      method ≠ ascii "CONNECT" → Rfc3986.absoluteURI uri →
-      IsTarget method uri (.absolute uri)
+  | absolute {uri scheme path : Bytes} {authority query : Option Bytes} :
+      method ≠ ascii "CONNECT" → Rfc3986.IsAbsoluteURI uri scheme authority path query →
+      IsTarget method uri (.absolute scheme authority path query)
   /-- 3.2.3: `authority-form = uri-host ":" port` -/
   | authority {host port : Bytes} :
       method = ascii "CONNECT" → uriHost host → Rfc3986.port port →
