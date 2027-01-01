@@ -78,6 +78,9 @@ def both : GMap Doctor Bool := <[Doctor.a := true]> {[Doctor.b := true]}
 def offA : Request := { method := ascii "POST", target := ascii "/off/a", fields := [], body := [] }
 def offB : Request := { method := ascii "POST", target := ascii "/off/b", fields := [], body := [] }
 
+/-- In this file a number is the run of that number of the first node. -/
+local instance (n : Nat) : OfNat Run n := ⟨⟨0, n⟩⟩
+
 /-- Two requests arrive on two connections, and both are told that their doctor is off call. -/
 def skew : List Event :=
   [.req ⟨⟨0, 1⟩, 0⟩ offA, .req ⟨⟨0, 2⟩, 0⟩ offB, .resp ⟨⟨0, 1⟩, 0⟩ ok, .resp ⟨⟨0, 2⟩, 0⟩ ok]

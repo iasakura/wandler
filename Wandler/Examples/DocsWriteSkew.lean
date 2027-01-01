@@ -31,6 +31,9 @@ namespace Wandler.DocsSnapshot
 
 open Perennial Docs
 
+/-- In this file a number is the run of that number of the first node. -/
+local instance (n : Nat) : OfNat Run n := ⟨⟨0, n⟩⟩
+
 /-! ## The server without the write of the token -/
 
 /-- `unshareTransaction` without the write of the token. -/

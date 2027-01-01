@@ -28,12 +28,23 @@ namespace Wandler
 
 /-! ## Bytes -/
 
+/-- A run of a server: one node, from one of its starts until it crashes. Several nodes may serve
+together, and each may crash and start again. -/
+structure Run where
+  /-- Which node. Nodes that serve together have different numbers. -/
+  node : Nat
+  /-- How often the node had started before. -/
+  starts : Nat
+deriving Repr, DecidableEq, Inhabited
+
+/-- The run of the same node after a crash. -/
+def Run.next (run : Run) : Run := ⟨run.node, run.starts + 1⟩
+
 /-- A connection: the run of the server that accepted it, and the number that the network layer
-gave it in that run. A server that has crashed and started again gives out the same numbers, so the
-number alone is not a name. The program sees only the number. -/
+gave it in that run. A server that has crashed and started again gives out the same numbers, and so
+does another node, so the number alone is not a name. The program sees only the number. -/
 structure Conn where
-  /-- How often the server had started before. -/
-  run : Nat
+  run : Run
   number : BitVec 64
 deriving Repr, DecidableEq
 
