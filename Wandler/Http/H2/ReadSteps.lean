@@ -311,6 +311,13 @@ theorem readMessage_steps {pseudo regular : List Field} {content : Bytes}
     exact ⟨count, plain, token, schemeOk, pathOk, fun field mem => (isRegular field mem).2.1,
       fun field mem => (isRegular field mem).2.2, agrees, length, host, lengths⟩
 
+/-- In HTTP/2 the field `host` is replaced as in HTTP/1.1, where its name may be in upper case. -/
+theorem withHost_eq {authority : Bytes} {regular : List Field}
+    (isRegular : ∀ field ∈ regular, IsRegular field) :
+    Fields.withHost authority regular = withHost (some authority) regular := by
+  refine congrArg (_ :: ·) (List.filter_congr fun field mem => ?_)
+  rw [(isRegular field mem).2.1.2]
+
 /-- The names of these fields are in lower case, as `joinCookies_eq` needs them. -/
 theorem lower_withHost {authority : Option Bytes} {regular : List Field}
     (isRegular : ∀ field ∈ regular, IsRegular field) :

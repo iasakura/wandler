@@ -656,6 +656,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   h2ResponseFields_unfold : FuncUnfold h2ResponseFields [] h2ResponseFields.impl
   refusal_unfold : FuncUnfold refusal [] refusal.impl
   parseHead_unfold : FuncUnfold parseHead [] parseHead.impl
+  resolveTarget_unfold : FuncUnfold resolveTarget [] resolveTarget.impl
   cutLine_unfold : FuncUnfold cutLine [] cutLine.impl
   parseRequestLine_unfold : FuncUnfold parseRequestLine [] parseRequestLine.impl
   cutByte_unfold : FuncUnfold cutByte [] cutByte.impl
@@ -719,6 +720,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Lookup_unfold : FuncUnfold Lookup [] Lookup.impl
   splitTarget_unfold : FuncUnfold splitTarget [] splitTarget.impl
   cutAuthority_unfold : FuncUnfold cutAuthority [] cutAuthority.impl
+  cutURL_unfold : FuncUnfold cutURL [] cutURL.impl
   cutPrefixLower_unfold : FuncUnfold cutPrefixLower [] cutPrefixLower.impl
   decodePath_unfold : FuncUnfold decodePath [] decodePath.impl
   decodeForm_unfold : FuncUnfold decodeForm [] decodeForm.impl
@@ -797,6 +799,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.h2ResponseFields_unfold
   Assumptions.refusal_unfold
   Assumptions.parseHead_unfold
+  Assumptions.resolveTarget_unfold
   Assumptions.cutLine_unfold
   Assumptions.parseRequestLine_unfold
   Assumptions.cutByte_unfold
@@ -860,6 +863,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.Lookup_unfold
   Assumptions.splitTarget_unfold
   Assumptions.cutAuthority_unfold
+  Assumptions.cutURL_unfold
   Assumptions.cutPrefixLower_unfold
   Assumptions.decodePath_unfold
   Assumptions.decodeForm_unfold

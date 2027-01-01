@@ -206,7 +206,78 @@ def classify (method target : Bytes) : Target :=
     match cutByte 63 target with
     | some (path, rest) => .origin path (some rest)
     | none => .origin target none
-  else .absolute target
+  else
+    match cutByte 58 target with
+    | none => .asterisk
+    | some (scheme, rest) =>
+      let (hier, query) := match cutByte 63 rest with
+        | some (hier, query) => (hier, some query)
+        | none => (rest, none)
+      if [47, 47] <+: hier then
+        match cutByte 47 (hier.drop 2) with
+        | some (name, path) => .absolute scheme (some name) (47 :: path) query
+        | none => .absolute scheme (some (hier.drop 2)) [] query
+      else .absolute scheme none hier query
+
+/-- The components of a URI, as `classify` finds them. -/
+theorem classify_absolute {method uri scheme path : Bytes} {authority query : Option Bytes}
+    (hm : method ≠ ascii "CONNECT") (hstar : uri ≠ ascii "*") (hslash : uri.head? ≠ some 47)
+    (h : IsAbsoluteURI uri scheme authority path query) :
+    classify method uri = .absolute scheme authority path query := by
+  have noColon : ∀ {s : Bytes}, Rfc3986.scheme s → (58 : Byte) ∉ s := fun hs hmem => by
+    have := isScheme_bytes ((scheme_iff _).1 hs) 58 hmem
+    revert this; decide
+  have noQuestion : ∀ {part : Bytes}, IsHierPart part authority path → (63 : Byte) ∉ part := by
+    intro part hh hmem
+    have hpart : hierPart part := by
+      cases hh with
+      | @authority name _ hn hp =>
+        exact .inl (.inl (.inl ⟨_, _, rfl, ⟨_, _, rfl, (text_slashes _).2 (by decide), hn⟩, hp⟩))
+      | path hp =>
+        rcases hp with (hp | hp) | hp
+        · exact .inl (.inl (.inr hp))
+        · exact .inl (.inr hp)
+        · exact .inr hp
+    have := isHierPart_bytes ((hierPart_iff _).1 hpart) 63 hmem
+    revert this; decide
+  -- the part between the scheme and the query, whatever the query is
+  have hier : ∀ {part : Bytes} (query : Option Bytes), IsHierPart part authority path →
+      (if [47, 47] <+: part then
+        match cutByte 47 (part.drop 2) with
+        | some (name, path) => Target.absolute scheme (some name) (47 :: path) query
+        | none => .absolute scheme (some (part.drop 2)) [] query
+      else .absolute scheme none part query) = .absolute scheme authority path query := by
+    intro part query hh
+    cases hh with
+    | @authority name _ hn hp =>
+      have hno : (47 : Byte) ∉ name := not_mem_of_class (by decide)
+        (isAuthority_bytes ((authority_iff _).1 hn))
+      have e : ascii "//" ++ name ++ path = [47, 47] ++ (name ++ path) := by
+        rw [List.append_assoc]; rfl
+      have hdrop : ([47, 47] ++ (name ++ path)).drop 2 = name ++ path := rfl
+      rw [e, ite_eq_left (List.prefix_append _ _), hdrop]
+      rcases ((pathAbempty_iff path).1 hp).2 with rfl | hhead
+      · rw [List.append_nil, cutByte_eq_none.2 hno]
+      · cases path with
+        | nil => cases hhead
+        | cons c path =>
+          obtain rfl : c = 47 := Option.some.inj hhead
+          rw [cutByte_append hno]
+    | path hp =>
+      rw [ite_eq_right ((pathOther_iff path).1 (or_assoc.1 hp)).2]
+  rw [classify, ite_eq_right hm, ite_eq_right hstar, ite_eq_right hslash]
+  cases h with
+  | @noQuery _ part _ _ hs hh =>
+    rw [show scheme ++ ascii ":" ++ part = scheme ++ 58 :: part by
+      rw [List.append_assoc]; rfl, cutByte_append (noColon hs)]
+    simp only [cutByte_eq_none.2 (noQuestion hh)]
+    exact hier none hh
+  | @query _ part _ text _ hs hh hq =>
+    rw [show scheme ++ ascii ":" ++ part ++ ascii "?" ++ text = scheme ++ 58 :: (part ++ 63 :: text) by
+      simp [show ascii ":" = [58] by decide, show ascii "?" = [63] by decide],
+      cutByte_append (noColon hs)]
+    simp only [cutByte_append (noQuestion hh)]
+    exact hier (some text) hh
 
 theorem absoluteURI_head {uri : Bytes} (h : absoluteURI uri) :
     ∃ b rest, uri = b :: rest ∧ b.isAlpha = true := by
@@ -240,15 +311,16 @@ theorem Rfc9112.IsTarget.classify {method target : Bytes} {tree : Target}
     rw [ite_eq_right hm, ite_eq_right (by intro e; rw [e] at hhead'; revert hhead'; decide),
       ite_eq_left hhead', show path ++ ascii "?" ++ query = path ++ 63 :: query by
         simp [show ascii "?" = [63] from by decide], cutByte_append hno]
-  | @absolute uri hm hu =>
-    obtain ⟨b, rest, rfl, hb⟩ := absoluteURI_head hu
+  | absolute hm hu =>
+    obtain ⟨b, rest, rfl, hb⟩ := absoluteURI_head
+      ((absoluteURI_components _).2 ⟨_, _, _, _, hu⟩)
     have star : ∀ b : Byte, b.isAlpha = true → b ≠ 42 ∧ b ≠ 47 := by decide
-    rw [ite_eq_right hm, ite_eq_right (by
-        rw [show ascii "*" = [42] from by decide]
-        intro e
-        simp only [List.cons.injEq] at e
-        exact (star b hb).1 e.1),
-      ite_eq_right (by simpa using (star b hb).2)]
+    refine (classify_absolute hm ?_ ?_ hu).symm
+    · rw [show ascii "*" = [42] from by decide]
+      intro e
+      simp only [List.cons.injEq] at e
+      exact (star b hb).1 e.1
+    · simpa using (star b hb).2
   | @authority h0 port hm hh hp =>
     have hport : (58 : Byte) ∉ port.reverse := fun hmem => by
       have := List.all_eq_true.1 ((port_iff port).1 hp) 58 (by simpa using hmem)
@@ -271,7 +343,8 @@ theorem Rfc9112.IsTarget.visible {method target : Bytes} {tree : Target}
     · exact absolutePath_visible _ hp b hb
     · revert b; decide
     · exact query_visible _ hq b hb
-  | absolute _ hu => exact absoluteURI_visible _ hu
+  | absolute _ hu =>
+    exact absoluteURI_visible _ ((absoluteURI_components _).2 ⟨_, _, _, _, hu⟩)
   | @authority h0 port _ hh hp =>
     intro b hb
     simp only [List.mem_append] at hb

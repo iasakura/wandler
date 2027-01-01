@@ -223,6 +223,7 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
     rw [decide_true_of Hagrees]
     wp_auto
     wp_apply wp_withHost $$ Hrs as %rs' Hrs
+    rw [H2.withHost_eq Hregular]
     isplitr
     · ipureintro; rfl
     iexists rs'

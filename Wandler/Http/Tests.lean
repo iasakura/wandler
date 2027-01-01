@@ -73,11 +73,43 @@ def accepted (s : String) : Bool :=
 -- the forms of a target, and of Host
 #guard accepted "OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n"
 #guard accepted "GET /a/b;c=1?d=%20e&f HTTP/1.1\r\nHost: example.com:8080\r\n\r\n"
-#guard accepted "GET http://user@example.com:8080/a?b=c HTTP/1.1\r\nHost: example.com:8080\r\n\r\n"
 #guard accepted "GET / HTTP/1.1\r\nHost:\r\n\r\n"
 #guard accepted "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
 #guard accepted "GET / HTTP/1.1\r\nHost: [::1]:8080\r\n\r\n"
-#guard accepted "GET http://u@[2001:db8::1]:80/a HTTP/1.1\r\nHost: [2001:db8::1]:80\r\n\r\n"
+#guard accepted "GET http://[2001:db8::1]:80/a HTTP/1.1\r\nHost: [2001:db8::1]:80\r\n\r\n"
+
+/-! A target in absolute-form (RFC 9112, 3.2.2). The handler gets what it gets in HTTP/2. -/
+
+/-- The target that the handler gets, and the values of `host`. -/
+def handled (method target : String) : Option (Bytes × List Bytes) :=
+  match parseRequest .default
+      (ascii method ++ ascii " " ++ ascii target ++ ascii " HTTP/1.1\r\nHOST: other\r\n\r\n") with
+  | .done request _ => some (request.target, Fields.values request.fields (ascii "host"))
+  | _ => none
+
+def handledAs (method target path host : String) : Bool :=
+  handled method target = some (ascii path, [ascii host])
+
+#guard handledAs "GET" "/a?b" "/a?b" "other"
+#guard handledAs "GET" "http://x:80/a?b" "/a?b" "x:80"
+#guard handledAs "GET" "HTTPS://X/a//b" "/a//b" "X"
+#guard handledAs "GET" "http://[::1]:/?" "/?" "[::1]:"
+-- without a path
+#guard handledAs "GET" "http://x" "/" "x"
+#guard handledAs "GET" "http://x?b/c" "/?b/c" "x"
+#guard handledAs "OPTIONS" "http://x" "*" "x"
+#guard handledAs "OPTIONS" "http://x/" "/" "x"
+#guard handledAs "OPTIONS" "http://x?" "/?" "x"
+-- no host, userinfo, other schemes, and an authority that is none
+#guard ["http:///a", "http://", "http://:80/a", "http://?a", "http://u@x/", "http://@x/", "ftp://x/a",
+  "http:/a", "http:", "a:b", "urn:a:b", "http://x:y/", "http://x#a"].all
+    fun target => handled "GET" target = none
+-- the Host of the client is ignored, but not if the RFC refuses it
+#guard refused "GET http://x/ HTTP/1.1\r\n\r\n"
+#guard refused "GET http://x/ HTTP/1.1\r\nHost: a b\r\n\r\n"
+#guard refused "GET http://x/ HTTP/1.1\r\nHost: x\r\nHost: x\r\n\r\n"
+#guard parseRequest .default (ascii "GET http://x/a HTTP/1.0\r\n\r\n") =
+  .done ⟨ascii "GET", ascii "/a", [⟨ascii "host", ascii "x"⟩], [], ascii "HTTP/1.0"⟩ []
 
 /-! Addresses in brackets (RFC 3986, 3.2.2). -/
 

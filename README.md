@@ -98,6 +98,7 @@ of these relations that Wandler supports.
 | The definitions of HTTP/2 and HPACK agree with an implementation that has nothing to do with Wandler. A client and the server of Go's `net/http` speak HTTP/2, and `h2Run` reads from their octets the requests that the handler got and the responses that the client got (`h2interop_test.go`). Of octets that a client may not send, `h2Run` says what that server does with them, and the test lists where the two differ and what the RFC asks for (`h2malformed_test.go`). Of frames that `h2Run` lets a server send, the client reads the same responses as `h2Run`. The test also lists the frames of which it is known that `h2Run` allows them and the RFC does not (`h2sends_test.go`) | tested, with `model` |
 | The HTTP history of a server whose connections speak HTTP/1.1 or HTTP/2, each as its client chooses with its first octets (`versionOf`, `historyOf` in `Wandler/Http/Versions.lean`) | defined, for review |
 | In the history of a server of both versions, the events of a connection are what `httpOf` or `h2Of` reads of that connection alone, and the history is well-formed exactly if that of each connection is. No client can make it ill-formed (`historyOf_conn`, `historyOf_single`, `wf_iff_conns`, `wf_historyOf_snoc`, `wf_historyOf_single`, `wf_historyOf_recv` in `Wandler/Http/VersionsFacts.lean`). It can be run on octets (`historyRun_eq` in `Wandler/Http/VersionsRun.lean`) | proved |
+| A handler finds the path and the host of a request in one place, however the client names them: `Target` is a path or `*`, and there is exactly one field `host`, with a host and maybe a port (`parseRequest_forHandler` for HTTP/1.1 and `H2.forHandler` for HTTP/2, in `Wandler/Http/VersionsRequest.lean`) | proved |
 | Specifications of the network operations against the model (`Wandler/Net/Specs.lean`) | proved |
 | Specifications of the operations on connections that a program opens to other servers, `tcp.Dial` and the functions beside it, against their model (`Wandler/Dial/Specs.lean`). The model has a history of its own for them. What is sent and received there is no request and no response of the server (`httpOf_of_dialed`), and a program that is proved to serve a model does so whatever happens there (`App.adequacy_dial`, both in `Wandler/Dial/Adequacy.lean`) | proved |
 | Accepting, receiving, taking a request to the handler, responding and closing keep the framework's invariant, and pass `queued`, `pre` and `post` between it and the connection (`Wandler/Framework/Steps.lean`) | proved |
@@ -229,7 +230,10 @@ compressed header fields, read `Wandler/Http/Hpack/Spec.lean` next to RFC 7541, 
 
 The HTTP is a subset of HTTP/1.1, and of HTTP/1.0 without `Connection: keep-alive`: the body of a
 request has a `Content-Length` or is chunked, and any other `Transfer-Encoding` and `CONNECT` get a
-400. Chunk extensions and trailer fields are checked and dropped: a handler does not see them.
+400. Chunk extensions and trailer fields are checked and dropped: a handler does not see them. For a
+request with a URI as its target, such as `GET http://host/path HTTP/1.1`, a handler gets the path as
+the target and the host of the URI as the field `host`, whatever the client sent in `Host`. A URI with
+another scheme than `http` and `https`, with user information or without a host gets a 400.
 `Supported` in `Wandler/Http/Supported.lean` lists every valid request that is refused. Handlers
 cannot stream a response, and `Content-Length`, `Connection` and `Date` are the server's to write. A
 handler cannot add `Keep-Alive`, `Proxy-Connection`, `TE` or `Upgrade` either, which HTTP/2 does not

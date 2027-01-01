@@ -14,6 +14,7 @@ import Wandler.Http.H2.Stable
 import Wandler.Http.H2.Why
 import Wandler.Http.H2.SerialSend
 import Wandler.Http.H2.HpackTests
+import Wandler.Http.VersionsRequest
 import Wandler.Http.VersionsTests
 import Wandler.Framework.Order
 import Wandler.Framework.Prod
