@@ -69,6 +69,19 @@ import (
 // carry them out to the end without anybody there. This is so for the whole Commit, where SQL returns
 // Unknown only if the connection is lost in the last round trip.
 //
+// Commit does not ask the database afterwards what became of the transaction, for these reasons:
+//
+//   - pg_xact_status can be wrong. It takes the number of a transaction, and after a crash PostgreSQL gives
+//     a number out again if the transaction that had it left nothing in the log. Then it says "committed" of a
+//     transaction that never was, because another one with that number has committed. (We saw that with 17.12.)
+//     Also, the number would have to be known before the connection is lost, which takes one more round trip.
+//   - Error 57P01, "terminating connection due to administrator command", does not say that the transaction was
+//     not committed. If log_min_duration_statement is set, it can come right after the COMMIT.
+//
+// What would do is a second table, in which each transaction writes a random number of its own, and where one that
+// wants to know puts the number itself, which fails if the transaction was committed, and makes the transaction
+// fail if it was not. That is one more row for each Commit, and rows to clean up, so it is not done here.
+//
 // # What it asks of PostgreSQL
 //
 //   - The locks, READ COMMITTED and the order of step 3 are on one server: no failover to a replica that may
