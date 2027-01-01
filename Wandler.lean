@@ -40,6 +40,7 @@ import Wandler.Examples.FirstServer
 import Wandler.Kv.ServerAll
 import Wandler.Service.Adequacy
 import Wandler.Service.Example
+import Wandler.Service.Jobs
 import Wandler.Examples.GateServer
 import Wandler.Examples.GateNodes
 import Wandler.Examples.TicketsHistory
