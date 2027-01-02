@@ -2,10 +2,8 @@
 module
 
 public import Perennial.Proof.ProofPrelude
-public import Wandler.ManualProof.github_com.iasakura.wandler.cmd.booking
-public import Wandler.GeneratedProof.github_com.iasakura.wandler
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.booking
-public import Wandler.GeneratedProof.github_com.iasakura.wandler.tcp
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv.serve
 public import Perennial.Golang.Theory
 public import Wandler.Code.github_com.iasakura.wandler.cmd.booking
 

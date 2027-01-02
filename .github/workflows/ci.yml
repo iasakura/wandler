@@ -47,11 +47,11 @@ jobs:
         env:
           WANDLER_MODEL: ${{ github.workspace }}/.lake/build/bin/model
       # The database on a real PostgreSQL, whose histories the Lean model has to explain, and two processes
-      # of cmd/booking, of cmd/ledger and of cmd/shop that use it.
+      # of cmd/booking, of cmd/counts, of cmd/ledger, of cmd/shop and of cmd/starter that use it.
       - name: Go tests with PostgreSQL
         run: |
-          go vet -tags pgx ./kv/store ./kv/retry ./cmd/booking ./cmd/counts ./cmd/docsdb ./cmd/ledger ./cmd/shop ./cmd/shopv1 ./internal/plainshop
-          go test -race -tags pgx -v -run Postgres ./kv/store ./kv/retry ./cmd/booking ./cmd/ledger ./cmd/shop
+          go vet -tags pgx ./internal/nodes ./kv/store ./kv/retry ./kv/serve ./cmd/booking ./cmd/counts ./cmd/docsdb ./cmd/ledger ./cmd/shop ./cmd/shopv1 ./cmd/starter ./internal/plainshop
+          go test -race -tags pgx -v -run Postgres ./kv/store ./kv/retry ./cmd/booking ./cmd/counts ./cmd/ledger ./cmd/shop ./cmd/starter
         env:
           WANDLER_MODEL: ${{ github.workspace }}/.lake/build/bin/model
           WANDLER_PG_DSN: postgres://postgres@localhost:5432/postgres
@@ -61,3 +61,10 @@ jobs:
       # Once each: this checks that they run, not how fast.
       - name: Benchmarks
         run: go test -run '^$' -bench . -benchtime 1x .
+      # What scripts/new-app.sh makes runs and is proved. This is the last step, as it changes the working tree.
+      - name: A new application
+        run: |
+          scripts/new-app.sh trial
+          go vet ./examples/trial ./cmd/trial
+          go test -race ./examples/trial
+          LEAN_NUM_THREADS=4 lake build Wandler.Examples.TrialGuarantees

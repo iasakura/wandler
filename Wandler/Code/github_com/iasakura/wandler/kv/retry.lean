@@ -27,6 +27,9 @@ namespace github_com.iasakura.wandler.kv.retry
 noncomputable def Do [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv/retry.Do"
 
+noncomputable def DoOrStop [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv/retry.DoOrStop"
+
 /-- Do begins a transaction, calls f with it, and commits it. If Commit fails, Do begins again with a new
     transaction, and calls f at most tries times in all (and at least once).
 
@@ -93,6 +96,41 @@ noncomputable def Do.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0"))))))
 
+/-- DoOrStop is Do for a program that ends when it does not know whether a transaction was committed: then it calls stop,
+    which must not return. Whoever starts the program again finds out from the database. DoOrStop returns whether the
+    transaction was committed. If not, nothing was written.
+
+    go: retry.go:56:6 -/
+noncomputable def DoOrStop.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "tries"
+  (Lam "stop"
+  (Lam "f"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "f" (App (Val (GoInstruction (GoAlloc (go.GoType.FunctionType (go.signature.Signature [go.uint64] false [go.bool]))))) (Var "f"))
+  (Let "stop" (App (Val (GoInstruction (GoAlloc (go.GoType.FunctionType (go.signature.Signature [] false []))))) (Var "stop"))
+  (Let "tries" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "tries"))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "tries"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [go.uint64] false [go.bool]))))) (Var "f"))
+  (App (App (App (Val (GoInstruction (FuncResolve Do []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "outcome" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "outcome")) (Val #(W64 1))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "outcome")) (Val #(W64 2)))))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [] false []))))) (Var "stop")) (Val #())))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "outcome") (Var "$r0")))))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))))
+
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.kv.retry where
   pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler.kv]
 
@@ -105,9 +143,11 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
 
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   Do_unfold : FuncUnfold Do [] Do.impl
+  DoOrStop_unfold : FuncUnfold DoOrStop [] DoOrStop.impl
   import_kv_Assumption : _root_.Perennial.github_com.iasakura.wandler.kv.Assumptions
 
 attribute [instance] Assumptions.Do_unfold
+  Assumptions.DoOrStop_unfold
   Assumptions.import_kv_Assumption
 
 end github_com.iasakura.wandler.kv.retry
