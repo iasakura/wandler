@@ -136,6 +136,9 @@ func Start(t *testing.T, name, program string, args ...string) *Node {
 	}
 }
 
+// Address is where the node listens.
+func (n *Node) Address() string { return n.address }
+
 // Kill ends the process as kill -9 does.
 func (n *Node) Kill() {
 	n.mu.Lock()
