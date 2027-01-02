@@ -81,6 +81,7 @@ of these relations that Wandler supports.
 | Clients cannot make a history ill-formed (`wf_recv`) | proved |
 | What is read from any bytes is in the order of HTTP/1.1 (`inOrder_httpOf`). With `Wf`, this says that a response goes to the oldest unanswered request of its connection (`wf_inOrder_iff`) | proved |
 | The history with the parts of responses (`streamOf` in `Wandler/Http/Stream.lean`): when the head of a response has left, and when bytes of its content have left, also for a response that never becomes complete. Without the parts it is the history of whole messages (`wholeOf_streamOf`), it shows of a response what is read of it off the bytes (`seen_streamOf`), a complete response is its head and the content that left before it (`parts_agree`), and the parts are in the order of HTTP/1.1 (`partsInOrder_streamOf`), for any bytes (`Wandler/Http/StreamFacts.lean`) | proved |
+| The history with the requests that are arriving (`uploadsOf` in `Wandler/Http/Uploads.lean`), for servers of HTTP/1.1 that read a body while it arrives: when bytes of a request have arrived that is not complete, and when parts of a response to such a request have left. Without these events it is `streamOf`, for a server that sends nothing it may not send (`streamIn_uploadsOf` in `Wandler/Http/UploadsFacts.lean`). What is read of a request that is arriving is the beginning of the request that it becomes, however the stream is cut (`arrivedIn_grows` in `Wandler/Http/UploadsSteps.lean`) | proved |
 | For HTTP/2: the meaning of a block of compressed header fields (HPACK, RFC 7541) is a relation, `IsFieldBlock`. A block has at most one meaning (`IsFieldBlock.unique`), a decoder in Lean finds it (`decode_iff`), and what an encoder in Lean writes reads back as itself (`encode_ok`) | proved |
 | The Go package `hpack` does the same: its decoder accepts a block exactly if the specification does, and returns what the block says. If that is larger than the limit of the caller, it says so instead, and its table is still right for the next block, so that a server can refuse the request and keep the connection. Its encoder writes the block of the Lean one (`Wandler/Proof/Hpack.lean`) | proved |
 | HTTP/2 frames, as relations that follow RFC 9113 rule by rule (`Wandler/Http/H2/Frame.lean`): bytes are at most one frame, a frame has a layout or one of the errors of layout that the RFC names, and what a sender writes is read back (`Wandler/Http/H2/FrameFacts.lean`) | proved |
@@ -113,6 +114,7 @@ of these relations that Wandler supports.
 | **`Serve` meets its specification** (`Wandler/Spec/Serve.lean`): for every application, it keeps the framework's invariant and does not panic (`wp_Serve`), and when it returns, no handler is running (`wp_Serve_returns`). The invariant is about what clients see: what the handlers answer, with a `Content-Type` where they chose none, and the responses to `HEAD` requests sent without their bodies (`OrderedContract.onWire` in `Wandler/Framework/Wire.lean`) | proved |
 | **A handler may send its response in parts** with `ResponseWriter.Flush`. `Serve` also meets a specification for such handlers (`Serve.stream_spec` in `Wandler/Spec/Serve.lean`, `wp_Serve_stream`): for every application, it keeps an invariant about the history with the parts of responses, so the application can say at any moment what clients may have of a response whose handler is still running (`StreamContract` and `streamInv_good` in `Wandler/Framework/Contract.lean`). `Serve` for handlers that do not call `Flush` is a case of it. `ServeAll` meets the same specification for the history of both versions (`ServeAll.stream_spec` in `Wandler/Spec/ServeAll.lean`, `wp_ServeAll_stream`; `PartsContract` in `Wandler/Framework/PartsContract.lean`, `streamInvAll_good` in `Wandler/Framework/All.lean`), where the parts of several responses on a connection of HTTP/2 may be mixed. Over HTTP/2 a client says how much may leave, and `Flush` returns when the whole part has left: until then the connection has what permits it to send the response, and the handler gets it back (`Turn` in `Wandler/Proof/H2Conn/Turn.lean`, `wp_ResponseWriter_Flush_http2` in `Wandler/Proof/H2Conn/Flush.lean`). The theorems do not say that `Flush` returns | proved |
 | `Flush` over HTTP/2: each part arrives while the handler runs, and other responses on the connection go on. A handler in `Flush` goes on with false if the client resets the stream, goes away, or lets nothing leave for more than a minute, and if the server stops (`h2flush_test.go`) | tested |
+| **A handler may read the body of a request while it arrives**, if the program calls `ServeUploads` (`upload.go`). It gets the request when the head has arrived, reads the body with `Upload.Read`, and may answer before it has read all. `ServeUploads` meets its specification (`ServeUploads.spec` in `Wandler/Spec/Uploads.lean`, `wp_ServeUploads`): for every application, it keeps an invariant about the history with the requests that are arriving (`UploadContract` and `uploadInv_good` in `Wandler/Framework/Uploads.lean`) and does not panic. What the handler has read when `Read` says that nothing more follows is the whole body of the request in the history; before, it is the beginning of what has arrived. `ServeUploads` is for HTTP/1.1, and nothing changes for programs that call `Serve` or `ServeAll` | proved |
 | **`ServeAll` meets its specification** (`Wandler/Spec/ServeAll.lean`). It is `Serve` for clients that speak HTTP/1.1 or HTTP/2: for every application whose contract does not use the order of HTTP/1.1, it keeps the invariant about the history of both versions (`httpInvAll` in `Wandler/Framework/All.lean`) and does not panic (`wp_ServeAll`), and when it returns, no handler is running (`wp_ServeAll_returns`). On a connection of HTTP/2 it reads the frames, and starts a goroutine for each request, which calls the handler and sends the response: the handlers of a connection run at the same time, and share it under a lock (`h2conn.go`, `wp_serveHTTP2` in `Wandler/Proof/H2Conn.lean`, `linkInv` in `Wandler/Proof/H2Conn/Link.lean`) | proved |
 | Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
 | Every target and every form has one reading or none (`Wandler/Http/Url.lean`), and whatever segments and parameters a client encodes, these are read (`read_encoded_target`, `read_encoded_form` in `Wandler/Http/UrlFacts.lean`) | proved |
@@ -177,6 +179,8 @@ of these relations that Wandler supports.
 | From an answer in a history of a model to the state in which its request acted, and the order of these states (`App.Explains`, `App.Run.prefix_follows` in `Wandler/App/Moments.lean`), and what a client has that read a list page by page (`GotPages` in `Wandler/App/Pages.lean`), for theorems about what clients see | proved |
 | What an application with its state in a database needs beside its model, if it answers each request after one action (`StoredApp` in `Wandler/App/Stored.lean`): the rules for its requests that read and that write, its `Mux` from the functions of its routes (`App.serves_of_routes` in `Wandler/App/RouteTable.lean`), and every execution of any number of its processes (`StoredApp.nodes_serve`, `nodes_parts` and `nodes_safe` in `Wandler/App/StoredNodes.lean`) | proved |
 | **Every execution of the program `cmd/news`**, which calls `ServeAll`, and whose clients get messages while the response goes on (Server-Sent Events): the history is what clients see of one run of the model, also of the responses that are not complete, and it does not panic. At every moment there is one list of messages, each posted by a request of its own, and whoever reads along has a beginning of the events of this list (`one_board` in `Wandler/Examples/NewsServer.lean`). A client that asks again, after the last message that it got, misses none and gets none twice (`Explains.ask_again` in `Wandler/Examples/News.lean`) | proved |
+| **Every execution of the program `cmd/upload`**, which says how many lines and bytes a body has, and reads it while it arrives: each response with the status 200 answers a request that has arrived to its end, and has the right numbers for its whole body (`counted` in `Wandler/Examples/UploadServer.lean`). A client whose upload is cut gets no numbers: what leaves before a request is complete belongs to a 404 or a 405 (`early_refused`). It does not panic. The same for every application that is given by what it may answer to a request (`UploadRules` and `uploads_adequacy` in `Wandler/App/Uploads.lean`) | proved |
+| `cmd/upload` does not keep the body: it counts one of 256 MB with less than 32 MB of memory, those of the client included (`cmd/upload/main_test.go`) | tested |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
 | Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved |
 | Sessions of the shop end with time, whatever the clocks of the nodes show. A session is used only while the clock of the node shows a time before its end, and once a token from a login has got 403, it is of no use at any node. Each answer says what the clock showed, so these theorems are about what clients see. If no clock is more than `skew` seconds wrong, no session is used `lifetime + 2 * skew` seconds after its login (`Wandler/Examples/ShopExpiry.lean`) | proved |
@@ -210,7 +214,7 @@ token tells nothing about the document (`login_may_return_content`).
 
 | Path | |
 |---|---|
-| `wandler.go`, `stream.go`, `server.go`, `reader.go`, `message.go`, `chunked.go`, `address.go` | the server and the HTTP/1.1 parser |
+| `wandler.go`, `stream.go`, `upload.go`, `server.go`, `reader.go`, `message.go`, `chunked.go`, `address.go` | the server and the HTTP/1.1 parser |
 | `log.go` | what `Config.Log` hears of each response |
 | `observe/` | functions for it, which write a line for each response and count them for Prometheus, and one that counts what else happens in a program, trusted |
 | `health.go` | what a server says to a load balancer that asks whether to send it requests |
@@ -249,6 +253,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `cmd/guard/` | the same, where the other server is an HTTP or HTTPS server |
 | `cmd/herald/` | a program that says hello, and tells another server when it starts |
 | `cmd/news/` | a program where clients that speak HTTP/1.1 or HTTP/2 post messages, and read along in a browser while messages come |
+| `cmd/upload/` | a program that says how many lines and bytes a body has, which may be larger than the memory |
 | `clock/` | the time since a server started, and the computer's date, for handlers |
 | `examples/tickets/`, `cmd/tickets/` | an application that issues tickets which expire, and a program that serves it; the model and the proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
@@ -265,7 +270,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Framework/` | `Contract`, the interface between the framework and an application, the framework's invariant, and what clients see of what handlers answer (`Wire.lean`) |
 | `Wandler/App/` | models of applications: the definitions and what holds for every model, in plain Lean, their contract, and what a proof in Iris says of executions; models in two layers, and a database with snapshot isolation as the lower one |
 | `Wandler/Examples/` | the models of these applications, the proofs that their handlers follow them, and the theorems about the programs; the model of `examples/docs` over a database with snapshot isolation, and write skew |
-| `Wandler/Spec/` | the specifications of `Serve` and `ServeAll` |
+| `Wandler/Spec/` | the specifications of `Serve`, `ServeAll` and `ServeUploads` |
 | `Wandler/Proof/` | the proofs about the Go code |
 | `Wandler/Code/`, `Wandler/GeneratedProof/` | generated from the Go code; do not edit |
 
@@ -284,7 +289,10 @@ handlers that send their response in parts, read `StreamContract`, `canFlush` an
 versions of HTTP, read `Wandler/Http/H2/Stream.lean`, `Wandler/Http/VersionsStream.lean`,
 `PartsContract` and `ServeAll.stream_spec`. For such a handler of a model, read `App.Shows` in `Wandler/App/Parts.lean`. For a program with such handlers,
 read the first section of `Wandler/Examples/News.lean`, `Explains` there, and the last section of
-`Wandler/Examples/NewsServer.lean`.
+`Wandler/Examples/NewsServer.lean`. For handlers that read the body while it arrives, read
+the definitions in `Wandler/Http/Uploads.lean`, `UploadContract` in `Wandler/Framework/Uploads.lean`,
+`Wandler/Spec/Uploads.lean`, `UploadRules` in `Wandler/App/Uploads.lean`, and the last section of
+`Wandler/Examples/UploadServer.lean`.
 For applications, read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
 `Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`, and
 for which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
@@ -398,7 +406,16 @@ A client of HTTP/1.1 that sends `Expect: 100-continue` may wait before it sends 
 tells it to go on, with `100 Continue`, when it has read the head and the body has not arrived. This
 is not the answer to the request, so it is no event of `httpOf`; at any other place it is bytes that
 the server may not send. That the server does send it is tested, not proved. Any other expectation is
-ignored, and a handler cannot answer before the body has arrived.
+ignored. With `Serve` and `ServeAll`, a handler cannot answer before the body has arrived.
+
+With `ServeUploads` it can, and it reads the body itself (`Upload.Read`). If it answers before all of
+the body has arrived, the server closes the connection after the response. If the rest of the body does
+not come, `Upload.Read` returns false, and nothing of what the handler has written is sent. The server reads
+from the connection only when the handler asks for more, 64 KiB at most, so a slow handler slows the client
+down. `Config.MaxBody` limits the length of a body here too, and not the memory, so a program that does not
+keep the bodies may set a large one. `Config.RequestSeconds` is for the head of a request, and then for
+each part that the handler waits for. `ServeUploads` is for clients that speak HTTP/1.1, and for programs
+where one handler takes all requests: a `Mux` has no paths for such handlers.
 
 `ServeAll` serves clients that speak HTTP/2 too, if they start with its preface: there is no change
 from HTTP/1.1 to HTTP/2 on a connection. Inside TLS (below) a client learns from the handshake that it
@@ -566,7 +583,7 @@ counts as received when it returns all of it (in the model it is `tcp.Read`), an
 strings is `tcp.Write` of the three joined, and the models of
 `random`, `waitForSignal` and `fail` in `cmd/docs/main.go` and `cmd/docstls/main.go`, of
 `waitAnHour` and `fail` in `cmd/expiry/main.go`, of `fail` in `cmd/first/main.go` and
-`cmd/stock/main.go`, and of `waitAWhile` and `fail` in `cmd/news/main.go`. That tokens are hard to guess
+`cmd/stock/main.go`, of `waitAWhile` and `fail` in `cmd/news/main.go`, and of `fail` in `cmd/upload/main.go`. That tokens are hard to guess
 is not in the model.
 For a program that uses `observe`, also that its functions do nothing that the program or its clients
 see: in the model they only return (`Wandler/TrustedCode/github_com/iasakura/wandler/observe.lean`).
