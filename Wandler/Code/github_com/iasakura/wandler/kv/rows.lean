@@ -124,7 +124,7 @@ noncomputable def ListByIn [GooseExts] [GoGlobalContext] : GoString :=
 
 /-- Text is the value s of a column of KindText.
 
-    go: rows.go:83:6 -/
+    go: rows.go:85:6 -/
 noncomputable def Text.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
@@ -141,7 +141,7 @@ noncomputable def Text.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Number is the value n of a column of KindInt or KindTime.
 
-    go: rows.go:88:6 -/
+    go: rows.go:90:6 -/
 noncomputable def Number.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
@@ -158,7 +158,7 @@ noncomputable def Number.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Bool is the value b of a column of KindBool.
 
-    go: rows.go:93:6 -/
+    go: rows.go:95:6 -/
 noncomputable def Bool.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
@@ -188,7 +188,7 @@ noncomputable def Bool.impl [GooseExts] [GoGlobalContext] : val :=
 
     There must be a column, the first one of KindText, and each of indexes must be the number of another column.
 
-    go: rows.go:111:6 -/
+    go: rows.go:113:6 -/
 noncomputable def NewTable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "columns"
@@ -220,7 +220,7 @@ noncomputable def NewTable.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- plain is the value of a column of kind as bytes: the text, or the number in decimal.
 
-    go: rows.go:118:6 -/
+    go: rows.go:120:6 -/
 noncomputable def plain.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "value"
   (Lam "kind"
@@ -250,7 +250,7 @@ noncomputable def plain.impl [GooseExts] [GoGlobalContext] : val :=
 /-- fields is the row as it is in the database, without its key: for each other column, the length of plain in
     decimal, ":", and plain. row must have a value for each column.
 
-    go: rows.go:127:6 -/
+    go: rows.go:129:6 -/
 noncomputable def fields.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "table"
   (Lam "row"
@@ -303,7 +303,7 @@ noncomputable def fields.impl [GooseExts] [GoGlobalContext] : val :=
 /-- rowOf reads the row with the key key that fields has written as text. For another text it returns some row. In
     every case the row has a value for each column.
 
-    go: rows.go:139:6 -/
+    go: rows.go:141:6 -/
 noncomputable def rowOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "table"
   (Lam "key"
@@ -387,7 +387,7 @@ noncomputable def rowOf.impl [GooseExts] [GoGlobalContext] : val :=
 /-- cut cuts the first field off text: it returns its bytes, and what follows it. For a text that does not begin with a
     field it returns some strings.
 
-    go: rows.go:157:6 -/
+    go: rows.go:159:6 -/
 noncomputable def cut.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "text"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -475,7 +475,7 @@ noncomputable def cut.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- numberOf returns the number that text is, or 0 if it is none.
 
-    go: rows.go:170:6 -/
+    go: rows.go:172:6 -/
 noncomputable def numberOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "text"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -516,7 +516,7 @@ noncomputable def numberOf.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- indexOf is the name of the table of package kv that has the rows with value in the column column.
 
-    go: rows.go:179:6 -/
+    go: rows.go:181:6 -/
 noncomputable def indexOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "table"
   (Lam "column"
@@ -543,7 +543,7 @@ noncomputable def indexOf.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Read is the row that kept is, which is a row of a page that List, ListBy, ListIn or ListByIn has returned.
 
-    go: rows.go:185:6 -/
+    go: rows.go:187:6 -/
 noncomputable def Read.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "table"
   (Lam "kept"
@@ -567,7 +567,7 @@ noncomputable def Read.impl [GooseExts] [GoGlobalContext] : val :=
 
     If the read fails, Get returns false, and t will not commit.
 
-    go: rows.go:193:6 -/
+    go: rows.go:195:6 -/
 noncomputable def Get.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "table"
@@ -611,7 +611,7 @@ noncomputable def Get.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- GetForUpdate is Get for a row that the transaction will change: see kv.GetForUpdate.
 
-    go: rows.go:199:6 -/
+    go: rows.go:201:6 -/
 noncomputable def GetForUpdate.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "table"
@@ -656,7 +656,7 @@ noncomputable def GetForUpdate.impl [GooseExts] [GoGlobalContext] : val :=
 /-- Put makes the transaction t set the row with the key of row to row when it commits, in the table and in its indexes.
     row must have a value for each column.
 
-    go: rows.go:206:6 -/
+    go: rows.go:208:6 -/
 noncomputable def Put.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "table"
@@ -724,7 +724,7 @@ noncomputable def Put.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Delete makes the transaction t remove the row with the key key when it commits, from the table and from its indexes.
 
-    go: rows.go:219:6 -/
+    go: rows.go:221:6 -/
 noncomputable def Delete.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "table"
@@ -753,7 +753,7 @@ noncomputable def Delete.impl [GooseExts] [GoGlobalContext] : val :=
     transaction has read, and its proof has to show it (Table.Inserts in Wandler/Kv/RowsKnown.lean). If there is a row,
     the indexes keep it. Use Put where there is no such proof.
 
-    go: rows.go:230:6 -/
+    go: rows.go:232:6 -/
 noncomputable def Insert.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "table"
@@ -819,7 +819,7 @@ noncomputable def Insert.impl [GooseExts] [GoGlobalContext] : val :=
     As for Insert, the proof of the caller has to show that old is that row (Table.Removes). Use Delete where there is
     no such proof. To change a row that the transaction has read, Remove the old one and Insert the new one.
 
-    go: rows.go:246:6 -/
+    go: rows.go:248:6 -/
 noncomputable def Remove.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "table"
@@ -873,7 +873,7 @@ noncomputable def Remove.impl [GooseExts] [GoGlobalContext] : val :=
 /-- forget makes the transaction t remove the row with the key key from the indexes of the table, if there is such a
     row. It reads the row for that, so t will commit only if the row has not changed by then.
 
-    go: rows.go:258:6 -/
+    go: rows.go:260:6 -/
 noncomputable def forget.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "table"
@@ -949,7 +949,7 @@ noncomputable def forget.impl [GooseExts] [GoGlobalContext] : val :=
     the bytes of the keys, the first limit of them. Read makes a row of each. The transaction will commit only if the
     page has not changed by then: see kv.List.
 
-    go: rows.go:276:6 -/
+    go: rows.go:278:6 -/
 noncomputable def List.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "table"
@@ -978,7 +978,7 @@ noncomputable def List.impl [GooseExts] [GoGlobalContext] : val :=
     The transaction will commit only if this page has not changed by then, so also only if nobody has put a row with
     this value that would be in it.
 
-    go: rows.go:284:6 -/
+    go: rows.go:286:6 -/
 noncomputable def ListBy.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "table"
@@ -1011,7 +1011,7 @@ noncomputable def ListBy.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- GetIn is Get in a View.
 
-    go: rows.go:289:6 -/
+    go: rows.go:291:6 -/
 noncomputable def GetIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam "table"
@@ -1054,7 +1054,7 @@ noncomputable def GetIn.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- ListIn is List in a View.
 
-    go: rows.go:295:6 -/
+    go: rows.go:297:6 -/
 noncomputable def ListIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam "table"
@@ -1079,7 +1079,7 @@ noncomputable def ListIn.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- ListByIn is ListBy in a View.
 
-    go: rows.go:300:6 -/
+    go: rows.go:302:6 -/
 noncomputable def ListByIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam "table"

@@ -45,6 +45,8 @@
 //   - The names of the table and its columns are a lower-case letter and then lower-case letters, digits and "_". An
 //     application must not use the name of a table, or a name that begins with it and "/", for a table of its own in
 //     package kv.
+//   - The value of a row in a column with an index is a part of the name of a table of kv. That name and the key may have
+//     store.MaxKey bytes together (kv.Put), so a row with a long value there does not commit.
 //
 // It is verified: Wandler/Kv/Rows.lean says what the functions do, and Wandler/Proof/Rows.lean has the proofs. What is
 // trusted is declare.
