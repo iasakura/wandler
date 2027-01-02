@@ -125,8 +125,12 @@ def accountResponse (isSecure : Bool) : Account.Action → Account.Result → Re
   | _, .taken => .html 409 (entrancePage (ascii "Somebody has this name already."))
   | _, .issued token _ _ => { toList with fields := toList.fields ++ [Account.sessionCookie isSecure token] }
   | .login _ _, .refused => .html 403 (entrancePage (ascii "The name or the password is wrong."))
+  | _, .limited =>
+    .html 429 (entrancePage (ascii "Too many passwords for this name were wrong. Please try again in a minute."))
   | _, .refused => toList
   | _, .loggedOut => toList
+  -- No route of the board changes a password.
+  | _, .changed => toList
   | _, .unavailable => .html 503 (messagePage (ascii "This did not work. Please try again."))
 
 def noPost : Response := .html 404 (messagePage (ascii "There is no such post."))

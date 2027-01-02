@@ -4,6 +4,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +37,7 @@ func start(t *testing.T, isSecure bool) (*store.Memory, func(method, path, body 
 	m.Handle("POST", "/login/{user}", accounts.ServeLogin)
 	m.Handle("POST", "/logout", accounts.ServeLogout)
 	m.Handle("POST", "/logout-all", accounts.ServeLogoutAll)
+	m.Handle("POST", "/password/{user}", accounts.ServeChangePassword)
 	m.Handle("GET", "/me", func(w *wandler.ResponseWriter, r *wandler.Request, _ []wandler.Param) {
 		token, now := account.Token(r), clock.Unix()
 		v := kv.BeginView()
@@ -219,5 +221,145 @@ func TestRows(t *testing.T) {
 		if isSeen != want || isUser != want {
 			t.Errorf("the row %q: UserIn says %t, and UserOf %t", row, isSeen, isUser)
 		}
+	}
+}
+
+// send a form with the two passwords
+func change(send func(method, path, body string, fields ...string) *http.Response,
+	user, current, next string) *http.Response {
+	form := url.Values{"current": {current}, "new": {next}}.Encode()
+	return send("POST", "/password/"+user, form, "Content-Type", "application/x-www-form-urlencoded")
+}
+
+// A change needs the password until now. After it the old password is of no use, and no session from before is good.
+func TestChangePassword(t *testing.T) {
+	db, send := start(t, false)
+	expect(t, send("POST", "/users/alice", "alice-secret"), 201, "Registered\n")
+	expect(t, send("POST", "/users/bob", "bob-secret"), 201, "Registered\n")
+	login := func(user, password string) string {
+		t.Helper()
+		r := send("POST", "/login/"+user, password)
+		expect(t, r, 200, "Logged in\n")
+		return r.Cookies()[0].Value
+	}
+	who := func(token string) *http.Response { return send("GET", "/me", "", "Cookie", "token="+token) }
+	one, two, bob := login("alice", "alice-secret"), login("alice", "alice-secret"), login("bob", "bob-secret")
+
+	// Nothing changes with a wrong password, a short one, or a body that is no form.
+	expect(t, change(send, "alice", "bob-secret", "another-secret"), 403, "Forbidden\n")
+	expect(t, change(send, "carol", "", "another-secret"), 403, "Forbidden\n")
+	expect(t, change(send, "alice", "alice-secret", "short12"), 400, "Bad new password\n")
+	expect(t, send("POST", "/password/alice", "current=alice-secret&new=another-secret"), 400, "Bad new password\n")
+	expect(t, who(one), 200, "alice")
+
+	next := "another & secret=\x00ü"
+	expect(t, change(send, "alice", "alice-secret", next), 200, "Password changed\n")
+	expect(t, who(one), 403, "")
+	expect(t, who(two), 403, "")
+	expect(t, who(bob), 200, "bob")
+	expect(t, send("POST", "/login/alice", "alice-secret"), 403, "Forbidden\n")
+	expect(t, change(send, "alice", "alice-secret", "third-secret"), 403, "Forbidden\n")
+	expect(t, who(login("alice", next)), 200, "alice")
+
+	// A user who has ended all sessions as often as a number can say cannot change the password.
+	db.Set("generations", "bob", "18446744073709551615")
+	expect(t, change(send, "bob", "bob-secret", "another-secret"), 503, "Service Unavailable\n")
+	login("bob", "bob-secret")
+}
+
+// Of many that change a password at once, one does it. The others had the password from before.
+func TestChangeAtOnce(t *testing.T) {
+	db, send := start(t, false)
+	db.Set("passwords", "alice", secret.Hash("alice-secret"))
+	var wg sync.WaitGroup
+	statuses := make([]int, 4)
+	for i := range statuses {
+		wg.Go(func() { statuses[i] = change(send, "alice", "alice-secret", "password-"+strconv.Itoa(i)).StatusCode })
+	}
+	wg.Wait()
+	changed := 0
+	for i, status := range statuses {
+		login := send("POST", "/login/alice", "password-"+strconv.Itoa(i)).StatusCode
+		if status == 200 {
+			changed++
+		}
+		if (status == 200) != (login == 200) {
+			t.Errorf("changed: %d, logged in: %d", status, login)
+		}
+	}
+	if changed != 1 {
+		t.Errorf("%d have changed the password: %v", changed, statuses)
+	}
+}
+
+// After MaxFailures wrong passwords nobody learns whether a password is right, until the Window is over. It is so for
+// the user who was attacked only, and it ends no session.
+func TestLimit(t *testing.T) {
+	db, send := start(t, false)
+	expect(t, send("POST", "/users/alice", "alice-secret"), 201, "Registered\n")
+	expect(t, send("POST", "/users/bob", "bob-secret"), 201, "Registered\n")
+	session := send("POST", "/login/alice", "alice-secret").Cookies()[0].Value
+	for i := range account.MaxFailures {
+		if i%2 == 0 {
+			expect(t, send("POST", "/login/alice", "guess"), 403, "Forbidden\n")
+		} else {
+			expect(t, change(send, "alice", "guess", "another-secret"), 403, "Forbidden\n")
+		}
+	}
+	for _, password := range []string{"guess", "alice-secret"} {
+		r := send("POST", "/login/alice", password)
+		expect(t, r, 429, "Too Many Requests\n")
+		if r.Header.Get("Retry-After") != strconv.FormatUint(account.Window, 10) {
+			t.Errorf("Retry-After: %q", r.Header.Get("Retry-After"))
+		}
+		expect(t, change(send, "alice", password, "another-secret"), 429, "Too Many Requests\n")
+	}
+	expect(t, send("GET", "/me", "", "Cookie", "token="+session), 200, "alice")
+	expect(t, send("POST", "/login/bob", "bob-secret"), 200, "Logged in\n")
+
+	// The Window is over, or the clock of another server was wrong.
+	row, _, _ := db.Get("failures", "alice")
+	count, start, _ := strings.Cut(row, " ")
+	began, err := strconv.ParseUint(start, 10, 64)
+	if count != strconv.FormatUint(account.MaxFailures, 10) || err != nil {
+		t.Fatalf("the row %q", row)
+	}
+	for _, other := range []uint64{began - account.Window - 5, began + 2*account.Window, 1<<64 - 1, 0} {
+		db.Set("failures", "alice", count+" "+strconv.FormatUint(other, 10))
+		expect(t, send("POST", "/login/alice", "alice-secret"), 200, "Logged in\n")
+	}
+	// The next wrong one is the first of a new Window.
+	expect(t, send("POST", "/login/alice", "guess"), 403, "Forbidden\n")
+	if row, _, _ := db.Get("failures", "alice"); !strings.HasPrefix(row, "1 ") {
+		t.Errorf("the row %q", row)
+	}
+
+	// Nobody has the name carol, so nothing is counted.
+	expect(t, send("POST", "/login/carol", "guess"), 403, "Forbidden\n")
+	if _, isThere, _ := db.Get("failures", "carol"); isThere {
+		t.Error("the failures of a name that nobody has are counted")
+	}
+}
+
+// Many wrong passwords at once get no more answers than one after the other.
+func TestLimitAtOnce(t *testing.T) {
+	db, send := start(t, false)
+	db.Set("passwords", "alice", secret.Hash("alice-secret"))
+	var wg sync.WaitGroup
+	statuses := make([]int, 3*account.MaxFailures)
+	for i := range statuses {
+		wg.Go(func() { statuses[i] = send("POST", "/login/alice", "guess").StatusCode })
+	}
+	wg.Wait()
+	refused := uint64(0)
+	for _, status := range statuses {
+		if status == 403 {
+			refused++
+		} else if status != 429 && status != 503 {
+			t.Errorf("the status %d", status)
+		}
+	}
+	if refused > account.MaxFailures {
+		t.Errorf("%d of them were told that they are wrong", refused)
 	}
 }

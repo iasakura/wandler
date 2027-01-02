@@ -51,6 +51,8 @@ def _root_.Wandler.Account.Result.code : Account.Result → Nat × Bytes × Nat
   | .loggedOut => (3, [], 0)
   | .refused => (4, [], 0)
   | .unavailable => (5, [], 0)
+  | .changed => (6, [], 0)
+  | .limited => (7, [], 0)
 
 instance : Pos.Countable Account.Result :=
   .ofInjective (fun result => Pos.Countable.encode result.code) fun s t h => by
@@ -160,6 +162,59 @@ theorem wp_sessionRow (ends generation : w64) (user : GoString) :
     Account.sessionRow (uint.nat ends) (uint.nat generation) user from rfl]
   iapply HΦ
   itrivial
+
+/-! ## The count of wrong passwords
+
+Nothing is proved of it but that these functions return. When the server answers `limited` is not in the model. -/
+
+theorem wp_readFailures (row : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! readFailures)) (Val #row))
+    {{ (count start : w64), RET (PairV #count #start); True }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_Cut as %first %second %isCut -
+  wp_apply wp_numberOf as %count -
+  wp_apply wp_numberOf as %start -
+  iapply HΦ
+  itrivial
+
+theorem wp_isNear (start now : w64) :
+    {{ (True : IProp GF) }} (App (App (Val (@! isNear)) (Val #start)) (Val #now))
+    {{ (near : Bool), RET #near; True }} := by
+  wp_start
+  wp_auto
+  wp_if_destruct
+  · iapply HΦ; itrivial
+  · iapply HΦ; itrivial
+
+theorem wp_isLimited (row : GoString) (now : w64) :
+    {{ (True : IProp GF) }} (App (App (Val (@! isLimited)) (Val #row)) (Val #now))
+    {{ (limited : Bool), RET #limited; True }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_readFailures as %count %start -
+  wp_if_destruct
+  · wp_apply wp_isNear as %near -
+    iapply HΦ; itrivial
+  · iapply HΦ; itrivial
+
+theorem wp_withFailure (row : GoString) (now : w64) :
+    {{ (True : IProp GF) }} (App (App (Val (@! withFailure)) (Val #row)) (Val #now))
+    {{ (after : GoString), RET #after; True }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_readFailures as %count %start -
+  wp_apply wp_isNear as %near -
+  cases near with
+  | false =>
+    wp_auto
+    wp_apply wp_FormatUint
+    iapply HΦ; itrivial
+  | true =>
+    wp_auto
+    wp_apply wp_FormatUint
+    wp_apply wp_FormatUint
+    iapply HΦ; itrivial
 
 /-! ## Who has sent a request -/
 
@@ -334,16 +389,126 @@ theorem wp_UserIn (v : kv.View) (sees : Option KvStore) (token : GoString) (now 
     ipureintro
     intro _ _ same stores; rw [good same stores, ite_eq_right equal]
 
+/-! ## Whether a password is right -/
+
+/-- What `admit` returns for a verdict. -/
+def _root_.Wandler.Account.Verdict.code : Account.Verdict → w64 × Bool
+  | .right => (W64 0, true)
+  | .wrong => (W64 403, true)
+  | .limited => (W64 429, true)
+  | .changed => (W64 0, false)
+
+/-- `textOf` returns some text. That it is the one of the user is found out by `admit`. -/
+theorem wp_textOf (user : GoString) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.account ∗ S.inDatabase names }}
+      (App (Val (@! textOf)) (Val #user))
+    {{ (text : GoString) (failed : w64), RET (PairV #text #failed);
+        ⌜failed = W64 0 ∨ failed = W64 503 ∨ failed = W64 429⌝ }} := by
+  wp_start as #Hdb
+  wp_auto
+  wp_apply clock.wp_Unix as %now -
+  wp_apply S.wp_BeginView_only names $$ [$Hdb] as %v %sees Hv
+  wp_apply kv.wp_View_Get $$ [$Hv] as %text ⟨Hv, -⟩
+  wp_apply kv.wp_View_Get $$ [$Hv] as %failures ⟨Hv, -⟩
+  wp_apply kv.wp_View_End $$ [$Hv]
+  cases sees.isSome with
+  | false =>
+    wp_auto
+    iapply HΦ
+    ipureintro; exact .inr (.inl rfl)
+  | true =>
+    wp_auto
+    wp_apply wp_isLimited as %limited -
+    cases limited with
+    | true =>
+      wp_auto
+      iapply HΦ
+      ipureintro; exact .inr (.inr rfl)
+    | false =>
+      wp_auto
+      iapply HΦ
+      ipureintro; exact .inl rfl
+
+/-- `admit` finds out what becomes of a password. What follows from it is said by `Account.Judges`. -/
+theorem wp_admit (t : w64) (user text : GoString) (isRight : Bool) (now : w64) :
+    {{ S.inDatabase (GF := GF) names ∗ kvTxn t {} }}
+      (App (App (App (App (App (Val (@! admit)) (Val #t)) (Val #user)) (Val #text)) (Val #isRight)) (Val #now))
+    {{ (verdict : Account.Verdict) (txn : KvTxn), RET (PairV #verdict.code.1 #verdict.code.2);
+        kvTxn t txn ∗ ⌜Account.Judges txn user text isRight verdict⌝ }} := by
+  wp_start as ⟨#Hdb, Ht⟩
+  wp_auto
+  wp_apply S.wp_Get names t _ user _ $$ [$Hdb $Ht] as %seen Ht
+  by_cases same : seen.join.getD (go!"") = text
+  case neg =>
+    wp_if same
+    rw [show (PairV #(W64 0) #false : val) =
+      PairV #Account.Verdict.changed.code.1 #Account.Verdict.changed.code.2 from rfl]
+    iapply HΦ $$ %Account.Verdict.changed %_
+    iframe Ht
+    ipureintro; trivial
+  wp_if same
+  cases seenText : seen.join with
+  | none =>
+    simp only [Option.isSome_none]
+    wp_auto
+    rw [show (PairV #(W64 403) #true : val) =
+      PairV #Account.Verdict.wrong.code.1 #Account.Verdict.wrong.code.2 from rfl]
+    iapply HΦ $$ %Account.Verdict.wrong %_
+    iframe Ht
+    ipureintro; exact Account.judges_nobody seenText
+  | some stored =>
+  obtain rfl : stored = text := by rw [seenText] at same; exact same
+  simp only [Option.isSome_some]
+  wp_auto
+  wp_apply S.wp_Get names t _ user _ $$ [$Hdb $Ht] as %failures Ht
+  wp_apply wp_isLimited as %limited -
+  cases limited with
+  | true =>
+    wp_auto
+    rw [show (PairV #(W64 429) #true : val) =
+      PairV #Account.Verdict.limited.code.1 #Account.Verdict.limited.code.2 from rfl]
+    iapply HΦ $$ %Account.Verdict.limited %_
+    iframe Ht
+    ipureintro; exact Account.judges_limited (text := stored) (isRight := isRight) rfl
+  | false =>
+  wp_auto
+  cases isRight with
+  | false =>
+    wp_auto
+    wp_apply wp_withFailure as %row -
+    wp_apply kv.wp_Put $$ [$Ht] as Ht
+    rw [show (PairV #(W64 403) #true : val) =
+      PairV #Account.Verdict.wrong.code.1 #Account.Verdict.wrong.code.2 from rfl]
+    iapply HΦ $$ %Account.Verdict.wrong %_
+    iframe Ht
+    ipureintro; exact Account.judges_wrong seenText rfl row
+  | true =>
+    wp_auto
+    rw [show (PairV #(W64 0) #true : val) =
+      PairV #Account.Verdict.right.code.1 #Account.Verdict.right.code.2 from rfl]
+    iapply HΦ $$ %Account.Verdict.right %_
+    iframe Ht
+    ipureintro; exact ⟨rfl, seen, failures, seenText, rfl⟩
+
 /-! ## The handlers -/
+
+theorem wp_respond_after (w : Loc) (written : Response) (status : Nat) (body : GoString)
+    (isStatus : 200 ≤ status ∧ status ≤ 599) :
+    {{ (ownWriter w written : IProp GF) }}
+      (App (App (App (Val (@! respond)) (Val #w)) (Val #(W64 (status : Int)))) (Val #body))
+    {{ RET #(); ownWriter w { written with status := status, body := written.body ++ body } }} := by
+  wp_start as Hw
+  wp_auto
+  wp_apply wp_ResponseWriter_WriteHeader w _ status isStatus $$ [$Hw] as Hw
+  wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
+  iapply HΦ $$ Hw
 
 theorem wp_respond (w : Loc) (status : Nat) (body : GoString) (isStatus : 200 ≤ status ∧ status ≤ 599) :
     {{ (ownWriter w .initial : IProp GF) }}
       (App (App (App (Val (@! respond)) (Val #w)) (Val #(W64 (status : Int)))) (Val #body))
     {{ RET #(); ownWriter w { status := status, body := body } }} := by
-  wp_start as Hw
-  wp_auto
-  wp_apply wp_ResponseWriter_WriteHeader w _ status isStatus $$ [$Hw] as Hw
-  wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
+  iintro %Φ Hw HΦ
+  wp_apply wp_respond_after w _ status body isStatus $$ [$Hw] as Hw
   rw [show ({ status := status, body := body } : Response) =
     { status := status, body := [] ++ body } from rfl]
   iapply HΦ $$ Hw
@@ -356,13 +521,26 @@ theorem writer_same (w : Loc) {written response : Response} (same : written = re
   iintro HΦ Hw
   iapply HΦ $$ Hw
 
-/-- `answer` writes what the model says of a result that is no new session. -/
-theorem wp_answer (w : Loc) (got : Account.Result) (notIssued : ∀ token isToken now, got ≠ .issued token isToken now) :
+/-- `answer` writes what the model says of a result that is no new session, and no new password. -/
+theorem wp_answer (w : Loc) (got : Account.Result)
+    (other : got ≠ .changed ∧ ∀ token isToken now, got ≠ .issued token isToken now) :
     {{ (ownWriter w .initial : IProp GF) }} (App (App (Val (@! answer)) (Val #w)) (Val #(W64 (got.status : Int))))
     {{ RET #(); ownWriter w (got.response isSecure lifetime) }} := by
   wp_start as Hw
   cases got with
-  | issued => exact absurd rfl (notIssued _ _ _)
+  | issued => exact absurd rfl (other.2 _ _ _)
+  | changed => exact absurd rfl other.1
+  | limited =>
+    unfold Account.Result.status
+    wp_auto
+    wp_apply wp_ResponseWriter_AddHeader w _ ⟨go!"Retry-After", go!"60"⟩ (by decide) $$ [$Hw] as Hw
+    wp_apply wp_respond_after w _ 429 _ (by decide) $$ [$Hw] as Hw
+    iapply writer_same w ?_ Φ $$ HΦ Hw
+    have lower : Bytes.toLower go!"Retry-After" = ascii "retry-after" := by decide +kernel
+    unfold Account.Result.response
+    dsimp only
+    rw [lower]
+    rfl
   | _ =>
     unfold Account.Result.status
     wp_auto
@@ -392,6 +570,48 @@ theorem isAccounts_init (a : Loc) :
 /-! ## The transactions -/
 
 variable (keeps : S.KeepsAccounts lifetime)
+
+/-- An action on accounts that the model allows without asking the database. -/
+theorem take (requestId : ReqId) (did : Account.Action) (got : Account.Result)
+    (commits : Account.Commits lifetime {} did got) :
+    ⊢ S.inDatabase (GF := GF) names -∗ S.left names requestId (keeps.app.action did) ={⊤}=∗
+      S.acted names requestId (keeps.app.action did) (keeps.app.result got) := by
+  unfold StoredApp.inDatabase
+  iintro ⟨#Happ, #Hdb⟩ Hleft
+  unfold App.inDatabase
+  imod inv_acc (E := ⊤) (N := kvN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
+  unfold App.stored
+  icases Hstored with ⟨%db, %state, Hs, Hstate, %stores, Hdoubt⟩
+  obtain ⟨after, step, storesAfter⟩ := keeps.commits commits db.store state stores (KvTxn.current_empty _)
+  imod S.app.commit names appN_sub_kv requestId _ _ state after _ step $$ Happ Hstate Hleft with ⟨Hstate, Hleft⟩
+  imod Hclose $$ [Hs Hstate Hdoubt] with -
+  · inext
+    iexists db, after
+    iframe Hs Hstate Hdoubt
+    ipureintro; rwa [KvTxn.apply_empty] at storesAfter
+  imodintro
+  iexact Hleft
+
+/-- The request is over, as `textOf` says: the database has failed, or too many passwords were wrong. -/
+theorem failed (requestId : ReqId) (did : Account.Action) {user : Account.UserName} {password : Account.Password}
+    (shows : did.Shows user password) {status : w64} (isFailed : status = W64 503 ∨ status = W64 429) :
+    ⊢ S.inDatabase (GF := GF) names -∗ S.left names requestId (keeps.app.action did) ={⊤}=∗
+      ∃ got : Account.Result, ⌜status = W64 (got.status : Int) ∧ (got = .limited ∨ got = .unavailable)⌝ ∗
+        S.acted names requestId (keeps.app.action did) (keeps.app.result got) := by
+  iintro #Hdb Hleft
+  rcases isFailed with rfl | rfl
+  · imod S.take names requestId _ S.unavailable (fun state => S.refuses state _) $$ Hdb Hleft with Hleft
+    imodintro
+    iexists Account.Result.unavailable
+    rw [keeps.unavailable]
+    iframe Hleft
+    ipureintro; exact ⟨rfl, .inr rfl⟩
+  · imod take names keeps requestId did .limited (Account.judges_limited (text := []) (isRight := true) rfl shows)
+      $$ Hdb Hleft with Hleft
+    imodintro
+    iexists Account.Result.limited
+    iframe Hleft
+    ipureintro; exact ⟨rfl, .inl rfl⟩
 
 theorem wp_Register (a : Loc) (user password : GoString) (requestId : ReqId) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.account ∗ S.inDatabase names ∗
@@ -626,29 +846,26 @@ theorem wp_Login (a : Loc) (user password : GoString) (requestId : ReqId) :
     {{ (token : GoString) (ends : w64) (got : Account.Result),
         RET (PairV (PairV #token #ends) #(W64 (got.status : Int)));
         ⌜(∃ (isToken : Secret.IsToken token) (now : Nat), got = .issued token isToken now ∧ uint.nat ends = now + lifetime) ∨
-          got = .refused ∨ got = .unavailable⌝ ∗
+          got = .refused ∨ got = .limited ∨ got = .unavailable⌝ ∗
         S.acted names requestId (keeps.app.action (.login user password)) (keeps.app.result got) }} := by
   wp_start as ⟨#Hdb, #Haccounts, Hleft⟩
   unfold isAccounts
   iNamed Haccounts
   iStructNamed Ha
+  have shows : (Account.Action.login user password).Shows user password := .inl rfl
   wp_auto
-  wp_apply S.wp_BeginView_only names $$ [$Hdb] as %v %sees Hv
-  wp_apply kv.wp_View_Get $$ [$Hv] as %early ⟨Hv, -⟩
-  generalize early.getD (go!"") = text
-  wp_apply kv.wp_View_End $$ [$Hv]
-  cases sees.isSome with
-  | false =>
+  wp_apply wp_textOf S names user $$ [$Hdb] as %text %early %isEarly
+  rcases isEarly with rfl | isFailed
+  case inr =>
+    have notZero : ¬ early = W64 0 := by rcases isFailed with rfl | rfl <;> decide
     iapply fupd_wp
-    imod S.take names requestId _ S.unavailable (fun state => S.refuses state _) $$ Hdb Hleft with Hleft
+    imod failed names keeps requestId _ shows isFailed $$ Hdb Hleft with ⟨%got, ⟨%isGot, %is⟩, Hleft⟩
     imodintro
-    wp_auto
-    rw [show W64 503 = W64 (Account.Result.unavailable.status : Int) from rfl]
-    iapply HΦ $$ %(go!"") %(W64 0) %Account.Result.unavailable
-    rw [keeps.unavailable]
+    wp_if notZero
+    rw [isGot]
+    iapply HΦ $$ %(go!"") %(W64 0) %got
     iframe Hleft
-    ipureintro; exact .inr (.inr rfl)
-  | true =>
+    ipureintro; exact .inr (.inr is)
   wp_auto
   wp_apply secret.wp_Fits
   wp_apply secret.wp_NewToken as %token %isToken
@@ -663,65 +880,60 @@ theorem wp_Login (a : Loc) (user password : GoString) (requestId : ReqId) :
   ipersist text
   ipersist isRight
   ipersist digest
+  ipersist now
   ipersist ends
-  ihave Hfound : (∃ isIssued : Bool, isIssued_ptr ↦ isIssued : IProp GF) $$ [isIssued]
+  ihave Hfound : (∃ status : w64, status_ptr ↦ status : IProp GF) $$ [status]
   · iexists _
     iframe
   wp_apply S.wp_DoOrStop names requestId _ _ _ _
-    iprop(∃ isIssued : Bool, isIssued_ptr ↦ isIssued)
-    (fun result => iprop(∃ isIssued : Bool, isIssued_ptr ↦ isIssued ∗
-      ⌜result = keeps.app.result (if isIssued then .issued token isToken (uint.nat now) else .refused)⌝))
-    (fun result => by iintro ⟨%isIssued, isIssued, -⟩; iexists isIssued; iframe)
+    iprop(∃ status : w64, status_ptr ↦ status)
+    (fun result => iprop(∃ got : Account.Result, status_ptr ↦ W64 (got.status : Int) ∗
+      ⌜result = keeps.app.result got ∧ (got = .issued token isToken (uint.nat now) ∨ got = .refused ∨ got = .limited)⌝))
+    (fun result => by iintro ⟨%got, status, -⟩; iexists _; iframe)
     $$ [$Hdb $Hstop $Hleft $Hfound] as %committed Hout
-  · iintro !> %t %Ψ !> ⟨⟨%before, isIssued⟩, Ht⟩ HΨ
+  · iintro !> %t %Ψ !> ⟨⟨%before, status⟩, Ht⟩ HΨ
     rw [← recv_eq_func_mk BAnon (BNamed "t")]
     wp_call
     wp_auto
-    wp_apply S.wp_Get names t _ user _ $$ [$Hdb $Ht] as %seen Ht
-    by_cases same : seen.join.getD (go!"") = text
-    case neg =>
-      wp_if same
+    wp_apply wp_admit S names t user text (Secret.fits text password) now $$ [$Hdb $Ht] as %verdict %txn ⟨Ht, %judges⟩
+    cases verdict with
+    | changed =>
+      unfold Account.Verdict.code
+      wp_auto
       iapply HΨ $$ %false %_
       iframe Ht
       simp only [Bool.false_eq_true, ↓reduceIte]
       iexists _
-      iframe isIssued
-    wp_if same
-    cases seenText : seen.join with
-    | none =>
-      -- whatever the password is, nobody has the name
-      simp only [Option.isSome_none]
-      cases Secret.fits text password
-      all_goals
-        wp_auto
-        iapply HΨ $$ %true %_
-        iframe Ht
-        simp only [↓reduceIte]
-        iexists _
-        isplitr
-        · ipureintro
-          exact keeps.commits (Account.commits_wrongPassword fun _ here => nomatch seenText.symm.trans here)
-        iexists false
-        iframe isIssued
-        ipureintro; rfl
-    | some stored =>
-    obtain rfl : stored = text := by rw [seenText] at same; exact same
-    simp only [Option.isSome_some]
-    cases fits : Secret.fits stored password with
-    | false =>
+      iframe status
+    | wrong =>
+      unfold Account.Verdict.code
       wp_auto
       iapply HΨ $$ %true %_
       iframe Ht
       simp only [↓reduceIte]
       iexists _
       isplitr
-      · ipureintro
-        exact keeps.commits (Account.commits_wrongPassword fun _ here => by
-          cases seenText.symm.trans here; exact fits)
-      iexists false
-      iframe isIssued
-      ipureintro; rfl
-    | true =>
+      · ipureintro; exact keeps.commits (judges shows rfl)
+      iexists Account.Result.refused
+      rw [show W64 403 = W64 (Account.Result.refused.status : Int) from rfl]
+      iframe status
+      ipureintro; exact ⟨rfl, .inr (.inl rfl)⟩
+    | limited =>
+      unfold Account.Verdict.code
+      wp_auto
+      iapply HΨ $$ %true %_
+      iframe Ht
+      simp only [↓reduceIte]
+      iexists _
+      isplitr
+      · ipureintro; exact keeps.commits (judges shows)
+      iexists Account.Result.limited
+      rw [show W64 429 = W64 (Account.Result.limited.status : Int) from rfl]
+      iframe status
+      ipureintro; exact ⟨rfl, .inr (.inr rfl)⟩
+    | right =>
+    unfold Account.Verdict.code
+    obtain ⟨fits, seen, failures, seenText, rfl⟩ := judges
     wp_auto
     wp_apply S.wp_Get names t _ _ _ $$ [$Hdb $Ht] as %used Ht
     cases isUsed : used.join.isSome with
@@ -731,7 +943,7 @@ theorem wp_Login (a : Loc) (user password : GoString) (requestId : ReqId) :
       iframe Ht
       simp only [Bool.false_eq_true, ↓reduceIte]
       iexists _
-      iframe isIssued
+      iframe status
     | false =>
     wp_auto
     wp_apply wp_generationOf S names t user _ $$ [$Hdb $Ht] as %generation %n ⟨Ht, %isNumber⟩
@@ -745,9 +957,10 @@ theorem wp_Login (a : Loc) (user password : GoString) (requestId : ReqId) :
     · ipureintro
       exact keeps.commits (Account.commits_issued (isToken := isToken) seenText fits (by simpa using isUsed) endsFits _
         (by rw [ends, isNumber]))
-    iexists true
-    iframe isIssued
-    ipureintro; rfl
+    iexists Account.Result.issued token isToken (uint.nat now)
+    rw [show W64 200 = W64 ((Account.Result.issued token isToken (uint.nat now)).status : Int) from rfl]
+    iframe status
+    ipureintro; exact ⟨rfl, .inl rfl⟩
   cases committed with
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
@@ -757,26 +970,163 @@ theorem wp_Login (a : Loc) (user password : GoString) (requestId : ReqId) :
     iapply HΦ $$ %(go!"") %(W64 0) %Account.Result.unavailable
     rw [keeps.unavailable]
     iframe Hleft
-    ipureintro; exact .inr (.inr rfl)
+    ipureintro; exact .inr (.inr (.inr rfl))
   | true =>
     simp only [↓reduceIte]
-    icases Hout with ⟨%result, Hleft, %isIssued, isIssued, %isResult⟩
+    icases Hout with ⟨%result, Hleft, %got, status, ⟨%isResult, %isGot⟩⟩
     subst isResult
-    cases isIssued with
-    | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      wp_auto
-      rw [show W64 403 = W64 (Account.Result.refused.status : Int) from rfl]
-      iapply HΦ $$ %(go!"") %(W64 0) %Account.Result.refused
-      iframe Hleft
-      ipureintro; exact .inr (.inl rfl)
-    | true =>
-      simp only [↓reduceIte]
+    rcases isGot with rfl | rfl | rfl
+    · rw [show W64 ((Account.Result.issued token isToken (uint.nat now)).status : Int) = W64 200 from rfl]
       wp_auto
       rw [show W64 200 = W64 ((Account.Result.issued token isToken (uint.nat now)).status : Int) from rfl]
       iapply HΦ $$ %token %(now + accounts.lifetime') %(Account.Result.issued token isToken (uint.nat now))
       iframe Hleft
       ipureintro; exact .inl ⟨isToken, _, rfl, ends⟩
+    · rw [show W64 (Account.Result.refused.status : Int) = W64 403 from rfl]
+      wp_auto
+      rw [show W64 403 = W64 (Account.Result.refused.status : Int) from rfl]
+      iapply HΦ $$ %(go!"") %(W64 0) %Account.Result.refused
+      iframe Hleft
+      ipureintro; exact .inr (.inl rfl)
+    · rw [show W64 (Account.Result.limited.status : Int) = W64 429 from rfl]
+      wp_auto
+      rw [show W64 429 = W64 (Account.Result.limited.status : Int) from rfl]
+      iapply HΦ $$ %(go!"") %(W64 0) %Account.Result.limited
+      iframe Hleft
+      ipureintro; exact .inr (.inr (.inl rfl))
+
+theorem wp_ChangePassword (a : Loc) (user current next : GoString) (requestId : ReqId) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.account ∗ S.inDatabase names ∗
+        isAccounts isSecure lifetime a ∗
+        S.left names requestId (keeps.app.action (.changePassword user current next)) }}
+      (App (App (App (Val (a @!! go.GoType.PointerType Accounts.ty @!! go!"ChangePassword")) (Val #user)) (Val #current))
+        (Val #next))
+    {{ (got : Account.Result), RET #(W64 (got.status : Int));
+        ⌜got = .changed ∨ got = .refused ∨ got = .limited ∨ got = .unavailable⌝ ∗
+        S.acted names requestId (keeps.app.action (.changePassword user current next)) (keeps.app.result got) }} := by
+  wp_start as ⟨#Hdb, #Haccounts, Hleft⟩
+  unfold isAccounts
+  iNamed Haccounts
+  iStructNamed Ha
+  have shows : (Account.Action.changePassword user current next).Shows user current := .inr ⟨next, rfl⟩
+  wp_auto
+  wp_apply wp_textOf S names user $$ [$Hdb] as %text %early %isEarly
+  rcases isEarly with rfl | isFailed
+  case inr =>
+    have notZero : ¬ early = W64 0 := by rcases isFailed with rfl | rfl <;> decide
+    iapply fupd_wp
+    imod failed names keeps requestId _ shows isFailed $$ Hdb Hleft with ⟨%got, ⟨%isGot, %is⟩, Hleft⟩
+    imodintro
+    wp_if notZero
+    rw [isGot]
+    iapply HΦ $$ %got
+    iframe Hleft
+    ipureintro; exact .inr (.inr is)
+  wp_auto
+  wp_apply secret.wp_Fits
+  wp_apply secret.wp_Hash as %nextText %fitsNext
+  wp_apply clock.wp_Unix as %now %inTime
+  ipersist user
+  ipersist text
+  ipersist isRight
+  ipersist nextText
+  ipersist now
+  ihave Hfound : (∃ status : w64, status_ptr ↦ status : IProp GF) $$ [status]
+  · iexists _
+    iframe
+  wp_apply S.wp_DoOrStop names requestId _ _ _ _
+    iprop(∃ status : w64, status_ptr ↦ status)
+    (fun result => iprop(∃ got : Account.Result, status_ptr ↦ W64 (got.status : Int) ∗
+      ⌜result = keeps.app.result got ∧ (got = .changed ∨ got = .refused ∨ got = .limited)⌝))
+    (fun result => by iintro ⟨%got, status, -⟩; iexists _; iframe)
+    $$ [$Hdb $Hstop $Hleft $Hfound] as %committed Hout
+  · iintro !> %t %Ψ !> ⟨⟨%before, status⟩, Ht⟩ HΨ
+    rw [← recv_eq_func_mk BAnon (BNamed "t")]
+    wp_call
+    wp_auto
+    wp_apply wp_admit S names t user text (Secret.fits text current) now $$ [$Hdb $Ht] as %verdict %txn ⟨Ht, %judges⟩
+    cases verdict with
+    | changed =>
+      unfold Account.Verdict.code
+      wp_auto
+      iapply HΨ $$ %false %_
+      iframe Ht
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      iexists _
+      iframe status
+    | wrong =>
+      unfold Account.Verdict.code
+      wp_auto
+      iapply HΨ $$ %true %_
+      iframe Ht
+      simp only [↓reduceIte]
+      iexists _
+      isplitr
+      · ipureintro; exact keeps.commits (judges shows rfl)
+      iexists Account.Result.refused
+      rw [show W64 403 = W64 (Account.Result.refused.status : Int) from rfl]
+      iframe status
+      ipureintro; exact ⟨rfl, .inr (.inl rfl)⟩
+    | limited =>
+      unfold Account.Verdict.code
+      wp_auto
+      iapply HΨ $$ %true %_
+      iframe Ht
+      simp only [↓reduceIte]
+      iexists _
+      isplitr
+      · ipureintro; exact keeps.commits (judges shows)
+      iexists Account.Result.limited
+      rw [show W64 429 = W64 (Account.Result.limited.status : Int) from rfl]
+      iframe status
+      ipureintro; exact ⟨rfl, .inr (.inr rfl)⟩
+    | right =>
+    unfold Account.Verdict.code
+    obtain ⟨fits, seen, failures, seenText, rfl⟩ := judges
+    wp_auto
+    wp_apply wp_generationOf S names t user _ $$ [$Hdb $Ht] as %generation %n ⟨Ht, %isNumber⟩
+    wp_if_destruct
+    · iapply HΨ $$ %false %_
+      iframe Ht
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      iexists _
+      iframe status
+    have small : Account.numberOf (generation.join.getD []) + 1 < 2 ^ 64 := by
+      rw [← isNumber]
+      word
+    wp_apply kv.wp_Put $$ [$Ht] as Ht
+    wp_apply wp_FormatUint
+    rw [show uint.nat (n + W64 1) = Account.numberOf (generation.join.getD []) + 1 by
+      rw [← isNumber] at small ⊢; word]
+    wp_apply kv.wp_Put $$ [$Ht] as Ht
+    iapply HΨ $$ %true %_
+    iframe Ht
+    simp only [↓reduceIte]
+    iexists _
+    isplitr
+    · ipureintro; exact keeps.commits (Account.commits_changed seenText fits fitsNext small)
+    iexists Account.Result.changed
+    rw [show W64 200 = W64 (Account.Result.changed.status : Int) from rfl]
+    iframe status
+    ipureintro; exact ⟨rfl, .inl rfl⟩
+  cases committed with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    icases Hout with ⟨Hleft, -⟩
+    wp_auto
+    rw [show W64 503 = W64 (Account.Result.unavailable.status : Int) from rfl]
+    iapply HΦ $$ %Account.Result.unavailable
+    rw [keeps.unavailable]
+    iframe Hleft
+    ipureintro; exact .inr (.inr (.inr rfl))
+  | true =>
+    simp only [↓reduceIte]
+    icases Hout with ⟨%result, Hleft, %got, status, ⟨%isResult, %isGot⟩⟩
+    subst isResult
+    wp_auto
+    iapply HΦ $$ %got
+    iframe Hleft
+    ipureintro; exact isGot.imp id fun is => is.imp id .inl
 
 /-- `SetCookie` gives the client the token of its session. -/
 theorem wp_SetCookie (a w : Loc) (response : Response) (token : GoString) (isToken : Secret.IsToken token) :
@@ -864,9 +1214,9 @@ theorem wp_IsAccount (user password : GoString) :
     iapply HΦ; itrivial
 
 theorem notIssued {got : Account.Result} (is : (got = .registered ∨ got = .taken ∨ got = .unavailable) ∨
-    (got = .loggedOut ∨ got = .refused ∨ got = .unavailable)) (token : Account.Token) (isToken : Secret.IsToken token)
-    (now : Account.Seconds) : got ≠ .issued token isToken now := by
-  rcases is with (rfl | rfl | rfl) | (rfl | rfl | rfl) <;> nofun
+    (got = .loggedOut ∨ got = .refused ∨ got = .unavailable) ∨ got = .refused ∨ got = .limited ∨ got = .unavailable) :
+    got ≠ .changed ∧ ∀ token isToken now, got ≠ .issued token isToken now := by
+  rcases is with (rfl | rfl | rfl) | (rfl | rfl | rfl) | (rfl | rfl | rfl) <;> exact ⟨nofun, nofun⟩
 
 theorem ServeRegister_does (a : Loc) :
     S.inDatabase (GF := GF) names ∗ isAccounts isSecure lifetime a ⊢
@@ -929,7 +1279,8 @@ theorem ServeLogin_does (a : Loc) :
     · rfl
     · iintro %response Hanswer
       iapply HΦ $$ Hanswer
-  · have notOk : ¬ W64 (got.status : Int) = W64 200 := by rcases is with rfl | rfl <;> exact other (by decide) (by decide)
+  · have notOk : ¬ W64 (got.status : Int) = W64 200 := by
+      rcases is with rfl | rfl | rfl <;> exact other (by decide) (by decide)
     wp_if notOk
     wp_apply wp_answer (isSecure := isSecure) (lifetime := lifetime) w got (notIssued (.inr (.inr is))) $$ [$Hw] as Hw
     iapply answered names has w requestId _ got _ rfl _ $$ [HΦ] Hw Hleft
@@ -945,7 +1296,7 @@ theorem ServeLogout_does (a : Loc) :
   wp_apply wp_Token $$ [$Hr] as -
   unfold StoredApp.HasAccounts.logsOut
   wp_apply wp_Logout names has.toKeepsAccounts a _ requestId $$ [$Hpkg $Hdb $Haccounts $Hleft] as %got ⟨%is, Hleft⟩
-  wp_apply wp_answer (isSecure := isSecure) (lifetime := lifetime) w got (notIssued (.inr is)) $$ [$Hw] as Hw
+  wp_apply wp_answer (isSecure := isSecure) (lifetime := lifetime) w got (notIssued (.inr (.inl is))) $$ [$Hw] as Hw
   iapply answered names has w requestId _ got _ rfl _ $$ [HΦ] Hw Hleft
   iintro %response Hanswer
   iapply HΦ $$ Hanswer
@@ -959,10 +1310,75 @@ theorem ServeLogoutAll_does (a : Loc) :
   wp_apply wp_Token $$ [$Hr] as -
   unfold StoredApp.HasAccounts.logsOutAll
   wp_apply wp_LogoutAll names has.toKeepsAccounts a _ requestId $$ [$Hpkg $Hdb $Haccounts $Hleft] as %got ⟨%is, Hleft⟩
-  wp_apply wp_answer (isSecure := isSecure) (lifetime := lifetime) w got (notIssued (.inr is)) $$ [$Hw] as Hw
+  wp_apply wp_answer (isSecure := isSecure) (lifetime := lifetime) w got (notIssued (.inr (.inl is))) $$ [$Hw] as Hw
   iapply answered names has w requestId _ got _ rfl _ $$ [HΦ] Hw Hleft
   iintro %response Hanswer
   iapply HΦ $$ Hanswer
+
+theorem ServeChangePassword_does (a : Loc) :
+    S.inDatabase (GF := GF) names ∗ isAccounts isSecure lifetime a ⊢
+      S.app.does names (methods (go.GoType.PointerType Accounts.ty) go!"ServeChangePassword" #a) has.changesPassword := by
+  iintro ⟨#Hdb, #Haccounts⟩
+  ihave #Hpkg := isAccounts_init a $$ Haccounts
+  wp_route
+  wp_apply wandler.wp_Lookup $$ [$Hvalues] as ⟨Hvalues, -⟩
+  rw [show (Param.values values go!"user").headD [] = segmentOf values (ascii "user") from rfl]
+  wp_apply wandler.wp_Request_Form $$ [$Hr] as %s %isForm ⟨Hr, Hform⟩
+  unfold StoredApp.HasAccounts.changesPassword Account.formValue
+  -- the answer without a new password
+  have bad : Account.badNewPassword = { status := 400, body := go!"Bad new password\n" } := rfl
+  cases isForm with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    icases Hform with %noForm
+    rw [noForm, ite_eq_right (by decide)]
+    wp_auto
+    wp_apply wp_respond w 400 _ (by omega) $$ [$Hw] as Hw
+    iapply HΦ $$ %Account.badNewPassword
+    iframe Hleft
+    rw [bad]
+    iframe Hw
+    ipureintro; exact Account.badNewPassword_valid
+  | true =>
+  simp only [↓reduceIte]
+  icases Hform with ⟨%form, %isForm, Hform⟩
+  rw [isForm, Option.getD_some]
+  wp_auto
+  wp_apply wandler.wp_Lookup $$ [$Hform] as ⟨Hform, -⟩
+  rw [show (Param.values form go!"current").headD [] = segmentOf form (ascii "current") from rfl]
+  wp_apply wandler.wp_Lookup $$ [$Hform] as ⟨Hform, -⟩
+  rw [show (Param.values form go!"new").headD [] = segmentOf form (ascii "new") from rfl]
+  generalize segmentOf form (ascii "current") = current
+  generalize segmentOf form (ascii "new") = next
+  wp_apply github_com.mit_pdos.perennial.goose.model.strings.wp_string_len as %inMemory
+  by_cases isLong : Account.minPassword ≤ next.length
+  case neg =>
+    rw [ite_eq_right isLong]
+    wp_if (show uint.Z (W64 (next.length : Int)) < uint.Z (W64 8) by unfold Account.minPassword at isLong; word)
+    wp_apply wp_respond w 400 _ (by omega) $$ [$Hw] as Hw
+    iapply HΦ $$ %Account.badNewPassword
+    iframe Hleft
+    rw [bad]
+    iframe Hw
+    ipureintro; exact Account.badNewPassword_valid
+  rw [ite_eq_left isLong]
+  wp_if (show ¬ uint.Z (W64 (next.length : Int)) < uint.Z (W64 8) by unfold Account.minPassword at isLong; word)
+  wp_apply wp_ChangePassword names has.toKeepsAccounts a _ _ _ requestId $$ [$Hpkg $Hdb $Haccounts $Hleft]
+    as %got ⟨%is, Hleft⟩
+  rcases is with rfl | is
+  · rw [show W64 (Account.Result.changed.status : Int) = W64 200 from rfl]
+    wp_auto
+    wp_apply wp_respond w 200 _ (by omega) $$ [$Hw] as Hw
+    iapply answered names has w requestId _ .changed _ ?_ Φ $$ [HΦ] Hw Hleft
+    · rfl
+    · iintro %response Hanswer
+      iapply HΦ $$ Hanswer
+  · have notOk : ¬ W64 (got.status : Int) = W64 200 := by rcases is with rfl | rfl | rfl <;> decide
+    wp_if notOk
+    wp_apply wp_answer (isSecure := isSecure) (lifetime := lifetime) w got (notIssued (.inr (.inr is))) $$ [$Hw] as Hw
+    iapply answered names has w requestId _ got _ rfl _ $$ [HΦ] Hw Hleft
+    iintro %response Hanswer
+    iapply HΦ $$ Hanswer
 
 end proof
 

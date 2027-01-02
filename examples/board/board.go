@@ -19,6 +19,7 @@
 //	      of this site (browser.Guard)
 //	404   there is no such post
 //	409   somebody has the name
+//	429   too many passwords for this name were wrong (package account)
 //	503   the database has failed, or others have changed the same rows again and again. Nothing has changed
 //
 // The pages need no script. What users have written is in them as text, whatever it is (package html).
@@ -116,6 +117,10 @@ func (s *server) serveLogin(w *wandler.ResponseWriter, r *wandler.Request, value
 	}
 	if status == account.Refused {
 		html.Respond(w, 403, entrancePage("The name or the password is wrong."))
+		return
+	}
+	if status == account.Limited {
+		html.Respond(w, 429, entrancePage("Too many passwords for this name were wrong. Please try again in a minute."))
 		return
 	}
 	unavailable(w)

@@ -44,8 +44,12 @@ func TestPostgres(t *testing.T) {
 			name, password := fmt.Sprint("user-", u), fmt.Sprint("secret-", u)
 			for i := range 8 {
 				here, there := both[i%2], both[1-i%2]
-				if status, token := until(t, here, there, "POST", "/login/"+name, "", "not-"+password); status != 403 || token != "" {
-					t.Errorf("login with a wrong password: %d %q", status, token)
+				// Only a few, as after account.MaxFailures of them the right password is of no use either. One that got no
+				// answer may have been counted.
+				if i < 3 {
+					if status, token := until(t, here, there, "POST", "/login/"+name, "", "not-"+password); status != 403 || token != "" {
+						t.Errorf("login with a wrong password: %d %q", status, token)
+					}
 				}
 				// two sessions, as a login that got no answer may leave another
 				_, one := until(t, here, there, "POST", "/login/"+name, "", password)
