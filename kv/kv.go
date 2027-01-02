@@ -91,6 +91,11 @@ func GetForUpdate(t uint64, table string, key string) (string, bool) {
 }
 
 // Put makes the transaction t set key in table to value when it commits.
+//
+// The name of the table and the key may have store.MaxKey (2000) bytes together. If they have more, t will not commit: its
+// Commit returns Failed, and doing it again does not help. Proofs need not show that keys are short enough, as in the
+// model Commit may fail at any time. But a client whose text is part of a key should hear of the mistake before (see
+// input.IsName), and not that the service is unavailable.
 func Put(t uint64, table string, key string, value string) {
 	client.Write(t, store.Write{Table: table, Key: key, Value: value})
 }
