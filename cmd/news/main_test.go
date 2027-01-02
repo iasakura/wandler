@@ -122,20 +122,27 @@ func testNews(t *testing.T, client *http.Client) {
 	expect(t, current, "4", "four")
 	expect(t, early, "4", "four")
 
-	// The responses end when no message comes for some time.
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
-		b.tick()
-		b.tick()
-		if _, err := early.Peek(1); err == io.EOF {
-			break
+	// The responses end when no message comes for some time. Time has to go on until both have ended: a response
+	// that has just sent a message may begin to wait for the next one later than here.
+	ended := make(chan struct{})
+	var ticks sync.WaitGroup
+	ticks.Go(func() {
+		for {
+			select {
+			case <-ended:
+				return
+			case <-time.After(time.Millisecond):
+				b.tick()
+			}
+		}
+	})
+	for _, events := range []*bufio.Reader{early, current} {
+		if _, err := events.ReadByte(); err != io.EOF {
+			t.Errorf("the response goes on: %v", err)
 		}
 	}
-	if _, err := early.ReadByte(); err != io.EOF {
-		t.Errorf("the response goes on: %v", err)
-	}
-	if _, err := current.ReadByte(); err != io.EOF {
-		t.Errorf("the response goes on: %v", err)
-	}
+	close(ended)
+	ticks.Wait()
 }
 
 // All clients see the same messages in the same order, whoever posts them.
