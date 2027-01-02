@@ -5,6 +5,8 @@ import Wandler.Http.RoutesFacts
 import Wandler.Http.Parts
 import Wandler.Http.Chunks
 import Wandler.Http.StreamTests
+import Wandler.Http.UploadsSteps
+import Wandler.Http.UploadsTests
 import Wandler.Http.RoutesTests
 import Wandler.Http.DateAgree
 import Wandler.Http.Unique
@@ -107,6 +109,7 @@ import Wandler.Proof.Observe
 import Wandler.Proof.Number
 import Wandler.Proof.Program
 import Wandler.Proof.Serve
+import Wandler.Proof.UploadConn
 import Wandler.Proof.Secret
 import Wandler.Proof.Settings
 import Wandler.Proof.StreamApp
