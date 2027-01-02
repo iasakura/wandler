@@ -109,6 +109,7 @@ import Wandler.Proof.Observe
 import Wandler.Proof.Number
 import Wandler.Proof.Program
 import Wandler.Proof.Serve
+import Wandler.Proof.UploadConn
 import Wandler.Proof.Secret
 import Wandler.Proof.Settings
 import Wandler.Proof.StreamApp
