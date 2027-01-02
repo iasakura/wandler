@@ -21,80 +21,6 @@ open Iris Iris.BI
 noncomputable section
 namespace github_com.iasakura.wandler
 
-namespace Answer
-section def_
-
-variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
-variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
-variable [sem : go.Semantics]
-variable [package_sem' : github_com.iasakura.wandler.Assumptions]
-
-noncomputable instance Answer_typed_pointsto :
-    TypedPointsto (GF := GF) github_com.iasakura.wandler.Answer where
-  typedPointstoDef l v dq := iprop(
-    "Status" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Status" l) v.Status' dq ∗
-    "Fields" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Fields" l) v.Fields' dq ∗
-    "Body" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Body" l) v.Body' dq ∗
-    "_" ∷ True)
-  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
-  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
-  typedPointsto_agree := by solve_typed_pointsto_agree
-
-noncomputable instance Answer_into_val_typed :
-    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.Answer github_com.iasakura.wandler.Answer.underlying := by
-  solve_into_val_typed_struct
-
-noncomputable instance Answer_access_load_Status (l : Loc) (v : github_com.iasakura.wandler.Answer) (dq : DFrac) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Status" l) v.Status' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Status" l) v.Status' dq)
-      (typedPointsto l v dq) (typedPointsto l v dq) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance Answer_access_store_Status (l : Loc) (v : github_com.iasakura.wandler.Answer) (Status' : w64) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Status" l) v.Status' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Status" l) Status' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with Status' := Status' } : github_com.iasakura.wandler.Answer) (DFrac.own 1)) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance Answer_access_load_Fields (l : Loc) (v : github_com.iasakura.wandler.Answer) (dq : DFrac) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Fields" l) v.Fields' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Fields" l) v.Fields' dq)
-      (typedPointsto l v dq) (typedPointsto l v dq) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance Answer_access_store_Fields (l : Loc) (v : github_com.iasakura.wandler.Answer) (Fields' : GoSlice) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Fields" l) v.Fields' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Fields" l) Fields' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with Fields' := Fields' } : github_com.iasakura.wandler.Answer) (DFrac.own 1)) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance Answer_access_load_Body (l : Loc) (v : github_com.iasakura.wandler.Answer) (dq : DFrac) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Body" l) v.Body' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Body" l) v.Body' dq)
-      (typedPointsto l v dq) (typedPointsto l v dq) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance Answer_access_store_Body (l : Loc) (v : github_com.iasakura.wandler.Answer) (Body' : GoString) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Body" l) v.Body' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Answer go!"Body" l) Body' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with Body' := Body' } : github_com.iasakura.wandler.Answer) (DFrac.own 1)) :=
- by
-  solve_pointsto_access_struct
-
-end def_
-end Answer
-
 namespace h2Log
 section def_
 
@@ -1092,6 +1018,11 @@ noncomputable instance Upload_typed_pointsto :
     "state" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"state" l) v.state' dq ∗
     "writer" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"writer" l) v.writer' dq ∗
     "stream" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"stream" l) v.stream' dq ∗
+    "overHTTP2" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"overHTTP2" l) v.overHTTP2' dq ∗
+    "ready" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"ready" l) v.ready' dq ∗
+    "flusher" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"flusher" l) v.flusher' dq ∗
+    "link" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"link" l) v.link' dq ∗
+    "job" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"job" l) v.job' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
   typedPointstoDef_timeless := by solve_typed_pointsto_timeless
@@ -1226,6 +1157,86 @@ noncomputable instance Upload_access_store_stream (l : Loc) (v : github_com.iasa
       (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"stream" l) v.stream' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"stream" l) stream' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with stream' := stream' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_load_overHTTP2 (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"overHTTP2" l) v.overHTTP2' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"overHTTP2" l) v.overHTTP2' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_store_overHTTP2 (l : Loc) (v : github_com.iasakura.wandler.Upload) (overHTTP2' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"overHTTP2" l) v.overHTTP2' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"overHTTP2" l) overHTTP2' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with overHTTP2' := overHTTP2' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_load_ready (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"ready" l) v.ready' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"ready" l) v.ready' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_store_ready (l : Loc) (v : github_com.iasakura.wandler.Upload) (ready' : GoString) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"ready" l) v.ready' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"ready" l) ready' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with ready' := ready' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_load_flusher (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"flusher" l) v.flusher' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"flusher" l) v.flusher' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_store_flusher (l : Loc) (v : github_com.iasakura.wandler.Upload) (flusher' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"flusher" l) v.flusher' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"flusher" l) flusher' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with flusher' := flusher' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_load_link (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"link" l) v.link' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"link" l) v.link' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_store_link (l : Loc) (v : github_com.iasakura.wandler.Upload) (link' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"link" l) v.link' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"link" l) link' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with link' := link' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_load_job (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"job" l) v.job' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"job" l) v.job' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_store_job (l : Loc) (v : github_com.iasakura.wandler.Upload) (job' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"job" l) v.job' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"job" l) job' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with job' := job' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

@@ -55,6 +55,20 @@ func ServeAll(l uint64, h Handler, config Config) {
 // serveAnyConn serves c in the version that its client speaks.
 func (s *server) serveAnyConn(c *conn, h Handler, config Config) {
 	defer s.finish(c)
+	version, received := s.readVersion(c, config)
+	if version == http1 {
+		reader := newReader(config)
+		reader.add(received)
+		s.serveRequests(c, h, config, reader)
+	}
+	if version == http2 {
+		s.serveHTTP2(c, h, nil, config, received[uint64(len(clientPreface)):])
+	}
+}
+
+// readVersion reads from c, which was just accepted, until the client has said the version that it speaks.
+// It returns undecided if the client is gone before that, and what has arrived.
+func (s *server) readVersion(c *conn, config Config) (uint64, string) {
 	tcp.SetReadDeadline(c.number, config.RequestSeconds)
 	// received is what has arrived on c. Until it says the version, the server reads nothing of it
 	// and sends nothing.
@@ -68,12 +82,42 @@ func (s *server) serveAnyConn(c *conn, h Handler, config Config) {
 		received = received + data
 		version = versionOf(received)
 	}
+	return version, received
+}
+
+// ServeAllUploads is ServeAll for a handler that reads the bodies of requests while they arrive, as ServeUploads
+// has it for HTTP/1.1.
+//
+// Over HTTP/2 the client can send 65,535 octets of a body before the handler has read any of it, and then as much
+// again as the handler has read. So the server keeps at most that much for each of the 100 requests that
+// may arrive on a connection at the same time. The others go on while a handler does not read.
+//
+// A request that config.MaxBody does not allow by its Content-Length, or that is malformed, gets no response over
+// HTTP/2: the server resets its stream. If a body turns out to be longer, the response is a 413.
+func ServeAllUploads(l uint64, h UploadHandler, config Config) {
+	limits := config.withDefaults()
+	s := newServer()
+	for {
+		number, ok := tcp.Accept(l, limits.MaxConns)
+		if !ok {
+			break
+		}
+		c := s.start(number)
+		go s.serveAnyUploadConn(c, h, limits)
+	}
+	s.stop()
+}
+
+// serveAnyUploadConn is serveAnyConn for an UploadHandler.
+func (s *server) serveAnyUploadConn(c *conn, h UploadHandler, config Config) {
+	defer s.finish(c)
+	version, received := s.readVersion(c, config)
 	if version == http1 {
 		reader := newReader(config)
 		reader.add(received)
-		s.serveRequests(c, h, config, reader)
+		s.serveUploadRequests(c, h, config, reader)
 	}
 	if version == http2 {
-		s.serveHTTP2(c, h, config, received[uint64(len(clientPreface)):])
+		s.serveHTTP2(c, &wholeUploads{h: h}, h, config, received[uint64(len(clientPreface)):])
 	}
 }

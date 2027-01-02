@@ -32,6 +32,11 @@ func readH2Request(fields []hpack.Field, long bool, content string, maxBody uint
 // A handler gets the same fields as with HTTP/1.1. So it gets the authority as the field host, in
 // place of those that the client sent.
 func h2Request(fields []hpack.Field, content string) (*Request, bool) {
+	return h2RequestOf(fields, content, uint64(len(content)))
+}
+
+// h2RequestOf is h2Request if the whole content has length octets, and content is what has arrived of it.
+func h2RequestOf(fields []hpack.Field, content string, length uint64) (*Request, bool) {
 	pseudo, regular, ok := cutPseudo(fields)
 	if !ok {
 		return nil, false
@@ -55,7 +60,7 @@ func h2Request(fields []hpack.Field, content string) (*Request, bool) {
 		return nil, false
 	}
 	_, lengths := lookup(regular, "content-length")
-	if lengths > 1 || !agreesWithLength(regular, uint64(len(content))) {
+	if lengths > 1 || !agreesWithLength(regular, length) {
 		return nil, false
 	}
 	if hasAuthority {
@@ -75,6 +80,36 @@ func h2Request(fields []hpack.Field, content string) (*Request, bool) {
 		Body:   content,
 		Proto:  "HTTP/2.0",
 	}, true
+}
+
+// h2Head returns the request whose header section has these fields, without its content, which may still
+// arrive. Otherwise the verdict refuses it: whatever the content is, it is none, or is longer than maxBody.
+// sized says that the client has said the length of the content, and length is that.
+func h2Head(fields []hpack.Field, maxBody uint64) (verdict uint64, r *Request, sized bool, length uint64) {
+	sized, length, ok := h2Length(fields, maxBody)
+	if !ok {
+		return bodyTooLong, nil, false, 0
+	}
+	r, ok = h2RequestOf(fields, "", length)
+	if !ok {
+		return malformed, nil, false, 0
+	}
+	return complete, r, sized, length
+}
+
+// h2Length reads the first Content-Length of fields, if there is one. It returns false as ok if that is more than
+// limit. If it is no number, h2RequestOf refuses the request.
+func h2Length(fields []hpack.Field, limit uint64) (sized bool, length uint64, ok bool) {
+	for _, f := range fields {
+		if equalLower(f.Name, "content-length") {
+			if !isDigits(f.Value) {
+				return true, 0, true
+			}
+			n, ok := parseLength(f.Value, limit)
+			return true, n, ok
+		}
+	}
+	return false, 0, true
 }
 
 // cutPseudo cuts a header section into the pseudo-header fields, whose names begin with a colon, and

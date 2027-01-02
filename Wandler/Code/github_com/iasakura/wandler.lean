@@ -191,6 +191,8 @@ class h2Job.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSe
   set_headOnly : ∀ (x : h2Job) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet h2Job.underlying go!"headOnly") (PairV #x #y) (Val #(({ x with headOnly' := y } : h2Job)))
   get_entry : ∀ (x : h2Job), go.IsGoStepPureDetTagged under (StructFieldGet h2Job.underlying go!"entry") #x (Val #(x.entry'))
   set_entry : ∀ (x : h2Job) (y : LogEntry), go.IsGoStepPureDetTagged under (StructFieldSet h2Job.underlying go!"entry") (PairV #x #y) (Val #(({ x with entry' := y } : h2Job)))
+  get_body : ∀ (x : h2Job), go.IsGoStepPureDetTagged under (StructFieldGet h2Job.underlying go!"body") #x (Val #(x.body'))
+  set_body : ∀ (x : h2Job) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet h2Job.underlying go!"body") (PairV #x #y) (Val #(({ x with body' := y } : h2Job)))
   method_set : go.MethodSetIs h2Job.ty []
   ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Job.ty) []
 
@@ -202,8 +204,19 @@ attribute [instance] h2Job.TypeAssumptions.type_repr
   h2Job.TypeAssumptions.set_headOnly
   h2Job.TypeAssumptions.get_entry
   h2Job.TypeAssumptions.set_entry
+  h2Job.TypeAssumptions.get_body
+  h2Job.TypeAssumptions.set_body
   h2Job.TypeAssumptions.method_set
   h2Job.TypeAssumptions.ptr_method_set
+
+class UploadHandler.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  underlying : go.UnderlyingDirectedEq UploadHandler.ty UploadHandler.underlying
+  method_set : go.MethodSetIs UploadHandler.ty [(go!"ServeUpload", (some (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.PointerType Upload.ty)] false [])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType UploadHandler.ty) []
+
+attribute [instance] UploadHandler.TypeAssumptions.underlying
+  UploadHandler.TypeAssumptions.method_set
+  UploadHandler.TypeAssumptions.ptr_method_set
 
 class h2Link.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   type_repr : go.TypeReprUnderlying h2Link.underlying h2Link
@@ -218,6 +231,8 @@ class h2Link.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   set_conn : ∀ (x : h2Link) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet h2Link.underlying go!"conn") (PairV #x #y) (Val #(({ x with conn' := y } : h2Link)))
   get_log : ∀ (x : h2Link), go.IsGoStepPureDetTagged under (StructFieldGet h2Link.underlying go!"log") #x (Val #(x.log'))
   set_log : ∀ (x : h2Link) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet h2Link.underlying go!"log") (PairV #x #y) (Val #(({ x with log' := y } : h2Link)))
+  get_uploads : ∀ (x : h2Link), go.IsGoStepPureDetTagged under (StructFieldGet h2Link.underlying go!"uploads") #x (Val #(x.uploads'))
+  set_uploads : ∀ (x : h2Link) (y : UploadHandler), go.IsGoStepPureDetTagged under (StructFieldSet h2Link.underlying go!"uploads") (PairV #x #y) (Val #(({ x with uploads' := y } : h2Link)))
   get_mu : ∀ (x : h2Link), go.IsGoStepPureDetTagged under (StructFieldGet h2Link.underlying go!"mu") #x (Val #(x.mu'))
   set_mu : ∀ (x : h2Link) (y : _root_.Perennial.sync.Mutex), go.IsGoStepPureDetTagged under (StructFieldSet h2Link.underlying go!"mu") (PairV #x #y) (Val #(({ x with mu' := y } : h2Link)))
   get_dead : ∀ (x : h2Link), go.IsGoStepPureDetTagged under (StructFieldGet h2Link.underlying go!"dead") #x (Val #(x.dead'))
@@ -237,19 +252,27 @@ class h2Link.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   get_moved : ∀ (x : h2Link), go.IsGoStepPureDetTagged under (StructFieldGet h2Link.underlying go!"moved") #x (Val #(x.moved'))
   set_moved : ∀ (x : h2Link) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet h2Link.underlying go!"moved") (PairV #x #y) (Val #(({ x with moved' := y } : h2Link)))
   method_set : go.MethodSetIs h2Link.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Link.ty) [(go!"github.com/iasakura/wandler.conclude", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), (go.GoType.PointerType ResponseWriter.ty), go.bool] false []))), (go!"github.com/iasakura/wandler.drain", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.fail", (some (go.signature.Signature [] false []))), (go!"github.com/iasakura/wandler.flush", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), (go.GoType.PointerType ResponseWriter.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.frames", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.h2.Reader.ty), Handler.ty] false []))), (go!"github.com/iasakura/wandler.giveUp", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty)] false []))), (go!"github.com/iasakura/wandler.handle", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), Handler.ty, (go.GoType.PointerType Request.ty)] false []))), (go!"github.com/iasakura/wandler.isIdle", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.leave", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty)] false []))), (go!"github.com/iasakura/wandler.read", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.h2.Reader.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.sendPart", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), (go.GoType.PointerType ResponseWriter.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.take", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.h2.Reader.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.tick", (some (go.signature.Signature [] false []))), (go!"github.com/iasakura/wandler.wait", (some (go.signature.Signature [] false [])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Link.ty) [(go!"github.com/iasakura/wandler.await", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), (go.GoType.PointerType h2Body.ty), go.uint64] false []))), (go!"github.com/iasakura/wandler.begin", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.conclude", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), (go.GoType.PointerType ResponseWriter.ty), go.bool] false []))), (go!"github.com/iasakura/wandler.drain", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.endBody", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty), (go.GoType.PointerType h2Body.ty), go.uint64] false [go.bool]))), (go!"github.com/iasakura/wandler.fail", (some (go.signature.Signature [] false []))), (go!"github.com/iasakura/wandler.flush", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), (go.GoType.PointerType ResponseWriter.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.frames", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.h2.Reader.ty), Handler.ty] false []))), (go!"github.com/iasakura/wandler.giveBack", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty), (go.GoType.PointerType h2Body.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.giveUp", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty)] false []))), (go!"github.com/iasakura/wandler.handle", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), Handler.ty, (go.GoType.PointerType Request.ty)] false []))), (go!"github.com/iasakura/wandler.isIdle", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.leave", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty)] false []))), (go!"github.com/iasakura/wandler.read", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.h2.Reader.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.receive", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty, Handler.ty] false [go.bool]))), (go!"github.com/iasakura/wandler.receiveBody", (some (go.signature.Signature [_root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty, (go.GoType.PointerType h2Stream.ty), (go.GoType.PointerType h2Body.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.sendPart", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), (go.GoType.PointerType ResponseWriter.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.take", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.h2.Reader.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.takeBack", (some (go.signature.Signature [(go.GoType.PointerType h2Stream.ty), (go.GoType.PointerType h2Body.ty)] false []))), (go!"github.com/iasakura/wandler.takeBody", (some (go.signature.Signature [(go.GoType.PointerType h2Job.ty), go.uint64] false [go.uint64, go.string]))), (go!"github.com/iasakura/wandler.tick", (some (go.signature.Signature [] false []))), (go!"github.com/iasakura/wandler.wait", (some (go.signature.Signature [] false [])))]
+  ptr_await_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"await" h2Link.await.impl
+  ptr_begin_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"begin" h2Link.begin.impl
   ptr_conclude_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"conclude" h2Link.conclude.impl
   ptr_drain_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"drain" h2Link.drain.impl
+  ptr_endBody_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"endBody" h2Link.endBody.impl
   ptr_fail_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"fail" h2Link.fail.impl
   ptr_flush_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"flush" h2Link.flush.impl
   ptr_frames_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"frames" h2Link.frames.impl
+  ptr_giveBack_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"giveBack" h2Link.giveBack.impl
   ptr_giveUp_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"giveUp" h2Link.giveUp.impl
   ptr_handle_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"handle" h2Link.handle.impl
   ptr_isIdle_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"isIdle" h2Link.isIdle.impl
   ptr_leave_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"leave" h2Link.leave.impl
   ptr_read_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"read" h2Link.read.impl
+  ptr_receive_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"receive" h2Link.receive.impl
+  ptr_receiveBody_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"receiveBody" h2Link.receiveBody.impl
   ptr_sendPart_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"sendPart" h2Link.sendPart.impl
   ptr_take_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"take" h2Link.take.impl
+  ptr_takeBack_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"takeBack" h2Link.takeBack.impl
+  ptr_takeBody_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"takeBody" h2Link.takeBody.impl
   ptr_tick_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"tick" h2Link.tick.impl
   ptr_wait_unfold : MethodUnfold (go.GoType.PointerType h2Link.ty) go!"wait" h2Link.wait.impl
 
@@ -265,6 +288,8 @@ attribute [instance] h2Link.TypeAssumptions.type_repr
   h2Link.TypeAssumptions.set_conn
   h2Link.TypeAssumptions.get_log
   h2Link.TypeAssumptions.set_log
+  h2Link.TypeAssumptions.get_uploads
+  h2Link.TypeAssumptions.set_uploads
   h2Link.TypeAssumptions.get_mu
   h2Link.TypeAssumptions.set_mu
   h2Link.TypeAssumptions.get_dead
@@ -285,18 +310,26 @@ attribute [instance] h2Link.TypeAssumptions.type_repr
   h2Link.TypeAssumptions.set_moved
   h2Link.TypeAssumptions.method_set
   h2Link.TypeAssumptions.ptr_method_set
+  h2Link.TypeAssumptions.ptr_await_unfold
+  h2Link.TypeAssumptions.ptr_begin_unfold
   h2Link.TypeAssumptions.ptr_conclude_unfold
   h2Link.TypeAssumptions.ptr_drain_unfold
+  h2Link.TypeAssumptions.ptr_endBody_unfold
   h2Link.TypeAssumptions.ptr_fail_unfold
   h2Link.TypeAssumptions.ptr_flush_unfold
   h2Link.TypeAssumptions.ptr_frames_unfold
+  h2Link.TypeAssumptions.ptr_giveBack_unfold
   h2Link.TypeAssumptions.ptr_giveUp_unfold
   h2Link.TypeAssumptions.ptr_handle_unfold
   h2Link.TypeAssumptions.ptr_isIdle_unfold
   h2Link.TypeAssumptions.ptr_leave_unfold
   h2Link.TypeAssumptions.ptr_read_unfold
+  h2Link.TypeAssumptions.ptr_receive_unfold
+  h2Link.TypeAssumptions.ptr_receiveBody_unfold
   h2Link.TypeAssumptions.ptr_sendPart_unfold
   h2Link.TypeAssumptions.ptr_take_unfold
+  h2Link.TypeAssumptions.ptr_takeBack_unfold
+  h2Link.TypeAssumptions.ptr_takeBody_unfold
   h2Link.TypeAssumptions.ptr_tick_unfold
   h2Link.TypeAssumptions.ptr_wait_unfold
 
@@ -462,6 +495,89 @@ attribute [instance] h2Conn.TypeAssumptions.type_repr
   h2Conn.TypeAssumptions.ptr_sendable_unfold
   h2Conn.TypeAssumptions.ptr_write_unfold
   h2Conn.TypeAssumptions.ptr_writeData_unfold
+
+class h2Body.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying h2Body.underlying h2Body
+  underlying : go.UnderlyingDirectedEq h2Body.ty h2Body.underlying
+  get_state : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"state") #x (Val #(x.state'))
+  set_state : ∀ (x : h2Body) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"state") (PairV #x #y) (Val #(({ x with state' := y } : h2Body)))
+  get_content : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"content") #x (Val #(x.content'))
+  set_content : ∀ (x : h2Body) (y : GoSlice), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"content") (PairV #x #y) (Val #(({ x with content' := y } : h2Body)))
+  get_total : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"total") #x (Val #(x.total'))
+  set_total : ∀ (x : h2Body) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"total") (PairV #x #y) (Val #(({ x with total' := y } : h2Body)))
+  get_sized : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"sized") #x (Val #(x.sized'))
+  set_sized : ∀ (x : h2Body) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"sized") (PairV #x #y) (Val #(({ x with sized' := y } : h2Body)))
+  get_length : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"length") #x (Val #(x.length'))
+  set_length : ∀ (x : h2Body) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"length") (PairV #x #y) (Val #(({ x with length' := y } : h2Body)))
+  get_taken : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"taken") #x (Val #(x.taken'))
+  set_taken : ∀ (x : h2Body) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"taken") (PairV #x #y) (Val #(({ x with taken' := y } : h2Body)))
+  method_set : go.MethodSetIs h2Body.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Body.ty) [(go!"github.com/iasakura/wandler.verdict", (some (go.signature.Signature [] false [go.uint64])))]
+  ptr_verdict_unfold : MethodUnfold (go.GoType.PointerType h2Body.ty) go!"verdict" h2Body.verdict.impl
+
+attribute [instance] h2Body.TypeAssumptions.type_repr
+  h2Body.TypeAssumptions.underlying
+  h2Body.TypeAssumptions.get_state
+  h2Body.TypeAssumptions.set_state
+  h2Body.TypeAssumptions.get_content
+  h2Body.TypeAssumptions.set_content
+  h2Body.TypeAssumptions.get_total
+  h2Body.TypeAssumptions.set_total
+  h2Body.TypeAssumptions.get_sized
+  h2Body.TypeAssumptions.set_sized
+  h2Body.TypeAssumptions.get_length
+  h2Body.TypeAssumptions.set_length
+  h2Body.TypeAssumptions.get_taken
+  h2Body.TypeAssumptions.set_taken
+  h2Body.TypeAssumptions.method_set
+  h2Body.TypeAssumptions.ptr_method_set
+  h2Body.TypeAssumptions.ptr_verdict_unfold
+
+class arrivingUpload.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying arrivingUpload.underlying arrivingUpload
+  underlying : go.UnderlyingDirectedEq arrivingUpload.ty arrivingUpload.underlying
+  get_h : ∀ (x : arrivingUpload), go.IsGoStepPureDetTagged under (StructFieldGet arrivingUpload.underlying go!"h") #x (Val #(x.h'))
+  set_h : ∀ (x : arrivingUpload) (y : UploadHandler), go.IsGoStepPureDetTagged under (StructFieldSet arrivingUpload.underlying go!"h") (PairV #x #y) (Val #(({ x with h' := y } : arrivingUpload)))
+  get_link : ∀ (x : arrivingUpload), go.IsGoStepPureDetTagged under (StructFieldGet arrivingUpload.underlying go!"link") #x (Val #(x.link'))
+  set_link : ∀ (x : arrivingUpload) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet arrivingUpload.underlying go!"link") (PairV #x #y) (Val #(({ x with link' := y } : arrivingUpload)))
+  get_job : ∀ (x : arrivingUpload), go.IsGoStepPureDetTagged under (StructFieldGet arrivingUpload.underlying go!"job") #x (Val #(x.job'))
+  set_job : ∀ (x : arrivingUpload) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet arrivingUpload.underlying go!"job") (PairV #x #y) (Val #(({ x with job' := y } : arrivingUpload)))
+  get_seconds : ∀ (x : arrivingUpload), go.IsGoStepPureDetTagged under (StructFieldGet arrivingUpload.underlying go!"seconds") #x (Val #(x.seconds'))
+  set_seconds : ∀ (x : arrivingUpload) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet arrivingUpload.underlying go!"seconds") (PairV #x #y) (Val #(({ x with seconds' := y } : arrivingUpload)))
+  method_set : go.MethodSetIs arrivingUpload.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType arrivingUpload.ty) [(go!"ServeHTTP", (some (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty)] false [])))]
+  ptr_ServeHTTP_unfold : MethodUnfold (go.GoType.PointerType arrivingUpload.ty) go!"ServeHTTP" arrivingUpload.ServeHTTP.impl
+
+attribute [instance] arrivingUpload.TypeAssumptions.type_repr
+  arrivingUpload.TypeAssumptions.underlying
+  arrivingUpload.TypeAssumptions.get_h
+  arrivingUpload.TypeAssumptions.set_h
+  arrivingUpload.TypeAssumptions.get_link
+  arrivingUpload.TypeAssumptions.set_link
+  arrivingUpload.TypeAssumptions.get_job
+  arrivingUpload.TypeAssumptions.set_job
+  arrivingUpload.TypeAssumptions.get_seconds
+  arrivingUpload.TypeAssumptions.set_seconds
+  arrivingUpload.TypeAssumptions.method_set
+  arrivingUpload.TypeAssumptions.ptr_method_set
+  arrivingUpload.TypeAssumptions.ptr_ServeHTTP_unfold
+
+class wholeUploads.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying wholeUploads.underlying wholeUploads
+  underlying : go.UnderlyingDirectedEq wholeUploads.ty wholeUploads.underlying
+  get_h : ∀ (x : wholeUploads), go.IsGoStepPureDetTagged under (StructFieldGet wholeUploads.underlying go!"h") #x (Val #(x.h'))
+  set_h : ∀ (x : wholeUploads) (y : UploadHandler), go.IsGoStepPureDetTagged under (StructFieldSet wholeUploads.underlying go!"h") (PairV #x #y) (Val #(({ x with h' := y } : wholeUploads)))
+  method_set : go.MethodSetIs wholeUploads.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType wholeUploads.ty) [(go!"ServeHTTP", (some (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty)] false [])))]
+  ptr_ServeHTTP_unfold : MethodUnfold (go.GoType.PointerType wholeUploads.ty) go!"ServeHTTP" wholeUploads.ServeHTTP.impl
+
+attribute [instance] wholeUploads.TypeAssumptions.type_repr
+  wholeUploads.TypeAssumptions.underlying
+  wholeUploads.TypeAssumptions.get_h
+  wholeUploads.TypeAssumptions.set_h
+  wholeUploads.TypeAssumptions.method_set
+  wholeUploads.TypeAssumptions.ptr_method_set
+  wholeUploads.TypeAssumptions.ptr_ServeHTTP_unfold
 
 class Health.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   type_repr : go.TypeReprUnderlying Health.underlying Health
@@ -883,16 +999,19 @@ class server.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   get_ended : ∀ (x : server), go.IsGoStepPureDetTagged under (StructFieldGet server.underlying go!"ended") #x (Val #(x.ended'))
   set_ended : ∀ (x : server) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet server.underlying go!"ended") (PairV #x #y) (Val #(({ x with ended' := y } : server)))
   method_set : go.MethodSetIs server.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType server.ty) [(go!"github.com/iasakura/wandler.finish", (some (go.signature.Signature [(go.GoType.PointerType conn.ty)] false []))), (go!"github.com/iasakura/wandler.isStopping", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.read", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), go.bool] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.serveAnyConn", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty] false []))), (go!"github.com/iasakura/wandler.serveConn", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty] false []))), (go!"github.com/iasakura/wandler.serveHTTP2", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty, go.string] false []))), (go!"github.com/iasakura/wandler.serveRequests", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty, (go.GoType.PointerType requestReader.ty)] false []))), (go!"github.com/iasakura/wandler.serveUpload", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), UploadHandler.ty, Config.ty, (go.GoType.PointerType requestReader.ty), (go.GoType.PointerType responseStream.ty), (go.GoType.PointerType Request.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.serveUploadConn", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), UploadHandler.ty, Config.ty] false []))), (go!"github.com/iasakura/wandler.setIdle", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), go.bool] false [go.bool]))), (go!"github.com/iasakura/wandler.settle", (some (go.signature.Signature [(go.GoType.PointerType conn.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.start", (some (go.signature.Signature [go.uint64] false [(go.GoType.PointerType conn.ty)]))), (go!"github.com/iasakura/wandler.stop", (some (go.signature.Signature [] false [])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType server.ty) [(go!"github.com/iasakura/wandler.finish", (some (go.signature.Signature [(go.GoType.PointerType conn.ty)] false []))), (go!"github.com/iasakura/wandler.isStopping", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.read", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), go.bool] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.readVersion", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Config.ty] false [go.uint64, go.string]))), (go!"github.com/iasakura/wandler.serveAnyConn", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty] false []))), (go!"github.com/iasakura/wandler.serveAnyUploadConn", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), UploadHandler.ty, Config.ty] false []))), (go!"github.com/iasakura/wandler.serveConn", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty] false []))), (go!"github.com/iasakura/wandler.serveHTTP2", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, UploadHandler.ty, Config.ty, go.string] false []))), (go!"github.com/iasakura/wandler.serveRequests", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty, (go.GoType.PointerType requestReader.ty)] false []))), (go!"github.com/iasakura/wandler.serveUpload", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), UploadHandler.ty, Config.ty, (go.GoType.PointerType requestReader.ty), (go.GoType.PointerType responseStream.ty), (go.GoType.PointerType Request.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.serveUploadConn", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), UploadHandler.ty, Config.ty] false []))), (go!"github.com/iasakura/wandler.serveUploadRequests", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), UploadHandler.ty, Config.ty, (go.GoType.PointerType requestReader.ty)] false []))), (go!"github.com/iasakura/wandler.setIdle", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), go.bool] false [go.bool]))), (go!"github.com/iasakura/wandler.settle", (some (go.signature.Signature [(go.GoType.PointerType conn.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.start", (some (go.signature.Signature [go.uint64] false [(go.GoType.PointerType conn.ty)]))), (go!"github.com/iasakura/wandler.stop", (some (go.signature.Signature [] false [])))]
   ptr_finish_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"finish" server.finish.impl
   ptr_isStopping_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"isStopping" server.isStopping.impl
   ptr_read_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"read" server.read.impl
+  ptr_readVersion_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"readVersion" server.readVersion.impl
   ptr_serveAnyConn_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveAnyConn" server.serveAnyConn.impl
+  ptr_serveAnyUploadConn_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveAnyUploadConn" server.serveAnyUploadConn.impl
   ptr_serveConn_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveConn" server.serveConn.impl
   ptr_serveHTTP2_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveHTTP2" server.serveHTTP2.impl
   ptr_serveRequests_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveRequests" server.serveRequests.impl
   ptr_serveUpload_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveUpload" server.serveUpload.impl
   ptr_serveUploadConn_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveUploadConn" server.serveUploadConn.impl
+  ptr_serveUploadRequests_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveUploadRequests" server.serveUploadRequests.impl
   ptr_setIdle_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"setIdle" server.setIdle.impl
   ptr_settle_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"settle" server.settle.impl
   ptr_start_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"start" server.start.impl
@@ -913,12 +1032,15 @@ attribute [instance] server.TypeAssumptions.type_repr
   server.TypeAssumptions.ptr_finish_unfold
   server.TypeAssumptions.ptr_isStopping_unfold
   server.TypeAssumptions.ptr_read_unfold
+  server.TypeAssumptions.ptr_readVersion_unfold
   server.TypeAssumptions.ptr_serveAnyConn_unfold
+  server.TypeAssumptions.ptr_serveAnyUploadConn_unfold
   server.TypeAssumptions.ptr_serveConn_unfold
   server.TypeAssumptions.ptr_serveHTTP2_unfold
   server.TypeAssumptions.ptr_serveRequests_unfold
   server.TypeAssumptions.ptr_serveUpload_unfold
   server.TypeAssumptions.ptr_serveUploadConn_unfold
+  server.TypeAssumptions.ptr_serveUploadRequests_unfold
   server.TypeAssumptions.ptr_setIdle_unfold
   server.TypeAssumptions.ptr_settle_unfold
   server.TypeAssumptions.ptr_start_unfold
@@ -984,15 +1106,6 @@ attribute [instance] responseStream.TypeAssumptions.type_repr
   responseStream.TypeAssumptions.ptr_sendPart_unfold
   responseStream.TypeAssumptions.ptr_start_unfold
 
-class UploadHandler.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
-  underlying : go.UnderlyingDirectedEq UploadHandler.ty UploadHandler.underlying
-  method_set : go.MethodSetIs UploadHandler.ty [(go!"ServeUpload", (some (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.PointerType Upload.ty)] false [])))]
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType UploadHandler.ty) []
-
-attribute [instance] UploadHandler.TypeAssumptions.underlying
-  UploadHandler.TypeAssumptions.method_set
-  UploadHandler.TypeAssumptions.ptr_method_set
-
 class Upload.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   type_repr : go.TypeReprUnderlying Upload.underlying Upload
   underlying : go.UnderlyingDirectedEq Upload.ty Upload.underlying
@@ -1012,11 +1125,22 @@ class Upload.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   set_writer : ∀ (x : Upload) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"writer") (PairV #x #y) (Val #(({ x with writer' := y } : Upload)))
   get_stream : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"stream") #x (Val #(x.stream'))
   set_stream : ∀ (x : Upload) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"stream") (PairV #x #y) (Val #(({ x with stream' := y } : Upload)))
+  get_overHTTP2 : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"overHTTP2") #x (Val #(x.overHTTP2'))
+  set_overHTTP2 : ∀ (x : Upload) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"overHTTP2") (PairV #x #y) (Val #(({ x with overHTTP2' := y } : Upload)))
+  get_ready : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"ready") #x (Val #(x.ready'))
+  set_ready : ∀ (x : Upload) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"ready") (PairV #x #y) (Val #(({ x with ready' := y } : Upload)))
+  get_flusher : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"flusher") #x (Val #(x.flusher'))
+  set_flusher : ∀ (x : Upload) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"flusher") (PairV #x #y) (Val #(({ x with flusher' := y } : Upload)))
+  get_link : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"link") #x (Val #(x.link'))
+  set_link : ∀ (x : Upload) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"link") (PairV #x #y) (Val #(({ x with link' := y } : Upload)))
+  get_job : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"job") #x (Val #(x.job'))
+  set_job : ∀ (x : Upload) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"job") (PairV #x #y) (Val #(({ x with job' := y } : Upload)))
   method_set : go.MethodSetIs Upload.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Upload.ty) [(go!"Read", (some (go.signature.Signature [] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.drop", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readAll", (some (go.signature.Signature [go.uint64] false [go.string, go.bool, go.bool]))), (go!"github.com/iasakura/wandler.receive", (some (go.signature.Signature [] false [go.string, go.bool])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Upload.ty) [(go!"Read", (some (go.signature.Signature [] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.drop", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readAll", (some (go.signature.Signature [go.uint64] false [go.string, go.bool, go.bool]))), (go!"github.com/iasakura/wandler.readHTTP2", (some (go.signature.Signature [] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.receive", (some (go.signature.Signature [] false [go.string, go.bool])))]
   ptr_Read_unfold : MethodUnfold (go.GoType.PointerType Upload.ty) go!"Read" Upload.Read.impl
   ptr_drop_unfold : MethodUnfold (go.GoType.PointerType Upload.ty) go!"drop" Upload.drop.impl
   ptr_readAll_unfold : MethodUnfold (go.GoType.PointerType Upload.ty) go!"readAll" Upload.readAll.impl
+  ptr_readHTTP2_unfold : MethodUnfold (go.GoType.PointerType Upload.ty) go!"readHTTP2" Upload.readHTTP2.impl
   ptr_receive_unfold : MethodUnfold (go.GoType.PointerType Upload.ty) go!"receive" Upload.receive.impl
 
 attribute [instance] Upload.TypeAssumptions.type_repr
@@ -1037,11 +1161,22 @@ attribute [instance] Upload.TypeAssumptions.type_repr
   Upload.TypeAssumptions.set_writer
   Upload.TypeAssumptions.get_stream
   Upload.TypeAssumptions.set_stream
+  Upload.TypeAssumptions.get_overHTTP2
+  Upload.TypeAssumptions.set_overHTTP2
+  Upload.TypeAssumptions.get_ready
+  Upload.TypeAssumptions.set_ready
+  Upload.TypeAssumptions.get_flusher
+  Upload.TypeAssumptions.set_flusher
+  Upload.TypeAssumptions.get_link
+  Upload.TypeAssumptions.set_link
+  Upload.TypeAssumptions.get_job
+  Upload.TypeAssumptions.set_job
   Upload.TypeAssumptions.method_set
   Upload.TypeAssumptions.ptr_method_set
   Upload.TypeAssumptions.ptr_Read_unfold
   Upload.TypeAssumptions.ptr_drop_unfold
   Upload.TypeAssumptions.ptr_readAll_unfold
+  Upload.TypeAssumptions.ptr_readHTTP2_unfold
   Upload.TypeAssumptions.ptr_receive_unfold
 
 class UploadMux.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
@@ -1210,6 +1345,9 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   h2Job_instance : h2Job.TypeAssumptions
   h2Link_instance : h2Link.TypeAssumptions
   h2Conn_instance : h2Conn.TypeAssumptions
+  h2Body_instance : h2Body.TypeAssumptions
+  arrivingUpload_instance : arrivingUpload.TypeAssumptions
+  wholeUploads_instance : wholeUploads.TypeAssumptions
   Health_instance : Health.TypeAssumptions
   answerReader_instance : answerReader.TypeAssumptions
   AskConfig_instance : AskConfig.TypeAssumptions
@@ -1262,6 +1400,9 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   applySettings_unfold : FuncUnfold applySettings [] applySettings.impl
   readH2Request_unfold : FuncUnfold readH2Request [] readH2Request.impl
   h2Request_unfold : FuncUnfold h2Request [] h2Request.impl
+  h2RequestOf_unfold : FuncUnfold h2RequestOf [] h2RequestOf.impl
+  h2Head_unfold : FuncUnfold h2Head [] h2Head.impl
+  h2Length_unfold : FuncUnfold h2Length [] h2Length.impl
   cutPseudo_unfold : FuncUnfold cutPseudo [] cutPseudo.impl
   isLowerField_unfold : FuncUnfold isLowerField [] isLowerField.impl
   isH2Field_unfold : FuncUnfold isH2Field [] isH2Field.impl
@@ -1275,6 +1416,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   h2ExpectsContinue_unfold : FuncUnfold h2ExpectsContinue [] h2ExpectsContinue.impl
   isH2Trailer_unfold : FuncUnfold isH2Trailer [] isH2Trailer.impl
   h2ResponseFields_unfold : FuncUnfold h2ResponseFields [] h2ResponseFields.impl
+  trailersVerdict_unfold : FuncUnfold trailersVerdict [] trailersVerdict.impl
   NewHealth_unfold : FuncUnfold NewHealth [] NewHealth.impl
   parseAnswerHead_unfold : FuncUnfold parseAnswerHead [] parseAnswerHead.impl
   parseStatusLine_unfold : FuncUnfold parseStatusLine [] parseStatusLine.impl
@@ -1388,6 +1530,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   lowerCase_unfold : FuncUnfold lowerCase [] lowerCase.impl
   versionOf_unfold : FuncUnfold versionOf [] versionOf.impl
   ServeAll_unfold : FuncUnfold ServeAll [] ServeAll.impl
+  ServeAllUploads_unfold : FuncUnfold ServeAllUploads [] ServeAllUploads.impl
   ValidHeader_unfold : FuncUnfold ValidHeader [] ValidHeader.impl
   Serve_unfold : FuncUnfold Serve [] Serve.impl
   callHandler_unfold : FuncUnfold callHandler [] callHandler.impl
@@ -1403,6 +1546,9 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.h2Job_instance
   Assumptions.h2Link_instance
   Assumptions.h2Conn_instance
+  Assumptions.h2Body_instance
+  Assumptions.arrivingUpload_instance
+  Assumptions.wholeUploads_instance
   Assumptions.Health_instance
   Assumptions.answerReader_instance
   Assumptions.AskConfig_instance
@@ -1455,6 +1601,9 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.applySettings_unfold
   Assumptions.readH2Request_unfold
   Assumptions.h2Request_unfold
+  Assumptions.h2RequestOf_unfold
+  Assumptions.h2Head_unfold
+  Assumptions.h2Length_unfold
   Assumptions.cutPseudo_unfold
   Assumptions.isLowerField_unfold
   Assumptions.isH2Field_unfold
@@ -1468,6 +1617,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.h2ExpectsContinue_unfold
   Assumptions.isH2Trailer_unfold
   Assumptions.h2ResponseFields_unfold
+  Assumptions.trailersVerdict_unfold
   Assumptions.NewHealth_unfold
   Assumptions.parseAnswerHead_unfold
   Assumptions.parseStatusLine_unfold
@@ -1581,6 +1731,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.lowerCase_unfold
   Assumptions.versionOf_unfold
   Assumptions.ServeAll_unfold
+  Assumptions.ServeAllUploads_unfold
   Assumptions.ValidHeader_unfold
   Assumptions.Serve_unfold
   Assumptions.callHandler_unfold

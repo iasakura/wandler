@@ -92,6 +92,7 @@ type h2Job struct {
 	stream   uint64   // on which the response goes
 	headOnly bool     // the request is a HEAD request, whose response is sent without its content
 	entry    LogEntry // what startEntry has returned for the request
+	body     *h2Body  // the body of the request, if the handler reads it while it arrives, or nil
 }
 
 // An h2Link is what the goroutines of a connection of HTTP/2 share: the one that reads it, and those
@@ -102,7 +103,10 @@ type h2Link struct {
 	number uint64 // for package tcp
 	conn   *h2Conn
 	log    *h2Log
-	mu     sync.Mutex
+	// uploads is the handler of ServeAllUploads, which is called when the head of a request has arrived
+	// (h2upload.go). It is nil for ServeAll.
+	uploads UploadHandler
+	mu      sync.Mutex
 	// mu protects conn and what follows.
 	//
 	// dead says that nothing is sent on the connection any more: a write has failed, or the server has
@@ -157,7 +161,10 @@ type h2Conn struct {
 //
 // If the server stops, it goes on with the requests that have begun, and ends the connection when there
 // are none. They have config.RequestSeconds together to arrive. Handlers have no limit.
-func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) {
+//
+// uploads is nil, or the handler for the requests whose bodies arrive after their heads. Then h is called for the
+// others only.
+func (s *server) serveHTTP2(c *conn, h Handler, uploads UploadHandler, config Config, received string) {
 	log := newH2Log(config.Log)
 	p := &h2Conn{
 		number:         c.number,
@@ -181,7 +188,7 @@ func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) 
 	}
 	reader := h2.NewReader(config.MaxHead)
 	reader.Add(received)
-	l := &h2Link{server: s, c: c, number: c.number, conn: p, log: log, jobs: make(map[*h2Job]bool)}
+	l := &h2Link{server: s, c: c, number: c.number, conn: p, log: log, uploads: uploads, jobs: make(map[*h2Job]bool)}
 	l.ended = sync.NewCond(&l.mu)
 	l.moved = sync.NewCond(&l.mu)
 	p.moved = l.moved
@@ -226,7 +233,7 @@ func (l *h2Link) frames(reader *h2.Reader, h Handler) {
 			}
 			continue
 		}
-		if !p.receive(frame, l, h) || !p.advance() {
+		if !l.receive(frame, h) || !p.advance() {
 			l.dead = true
 		}
 	}
