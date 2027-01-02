@@ -31,9 +31,6 @@ type h2Body struct {
 	total  uint64
 	sized  bool
 	length uint64
-	// taken is how many octets count for the window of the stream, and are not in content, and the server has
-	// not let the client send as many again.
-	taken uint64
 }
 
 // receive does what a frame of the client demands. Its caller holds l.mu.
@@ -120,7 +117,6 @@ func (l *h2Link) receiveBody(f h2.Frame, st *h2Stream, body *h2Body) bool {
 		return p.reset(st, h2.ProtocolError)
 	}
 	body.content = append(body.content, f.Data...)
-	body.taken = body.taken + f.Padding
 	if f.EndStream {
 		return l.endBody(st, body, body.verdict())
 	}
@@ -174,14 +170,14 @@ func (l *h2Link) takeBack(st *h2Stream, body *h2Body) {
 }
 
 // giveBack lets the client send as much again on st as the handler has taken out of body, if that is enough for a
-// frame.
+// frame. What counts for the window of st is in body, or the handler has taken it, or it was padding.
 func (l *h2Link) giveBack(st *h2Stream, body *h2Body) bool {
-	octets := body.taken
-	if octets < grantAfter {
+	left := uint64(len(body.content))
+	if st.consumed < left+grantAfter {
 		return true
 	}
-	body.taken = 0
-	st.consumed = st.consumed - octets
+	octets := st.consumed - left
+	st.consumed = left
 	return l.conn.grant(st.id, octets)
 }
 
@@ -215,7 +211,6 @@ func (l *h2Link) takeBody(job *h2Job, seconds uint64) (uint64, string) {
 		state = needMore
 		content = string(body.content)
 		body.content = nil
-		body.taken = body.taken + uint64(len(content))
 		if body.state == needMore && !l.dead {
 			st := l.conn.answering(job)
 			if st != nil && !l.giveBack(st, body) {
