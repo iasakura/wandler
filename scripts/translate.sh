@@ -19,5 +19,5 @@ for tool in goose:Code proofgen:GeneratedProof; do
     ./kv/retry ./snapkv ./settings ./secret ./observe ./examples/docs ./examples/docsdb ./examples/docssnap ./examples/ledger \
     ./examples/shop ./examples/stock ./examples/tickets ./cmd/docs ./cmd/docsdb ./cmd/docssnap \
     ./cmd/docstls ./cmd/expiry ./cmd/first ./cmd/gate ./cmd/guard ./cmd/herald ./cmd/ledger ./cmd/news \
-    ./cmd/shop ./cmd/shopv1 ./cmd/stock ./cmd/tickets
+    ./cmd/shop ./cmd/shopv1 ./cmd/stock ./cmd/tickets ./cmd/upload
 done
