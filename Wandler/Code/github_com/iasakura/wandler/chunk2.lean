@@ -7049,9 +7049,10 @@ noncomputable def Upload.drop.impl [GooseExts] [GoGlobalContext] : val :=
     handler that takes less has to count what it reads. config.RequestSeconds is for the head of a request, and
     then for each part of its body that the handler waits for.
 
-    ServeUploads speaks HTTP/1.1 only, as Serve does.
+    ServeUploads speaks HTTP/1.1 only, as Serve does. config.Log hears nothing of a request whose body
+    did not arrive, unless the handler has answered it before.
 
-    go: upload.go:117:6 -/
+    go: upload.go:118:6 -/
 noncomputable def ServeUploads.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "h"
@@ -7114,7 +7115,7 @@ noncomputable def ServeUploads.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- serveUploadConn is serveConn for an UploadHandler.
 
-    go: upload.go:132:18 -/
+    go: upload.go:133:18 -/
 noncomputable def server.serveUploadConn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -7241,7 +7242,7 @@ noncomputable def server.serveUploadConn.impl [GooseExts] [GoGlobalContext] : va
 /-- serveUpload answers the request r, of which reader has read the head. It returns false if no other
     request may follow on c.
 
-    go: upload.go:163:18 -/
+    go: upload.go:164:18 -/
 noncomputable def server.serveUpload.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -7366,20 +7367,12 @@ noncomputable def server.serveUpload.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Val #()))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "state")) (Val cutOff))))
-  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val #false)
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false []))))) (App (Val (GoInstruction (StructFieldRef Config.ty go!"Log"))) (Var "config")))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad LogEntry.ty))) (Var "e"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (Let "$a3" (Val #(W64 0))
-  (Let "$a4" (Val #true)
-  (App (App (App (App (App (App (Val (GoInstruction (FuncResolve conclude []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))))
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)

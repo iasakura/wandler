@@ -113,7 +113,8 @@ func (u *Upload) drop() uint64 {
 // handler that takes less has to count what it reads. config.RequestSeconds is for the head of a request, and
 // then for each part of its body that the handler waits for.
 //
-// ServeUploads speaks HTTP/1.1 only, as Serve does.
+// ServeUploads speaks HTTP/1.1 only, as Serve does. config.Log hears nothing of a request whose body
+// did not arrive, unless the handler has answered it before.
 func ServeUploads(l uint64, h UploadHandler, config Config) {
 	limits := config.withDefaults()
 	s := newServer()
@@ -178,7 +179,6 @@ func (s *server) serveUpload(c *conn, h UploadHandler, config Config, reader *re
 	}
 	state := u.drop()
 	if state == cutOff {
-		conclude(config.Log, e, w.status, 0, true)
 		return false
 	}
 	if state != needMore && state != complete {

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -221,8 +222,7 @@ func TestUploadRefusals(t *testing.T) {
 // for its announced length.
 func TestUploadCut(t *testing.T) {
 	failed := make(chan bool, 1)
-	entries := make(chan wandler.LogEntry, 1)
-	addr, _ := serveUploads(t, func(w *wandler.ResponseWriter, r *wandler.Request, body *wandler.Upload) {
+	addr, stop := serveUploads(t, func(w *wandler.ResponseWriter, r *wandler.Request, body *wandler.Upload) {
 		for {
 			if part, ok := body.Read(); !ok || part == "" {
 				_, again := body.Read()
@@ -230,7 +230,7 @@ func TestUploadCut(t *testing.T) {
 				return
 			}
 		}
-	}, wandler.Config{Log: func(e wandler.LogEntry) { entries <- e }})
+	}, wandler.Config{Log: func(e wandler.LogEntry) { t.Errorf("Log heard %+v", e) }})
 	c, err := net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
@@ -245,8 +245,36 @@ func TestUploadCut(t *testing.T) {
 	if got, err := io.ReadAll(c); err != nil || len(got) != 0 {
 		t.Errorf("the client got %q, %v", got, err)
 	}
-	if e := <-entries; e.Path != "/a" || !e.Cut || e.Bytes != 0 {
-		t.Errorf("Log heard %+v", e)
+	stop()
+}
+
+// Log hears of the requests that got an answer.
+func TestUploadLog(t *testing.T) {
+	entries := make(chan wandler.LogEntry, 10)
+	addr, stop := serveUploads(t, func(w *wandler.ResponseWriter, r *wandler.Request, body *wandler.Upload) {
+		if r.Target != "/no" {
+			gather(w, r, body)
+			return
+		}
+		w.WriteHeader(403)
+		w.Write("no")
+	}, wandler.Config{Log: func(e wandler.LogEntry) { e.Nanos = 0; entries <- e }})
+	talk(t, addr, "POST /a?b HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\n\r\nx"+
+		"POST /no HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nx")
+	talk(t, addr, "POST /a HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n", "x\r\n")
+	stop()
+	close(entries)
+	want := []wandler.LogEntry{
+		{Method: "POST", Path: "/a", Proto: "HTTP/1.1", Status: 200, Bytes: 11},
+		{Method: "POST", Path: "/no", Proto: "HTTP/1.1", Status: 403, Bytes: 2},
+		{Status: 400, Bytes: 12, Refused: true},
+	}
+	var got []wandler.LogEntry
+	for e := range entries {
+		got = append(got, e)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("%+v, not %+v", got, want)
 	}
 }
 
