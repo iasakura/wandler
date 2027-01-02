@@ -646,9 +646,10 @@ whose settings are as it says.
 
 For a program that checks passwords or compares digests with `secret/`, as `cmd/shop`, `cmd/shopv1` and `cmd/booking` do, also:
 that `secret/` does nothing that `Wandler/Secret/Impl.lean` does not allow, which is that `Fits` returns the same
-answer for the same two strings every time, and `Digest` the same digest for the same token. That `Fits` returns
-true for the right password only is in no theorem, nor that two tokens have two digests. The two
-functions are not computed in Lean, and they are no axioms: they are declared with `opaque`, so a theorem holds
+answer for the same two strings every time, `Digest` the same digest for the same token, `Hash` a text that the
+password fits, and `NewToken` 26 letters and digits. That `Fits` returns
+true for the right password only is in no theorem, nor that two tokens have two digests, nor that nobody guesses a
+token. `Fits` and `Digest` are not computed in Lean, and they are no axioms: they are declared with `opaque`, so a theorem holds
 whatever they are. `examples/docs/` and the two examples like it keep passwords and tokens as they are.
 
 For a program that uses TLS, with `tcp.ListenTLS` or `tcp.DialTLS`, also: that Go's `crypto/tls` gives

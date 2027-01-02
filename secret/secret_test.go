@@ -88,17 +88,34 @@ func TestSlots(t *testing.T) {
 	for range cap(slots) {
 		slots <- struct{}{}
 	}
-	done := make(chan bool)
-	go func() { done <- Fits("", "") }()
+	done := make(chan string, 2)
+	go func() { Fits("", ""); done <- "Fits" }()
+	go func() { Hash(""); done <- "Hash" }()
 	select {
-	case <-done:
-		t.Error("Fits does not wait")
-	case <-time.After(100 * time.Millisecond):
+	case name := <-done:
+		t.Errorf("%s does not wait", name)
+	case <-time.After(time.Second):
 	}
 	for range cap(slots) {
 		<-slots
 	}
 	<-done
+	<-done
+}
+
+// The model says that a token has this form.
+func TestNewToken(t *testing.T) {
+	seen := make(map[string]bool)
+	for range 1000 {
+		token := NewToken()
+		if len(token) != 26 || strings.Trim(token, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567") != "" {
+			t.Errorf("the token %q", token)
+		}
+		if seen[token] {
+			t.Errorf("the same token twice: %s", token)
+		}
+		seen[token] = true
+	}
 }
 
 // BenchmarkFits is the time of one call.

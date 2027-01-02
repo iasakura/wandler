@@ -82,7 +82,7 @@ does not hold of programs that run in this way: the models have one database, an
 | Part | What is believed | What looks for errors |
 |---|---|---|
 | `settings/` | `Get` returns the same string for a name each time, until the process ends | `settings/*_test.go` |
-| `secret/` | `Fits` and `Digest` return the same for the same arguments each time. In no theorem: that only the right password fits, and that two tokens have two digests | `secret/*_test.go` |
+| `secret/` | `Fits` and `Digest` return the same for the same arguments each time. A password fits what `Hash` returns for it. `NewToken` returns 26 letters and digits. In no theorem: that only the right password fits, that two tokens have two digests, and that nobody guesses a token | `secret/*_test.go` |
 | `clock/` and Perennial's models of Go's package `time` | The monotonic clock does not go back while the process runs. The date is any number. `no_order_after_lifetime` says itself what it assumes of the clocks | `clock/*_test.go`, `cmd/shop/lifetime_test.go` |
 
 ## Functions that the models say nothing of

@@ -172,7 +172,8 @@ These habits make the proof short. The first one is needed: no rule in the libra
 | a writer and a reader for each row format, side by side | formats in the handlers | they get one lemma: what is written is read |
 | numbers in keys with a fixed count of digits | `"1"`, `"10"`, `"2"` | `kv.List` is in the order of the bytes |
 | `source`, `target`, `stop` | `from`, `to`, `end`, `open`, `at` | these are words of Lean, and the translation keeps the names |
-| `secret.Digest` of a text that was made at random | the text itself in the database | `secret.Hash` has no model: it is for a program of its own, such as `cmd/password` |
+| `secret.NewToken()` for a text that nobody can guess, and `secret.Digest` of it in the database | the text itself in the database | whoever reads the database could use the text |
+| `secret.Hash` of a password, and `secret.Fits` to compare | the password or its `Digest` in the database | a password can be found from its digest by trying |
 
 To find out that there is no row in a range, choose the key so that one row answers the question, and read it in the
 transaction that writes. The bookings of a room have their *end* as the key. They do not overlap, so only the first one
@@ -374,7 +375,7 @@ Most proofs are only this. Write them from the top, with `sorry` at the end, and
 | `kv.Get`, `kv.GetForUpdate` | `StoredApp.wp_Get`, `StoredApp.wp_GetForUpdate` |
 | `kv.List` | `StoredApp.wp_List`. In Lean the function is `kv.List'` |
 | `kv.Put`, `kv.Delete` | `kv.wp_Put`, `kv.wp_Delete` |
-| `secret.Digest(s)`, `secret.Fits(s, p)` | `secret.wp_Digest`, `secret.wp_Fits` |
+| `secret.Digest(s)`, `secret.Fits(s, p)`, `secret.Hash(p)`, `secret.NewToken()` | `secret.wp_Digest`, `secret.wp_Fits`, `secret.wp_Hash`, `secret.wp_NewToken` |
 | `len(s)` of a string | `wp_string_len` |
 | an answer that needs nothing of the database | `StoredApp.take`, with a result that fits every state |
 | all calls `m.Handle(…)` of `New` | `wp_add_routes` |
