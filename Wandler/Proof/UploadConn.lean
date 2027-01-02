@@ -2,14 +2,14 @@
 The functions of package tcp on a connection of a server that reads bodies while they arrive: what
 they do with `uploadInvAt`.
 
-To requests that are complete such a server answers as any other. `Http1Conn.ofUpload` says so: it
+To requests that are complete such a server answers as any other. `UploadSteps.conn` says so: it
 gives the invariant to all that is proved for an `Http1Conn`. `wp_WriteParts_early` is for a request
 that is not complete. `Http1Uploads` is what the proofs need of both, so that they are also about a
 server on whose other connections the clients speak HTTP/2 (`ServeAllUploads`).
 -/
 module
 
-public import Wandler.Framework.StepsUploads
+public import Wandler.Framework.UploadSteps
 public import Wandler.Proof.Conn
 
 @[expose] public section
@@ -65,20 +65,23 @@ theorem wp_upload_Accept (l max : w64) :
     simp only [↓reduceIte]
     iexact Hc
 
+section steps
+variable {limits : Limits} {C : UploadContract GF} (T : UploadSteps limits C)
+
 omit package_sem in
 theorem wp_upload_readOp (c max : w64) (rs ss : Bytes) (Φ : val → IProp GF) :
-    ⊢ uploadInvAt limits γ C -∗ ownUpload limits γ (tcpConn GF c) rs ss -∗
+    ⊢ T.inv -∗ T.own (tcpConn GF c) rs ss -∗
       (∀ (d : GoString) (ok : Bool),
-        (if ok then ownUpload limits γ (tcpConn GF c) (rs ++ d) ss ∗
+        (if ok then T.own (tcpConn GF c) (rs ++ d) ss ∗
             [∗list] k ↦ m ∈ newRequests limits rs d,
               C.toStream.given ⟨tcpConn GF c, (requests limits rs).length + k⟩ m
-          else ownUpload limits γ (tcpConn GF c) rs ss) -∗ Φ (PairV #d #ok)) -∗
+          else T.own (tcpConn GF c) rs ss) -∗ Φ (PairV #d #ok)) -∗
       WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) {{ Φ }} := by
   iintro #Hinv Hc HΦ
   iapply wp_tcpRead
   rw [Std.LawfulSet.diff_empty]
   inext
-  imod upload_recv limits C γ (tcpConn GF c) rs ss $$ Hinv Hc with ⟨%h, Hh, Hdone⟩
+  imod T.recv (tcpConn GF c) rs ss $$ Hinv Hc with ⟨%h, Hh, Hdone⟩
   imodintro
   iexists h
   iframe Hh
@@ -111,22 +114,22 @@ theorem wp_upload_writeOp (c : w64) (rs buf ss a d b : Bytes) (n : Nat) (told : 
     (hr : Renders (questionOf m) v (a ++ d ++ b))
     (hm : (requests limits rs)[n]? = some m) (hbuf : (requests limits buf)[0]? = some m)
     (Φ : val → IProp GF) :
-    ⊢ uploadInvAt limits γ C -∗ ownUpload limits γ (tcpConn GF c) rs (ss ++ a) -∗
+    ⊢ T.inv -∗ T.own (tcpConn GF c) rs (ss ++ a) -∗
       C.toStream.owed ⟨tcpConn GF c, n⟩ v ended m -∗
       (∀ ok : Bool,
-        (if ok then ownUpload limits γ (tcpConn GF c) rs (ss ++ a ++ d) ∗
+        (if ok then T.own (tcpConn GF c) rs (ss ++ a ++ d) ∗
             (⌜b = []⌝ ∨ C.toStream.owed ⟨tcpConn GF c, n⟩ v ended m)
           else True) -∗ Φ #ok) -∗
       WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(d : GoString)))) {{ Φ }} := by
   iintro #Hinv Hc HP HΦ
   iapply wp_tcpWrite c d (fun rest => iprop(∃ before, ⌜d = before ++ rest⌝ ∗
-    ownUpload limits γ (tcpConn GF c) rs (ss ++ (a ++ before)) ∗
+    T.own (tcpConn GF c) rs (ss ++ (a ++ before)) ∗
       (⌜rest ++ b = []⌝ ∨ C.toStream.owed ⟨tcpConn GF c, n⟩ v ended m))) Φ
     $$ [] [Hc HP] [HΦ]
   · iintro !> %d₁ %d₂ %Hd ⟨%before, %Hbefore, Hc, HP⟩ Hlc
     icases HP with (%Hnil | HP)
     · exact absurd (List.append_eq_nil_iff.1 (List.append_eq_nil_iff.1 Hnil).1).1 Hd
-    imod upload_send limits C γ (tcpConn GF c) rs buf ss (a ++ before) d₁ (d₂ ++ b) n told m v ended
+    imod T.send (tcpConn GF c) rs buf ss (a ++ before) d₁ (d₂ ++ b) n told m v ended
       (fun none => last (List.append_eq_nil_iff.1 none).2) hss
       (by rw [Hbefore] at hr; simpa using hr) Hd hm hbuf $$ Hinv Hc HP Hlc with ⟨%h, Hh, Hdone⟩
     imodintro
@@ -160,18 +163,18 @@ theorem wp_upload_writeOp (c : w64) (rs buf ss a d b : Bytes) (n : Nat) (told : 
 
 theorem wp_upload_Write_continue (c : w64) (rs buf ss : Bytes) (n : Nat)
     (hss : Sent limits rs buf ss n false) (expects : Wandler.expectsContinue limits buf = true) :
-    {{ uploadInvAt limits γ C ∗ ownUpload limits γ (tcpConn GF c) rs ss }}
+    {{ T.inv ∗ T.own (tcpConn GF c) rs ss }}
       (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(Wandler.continueResponse : GoString)))
     {{ (ok : Bool), RET #ok;
-        if ok then ownUpload limits γ (tcpConn GF c) rs (ss ++ Wandler.continueResponse)
+        if ok then T.own (tcpConn GF c) rs (ss ++ Wandler.continueResponse)
           else True }} := by
   wp_start as ⟨#Hinv, Hc⟩
   iapply wp_tcpWrite c Wandler.continueResponse (fun rest => iprop(∃ a,
     ⌜Wandler.continueResponse = a ++ rest⌝ ∗
-    ownUpload limits γ (tcpConn GF c) rs (ss ++ a))) Φ $$ [] [Hc] [HΦ]
-  · iintro !> %d₁ %d₂ - ⟨%a, %Ha, Hc⟩ -
-    imod upload_continue limits C γ (tcpConn GF c) rs buf ss a d₁ d₂ n hss expects
-      (by rw [List.append_assoc, ← Ha]) $$ Hinv Hc with ⟨%h, Hh, Hdone⟩
+    T.own (tcpConn GF c) rs (ss ++ a))) Φ $$ [] [Hc] [HΦ]
+  · iintro !> %d₁ %d₂ - ⟨%a, %Ha, Hc⟩ Hlc
+    imod T.sendContinue (tcpConn GF c) rs buf ss a d₁ d₂ n hss expects
+      (by rw [List.append_assoc, ← Ha]) $$ Hinv Hc Hlc with ⟨%h, Hh, Hdone⟩
     imodintro
     iexists h
     iframe Hh
@@ -199,13 +202,13 @@ theorem wp_upload_Write_continue (c : w64) (rs buf ss : Bytes) (n : Nat)
       itrivial
 
 theorem wp_upload_Close (c : w64) :
-    {{ uploadInvAt limits γ C }} (App (Val (@! tcp.Close)) (Val #c))
+    {{ T.inv }} (App (Val (@! tcp.Close)) (Val #c))
     {{ RET #(); (True : IProp GF) }} := by
   wp_start as #Hinv
   iapply wp_tcpClose
   rw [Std.LawfulSet.diff_empty]
   inext
-  imod upload_close limits C γ (tcpConn GF c) $$ Hinv with ⟨%h, Hh, Hdone⟩
+  imod T.close (tcpConn GF c) $$ Hinv with ⟨%h, Hh, Hdone⟩
   imodintro
   iexists h
   iframe Hh
@@ -215,25 +218,20 @@ theorem wp_upload_Close (c : w64) :
   iapply HΦ
   itrivial
 
-/-- A server that keeps `uploadInvAt limits γ C` answers complete requests as any other server of
-HTTP/1.1, for the contract `C.toStream`. -/
-def Http1Conn.ofUpload : Http1Conn limits C.toStream where
-  inv := uploadInvAt limits γ C
-  own c rs ss := ownUpload limits γ (tcpConn GF c) rs ss
+/-- A server that keeps `T.inv` answers complete requests as any other server of HTTP/1.1, for the
+contract `C.toStream`. -/
+def UploadSteps.conn : Http1Conn limits C.toStream where
+  inv := T.inv
+  own c rs ss := T.own (tcpConn GF c) rs ss
   persistent := inferInstance
-  read := wp_upload_readOp limits C γ
+  read := wp_upload_readOp T
   write c rs buf ss a d b n told m v ended last hss hr hm hbuf :=
-    wp_upload_writeOp limits C γ c rs buf ss a d b n told m v ended last hss hr hm hbuf
+    wp_upload_writeOp T c rs buf ss a d b n told m v ended last hss hr hm hbuf
   writeContinue c rs buf ss n hss expects :=
-    wp_upload_Write_continue limits C γ c rs buf ss n hss expects
-  close := wp_upload_Close limits C γ
+    wp_upload_Write_continue T c rs buf ss n hss expects
+  close := wp_upload_Close T
   turn c rs buf ss n told r hss hm :=
-    upload_turn limits C γ (tcpConn GF c) rs buf ss n told r hss hm
-
-theorem Http1Conn.ofUpload_inv : (Http1Conn.ofUpload limits C γ).inv = uploadInvAt limits γ C := rfl
-
-theorem Http1Conn.ofUpload_own (c : w64) (rs ss : Bytes) :
-    (Http1Conn.ofUpload limits C γ).own c rs ss = ownUpload limits γ (tcpConn GF c) rs ss := rfl
+    T.turn (tcpConn GF c) rs buf ss n told r hss hm
 
 /-- `head ++ body ++ tail` is the whole response `v` to the request that is arriving. `n` complete
 requests have arrived before it and were answered, and `r` is what has arrived of it. The handler
@@ -243,20 +241,20 @@ theorem wp_WriteParts_early (c : w64) (rs buf ss : Bytes) (head body tail : GoSt
     (hsent : SentForUploads limits rs buf ss n told) (after : afterMessages limits rs = buf)
     (count : (requests limits rs).length = n) (found : arriving limits buf = some r)
     (begins : seen.Begins r) (hr : Renders (questionOf (.ok r)) v (head ++ body ++ tail)) :
-    {{ uploadInvAt limits γ C ∗ ownUpload limits γ (tcpConn GF c) rs ss ∗
+    {{ T.inv ∗ T.own (tcpConn GF c) rs ss ∗
         C.early ⟨tcpConn GF c, n⟩ seen v }}
       (App (App (App (App (Val (@! tcp.WriteParts)) (Val #c)) (Val #head)) (Val #body)) (Val #tail))
     {{ (ok : Bool), RET #ok; True }} := by
   wp_start as ⟨#Hinv, Hc, HP⟩
   generalize hd : head ++ body ++ tail = d at hr
-  ihave Hc := ownUpload_early $$ Hc
+  ihave Hc := T.own_early _ _ _ $$ Hc
   iapply wp_tcpWrite c d (fun rest => iprop(∃ before, ⌜d = before ++ rest⌝ ∗
-    ownEarly limits γ (tcpConn GF c) rs (ss ++ before) ∗
+    T.ownEarly (tcpConn GF c) rs (ss ++ before) ∗
       (⌜rest = []⌝ ∨ C.early ⟨tcpConn GF c, n⟩ seen v))) Φ $$ [] [Hc HP] [HΦ]
   · iintro !> %d₁ %d₂ %Hd ⟨%before, %Hbefore, Hc, HP⟩ Hlc
     icases HP with (%Hnil | HP)
     · exact absurd (List.append_eq_nil_iff.1 Hnil).1 Hd
-    imod upload_early limits C γ (tcpConn GF c) rs buf ss before d₁ d₂ n told r seen v hsent after
+    imod T.sendEarly (tcpConn GF c) rs buf ss before d₁ d₂ n told r seen v hsent after
       count found begins (by rw [Hbefore] at hr; simpa using hr) Hd $$ Hinv Hc HP Hlc
       with ⟨%h, Hh, Hdone⟩
     imodintro
@@ -281,6 +279,8 @@ theorem wp_WriteParts_early (c : w64) (rs buf ss : Bytes) (head body tail : GoSt
     · iintro %rest -
       iapply HΦ; itrivial
 
+end steps
+
 /-- What a server that reads bodies while they arrive needs of a connection of HTTP/1.1: what every
 server needs, and what it may do when it has answered before the request was complete. -/
 structure Http1Uploads (limits : Limits) (C : UploadContract GF) extends
@@ -302,17 +302,26 @@ structure Http1Uploads (limits : Limits) (C : UploadContract GF) extends
       C.early ⟨tcpConn GF c, n⟩ seen response -∗ £ 1 ={⊤}=∗
         own c rs ss ∗ C.progress ⟨tcpConn GF c, n⟩ r response true
 
+/-- The ghost steps are enough. -/
+def Http1Uploads.ofSteps {limits : Limits} {C : UploadContract GF} (T : UploadSteps limits C) :
+    Http1Uploads limits C where
+  toHttp1Conn := UploadSteps.conn T
+  early := wp_WriteParts_early T
+  decided c := T.decided (tcpConn GF c)
+
 /-- For `ServeUploads`. -/
-def Http1Uploads.ofUpload : Http1Uploads limits C where
-  toHttp1Conn := Http1Conn.ofUpload limits C γ
-  early := wp_WriteParts_early limits C γ
-  decided c := upload_decided limits C γ (tcpConn GF c)
+def Http1Uploads.ofUpload : Http1Uploads limits C := .ofSteps (.ofUpload limits C γ)
 
 theorem Http1Uploads.ofUpload_inv :
     (Http1Uploads.ofUpload limits C γ).inv = uploadInvAt limits γ C := rfl
 
 theorem Http1Uploads.ofUpload_own (c : w64) (rs ss : Bytes) :
     (Http1Uploads.ofUpload limits C γ).own c rs ss = ownUpload limits γ (tcpConn GF c) rs ss := rfl
+
+/-- For the connections of `ServeAllUploads` on which the clients speak HTTP/1.1. -/
+def Http1Uploads.ofAll (limits : Limits) (hpack : H2.Compression) (C : UploadAllContract GF)
+    (γ : GName) (unique : hpack.Unique) : Http1Uploads limits C.toUpload :=
+  .ofSteps (.ofAll limits hpack C γ unique)
 
 end github_com.iasakura.wandler
 

@@ -33,6 +33,7 @@ import Wandler.Http.H2.UploadsKnown
 import Wandler.Http.H2.UploadsLeave
 import Wandler.Http.VersionsUploadsFacts
 import Wandler.Http.VersionsUploadsKnown
+import Wandler.Http.VersionsUploadsHttp1
 import Wandler.Http.VersionsUploadsTests
 import Wandler.Json.Agree
 import Wandler.Json.Automation
@@ -43,6 +44,9 @@ import Wandler.Framework.Order
 import Wandler.Framework.Prod
 import Wandler.Framework.Pure
 import Wandler.Framework.Steps
+import Wandler.Framework.UploadsAll
+import Wandler.Framework.StepsUploadsAll
+import Wandler.Framework.UploadSteps
 import Wandler.App.AskHttp
 import Wandler.App.Jobs
 import Wandler.App.JobFacts
