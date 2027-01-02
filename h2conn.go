@@ -293,7 +293,8 @@ func (l *h2Link) isIdle() bool {
 // for it. It is the goroutine of a handler.
 func (l *h2Link) handle(job *h2Job, h Handler, r *Request) {
 	w := &ResponseWriter{status: 200}
-	if !job.headOnly {
+	// If the body is arriving, parts of the response may leave when the handler has read it (readHTTP2).
+	if !job.headOnly && job.body == nil {
 		w.link = l
 		w.job = job
 	}

@@ -8,7 +8,7 @@ of it has, the server answers the request as it is (`uploadConn_end`). Otherwise
 
 * `uploadBody_alloc`: an entry for a new body.
 * `uploadHalf_more`: more of a body arrives.
-* `uploadConn_hand`, `uploadConn_takeBack`, `uploadConn_end`, `uploadConn_hearWhole`, `uploadConn_taken`.
+* `uploadConn_hand`, `uploadConn_takeBack`, `uploadConn_end`, `uploadConn_hearWhole`.
 -/
 module
 
@@ -32,7 +32,7 @@ variable (bodies : GName)
 /-! ## The ghost state of one body -/
 
 omit [HasExt tcpExt] in
-theorem monoListAuthOwn_halves (name : GName) (l : Bytes) :
+theorem monoListAuthOwn_halves {A : Type} [Pos.Countable A] (name : GName) (l : List A) :
     monoListAuthOwn (GF := GF) name 1 l ⊣⊢
       monoListAuthOwn name (1 : Qp).half l ∗ monoListAuthOwn name (1 : Qp).half l := by
   conv => lhs; rw [← Qp.half_add_half 1]
@@ -48,17 +48,18 @@ theorem uploadBody_alloc (kept : GMap Loc UploadEntry) (at' : Loc) (new : kept !
       uploadHalf e false arrived ∗ uploadHalf e false arrived ∗
       ghostVar e.got 1 ([] : Bytes) ∗ ghostVar e.right 1 () := by
   iintro Hauth
-  imod ghostVar_alloc (GF := GF) false with ⟨%whole, Hwhole⟩
+  imod mono_list_own_alloc (GF := GF) ([] : List Unit) with ⟨%whole, Hwhole, -⟩
   imod mono_list_own_alloc (GF := GF) arrived with ⟨%grown, Harrived, -⟩
   imod ghostVar_alloc (GF := GF) ([] : Bytes) with ⟨%got, Hgot⟩
   imod ghostVar_alloc (GF := GF) () with ⟨%right, Hright⟩
   imod ghost_map_insert_persist at' (⟨stream, request, fields, whole, grown, got, right⟩ : UploadEntry)
     new $$ Hauth with ⟨Hauth, #Hentry⟩
-  icases (ghostVar_split_half whole 1 false).1 $$ Hwhole with ⟨Hwhole, Hwhole'⟩
+  icases (monoListAuthOwn_halves whole []).1 $$ Hwhole with ⟨Hwhole, Hwhole'⟩
   icases (monoListAuthOwn_halves grown arrived).1 $$ Harrived with ⟨Harrived, Harrived'⟩
   imodintro
   iexists ⟨stream, request, fields, whole, grown, got, right⟩
   unfold uploadHalf isUploadBody
+  rw [ite_eq_right (by decide : ¬ false = true)]
   iframe Hauth Hentry Hwhole Hwhole' Harrived Harrived' Hgot Hright
   ipureintro; exact ⟨rfl, rfl, rfl⟩
 
@@ -68,31 +69,51 @@ theorem uploadHalf_agree (e : UploadEntry) (whole whole' : Bool) (arrived arrive
       ⌜whole = whole' ∧ arrived = arrived'⌝ := by
   unfold uploadHalf
   iintro ⟨Hwhole, Harrived⟩ ⟨Hwhole', Harrived'⟩
-  icases ghostVar_agree $$ Hwhole Hwhole' with %same
+  icases monoListAuthOwn_agree $$ Hwhole Hwhole' with %same
   icases monoListAuthOwn_agree $$ Harrived Harrived' with %same'
-  ipureintro; exact ⟨same, same'.2⟩
+  ipureintro
+  refine ⟨?_, same'.2⟩
+  have same := same.2
+  cases whole <;> cases whole' <;> simp at same ⊢
 
 omit [HasExt tcpExt] in
 /-- More of a body arrives, or its end. -/
-theorem uploadHalf_more (e : UploadEntry) (whole after : Bool) (arrived more : Bytes) :
-    ⊢ uploadHalf (GF := GF) e whole arrived -∗ uploadHalf e whole arrived ==∗
-      uploadHalf e after (arrived ++ more) ∗ uploadHalf e after (arrived ++ more) := by
-  unfold uploadHalf
+theorem uploadHalf_more (e : UploadEntry) (whole : Bool) (arrived more : Bytes) :
+    ⊢ uploadHalf (GF := GF) e false arrived -∗ uploadHalf e false arrived ==∗
+      uploadHalf e whole (arrived ++ more) ∗ uploadHalf e whole (arrived ++ more) ∗
+        (⌜whole = true⌝ -∗ isEnded e) := by
+  unfold uploadHalf isEnded
+  rw [ite_eq_right (by decide : ¬ false = true)]
   iintro ⟨Hwhole, Harrived⟩ ⟨Hwhole', Harrived'⟩
-  imod ghostVar_update_halves after $$ Hwhole Hwhole' with ⟨Hwhole, Hwhole'⟩
+  ihave Hall := (monoListAuthOwn_halves e.whole ([] : List Unit)).2 $$ [$Hwhole $Hwhole']
+  imod monoListAuthOwn_update_app (if whole then [()] else []) $$ Hall with ⟨Hall, #Hended⟩
+  rw [List.nil_append]
+  icases (monoListAuthOwn_halves e.whole _).1 $$ Hall with ⟨Hwhole, Hwhole'⟩
   ihave Hall := (monoListAuthOwn_halves e.arrived arrived).2 $$ [$Harrived $Harrived']
   imod monoListAuthOwn_update_app more $$ Hall with ⟨Hall, -⟩
   icases (monoListAuthOwn_halves e.arrived (arrived ++ more)).1 $$ Hall with ⟨Harrived, Harrived'⟩
   imodintro
-  iframe
+  iframe Hwhole Hwhole' Harrived Harrived'
+  iintro %isWhole
+  rw [isWhole, ite_eq_left rfl]
+  iexact Hended
+
+omit [HasExt tcpExt] in
+/-- A body that has ended does not go on. -/
+theorem uploadHalf_ended (e : UploadEntry) (arrived : Bytes) :
+    ⊢ uploadHalf (GF := GF) e false arrived -∗ isEnded e -∗ False := by
+  unfold uploadHalf isEnded
+  iintro ⟨Hwhole, -⟩ Hended
+  icases mono_list_auth_lb_valid $$ Hwhole Hended with %is
+  exact absurd is.2.length_le (by simp)
 
 /-- All of a body has arrived. What the application has queued for the request waits for its handler. -/
 theorem isWhole_alloc (c : Conn) (e : UploadEntry) (body : Bytes) :
-    ⊢ isComplete γ ⟨c, e.stream⟩ (e.far body) -∗ C.queued ⟨c, e.stream⟩ (e.far body) ={⊤}=∗
+    ⊢ isComplete γ ⟨c, e.stream⟩ (e.far body) -∗ isEnded e -∗ C.queued ⟨c, e.stream⟩ (e.far body) ={⊤}=∗
       isWhole C γ c e body := by
-  iintro #Hi Hq
+  iintro #Hi #Hended Hq
   unfold isWhole
-  iframe Hi
+  iframe Hi Hended
   iapply inv_alloc
   inext
   ileft
@@ -311,31 +332,6 @@ theorem uploadConn_hearWhole (c : Conn) (seen : H2.Reading hpack.Table) (octets 
     iframe Hentry' Hhalf' Hstate
     ipureintro; exact ⟨isTag, sameStream, sameRequest, sameFields, isReal⟩
   · ipureintro; exact isRealFar
-
-omit [HasExt tcpExt] in
-/-- After the server has taken a request back, and has both halves of its ghost state, it does not answer it as
-a stand-in. -/
-theorem uploadConn_taken (c : Conn) (seen : H2.Reading hpack.Table) (octets : Bytes)
-    (heard : List (Nat × Except Refusal Request)) (at' : Loc) (e : UploadEntry) (whole : Bool)
-    (isHeard : (e.stream, .ok (e.standIn at')) ∈ heard) :
-    ownUploadConn limits hpack C γ bodies c seen octets heard ∗ isUploadBody bodies at' e ∗
-      ghostVar e.whole 1 whole ⊢ False := by
-  unfold ownUploadConn
-  iintro ⟨⟨%uploading, %uploads, %before, %handed, %kept, Hc, %known, Hgiven, Hkept⟩, #Hentry, Hall⟩
-  obtain ⟨body, isBody, isRequest, -⟩ := known.2.holds _ _ isHeard (H2.standIn_isStandIn _ _ _)
-  icases BigSepM.bigSepM_lookup_acc isBody $$ Hkept with ⟨Hbody, -⟩
-  iunfold ownUploadBody at Hbody
-  iunfold uploadHalf at Hbody
-  icases Hbody with ⟨%loc, %e', %isTag, #Hentry', ⟨Hhalf, -⟩, -⟩
-  obtain ⟨-, -, tag⟩ := H2.standIn_inj isRequest
-  have isLoc : at' = loc := locTag_inj (tag.trans isTag.1)
-  subst isLoc
-  icases isUploadBody_agree bodies at' e e' $$ Hentry Hentry' with %same
-  subst same
-  icases ghostVar_valid_2 $$ Hall Hhalf with %H
-  have : (1 + (1 : Qp).half.val : Rat) ≤ 1 := H.1
-  have := (1 : Qp).half.property
-  grind
 
 end steps
 

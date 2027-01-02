@@ -20,7 +20,7 @@ namespace github_com.iasakura.wandler
     more, the server resets the stream, unless it is over. Its caller holds l.mu, and await gives it up while it
     waits.
 
-    go: h2upload.go:230:18 -/
+    go: h2upload.go:236:18 -/
 noncomputable def h2Link.await.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "job"
@@ -60,21 +60,13 @@ noncomputable def h2Link.await.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Val #()))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals (go.GoType.PointerType h2Stream.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")) (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Stream.ty)))) (Val UntypedNil)))))
-  (Let "$r0" (Val cutOff)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doBreak) (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (App (Val (GoInstruction (StructFieldRef h2Body.ty go!"state"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Body.ty)))) (Var "body"))) (Var "$r0"))))))
+  (App (Val doBreak) (Val #()))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Stream.ty)))) (Pair (Var "st") (Var "$r0")))))))))
   (If (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"dead"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))
-  (Let "$r0" (Val cutOff)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doBreak) (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (App (Val (GoInstruction (StructFieldRef h2Body.ty go!"state"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Body.ty)))) (Var "body"))) (Var "$r0"))))))
+  (App (Val doBreak) (Val #()))
   (App (Val doExecute)
   (Val #()))))))
   (Lam BAnon
@@ -83,9 +75,9 @@ noncomputable def h2Link.await.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "since") (Var "$r0"))))))))))))
   (Val #()))))))
 
-/-- ServeHTTP calls the UploadHandler. Flush sends nothing until it has read the whole body.
+/-- ServeHTTP calls the UploadHandler.
 
-    go: h2upload.go:260:26 -/
+    go: h2upload.go:264:26 -/
 noncomputable def arrivingUpload.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -94,31 +86,21 @@ noncomputable def arrivingUpload.ServeHTTP.impl [GooseExts] [GoGlobalContext] : 
   (Let "a" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType arrivingUpload.ty)))) (Var "a"))
   (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (Var "r"))
   (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
-  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"link"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (Let "flusher" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Link.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType h2Link.ty)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Link.ty)))) (Val UntypedNil))
-  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
   (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
   (Let "$a2" (App (Val (GoInstruction (GoAlloc Upload.ty))) (Let "$v0" (Val #true)
   (Let "$v1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
-  (Let "$v2" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "flusher"))
-  (Let "$v3" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (App (Val (GoInstruction (StructFieldRef arrivingUpload.ty go!"link"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType arrivingUpload.ty)))) (Var "a"))))
-  (Let "$v4" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Job.ty)))) (App (Val (GoInstruction (StructFieldRef arrivingUpload.ty go!"job"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType arrivingUpload.ty)))) (Var "a"))))
-  (Let "$v5" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef arrivingUpload.ty go!"seconds"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType arrivingUpload.ty)))) (Var "a"))))
-  (App (Val (GoInstruction (CompositeLiteral Upload.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"overHTTP2")) (ElementExpression go.bool (Var "$v0"))), (KeyedElement (some (KeyField go!"writer")) (ElementExpression (go.GoType.PointerType ResponseWriter.ty) (Var "$v1"))), (KeyedElement (some (KeyField go!"flusher")) (ElementExpression (go.GoType.PointerType h2Link.ty) (Var "$v2"))), (KeyedElement (some (KeyField go!"link")) (ElementExpression (go.GoType.PointerType h2Link.ty) (Var "$v3"))), (KeyedElement (some (KeyField go!"job")) (ElementExpression (go.GoType.PointerType h2Job.ty) (Var "$v4"))), (KeyedElement (some (KeyField go!"seconds")) (ElementExpression go.uint64 (Var "$v5")))])))))))))
-  (App (App (App (App (Val (GoInstruction (MethodResolve UploadHandler.ty go!"ServeUpload"))) (App (Val (GoInstruction (GoLoad UploadHandler.ty))) (App (Val (GoInstruction (StructFieldRef arrivingUpload.ty go!"h"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType arrivingUpload.ty)))) (Var "a"))))) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Link.ty)))) (Pair (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"link"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Link.ty)))) (Pair (Var "flusher") (Var "$r0")))))))))))
+  (Let "$v2" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (App (Val (GoInstruction (StructFieldRef arrivingUpload.ty go!"link"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType arrivingUpload.ty)))) (Var "a"))))
+  (Let "$v3" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Job.ty)))) (App (Val (GoInstruction (StructFieldRef arrivingUpload.ty go!"job"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType arrivingUpload.ty)))) (Var "a"))))
+  (Let "$v4" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef arrivingUpload.ty go!"seconds"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType arrivingUpload.ty)))) (Var "a"))))
+  (App (Val (GoInstruction (CompositeLiteral Upload.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"overHTTP2")) (ElementExpression go.bool (Var "$v0"))), (KeyedElement (some (KeyField go!"writer")) (ElementExpression (go.GoType.PointerType ResponseWriter.ty) (Var "$v1"))), (KeyedElement (some (KeyField go!"link")) (ElementExpression (go.GoType.PointerType h2Link.ty) (Var "$v2"))), (KeyedElement (some (KeyField go!"job")) (ElementExpression (go.GoType.PointerType h2Job.ty) (Var "$v3"))), (KeyedElement (some (KeyField go!"seconds")) (ElementExpression go.uint64 (Var "$v4")))]))))))))
+  (App (App (App (App (Val (GoInstruction (MethodResolve UploadHandler.ty go!"ServeUpload"))) (App (Val (GoInstruction (GoLoad UploadHandler.ty))) (App (Val (GoInstruction (StructFieldRef arrivingUpload.ty go!"h"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType arrivingUpload.ty)))) (Var "a"))))) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))))
   (Val #())))))
 
 /-- ServeHTTP calls the UploadHandler with the body of r as an Upload.
 
-    go: h2upload.go:272:24 -/
+    go: h2upload.go:274:24 -/
 noncomputable def wholeUploads.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -127,17 +109,10 @@ noncomputable def wholeUploads.ServeHTTP.impl [GooseExts] [GoGlobalContext] : va
   (Let "a" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType wholeUploads.ty)))) (Var "a"))
   (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (Var "r"))
   (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
-  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"link"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (Let "flusher" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Link.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType h2Link.ty)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Link.ty)))) (Val UntypedNil))
-  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (GoAlloc Upload.ty))) (Let "$v0" (Val #true)
-  (Let "$v1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
-  (Let "$v2" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "flusher"))
-  (Let "$v3" (Val complete)
-  (Let "$v4" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
-  (App (Val (GoInstruction (CompositeLiteral Upload.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"overHTTP2")) (ElementExpression go.bool (Var "$v0"))), (KeyedElement (some (KeyField go!"writer")) (ElementExpression (go.GoType.PointerType ResponseWriter.ty) (Var "$v1"))), (KeyedElement (some (KeyField go!"flusher")) (ElementExpression (go.GoType.PointerType h2Link.ty) (Var "$v2"))), (KeyedElement (some (KeyField go!"state")) (ElementExpression go.uint64 (Var "$v3"))), (KeyedElement (some (KeyField go!"ready")) (ElementExpression go.string (Var "$v4")))]))))))))
+  (Let "$v1" (Val complete)
+  (Let "$v2" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (App (Val (GoInstruction (CompositeLiteral Upload.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"overHTTP2")) (ElementExpression go.bool (Var "$v0"))), (KeyedElement (some (KeyField go!"state")) (ElementExpression go.uint64 (Var "$v1"))), (KeyedElement (some (KeyField go!"ready")) (ElementExpression go.string (Var "$v2")))]))))))
   (Let "body" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Upload.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Upload.ty)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val #(go!""))
@@ -150,11 +125,7 @@ noncomputable def wholeUploads.ServeHTTP.impl [GooseExts] [GoGlobalContext] : va
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (App (Val (GoInstruction (StructFieldRef Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))) (Var "$r0"))))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Upload.ty)))) (Pair (Var "body") (Var "$r0")))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Link.ty)))) (Pair (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"link"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Link.ty)))) (Pair (Var "flusher") (Var "$r0")))))))))))
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Upload.ty)))) (Pair (Var "body") (Var "$r0")))))))))))
   (Val #())))))
 
 /-- go: health.go:17:6 -/
@@ -7546,6 +7517,55 @@ noncomputable def requestReader.readLine.impl [GooseExts] [GoGlobalContext] : va
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0")))))))))
   (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.string))) (Var "$res1"))))))))
+
+/-- finish returns request with this body. The bytes after the request are rest.
+
+    go: reader.go:234:26 -/
+noncomputable def requestReader.finish.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "in"
+  (Lam "body"
+  (Lam "rest"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Request.ty)))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "in" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType requestReader.ty)))) (Var "in"))
+  (Let "rest" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType go.byte)))) (Var "rest"))
+  (Let "body" (App (Val (GoInstruction (GoAlloc go.string))) (Var "body"))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"request"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))))
+  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Request.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "body"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType Request.ty)))) (Val UntypedNil))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType go.byte)))) (Val UntypedNil))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "rest"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "rest"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0"))) (Val #(W64 0)))))
+  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType go.byte)))) (Val UntypedNil))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"buf"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"buf"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"request"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (App (Val (GoInstruction (StructFieldRef Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))) (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (Var "r") (Var "$r0")))))))))))
+  (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "$res0")))))))
 
 end github_com.iasakura.wandler
 

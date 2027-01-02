@@ -23,7 +23,7 @@ const tickSeconds uint64 = 10
 // protects it.
 type h2Body struct {
 	// state is needMore while the content arrives, and complete when all of it has. It is cutOff if the
-	// rest will not come.
+	// server has taken the request back from the handler (takeBack).
 	state uint64
 	// content is what has arrived, and the handler has not taken.
 	content []byte
@@ -194,7 +194,10 @@ func (u *Upload) readHTTP2() (string, bool) {
 	if u.state != complete {
 		return "", false
 	}
-	u.writer.link = u.flusher
+	if u.job != nil && !u.job.headOnly {
+		u.writer.link = u.link
+		u.writer.job = u.job
+	}
 	return "", true
 }
 
@@ -217,6 +220,9 @@ func (l *h2Link) takeBody(job *h2Job, seconds uint64) (uint64, string) {
 				l.fail()
 			}
 		}
+	} else if state == needMore {
+		// Nothing more is received on the connection, or the stream is over.
+		state = cutOff
 	}
 	over := l.log.take()
 	l.mu.Unlock()
@@ -231,12 +237,10 @@ func (l *h2Link) await(job *h2Job, body *h2Body, patience uint64) {
 	since := l.ticks
 	for body.state == needMore && len(body.content) == 0 {
 		if l.dead {
-			body.state = cutOff
 			break
 		}
 		st := l.conn.answering(job)
 		if st == nil {
-			body.state = cutOff
 			break
 		}
 		if l.deaf || l.ticks-since > patience {
@@ -256,11 +260,9 @@ type arrivingUpload struct {
 	seconds uint64
 }
 
-// ServeHTTP calls the UploadHandler. Flush sends nothing until it has read the whole body.
+// ServeHTTP calls the UploadHandler.
 func (a *arrivingUpload) ServeHTTP(w *ResponseWriter, r *Request) {
-	flusher := w.link
-	w.link = nil
-	a.h.ServeUpload(w, r, &Upload{overHTTP2: true, writer: w, flusher: flusher, link: a.link, job: a.job, seconds: a.seconds})
+	a.h.ServeUpload(w, r, &Upload{overHTTP2: true, writer: w, link: a.link, job: a.job, seconds: a.seconds})
 }
 
 // A wholeUploads is the Handler for requests over HTTP/2 that have arrived when the handler is called.
@@ -270,9 +272,7 @@ type wholeUploads struct {
 
 // ServeHTTP calls the UploadHandler with the body of r as an Upload.
 func (a *wholeUploads) ServeHTTP(w *ResponseWriter, r *Request) {
-	flusher := w.link
-	w.link = nil
-	body := &Upload{overHTTP2: true, writer: w, flusher: flusher, state: complete, ready: r.Body}
+	body := &Upload{overHTTP2: true, state: complete, ready: r.Body}
 	r.Body = ""
 	a.h.ServeUpload(w, r, body)
 }

@@ -1543,12 +1543,11 @@ structure Upload [GooseExts] where
   stream' : Loc
   overHTTP2' : Bool
   ready' : GoString
-  flusher' : Loc
   link' : Loc
   job' : Loc
 
 noncomputable instance Upload.zero_val [GooseExts] : ZeroVal Upload :=
-  ⟨Upload.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨Upload.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def Upload.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"conn" go.uint64),
@@ -1561,7 +1560,6 @@ noncomputable instance Upload.zero_val [GooseExts] : ZeroVal Upload :=
 (go.field_decl.FieldDecl go!"stream" (go.GoType.PointerType responseStream.ty)),
 (go.field_decl.FieldDecl go!"overHTTP2" go.bool),
 (go.field_decl.FieldDecl go!"ready" go.string),
-(go.field_decl.FieldDecl go!"flusher" (go.GoType.PointerType h2Link.ty)),
 (go.field_decl.FieldDecl go!"link" (go.GoType.PointerType h2Link.ty)),
 (go.field_decl.FieldDecl go!"job" (go.GoType.PointerType h2Job.ty))]
 

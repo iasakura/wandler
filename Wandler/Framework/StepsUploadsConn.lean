@@ -298,7 +298,7 @@ theorem uploadConn_leaves (c : Conn) (uploading : H2.Uploading hpack.Table)
               uploads (H2.partEvents c uploading.reading.state.client uploading.early parts).2 :=
           fun far arrived => knows.leavesWhole (one := ⟨e.stream, .ok (e.standIn at'), response, ended⟩)
             (message := .ok (e.far far)) arrived all notEnded leave last
-        icases Howed with (⟨#Hi, Howed⟩ | ⟨%isEnd, Hright, #Hgot, Howed⟩)
+        icases Howed with (⟨#Hi, #Hended, Howed⟩ | ⟨%isEnd, Hright, #Hgot, Howed⟩)
         · imod ownUploads2_complete limits hpack C γ unique c uploading uploads e.stream (e.far got)
             $$ Hinv Hc Hi with ⟨Hc, %arrived⟩
           imodintro
@@ -319,7 +319,7 @@ theorem uploadConn_leaves (c : Conn) (uploading : H2.Uploading hpack.Table)
           isplitr
           · ipureintro; exact ⟨rfl, rfl⟩
           ileft
-          iframe Hi H
+          iframe Hi Hended H
         · obtain ⟨body, isBody, isRequest, holds⟩ :=
             hears.holds e.stream _ isHeard (H2.standIn_isStandIn _ _ _)
           icases BigSepM.bigSepM_lookup_acc isBody $$ Hkept with ⟨Hbody, Hkept⟩
@@ -345,7 +345,7 @@ theorem uploadConn_leaves (c : Conn) (uploading : H2.Uploading hpack.Table)
             icases lc_succ.1 $$ Hlc with ⟨Hlc1, Hlc2⟩
             imod isWhole_take C γ c e body.arrived $$ Hstate Hright Hlc1 with Hq
             iunfold isWhole at Hstate
-            icases Hstate with ⟨#Hi, #Hinv'⟩
+            icases Hstate with ⟨#Hi, #Hended, #Hinv'⟩
             imod uploadAll_decided limits hpack C γ ⟨c, e.stream⟩ (e.far body.arrived) (e.far got)
               response begins $$ Hinv Hi Hq Howed Hlc2 with Howed
             imodintro
@@ -361,7 +361,7 @@ theorem uploadConn_leaves (c : Conn) (uploading : H2.Uploading hpack.Table)
               · ipureintro; exact ⟨isTag, sameStream, sameRequest, sameFields⟩
               iright
               unfold isWhole
-              iframe Hi Hinv'
+              iframe Hi Hended Hinv'
             unfold leavesUploads
             iright; ileft
             iexists _, .ok (e.far body.arrived)
@@ -379,7 +379,7 @@ theorem uploadConn_leaves (c : Conn) (uploading : H2.Uploading hpack.Table)
             isplitr
             · ipureintro; exact ⟨rfl, rfl⟩
             ileft
-            iframe Hi H
+            iframe Hi Hended H
           | false =>
             have isEarly : uploading.AnswersEarly e.stream ∧
                 ∃ r, arrivedIn uploads ⟨c, e.stream⟩ = some r ∧ (e.far got).Begins r := by

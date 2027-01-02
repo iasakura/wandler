@@ -1020,7 +1020,6 @@ noncomputable instance Upload_typed_pointsto :
     "stream" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"stream" l) v.stream' dq ∗
     "overHTTP2" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"overHTTP2" l) v.overHTTP2' dq ∗
     "ready" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"ready" l) v.ready' dq ∗
-    "flusher" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"flusher" l) v.flusher' dq ∗
     "link" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"link" l) v.link' dq ∗
     "job" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"job" l) v.job' dq ∗
     "_" ∷ True)
@@ -1189,22 +1188,6 @@ noncomputable instance Upload_access_store_ready (l : Loc) (v : github_com.iasak
       (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"ready" l) v.ready' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"ready" l) ready' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with ready' := ready' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance Upload_access_load_flusher (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"flusher" l) v.flusher' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"flusher" l) v.flusher' dq)
-      (typedPointsto l v dq) (typedPointsto l v dq) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance Upload_access_store_flusher (l : Loc) (v : github_com.iasakura.wandler.Upload) (flusher' : Loc) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"flusher" l) v.flusher' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"flusher" l) flusher' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with flusher' := flusher' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

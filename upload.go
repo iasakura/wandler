@@ -7,7 +7,7 @@ import "github.com/iasakura/wandler/tcp"
 // empty: the handler gets the body from body.Read.
 //
 // The response is sent after ServeUpload returns. A handler that has read the whole body may send parts
-// of it before, with w.Flush. Until then Flush sends nothing and returns true.
+// of it before, with w.Flush. While the body is arriving, Flush sends nothing and returns true.
 //
 // The handler may return without having read the whole body, to refuse it: with a 403, or with a 413 when it
 // has read more than it takes. Then the server sends the response at once, and closes the connection,
@@ -35,12 +35,10 @@ type Upload struct {
 	// stream is where writer sends parts of the response, when the whole body was read, or nil.
 	writer *ResponseWriter
 	stream *responseStream
-	// Over HTTP/2 conn and reader are not used. ready is what has arrived and Read has not returned, and
-	// flusher is for writer what stream is over HTTP/1.1. While state is needMore, the rest comes from job.body,
-	// under the lock of link (h2upload.go).
+	// Over HTTP/2 conn and reader are not used. ready is what has arrived and Read has not returned. If job is
+	// not nil, the rest comes from job.body, under the lock of link (h2upload.go).
 	overHTTP2 bool
 	ready     string
-	flusher   *h2Link
 	link      *h2Link
 	job       *h2Job
 }

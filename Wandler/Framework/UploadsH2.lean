@@ -89,10 +89,17 @@ theorem isUploadBody_agree (at' : Loc) (e e' : UploadEntry) :
     ⊢ isUploadBody (GF := GF) bodies at' e -∗ isUploadBody bodies at' e' -∗ ⌜e = e'⌝ :=
   ghostMapElem_agree _ _ _ _ _ _
 
+/-- All of the body of the entry `e` has arrived. The list of `whole` is empty before, and has one element
+after that. -/
+def isEnded (e : UploadEntry) : IProp GF := monoListLbOwn e.whole [()]
+
+instance isEnded_persistent (e : UploadEntry) : Persistent (isEnded (GF := GF) e) := by
+  unfold isEnded; infer_instance
+
 /-- The whole body of the entry `e` has arrived, and it is `body`. Whoever has `right` can take what the
 application has queued for the request. -/
 def isWhole (c : Conn) (e : UploadEntry) (body : Bytes) : IProp GF :=
-  iprop(isComplete γ ⟨c, e.stream⟩ (e.far body) ∗
+  iprop(isComplete γ ⟨c, e.stream⟩ (e.far body) ∗ isEnded e ∗
     inv uploadN iprop(C.queued ⟨c, e.stream⟩ (e.far body) ∨ ghostVar e.right 1 ()))
 
 instance isWhole_persistent (c : Conn) (e : UploadEntry) (body : Bytes) :
@@ -103,7 +110,7 @@ theorem isWhole_take (c : Conn) (e : UploadEntry) (body : Bytes) :
     ⊢ isWhole C γ c e body -∗ ghostVar e.right 1 () -∗ £ 1 ={⊤}=∗
       C.queued ⟨c, e.stream⟩ (e.far body) := by
   unfold isWhole
-  iintro ⟨-, #Hinv⟩ Hright Hlc
+  iintro ⟨-, -, #Hinv⟩ Hright Hlc
   imod inv_acc (E := ⊤) (N := uploadN) (fun _ _ => CoPset.mem_full) $$ Hinv with ⟨H, Hclose⟩
   imod lc_fupd_elim_later $$ Hlc H with H
   icases H with (Hq | Hright')
@@ -121,7 +128,7 @@ theorem isWhole_take (c : Conn) (e : UploadEntry) (body : Bytes) :
 or it gives an early answer after it had read `got`. Then the response is complete. -/
 def answersUpload (i : ReqId) (r : Request) (response : Response) (ended : Bool) : IProp GF :=
   iprop(∃ at' e got, ⌜r = e.standIn at' ∧ i.seq = e.stream⌝ ∗ isUploadBody bodies at' e ∗
-    ((isComplete γ i (e.far got) ∗ C.progress i (e.far got) response ended) ∨
+    ((isComplete γ i (e.far got) ∗ isEnded e ∗ C.progress i (e.far got) response ended) ∨
       (⌜ended = true⌝ ∗ ghostVar e.right 1 () ∗ monoListLbOwn e.arrived got ∗
         C.early i (e.far got) response)))
 
@@ -143,7 +150,8 @@ def uploadParts : PartsContract GF where
 
 /-- One half of the ghost state that says how far the body of the entry `e` has arrived. -/
 def uploadHalf (e : UploadEntry) (whole : Bool) (arrived : Bytes) : IProp GF :=
-  iprop(ghostVar e.whole (1 : Qp).half whole ∗ monoListAuthOwn e.arrived (1 : Qp).half arrived)
+  iprop(monoListAuthOwn e.whole (1 : Qp).half (if whole then [()] else []) ∗
+    monoListAuthOwn e.arrived (1 : Qp).half arrived)
 
 /-- The owner's part of the ghost state of a body. -/
 def ownUploadBody (c : Conn) (stream : Nat) (body : H2.UploadBody) : IProp GF :=

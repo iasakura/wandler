@@ -16,55 +16,6 @@ noncomputable section
 
 namespace github_com.iasakura.wandler
 
-/-- finish returns request with this body. The bytes after the request are rest.
-
-    go: reader.go:234:26 -/
-noncomputable def requestReader.finish.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "in"
-  (Lam "body"
-  (Lam "rest"
-  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Request.ty)))) (Val #())))
-  (Seq (App (Val exceptionDo)
-  (Let "in" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType requestReader.ty)))) (Var "in"))
-  (Let "rest" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType go.byte)))) (Var "rest"))
-  (Let "body" (App (Val (GoInstruction (GoAlloc go.string))) (Var "body"))
-  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"request"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))))
-  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Request.ty)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "body"))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType Request.ty)))) (Val UntypedNil))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType go.byte)))) (Val UntypedNil))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "rest"))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "rest"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0"))) (Val #(W64 0)))))
-  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType go.byte)))) (Val UntypedNil))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"buf"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0")))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"buf"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"request"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (App (Val (GoInstruction (StructFieldRef Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))) (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (Var "r") (Var "$r0")))))))))))
-  (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "$res0")))))))
-
 /-- headEnd finds the first empty line (CRLF CRLF) of buf that starts at i or later.
 
     go: reader.go:247:6 -/
@@ -825,7 +776,7 @@ noncomputable def hexDigits.impl [GooseExts] [GoGlobalContext] : val :=
     handler should return. The server does not send its response: it answers 400 or 413 itself if the
     client is still there.
 
-    go: upload.go:62:18 -/
+    go: upload.go:60:18 -/
 noncomputable def Upload.Read.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "u"
   (Lam BAnon
@@ -956,7 +907,7 @@ noncomputable def Upload.Read.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- receive waits for more of the body. Each call gives the client the time Config.RequestSeconds.
 
-    go: upload.go:93:18 -/
+    go: upload.go:91:18 -/
 noncomputable def Upload.receive.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "u"
   (Lam BAnon
@@ -1012,7 +963,7 @@ noncomputable def Upload.receive.impl [GooseExts] [GoGlobalContext] : val :=
 /-- drop drops what has arrived of the body and the handler has not read. It returns the state, which is
     needMore if the end of the body has not arrived.
 
-    go: upload.go:106:18 -/
+    go: upload.go:104:18 -/
 noncomputable def Upload.drop.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "u"
   (Lam BAnon
@@ -1074,7 +1025,7 @@ noncomputable def Upload.drop.impl [GooseExts] [GoGlobalContext] : val :=
     ServeUploads speaks HTTP/1.1 only, as Serve does. config.Log hears nothing of a request whose body
     did not arrive, unless the handler has answered it before.
 
-    go: upload.go:130:6 -/
+    go: upload.go:128:6 -/
 noncomputable def ServeUploads.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "h"
@@ -1137,7 +1088,7 @@ noncomputable def ServeUploads.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- serveUploadConn is serveConn for an UploadHandler.
 
-    go: upload.go:145:18 -/
+    go: upload.go:143:18 -/
 noncomputable def server.serveUploadConn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -1173,7 +1124,7 @@ noncomputable def server.serveUploadConn.impl [GooseExts] [GoGlobalContext] : va
 
 /-- serveUploadRequests is serveRequests for an UploadHandler.
 
-    go: upload.go:152:18 -/
+    go: upload.go:150:18 -/
 noncomputable def server.serveUploadRequests.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -1282,7 +1233,7 @@ noncomputable def server.serveUploadRequests.impl [GooseExts] [GoGlobalContext] 
 /-- serveUpload answers the request r, of which reader has read the head. It returns false if no other
     request may follow on c.
 
-    go: upload.go:180:18 -/
+    go: upload.go:178:18 -/
 noncomputable def server.serveUpload.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -1465,7 +1416,7 @@ noncomputable def server.serveUpload.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- respond sends the whole response of w to the request of e. It returns false if the client is gone.
 
-    go: upload.go:215:6 -/
+    go: upload.go:213:6 -/
 noncomputable def respond.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "number"
   (Lam "log"
@@ -1534,7 +1485,7 @@ noncomputable def respond.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- refuse answers what is not a request, or is too long, with the status verdict.
 
-    go: upload.go:223:6 -/
+    go: upload.go:221:6 -/
 noncomputable def refuse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "number"
   (Lam "log"
@@ -1603,7 +1554,7 @@ noncomputable def refuse.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- callUpload is callHandler for an UploadHandler.
 
-    go: upload.go:232:6 -/
+    go: upload.go:230:6 -/
 noncomputable def callUpload.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "h"
   (Lam "w"
@@ -1656,7 +1607,7 @@ noncomputable def callUpload.impl [GooseExts] [GoGlobalContext] : val :=
 /-- head reads the head of the next request, as next does. If the verdict is complete, it returns the
     request without its body.
 
-    go: upload.go:249:26 -/
+    go: upload.go:247:26 -/
 noncomputable def requestReader.head.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -1708,7 +1659,7 @@ noncomputable def requestReader.head.impl [GooseExts] [GoGlobalContext] : val :=
     verdict is needMore if more data must arrive first, and complete if this is the end of the body.
     Otherwise it refuses the request.
 
-    go: upload.go:262:26 -/
+    go: upload.go:260:26 -/
 noncomputable def requestReader.part.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -1778,7 +1729,7 @@ noncomputable def requestReader.part.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- cut takes the first n bytes out of buf.
 
-    go: upload.go:278:26 -/
+    go: upload.go:276:26 -/
 noncomputable def requestReader.cut.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam "n"
@@ -1808,7 +1759,7 @@ noncomputable def requestReader.cut.impl [GooseExts] [GoGlobalContext] : val :=
 /-- passes says whether data, which has just arrived, is the next part of the body as it is. Then the
     reader does not get it, and it is not copied.
 
-    go: upload.go:286:26 -/
+    go: upload.go:284:26 -/
 noncomputable def requestReader.passes.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam "data"
@@ -1847,7 +1798,7 @@ noncomputable def requestReader.passes.impl [GooseExts] [GoGlobalContext] : val 
 /-- end is called after the end of the body, before head reads the next request. maxBody is that of
     Config.
 
-    go: upload.go:297:26 -/
+    go: upload.go:295:26 -/
 noncomputable def requestReader.«end».impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam "maxBody"
@@ -1873,7 +1824,7 @@ noncomputable def requestReader.«end».impl [GooseExts] [GoGlobalContext] : val
 
 /-- chunkPart is part for a chunked body.
 
-    go: upload.go:306:26 -/
+    go: upload.go:304:26 -/
 noncomputable def requestReader.chunkPart.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -1936,7 +1887,7 @@ noncomputable def requestReader.chunkPart.impl [GooseExts] [GoGlobalContext] : v
 /-- dataPart is part for the data of a chunk. It drops the CRLF after the chunk together with its last byte.
     So size is not 0 before the CRLF has arrived.
 
-    go: upload.go:321:26 -/
+    go: upload.go:319:26 -/
 noncomputable def requestReader.dataPart.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -2042,7 +1993,7 @@ noncomputable def requestReader.dataPart.impl [GooseExts] [GoGlobalContext] : va
 /-- readTrailers reads the trailer fields of a chunked body, and the empty line after them. It checks
     the fields and drops them.
 
-    go: upload.go:347:26 -/
+    go: upload.go:345:26 -/
 noncomputable def requestReader.readTrailers.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon

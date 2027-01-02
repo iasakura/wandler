@@ -1125,8 +1125,6 @@ class Upload.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   set_overHTTP2 : ∀ (x : Upload) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"overHTTP2") (PairV #x #y) (Val #(({ x with overHTTP2' := y } : Upload)))
   get_ready : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"ready") #x (Val #(x.ready'))
   set_ready : ∀ (x : Upload) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"ready") (PairV #x #y) (Val #(({ x with ready' := y } : Upload)))
-  get_flusher : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"flusher") #x (Val #(x.flusher'))
-  set_flusher : ∀ (x : Upload) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"flusher") (PairV #x #y) (Val #(({ x with flusher' := y } : Upload)))
   get_link : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"link") #x (Val #(x.link'))
   set_link : ∀ (x : Upload) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"link") (PairV #x #y) (Val #(({ x with link' := y } : Upload)))
   get_job : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"job") #x (Val #(x.job'))
@@ -1161,8 +1159,6 @@ attribute [instance] Upload.TypeAssumptions.type_repr
   Upload.TypeAssumptions.set_overHTTP2
   Upload.TypeAssumptions.get_ready
   Upload.TypeAssumptions.set_ready
-  Upload.TypeAssumptions.get_flusher
-  Upload.TypeAssumptions.set_flusher
   Upload.TypeAssumptions.get_link
   Upload.TypeAssumptions.set_link
   Upload.TypeAssumptions.get_job
