@@ -97,6 +97,7 @@ theorem ownBodies_new (limits : Limits) (conn : Conn) (at' : Loc) (b : h2Body) (
       arriving := fun _ => rfl
       complete := fun is => absurd (isOpen.symm.trans is) (by decide)
       taken := fun _ => rfl
+      cut := fun is => absurd (isOpen.symm.trans is) (by decide)
       prefix' := List.nil_prefix } isOpen
   iframe
 

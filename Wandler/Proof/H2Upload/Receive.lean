@@ -396,6 +396,7 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
         (v := { b with state' := W64 2, total' := b.total' + W64 (data.length : Int), content' })
         (arrived := arrived ++ data) (got := got) (content := content ++ data)
         { right with
+          cut := fun is => absurd (show W64 2 = W64 1 from is) (by decide)
           total := fun _ => isTotal'
           fits := moreFits
           state := .inr (.inr rfl)
@@ -459,6 +460,7 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
         (v := { b with total' := b.total' + W64 (data.length : Int), content' })
         (arrived := arrived ++ data) (got := got) (content := content ++ data)
         { right with
+          cut := fun is => absurd (isOpen.symm.trans is) (by decide)
           total := fun _ => isTotal'
           fits := moreFits
           taken := fun _ => isNow
@@ -664,7 +666,8 @@ theorem wp_h2Link_receiveTrailers (mu : internal.sync.LockNames)
         state := .inr (.inr rfl)
         arriving := fun is => absurd (show W64 2 = W64 0 from is) (by decide)
         complete := fun _ => rfl
-        taken := fun _ => right.taken (by rw [isOpen]; decide) } rfl
+        taken := fun _ => right.taken (by rw [isOpen]; decide)
+        cut := fun is => absurd (show W64 2 = W64 1 from is) (by decide) } rfl
     iframe Hbody Hcontent Hcap Hhalf Hgot Hwhole
   simp only [↓reduceIte]
   iapply ownServed_put config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p st rest

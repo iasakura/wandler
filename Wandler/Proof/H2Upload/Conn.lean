@@ -45,6 +45,7 @@ structure BodyIs (e : UploadEntry) (v : h2Body) (whole : Bool) (arrived got cont
   complete : v.state' = W64 2 → whole = true
   /-- Until the handler is cut off, it gets all that has arrived. -/
   taken : v.state' ≠ W64 1 → arrived = got ++ content
+  cut : v.state' = W64 1 → content = []
   prefix' : got <+: arrived
 
 /-- The `h2Body` at `at'` has the body of the entry `e`. If the server has taken the request back, the
@@ -101,7 +102,8 @@ theorem ownBody_taken {at' : Loc} {e : UploadEntry} {v : h2Body} {arrived got co
         state := .inr (.inl rfl)
         arriving := fun is => absurd (show W64 1 = W64 0 from is) (by decide)
         complete := fun is => absurd (show W64 1 = W64 2 from is) (by decide)
-        taken := fun is => absurd rfl is }
+        taken := fun is => absurd rfl is
+        cut := fun _ => rfl }
 
 /-- A body that has arrived. -/
 theorem ownBody_whole {at' : Loc} {e : UploadEntry} {v : h2Body} {arrived got content : Bytes}
