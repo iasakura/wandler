@@ -150,7 +150,8 @@ lake env lean --run Tools/Reading.lean Wandler.Rooms.no_double_booking
 ```
 
 It takes several theorems too. For the theorems about clients in the files `Wandler/Examples/…Guarantees.lean` of one
-application, the list has about 1,900 to 2,500 lines, and 4,100 for the shop. All of Wandler is about 150,000 lines
+application, the list has about 1,900 to 2,500 lines, and 4,100 for the shop. It has 4,100 for `cmd/counts` too, as its
+clients may speak HTTP/2: 2,000 of these lines are about that. All of Wandler is about 150,000 lines
 without the translated Go code. Most of the list is the same for every application: the grammar of HTTP messages (`Wandler/Http`), JSON
 (`Wandler/Json`), and the models of the network and of the database (`Wandler/Net`, `Wandler/Kv`,
 `Wandler/TrustedCode`). Only 100 to 500 lines, and 1,200 for the shop, are about the application itself
