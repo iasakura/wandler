@@ -66,6 +66,9 @@ noncomputable def Body [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Respond [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/json.Respond"
 
+noncomputable def RespondError [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/json.RespondError"
+
 noncomputable def formatInt [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/json.formatInt"
 
@@ -92,6 +95,9 @@ noncomputable def Int' [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def Array [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/json.Array"
+
+noncomputable def ArrayOf [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/json.ArrayOf"
 
 noncomputable def Object [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/json.Object"
@@ -258,6 +264,28 @@ noncomputable def Respond.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))))))
+  (Val #())))))
+
+/-- RespondError answers with the status and {"error": message}.
+
+    go: http.go:24:6 -/
+noncomputable def RespondError.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "w"
+  (Lam "status"
+  (Lam "message"
+  (Seq (App (Val exceptionDo)
+  (Let "message" (App (Val (GoInstruction (GoAlloc go.string))) (Var "message"))
+  (Let "status" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "status"))
+  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
+  (Let "$a2" (Let "$a0" (Let "$v0" (Val #(go!"error"))
+  (Let "$v1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "message"))
+  (App (App (Val (GoInstruction (FuncResolve String []))) (Val #())) (Var "$a0")))
+  (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType Member.ty)))) (LiteralValue [(KeyedElement none (ElementLiteralValue [(KeyedElement (some (KeyField go!"Name")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"Value")) (ElementExpression Value.ty (Var "$v1")))]))]))))
+  (App (App (Val (GoInstruction (FuncResolve Object []))) (Val #())) (Var "$a0")))
+  (App (App (App (App (Val (GoInstruction (FuncResolve Respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))))
   (Val #())))))
 
 /-- formatInt writes n in decimal.
@@ -560,10 +588,50 @@ noncomputable def Array.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore Value.ty))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad Value.ty))) (Var "$res0")))))
 
+/-- ArrayOf returns the array of element(0), element(1), and so on, with length elements.
+
+    	json.ArrayOf(uint64(len(names)), func(i uint64) json.Value { return json.String(names[i]) })
+
+    go: json.go:78:6 -/
+noncomputable def ArrayOf.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "length"
+  (Lam "element"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "element" (App (Val (GoInstruction (GoAlloc (go.GoType.FunctionType (go.signature.Signature [go.uint64] false [Value.ty]))))) (Var "element"))
+  (Let "length" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "length"))
+  (Let "elements" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Value.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Value.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Value.ty)))) (Var "elements"))
+  (App (App (Val (GoInstruction (FuncResolve Array []))) (Val #())) (Var "$a0")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore Value.ty))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (Let "$r0" (Val #(W64 0))
+  (Let "i" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (App (Val doFor) (Lam BAnon
+  (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "length")))))) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Value.ty)))) (Var "elements"))
+  (Let "$a1" (Let "$sl0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i"))
+  (App (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [go.uint64] false [Value.ty]))))) (Var "element")) (Var "$a0")))
+  (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType Value.ty)))) (LiteralValue [(KeyedElement none (ElementExpression Value.ty (Var "$sl0")))])))
+  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType Value.ty)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Value.ty)))) (Pair (Var "elements") (Var "$r0")))))))
+  (Lam BAnon
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (Val #(W64 1)))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))))
+  (App (Val (GoInstruction (GoLoad Value.ty))) (Var "$res0"))))))
+
 /-- Object returns an object. The names should differ: Parse refuses an object that has a name twice. The
     caller must not change members after this.
 
-    go: json.go:77:6 -/
+    go: json.go:88:6 -/
 noncomputable def Object.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "members"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
@@ -582,7 +650,7 @@ noncomputable def Object.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- IsNull says whether v is null.
 
-    go: json.go:82:16 -/
+    go: json.go:93:16 -/
 noncomputable def Value.IsNull.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -599,7 +667,7 @@ noncomputable def Value.IsNull.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- AsBool returns the boolean v. It returns false as the second result if v is not a boolean.
 
-    go: json.go:87:16 -/
+    go: json.go:98:16 -/
 noncomputable def Value.AsBool.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -624,7 +692,7 @@ noncomputable def Value.AsBool.impl [GooseExts] [GoGlobalContext] : val :=
     The result is a copy. A Value that Parse returns keeps the whole text in memory, and the result does
     not.
 
-    go: json.go:95:16 -/
+    go: json.go:106:16 -/
 noncomputable def Value.AsString.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -662,7 +730,7 @@ noncomputable def Value.AsString.impl [GooseExts] [GoGlobalContext] : val :=
 /-- AsInt returns the integer v. It returns false if v is not a number, if the number is written with a
     fraction or an exponent, such as 1.0 or 1e3, and if it does not fit into an int64.
 
-    go: json.go:104:16 -/
+    go: json.go:115:16 -/
 noncomputable def Value.AsInt.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -703,7 +771,7 @@ noncomputable def Value.AsInt.impl [GooseExts] [GoGlobalContext] : val :=
 /-- AsNumber returns the number v as it is written in JSON, such as "-1.50e3". It returns false if v is
     not a number.
 
-    go: json.go:113:16 -/
+    go: json.go:124:16 -/
 noncomputable def Value.AsNumber.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -741,7 +809,7 @@ noncomputable def Value.AsNumber.impl [GooseExts] [GoGlobalContext] : val :=
 /-- AsArray returns the elements of the array v. It returns false if v is not an array. The caller must
     not change them.
 
-    go: json.go:122:16 -/
+    go: json.go:133:16 -/
 noncomputable def Value.AsArray.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -778,7 +846,7 @@ noncomputable def Value.AsArray.impl [GooseExts] [GoGlobalContext] : val :=
 /-- AsObject returns the members of the object v, in the order of the text. It returns false if v is not
     an object. The caller must not change them.
 
-    go: json.go:131:16 -/
+    go: json.go:142:16 -/
 noncomputable def Value.AsObject.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam BAnon
@@ -815,7 +883,7 @@ noncomputable def Value.AsObject.impl [GooseExts] [GoGlobalContext] : val :=
 /-- Lookup returns the value of the member of v with this name. It returns false if v is not an object, or
     has no such member.
 
-    go: json.go:140:16 -/
+    go: json.go:151:16 -/
 noncomputable def Value.Lookup.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam "name"
@@ -878,7 +946,7 @@ noncomputable def Value.Lookup.impl [GooseExts] [GoGlobalContext] : val :=
 /-- Get is Lookup, with null for a value that is not there. So v.Get("a").Get("b").AsString() is a string
     only if all of it is there.
 
-    go: json.go:154:16 -/
+    go: json.go:165:16 -/
 noncomputable def Value.Get.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam "name"
@@ -907,7 +975,7 @@ noncomputable def Value.Get.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore Value.ty))) (Pair (Var "member") (Var "$r0"))))))))))))))
   (App (Val (GoInstruction (GoLoad Value.ty))) (Var "$res0"))))))
 
-/-- go: json.go:159:6 -/
+/-- go: json.go:170:6 -/
 noncomputable def clone.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -3774,6 +3842,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Member_instance : Member.TypeAssumptions
   Body_unfold : FuncUnfold Body [] Body.impl
   Respond_unfold : FuncUnfold Respond [] Respond.impl
+  RespondError_unfold : FuncUnfold RespondError [] RespondError.impl
   formatInt_unfold : FuncUnfold formatInt [] formatInt.impl
   formatUint_unfold : FuncUnfold formatUint [] formatUint.impl
   parseInt_unfold : FuncUnfold parseInt [] parseInt.impl
@@ -3783,6 +3852,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   String_unfold : FuncUnfold String [] String.impl
   Int_unfold : FuncUnfold Int' [] Int.impl
   Array_unfold : FuncUnfold Array [] Array.impl
+  ArrayOf_unfold : FuncUnfold ArrayOf [] ArrayOf.impl
   Object_unfold : FuncUnfold Object [] Object.impl
   clone_unfold : FuncUnfold clone [] clone.impl
   Parse_unfold : FuncUnfold Parse [] Parse.impl
@@ -3823,6 +3893,7 @@ attribute [instance] Assumptions.Value_instance
   Assumptions.Member_instance
   Assumptions.Body_unfold
   Assumptions.Respond_unfold
+  Assumptions.RespondError_unfold
   Assumptions.formatInt_unfold
   Assumptions.formatUint_unfold
   Assumptions.parseInt_unfold
@@ -3832,6 +3903,7 @@ attribute [instance] Assumptions.Value_instance
   Assumptions.String_unfold
   Assumptions.Int_unfold
   Assumptions.Array_unfold
+  Assumptions.ArrayOf_unfold
   Assumptions.Object_unfold
   Assumptions.clone_unfold
   Assumptions.Parse_unfold
