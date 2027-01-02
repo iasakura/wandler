@@ -294,4 +294,48 @@ theorem Uploading.Knows.leavesEarly {uploading : Uploading Table} {uploads : Lis
   obtain ⟨lefts, events, may, last⟩ := (knows.leaves all notEnded leave).2 early
   exact ⟨lefts, events, may, knows.not_arrived early, ⟨r, arrived, begins⟩, last.1⟩
 
+/-- The parts that may leave next of the response on `stream` are all of that stream. -/
+theorem parts_of_mayLeave {stream : Nat} {response : Response} (parts : List (Nat × Part)) :
+    ∀ {events : List StreamEvent},
+      MayLeave events ⟨c, stream⟩ response (parts.map (partEvent c)) →
+      ∀ part ∈ parts, part.1 = stream := by
+  induction parts with
+  | nil => exact fun _ _ mem => by cases mem
+  | cons part parts ih =>
+    intro events leave other mem
+    obtain ⟨its, part⟩ := part
+    have here : its = stream ∧ ∀ one ∈ parts, one.1 = stream := by
+      cases part with
+      | head status fields =>
+        obtain ⟨next, more⟩ := leave
+        refine ⟨?_, ih more⟩
+        generalize isPart : partEvent c (its, .head status fields) = event at next
+        cases next with
+        | head => cases isPart; rfl
+        | data => cases isPart
+      | data content =>
+        obtain ⟨next, more⟩ := leave
+        refine ⟨?_, ih more⟩
+        generalize isPart : partEvent c (its, .data content) = event at next
+        cases next with
+        | head => cases isPart
+        | data => cases isPart; rfl
+      | ended v =>
+        obtain ⟨same, -, none⟩ := leave
+        cases same
+        rw [List.map_eq_nil_iff.1 none]
+        exact ⟨rfl, nofun⟩
+    rcases List.mem_cons.1 mem with rfl | mem
+    · exact here.1
+    · exact here.2 other mem
+
+theorem Uploading.Knows.parts_of {uploading : Uploading Table} {uploads : List UploadEvent}
+    (knows : uploading.Knows limits c uploads) {stream : Nat} {response : Response}
+    {parts : List (Nat × Part)}
+    (leave : MayLeaveAfter c stream (uploading.reading.state.server.responses stream) response parts) :
+    ∀ part ∈ parts, part.1 = stream := by
+  by_cases isEarly : uploading.early stream = none
+  · exact parts_of_mayLeave parts (leave _ (knows.parts stream isEarly))
+  · exact parts_of_mayLeave parts (leave _ ((knows.early stream isEarly).shows _))
+
 end Wandler.H2
