@@ -176,10 +176,11 @@ The example `examples/booktable` is `examples/booking` with its data in package 
 new booking reads the database 3 times in both, and a repeated booking and a cancellation 2 times where the first
 version reads 4 times: a row has all columns of a booking, where the first version has three tables for them.
 
-Lines of proof. The example has more lines of Lean than the first version, 2138 against 1652, and not fewer.
+Lines of proof. The example has more lines of Lean than the first version, 1998 against 1652, and not fewer.
 [writing-an-app.md](writing-an-app.md#with-package-kvrows) has the counts and the reasons. The formats of rows and
-their proofs are gone. In their place the application says how the rows of a state change with each write, and about
-250 lines of what it proves now are general and belong in the library.
+their proofs are gone. In their place the application says how the rows of a state change with each write, and its
+Go functions make and read rows of several values. What it proved at first and that was not about bookings, 140
+lines, is in the library now (`Wandler/Kv/RowsKit.lean`, `Wandler/Proof/RowsKit.lean`).
 
 Storage. A row is in the table and once more in each index. An application that kept a second table by hand had the
 same.
@@ -248,9 +249,10 @@ are left under it.
 
 ## What is left
 
-* What `examples/booktable` had to prove and that is not about bookings: the rules for `row[i].Text` and
-  `row[i].Number`, a row with one value changed, keys of two parts, a page of rows as a page of the model, and the
-  rules in the words of `StoredApp`. They are in its files, and should move to the library.
+* An application on `kv/rows` still has more lines of proof than one on `kv`. What could make it shorter: a rule for
+  a function that makes a row of given values, so that each is not proved by hand, a lemma for the rows of a state
+  after a write where the rows are a `map` over the state, and `Rows.Table.Holds.page` in the form of
+  `Rows.Table.Holds.pageBy_items`.
 * The key is one column of text. A table for each parent, such as the entries of an account, is written as a key
   `PARENT/CHILD` with an index on the parent, as `calendar` in `examples/booktable`. A key of several columns, and a
   key that is a number, would make that direct.

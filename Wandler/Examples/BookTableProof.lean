@@ -125,13 +125,6 @@ theorem isServer_open (s : Loc) :
   iexists server
   iframe #
 
-/-- The two parts of `inDatabase`, which the rules of package `kv/rows` ask for. -/
-theorem stored_open :
-    BookTable.stored.inDatabase (GF := GF) names ⊢
-      BookTable.stored.app.isApp names ∗ BookTable.stored.app.inDatabase names BookTable.Stores := by
-  unfold StoredApp.inDatabase
-  exact .rfl
-
 /-! ## Errors -/
 
 theorem wp_unavailable (w : Loc) :
@@ -255,12 +248,11 @@ theorem wp_enter (s : Loc) (t : w64) (wanted : Rooms.Made) (valid : wanted.Valid
   wp_start as ⟨#Hserver, Ht⟩
   ihave ⟨%server, #Hpkg, #Hs, #Hstop, #Hhealth, #Hbookings, #Hcalendar, #Hdb⟩ := isServer_open names s $$ Hserver
   iStructNamed Hs
-  ihave ⟨#Happ, #Hstored⟩ := stored_open names $$ Hdb
   wp_auto
   wp_apply BookTable.stored.wp_GetForUpdate names t _ wanted.room {} $$ [$Hdb $Ht] as %locked Ht
   wp_apply wp_bookingKey
-  wp_apply kv.rows.wp_Get BookTable.stored.app names BookTable.Stores t _ BookTable.bookingsTable _ _
-    $$ [$Hstored $Happ $Hbookings $Ht] as %seen %old ⟨Hold, Ht⟩
+  wp_apply kv.rows.wp_Get_stored BookTable.stored names t _ BookTable.bookingsTable _ _
+    $$ [$Hdb $Hbookings $Ht] as %seen %old ⟨Hold, Ht⟩
   cases isUsed : seen.join with
   | some text =>
     rw [Option.isSome_some, Option.getD_some]
@@ -274,7 +266,7 @@ theorem wp_enter (s : Loc) (t : w64) (wanted : Rooms.Made) (valid : wanted.Valid
     unfold BookTable.usedResult at used
     generalize BookTable.bookingsTable.rowOf (BookTable.bookingKey wanted.room wanted.booking.id) text = row
       at fits long used ⊢
-    have small := BookTable.numberAt_lt fits
+    have small := Rows.numberAt_lt fits
     ihave %oldLen := ownSlice_len $$ Hold
     rw [List.length_map, long] at oldLen
     wp_apply wp_isSame old row _ wanted (by omega) ⟨small 3, small 4⟩ ⟨by omega, by omega⟩ $$ [$Hold] as Hold
@@ -290,16 +282,16 @@ theorem wp_enter (s : Loc) (t : w64) (wanted : Rooms.Made) (valid : wanted.Valid
     rw [decide_eq_true same]
     wp_auto
     rw [ite_eq_left (by word)]
-    wp_apply wp_row_number old 7 row _ (by omega) $$ [$Hold] as Hold
-    by_cases stands : BookTable.numberAt row 7 = 0
+    wp_apply kv.rows.wp_row_number old 7 row _ (by omega) $$ [$Hold] as Hold
+    by_cases stands : Rows.numberAt row 7 = 0
     case neg =>
       rw [ite_eq_right stands] at used
-      wp_if (fun zero : W64 (BookTable.numberAt row 7 : Int) = W64 0 => stands (by have := small 7; word))
+      wp_if (fun zero : W64 (Rows.numberAt row 7 : Int) = W64 0 => stands (by have := small 7; word))
       iapply HΦ $$ %(W64 3)
       iframe Ht
       ipureintro; exact ⟨_, rfl, by simp, used⟩
     rw [ite_eq_left stands] at used
-    wp_if (show W64 (BookTable.numberAt row 7 : Int) = W64 0 by rw [stands]; rfl)
+    wp_if (show W64 (Rows.numberAt row 7 : Int) = W64 0 by rw [stands]; rfl)
     iapply HΦ $$ %(W64 1)
     iframe Ht
     ipureintro; exact ⟨_, rfl, by simp, used⟩
@@ -309,9 +301,9 @@ theorem wp_enter (s : Loc) (t : w64) (wanted : Rooms.Made) (valid : wanted.Valid
   wp_apply kv.rows.wp_Text
   wp_apply wp_calendarKey wanted.room (W64 (wanted.booking.start : Int)) (by unfold Rooms.maxTime; word)
   rw [show uint.nat (W64 (wanted.booking.start : Int)) = wanted.booking.start by word]
-  wp_apply kv.rows.wp_ListBy BookTable.stored.app names BookTable.Stores t _ BookTable.calendarTable 1
+  wp_apply kv.rows.wp_ListBy_stored BookTable.stored names t _ BookTable.calendarTable 1
     (.text wanted.room) (c := ⟨ascii "room", .text⟩) rfl rfl _ (W64 1) _
-    $$ [$Hstored $Happ $Hcalendar $Ht] as %next %rows ⟨%atMost, Hrows, Ht⟩
+    $$ [$Hdb $Hcalendar $Ht] as %next %rows ⟨%atMost, Hrows, Ht⟩
   wp_apply wp_isFree _ rows (next.getD []) _ $$ [$Hcalendar $Hrows]
   rw [show uint.nat (W64 (wanted.booking.stop : Int)) = wanted.booking.stop by word]
   cases free : BookTable.isFreeOf (next.getD []) wanted.booking.stop with
@@ -349,12 +341,11 @@ theorem wp_remove (s : Loc) (t : w64) (room id digest : GoString) (any : Rooms.B
   wp_start as ⟨#Hserver, Ht⟩
   ihave ⟨%server, #Hpkg, #Hs, #Hstop, #Hhealth, #Hbookings, #Hcalendar, #Hdb⟩ := isServer_open names s $$ Hserver
   iStructNamed Hs
-  ihave ⟨#Happ, #Hstored⟩ := stored_open names $$ Hdb
   wp_auto
   wp_apply BookTable.stored.wp_GetForUpdate names t _ room {} $$ [$Hdb $Ht] as %locked Ht
   wp_apply wp_bookingKey
-  wp_apply kv.rows.wp_Get BookTable.stored.app names BookTable.Stores t _ BookTable.bookingsTable _ _
-    $$ [$Hstored $Happ $Hbookings $Ht] as %seen %old ⟨Hold, Ht⟩
+  wp_apply kv.rows.wp_Get_stored BookTable.stored names t _ BookTable.bookingsTable _ _
+    $$ [$Hdb $Hbookings $Ht] as %seen %old ⟨Hold, Ht⟩
   cases isMade : seen.join with
   | none =>
     rw [Option.isSome_none]
@@ -376,12 +367,12 @@ theorem wp_remove (s : Loc) (t : w64) (room id digest : GoString) (any : Rooms.B
   have cancelledFits := BookTable.cancelled_fits (BookTable.bookingKey room id) text
   generalize BookTable.bookingsTable.rowOf (BookTable.bookingKey room id) text = row
     at fits long refused again cancels cancelledFits ⊢
-  have small := BookTable.numberAt_lt fits
+  have small := Rows.numberAt_lt fits
   ihave %oldLen := ownSlice_len $$ Hold
   rw [List.length_map, long] at oldLen
   rw [ite_eq_left (by word)]
-  wp_apply wp_row_text old 6 row _ (by omega) $$ [$Hold] as Hold
-  by_cases same : BookTable.textAt row 6 = digest
+  wp_apply kv.rows.wp_row_text old 6 row _ (by omega) $$ [$Hold] as Hold
+  by_cases same : Rows.textAt row 6 = digest
   case neg =>
     wp_if same
     iapply HΦ $$ %(W64 7)
@@ -389,22 +380,22 @@ theorem wp_remove (s : Loc) (t : w64) (room id digest : GoString) (any : Rooms.B
     ipureintro; exact ⟨_, rfl, by simp, refused same⟩
   wp_if same
   rw [ite_eq_left (by word)]
-  wp_apply wp_row_number old 7 row _ (by omega) $$ [$Hold] as Hold
-  by_cases stands : BookTable.numberAt row 7 = 0
+  wp_apply kv.rows.wp_row_number old 7 row _ (by omega) $$ [$Hold] as Hold
+  by_cases stands : Rows.numberAt row 7 = 0
   case neg =>
-    wp_if (fun zero : W64 (BookTable.numberAt row 7 : Int) = W64 0 => stands (by have := small 7; word))
+    wp_if (fun zero : W64 (Rows.numberAt row 7 : Int) = W64 0 => stands (by have := small 7; word))
     iapply HΦ $$ %(W64 5)
     iframe Ht
     ipureintro; exact ⟨_, rfl, by simp, again same stands⟩
-  wp_if (show W64 (BookTable.numberAt row 7 : Int) = W64 0 by rw [stands]; rfl)
+  wp_if (show W64 (Rows.numberAt row 7 : Int) = W64 0 by rw [stands]; rfl)
   wp_apply wp_bookingIn old row _ (by omega) $$ [$Hold] as Hold
   wp_apply kv.rows.wp_Bool
   rw [ite_eq_left (by word)]
   wp_apply wp_store_slice_index old _ _ (goValue (.number 1)) $$ [$Hold] as Hold
   · ipureintro; rw [List.length_map]; word
   rw [← List.map_set]
-  wp_apply kv.rows.wp_Put BookTable.stored.app names BookTable.Stores t _ BookTable.bookingsTable old
-    (row.set 7 (.number 1)) _ cancelledFits _ $$ [$Hstored $Happ $Hbookings $Hold $Ht] as %first ⟨-, Ht, %puts⟩
+  wp_apply kv.rows.wp_Put_stored BookTable.stored names t _ BookTable.bookingsTable old
+    (row.set 7 (.number 1)) _ cancelledFits _ $$ [$Hdb $Hbookings $Hold $Ht] as %first ⟨-, Ht, %puts⟩
   wp_apply wp_calendarRow_of_any room (BookTable.bookingIn row) (small 3) (small 4)
     as %slice %calendarOld ⟨Hslice, %calendarFits, %isOld⟩
   wp_apply kv.rows.wp_Remove t _ BookTable.calendarTable slice calendarOld _ calendarFits _

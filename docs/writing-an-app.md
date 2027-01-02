@@ -714,6 +714,10 @@ order. `Rows.Table.Holds` says that the table of the database has these rows, an
 | a write to one table | another table has what it had | the field `others`, with `Rows.Table.Holds.congr` |
 | what the transaction had read before a write | it is still what it has read | the field `current` |
 | the rows of the new state, in another order or form | `Holds` of them | `Rows.Table.Holds.of_mem` |
+| a row that the Go code reads with `row[i].Text` and `row[i].Number` | what these are | `Rows.textAt`, `Rows.numberAt`, and `Rows.numberAt_lt` for a number that is compared with one of the model |
+| a row with one value changed | it still fits the table | `Rows.fits_set` |
+| a key `PARENT/CHILD` | which parent and child it is of, and the order of the keys of one parent | `Rows.eq_of_slash` or `Rows.pairKey_injective`, and `Rows.pairKey_lt`, with `IsName.no_slash` and `Rows.numberKey_no_slash` |
+| a page of an index, where the model has a list of items in the order of a number | the page of the items | `Rows.Table.Holds.pageBy_items` |
 
 A row fits its table (`Rows.Table.Fits`) if each value is of the kind of its column, and a number is below 2^64. The
 rules of `Put`, `Insert` and `Remove` ask for that. For a row that is written out as above it is one line.
@@ -728,16 +732,17 @@ at `t` is the Lean table `table`. Put it into `isServer`. A row `row : Rows.Row`
 |---|---|
 | `rows.NewTable(name, columns, indexes)` | `kv.rows.wp_NewTable`, after `wp_slice_literal` for the two slices. It gives `isTable` |
 | `rows.Text(s)`, `rows.Number(n)`, `rows.Bool(b)` | `kv.rows.wp_Text`, `wp_Number`, `wp_Bool` |
-| `rows.Get`, `rows.GetForUpdate` | `kv.rows.wp_Get`, `wp_GetForUpdate`: the slice has `table.rowOf key` of what the transaction has noted |
-| `rows.Put`, `rows.Delete` | `kv.rows.wp_Put`, `wp_Delete`: the transaction after them, with `table.Puts` or `table.Deletes` |
+| `rows.Get`, `rows.GetForUpdate` | `kv.rows.wp_Get_stored`, `wp_GetForUpdate_stored`: the slice has `table.rowOf key` of what the transaction has noted |
+| `rows.Put`, `rows.Delete` | `kv.rows.wp_Put_stored`, `wp_Delete_stored`: the transaction after them, with `table.Puts` or `table.Deletes` |
 | `rows.Insert`, `rows.Remove` | `kv.rows.wp_Insert`, `wp_Remove`, with `table.Inserts` or `table.Removes` |
-| `rows.List`, `rows.ListBy` | `kv.rows.wp_List`, `wp_ListBy`: a page of `kv`, as `StoredApp.wp_List` gives it |
+| `rows.List`, `rows.ListBy` | `kv.rows.wp_List_stored`, `wp_ListBy_stored`: a page of `kv`, as `StoredApp.wp_List` gives it |
 | `rows.GetIn`, `rows.ListIn`, `rows.ListByIn` | `kv.rows.wp_GetIn`, `wp_ListIn`, `wp_ListByIn` |
 | `rows.Read(table, page[i])` | `kv.rows.wp_Read` |
-| `row[i].Text`, `row[i].Number` | `wp_row_text` and `wp_row_number` in `Wandler/Examples/BookTableRowsProof.lean`, which are for any table: they give `textAt row i` and `numberAt row i` of `BookTableStores.lean` |
+| `row[i].Text`, `row[i].Number` | `kv.rows.wp_row_text` and `kv.rows.wp_row_number` in `Wandler/Proof/RowsKit.lean`: they give `Rows.textAt row i` and `Rows.numberAt row i` |
 
-The rules that read in a transaction are for a model `A` with `A.inDatabase names Stores ∗ A.isApp names`. With a
-`StoredApp` these two are `S.inDatabase names` (`stored_open` in `BookTableProof.lean` opens it). As for package `kv`,
+The rules with `_stored` in their names are for a `StoredApp`, and ask for `S.inDatabase names`
+(`Wandler/Proof/RowsKit.lean`). An application of another kind has the same rules without `_stored`, for a model `A`
+with `A.inDatabase names Stores ∗ A.isApp names` (`Wandler/Proof/Rows.lean`). As for package `kv`,
 what a transaction has read is known to be a row of the state only when it commits. `table.rowOf` reads a row off any
 bytes, so the code before the commit needs no such knowledge. A function that makes a new row of what was read, such
 as `calendarRow(room, bookingIn(old))`, gets a rule for every value: a row that fits, and the row of the model if the
@@ -812,35 +817,38 @@ have about 20 lines each. The script writes the first copy of these.
 ### With package `kv/rows`
 
 `examples/booktable` is the bookings once more, for the same model and with the same theorems for clients, with its data
-in two tables of package `kv/rows` (column 2). The model, its proofs and the words of the theorems are those of the
-bookings, and are not counted twice.
+in two tables of package `kv/rows`. The model, its proofs and the words of the theorems are those of the bookings, and
+are not counted twice. Column 2 is the example as it was first written. Then the parts of its proofs that are not about
+bookings went to the library (`Wandler/Kv/RowsKit.lean`, `Wandler/Proof/RowsKit.lean`), and column 3 is the example
+as it is now.
 
-| Part | 1. Bookings, `kv` | 2. Bookings, `kv/rows` |
-|---|---|---|
-| Go: handlers, tests, program | 334, 337, 33 | 405, 371, 39 |
-| theorems for clients (`…Guarantees.lean`) | 163 | 166 |
-| proofs about the database (`…Stores.lean`) | 305 | 637 |
-| proofs about the handlers (`…RowsProof.lean`, `…Proof.lean`) | 1092 | 1243 |
-| `main` and the executions (`…Server.lean`) | 92 | 92 |
-| these files of Lean | 1652 | 2138 |
-| reads of the database for a new booking, a repeated one, a cancellation | 3, 4, 4 | 3, 2, 2 |
+| Part | 1. Bookings, `kv` | 2. Bookings, `kv/rows`, at first | 3. Bookings, `kv/rows` |
+|---|---|---|---|
+| Go: handlers, tests, program | 334, 337, 33 | 405, 371, 39 | 405, 371, 39 |
+| theorems for clients (`…Guarantees.lean`) | 163 | 166 | 166 |
+| proofs about the database (`…Stores.lean`) | 305 | 637 | 559 |
+| proofs about the handlers (`…RowsProof.lean`, `…Proof.lean`) | 1092 | 1243 | 1181 |
+| `main` and the executions (`…Server.lean`) | 92 | 92 | 92 |
+| these files of Lean | 1652 | 2138 | 1998 |
+| reads of the database for a new booking, a repeated one, a cancellation | 3, 4, 4 | 3, 2, 2 | 3, 2, 2 |
 
-So the second one is not shorter: it has 486 lines more. What is different:
+So the version with `kv/rows` is not shorter: it has 346 lines more than the first. What is different:
 
 * The formats are gone: `Booking.row`, its three lemmas about cutting a row, that a row is of one booking, and the
   proofs of the Go functions that write and read a row. `BookTableStores.lean` says which values the columns have, in 35
   lines, and the Go functions that read a row are proved to compute plain equations.
-* About 250 lines of the second one are not about bookings, and should be in the library: the rule for `row[i].Text`
-  and `row[i].Number` (`wp_row_text`, `wp_row_number`, `textAt`, `numberAt`, `numberAt_lt`), that a row with one value
-  changed still fits (`fits_set`), keys of two parts (`eq_of_slash`, `calendarKey_lt`), a page of rows as a page of the
-  model (`Stores.page`), and the rules of package `kv/rows` in the words of `StoredApp` (`stored_open`). An
-  application that is written after they have moved there does not write them.
+* 140 lines went to the library, where the next application finds them: the rules for `row[i].Text` and
+  `row[i].Number`, that a row with one value changed still fits, keys of two parts, a page of an index as a page of the
+  model, and the rules of package `kv/rows` in the words of `StoredApp`. That is less than the 250 lines that were
+  expected: what is left of them is about the tables of this application, such as which rows of a state have a value.
 * 175 lines are the theorems `commits_…`, one for each way through a transaction. The first version has this reasoning
-  inside the proofs of the handlers, which are shorter for it in the second one.
+  inside the proofs of the handlers, which are 62 lines shorter for it in this one.
+* The Go functions make and read rows of six and eight values, where the first version joins strings. Their proofs are
+  longer: `BookTableRowsProof.lean` has 484 lines, and `BookingRowsProof.lean` 333.
 * One table for all rooms needs keys `ROOM/ID` and `ROOM/END`, where the first version has a table for each room. That
   is what a key of one column costs.
 * That the rows of a state after a write are the rows that `Put` leaves is shown by hand for each table
   (`Rows.Table.Holds.of_mem`), in about 15 lines each.
 
-The second version asks the database less often, because a row has all columns of a booking, and `Insert` and `Remove`
-do not read.
+The version with `kv/rows` asks the database less often, because a row has all columns of a booking, and `Insert` and
+`Remove` do not read.

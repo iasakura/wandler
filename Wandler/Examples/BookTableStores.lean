@@ -25,7 +25,7 @@ action of the model, with one result, and that the database holds the state afte
 module
 
 public import Wandler.Examples.BookingFacts
-public import Wandler.Kv.NumberKeys
+public import Wandler.Kv.RowsKit
 public import Wandler.Kv.RowsKnown
 
 @[expose] public section
@@ -35,6 +35,7 @@ noncomputable section
 namespace Wandler.BookTable
 
 open Perennial Rooms
+open Rows (textAt numberAt numberAt_lt fits_set eq_of_slash)
 
 /-! ## The tables -/
 
@@ -102,49 +103,8 @@ theorem Opens.stores {store : KvStore} (opens : Opens store) : Stores store ⟨[
 
 /-! ## What a row has in a column -/
 
-/-- The text that a row has in a column. It is empty if the row has a number there, or no such column. -/
-def textAt (row : Rows.Row) (column : Nat) : Bytes :=
-  match row[column]? with
-  | some (.text bytes) => bytes
-  | _ => []
-
-/-- The number that a row has in a column. It is 0 if the row has a text there, or no such column. -/
-def numberAt (row : Rows.Row) (column : Nat) : Nat :=
-  match row[column]? with
-  | some (.number n) => n
-  | _ => 0
-
 /-- The booking of a row of the table `bookings` or of the table `calendar`: both have it in the same columns. -/
 def bookingIn (row : Rows.Row) : Booking := ⟨textAt row 2, numberAt row 3, numberAt row 4, textAt row 5⟩
-
-/-- A number of a row of a table is below `2 ^ 64`. -/
-theorem numberAt_lt {table : Rows.Table} {row : Rows.Row} (fits : table.Fits row) (column : Nat) :
-    numberAt row column < 2 ^ 64 := by
-  unfold Rows.Table.Fits at fits
-  generalize table.columns.map Rows.Column.kind = kinds at fits
-  induction fits generalizing column with
-  | nil => exact Nat.two_pow_pos 64
-  | @cons value kind rest kinds first _ ih =>
-    cases column with
-    | zero =>
-      cases value with
-      | text bytes => exact Nat.two_pow_pos 64
-      | number n => exact first.2
-    | succ column => exact ih column
-
-/-- A row of a table with another value in one column is a row of the table, if the value is of the kind of the
-column. -/
-theorem fits_set {table : Rows.Table} {row : Rows.Row} (fits : table.Fits row) {column : Nat} {value : Rows.Value}
-    {kind : Rows.Kind} (isKind : (table.columns.map Rows.Column.kind)[column]? = some kind)
-    (valueFits : value.Fits kind) : table.Fits (row.set column value) := by
-  unfold Rows.Table.Fits at fits ⊢
-  generalize table.columns.map Rows.Column.kind = kinds at fits isKind
-  induction fits generalizing column with
-  | nil => cases isKind
-  | cons first rest ih =>
-    cases column with
-    | zero => cases isKind; exact .cons valueFits rest
-    | succ column => exact .cons first (ih isKind)
 
 theorem bookingRow_fits {made : Made} (isCancelled : Bool) (start : made.booking.start < 2 ^ 64)
     (stop : made.booking.stop < 2 ^ 64) : bookingsTable.Fits (bookingRow made isCancelled) :=
@@ -162,36 +122,6 @@ theorem cancelled_fits (key text : Bytes) :
 
 /-! ## Keys -/
 
-theorem IsName.no_slash {name : Bytes} (isName : IsName name) : Rows.slash ∉ name := fun mem => by
-  have no : ¬ (Byte.isAlpha Rows.slash ∨ Byte.isDigit Rows.slash ∨ Rows.slash ∈ ascii "-_") := by decide
-  exact no (isName.2.2 _ mem)
-
-theorem timeKey_no_slash (time : Nat) : Rows.slash ∉ timeKey time := fun mem => by
-  have := Bytes.ofNat_digit mem
-  revert this; decide
-
-/-- Two texts with a slash between them are the same two texts as two others with a slash between them, if the first
-two have no slash. -/
-theorem eq_of_slash {first second first' second' : Bytes} (none : Rows.slash ∉ first) (none' : Rows.slash ∉ second)
-    (same : first ++ ascii "/" ++ second = first' ++ ascii "/" ++ second') : first = first' ∧ second = second' := by
-  have parts (a b : Bytes) : a ++ ascii "/" ++ b = a ++ Rows.slash :: b := by
-    rw [List.append_assoc]; rfl
-  rw [parts, parts] at same
-  induction first generalizing first' with
-  | nil =>
-    cases first' with
-    | nil => exact ⟨rfl, (List.cons.inj same).2⟩
-    | cons byte rest =>
-      have tail := (List.cons.inj same).2
-      exact absurd (by rw [tail]; simp) none'
-  | cons byte rest ih =>
-    cases first' with
-    | nil => exact absurd (by rw [(List.cons.inj same).1]; simp) none
-    | cons byte' rest' =>
-      obtain ⟨sameByte, sameRest⟩ := List.cons.inj same
-      obtain ⟨isRest, isSecond⟩ := ih (fun mem => none (List.mem_cons_of_mem _ mem)) sameRest
-      exact ⟨by rw [sameByte, isRest], isSecond⟩
-
 /-- The key of a booking is of one room and one ID. -/
 theorem bookingKey_injective {made : Made} (valid : made.Valid) {room : RoomName} {id : BookingId}
     (same : bookingKey made.room made.booking.id = bookingKey room id) : made.room = room ∧ made.booking.id = id :=
@@ -200,7 +130,7 @@ theorem bookingKey_injective {made : Made} (valid : made.Valid) {room : RoomName
 /-- The key of a row of the calendar is of one room and one end. -/
 theorem calendarKey_injective {room room' : RoomName} {time time' : Nat} (isName : IsName room)
     (same : calendarKey room time = calendarKey room' time') : room = room' ∧ time = time' := by
-  obtain ⟨isRoom, isTime⟩ := eq_of_slash (IsName.no_slash isName) (timeKey_no_slash time) same
+  obtain ⟨isRoom, isTime⟩ := eq_of_slash (IsName.no_slash isName) (Rows.numberKey_no_slash time) same
   exact ⟨isRoom, numberKey_injective isTime⟩
 
 /-- The keys of one room in the calendar are in the order of the ends. -/
@@ -267,24 +197,16 @@ theorem Stores.page (stores : Stores store state) {room : RoomName} {page : Page
     (isPage : store.IsPage ⟨calendarTable.indexName 1 room, calendarKey room page.after, page.limit⟩ found) :
     found = (page.of Booking.stop (state.calendar room)).map fun booking =>
       ((calendarRow room booking).key, Rows.fields (calendarRow room booking)) := by
-  have few {booking : Booking} (mem : booking ∈ state.calendar room) : booking.stop ≤ maxTime :=
-    (stores.sound.standing_valid (mem_calendar.1 mem)).2.1
-  rw [stores.calendar.pageBy (column := 1) (by decide) (page := ⟨calendarKey room page.after, page.limit⟩) isPage
-    (those := (state.calendar room).map (calendarRow room)) (fun row => ?_) ?_]
-  · unfold Page.of
-    rw [List.filter_map, ← List.map_take, List.map_map]
-    congr 2
-    exact List.filter_congr fun booking mem => decide_eq_decide.2 (calendarKey_lt room begins (few mem))
-  · rw [List.pairwise_map]
-    exact (stores.sound.calendar_stops room).imp_of_mem fun mem mem' less =>
-      (calendarKey_lt room (few mem) (few mem')).2 less
-  · rw [mem_calendarRows, List.mem_map]
-    constructor
-    · rintro ⟨booking, mem, rfl⟩
-      obtain ⟨made, stands, rfl, rfl⟩ := mem_standing.1 (mem_calendar.1 mem)
-      exact ⟨⟨made, stands, rfl⟩, rfl⟩
-    · rintro ⟨⟨made, stands, rfl⟩, rfl⟩
-      exact ⟨made.booking, mem_calendar.2 (mem_standing.2 ⟨made, stands, rfl, rfl⟩), rfl⟩
+  refine stores.calendar.pageBy_items (column := 1) (by decide) (row := calendarRow room) (key := calendarKey room)
+    isPage (fun row => ?_) (fun _ _ => rfl) (calendarKey_lt room) (stores.sound.calendar_stops room)
+    (fun booking mem => (stores.sound.standing_valid (mem_calendar.1 mem)).2.1) begins
+  rw [mem_calendarRows, List.mem_map]
+  constructor
+  · rintro ⟨booking, mem, rfl⟩
+    obtain ⟨made, stands, rfl, rfl⟩ := mem_standing.1 (mem_calendar.1 mem)
+    exact ⟨⟨made, stands, rfl⟩, rfl⟩
+  · rintro ⟨⟨made, stands, rfl⟩, rfl⟩
+    exact ⟨made.booking, mem_calendar.2 (mem_standing.2 ⟨made, stands, rfl, rfl⟩), rfl⟩
 
 /-- A booking overlaps none that stands if and only if the first one that ends after it starts, if there is one,
 starts when it has ended. So one row of the calendar says whether the room is free. -/
