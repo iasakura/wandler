@@ -42,12 +42,12 @@ func (s *Postgres) View() (View, error) { return s.viewAfter(beginView) }
 
 // viewAfter returns a view whose transaction begins with the statements begin.
 func (s *Postgres) viewAfter(begin string) (View, error) {
-	conn, err := s.DB.Conn(context.Background())
+	conn, err := s.connect()
 	if err != nil {
 		return nil, err
 	}
 	if _, err := conn.ExecContext(context.Background(), begin); err != nil {
-		abandon(conn)
+		s.abandon(conn)
 		return nil, err
 	}
 	return &postgresView{store: s, conn: conn}, nil
@@ -70,12 +70,17 @@ func (v *postgresView) List(table string, after string, limit uint64) ([]Row, er
 	return v.store.list(v.conn, table, after, limit)
 }
 
+// End does not wait for the COMMIT. What the view has read is what the snapshot has, whatever becomes of the COMMIT,
+// which only lets go of the snapshot and the connection.
 func (v *postgresView) End() error {
-	if _, err := v.conn.ExecContext(context.Background(), "COMMIT"); err != nil {
-		abandon(v.conn)
-		return err
-	}
-	return v.conn.Close()
+	go func() {
+		if _, err := v.conn.ExecContext(context.Background(), "COMMIT"); err != nil {
+			v.store.abandon(v.conn)
+			return
+		}
+		v.store.release(v.conn)
+	}()
+	return nil
 }
 
 // View implements Store, for PostgreSQL and SQLite. For other databases it returns an error.

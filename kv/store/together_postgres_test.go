@@ -44,9 +44,9 @@ func TestPostgresTogether(t *testing.T) {
 						WHERE application_name = $1 AND wait_event_type = 'Lock'`, table).Scan(&blocked); err != nil {
 						t.Fatal(err)
 					}
-					s.queue.mu.Lock()
-					now := len(s.queue.waiting)
-					s.queue.mu.Unlock()
+					s.turns.mu.Lock()
+					now := len(s.turns.questions)
+					s.turns.mu.Unlock()
 					if blocked > 0 && now == n {
 						return
 					}
@@ -126,8 +126,8 @@ func TestPostgresTogether(t *testing.T) {
 					t.Error(problem)
 				}
 			}
-			if s.queue.asking != 0 || len(s.queue.waiting) != 0 {
-				t.Errorf("at the end %d statements are at work, and %d calls wait", s.queue.asking, len(s.queue.waiting))
+			if s.turns.inUse != 0 || len(s.turns.questions) != 0 {
+				t.Errorf("at the end %d statements are at work, and %d calls wait", s.turns.inUse, len(s.turns.questions))
 			}
 		})
 	}

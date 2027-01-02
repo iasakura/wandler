@@ -34,7 +34,7 @@ type holding struct {
 
 // Hold implements Locker.
 func (s *Postgres) Hold() (Holder, error) {
-	conn, err := s.DB.Conn(context.Background())
+	conn, err := s.connect()
 	if err != nil {
 		return nil, err
 	}
@@ -72,23 +72,23 @@ func (h *holding) List(table string, after string, limit uint64) ([]Row, error) 
 // Commit implements Holder.
 func (h *holding) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 	result, err := h.conn.ExecContext(context.Background(), h.store.checkAndWrite(reads, pages, writes))
-	return finish(h.conn, result, err)
+	return h.store.finish(h.conn, result, err)
 }
 
 // Abort implements Holder.
 func (h *holding) Abort() {
-	abandon(h.conn)
+	h.store.abandon(h.conn)
 }
 
 // abandon gives conn back to the pool, without a transaction on it.
-func abandon(conn *sql.Conn) {
+func (s *Postgres) abandon(conn *sql.Conn) {
 	if _, err := conn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
 		drop(conn)
 	}
-	conn.Close()
+	s.release(conn)
 }
 
-// drop closes the connection to the database, and does not give it back to the pool.
+// drop closes the connection to the database, so that it does not go back to the pool.
 func drop(conn *sql.Conn) {
 	conn.Raw(func(any) error { return driver.ErrBadConn })
 }

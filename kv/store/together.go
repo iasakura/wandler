@@ -3,13 +3,12 @@ package store
 import (
 	"context"
 	"database/sql"
-	"sync"
 )
 
 // Most of the time for a small statement goes into the round trip, for PostgreSQL as for the program, and a request does
 // some Gets one after the other. So a Postgres answers the Gets and the Commits without writes that wait at the same
-// time with one statement. askers statements at most are at work at a time. Who comes while there are fewer asks alone,
-// at once. The others wait for the next that ends, and then one of them asks for all.
+// time with one statement. A call that need not wait for a connection (turns.go) asks alone, at once. The others wait
+// until one is free, and then one of them asks for all.
 //
 // # Why it is what Store asks for
 //
@@ -24,12 +23,6 @@ import (
 //
 // The calls are of different requests. None of them sees more than what it has asked for. If the statement fails, each
 // call asks again alone, so that no call fails because of another one.
-
-// askers is how many of these statements may be at work at a time. With fewer, more calls share one, but calls wait
-// that could have asked at once: with 4, and 1 ms to the database, 16 clients got their answers a third later than
-// with 16. With 128 clients that made no difference. Each statement needs a connection, so a program that lets the
-// database have more than 16 also keeps some for other calls.
-var askers = 16
 
 // maxKeys is how many keys one statement asks for, if more than one call waits.
 const maxKeys = 500
@@ -51,20 +44,16 @@ type question struct {
 	turn     chan bool // gets true when it is to ask for itself and others, and false when it has its answer
 }
 
-// A queue has the questions that wait for their turn.
-type queue struct {
-	mu      sync.Mutex
-	asking  int // how many statements are at work
-	waiting []*question
-}
-
 // contents returns what the places hold at one moment between the call and the return.
 func (s *Postgres) contents(places []place) ([]content, error) {
 	q := &question{places: places, turn: make(chan bool, 1)}
-	questions := s.queue.enter(q)
+	questions := s.turns.enter(q, s.limit())
 	if questions != nil {
 		s.answer(questions)
-		s.queue.leave(questions)
+		s.turns.leave(s.limit(), true)
+		for _, other := range questions[1:] {
+			other.turn <- false
+		}
 	}
 	if q.err != nil && len(questions) != 1 {
 		s.answer([]*question{q})
@@ -73,43 +62,29 @@ func (s *Postgres) contents(places []place) ([]content, error) {
 }
 
 // enter returns nil if somebody else has answered q. Otherwise it returns the questions to answer, q first. Then leave
-// has to be called.
-func (w *queue) enter(q *question) []*question {
+// has to be called, and all but q get their turn.
+func (w *turns) enter(q *question, limit int) []*question {
 	w.mu.Lock()
-	if w.asking >= askers {
-		w.waiting = append(w.waiting, q)
+	if w.inUse < limit && w.reading < askers {
+		w.inUse++
+		w.reading++
+	} else {
+		w.questions = append(w.questions, q)
 		w.mu.Unlock()
 		if isTurn := <-q.turn; !isTurn {
 			return nil
 		}
 		w.mu.Lock()
-	} else {
-		w.asking++
 	}
 	defer w.mu.Unlock()
 	questions := []*question{q}
 	keys := len(q.places)
-	for len(w.waiting) > 0 && keys+len(w.waiting[0].places) <= maxKeys {
-		keys += len(w.waiting[0].places)
-		questions = append(questions, w.waiting[0])
-		w.waiting = w.waiting[1:]
+	for len(w.questions) > 0 && keys+len(w.questions[0].places) <= maxKeys {
+		keys += len(w.questions[0].places)
+		questions = append(questions, w.questions[0])
+		w.questions = w.questions[1:]
 	}
 	return questions
-}
-
-// leave gives the turn to the next question that waits, and lets those go that are answered.
-func (w *queue) leave(questions []*question) {
-	w.mu.Lock()
-	if len(w.waiting) > 0 {
-		w.waiting[0].turn <- true
-		w.waiting = w.waiting[1:]
-	} else {
-		w.asking--
-	}
-	w.mu.Unlock()
-	for _, q := range questions[1:] {
-		q.turn <- false
-	}
 }
 
 // answer answers questions with one statement.

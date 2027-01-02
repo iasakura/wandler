@@ -193,3 +193,51 @@ func TestPostgresAllBytes(t *testing.T) {
 		}
 	}
 }
+
+// The plans that PostgreSQL keeps do not read the whole table, although they were made when it was small.
+func TestPostgresUsesTheIndex(t *testing.T) {
+	db, table := openPostgres(t)
+	s, err := OpenPostgres("pgx", os.Getenv("WANDLER_PG_DSN"), table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	s.DB.SetMaxOpenConns(1)
+	// scans returns how often the whole table was read.
+	scans := func() (n int) {
+		t.Helper()
+		if _, err := s.DB.Exec("SELECT pg_stat_force_next_flush()"); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRow("SELECT seq_scan FROM pg_stat_user_tables WHERE relname = $1", table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if got := s.Commit(nil, nil, []Write{{Table: "a", Key: "x", Value: "1"}}); got != Committed {
+		t.Fatalf("Commit = %d", got)
+	}
+	if _, err := db.Exec("VACUUM ANALYZE " + table); err != nil {
+		t.Fatal(err)
+	}
+	before := scans()
+	for i := range 10 { // PostgreSQL keeps a plan from the sixth time on
+		key := strconv.Itoa(i)
+		if _, _, err := s.Get("a", key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.List("a", key, 10); err != nil {
+			t.Fatal(err)
+		}
+		absent := Read{Table: "a", Key: key}
+		if got := s.Commit([]Read{absent, {Table: "b", Key: key}}, nil, nil); got != Committed {
+			t.Fatalf("Commit = %d", got)
+		}
+		if got := s.Commit([]Read{absent}, nil, []Write{{Table: "a", Key: key}, {Table: "c", Key: key, Delete: true}}); got != Committed {
+			t.Fatalf("Commit = %d", got)
+		}
+	}
+	if after := scans(); after != before {
+		t.Errorf("the whole table was read %d times", after-before)
+	}
+}

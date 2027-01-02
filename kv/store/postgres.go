@@ -34,6 +34,7 @@ import (
 //	a statement for each key that it has read, and each page: if it is not as the transaction read it, note that
 //	a statement for each write, in their order: if nothing is noted, write
 //	COMMIT
+//	a statement that returns a row if nothing is noted
 //
 // where n is the number of the key, a hash of its table and itself (lockNumber), or the number of the table
 // (tableNumber). The moment at which such
@@ -84,7 +85,10 @@ import (
 //
 // PostgreSQL needs more time to understand the statements that look and write, and to make plans for them, than to
 // carry them out. So they are prepared once on each connection (PREPARE), and a transaction has an EXECUTE for each.
-// Each of them finds the one row of a key with the index of the primary key.
+//
+// PostgreSQL keeps the plan of a prepared statement. If the table is small then, the plan can be to read all of it, and
+// that stays so when the table grows, until it is analyzed again. So the settings of the connection rule out such plans
+// (useIndex): every statement here finds its rows with the index of the primary key.
 //
 // On a connection that does not have them, a transaction fails with error 26000 in its first statement after the BEGIN,
 // which is one of them. So it has waited for no lock and written nothing. Then start prepares them all, and sends the
@@ -133,15 +137,15 @@ import (
 //
 // The driver must send a statement without parameters as it is, also if it is several statements with
 // semicolons, and must return the number of rows of the last one. It must send a string as a parameter of the type
-// bytea[] as it is. It must return driver.ErrBadConn only if
-// it has sent nothing, as package driver asks. Its errors from the database must have a method SQLState. pgx
-// does all this.
+// bytea[] as it is. It must return driver.ErrBadConn only if it has sent nothing, as package driver asks. Its errors
+// from the database must have a method SQLState. pgx does all this.
 type Postgres struct {
+	// DB is the database. Set a limit for its connections (SetMaxOpenConns): PostgreSQL has room for some only.
 	DB *sql.DB
 	// Table is the name of the table. Two Postgres with different tables in one database share their locks:
 	// the numbers do not depend on the table, which may have several names ("kv", "public.kv").
 	Table string
-	queue queue // of the calls that only read, for together.go
+	turns turns // whose turn it is to get a connection
 }
 
 // lockNumber returns the number that stands for key in table among the advisory locks. All programs that use
@@ -317,9 +321,12 @@ func (s *Postgres) name(verb string) string {
 	return "wandler_" + verb + "_" + hex.EncodeToString(hash.Sum(nil)[:8])
 }
 
-// prepareAll returns the statements that prepare all that a transaction needs.
+// useIndex makes PostgreSQL find rows with an index where there is one.
+const useIndex = "SET enable_seqscan = off;\nSET enable_bitmapscan = off;\n"
+
+// prepareAll returns the statements that prepare a connection for all that a transaction needs.
 func (s *Postgres) prepareAll() string {
-	text := ""
+	text := useIndex
 	for _, p := range s.prepared() {
 		text += "PREPARE " + s.name(p.verb) + p.types + " AS " + p.text + ";\n"
 	}
@@ -445,12 +452,12 @@ func (s *Postgres) commitReads(reads []Read, pages []Page) uint64 {
 
 // commit sends the statements of a transaction that writes, and returns its outcome.
 func (s *Postgres) commit(statements string) uint64 {
-	conn, err := s.DB.Conn(context.Background())
+	conn, err := s.connect()
 	if err != nil {
 		return Failed
 	}
 	result, err := s.start(conn, statements)
-	return finish(conn, result, err)
+	return s.finish(conn, result, err)
 }
 
 // start sends statements that begin with begin and expect. If the prepared statements are not on conn, the transaction
@@ -469,13 +476,13 @@ func (s *Postgres) start(conn *sql.Conn, statements string) (sql.Result, error) 
 
 // finish returns the outcome of a transaction whose last statements, those of checkAndWrite, returned result and err. It
 // gives conn back.
-func finish(conn *sql.Conn, result sql.Result, err error) uint64 {
+func (s *Postgres) finish(conn *sql.Conn, result sql.Result, err error) uint64 {
 	if err == nil {
-		conn.Close()
+		s.release(conn)
 		return outcomeOf(result)
 	}
 	// After an error the transaction is still open on the connection, without its locks.
-	abandon(conn)
+	s.abandon(conn)
 	if beforeCommit(err) {
 		return Failed
 	}
