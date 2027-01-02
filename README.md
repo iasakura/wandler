@@ -138,7 +138,9 @@ of these relations that Wandler supports.
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | What clients of a shop with several tenants can rely on, in the model of the example `shop`, which uses a database and asks a payment provider (`Wandler/Examples/Shop.lean`): orders only after a login and not after a logout, one amount and one outcome for each order, `paid` only if the provider said so, and no call of the provider that is not for an order (`Wandler/Examples/ShopHistory.lean`); and that a tenant cannot tell from the answers that there are others (`Wandler/Examples/ShopTenants.lean`) | proved, for the model |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
-| The handlers of the same application with all its data in a database (`examples/docsdb/`) follow the same model, for any database and source of tokens (`wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
+| Users, passwords and sessions for any application with its state in a database (`account/`). The model is `Wandler/Account/Model.lean`. In every run of an application that has it in its own model (`App.HasAccounts`), whoever is taken for a user has the token of a login as this user with a password that fits the text in the database, a name is registered once, and after a logout the token is that of no user | proved, for the model |
+| The handlers of package `account` follow that model in every such application (`ServeLogin_does` and the three others in `Wandler/Proof/Account.lean`), and `account.UserOf` finds the user of a token, inside a transaction of the application (`wp_UserOf`) | proved |
+| The handlers of an application with the same documents, all its data in a database, and the logins of package `account` (`examples/docsdb/`) follow its model (`Wandler/Examples/DocsDbModel.lean`), for any database (`wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
 | The handlers of an application that uses a database and asks another server (`examples/shop/`) follow its model (`Wandler/Examples/Shop.lean`), for any database that holds a state of the model and any source of tokens: a shop where users of several tenants place orders, which a payment provider is asked to charge over its HTTP API. Each transaction is one action of the model, however often it is tried, and each request to the provider one call (`isServer_isHandler`, `wp_New` in `Wandler/Examples/ShopOrderProof.lean`). The goroutines that go on with the orders that wait are jobs of the model (`wp_ResumeAll` in `Wandler/Examples/ShopJobsProof.lean`). The list of the orders is one transaction, whose two pages of the tables are a page of the model (`wp_list` in `Wandler/Examples/ShopListProof.lean`) | proved |
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model, with a `Content-Type` where its responses have none, and the responses to `HEAD` requests sent without their bodies (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` and `App.adequacy_snapshot` in `Wandler/SnapKv/Adequacy.lean` for a program that also uses a database, and `App.adequacy_clock` in `Wandler/App/ClockAdequacy.lean` for one that uses the clock) | proved |
 | The same for a server that crashes and starts again, if the state of its model is in the database: the history of all its runs together is what clients see of one of the model (`App.adequacy_database_crash`, from `goose_crash_invariance` in `Wandler/App/CrashInvariance.lean`) | proved |
@@ -148,11 +150,11 @@ of these relations that Wandler supports.
 | A program whose handlers send their response in parts is specified by a model as any other (`App`). One run of the model explains all that clients have, also of the responses that are not complete: a part leaves only if the model could give, at once, a response that begins with what the client then has (`App.Shows` and `App.ProducesStream` in `Wandler/App/Parts.lean`; `App.adequacy_stream` in `Wandler/App/ServerStreams.lean`, and `App.adequacy_stream_all` there for a program that calls `ServeAll`) | proved |
 | A model with smaller actions has only histories of a model whose actions they carry out (`produces_of_implements` in `Wandler/App/Layers.lean`) | proved |
 | A database with snapshot isolation as a model: transactions that write every key they read, tried again a limited number of times, are single actions that may fail (`Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`). Others need not be (write skew, `Wandler/Examples/WriteSkew.lean`). A commit whose outcome the database does not tell, and a read that fails, are in the model | proved |
-| The example application over such a database has only histories of its model, so the theorems about authentication, authorization and revocation hold for it (`Wandler/Examples/DocsSnapshot.lean`, and with the tables of `examples/docsdb` `Wandler/Examples/DocsSnap.lean`). A transaction that reads the token and does not write it back gives a history that the model does not have (`Wandler/Examples/DocsWriteSkew.lean`) | proved |
+| The example application over such a database has only histories of its model, so the theorems about authentication, authorization and revocation hold for it (`Wandler/Examples/DocsSnapshot.lean`, and with its tables `Wandler/Examples/DocsSnap.lean`). A transaction that reads the token and does not write it back gives a history that the model does not have (`Wandler/Examples/DocsWriteSkew.lean`) | proved |
 | Specifications of the operations of a database with snapshot isolation against the model (`Wandler/SnapKv/Specs.lean`), and `Begin` and `Commit` as the actions of `Snapshot.Step` (`Snapshot.wp_begin`, `Snapshot.wp_commit` in `Wandler/SnapKv/App.lean`) | proved |
 | The handlers of the same application on that database (`examples/docssnap/`) run the transactions of the model, each tried up to four times (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsSnapProof.lean`) | proved |
 | **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is what clients see of a history of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
-| **Every execution of the program `cmd/docsdb`, with any number of crashes and restarts**, whatever its database holds when it first starts: the same, for the model with the passwords, documents, readers and sessions that the database holds then (`Wandler/Examples/DocsDbServer.lean`) | proved |
+| **Every execution of the program `cmd/docsdb`, with any number of crashes and restarts**, whatever its database holds when it first starts: the same, for the model with the accounts, documents, readers and sessions that the database holds then. A right password is there one that fits the text which the database has for the user (`Wandler/Examples/DocsDbServer.lean`) | proved |
 | **Every execution of several processes of `cmd/docsdb` that use one database**, each with any number of crashes and restarts: the same, for the history of all of them together. So a login at one of them counts at the others, and so does a logout (`Wandler/Examples/DocsDbNodes.lean`) | proved |
 | **Every execution of the program `cmd/docssnap`**, whose database has snapshot isolation: the same, without crashes (`Wandler/Examples/DocsSnapServer.lean`) | proved |
 | What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
@@ -241,12 +243,13 @@ token tells nothing about the document (`login_may_return_content`).
 | `json/` | reading and writing JSON, and helpers for handlers that speak it |
 | `settings/` | the settings that a process was started with, from its arguments and its environment, trusted |
 | `secret/`, `cmd/password/` | whether a password is right, without the password itself, and the digests of tokens, trusted, and a program that makes the text which is kept instead of a password |
+| `account/` | users who register and log in with a password, and their sessions, in the database of `kv/`: [docs/writing-an-app.md](docs/writing-an-app.md#add-a-login) says how an application has them |
 | `kv/` | a database of keys and values with transactions, and with views, which only read, trusted. `kv/store` has the interface to a database, and implementations in memory, on PostgreSQL and on `database/sql` |
 | `kv/retry/` | transactions that are done again if they fail |
 | `snapkv/` | the same for a database with snapshot isolation, trusted. `snapkv/store` has the interface to a database, and an implementation in memory |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `cmd/docstls/` | a program that serves the same application to clients that speak HTTP/1.1 or HTTP/2 inside TLS |
-| `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
+| `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database and the logins of `account/`, and a program that serves it |
 | `examples/docssnap/`, `cmd/docssnap/` | the same application on a database with snapshot isolation, and a program that serves it |
 | `examples/shop/`, `cmd/shop/` | an application where users of several tenants place orders that another server charges, asked over HTTP or HTTPS and with JSON, and read them page by page, with all its data in the database, and a program that serves it. The model and the proofs are `Wandler/Examples/Shop*.lean`; what users and the payment provider can rely on is in `Wandler/Examples/ShopGuarantees.lean`. `scripts/demo-shop.sh` runs two of these servers on one PostgreSQL, kills one, and updates one, and shows that an order whose server was killed is paid without another request. `scripts/update-shop.sh` replaces them one after the other under load |
 | `examples/ledger/`, `cmd/ledger/` | an application that moves money between accounts, whose requests and responses are JSON, with all its data in the database, and a program that serves it. `scripts/demo-ledger.sh` runs two of these servers on one PostgreSQL, kills them again and again while clients move money, and shows that the sum of all balances stays the same. `docs/writing-an-app.md` shows how it was made |
@@ -314,8 +317,9 @@ For applications, read `Wandler/App/Model.lean`, the statement of `ofApp_good` i
 for which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
 `Wandler/App/Adequacy.lean` and the last section of `Wandler/Examples/DocsServer.lean`. For the
 database, read `Wandler/Kv/Impl.lean`, the statements of `wp_kvCommit` in `Wandler/Kv/Specs.lean`
-and `App.wp_commitTxn` in `Wandler/Kv/App.lean`, `Stores` in `Wandler/Examples/DocsDb.lean`, and the
-last section of `Wandler/Examples/DocsDbServer.lean`. For several servers with one database, read
+and `App.wp_commitTxn` in `Wandler/Kv/App.lean`, `Stores` in `Wandler/Examples/DocsDbStores.lean`, and the
+last section of `Wandler/Examples/DocsDbServer.lean`. For logins, read `Wandler/Account/Model.lean`, and
+`Wandler/Examples/DocsDbModel.lean` for an application that has them. For several servers with one database, read
 `DbNodesExecution` in `Wandler/Kv/Nodes.lean` and `Wandler/Examples/DocsDbNodes.lean`. For the
 database with snapshot isolation, read
 `Snapshot.Step` and the statement of `Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`,
@@ -644,13 +648,13 @@ For a program that reads its settings, also: that `settings/` does nothing that
 every time. What the settings of a process are is not in the model: a theorem holds for the processes
 whose settings are as it says.
 
-For a program that checks passwords or compares digests with `secret/`, as `cmd/shop`, `cmd/shopv1` and `cmd/booking` do, also:
+For a program that checks passwords or compares digests with `secret/`, as `cmd/shop`, `cmd/shopv1`, `cmd/booking` and `cmd/docsdb` do, also:
 that `secret/` does nothing that `Wandler/Secret/Impl.lean` does not allow, which is that `Fits` returns the same
 answer for the same two strings every time, `Digest` the same digest for the same token, `Hash` a text that the
 password fits, and `NewToken` 26 letters and digits. That `Fits` returns
 true for the right password only is in no theorem, nor that two tokens have two digests, nor that nobody guesses a
 token. `Fits` and `Digest` are not computed in Lean, and they are no axioms: they are declared with `opaque`, so a theorem holds
-whatever they are. `examples/docs/` and the two examples like it keep passwords and tokens as they are.
+whatever they are. `examples/docs/` and `examples/docssnap/` keep passwords and tokens as they are.
 
 For a program that uses TLS, with `tcp.ListenTLS` or `tcp.DialTLS`, also: that Go's `crypto/tls` gives
 the program the data that the other side sent, and what the model does not say, that nobody else can
@@ -658,12 +662,12 @@ read it, and that the other side is the one that its certificate names.
 
 For a program that uses the clock, also: Perennial's models of the computer's clocks and of the
 reflection that Go's package `time` uses, and for `cmd/tickets` the models of `random` and `fail` in
-its `main.go`.
+its `main.go`. `cmd/docsdb` uses the clock for the end of its sessions.
 
 For a program that uses the database, also: that `kv/` and the database behind it do nothing that
-`Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb`, `cmd/shop` and `cmd/shopv1` the models of
-`random`, `waitForSignal`, `fail`, `halt` and `connect` in their `main.go`, for the last two that of
-`waitForBalancers`, and for `cmd/shop` that of `pause`. For `cmd/ledger`, `cmd/booking`
+`Wandler/Kv/Impl.lean` does not allow, and for `cmd/shop` and `cmd/shopv1` the models of
+`random`, `waitForSignal`, `fail`, `halt`, `connect` and `waitForBalancers` in their `main.go`, and for `cmd/shop`
+that of `pause`. For `cmd/ledger`, `cmd/booking`, `cmd/docsdb`
 and `cmd/starter` they are in `kv/serve/serve.go`: `configure`, which reads the flags and returns any string in the
 model, `waitForSignal`, `waitForBalancers`, `fail` and `halt`. `cmd/counts` has the same five in its `main.go`. All
 seven programs built with the tag `pgx` also have the driver
@@ -718,8 +722,7 @@ database must then be strict serializable across the connections of all the serv
 processes of `cmd/docsdb` without `-driver` are not this: each has its own database in memory.
 What sends the clients to the servers is not in the model. A load balancer that sends a request
 again to another server, when the first did not answer, sends another request: the model may act
-on both. `cmd/docsdb` listens on one fixed address, so two of them need two machines, or two
-network namespaces.
+on both.
 
 A service uses the database and calls other servers, on several nodes (`Wandler/Service/`). Its
 machine is made of the models above, of the network, of `kv/`, of `tcp/dial.go`, of `settings/`, of
@@ -768,8 +771,8 @@ that was made before, and to refuse a commit when a transaction that committed s
 of the same keys. `snapkv/store` has only a database in memory: one on `database/sql` is not written.
 
 When the database fails, or refuses a transaction because another one has changed what it has read,
-`cmd/docsdb` does the transaction up to three times, and `cmd/booking`, `cmd/counts`, `cmd/docssnap`, `cmd/ledger`,
-`cmd/shop` and `cmd/starter` up to four times. If each try fails, `cmd/docsdb` and `cmd/docssnap` answer 403, and the others 503. A list of orders, which others cannot make fail, is
+`cmd/booking`, `cmd/counts`, `cmd/docsdb`, `cmd/docssnap`, `cmd/ledger`, `cmd/shop` and `cmd/starter` do the transaction up to
+four times. If each try fails, `cmd/docssnap` answers 403, and the others 503. A list of orders, which others cannot make fail, is
 read once. No theorem says how often that
 is. All seven stop when the database cannot say whether it committed a transaction: the models have no
 response for a request whose action may or may not have happened.

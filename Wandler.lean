@@ -56,9 +56,12 @@ import Wandler.Dial.Adequacy
 import Wandler.Dial.CallsAdequacy
 import Wandler.Examples.CountsGuarantees
 import Wandler.Examples.CountsExample
+import Wandler.Examples.DocsDbHistory
+import Wandler.Examples.DocsDbModel
 import Wandler.Examples.DocsDbNodes
 import Wandler.Examples.DocsDbProof
 import Wandler.Examples.DocsDbServer
+import Wandler.Examples.DocsDbStores
 import Wandler.Examples.DocsEnvironment
 import Wandler.Examples.DocsServer
 import Wandler.Examples.DocsSnapshot

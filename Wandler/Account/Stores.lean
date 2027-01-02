@@ -161,6 +161,21 @@ structure Commits (lifetime : Nat) (txn : KvTxn) (action : Action) (result : Res
       (Step lifetime state action result after ∨ result = .refused ∧ Expires state after)
   others : ∀ write ∈ txn.writes, write.1.1 ∈ tables
 
+/-- A transaction that writes only to the tables of the accounts leaves the others as they are. -/
+theorem apply_others {txn : KvTxn} (only : ∀ write ∈ txn.writes, write.1.1 ∈ tables) {key : KvKey}
+    (other : key.1 ∉ tables) (store : KvStore) : txn.apply store !! key = store !! key := by
+  unfold KvTxn.apply
+  generalize txn.writes = writes at only
+  induction writes generalizing store with
+  | nil => rfl
+  | cons write writes ih =>
+    have apart : write.1 ≠ key := fun same => other (same ▸ only write List.mem_cons_self)
+    rw [List.foldl_cons, ih _ fun write mem => only write (List.mem_cons_of_mem _ mem)]
+    unfold KvTxn.applyWrite
+    split
+    · exact GMap.lookup_insert_ne _ _ apart
+    · exact GMap.lookup_delete_ne _ apart
+
 /-- The transaction `after` has read, after what `before` has, who has the session `token` at the time `now`. If the
 session is over, it ends it. Otherwise it writes nothing. -/
 structure FindsUser (before after : KvTxn) (token : Token) (now : Seconds) (found : Option UserName) : Prop where

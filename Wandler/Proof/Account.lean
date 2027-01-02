@@ -9,7 +9,10 @@ module
 
 public import Wandler.Account.App
 public import Wandler.Proof.Clock
+public import Wandler.Proof.Init
 public import Wandler.Proof.Input
+public import Wandler.Proof.Program
+public import Wandler.Proof.Retry
 public import Wandler.Proof.Secret
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.account
 
@@ -25,6 +28,47 @@ open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
 
 namespace github_com.iasakura.wandler.account
 
+/-! ## States and results are countable
+
+An application that has accounts has them in its own state and results. -/
+
+instance : Pos.Countable Account.Session :=
+  .ofInjective (fun
+    | .of user ends generation => Pos.Countable.encode (some (user, ends, generation))
+    | .ended => Pos.Countable.encode (none : Option (Account.UserName × Nat × Nat))) fun s t h => by
+      cases s <;> cases t <;> have h := Pos.encode_inj h <;> simp_all
+
+instance : Pos.Countable Account.State :=
+  .ofInjective (fun state => Pos.Countable.encode (state.texts, state.generations, state.sessions)) fun s t h => by
+    have h := Pos.encode_inj h
+    cases s; cases t; cases h; rfl
+
+/-- A result as numbers and bytes. -/
+def _root_.Wandler.Account.Result.code : Account.Result → Nat × Bytes × Nat
+  | .registered => (0, [], 0)
+  | .taken => (1, [], 0)
+  | .issued token _ now => (2, token, now)
+  | .loggedOut => (3, [], 0)
+  | .refused => (4, [], 0)
+  | .unavailable => (5, [], 0)
+
+instance : Pos.Countable Account.Result :=
+  .ofInjective (fun result => Pos.Countable.encode result.code) fun s t h => by
+    have h := Pos.encode_inj h
+    cases s <;> cases t <;> simp_all [Account.Result.code]
+
+section initialization
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt secretExt]
+variable [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt]
+variable [go_gctx : GoGlobalContext]
+variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
+variable [sem : go.Semantics]
+variable [package_sem : github_com.iasakura.wandler.account.Assumptions]
+
+package_initialization pkg_id.github_com.iasakura.wandler.account
+
+end initialization
+
 section proof
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt secretExt]
 variable [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt]
@@ -32,12 +76,6 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.account.Assumptions]
-
-instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.account :=
-  define_is_pkg_init iprop(True)
-instance get_isPkgInit_wf_inst :
-    GetIsPkgInitWf (IProp GF) pkg_id.github_com.iasakura.wandler.account :=
-  build_get_is_pkg_init_wf
 
 /-! ## Rows -/
 

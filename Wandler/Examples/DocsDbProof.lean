@@ -1,20 +1,19 @@
 /-
-The handlers of examples/docsdb/docsdb.go follow the model of `Wandler/Examples/Docs.lean`.
+The handlers of examples/docsdb/docsdb.go follow the model of `Wandler/Examples/DocsDbModel.lean`.
 
 The server keeps nothing in memory. Nobody owns the state of the model: it is in an invariant with
-what the database holds (`App.inDatabase`), and `Docs.Stores` says how the two agree. Each handler
-takes its action at the step at which its transaction commits (`wp_transact`), or refuses it. A
-transaction that fails takes no action, so the handler may try again.
+what the database holds (`StoredApp.inDatabase`), and `DocsDb.Stores` says how the two agree. Each request
+takes its action at the step at which its transaction commits.
+
+The logins and logouts are those of package account (`Wandler/Proof/Account.lean`). For them the application has
+to show `StoredApp.HasAccounts` (`hasAccounts`).
 -/
 module
 
 public import Wandler.App.Stored
-public import Wandler.Examples.DocsDb
-public import Wandler.Examples.DocsProof
+public import Wandler.Examples.DocsDbStores
+public import Wandler.Proof.Account
 public import Wandler.Proof.Init
-public import Wandler.Proof.Kv
-public import Wandler.Proof.Program
-public import Wandler.Proof.Retry
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.docsdb
 
 @[expose] public section
@@ -29,8 +28,48 @@ open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
 
 namespace github_com.iasakura.wandler.examples.docsdb
 
-section proof
-variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt]
+instance : Pos.Countable DocsDb.State :=
+  .ofInjective (fun state => Pos.Countable.encode (state.accounts, state.readers, state.contents)) fun s t h => by
+    have h := Pos.encode_inj h
+    cases s; cases t; cases h; rfl
+
+instance : Pos.Countable DocsDb.Result :=
+  .ofInjective (fun
+    | .account result => Pos.Countable.encode (Sum.inl (Sum.inl result) : (Account.Result ⊕ Bytes) ⊕ Nat)
+    | .content bytes => Pos.Countable.encode (Sum.inl (Sum.inr bytes) : (Account.Result ⊕ Bytes) ⊕ Nat)
+    | .shared => Pos.Countable.encode (Sum.inr 0 : (Account.Result ⊕ Bytes) ⊕ Nat)
+    | .unshared => Pos.Countable.encode (Sum.inr 1 : (Account.Result ⊕ Bytes) ⊕ Nat)
+    | .denied => Pos.Countable.encode (Sum.inr 2 : (Account.Result ⊕ Bytes) ⊕ Nat)) fun s t h => by
+      cases s <;> cases t <;> have h := Pos.encode_inj h <;> simp_all
+
+variable (isSecure : Bool) (lifetime : Nat) (initial : DocsDb.State)
+
+instance : Pos.Countable (DocsDb.app isSecure lifetime initial).State := inferInstanceAs (Pos.Countable DocsDb.State)
+instance : Pos.Countable (DocsDb.app isSecure lifetime initial).Result := inferInstanceAs (Pos.Countable DocsDb.Result)
+
+/-- The application, with its state in the database. -/
+abbrev stored : StoredApp where
+  app := DocsDb.app isSecure lifetime initial
+  Stores := DocsDb.Stores
+  response _ result := result.response isSecure lifetime
+  response_valid _ result := by
+    cases result with
+    | account result => exact result.response_valid isSecure lifetime
+    | content bytes => exact ⟨by simp [DocsDb.Result.response, Response.noBody], nofun⟩
+    | _ => simp only [DocsDb.Result.response]; decide
+  unavailable := .account .unavailable
+  refuses _ _ := .unavailable
+
+/-- It has the accounts of package account. -/
+def hasAccounts : (stored isSecure lifetime initial).HasAccounts isSecure lifetime where
+  app := DocsDb.hasAccounts isSecure lifetime initial
+  commits := DocsDb.commits_account
+  response _ _ := rfl
+  unavailable := rfl
+
+section initialization
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt secretExt]
+variable [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt]
 variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
@@ -38,809 +77,370 @@ variable [package_sem : github_com.iasakura.wandler.examples.docsdb.Assumptions]
 
 package_initialization pkg_id.github_com.iasakura.wandler.examples.docsdb
 
-/-! ## What a `Server` is -/
+end initialization
 
-variable (settings : Docs.DocSettings) (names : AppNames)
+section proof
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt secretExt]
+variable [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt]
+variable [go_gctx : GoGlobalContext]
+variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
+variable [sem : go.Semantics]
+variable [package_sem : github_com.iasakura.wandler.examples.docsdb.Assumptions]
 
-/-- The application that the server follows: that of examples/docs. -/
-abbrev app : Wandler.App := Docs.docApp settings Docs.docProcedure
+variable (names : AppNames)
+
+/-! ## The server -/
 
 def isServer (s : Loc) : IProp GF :=
-  iprop(∃ (server : Server),
+  iprop(∃ (server : server),
+    "#Hpkg" ∷ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb ∗
     "#Hs" ∷ s ↦□ server ∗
-    "#HnewToken" ∷ examples.docs.isTokenSource server.newToken' ∗
     "#Hstop" ∷ isStop server.stop' ∗
-    "#Happ" ∷ (app settings).isApp names ∗
-    "#Hdb" ∷ (app settings).inDatabase names (Docs.Stores settings))
+    "#Hdb" ∷ (stored isSecure lifetime initial).inDatabase names)
 
-instance isServer_persistent (s : Loc) : Persistent (isServer (GF := GF) settings names s) := by
+instance isServer_persistent (s : Loc) : Persistent (isServer (GF := GF) isSecure lifetime initial names s) := by
   unfold isServer named; infer_instance
 
-theorem isServer_db (s : Loc) :
-    ⊢ isServer (GF := GF) settings names s -∗
-      (app settings).isApp names ∗ (app settings).inDatabase names (Docs.Stores settings) := by
-  iintro #Hserver
-  unfold isServer
-  iNamed Hserver
-  iframe #
+/-- `call` answers a request on `w` after the action `action`. -/
+abbrev Answers (w : Loc) (action : DocsDb.Action) (call : Expr) : Prop :=
+  (stored isSecure lifetime initial).Answers (GF := GF) names
+    pkg_id.github_com.iasakura.wandler.examples.docsdb w action call
 
-theorem isServer_newToken (s : Loc) :
-    ⊢ isServer (GF := GF) settings names s -∗
-      ∃ server : Server, s ↦□ server ∗ examples.docs.isTokenSource server.newToken' := by
-  iintro #Hserver
-  unfold isServer
-  iNamed Hserver
-  iexists server
-  iframe #
-
-theorem isServer_stop (s : Loc) :
-    ⊢ isServer (GF := GF) settings names s -∗
-      ∃ server : Server, s ↦□ server ∗ isStop server.stop' := by
-  iintro #Hserver
-  unfold isServer
-  iNamed Hserver
-  iexists server
-  iframe #
-
-theorem wp_forbid (w : Loc) (v : Response) :
-    {{ (ownWriter w v : IProp GF) }} (App (Val (@! forbid)) (Val #w))
-    {{ RET #(); ownWriter w { v with status := 403, body := v.body ++ ascii "Forbidden\n" } }} := by
+theorem wp_respond (w : Loc) (status : Nat) (body : GoString) (isStatus : 200 ≤ status ∧ status ≤ 599) :
+    {{ (ownWriter w .initial : IProp GF) }}
+      (App (App (App (Val (@! respond)) (Val #w)) (Val #(W64 (status : Int)))) (Val #body))
+    {{ RET #(); ownWriter w { status := status, body := body } }} := by
   wp_start as Hw
   wp_auto
-  wp_apply wp_ResponseWriter_WriteHeader w v 403 (by omega) $$ [$Hw] as Hw
-  wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-  rw [show ascii "Forbidden\n" = go!"Forbidden\n" from rfl]
+  wp_apply wandler.wp_ResponseWriter_WriteHeader w _ status isStatus $$ [$Hw] as Hw
+  wp_apply wandler.wp_ResponseWriter_Write $$ [$Hw] as Hw
+  rw [show ({ status := status, body := body } : Response) =
+    { status := status, body := [] ++ body } from rfl]
   iapply HΦ $$ Hw
 
-/-- An action that the server refuses without a transaction is denied. -/
-theorem deny (s : Loc) (requestId : ReqId) (action : Docs.DocAction)
-    (next : Docs.DocResult → Procedure Docs.DocAction Docs.DocResult)
-    (denies : next .denied = .respond Docs.forbidden) :
-    ⊢ isServer (GF := GF) settings names s -∗
-      (app settings).remaining names requestId (.perform action next) ={⊤}=∗
-      (app settings).remaining names requestId (.respond Docs.forbidden) := by
-  iintro #Hserver Hleft
-  unfold isServer
-  iNamed Hserver
-  rw [← denies]
-  iapply (app settings).refuse names (Docs.Stores settings) requestId action next .denied
-    (fun _ => .denied) $$ Hdb Happ Hleft
+/-! ## The transactions -/
 
-/-- `transact` takes the action `action` at the step at which a transaction that `f` has built
-commits, or denies it. It does not return when the database cannot say which: the transaction is then
-in doubt, and the action is taken if the database commits it later. Each run of `f` begins with `before`
-and a new transaction, and if it returns true, the transaction is the action, with some result, and
-`f` has found out `after result`. -/
-theorem wp_transact (s : Loc) (requestId : ReqId) (action : Docs.DocAction)
-    (next : Docs.DocResult → Procedure Docs.DocAction Docs.DocResult)
-    (denies : next .denied = .respond Docs.forbidden) (f : GoFunc) (before : IProp GF)
-    (after : Docs.DocResult → IProp GF)
-    (again : ∀ result : Docs.DocResult, after result ⊢ before) :
+/-- `mayRead` finds out whether the user who has the session of the token may read the document. What follows from it
+is said by `DocsDb.FindsReader`. -/
+theorem wp_mayRead (t : w64) (token : GoString) (now : w64) (doc : GoString) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb ∗
-        isServer settings names s ∗
-        (app settings).remaining names requestId (.perform action next) ∗ before ∗
-        □ (∀ t : w64, {{ before ∗ kvTxn t {} }} (App (Val #f) (Val #t))
-          {{ (ok : Bool) (txn : KvTxn), RET #ok; kvTxn t txn ∗
-            if ok then ∃ result : Docs.DocResult,
-              ⌜(app settings).Commits (Docs.Stores settings) txn action result⌝ ∗ after result
-            else before }}) }}
-      (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"transact")) (Val #f))
-    {{ (committed : Bool), RET #committed;
-        if committed then ∃ result : Docs.DocResult,
-          (app settings).remaining names requestId (next result) ∗ after result
-        else (app settings).remaining names requestId (.respond Docs.forbidden) }} := by
-  wp_start as ⟨#Hserver, Hleft, Hbefore, #Hf⟩
-  icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
-  icases isServer_stop settings names s $$ Hserver with ⟨%server, #Hs, #Hstop⟩
-  ihave #Hfields := Hs
-  iStructNamed Hfields
+        (stored isSecure lifetime initial).inDatabase names ∗ kvTxn t {} }}
+      (App (App (App (App (Val (@! mayRead)) (Val #t)) (Val #token)) (Val #now)) (Val #doc))
+    {{ (isReader : Bool) (txn : KvTxn), RET #isReader; kvTxn t txn ∗
+        ⌜DocsDb.FindsReader txn token (uint.nat now) doc isReader⌝ }} := by
+  wp_start as ⟨#Hdb, Ht⟩
   wp_auto
-  wp_apply kv.retry.wp_Do (app settings) names (Docs.Stores settings) requestId action next _ f
-    before after again $$ [$Hdb $Happ $Hleft $Hbefore $Hf] as %outcome Hout
-  have notUnknown : decide (kvCommitted = W64 2) = false ∧ decide (kvFailed = W64 2) = false ∧
-      decide (retryRefused = W64 2) = false ∧ decide (kvUnknown = W64 2) = true := by decide
-  icases Hout with (⟨%Hc, Hout⟩ | ⟨%Hf, Hleft, -⟩ | %Hu)
-  · subst Hc
-    rw [notUnknown.1]
-    wp_auto
-    iapply HΦ $$ %true
-    simp only [↓reduceIte]
-    iexact Hout
-  · imod deny settings names s requestId action next denies $$ Hserver Hleft with Hleft
-    rcases Hf with rfl | rfl
-    · rw [notUnknown.2.1]
-      wp_auto
-      iapply HΦ $$ %false
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      iexact Hleft
-    · rw [notUnknown.2.2.1]
-      wp_auto
-      iapply HΦ $$ %false
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      iexact Hleft
-  · subst Hu
-    rw [notUnknown.2.2.2]
-    wp_auto
-    unfold isStop
-    wp_apply Hstop as %Hfalse
-    exact Hfalse.elim
-
-/-! ## The handlers -/
-
-omit [HasExt tcpExt] [HasExt kvExt] package_sem in
-/-- `value[1:]`. -/
-theorem slice_from_one {value : GoString} {e : Expr} (h : value.length < 2 ^ 63)
-    (ne : value ≠ []) :
-    (if 0 ≤ sint.Z (W64 1) ∧ sint.Z (W64 1) ≤ sint.Z (W64 (value.length : Int)) ∧
-        sint.Z (W64 (value.length : Int)) ≤ (value.length : Int) then
-      Val #(List.take (sint.nat (W64 (value.length : Int)) - 1) (List.drop 1 value))
-      else e) = Val #(value.drop 1) := by
-  have hs : sint.Z (W64 (value.length : Int)) = (value.length : Int) := by word
-  have h1 : sint.Z (W64 1) = 1 := by word
-  have hpos : 1 ≤ value.length := by cases value <;> simp_all
-  rw [ite_eq_left (by omega), show sint.nat (W64 (value.length : Int)) = value.length by word,
-    List.take_of_length_le (by simp)]
-
-/-- What `mayRead` has read when it says yes: in a database where that is current, the token has a
-valid session, and the table of the document names its user. -/
-def Allowed (txn : KvTxn) (token doc : GoString) : Prop :=
-  ∀ store : KvStore, txn.Current store → ∃ (first : Byte) (user : GoString),
-    store !! (ascii "sessions", token) = some (first :: user) ∧
-    (store !! (ascii "readers/" ++ doc, user)).isSome
-
-theorem wp_mayRead (t : w64) (token doc : GoString) :
-    {{ (app settings).inDatabase (GF := GF) names (Docs.Stores settings) ∗
-        (app settings).isApp names ∗ kvTxn t {} }}
-      (App (App (App (Val (@! mayRead)) (Val #t)) (Val #token)) (Val #doc))
-    {{ (allowed : Bool) (txn : KvTxn), RET #allowed; kvTxn t txn ∗
-        ⌜txn.writes = [] ∧ (allowed = true → Allowed txn token doc)⌝ }} := by
-  wp_start as ⟨#Hdb, #Happ, Ht⟩
-  wp_auto
-  wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht] as %session Ht
-  cases Hsession : session.join with
+  wp_apply account.wp_UserOf (stored isSecure lifetime initial) names t token now {} $$ [$Hdb $Ht]
+    as %found %txn ⟨Ht, %finds⟩
+  cases found with
   | none =>
     simp only [Option.isSome_none, Option.getD_none]
     wp_auto
-    iapply HΦ $$ %false %_
+    iapply HΦ
     iframe Ht
-    ipureintro; exact ⟨rfl, fun h => nomatch h⟩
-  | some value =>
+    ipureintro; exact DocsDb.findsReader_none finds doc
+  | some user =>
     simp only [Option.isSome_some, Option.getD_some]
     wp_auto
-    by_cases Hempty : value = []
-    · rw [decide_true_of Hempty]
-      wp_auto
-      iapply HΦ $$ %false %_
-      iframe Ht
-      ipureintro; exact ⟨rfl, fun h => nomatch h⟩
-    rw [decide_false_of Hempty]
-    wp_auto
-    wp_apply github_com.mit_pdos.perennial.goose.model.strings.wp_string_len as %Hlen
-    rw [slice_from_one Hlen Hempty]
-    wp_auto
-    wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht] as %reader Ht
-    iapply HΦ $$ %reader.join.isSome %_
+    wp_apply (stored isSecure lifetime initial).wp_Get names t _ user txn $$ [$Hdb $Ht] as %seen Ht
+    iapply HΦ
     iframe Ht
-    ipureintro
-    refine ⟨rfl, fun isReader store current => ?_⟩
-    simp only [KvTxn.current_read, KvTxn.current_empty, _root_.true_and] at current
-    obtain ⟨rfl, rfl⟩ := current
-    obtain ⟨first, user, rfl⟩ : ∃ first user, value = first :: user := by
-      cases value with
-      | nil => exact absurd rfl Hempty
-      | cons first user => exact ⟨first, user, rfl⟩
-    exact ⟨first, user, Hsession, isReader⟩
+    ipureintro; exact DocsDb.findsReader_some finds doc seen
 
-/-- `call` answers the request `requestId` on `w` as `procedure` says. -/
-abbrev Answers (s w : Loc) (procedure : Procedure Docs.DocAction Docs.DocResult) (call : Expr) :
-    Prop :=
-  ∀ requestId : ReqId,
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb ∗
-        isServer settings names s ∗ ownWriter w .initial ∗
-        (app settings).remaining names requestId procedure }}
-      call
+theorem wp_read (s w : Loc) (token doc : GoString) (requestId : ReqId) :
+    {{ isServer (GF := GF) isSecure lifetime initial names s ∗ ownWriter w .initial ∗
+        (stored isSecure lifetime initial).left names requestId (.read token doc) }}
+      (App (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"read")) (Val #w)) (Val #token)) (Val #doc))
     {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
-        (app settings).remaining names requestId (.respond response) }}
-
-theorem wp_read (s w : Loc) (token doc : GoString) :
-    Answers (GF := GF) settings names s w (Docs.readProcedure token doc)
-      (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"read")) (Val #w))
-        (Val #token)) (Val #doc)) := by
-  intro requestId
+        (stored isSecure lifetime initial).app.remaining names requestId (.respond response) }} := by
   wp_start as ⟨#Hserver, Hw, Hleft⟩
-  unfold Docs.readProcedure
-  icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
+  unfold isServer
+  iNamed Hserver
+  iStructNamed Hs
   wp_auto
-  ipersist doc
+  wp_apply clock.wp_Unix as %now -
   ipersist token
-  ihave Hcontent : (∃ content : GoString, content_ptr ↦ content : IProp GF) $$ [content]
+  ipersist doc
+  ipersist now
+  ihave Hfound : (∃ (isReader : Bool) (content : GoString), isReader_ptr ↦ isReader ∗ content_ptr ↦ content : IProp GF)
+    $$ [isReader content]
+  · iexists _, _
+    iframe
+  wp_apply (stored isSecure lifetime initial).wp_DoOrStop names requestId (.read token doc) _ _ _
+    iprop(∃ (isReader : Bool) (content : GoString), isReader_ptr ↦ isReader ∗ content_ptr ↦ content)
+    (fun result => iprop(∃ (isReader : Bool) (content : GoString), isReader_ptr ↦ isReader ∗ content_ptr ↦ content ∗
+      ⌜result = if isReader then .content content else .denied⌝))
+    (fun result => by iintro ⟨%isReader, %content, Hr, Hc, -⟩; iexists isReader, content; iframe)
+    $$ [$Hdb $Hstop $Hleft $Hfound] as %committed Hout
+  · iintro !> %t %Ψ !> ⟨⟨%before, %earlier, isReader, content⟩, Ht⟩ HΨ
+    rw [← recv_eq_func_mk BAnon (BNamed "t")]
+    wp_call
+    wp_auto
+    wp_apply wp_mayRead isSecure lifetime initial names t token now doc $$ [$Hpkg $Hdb $Ht]
+      as %isReader %txn ⟨Ht, %finds⟩
+    cases isReader with
+    | false =>
+      wp_auto
+      iapply HΨ $$ %true %_
+      iframe Ht
+      simp only [↓reduceIte]
+      iexists _
+      isplitr
+      · ipureintro; exact finds.commits_denied (.inl rfl)
+      iexists false, _
+      iframe isReader content
+      ipureintro; rfl
+    | true =>
+      wp_auto
+      wp_apply (stored isSecure lifetime initial).wp_Get names t _ doc txn $$ [$Hdb $Ht] as %seen Ht
+      iapply HΨ $$ %true %_
+      iframe Ht
+      simp only [↓reduceIte]
+      iexists _
+      isplitr
+      · ipureintro; exact finds.commits_read seen
+      iexists true, _
+      iframe isReader content
+      ipureintro; rfl
+  cases committed with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    icases Hout with ⟨Hleft, -⟩
+    wp_auto
+    wp_apply wp_respond w 503 _ (by omega) $$ [$Hw] as Hw
+    stored_answer (stored isSecure lifetime initial) (.read token doc) (.account .unavailable)
+  | true =>
+    simp only [↓reduceIte]
+    icases Hout with ⟨%result, Hleft, %isReader, %content, isReader, content, %isResult⟩
+    subst isResult
+    cases isReader with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      wp_auto
+      wp_apply wp_respond w 403 _ (by omega) $$ [$Hw] as Hw
+      stored_answer (stored isSecure lifetime initial) (.read token doc) .denied
+    | true =>
+      simp only [↓reduceIte]
+      wp_auto
+      wp_apply wp_respond w 200 _ (by omega) $$ [$Hw] as Hw
+      stored_answer (stored isSecure lifetime initial) (.read token doc) (.content content)
+
+/-- What `share` does: `isShared` says which of the two. -/
+abbrev sharing (token doc user : GoString) (isShared : Bool) : DocsDb.Action :=
+  if isShared then .share token doc user else .unshare token doc user
+
+theorem wp_share (s w : Loc) (token doc user : GoString) (isShared : Bool) (requestId : ReqId)
+    {action : DocsDb.Action} (isAction : sharing token doc user isShared = action) :
+    {{ isServer (GF := GF) isSecure lifetime initial names s ∗ ownWriter w .initial ∗
+        (stored isSecure lifetime initial).left names requestId action }}
+      (App (App (App (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"share")) (Val #w)) (Val #token))
+        (Val #doc)) (Val #user)) (Val #isShared))
+    {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
+        (stored isSecure lifetime initial).app.remaining names requestId (.respond response) }} := by
+  subst isAction
+  wp_start as ⟨#Hserver, Hw, Hleft⟩
+  unfold isServer
+  iNamed Hserver
+  iStructNamed Hs
+  wp_auto
+  wp_apply clock.wp_Unix as %now -
+  ipersist token
+  ipersist doc
+  ipersist user
+  ipersist isShared
+  ipersist now
+  ihave Hfound : (∃ isReader : Bool, isReader_ptr ↦ isReader : IProp GF) $$ [isReader]
   · iexists _
     iframe
-  wp_apply wp_transact settings names s requestId (.read token doc) _ rfl _
-    iprop(∃ content : GoString, content_ptr ↦ content)
-    (fun result => iprop(∃ content : GoString, content_ptr ↦ content ∗ ⌜result = .content content⌝))
-    (fun result => by iintro ⟨%content, content, -⟩; iexists content; iframe)
-    $$ [$Hpkg $Hserver $Hleft $Hcontent] as %committed Hout
-  · iintro !> %t %Ψ !> ⟨⟨%before, content⟩, Ht⟩ HΨ
+  wp_apply (stored isSecure lifetime initial).wp_DoOrStop names requestId (sharing token doc user isShared) _ _ _
+    iprop(∃ isReader : Bool, isReader_ptr ↦ isReader)
+    (fun result => iprop(∃ isReader : Bool, isReader_ptr ↦ isReader ∗
+      ⌜result = if isReader then (if isShared then .shared else .unshared) else .denied⌝))
+    (fun result => by iintro ⟨%isReader, Hr, -⟩; iexists isReader; iframe)
+    $$ [$Hdb $Hstop $Hleft $Hfound] as %committed Hout
+  · iintro !> %t %Ψ !> ⟨⟨%before, isReader⟩, Ht⟩ HΨ
     rw [← recv_eq_func_mk BAnon (BNamed "t")]
     wp_call
     wp_auto
-    wp_apply wp_mayRead settings names $$ [$Hdb $Happ $Ht]
-      as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
-    cases allowed with
+    wp_apply wp_mayRead isSecure lifetime initial names t token now doc $$ [$Hpkg $Hdb $Ht]
+      as %isReader %txn ⟨Ht, %finds⟩
+    cases isReader with
     | false =>
       wp_auto
-      iapply HΨ $$ %false %txn
+      iapply HΨ $$ %true %_
       iframe Ht
-      simp only [Bool.false_eq_true, ↓reduceIte]
+      simp only [↓reduceIte]
       iexists _
-      iframe
+      isplitr
+      · ipureintro
+        refine finds.commits_denied ?_
+        cases isShared
+        · exact .inr (.inr ⟨_, rfl⟩)
+        · exact .inr (.inl ⟨_, rfl⟩)
+      iexists false
+      iframe isReader
+      ipureintro; rfl
     | true =>
       wp_auto
-      wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht]
-        as %content Ht
-      have commits : (app settings).Commits (Docs.Stores settings)
-          (txn.read (go!"contents", doc) content) (.read token doc)
-          (.content (content.join.getD [])) := by
-        intro store state stores current
-        rw [KvTxn.current_read] at current
-        obtain ⟨current, rfl⟩ := current
-        obtain ⟨first, user, session, reader⟩ := Hallowed rfl store current
-        refine ⟨state, ?_,
-          by rw [KvTxn.apply_read, KvTxn.apply_of_writes_nil Hwrites]; exact stores⟩
-        have content := stores.content doc
-        rw [show ascii "contents" = go!"contents" from rfl] at content
-        rw [Option.join_some, ← content]
-        exact .read (stores.mayRead session reader)
-      iapply HΨ $$ %true %_
-      iframe Ht
-      simp only [↓reduceIte]
-      iexists _
-      isplitr
-      · ipureintro; exact commits
-      iexists _
-      iframe content
-      ipureintro; rfl
-  cases committed with
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    wp_auto
-    wp_apply wp_forbid $$ [$Hw] as Hw
-    iapply HΦ $$ %Docs.forbidden
-    iframe
-    ipureintro; decide
-  | true =>
-    simp only [↓reduceIte]
-    icases Hout with ⟨%result, Hleft, %content, content, %Hresult⟩
-    subst Hresult
-    wp_auto
-    wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-    iapply HΦ $$ %({ status := 200, body := content } : Response)
-    iframe
-    ipureintro
-    exact ⟨by simp [Response.noBody], fun _ h => nomatch h⟩
-
-theorem wp_logout (s w : Loc) (token : GoString) :
-    Answers (GF := GF) settings names s w (Docs.logoutProcedure token)
-      (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"logout")) (Val #w))
-        (Val #token)) := by
-  intro requestId
-  wp_start as ⟨#Hserver, Hw, Hleft⟩
-  unfold Docs.logoutProcedure
-  icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
-  wp_auto
-  ipersist token
-  wp_apply wp_transact settings names s requestId (.logout token) _ rfl _ iprop(True)
-    (fun result => iprop(⌜result = .done⌝)) (fun _ => by iintro -; itrivial)
-    $$ [$Hpkg $Hserver $Hleft] as %committed Hout
-  · isplitl []
-    · itrivial
-    iintro !> %t %Ψ !> ⟨-, Ht⟩ HΨ
-    rw [← recv_eq_func_mk BAnon (BNamed "t")]
-    wp_call
-    wp_auto
-    wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht]
-      as %session Ht
-    cases Hsession : session.join with
-    | none =>
-      simp only [Option.isSome_none, Option.getD_none]
-      wp_auto
-      iapply HΨ $$ %false %_
-      iframe Ht
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      itrivial
-    | some value =>
-      simp only [Option.isSome_some, Option.getD_some]
-      wp_auto
-      by_cases Hempty : value = []
-      · rw [decide_true_of Hempty]
-        wp_auto
-        iapply HΨ $$ %false %_
-        iframe Ht
-        simp only [Bool.false_eq_true, ↓reduceIte]
-        itrivial
-      rw [decide_false_of Hempty]
-      wp_auto
-      wp_apply kv.wp_Put $$ [$Ht] as Ht
-      have commits : (app settings).Commits (Docs.Stores settings)
-          ((({} : KvTxn).read (go!"sessions", token) session).write (go!"sessions", token)
-            (some (go!""))) (.logout token) .done := by
-        intro store state stores current
-        simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty,
-          _root_.true_and] at current
-        subst current
-        obtain ⟨first, user, rfl⟩ : ∃ first user, value = first :: user := by
-          cases value with
-          | nil => exact absurd rfl Hempty
-          | cons first user => exact ⟨first, user, rfl⟩
-        have valid : state.tokenStatus token = .valid user := by
-          rw [stores.token token, show ascii "sessions" = go!"sessions" from rfl,
-            show store !! (go!"sessions", token) = some (first :: user) from Hsession]
-          rfl
-        refine ⟨_, .logout valid, ?_⟩
-        rw [KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_empty]
-        exact stores.setSession token []
-      iapply HΨ $$ %true %_
-      iframe Ht
-      simp only [↓reduceIte]
-      iexists _
-      isplitr
-      · ipureintro; exact commits
-      ipureintro; rfl
-  cases committed with
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    wp_auto
-    wp_apply wp_forbid $$ [$Hw] as Hw
-    iapply HΦ $$ %Docs.forbidden
-    iframe
-    ipureintro; decide
-  | true =>
-    simp only [↓reduceIte]
-    icases Hout with ⟨%result, Hleft, %Hresult⟩
-    subst Hresult
-    wp_auto
-    wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-    iapply HΦ $$ %{ status := 200, body := ascii "Logged out\n" }
-    iframe
-    ipureintro; decide
-
-theorem wp_share (s w : Loc) (token doc user : GoString) :
-    Answers (GF := GF) settings names s w (Docs.shareProcedure token doc user)
-      (App (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"share")) (Val #w))
-        (Val #token)) (Val #doc)) (Val #user)) := by
-  intro requestId
-  wp_start as ⟨#Hserver, Hw, Hleft⟩
-  unfold Docs.shareProcedure
-  icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
-  wp_auto
-  ipersist doc
-  ipersist token
-  ipersist user
-  wp_apply wp_transact settings names s requestId (.share token doc user) _ rfl _ iprop(True)
-    (fun result => iprop(⌜result = .done⌝)) (fun _ => by iintro -; itrivial)
-    $$ [$Hpkg $Hserver $Hleft] as %committed Hout
-  · isplitl []
-    · itrivial
-    iintro !> %t %Ψ !> ⟨-, Ht⟩ HΨ
-    rw [← recv_eq_func_mk BAnon (BNamed "t")]
-    wp_call
-    wp_auto
-    wp_apply wp_mayRead settings names $$ [$Hdb $Happ $Ht]
-      as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
-    cases allowed with
-    | false =>
-      wp_auto
-      iapply HΨ $$ %false %txn
-      iframe Ht
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      itrivial
-    | true =>
-      wp_auto
-      wp_apply kv.wp_Put $$ [$Ht] as Ht
-      have commits : (app settings).Commits (Docs.Stores settings)
-          (txn.write (go!"readers/" ++ doc, user) (some (go!""))) (.share token doc user) .done := by
-        intro store state stores current
-        obtain ⟨first, reader, session, isReader⟩ := Hallowed rfl store current
-        refine ⟨_, .share (stores.mayRead session isReader), ?_⟩
-        rw [KvTxn.apply_put, KvTxn.apply_of_writes_nil Hwrites]
-        exact stores.share doc user []
-      iapply HΨ $$ %true %_
-      iframe Ht
-      simp only [↓reduceIte]
-      iexists _
-      isplitr
-      · ipureintro; exact commits
-      ipureintro; rfl
-  cases committed with
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    wp_auto
-    wp_apply wp_forbid $$ [$Hw] as Hw
-    iapply HΦ $$ %Docs.forbidden
-    iframe
-    ipureintro; decide
-  | true =>
-    simp only [↓reduceIte]
-    icases Hout with ⟨%result, Hleft, %Hresult⟩
-    subst Hresult
-    wp_auto
-    wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-    iapply HΦ $$ %{ status := 200, body := ascii "Shared\n" }
-    iframe
-    ipureintro; decide
-
-theorem wp_unshare (s w : Loc) (token doc user : GoString) :
-    Answers (GF := GF) settings names s w (Docs.unshareProcedure token doc user)
-      (App (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"unshare")) (Val #w))
-        (Val #token)) (Val #doc)) (Val #user)) := by
-  intro requestId
-  wp_start as ⟨#Hserver, Hw, Hleft⟩
-  unfold Docs.unshareProcedure
-  icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
-  wp_auto
-  ipersist doc
-  ipersist token
-  ipersist user
-  wp_apply wp_transact settings names s requestId (.unshare token doc user) _ rfl _ iprop(True)
-    (fun result => iprop(⌜result = .done⌝)) (fun _ => by iintro -; itrivial)
-    $$ [$Hpkg $Hserver $Hleft] as %committed Hout
-  · isplitl []
-    · itrivial
-    iintro !> %t %Ψ !> ⟨-, Ht⟩ HΨ
-    rw [← recv_eq_func_mk BAnon (BNamed "t")]
-    wp_call
-    wp_auto
-    wp_apply wp_mayRead settings names $$ [$Hdb $Happ $Ht]
-      as %allowed %txn ⟨Ht, %Hwrites, %Hallowed⟩
-    cases allowed with
-    | false =>
-      wp_auto
-      iapply HΨ $$ %false %txn
-      iframe Ht
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      itrivial
-    | true =>
-      wp_auto
-      wp_apply kv.wp_Delete $$ [$Ht] as Ht
-      have commits : (app settings).Commits (Docs.Stores settings)
-          (txn.write (go!"readers/" ++ doc, user) none) (.unshare token doc user) .done := by
-        intro store state stores current
-        obtain ⟨first, reader, session, isReader⟩ := Hallowed rfl store current
-        refine ⟨_, .unshare (stores.mayRead session isReader), ?_⟩
-        rw [KvTxn.apply_delete, KvTxn.apply_of_writes_nil Hwrites]
-        exact stores.unshare doc user
-      iapply HΨ $$ %true %_
-      iframe Ht
-      simp only [↓reduceIte]
-      iexists _
-      isplitr
-      · ipureintro; exact commits
-      ipureintro; rfl
-  cases committed with
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    wp_auto
-    wp_apply wp_forbid $$ [$Hw] as Hw
-    iapply HΦ $$ %Docs.forbidden
-    iframe
-    ipureintro; decide
-  | true =>
-    simp only [↓reduceIte]
-    icases Hout with ⟨%result, Hleft, %Hresult⟩
-    subst Hresult
-    wp_auto
-    wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-    iapply HΦ $$ %{ status := 200, body := ascii "Unshared\n" }
-    iframe
-    ipureintro; decide
-
-theorem wp_login (s w : Loc) (user password : GoString) :
-    Answers (GF := GF) settings names s w (Docs.loginProcedure user password)
-      (App (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"login")) (Val #w))
-        (Val #user)) (Val #password)) := by
-  intro requestId
-  wp_start as ⟨#Hserver, Hw, Hleft⟩
-  unfold Docs.loginProcedure
-  icases isServer_db settings names s $$ Hserver with ⟨#Happ, #Hdb⟩
-  icases isServer_newToken settings names s $$ Hserver with ⟨%server, #Hs, #HnewToken⟩
-  ihave #Hfields := Hs
-  iStructNamed Hfields
-  wp_auto
-  unfold examples.docs.isTokenSource
-  wp_apply HnewToken as %token %Htoken
-  ipersist token
-  ipersist user
-  ipersist password
-  wp_apply wp_transact settings names s requestId (.login user password) _ rfl _ iprop(True)
-    (fun result => iprop(⌜result = .issued token⌝)) (fun _ => by iintro -; itrivial)
-    $$ [$Hpkg $Hserver $Hleft] as %committed Hout
-  · isplitl []
-    · itrivial
-    iintro !> %t %Ψ !> ⟨-, Ht⟩ HΨ
-    rw [← recv_eq_func_mk BAnon (BNamed "t")]
-    wp_call
-    wp_auto
-    wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht]
-      as %expected Ht
-    cases Hexpected : expected.join with
-    | none =>
-      simp only [Option.isSome_none, Option.getD_none]
-      wp_auto
-      iapply HΨ $$ %false %_
-      iframe Ht
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      itrivial
-    | some right =>
-      simp only [Option.isSome_some, Option.getD_some]
-      wp_auto
-      by_cases Hpassword : password = right
-      case neg =>
-        rw [decide_false_of Hpassword]
-        wp_auto
-        iapply HΨ $$ %false %_
-        iframe Ht
-        simp only [Bool.false_eq_true, ↓reduceIte]
-        itrivial
-      rw [decide_true_of Hpassword]
-      subst Hpassword
-      wp_auto
-      wp_apply kv.wp_Get (app settings) names (Docs.Stores settings) $$ [$Hdb $Happ $Ht]
-        as %used Ht
-      cases Hused : used.join.isSome with
+      cases isShared with
       | true =>
         wp_auto
-        iapply HΨ $$ %false %_
-        iframe Ht
-        simp only [Bool.false_eq_true, ↓reduceIte]
-        itrivial
-      | false =>
-        wp_auto
         wp_apply kv.wp_Put $$ [$Ht] as Ht
-        have commits : (app settings).Commits (Docs.Stores settings)
-            ((((({} : KvTxn).read (go!"passwords", user) expected).read (go!"sessions", token)
-              used).write (go!"sessions", token) (some (go!"+" ++ user))))
-            (.login user password) (.issued token) := by
-          intro store state stores current
-          simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty,
-            _root_.true_and] at current
-          obtain ⟨rfl, rfl⟩ := current
-          have isRight : settings.passwordOf user = some password := by
-            rw [stores.password user]; exact Hexpected
-          have unused : state.tokenStatus token = .unused := by
-            rw [stores.token token]
-            have none : store !! (go!"sessions", token) = none := by
-              cases h : store !! (go!"sessions", token) with
-              | none => rfl
-              | some _ => rw [Option.join_some, h] at Hused; cases Hused
-            rw [show ascii "sessions" = go!"sessions" from rfl, none]
-            rfl
-          refine ⟨_, .login isRight unused, ?_⟩
-          rw [KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_empty]
-          exact stores.setSession token (go!"+" ++ user)
         iapply HΨ $$ %true %_
         iframe Ht
         simp only [↓reduceIte]
         iexists _
         isplitr
-        · ipureintro; exact commits
+        · ipureintro; exact finds.commits_share user
+        iexists true
+        iframe isReader
+        ipureintro; rfl
+      | false =>
+        wp_auto
+        wp_apply kv.wp_Delete $$ [$Ht] as Ht
+        iapply HΨ $$ %true %_
+        iframe Ht
+        simp only [↓reduceIte]
+        iexists _
+        isplitr
+        · ipureintro; exact finds.commits_unshare user
+        iexists true
+        iframe isReader
         ipureintro; rfl
   cases committed with
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
+    icases Hout with ⟨Hleft, -⟩
     wp_auto
-    wp_apply wp_forbid $$ [$Hw] as Hw
-    iapply HΦ $$ %Docs.forbidden
-    iframe
-    ipureintro; decide
+    wp_apply wp_respond w 503 _ (by omega) $$ [$Hw] as Hw
+    stored_answer (stored isSecure lifetime initial) (sharing token doc user isShared) (.account .unavailable)
   | true =>
     simp only [↓reduceIte]
-    icases Hout with ⟨%result, Hleft, %Hresult⟩
-    subst Hresult
-    wp_auto
-    have Hvalid := examples.docs.loggedIn_valid token Htoken
-    have Hname : Bytes.toLower go!"Set-Cookie" = ascii "set-cookie" := by decide
-    wp_apply wp_ResponseWriter_AddHeader w .initial ⟨go!"Set-Cookie",
-      go!"token=" ++ token ++ go!"; Path=/; HttpOnly; SameSite=Strict"⟩
-      ((Wandler.Field.addable_lower _).1 (by
-        rw [Hname]; exact (Hvalid.2 _ (List.mem_singleton.2 rfl)).1)) $$ [$Hw] as Hw
-    rw [Hname]
-    wp_apply wp_ResponseWriter_Write $$ [$Hw] as Hw
-    iapply HΦ $$ %(Docs.loggedIn token)
-    iframe
-    ipureintro; exact Hvalid
+    icases Hout with ⟨%result, Hleft, %isReader, isReader, %isResult⟩
+    subst isResult
+    cases isReader with
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      wp_auto
+      wp_apply wp_respond w 403 _ (by omega) $$ [$Hw] as Hw
+      stored_answer (stored isSecure lifetime initial) (sharing token doc user isShared) .denied
+    | true =>
+      cases isShared with
+      | true =>
+        simp only [↓reduceIte]
+        wp_auto
+        wp_apply wp_respond w 200 _ (by omega) $$ [$Hw] as Hw
+        stored_answer (stored isSecure lifetime initial) (.share token doc user) .shared
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        wp_auto
+        wp_apply wp_respond w 200 _ (by omega) $$ [$Hw] as Hw
+        stored_answer (stored isSecure lifetime initial) (.unshare token doc user) .unshared
 
-/-! ## The server -/
+/-! ## The routes -/
 
-theorem wp_requireToken (w r : Loc) (request : Wandler.Request) :
-    {{ (ownRequest r request ∗ ownWriter w .initial : IProp GF) }}
-      (App (App (Val (@! requireToken)) (Val #w)) (Val #r))
-    {{ RET (PairV #(Docs.tokenOf request) #(decide (Docs.tokenOf request ≠ [])));
-        ownRequest r request ∗
-        ownWriter w (if Docs.tokenOf request = [] then Docs.forbidden else .initial) }} := by
-  wp_start as ⟨Hr, Hw⟩
-  wp_auto
-  wp_apply wp_Request_Cookie $$ [$Hr] as Hr
-  rw [show request.cookie go!"token" = Docs.tokenOf request from rfl]
-  by_cases Hempty : Docs.tokenOf request = []
-  · rw [decide_true_of Hempty, ite_eq_left Hempty, decide_false_of (not_not_intro Hempty), Hempty]
-    wp_auto
-    wp_apply wp_forbid $$ [$Hw] as Hw
-    iapply HΦ
-    iframe
-  · rw [decide_false_of Hempty, ite_eq_right Hempty, decide_true_of Hempty]
-    wp_auto
-    iapply HΦ
-    iframe
+theorem serveRead_does (s : Loc) :
+    isServer (GF := GF) isSecure lifetime initial names s ⊢
+      (stored isSecure lifetime initial).app.does names (methods (go.GoType.PointerType server.ty) go!"serveRead" #s)
+        fun request values => DocsDb.act isSecure lifetime
+          (.read (Account.tokenOf request) (segmentOf values (ascii "doc"))) := by
+  iintro #Hserver
+  wp_route
+  wp_apply wandler.wp_Lookup $$ [$Hvalues] as ⟨Hvalues, -⟩
+  rw [show (Param.values values go!"doc").headD [] = segmentOf values (ascii "doc") from rfl]
+  wp_apply account.wp_Token $$ [$Hr] as -
+  wp_apply wp_read isSecure lifetime initial names s w _ _ requestId $$ [$Hserver $Hw $Hleft] as %response Hanswer
+  iapply HΦ $$ Hanswer
 
-theorem serveLogin_does (s : Loc) :
-    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb -∗
-      isServer settings names s -∗
-      (app settings).does names (methods (go.GoType.PointerType Server.ty) go!"serveLogin" #s)
+theorem serveShare_does (s : Loc) :
+    isServer (GF := GF) isSecure lifetime initial names s ⊢
+      (stored isSecure lifetime initial).app.does names (methods (go.GoType.PointerType server.ty) go!"serveShare" #s)
         fun request values =>
-          Docs.loginProcedure (segmentOf values (ascii "user")) request.body := by
-  iintro #Hpkg #Hserver
-  unfold App.does
-  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
-  wp_method_call
-  wp_call
-  wp_auto
-  wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
-  rw [show (Param.values values go!"user").headD [] = segmentOf values (ascii "user") from rfl]
+          if IsName request.body then DocsDb.act isSecure lifetime
+            (.share (Account.tokenOf request) (segmentOf values (ascii "doc")) request.body)
+          else .respond DocsDb.badName := by
+  iintro #Hserver
+  wp_route
   unfold ownRequest
   icases Hr with ⟨%fields, %addr, Hr, Hfields⟩
   wp_auto
-  wp_apply wp_login $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
-  iapply HΦ $$ Hanswer
-
-theorem serveLogout_does (s : Loc) :
-    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb -∗
-      isServer settings names s -∗
-      (app settings).does names (methods (go.GoType.PointerType Server.ty) go!"serveLogout" #s)
-        fun request _ => Docs.withToken request Docs.logoutProcedure := by
-  iintro #Hpkg #Hserver
-  unfold App.does
-  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
-  wp_method_call
-  wp_call
-  wp_auto
-  wp_apply wp_requireToken $$ [$Hr $Hw] as ⟨Hr, Hw⟩
-  by_cases Hempty : Docs.tokenOf request = []
-  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_true, Bool.not_true]
+  wp_apply input.wp_IsName
+  by_cases isName : IsName request.body
+  · simp only [isName, decide_true, Bool.not_true, ↓reduceIte]
     wp_auto
-    iapply HΦ $$ %Docs.forbidden
-    iframe
-    ipureintro; decide
-  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_false, Bool.not_false]
-    wp_auto
-    wp_apply wp_logout $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
-    iapply HΦ $$ Hanswer
-
-theorem serveRead_does (s : Loc) :
-    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb -∗
-      isServer settings names s -∗
-      (app settings).does names (methods (go.GoType.PointerType Server.ty) go!"serveRead" #s)
-        fun request values => Docs.withToken request fun token =>
-          Docs.readProcedure token (segmentOf values (ascii "doc")) := by
-  iintro #Hpkg #Hserver
-  unfold App.does
-  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
-  wp_method_call
-  wp_call
-  wp_auto
-  wp_apply wp_requireToken $$ [$Hr $Hw] as ⟨Hr, Hw⟩
-  by_cases Hempty : Docs.tokenOf request = []
-  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_true, Bool.not_true]
-    wp_auto
-    iapply HΦ $$ %Docs.forbidden
-    iframe
-    ipureintro; decide
-  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_false, Bool.not_false]
-    wp_auto
-    wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
+    wp_apply wandler.wp_Lookup $$ [$Hvalues] as ⟨Hvalues, -⟩
     rw [show (Param.values values go!"doc").headD [] = segmentOf values (ascii "doc") from rfl]
-    wp_apply wp_read $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
-    iapply HΦ $$ Hanswer
-
-theorem serveShare_does (s : Loc) :
-    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb -∗
-      isServer settings names s -∗
-      (app settings).does names (methods (go.GoType.PointerType Server.ty) go!"serveShare" #s)
-        fun request values => Docs.withToken request fun token =>
-          Docs.shareNamedProcedure token (segmentOf values (ascii "doc")) request.body := by
-  iintro #Hpkg #Hserver
-  unfold App.does
-  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
-  wp_method_call
-  wp_call
-  wp_auto
-  wp_apply wp_requireToken $$ [$Hr $Hw] as ⟨Hr, Hw⟩
-  by_cases Hempty : Docs.tokenOf request = []
-  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_true, Bool.not_true]
-    wp_auto
-    iapply HΦ $$ %Docs.forbidden
-    iframe
-    ipureintro; decide
-  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_false, Bool.not_false]
-    unfold ownRequest
-    icases Hr with ⟨%fields, %addr, Hr, Hfields⟩
-    wp_auto
-    wp_apply input.wp_IsName
-    unfold Docs.shareNamedProcedure
-    by_cases isName : IsName request.body
-    · rw [decide_true_of isName, ite_eq_left isName]
-      wp_auto
-      wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
-      rw [show (Param.values values go!"doc").headD [] = segmentOf values (ascii "doc") from rfl]
-      wp_apply wp_share $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
-      iapply HΦ $$ Hanswer
-    · rw [decide_false_of isName, ite_eq_right isName]
-      wp_auto
-      wp_apply wandler.wp_ResponseWriter_WriteHeader w _ 400 (by omega) $$ [$Hw] as Hw
-      wp_apply wandler.wp_ResponseWriter_Write $$ [$Hw] as Hw
-      iapply HΦ $$ %Docs.badName
+    ihave Hr : ownRequest r request $$ [Hr Hfields]
+    · unfold ownRequest
+      iexists fields, addr
       iframe
-      ipureintro; decide
+    wp_apply account.wp_Token $$ [$Hr] as Hr
+    unfold ownRequest
+    icases Hr with ⟨%fields, %addr, Hr, -⟩
+    wp_auto
+    wp_apply wp_share isSecure lifetime initial names s w _ _ _ true requestId
+        (action := .share (Account.tokenOf request) (segmentOf values (ascii "doc")) request.body) rfl
+      $$ [$Hserver $Hw $Hleft] as %response Hanswer
+    iapply HΦ $$ Hanswer
+  · simp only [isName, decide_false, Bool.not_false, ↓reduceIte]
+    wp_auto
+    wp_apply wp_respond w 400 _ (by omega) $$ [$Hw] as Hw
+    iapply HΦ $$ %DocsDb.badName
+    iframe Hleft
+    rw [show DocsDb.badName = { status := 400, body := go!"Bad user name\n" } from rfl]
+    iframe Hw
+    ipureintro; decide
 
 theorem serveUnshare_does (s : Loc) :
-    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb -∗
-      isServer settings names s -∗
-      (app settings).does names (methods (go.GoType.PointerType Server.ty) go!"serveUnshare" #s)
-        fun request values => Docs.withToken request fun token =>
-          Docs.unshareProcedure token (segmentOf values (ascii "doc")) request.body := by
-  iintro #Hpkg #Hserver
-  unfold App.does
-  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
-  wp_method_call
-  wp_call
+    isServer (GF := GF) isSecure lifetime initial names s ⊢
+      (stored isSecure lifetime initial).app.does names (methods (go.GoType.PointerType server.ty) go!"serveUnshare" #s)
+        fun request values => DocsDb.act isSecure lifetime
+          (.unshare (Account.tokenOf request) (segmentOf values (ascii "doc")) request.body) := by
+  iintro #Hserver
+  wp_route
+  wp_apply wandler.wp_Lookup $$ [$Hvalues] as ⟨Hvalues, -⟩
+  rw [show (Param.values values go!"doc").headD [] = segmentOf values (ascii "doc") from rfl]
+  wp_apply account.wp_Token $$ [$Hr] as Hr
+  unfold ownRequest
+  icases Hr with ⟨%fields, %addr, Hr, -⟩
   wp_auto
-  wp_apply wp_requireToken $$ [$Hr $Hw] as ⟨Hr, Hw⟩
-  by_cases Hempty : Docs.tokenOf request = []
-  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_true, Bool.not_true]
-    wp_auto
-    iapply HΦ $$ %Docs.forbidden
-    iframe
-    ipureintro; decide
-  · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_false, Bool.not_false]
-    wp_auto
-    wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
-    rw [show (Param.values values go!"doc").headD [] = segmentOf values (ascii "doc") from rfl]
-    unfold ownRequest
-    icases Hr with ⟨%fields, %addr, Hr, Hfields⟩
-    wp_auto
-    wp_apply wp_unshare $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
-    iapply HΦ $$ Hanswer
+  wp_apply wp_share isSecure lifetime initial names s w _ _ _ false requestId
+      (action := .unshare (Account.tokenOf request) (segmentOf values (ascii "doc")) request.body) rfl
+    $$ [$Hserver $Hw $Hleft] as %response Hanswer
+  iapply HΦ $$ Hanswer
 
-/-- `New` makes a handler that follows the model, if the database holds its state. -/
-theorem wp_New (newToken stop : GoFunc) :
+/-- `New` makes a handler that follows the model. -/
+theorem wp_New (accounts : Loc) (stop : GoFunc) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb ∗
-        examples.docs.isTokenSource newToken ∗ isStop stop ∗ (app settings).isApp names ∗
-        (app settings).inDatabase names (Docs.Stores settings) }}
-      (App (App (Val (@! New)) (Val #newToken)) (Val #stop))
-    {{ (m : Loc), RET #m; (app settings).serves names m }} := by
-  wp_start as ⟨#HnewToken, #Hstop, #Happ, #Hdb⟩
+        account.isAccounts isSecure lifetime accounts ∗ isStop stop ∗
+        (stored isSecure lifetime initial).inDatabase names }}
+      (App (App (Val (@! New)) (Val #accounts)) (Val #stop))
+    {{ (m : Loc), RET #m; (stored isSecure lifetime initial).app.serves names m }} := by
+  wp_start as ⟨#Haccounts, #Hstop, #Hdb⟩
   wp_auto
+  ipersist accounts
   iapply wp_fupd
   wp_apply wandler.wp_NewMux as %m Hmux
   irename «$r0» => Hs
   generalize «$r0_ptr» = s at *
   ipersist Hs
-  let method (name : GoString) : GoFunc := methods (go.GoType.PointerType Server.ty) name #s
-  let functions := [method go!"serveLogin", method go!"serveLogout", method go!"serveRead",
-    method go!"serveShare", method go!"serveUnshare"]
-  wp_add_routes m functions Docs.docRoutes
-  have does {f : GoFunc} {handler : RouteProcedure Docs.DocAction Docs.DocResult}
-      (h : ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb -∗
-        isServer settings names s -∗ (app settings).does names f handler) :
-      iprop(isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb ∗
-        isServer settings names s) ⊢ (app settings).does names f handler := by
-    iintro ⟨#Hpkg, #Hserver⟩
-    iapply h $$ Hpkg Hserver
-  imod (app settings).serves_of_routes names m functions Docs.docRoutes rfl _
-    (each_does [does (serveLogin_does settings names s), does (serveLogout_does settings names s),
-      does (serveRead_does settings names s), does (serveShare_does settings names s),
-      does (serveUnshare_does settings names s)]) $$ Hmux [] with #Hserves
-  · iframe Hpkg
+  let login (name : GoString) : GoFunc := methods (go.GoType.PointerType account.Accounts.ty) name #accounts
+  let method (name : GoString) : GoFunc := methods (go.GoType.PointerType server.ty) name #s
+  let functions := [login go!"ServeLogin", login go!"ServeLogout", login go!"ServeLogoutAll",
+    method go!"serveRead", method go!"serveShare", method go!"serveUnshare"]
+  let routes := DocsDb.routes isSecure lifetime
+  wp_add_routes m functions routes
+  let S := stored isSecure lifetime initial
+  let has := hasAccounts isSecure lifetime initial
+  imod S.app.serves_of_routes names m functions routes rfl
+    iprop(isServer isSecure lifetime initial names s ∗ S.inDatabase names ∗ account.isAccounts isSecure lifetime accounts)
+    (each_does [sep_elim_right.trans (account.ServeLogin_does names has accounts),
+      sep_elim_right.trans (account.ServeLogout_does names has accounts),
+      sep_elim_right.trans (account.ServeLogoutAll_does names has accounts),
+      sep_elim_left.trans (serveRead_does isSecure lifetime initial names s),
+      sep_elim_left.trans (serveShare_does isSecure lifetime initial names s),
+      sep_elim_left.trans (serveUnshare_does isSecure lifetime initial names s)]) $$ Hmux [] with #Hserves
+  · iframe #
     unfold isServer
     iexists _
     iframe #
