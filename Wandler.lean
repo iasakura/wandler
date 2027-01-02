@@ -90,6 +90,7 @@ import Wandler.Examples.GuardServer
 import Wandler.Examples.HeraldServer
 import Wandler.Examples.LedgerGuarantees
 import Wandler.Examples.LedgerExample
+import Wandler.Examples.BoardServer
 import Wandler.Examples.BookingGuarantees
 import Wandler.Examples.BookingExample
 import Wandler.Examples.ShopOrderProof
