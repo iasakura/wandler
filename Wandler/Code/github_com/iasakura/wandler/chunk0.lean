@@ -130,6 +130,16 @@ noncomputable def responseStream.ty [GooseExts] [GoGlobalContext] : go.GoType :=
 
 attribute [irreducible] responseStream.ty
 
+noncomputable def UploadHandler.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler.UploadHandler" [])
+
+attribute [irreducible] UploadHandler.ty
+
+noncomputable def Upload.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler.Upload" [])
+
+attribute [irreducible] Upload.ty
+
 noncomputable def Param.ty [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.Named go!"github.com/iasakura/wandler.Param" [])
 
@@ -243,6 +253,12 @@ attribute [irreducible] ResponseWriter.ty
 
 @[reducible] noncomputable def lastChunk [GooseExts] [GoGlobalContext] : val :=
   #(go!"0\r\n\r\n")
+
+@[reducible] noncomputable def cutOff [GooseExts] [GoGlobalContext] : val :=
+  #(W64 1)
+
+@[reducible] noncomputable def uploadSize [GooseExts] [GoGlobalContext] : val :=
+  #(W64 65536)
 
 @[reducible] noncomputable def clientPreface [GooseExts] [GoGlobalContext] : val :=
   #(go!"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
@@ -651,6 +667,18 @@ noncomputable def newServer [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def hexDigits [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.hexDigits"
+
+noncomputable def ServeUploads [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.ServeUploads"
+
+noncomputable def respond [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.respond"
+
+noncomputable def refuse [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.refuse"
+
+noncomputable def callUpload [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.callUpload"
 
 noncomputable def Lookup [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.Lookup"
@@ -1364,6 +1392,45 @@ noncomputable instance equals_unfold_responseStream [GooseExts] [GoGlobalContext
 
 @[reducible] noncomputable def responseStream.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.StructType responseStream.fields)
+
+abbrev UploadHandler [GooseExts] : Type := GoInterface
+
+@[reducible] noncomputable def UploadHandler.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.InterfaceType [(go.InterfaceElem.MethodElem go!"ServeUpload" (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.PointerType Upload.ty)] false []))])
+
+structure Upload [GooseExts] where
+  mk ::
+  conn' : w64
+  reader' : Loc
+  seconds' : w64
+  maxBody' : w64
+  waits' : Bool
+  state' : w64
+  writer' : Loc
+  stream' : Loc
+
+noncomputable instance Upload.zero_val [GooseExts] : ZeroVal Upload :=
+  ⟨Upload.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def Upload.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"conn" go.uint64),
+(go.field_decl.FieldDecl go!"reader" (go.GoType.PointerType requestReader.ty)),
+(go.field_decl.FieldDecl go!"seconds" go.uint64),
+(go.field_decl.FieldDecl go!"maxBody" go.uint64),
+(go.field_decl.FieldDecl go!"waits" go.bool),
+(go.field_decl.FieldDecl go!"state" go.uint64),
+(go.field_decl.FieldDecl go!"writer" (go.GoType.PointerType ResponseWriter.ty)),
+(go.field_decl.FieldDecl go!"stream" (go.GoType.PointerType responseStream.ty))]
+
+@[irreducible] noncomputable def Upload.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  Upload.fieldsUnsealed
+
+noncomputable instance equals_unfold_Upload [GooseExts] [GoGlobalContext] :
+    EqualsUnfold Upload.fields Upload.fieldsUnsealed :=
+  ⟨by unfold Upload.fields; rfl⟩
+
+@[reducible] noncomputable def Upload.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType Upload.fields)
 
 structure Param [GooseExts] where
   mk ::

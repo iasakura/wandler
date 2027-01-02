@@ -1073,6 +1073,165 @@ noncomputable instance responseStream_access_store_sent (l : Loc) (v : github_co
 end def_
 end responseStream
 
+namespace Upload
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.Assumptions]
+
+noncomputable instance Upload_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.Upload where
+  typedPointstoDef l v dq := iprop(
+    "conn" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"conn" l) v.conn' dq ∗
+    "reader" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"reader" l) v.reader' dq ∗
+    "seconds" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"seconds" l) v.seconds' dq ∗
+    "maxBody" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"maxBody" l) v.maxBody' dq ∗
+    "waits" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"waits" l) v.waits' dq ∗
+    "state" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"state" l) v.state' dq ∗
+    "writer" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"writer" l) v.writer' dq ∗
+    "stream" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"stream" l) v.stream' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance Upload_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.Upload github_com.iasakura.wandler.Upload.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance Upload_access_load_conn (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"conn" l) v.conn' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"conn" l) v.conn' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_store_conn (l : Loc) (v : github_com.iasakura.wandler.Upload) (conn' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"conn" l) v.conn' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"conn" l) conn' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with conn' := conn' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_load_reader (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"reader" l) v.reader' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"reader" l) v.reader' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_store_reader (l : Loc) (v : github_com.iasakura.wandler.Upload) (reader' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"reader" l) v.reader' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"reader" l) reader' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with reader' := reader' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_load_seconds (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"seconds" l) v.seconds' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"seconds" l) v.seconds' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_store_seconds (l : Loc) (v : github_com.iasakura.wandler.Upload) (seconds' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"seconds" l) v.seconds' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"seconds" l) seconds' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with seconds' := seconds' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_load_maxBody (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"maxBody" l) v.maxBody' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"maxBody" l) v.maxBody' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_store_maxBody (l : Loc) (v : github_com.iasakura.wandler.Upload) (maxBody' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"maxBody" l) v.maxBody' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"maxBody" l) maxBody' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with maxBody' := maxBody' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_load_waits (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"waits" l) v.waits' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"waits" l) v.waits' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_store_waits (l : Loc) (v : github_com.iasakura.wandler.Upload) (waits' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"waits" l) v.waits' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"waits" l) waits' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with waits' := waits' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_load_state (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"state" l) v.state' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"state" l) v.state' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_store_state (l : Loc) (v : github_com.iasakura.wandler.Upload) (state' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"state" l) v.state' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"state" l) state' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with state' := state' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_load_writer (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"writer" l) v.writer' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"writer" l) v.writer' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_store_writer (l : Loc) (v : github_com.iasakura.wandler.Upload) (writer' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"writer" l) v.writer' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"writer" l) writer' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with writer' := writer' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_load_stream (l : Loc) (v : github_com.iasakura.wandler.Upload) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"stream" l) v.stream' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"stream" l) v.stream' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Upload_access_store_stream (l : Loc) (v : github_com.iasakura.wandler.Upload) (stream' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"stream" l) v.stream' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Upload go!"stream" l) stream' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with stream' := stream' } : github_com.iasakura.wandler.Upload) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end Upload
+
 namespace Param
 section def_
 

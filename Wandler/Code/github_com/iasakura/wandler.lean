@@ -796,12 +796,19 @@ class requestReader.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContex
   get_size : ∀ (x : requestReader), go.IsGoStepPureDetTagged under (StructFieldGet requestReader.underlying go!"size") #x (Val #(x.size'))
   set_size : ∀ (x : requestReader) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet requestReader.underlying go!"size") (PairV #x #y) (Val #(({ x with size' := y } : requestReader)))
   method_set : go.MethodSetIs requestReader.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType requestReader.ty) [(go!"github.com/iasakura/wandler.add", (some (go.signature.Signature [go.string] false []))), (go!"github.com/iasakura/wandler.finish", (some (go.signature.Signature [go.string, (go.GoType.SliceType go.byte)] false [(go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.isEmpty", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.missing", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.next", (some (go.signature.Signature [] false [go.uint64, (go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.readBody", (some (go.signature.Signature [] false [go.uint64, (go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.readChunk", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readChunks", (some (go.signature.Signature [] false [go.uint64, (go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.readData", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readHead", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readLine", (some (go.signature.Signature [] false [go.uint64, go.string]))), (go!"github.com/iasakura/wandler.readSize", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.waiting", (some (go.signature.Signature [] false [(go.GoType.PointerType Request.ty)])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType requestReader.ty) [(go!"github.com/iasakura/wandler.add", (some (go.signature.Signature [go.string] false []))), (go!"github.com/iasakura/wandler.chunkPart", (some (go.signature.Signature [] false [go.uint64, go.string]))), (go!"github.com/iasakura/wandler.cut", (some (go.signature.Signature [go.uint64] false [go.string]))), (go!"github.com/iasakura/wandler.dataPart", (some (go.signature.Signature [] false [go.uint64, go.string]))), (go!"github.com/iasakura/wandler.end", (some (go.signature.Signature [go.uint64] false []))), (go!"github.com/iasakura/wandler.finish", (some (go.signature.Signature [go.string, (go.GoType.SliceType go.byte)] false [(go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.head", (some (go.signature.Signature [] false [go.uint64, (go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.isEmpty", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.missing", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.next", (some (go.signature.Signature [] false [go.uint64, (go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.part", (some (go.signature.Signature [] false [go.uint64, go.string]))), (go!"github.com/iasakura/wandler.passes", (some (go.signature.Signature [go.string] false [go.bool]))), (go!"github.com/iasakura/wandler.readBody", (some (go.signature.Signature [] false [go.uint64, (go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.readChunk", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readChunks", (some (go.signature.Signature [] false [go.uint64, (go.GoType.PointerType Request.ty)]))), (go!"github.com/iasakura/wandler.readData", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readHead", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readLine", (some (go.signature.Signature [] false [go.uint64, go.string]))), (go!"github.com/iasakura/wandler.readSize", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readTrailers", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.waiting", (some (go.signature.Signature [] false [(go.GoType.PointerType Request.ty)])))]
   ptr_add_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"add" requestReader.add.impl
+  ptr_chunkPart_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"chunkPart" requestReader.chunkPart.impl
+  ptr_cut_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"cut" requestReader.cut.impl
+  ptr_dataPart_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"dataPart" requestReader.dataPart.impl
+  ptr_end_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"end" requestReader.«end».impl
   ptr_finish_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"finish" requestReader.finish.impl
+  ptr_head_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"head" requestReader.head.impl
   ptr_isEmpty_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"isEmpty" requestReader.isEmpty.impl
   ptr_missing_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"missing" requestReader.missing.impl
   ptr_next_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"next" requestReader.next.impl
+  ptr_part_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"part" requestReader.part.impl
+  ptr_passes_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"passes" requestReader.passes.impl
   ptr_readBody_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"readBody" requestReader.readBody.impl
   ptr_readChunk_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"readChunk" requestReader.readChunk.impl
   ptr_readChunks_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"readChunks" requestReader.readChunks.impl
@@ -809,6 +816,7 @@ class requestReader.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContex
   ptr_readHead_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"readHead" requestReader.readHead.impl
   ptr_readLine_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"readLine" requestReader.readLine.impl
   ptr_readSize_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"readSize" requestReader.readSize.impl
+  ptr_readTrailers_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"readTrailers" requestReader.readTrailers.impl
   ptr_waiting_unfold : MethodUnfold (go.GoType.PointerType requestReader.ty) go!"waiting" requestReader.waiting.impl
 
 attribute [instance] requestReader.TypeAssumptions.type_repr
@@ -842,10 +850,17 @@ attribute [instance] requestReader.TypeAssumptions.type_repr
   requestReader.TypeAssumptions.method_set
   requestReader.TypeAssumptions.ptr_method_set
   requestReader.TypeAssumptions.ptr_add_unfold
+  requestReader.TypeAssumptions.ptr_chunkPart_unfold
+  requestReader.TypeAssumptions.ptr_cut_unfold
+  requestReader.TypeAssumptions.ptr_dataPart_unfold
+  requestReader.TypeAssumptions.ptr_end_unfold
   requestReader.TypeAssumptions.ptr_finish_unfold
+  requestReader.TypeAssumptions.ptr_head_unfold
   requestReader.TypeAssumptions.ptr_isEmpty_unfold
   requestReader.TypeAssumptions.ptr_missing_unfold
   requestReader.TypeAssumptions.ptr_next_unfold
+  requestReader.TypeAssumptions.ptr_part_unfold
+  requestReader.TypeAssumptions.ptr_passes_unfold
   requestReader.TypeAssumptions.ptr_readBody_unfold
   requestReader.TypeAssumptions.ptr_readChunk_unfold
   requestReader.TypeAssumptions.ptr_readChunks_unfold
@@ -853,6 +868,7 @@ attribute [instance] requestReader.TypeAssumptions.type_repr
   requestReader.TypeAssumptions.ptr_readHead_unfold
   requestReader.TypeAssumptions.ptr_readLine_unfold
   requestReader.TypeAssumptions.ptr_readSize_unfold
+  requestReader.TypeAssumptions.ptr_readTrailers_unfold
   requestReader.TypeAssumptions.ptr_waiting_unfold
 
 class server.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
@@ -867,7 +883,7 @@ class server.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   get_ended : ∀ (x : server), go.IsGoStepPureDetTagged under (StructFieldGet server.underlying go!"ended") #x (Val #(x.ended'))
   set_ended : ∀ (x : server) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet server.underlying go!"ended") (PairV #x #y) (Val #(({ x with ended' := y } : server)))
   method_set : go.MethodSetIs server.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType server.ty) [(go!"github.com/iasakura/wandler.finish", (some (go.signature.Signature [(go.GoType.PointerType conn.ty)] false []))), (go!"github.com/iasakura/wandler.isStopping", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.read", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), go.bool] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.serveAnyConn", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty] false []))), (go!"github.com/iasakura/wandler.serveConn", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty] false []))), (go!"github.com/iasakura/wandler.serveHTTP2", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty, go.string] false []))), (go!"github.com/iasakura/wandler.serveRequests", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty, (go.GoType.PointerType requestReader.ty)] false []))), (go!"github.com/iasakura/wandler.setIdle", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), go.bool] false [go.bool]))), (go!"github.com/iasakura/wandler.settle", (some (go.signature.Signature [(go.GoType.PointerType conn.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.start", (some (go.signature.Signature [go.uint64] false [(go.GoType.PointerType conn.ty)]))), (go!"github.com/iasakura/wandler.stop", (some (go.signature.Signature [] false [])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType server.ty) [(go!"github.com/iasakura/wandler.finish", (some (go.signature.Signature [(go.GoType.PointerType conn.ty)] false []))), (go!"github.com/iasakura/wandler.isStopping", (some (go.signature.Signature [] false [go.bool]))), (go!"github.com/iasakura/wandler.read", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), go.bool] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.serveAnyConn", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty] false []))), (go!"github.com/iasakura/wandler.serveConn", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty] false []))), (go!"github.com/iasakura/wandler.serveHTTP2", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty, go.string] false []))), (go!"github.com/iasakura/wandler.serveRequests", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), Handler.ty, Config.ty, (go.GoType.PointerType requestReader.ty)] false []))), (go!"github.com/iasakura/wandler.serveUpload", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), UploadHandler.ty, Config.ty, (go.GoType.PointerType requestReader.ty), (go.GoType.PointerType responseStream.ty), (go.GoType.PointerType Request.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.serveUploadConn", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), UploadHandler.ty, Config.ty] false []))), (go!"github.com/iasakura/wandler.setIdle", (some (go.signature.Signature [(go.GoType.PointerType conn.ty), go.bool] false [go.bool]))), (go!"github.com/iasakura/wandler.settle", (some (go.signature.Signature [(go.GoType.PointerType conn.ty)] false [go.bool]))), (go!"github.com/iasakura/wandler.start", (some (go.signature.Signature [go.uint64] false [(go.GoType.PointerType conn.ty)]))), (go!"github.com/iasakura/wandler.stop", (some (go.signature.Signature [] false [])))]
   ptr_finish_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"finish" server.finish.impl
   ptr_isStopping_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"isStopping" server.isStopping.impl
   ptr_read_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"read" server.read.impl
@@ -875,6 +891,8 @@ class server.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   ptr_serveConn_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveConn" server.serveConn.impl
   ptr_serveHTTP2_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveHTTP2" server.serveHTTP2.impl
   ptr_serveRequests_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveRequests" server.serveRequests.impl
+  ptr_serveUpload_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveUpload" server.serveUpload.impl
+  ptr_serveUploadConn_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveUploadConn" server.serveUploadConn.impl
   ptr_setIdle_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"setIdle" server.setIdle.impl
   ptr_settle_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"settle" server.settle.impl
   ptr_start_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"start" server.start.impl
@@ -899,6 +917,8 @@ attribute [instance] server.TypeAssumptions.type_repr
   server.TypeAssumptions.ptr_serveConn_unfold
   server.TypeAssumptions.ptr_serveHTTP2_unfold
   server.TypeAssumptions.ptr_serveRequests_unfold
+  server.TypeAssumptions.ptr_serveUpload_unfold
+  server.TypeAssumptions.ptr_serveUploadConn_unfold
   server.TypeAssumptions.ptr_setIdle_unfold
   server.TypeAssumptions.ptr_settle_unfold
   server.TypeAssumptions.ptr_start_unfold
@@ -963,6 +983,64 @@ attribute [instance] responseStream.TypeAssumptions.type_repr
   responseStream.TypeAssumptions.ptr_finish_unfold
   responseStream.TypeAssumptions.ptr_sendPart_unfold
   responseStream.TypeAssumptions.ptr_start_unfold
+
+class UploadHandler.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  underlying : go.UnderlyingDirectedEq UploadHandler.ty UploadHandler.underlying
+  method_set : go.MethodSetIs UploadHandler.ty [(go!"ServeUpload", (some (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.PointerType Upload.ty)] false [])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType UploadHandler.ty) []
+
+attribute [instance] UploadHandler.TypeAssumptions.underlying
+  UploadHandler.TypeAssumptions.method_set
+  UploadHandler.TypeAssumptions.ptr_method_set
+
+class Upload.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying Upload.underlying Upload
+  underlying : go.UnderlyingDirectedEq Upload.ty Upload.underlying
+  get_conn : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"conn") #x (Val #(x.conn'))
+  set_conn : ∀ (x : Upload) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"conn") (PairV #x #y) (Val #(({ x with conn' := y } : Upload)))
+  get_reader : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"reader") #x (Val #(x.reader'))
+  set_reader : ∀ (x : Upload) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"reader") (PairV #x #y) (Val #(({ x with reader' := y } : Upload)))
+  get_seconds : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"seconds") #x (Val #(x.seconds'))
+  set_seconds : ∀ (x : Upload) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"seconds") (PairV #x #y) (Val #(({ x with seconds' := y } : Upload)))
+  get_maxBody : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"maxBody") #x (Val #(x.maxBody'))
+  set_maxBody : ∀ (x : Upload) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"maxBody") (PairV #x #y) (Val #(({ x with maxBody' := y } : Upload)))
+  get_waits : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"waits") #x (Val #(x.waits'))
+  set_waits : ∀ (x : Upload) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"waits") (PairV #x #y) (Val #(({ x with waits' := y } : Upload)))
+  get_state : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"state") #x (Val #(x.state'))
+  set_state : ∀ (x : Upload) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"state") (PairV #x #y) (Val #(({ x with state' := y } : Upload)))
+  get_writer : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"writer") #x (Val #(x.writer'))
+  set_writer : ∀ (x : Upload) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"writer") (PairV #x #y) (Val #(({ x with writer' := y } : Upload)))
+  get_stream : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"stream") #x (Val #(x.stream'))
+  set_stream : ∀ (x : Upload) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"stream") (PairV #x #y) (Val #(({ x with stream' := y } : Upload)))
+  method_set : go.MethodSetIs Upload.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Upload.ty) [(go!"Read", (some (go.signature.Signature [] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.drop", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.receive", (some (go.signature.Signature [] false [go.string, go.bool])))]
+  ptr_Read_unfold : MethodUnfold (go.GoType.PointerType Upload.ty) go!"Read" Upload.Read.impl
+  ptr_drop_unfold : MethodUnfold (go.GoType.PointerType Upload.ty) go!"drop" Upload.drop.impl
+  ptr_receive_unfold : MethodUnfold (go.GoType.PointerType Upload.ty) go!"receive" Upload.receive.impl
+
+attribute [instance] Upload.TypeAssumptions.type_repr
+  Upload.TypeAssumptions.underlying
+  Upload.TypeAssumptions.get_conn
+  Upload.TypeAssumptions.set_conn
+  Upload.TypeAssumptions.get_reader
+  Upload.TypeAssumptions.set_reader
+  Upload.TypeAssumptions.get_seconds
+  Upload.TypeAssumptions.set_seconds
+  Upload.TypeAssumptions.get_maxBody
+  Upload.TypeAssumptions.set_maxBody
+  Upload.TypeAssumptions.get_waits
+  Upload.TypeAssumptions.set_waits
+  Upload.TypeAssumptions.get_state
+  Upload.TypeAssumptions.set_state
+  Upload.TypeAssumptions.get_writer
+  Upload.TypeAssumptions.set_writer
+  Upload.TypeAssumptions.get_stream
+  Upload.TypeAssumptions.set_stream
+  Upload.TypeAssumptions.method_set
+  Upload.TypeAssumptions.ptr_method_set
+  Upload.TypeAssumptions.ptr_Read_unfold
+  Upload.TypeAssumptions.ptr_drop_unfold
+  Upload.TypeAssumptions.ptr_receive_unfold
 
 class Param.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   type_repr : go.TypeReprUnderlying Param.underlying Param
@@ -1093,6 +1171,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   server_instance : server.TypeAssumptions
   conn_instance : conn.TypeAssumptions
   responseStream_instance : responseStream.TypeAssumptions
+  UploadHandler_instance : UploadHandler.TypeAssumptions
+  Upload_instance : Upload.TypeAssumptions
   Param_instance : Param.TypeAssumptions
   Handler_instance : Handler.TypeAssumptions
   HandlerFunc_instance : HandlerFunc.TypeAssumptions
@@ -1228,6 +1308,10 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   lineEnd_unfold : FuncUnfold lineEnd [] lineEnd.impl
   newServer_unfold : FuncUnfold newServer [] newServer.impl
   hexDigits_unfold : FuncUnfold hexDigits [] hexDigits.impl
+  ServeUploads_unfold : FuncUnfold ServeUploads [] ServeUploads.impl
+  respond_unfold : FuncUnfold respond [] respond.impl
+  refuse_unfold : FuncUnfold refuse [] refuse.impl
+  callUpload_unfold : FuncUnfold callUpload [] callUpload.impl
   Lookup_unfold : FuncUnfold Lookup [] Lookup.impl
   splitTarget_unfold : FuncUnfold splitTarget [] splitTarget.impl
   cutAuthority_unfold : FuncUnfold cutAuthority [] cutAuthority.impl
@@ -1274,6 +1358,8 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.server_instance
   Assumptions.conn_instance
   Assumptions.responseStream_instance
+  Assumptions.UploadHandler_instance
+  Assumptions.Upload_instance
   Assumptions.Param_instance
   Assumptions.Handler_instance
   Assumptions.HandlerFunc_instance
@@ -1409,6 +1495,10 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.lineEnd_unfold
   Assumptions.newServer_unfold
   Assumptions.hexDigits_unfold
+  Assumptions.ServeUploads_unfold
+  Assumptions.respond_unfold
+  Assumptions.refuse_unfold
+  Assumptions.callUpload_unfold
   Assumptions.Lookup_unfold
   Assumptions.splitTarget_unfold
   Assumptions.cutAuthority_unfold
