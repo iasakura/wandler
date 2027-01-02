@@ -270,3 +270,31 @@ func TestPostgres(t *testing.T) {
 	}
 	t.Logf("%d bookings; %d were refused; the nodes were started %d times", standing, refused, starts)
 }
+
+// What a column cannot have is refused, or is not there. No request gets 503 for it, as that would be so each time.
+func TestPostgresWhatNoColumnHas(t *testing.T) {
+	ownSchema(t)
+	db := nodes.Open(t)
+	both := db.Two(t)
+	const code = `"secret":"0123456789abcdef"`
+	for _, test := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"PUT", "/rooms/blue/bookings/b1", `{"start":1,"end":2,"name":"a\u0000b",` + code + `}`, 400},
+		{"PUT", "/rooms/blue/bookings/b1", `{"start":1,"end":2,"name":"a` + "\xff" + `",` + code + `}`, 400},
+		{"PUT", "/rooms/blue/bookings/b1", `{"start":1,"end":2,"name":"\ud800",` + code + `}`, 400},
+		{"PUT", "/rooms/blue/bookings/b1", `{"start":1,"end":9223372036854775808,"name":"a",` + code + `}`, 400},
+		{"PUT", "/rooms/a%00/bookings/b1", `{"start":1,"end":2,"name":"a",` + code + `}`, 400},
+		{"PUT", "/rooms/blue/bookings/%FF", `{"start":1,"end":2,"name":"a",` + code + `}`, 400},
+		{"DELETE", "/rooms/a%00/bookings/b1", `{` + code + `}`, 404},
+		{"DELETE", "/rooms/blue/bookings/%FF", `{` + code + `}`, 404},
+		{"GET", "/rooms/a%00/bookings", "", 200},
+		{"GET", "/rooms/%FF/bookings?after=1", "", 200},
+		{"PUT", "/rooms/blue/bookings/b1", `{"start":1,"end":2,"name":" é\u0001😀 ",` + code + `}`, 200},
+	} {
+		if status, answer := nodes.Until(t, both, test.method, test.path, test.body); status != test.status {
+			t.Errorf("%s %s %s: %d %s, not %d", test.method, test.path, test.body, status, answer, test.status)
+		}
+	}
+}

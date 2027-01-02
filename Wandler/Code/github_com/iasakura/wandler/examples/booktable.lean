@@ -137,7 +137,7 @@ noncomputable def isFree [GooseExts] [GoGlobalContext] : GoString :=
 
     health answers GET /health. The program calls its Stop before it ends.
 
-    go: booktable.go:89:6 -/
+    go: booktable.go:91:6 -/
 noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "stop"
   (Lam "health"
@@ -193,7 +193,7 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- newBookings makes the table of all bookings that were made.
 
-    go: booktable.go:111:6 -/
+    go: booktable.go:113:6 -/
 noncomputable def newBookings.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.kv.rows.Table.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.kv.rows.Table.ty)))) (Val #())))
@@ -227,7 +227,7 @@ noncomputable def newBookings.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- newCalendar makes the table of the bookings that are not cancelled, with an index of the room.
 
-    go: booktable.go:125:6 -/
+    go: booktable.go:127:6 -/
 noncomputable def newCalendar.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.kv.rows.Table.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.kv.rows.Table.ty)))) (Val #())))
@@ -256,7 +256,7 @@ noncomputable def newCalendar.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.kv.rows.Table.ty)))) (Pair (Var "$res0") (Var "$r0")))))))
   (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.kv.rows.Table.ty)))) (Var "$res0")))))
 
-/-- go: booktable.go:136:18 -/
+/-- go: booktable.go:138:18 -/
 noncomputable def server.serveBook.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -338,7 +338,7 @@ noncomputable def server.serveBook.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "room") (Var "$r0"))))))))))))))))
   (Val #()))))))
 
-/-- go: booktable.go:147:18 -/
+/-- go: booktable.go:149:18 -/
 noncomputable def server.serveCancel.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -412,7 +412,7 @@ noncomputable def server.serveCancel.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "room") (Var "$r0"))))))))))))))))
   (Val #()))))))
 
-/-- go: booktable.go:158:18 -/
+/-- go: booktable.go:160:18 -/
 noncomputable def server.serveList.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -478,7 +478,7 @@ noncomputable def server.serveList.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "room") (Var "$r0"))))))))))))))))
   (Val #()))))))
 
-/-- go: booktable.go:168:18 -/
+/-- go: booktable.go:170:18 -/
 noncomputable def server.serveHealth.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -495,7 +495,7 @@ noncomputable def server.serveHealth.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.RespondHealth []))) (Val #())) (Var "$a0")) (Var "$a1"))))))))))
   (Val #()))))))
 
-/-- go: booktable.go:172:6 -/
+/-- go: booktable.go:174:6 -/
 noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -509,7 +509,7 @@ noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readBooking returns the booking that the body of r describes, and its secret. Other members of the body are ignored.
 
-    go: booktable.go:188:6 -/
+    go: booktable.go:190:6 -/
 noncomputable def readBooking.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "room"
   (Lam "id"
@@ -574,6 +574,20 @@ noncomputable def readBooking.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
+  (Let "$a1" (Val #(W8 0))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Cut []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Fst (Var "__p")))
+  (Let "$ret1" (Snd (Fst (Var "__p")))
+  (Let "$ret2" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "$r2" (Var "$ret2")
+  (Let "hasZero" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$v0" (App (Val (GoInstruction (GoLoad go.string))) (Var "id"))
   (Let "$v1" (App (Val (GoInstruction (Convert go.int64 go.uint64))) (App (Val (GoInstruction (GoLoad go.int64))) (Var "start")))
   (Let "$v2" (App (Val (GoInstruction (Convert go.int64 go.uint64))) (App (Val (GoInstruction (GoLoad go.int64))) (Var "stop")))
@@ -592,6 +606,29 @@ noncomputable def readBooking.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res1") (Var "$r1")))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore booking.ty))) (Pair (Var "$res0") (Var "$r0"))))))))))
+  (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "hasZero"))
+  (Let "$r0" (App (Val (GoInstruction (CompositeLiteral booking.ty))) (LiteralValue []))
+  (Let "$r1" (Val #(go!""))
+  (Let "$r2" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore booking.ty))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "hasZero") (Var "$r2")))))))
+  (App (Val doExecute)
+  (Var "$r1")))))
+  (App (Val doExecute)
+  (Var "$r0")))))))))))))
   (If (If (If (If (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "room"))
   (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.input.IsName []))) (Val #())) (Var "$a0")))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "id"))
   (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.input.IsName []))) (Val #())) (Var "$a0"))))) (Val #true) (App (Val (GoInstruction (GoOp GoLt go.int64))) (Pair (App (Val (GoInstruction (GoLoad go.int64))) (Var "start")) (Val #(W64 0))))) (Val #true) (App (Val (GoInstruction (GoOp GoLe go.int64))) (Pair (App (Val (GoInstruction (GoLoad go.int64))) (Var "stop")) (App (Val (GoInstruction (GoLoad go.int64))) (Var "start"))))) (Val #true) (App (Val (GoInstruction (GoOp GoGt go.int64))) (Pair (App (Val (GoInstruction (GoLoad go.int64))) (Var "stop")) (App (Val (GoInstruction (Convert go.uint64 go.int64))) (Val maxTime))))) (Val #true) (App (Val (GoInstruction (GoOp GoLt go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "code"))
@@ -670,7 +707,7 @@ noncomputable def readBooking.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readSecret returns the secret in the body of r.
 
-    go: booktable.go:207:6 -/
+    go: booktable.go:213:6 -/
 noncomputable def readSecret.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -723,7 +760,7 @@ noncomputable def readSecret.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- value is the booking as it is in responses.
 
-    go: booktable.go:216:18 -/
+    go: booktable.go:222:18 -/
 noncomputable def booking.value.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Lam BAnon
@@ -753,7 +790,7 @@ noncomputable def booking.value.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- timeKey is a time as it is in a key. All have 17 digits, so the order of their bytes is that of the times.
 
-    go: booktable.go:229:6 -/
+    go: booktable.go:235:6 -/
 noncomputable def timeKey.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "time"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -771,7 +808,7 @@ noncomputable def timeKey.impl [GooseExts] [GoGlobalContext] : val :=
 /-- bookingKey is the key of the booking id of the room in the table bookings. Names have no "/", so two bookings have
     two keys.
 
-    go: booktable.go:235:6 -/
+    go: booktable.go:241:6 -/
 noncomputable def bookingKey.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "room"
   (Lam "id"
@@ -790,7 +827,7 @@ noncomputable def bookingKey.impl [GooseExts] [GoGlobalContext] : val :=
 /-- calendarKey is the key of a booking of the room that ends at time in the table calendar. The keys of one room are in
     the order of the times.
 
-    go: booktable.go:241:6 -/
+    go: booktable.go:247:6 -/
 noncomputable def calendarKey.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "room"
   (Lam "time"
@@ -810,7 +847,7 @@ noncomputable def calendarKey.impl [GooseExts] [GoGlobalContext] : val :=
 /-- bookingRow is the row of the table bookings for the booking b of the room, which is not cancelled. digest is that
     of its secret.
 
-    go: booktable.go:247:6 -/
+    go: booktable.go:253:6 -/
 noncomputable def bookingRow.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "room"
   (Lam "b"
@@ -848,7 +885,7 @@ noncomputable def bookingRow.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- calendarRow is the row of the table calendar for the booking b of the room.
 
-    go: booktable.go:253:6 -/
+    go: booktable.go:259:6 -/
 noncomputable def calendarRow.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "room"
   (Lam "b"
@@ -880,7 +917,7 @@ noncomputable def calendarRow.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- bookingIn is the booking of a row of the table bookings or of the table calendar.
 
-    go: booktable.go:259:6 -/
+    go: booktable.go:265:6 -/
 noncomputable def bookingIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "row"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc booking.ty))) (App (Val (GoInstruction (GoZeroVal booking.ty))) (Val #())))
@@ -900,7 +937,7 @@ noncomputable def bookingIn.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- book makes the booking b unless it is made, in one transaction. digest is that of its secret.
 
-    go: booktable.go:280:18 -/
+    go: booktable.go:286:18 -/
 noncomputable def server.book.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1002,7 +1039,7 @@ noncomputable def server.book.impl [GooseExts] [GoGlobalContext] : val :=
     It has read that no booking has the ID, and that none of the room ends when b ends, as that one would overlap b. So
     the two keys have no rows, and it can Insert, which does not read.
 
-    go: booktable.go:309:18 -/
+    go: booktable.go:315:18 -/
 noncomputable def server.enter.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "t"
@@ -1127,7 +1164,7 @@ noncomputable def server.enter.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isSame says whether row, a row of the table bookings with the ID of b, has the times and the name of b, and digest.
 
-    go: booktable.go:331:6 -/
+    go: booktable.go:337:6 -/
 noncomputable def isSame.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "row"
   (Lam "b"
@@ -1155,7 +1192,7 @@ noncomputable def isSame.impl [GooseExts] [GoGlobalContext] : val :=
     that ends after the booking starts, if there is one: all after it start later than it does, and all before it have
     ended.
 
-    go: booktable.go:339:6 -/
+    go: booktable.go:345:6 -/
 noncomputable def isFree.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "calendar"
   (Lam "next"
@@ -1189,7 +1226,7 @@ noncomputable def isFree.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- cancel cancels the booking id if digest is that of its secret, in one transaction.
 
-    go: booktable.go:347:18 -/
+    go: booktable.go:353:18 -/
 noncomputable def server.cancel.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1283,7 +1320,7 @@ noncomputable def server.cancel.impl [GooseExts] [GoGlobalContext] : val :=
     The row of a booking that is not cancelled says which row the calendar has for it, so it can Remove that row, which
     does not read.
 
-    go: booktable.go:372:18 -/
+    go: booktable.go:378:18 -/
 noncomputable def server.remove.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "t"
@@ -1386,7 +1423,7 @@ noncomputable def server.remove.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- list answers with the first limit bookings of the room that end after the time after, as they are at one moment.
 
-    go: booktable.go:392:18 -/
+    go: booktable.go:398:18 -/
 noncomputable def server.list.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"

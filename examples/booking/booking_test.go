@@ -201,7 +201,9 @@ func TestBadBookings(t *testing.T) {
 		`{"start": -1, "end": 1, "name": "x", "secret": "0123456789abcdef"}`,
 		`{"start": 1, "end": 10000000000000001, "name": "x", "secret": "0123456789abcdef"}`,
 		`{"start": 1, "end": 2, "name": "x", "secret": "0123456789abcde"}`,
-		`{"start": 1, "end": 2, "name": 5, "secret": "0123456789abcdef"}`} {
+		`{"start": 1, "end": 2, "name": 5, "secret": "0123456789abcdef"}`,
+		`{"start": 1, "end": 2, "name": "\u0000", "secret": "0123456789abcdef"}`,
+		`{"start": 1, "end": 2, "name": "x\u0000y", "secret": "0123456789abcdef"}`} {
 		check("PUT", "/rooms/blue/bookings/b1", body, 400, badBooking)
 	}
 	good := reservation{"b1", 1, 2, "x"}.with(code)
