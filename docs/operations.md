@@ -37,8 +37,9 @@ the PostgreSQL server that takes changes. A **standby** is another one that gets
 * The nodes keep nothing. All that must survive is in one table of PostgreSQL.
 * A supervisor, such as systemd, starts a node again when it has ended.
 * A node may be killed at any moment, and any number of nodes may be added. The theorems allow both.
-* The provider must charge an order once at most, however often it is asked. The shop asks again
-  after a crash and after a lost answer, and several nodes may ask about one order at the same time.
+* The provider has [an HTTP API](#the-provider). It must charge an order once at most, however often it is
+  asked. The shop asks again after a crash and after a lost answer, and several nodes may ask about one
+  order at the same time.
 
 ## A first start
 
@@ -106,7 +107,9 @@ A setting is an argument `-name=value`, or a variable `NAME` of the environment.
 | setting | default | what it is | must it be the same at all nodes? |
 | --- | --- | --- | --- |
 | `listen` | `localhost:8080` | the address to listen on | no |
-| `provider` | `localhost:8081` | the address of the provider | **yes** |
+| `provider` | `localhost:8081` | the address of [the provider](#the-provider), `host:port` | **yes** |
+| `provider-scheme` | `http` | `https` if the provider speaks TLS | no, but each has to be right |
+| `provider-key` | `demo` | the secret that the nodes show to the provider | **yes** |
 | `lifetime` | `43200` | how long a session lasts, in seconds | **yes** |
 | `driver` | none: a database in memory | `pgx` for PostgreSQL | **yes** |
 | `dsn` | none | the address of PostgreSQL, with the password | **the same database** |
@@ -123,11 +126,12 @@ A setting is an argument `-name=value`, or a variable `NAME` of the environment.
 * Give all settings but `dsn` as arguments. The program does not start if an argument has a name
   that it does not know. It does not notice a variable with a wrong name. Without `driver` a node
   has a database of its own in memory, with known passwords, and shares nothing with the others.
-* Give `dsn` as the variable `DSN`: other users of the computer can see arguments.
+* Give `dsn` and `provider-key` as the variables `DSN` and `PROVIDER_KEY`: other users of the computer can
+  see arguments.
 * Use `-postgres=true` on PostgreSQL. With `-numbered=true`, transactions on different keys can make
   each other fail, and clients get more answers with the status 503.
 
-A unit for systemd. `/etc/shop.env` has the line `DSN=...`, and only root may read it.
+A unit for systemd. `/etc/shop.env` has the lines `DSN=...` and `PROVIDER_KEY=...`, and only root may read it.
 
 ```ini
 [Unit]
@@ -139,7 +143,7 @@ StartLimitIntervalSec=0
 [Service]
 User=shop
 EnvironmentFile=/etc/shop.env
-ExecStart=/usr/local/bin/shop -driver=pgx -postgres=true -provider=10.0.0.9:8081 -listen=10.0.0.1:8080 -drain=5s -metrics=10.0.0.1:9464
+ExecStart=/usr/local/bin/shop -driver=pgx -postgres=true -provider=pay.example.com:443 -provider-scheme=https -listen=10.0.0.1:8080 -drain=5s -metrics=10.0.0.1:9464
 Restart=always
 RestartSec=1
 TimeoutStopSec=300
@@ -416,6 +420,44 @@ With PostgreSQL on the same computer, the time of 99 of 100 `GET`s went from 5 t
 * A login that has begun goes on after its client has given up.
 * A login that waits holds a connection to the node, and none to PostgreSQL.
 
+### The provider
+
+To charge the order `KEY` of `TENANT`, a node sends this, with the setting `provider-key` in the place of
+`demo`:
+
+```
+PUT /charges/TENANT/KEY HTTP/1.1
+host: localhost:8081
+authorization: Bearer demo
+content-type: application/json
+content-length: 16
+
+{"amount":"100"}
+```
+
+The provider answers with the status 200 or 201, and with a JSON object whose member `state` is `"paid"` or
+`"declined"`, such as `{"id":"ch_1","amount":"100","state":"paid"}`. The shop does not look at the other
+members, so a provider may add some. Everything else is no answer for the shop, and the order stays
+`placed`: another status, a response that is cut off, a body that is not JSON, an object with the same name
+twice, or another `state`, such as `"pending"`. If your provider has other paths or names, change
+`examples/shop/provider.go`, and its model and proof.
+
+* `PUT` may be sent again (RFC 9110, 9.2.2), and the nodes do so. The path names the order, and no two
+  orders have the same path (`charge_paths_differ`). The provider must charge once for a path at most, and
+  answer all requests for it the same.
+* With `-provider-scheme=https` the computer of the node has to trust the authority that signed the
+  certificate of the provider, and the certificate has to be for the host in `provider`.
+* `TENANT` is the name of the tenant with `%XX` for each byte that is not a letter, a digit, `-`, `.`, `_` or
+  `~`. So the tenant `north shop` has the path `/charges/north%20shop/KEY`, and a tenant may have any name
+  (`chargeRequest_askable`). But do not call one `.` or `..`, or nothing: many servers take these for steps
+  in the path, and then do not find the order.
+* `curl` can ask, too. Do not do this with a real provider: it charges the order.
+
+  ```sh
+  curl -X PUT -H 'Authorization: Bearer demo' -d '{"amount":"100"}' localhost:8081/charges/north/k1
+  # {"id":"ch_1","amount":"100","state":"paid"}
+  ```
+
 ### Orders that stay `placed`
 
 An order is `placed` from the moment when the shop has taken it until the answer of the provider is
@@ -424,7 +466,8 @@ node searches for such orders when it starts, and again after each `interval`, a
 about them, `asking` at a time. The client need not send its `PUT` again, but it may.
 
 * Each node asks about all orders that wait, in each round. So with three nodes the provider is asked
-  up to three times in an interval about the same order, always with the same bytes.
+  up to three times in an interval about the same order, always with the same bytes. If a connection is
+  closed before a response has come, a node may ask a second time at once.
 * A round waits for the slowest answer of each `asking` orders. While the provider takes connections
   and does not answer, that can be a minute or more. With many orders, a larger `asking` helps.
 * No theorem says that an order is settled at some time. What is proved is that each order that waits
@@ -468,7 +511,18 @@ While nodes are replaced, two versions run at the same time. The theorems also h
   shop. So a program that was built before the table `unsettled` existed is not one of them: see
   [below](#from-a-version-without-the-table-unsettled);
 * the settings marked with **yes** [above](#settings) are the same. `cmd/shopv1` has the provider
-  `localhost:8081` and the lifetime 43200, and no settings for them.
+  `localhost:8081` with the key `demo`, without TLS, and the lifetime 43200, and no settings for them.
+
+A node that was built before the provider had an HTTP API sends it a line of text instead. No theorem is about
+a mixture of both, and a provider with one of the two protocols does not understand the other nodes. So let
+the nodes settle the orders that wait, stop them all, and start the new ones, as [below](#when-all-nodes-have-to-stop)
+for another provider. An order that still waits is charged a second time, unless the provider knows by its
+tenant and key that it has charged it over the old protocol.
+
+A node that was built when the shop sent the names of tenants to the provider as they are has another path for the
+orders of a tenant whose name has one of ``! $ & ' ( ) * + , ; = : @ / %``. The provider may take the two paths
+for two orders. So if there is such a tenant, do the same: let the nodes settle the orders that wait, stop them
+all, and start the new ones.
 
 A node that was built before the shop had the list of orders answers 404 to `GET /orders`. So let clients
 use it only after all nodes have been replaced.
@@ -494,7 +548,9 @@ SQL
 ```
 
 Without the rows the new nodes do not find these orders, and each waits for a `PUT`. `nodes_correct` is for
-a database in which every order that waits has its row.
+a database in which every order that waits has its row. That version asked the provider with a line of text.
+The new nodes ask about these orders over HTTP, so the provider has to know by the tenant and the key which of
+them it has charged already: [see above](#nodes-of-different-versions).
 
 ### From a version that keeps passwords and tokens as they are
 
@@ -502,6 +558,9 @@ a database in which every order that waits has its row.
 this version, such a row fits no password, and no session has such a token: the user gets a 403. And a
 node of the older version takes the new text itself for the password, and the digest for the token. So the
 two must not run together, and no older node may start again afterwards.
+
+The older version also asks the provider with a line of text, and not over HTTP. So let its nodes settle the
+orders that wait before you stop them: [see above](#nodes-of-different-versions).
 
 Stop all nodes. Then replace the passwords and the tokens. A token has 32 bytes, and its digest 64:
 
@@ -542,6 +601,9 @@ These cannot be changed one node at a time:
     FROM kv WHERE substr(tab, 1, 7) = 'states/' AND v = 'placed'"
   ```
 
+* **`provider-key`.** The theorems are about nodes that all have the same key. If the provider takes the old
+  and the new key for a time, it does no harm to replace the nodes one by one: the orders and their paths
+  are the same. But no theorem says it.
 * **`lifetime`.** A session keeps the end that it got at its login. With two lifetimes the theorems
   about the end of sessions say nothing.
 * **A version that keeps passwords and tokens as they are**, [see
@@ -672,7 +734,7 @@ describe. For each of these assumptions:
 | assumption | who makes it true, and how | if it does not hold |
 | --- | --- | --- |
 | The programs are those of the theorems (`Version`) | Who builds: from a commit whose checks have passed, without changes | The theorems say nothing about the program |
-| All nodes have the same provider and lifetime (`ShopExecution provider lifetime`) | Who starts the nodes: the same arguments | An order can be charged by two providers. A session can last longer than you think |
+| All nodes have the same provider, its address and key, and the same lifetime (`ShopExecution provider lifetime`) | Who starts the nodes: the same settings | An order can be charged by two providers. A session can last longer than you think |
 | The shop has no sessions and orders when the first node starts (`OnlyUsers`) | Who creates the table: rows only in `passwords` and `tenants` | An order or a token may come from nowhere. What is left is `nodes_correct`, if the rows are a state of the model |
 | Transactions happen one after the other, and every read sees all that committed before (`Wandler/Kv/Impl.lean`) | Who runs PostgreSQL: one primary, no standby for the nodes, one Store, a pooler with `pool_mode=session` | Two users can place two orders under one key. A token can be good after its logout |
 | No commit is lost (the same) | Who runs PostgreSQL: `fsync`, `synchronous_commit`, a failover only to a standby that has all commits | Orders that were `paid` are gone. Sessions that were over are good again |
@@ -680,6 +742,7 @@ describe. For each of these assumptions:
 | The clocks are at most `skew` seconds wrong (`ClocksWithin`) | Who runs the computers: NTP, and a look at `shop-time` | Only `no_order_after_lifetime` is lost |
 | The bytes at the nodes are those of the clients | Who runs the proxy and the network: TLS for clients, and no other way to the nodes | The theorems hold for what the nodes see. Somebody in between can read tokens and change orders |
 | The provider charges an order once at most, and answers the same when it is asked again | The provider. No theorem says it: they say that it is asked with the same bytes | An order is charged twice |
+| What a node reads on a connection to the provider comes from the provider, and nobody else reads what it sends | Who runs the nodes: `-provider-scheme=https`, or a network of its own | Somebody in between can say that an order is `paid`, and learns the key |
 | Nobody can guess a token, or find another one with the same digest | Go's `crypto/rand` and `crypto/sha256`. No theorem says it | Who does is that user |
 | A password fits the text that was made from it, and another one does not | Go's `crypto/pbkdf2`, and who makes the rows, with `bin/password`. No theorem says it: they say that somebody logged in with a password that fits | Who sends another password that fits is that user |
 | Go, the operating system, the driver pgx and PostgreSQL do what the models say | Who chooses their versions. The list is in the section [Limits](../README.md#limits) of the README | Nothing is sure |

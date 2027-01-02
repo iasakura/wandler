@@ -1,7 +1,7 @@
 /-
 The program `cmd/shop/main.go`, which serves the shop with its data in a database and asks a payment
 provider. This file has the proof about the program (`wp_program`): a node whose settings name the
-provider at `provider` (`providerOf`) and say how long a session lasts (`lifetimeOf`) does what the
+provider `provider` (`providerOf`) and say how long a session lasts (`lifetimeOf`) does what the
 model of the shop with this provider and this lifetime says. That holds for its jobs too, with any
 settings `interval` and `asking`: the model lets a server start a job at any time, so the proof
 needs to know nothing of how long `pause` waits (`wp_pause`). What follows for the executions of
@@ -11,6 +11,7 @@ module
 
 public import Wandler.Examples.ShopJobsProof
 public import Wandler.Proof.Init
+public import Wandler.Proof.Json.Init
 public import Wandler.Proof.Serve
 public import Wandler.Proof.Settings
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.shop
@@ -25,10 +26,14 @@ open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
 
 namespace github_com.iasakura.wandler.cmd.shop
 
-/-- The address of the payment provider that a node with these settings asks: the setting
-`provider`, or `localhost:8081` if that is not set. -/
-def providerOf (settings : Settings) : Bytes :=
-  if settings (go!"provider") = [] then ascii "localhost:8081" else settings (go!"provider")
+/-- The payment provider that a node with these settings asks. Its address is the setting `provider`, or
+`localhost:8081` if that is not set, and the key that the node shows to it is the setting `provider-key`, or
+`demo`. Whether the node speaks HTTPS to it, the setting `provider-scheme`, is not in the model: the record
+of the connections has what is inside TLS. -/
+def providerOf (settings : Settings) : Shop.Provider where
+  address :=
+    if settings (go!"provider") = [] then ascii "localhost:8081" else settings (go!"provider")
+  key := if settings (go!"provider-key") = [] then ascii "demo" else settings (go!"provider-key")
 
 /-- How many seconds a session lasts at a node with these settings: the setting `lifetime`, or 12
 hours if that is not set. A node whose setting is not a number of at most `2 ^ 40` ends before it
@@ -61,7 +66,7 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.cmd.shop.Assumptions]
-variable (settings : Shop.Settings) (provider : Bytes) (initial : Shop.State) (names : JobNames)
+variable (settings : Shop.Settings) (provider : Shop.Provider) (initial : Shop.State) (names : JobNames)
 
 instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.cmd.shop :=
   define_is_pkg_init iprop(True)
@@ -252,8 +257,37 @@ theorem wp_main (asks : providerOf (nodeSettings GF) = provider)
     iapply HΦ; itrivial
   wp_auto
   wp_apply wp_setting
-  rw [show (if nodeSettings GF (go!"provider") = [] then go!"localhost:8081"
-    else nodeSettings GF (go!"provider")) = provider from asks]
+  generalize (if nodeSettings GF (go!"provider-scheme") = [] then go!"http"
+    else nodeSettings GF (go!"provider-scheme")) = scheme
+  wp_join (v := #(!decide (scheme = go!"http" ∨ scheme = go!"https"))) at
+    (if: _ then _ else #false) with [scheme]
+  · by_cases isHttp : scheme = go!"http"
+    · rw [decide_true_of isHttp, decide_true_of (Or.inl isHttp)]
+      wp_auto
+      iframe
+      ipureintro; rfl
+    · rw [decide_false_of isHttp]
+      wp_auto
+      iframe
+      ipureintro
+      simp [isHttp]
+  by_cases known : scheme = go!"http" ∨ scheme = go!"https"
+  rotate_left
+  · rw [decide_false_of known]
+    wp_auto
+    wp_apply wp_fail
+    iapply HΦ; itrivial
+  rw [decide_true_of known]
+  wp_auto
+  wp_apply wp_setting
+  wp_apply wp_setting
+  have isProvider : (examples.shop.Provider.mk
+      (if nodeSettings GF (go!"provider") = [] then go!"localhost:8081"
+        else nodeSettings GF (go!"provider")) (decide (scheme = go!"https"))
+      (if nodeSettings GF (go!"provider-key") = [] then go!"demo"
+        else nodeSettings GF (go!"provider-key"))).Is provider := by
+    subst asks; exact ⟨rfl, rfl⟩
+  generalize examples.shop.Provider.mk _ _ _ = p at *
   wp_apply wp_setting
   generalize said : (if nodeSettings GF (go!"lifetime") = [] then go!"43200"
     else nodeSettings GF (go!"lifetime")) = value
@@ -294,7 +328,7 @@ theorem wp_main (asks : providerOf (nodeSettings GF) = provider)
   ipersist asking
   wp_apply wandler.wp_NewHealth as %health #Hhealth
   ipersist health
-  wp_apply examples.shop.wp_New settings provider initial names lifetime (functions newToken [])
+  wp_apply examples.shop.wp_New settings provider initial names p isProvider lifetime (functions newToken [])
     (functions halt []) health Hlifetime $$ [] as %s #Hserver
   · iframe #
     isplit
@@ -352,13 +386,14 @@ theorem examples_shop_initialize' [github_com.iasakura.wandler.examples.shop.Ass
   iframe Hown
   iintro Hown
   wp_auto
-  wp_apply secret.wp_initialize' _ Hinit.2.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hsecret⟩
-  wp_apply wandler.observe.wp_initialize' _ Hinit.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hobserve⟩
-  wp_apply kv.retry.wp_initialize' _ Hinit.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hretry⟩
-  wp_apply kv.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Hkv⟩
-  wp_apply clock.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hclock⟩
-  wp_apply wandler.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
-  wp_apply sync.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hsync⟩
+  wp_apply secret.wp_initialize' _ Hinit.2.2.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hsecret⟩
+  wp_apply wandler.observe.wp_initialize' _ Hinit.2.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hobserve⟩
+  wp_apply kv.retry.wp_initialize' _ Hinit.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hretry⟩
+  wp_apply kv.wp_initialize' _ Hinit.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hkv⟩
+  wp_apply clock.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Hclock⟩
+  wp_apply sync.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hsync⟩
+  wp_apply json.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hjson⟩
+  wp_apply wandler.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
   iframe Hown
   is_pkg_init_finish
 
@@ -408,6 +443,8 @@ def table (package : GoString) : IProp GF :=
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.secret
   else if package = pkg_id.github_com.iasakura.wandler.clock then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.clock
+  else if package = pkg_id.github_com.iasakura.wandler.json then
+    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.json
   else if package = pkg_id.time then isPkgInit (PROP := IProp GF) pkg_id.time
   else if package = pkg_id.errors then isPkgInit (PROP := IProp GF) pkg_id.errors
   else if package = pkg_id.internal.reflectlite then
@@ -443,6 +480,7 @@ theorem table_ok :
   have retry : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv.retry = isPkgInit _ := rfl
   have secret : table (GF := GF) pkg_id.github_com.iasakura.wandler.secret = isPkgInit _ := rfl
   have clock : table (GF := GF) pkg_id.github_com.iasakura.wandler.clock = isPkgInit _ := rfl
+  have json : table (GF := GF) pkg_id.github_com.iasakura.wandler.json = isPkgInit _ := rfl
   have time : table (GF := GF) pkg_id.time = isPkgInit _ := rfl
   have errors : table (GF := GF) pkg_id.errors = isPkgInit _ := rfl
   have reflectlite : table (GF := GF) pkg_id.internal.reflectlite = isPkgInit _ := rfl

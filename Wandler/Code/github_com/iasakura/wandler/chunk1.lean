@@ -942,7 +942,7 @@ noncomputable def isFieldByte.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- withDefaults returns config with each 0 replaced by the default that it stands for.
 
-    go: config.go:56:22 -/
+    go: config.go:58:22 -/
 noncomputable def Config.withDefaults.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "config"
   (Lam BAnon
@@ -975,7 +975,7 @@ noncomputable def Config.withDefaults.impl [GooseExts] [GoGlobalContext] : val :
 
 /-- orDefault returns value, or byDefault if value is 0.
 
-    go: config.go:68:6 -/
+    go: config.go:70:6 -/
 noncomputable def orDefault.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "value"
   (Lam "byDefault"
@@ -1557,6 +1557,10 @@ noncomputable def h2Link.read.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "l" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Link.ty)))) (Var "l"))
   (Let "reader" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.h2.Reader.ty)))) (Var "reader"))
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"take"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Val #()))
+  (Let "over" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType LogEntry.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType LogEntry.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -1607,7 +1611,12 @@ noncomputable def h2Link.read.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a1" (Val readSize)
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.Wait []))) (Val #())) (Var "$a0")) (Var "$a1"))))))))
   (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType LogEntry.ty)))) (Var "over"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"tell"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Var "$a0")))))))
+  (App (Val doExecute)
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Unlock"))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l")))) (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType LogEntry.ty)))) (Pair (Var "over") (Var "$r0")))))))))
   (If (If (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Link.ty) go!"isIdle"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))) (Val #())) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"c"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))
   (Let "$a1" (Val #true)
   (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"setIdle"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"server"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Var "$a0")) (Var "$a1"))))) (Val #false))
@@ -1623,7 +1632,7 @@ noncomputable def h2Link.read.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- take gives reader the octets that have arrived. tcp.Wait has returned, so tcp.Read does not wait.
 
-    go: h2conn.go:260:18 -/
+    go: h2conn.go:262:18 -/
 noncomputable def h2Link.take.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "reader"
@@ -1671,7 +1680,7 @@ noncomputable def h2Link.take.impl [GooseExts] [GoGlobalContext] : val :=
 /-- noteStop has the connection end when the requests that have begun are answered: the server stops.
     They have requestSeconds together to arrive.
 
-    go: h2conn.go:271:18 -/
+    go: h2conn.go:273:18 -/
 noncomputable def h2Conn.noteStop.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam BAnon
@@ -1691,7 +1700,7 @@ noncomputable def h2Conn.noteStop.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- isIdle says that no request is arriving or being answered, and that no handler is running.
 
-    go: h2conn.go:279:18 -/
+    go: h2conn.go:281:18 -/
 noncomputable def h2Link.isIdle.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam BAnon
@@ -1710,7 +1719,7 @@ noncomputable def h2Link.isIdle.impl [GooseExts] [GoGlobalContext] : val :=
 /-- handle calls the handler for the request r of job, and sends the response if the stream still waits
     for it. It is the goroutine of a handler.
 
-    go: h2conn.go:285:18 -/
+    go: h2conn.go:287:18 -/
 noncomputable def h2Link.handle.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "job"
@@ -1734,25 +1743,43 @@ noncomputable def h2Link.handle.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"take"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Val #()))
+  (Let "over" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType LogEntry.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType LogEntry.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Unlock"))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l")))) (Val #())))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.MapType (go.GoType.PointerType h2Job.ty) go.bool)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"jobs"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))
-  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.MapType (go.GoType.PointerType h2Job.ty) go.bool)]))) (Val #())) (Var "$a0"))) (Val #(W64 0)))))
   (App (Val doExecute)
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Cond.ty) go!"Signal"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.sync.Cond.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"ended"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Val #())))
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Job.ty)))) (Var "job"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Link.ty) go!"leave"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))) (Var "$a0")))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoGt go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType LogEntry.ty)))) (Var "over"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType LogEntry.ty)]))) (Val #())) (Var "$a0"))) (Val #(W64 0)))))
+  (If (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"enter"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Val #()))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"leave"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Val #())))))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Lock"))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l")))) (Val #()))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType LogEntry.ty)))) (Var "over"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"tell"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Var "$a0")))))))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Unlock"))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l")))) (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType LogEntry.ty)))) (Var "over"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"tell"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Var "$a0")))))
   (App (Val doExecute)
   (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType LogEntry.ty)))) (Pair (Var "over") (Var "$r0")))))))))
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Job.ty)))) (Var "job"))
   (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
   (Let "$a2" (App (Val (GoInstruction (GoLoad go.bool))) (Var "returned"))
   (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Link.ty) go!"conclude"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.MapType (go.GoType.PointerType h2Job.ty) go.bool)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"jobs"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Job.ty)))) (Var "job"))
-  (App (App (App (Val (GoInstruction (FuncResolve go.delete [(go.GoType.MapType (go.GoType.PointerType h2Job.ty) go.bool)]))) (Val #())) (Var "$a0")) (Var "$a1"))))))))
   (App (Val doExecute)
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Lock"))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l")))) (Val #()))))))
   (App (Val doExecute)
@@ -1774,7 +1801,7 @@ noncomputable def h2Link.handle.impl [GooseExts] [GoGlobalContext] : val :=
 /-- conclude sends the response of a handler that has returned, unless nothing is sent on the connection
     any more. Its caller holds l.mu.
 
-    go: h2conn.go:303:18 -/
+    go: h2conn.go:315:18 -/
 noncomputable def h2Link.conclude.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "job"
@@ -1787,26 +1814,14 @@ noncomputable def h2Link.conclude.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "job" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Job.ty)))) (Var "job"))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (If (If (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Link.ty) go!"isIdle"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))) (Val #())) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"c"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"settle"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"server"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Var "$a0")))) (Val #false))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))
-  (Let "$a1" (Val #(W64 0))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.SetReadDeadline []))) (Val #())) (Var "$a0")) (Var "$a1")))))
-  (App (Val doExecute)
-  (Val #())))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Job.ty)))) (Var "job"))
   (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
   (Let "$a2" (App (Val (GoInstruction (GoLoad go.bool))) (Var "returned"))
   (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"deliver"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"conn"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
   (App (Val doExecute)
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Link.ty) go!"fail"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))) (Val #()))))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Link.ty) go!"fail"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))) (Val #())))
   (App (Val doExecute)
-  (Val #()))))))
+  (Val #())))))
   (If (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"dead"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -1839,11 +1854,42 @@ noncomputable def h2Link.conclude.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))))))
   (Val #()))))))
 
+/-- leave notes that the goroutine of job ends. Its caller holds l.mu.
+
+    go: h2conn.go:333:18 -/
+noncomputable def h2Link.leave.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "l"
+  (Lam "job"
+  (Seq (App (Val exceptionDo)
+  (Let "l" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Link.ty)))) (Var "l"))
+  (Let "job" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Job.ty)))) (Var "job"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (If (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"dead"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Link.ty) go!"isIdle"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))) (Val #())) (Val #false)) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType conn.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"c"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"settle"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"server"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Var "$a0")))) (Val #false))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))
+  (Let "$a1" (Val #(W64 0))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.SetReadDeadline []))) (Val #())) (Var "$a0")) (Var "$a1")))))
+  (App (Val doExecute)
+  (Val #())))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.MapType (go.GoType.PointerType h2Job.ty) go.bool)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"jobs"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.MapType (go.GoType.PointerType h2Job.ty) go.bool)]))) (Val #())) (Var "$a0"))) (Val #(W64 0)))))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Cond.ty) go!"Signal"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.sync.Cond.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"ended"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Val #())))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.MapType (go.GoType.PointerType h2Job.ty) go.bool)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"jobs"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Job.ty)))) (Var "job"))
+  (App (App (App (Val (GoInstruction (FuncResolve go.delete [(go.GoType.MapType (go.GoType.PointerType h2Job.ty) go.bool)]))) (Val #())) (Var "$a0")) (Var "$a1")))))))))
+  (Val #()))))
+
 /-- deliver sends the response of the handler of job, which is what w holds, or 500 if the handler has
     panicked. If the handler has called Flush, it sends what is left of it. It sends nothing if the
     stream does not wait for the handler any more.
 
-    go: h2conn.go:327:18 -/
+    go: h2conn.go:346:18 -/
 noncomputable def h2Conn.deliver.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "job"
@@ -1872,7 +1918,7 @@ noncomputable def h2Conn.deliver.impl [GooseExts] [GoGlobalContext] : val :=
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"status"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
   (Let "$a2" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"fields"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (Let "$a3" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
+  (Let "$a3" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType ResponseWriter.ty) go!"content"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Val #()))
   (Let "$a4" (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef h2Job.ty go!"headOnly"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Job.ty)))) (Var "job"))))
   (App (App (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"respond"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4"))))))))
   (Let "$r0" (Val #false)
@@ -1894,7 +1940,7 @@ noncomputable def h2Conn.deliver.impl [GooseExts] [GoGlobalContext] : val :=
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
   (Let "$a1" (Val #(W64 500))
   (Let "$a2" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType Field.ty)))) (Val UntypedNil))
-  (Let "$a3" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (Val #(go!"Internal Server Error\n")))
+  (Let "$a3" (Val #(go!"Internal Server Error\n"))
   (Let "$a4" (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef h2Job.ty go!"headOnly"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Job.ty)))) (Var "job"))))
   (App (App (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"respond"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4"))))))))
   (Let "$r0" (Val #false)
@@ -1947,7 +1993,7 @@ noncomputable def h2Conn.deliver.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Stream.ty)))) (Pair (Var "st") (Var "$r0"))))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))))
 
-/-- go: h2conn.go:351:18 -/
+/-- go: h2conn.go:370:18 -/
 noncomputable def h2Conn.write.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "octets"
@@ -1965,9 +2011,33 @@ noncomputable def h2Conn.write.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0")))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
+/-- writeData sends octets and then data, which is not copied if it is large.
+
+    go: h2conn.go:375:18 -/
+noncomputable def h2Conn.writeData.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "p"
+  (Lam "octets"
+  (Lam "data"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "p" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Conn.ty)))) (Var "p"))
+  (Let "data" (App (Val (GoInstruction (GoAlloc go.string))) (Var "data"))
+  (Let "octets" (App (Val (GoInstruction (GoAlloc go.string))) (Var "octets"))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Conn.ty go!"number"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "octets"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "data"))
+  (Let "$a3" (Val #(go!""))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.tcp.WriteParts []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))))
+
 /-- goaway ends the connection with an error code (section 5.4.1). It returns false.
 
-    go: h2conn.go:356:18 -/
+    go: h2conn.go:380:18 -/
 noncomputable def h2Conn.goaway.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "code"
@@ -1994,7 +2064,7 @@ noncomputable def h2Conn.goaway.impl [GooseExts] [GoGlobalContext] : val :=
 /-- reset ends a stream with an error code (section 5.4.2). What the client still sends on it is
     discarded.
 
-    go: h2conn.go:363:18 -/
+    go: h2conn.go:387:18 -/
 noncomputable def h2Conn.reset.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -2024,7 +2094,7 @@ noncomputable def h2Conn.reset.impl [GooseExts] [GoGlobalContext] : val :=
 /-- drop ends what the server does with a stream. It forgets the stream if the client cannot send
     anything more on it.
 
-    go: h2conn.go:370:18 -/
+    go: h2conn.go:394:18 -/
 noncomputable def h2Conn.drop.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -2069,7 +2139,7 @@ noncomputable def h2Conn.drop.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- find returns the stream with this number, or nil if the server does not keep it.
 
-    go: h2conn.go:387:18 -/
+    go: h2conn.go:411:18 -/
 noncomputable def h2Conn.find.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "id"
@@ -2109,7 +2179,7 @@ noncomputable def h2Conn.find.impl [GooseExts] [GoGlobalContext] : val :=
 /-- active is how many requests are arriving, or have a response of which a part has not left. Those
     that handlers have are not among them.
 
-    go: h2conn.go:398:18 -/
+    go: h2conn.go:422:18 -/
 noncomputable def h2Conn.active.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam BAnon
@@ -2157,7 +2227,7 @@ noncomputable def h2Conn.active.impl [GooseExts] [GoGlobalContext] : val :=
     requestSeconds from when it is the one that advance lets the client go on with, and if it has not
     arrived by then, the server ends the connection.
 
-    go: h2conn.go:418:18 -/
+    go: h2conn.go:442:18 -/
 noncomputable def h2Conn.advance.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam BAnon
@@ -2229,7 +2299,7 @@ noncomputable def h2Conn.advance.impl [GooseExts] [GoGlobalContext] : val :=
 /-- goOn is advance when the client has to go on with the request of st, which is arriving. If the
     server has read enough of it, it lets the client send as much again, and the request is large.
 
-    go: h2conn.go:436:18 -/
+    go: h2conn.go:460:18 -/
 noncomputable def h2Conn.goOn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -2288,7 +2358,7 @@ noncomputable def h2Conn.goOn.impl [GooseExts] [GoGlobalContext] : val :=
 /-- rest is advance when there is no request that the client has to go on with. Then no request has a
     limit of time. patient says that the client waits for a handler.
 
-    go: h2conn.go:453:18 -/
+    go: h2conn.go:477:18 -/
 noncomputable def h2Conn.rest.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "patient"
@@ -2323,7 +2393,7 @@ noncomputable def h2Conn.rest.impl [GooseExts] [GoGlobalContext] : val :=
     waits for a handler and has no request that it has to go on with: the response is the server's to
     send. Otherwise package tcp ends a connection whose client sends nothing for idleSeconds.
 
-    go: h2conn.go:465:18 -/
+    go: h2conn.go:489:18 -/
 noncomputable def h2Conn.allowSilence.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "long"
@@ -2354,7 +2424,7 @@ noncomputable def h2Conn.allowSilence.impl [GooseExts] [GoGlobalContext] : val :
 /-- limit has the server read for seconds more, and then end the connection. If the server stops, the
     limit that it set then stays.
 
-    go: h2conn.go:479:18 -/
+    go: h2conn.go:503:18 -/
 noncomputable def h2Conn.limit.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "seconds"
@@ -2373,7 +2443,7 @@ noncomputable def h2Conn.limit.impl [GooseExts] [GoGlobalContext] : val :=
 /-- oldestOf returns the oldest stream with this progress, or nil if there is none. If large is true, it
     looks at the streams of large requests only.
 
-    go: h2conn.go:487:18 -/
+    go: h2conn.go:511:18 -/
 noncomputable def h2Conn.oldestOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "progress"
@@ -2416,7 +2486,7 @@ noncomputable def h2Conn.oldestOf.impl [GooseExts] [GoGlobalContext] : val :=
     may still send, if there are too many: the client need not send anything more on them, so they would
     stay as long as the connection. If it does after that, receiveHeaders closes the connection.
 
-    go: h2conn.go:499:18 -/
+    go: h2conn.go:523:18 -/
 noncomputable def h2Conn.forget.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam BAnon
@@ -2492,7 +2562,7 @@ noncomputable def h2Conn.forget.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isIdle says whether a stream is idle (section 5.1): one that the client has not opened yet, or one
     of the server, which opens none.
 
-    go: h2conn.go:524:18 -/
+    go: h2conn.go:548:18 -/
 noncomputable def h2Conn.isIdle.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "id"
@@ -2510,7 +2580,7 @@ noncomputable def h2Conn.isIdle.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- fail does what an error of the client demands that the reader of the frames has found.
 
-    go: h2conn.go:529:18 -/
+    go: h2conn.go:553:18 -/
 noncomputable def h2Conn.fail.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "why"
@@ -2558,7 +2628,7 @@ noncomputable def h2Conn.fail.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- receive does what a frame of the client demands.
 
-    go: h2conn.go:541:18 -/
+    go: h2conn.go:565:18 -/
 noncomputable def h2Conn.receive.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "f"
@@ -2677,7 +2747,7 @@ noncomputable def h2Conn.receive.impl [GooseExts] [GoGlobalContext] : val :=
 /-- receiveSettings applies the settings of the client and acknowledges them (section 6.5.3). The
     windows of the streams may have become larger, so more of the responses may leave.
 
-    go: h2conn.go:575:18 -/
+    go: h2conn.go:599:18 -/
 noncomputable def h2Conn.receiveSettings.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "settings"
@@ -2757,7 +2827,7 @@ noncomputable def h2Conn.receiveSettings.impl [GooseExts] [GoGlobalContext] : va
     6.5.2). The server does not need the other settings: it does not push, its HPACK encoder does not use
     the table, and the limits on streams and header lists do not bind a server that opens no streams.
 
-    go: h2conn.go:593:6 -/
+    go: h2conn.go:617:6 -/
 noncomputable def applySettings.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "settings"
   (Lam "initial"
@@ -2866,7 +2936,7 @@ noncomputable def applySettings.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- receiveHeaders reads a header section: one that opens a stream, or the trailers of a request.
 
-    go: h2conn.go:615:18 -/
+    go: h2conn.go:639:18 -/
 noncomputable def h2Conn.receiveHeaders.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "f"
@@ -3020,7 +3090,7 @@ noncomputable def h2Conn.receiveHeaders.impl [GooseExts] [GoGlobalContext] : val
 /-- ignore reads a header section or content on a stream whose request the server does not wait for. All
     that matters of it is whether the client ends the stream.
 
-    go: h2conn.go:651:18 -/
+    go: h2conn.go:675:18 -/
 noncomputable def h2Conn.ignore.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -3063,7 +3133,7 @@ noncomputable def h2Conn.ignore.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- open opens the stream of f, whose header section has the fields that Decode has returned.
 
-    go: h2conn.go:663:18 -/
+    go: h2conn.go:687:18 -/
 noncomputable def h2Conn.«open».impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "f"
@@ -3079,8 +3149,8 @@ noncomputable def h2Conn.«open».impl [GooseExts] [GoGlobalContext] : val :=
   (Let "long" (App (Val (GoInstruction (GoAlloc go.bool))) (Var "long"))
   (Let "fields" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.hpack.Field.ty)))) (Var "fields"))
   (Let "f" (App (Val (GoInstruction (GoAlloc _root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty))) (Var "f"))
-  (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"active"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Val #())) (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.MapType (go.GoType.PointerType h2Job.ty) go.bool)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"jobs"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))
-  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.MapType (go.GoType.PointerType h2Job.ty) go.bool)]))) (Val #())) (Var "$a0"))))))
+  (Let "$r0" (App (Val (GoInstruction (GoOp GoSub go.uint64))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"active"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Val #())) (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.MapType (go.GoType.PointerType h2Job.ty) go.bool)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"jobs"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.MapType (go.GoType.PointerType h2Job.ty) go.bool)]))) (Val #())) (Var "$a0")))))) (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"inside"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Conn.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))))) (Val #()))))
   (Let "count" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (GoAlloc h2Stream.ty))) (Let "$v0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty go!"Stream"))) (Var "f")))
@@ -3176,7 +3246,7 @@ noncomputable def h2Conn.«open».impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- receiveData reads content.
 
-    go: h2conn.go:688:18 -/
+    go: h2conn.go:713:18 -/
 noncomputable def h2Conn.receiveData.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "f"
@@ -3325,7 +3395,7 @@ noncomputable def h2Conn.receiveData.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- grant lets the client send more octets of content, on a stream or, if id is 0, on the connection.
 
-    go: h2conn.go:725:18 -/
+    go: h2conn.go:750:18 -/
 noncomputable def h2Conn.grant.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "id"
@@ -3350,7 +3420,7 @@ noncomputable def h2Conn.grant.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- receiveWindowUpdate lets the server send more content (section 6.9).
 
-    go: h2conn.go:730:18 -/
+    go: h2conn.go:755:18 -/
 noncomputable def h2Conn.receiveWindowUpdate.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "f"
@@ -3369,7 +3439,8 @@ noncomputable def h2Conn.receiveWindowUpdate.impl [GooseExts] [GoGlobalContext] 
   (Let "$r0" (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"credit"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")))) (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty go!"Increment"))) (Var "f")))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"send"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")))
+  (Let "$a1" (Val #(go!""))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"send"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1"))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
@@ -3438,7 +3509,7 @@ noncomputable def h2Conn.receiveWindowUpdate.impl [GooseExts] [GoGlobalContext] 
 
 /-- receiveReset ends a stream (section 6.4).
 
-    go: h2conn.go:753:18 -/
+    go: h2conn.go:778:18 -/
 noncomputable def h2Conn.receiveReset.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "f"
@@ -3486,7 +3557,7 @@ noncomputable def h2Conn.receiveReset.impl [GooseExts] [GoGlobalContext] : val :
 /-- answer has the request of st answered, which is complete: it starts a goroutine for the handler. If
     the message is no request that the server serves, it refuses it.
 
-    go: h2conn.go:767:18 -/
+    go: h2conn.go:792:18 -/
 noncomputable def h2Conn.answer.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -3590,7 +3661,7 @@ noncomputable def h2Conn.answer.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- refuse answers a message that is no request that the server serves. verdict is the status.
 
-    go: h2conn.go:788:18 -/
+    go: h2conn.go:813:18 -/
 noncomputable def h2Conn.refuse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -3606,8 +3677,8 @@ noncomputable def h2Conn.refuse.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict"))
   (Let "$a2" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType Field.ty)))) (Val UntypedNil))
-  (Let "$a3" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict"))
-  (App (App (Val (GoInstruction (FuncResolve refusal []))) (Val #())) (Var "$a0"))))
+  (Let "$a3" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "verdict"))
+  (App (App (Val (GoInstruction (FuncResolve refusal []))) (Val #())) (Var "$a0")))
   (Let "$a4" (Val #false)
   (App (App (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"respond"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")) (Var "$a4")))))))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -3629,7 +3700,7 @@ noncomputable def h2Conn.refuse.impl [GooseExts] [GoGlobalContext] : val :=
 /-- respond sends the response on st, as much of it as the windows allow. If the handler has written no
     body for a HEAD request, the response does not say its length, as in renderResponse.
 
-    go: h2conn.go:796:18 -/
+    go: h2conn.go:821:18 -/
 noncomputable def h2Conn.respond.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -3641,18 +3712,18 @@ noncomputable def h2Conn.respond.impl [GooseExts] [GoGlobalContext] : val :=
   (Seq (App (Val exceptionDo)
   (Let "p" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Conn.ty)))) (Var "p"))
   (Let "headOnly" (App (Val (GoInstruction (GoAlloc go.bool))) (Var "headOnly"))
-  (Let "body" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType go.byte)))) (Var "body"))
+  (Let "body" (App (Val (GoInstruction (GoAlloc go.string))) (Var "body"))
   (Let "fields" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Field.ty)))) (Var "fields"))
   (Let "status" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "status"))
   (Let "st" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
-  (Let "$r0" (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly"))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "body"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0"))) (Val #(W64 0))))))
+  (Let "$r0" (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly"))) (Val #true) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "body"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))) (Val #(W64 0))))))
   (Let "sized" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
   (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "fields"))
-  (Let "$a2" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "body"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0"))))
+  (Let "$a2" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "body"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))))
   (Let "$a3" (App (Val (GoInstruction (GoLoad go.bool))) (Var "sized"))
   (Let "$a4" (Let "$a0" (App (App (Val (GoInstruction (FuncResolve unixTime []))) (Val #())) (Val #()))
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType dateCache.ty) go!"at"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType dateCache.ty)))) (App (Val (GoInstruction (StructFieldRef h2Conn.ty go!"dates"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))))) (Var "$a0")))
@@ -3674,30 +3745,23 @@ noncomputable def h2Conn.respond.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Job.ty)))) (Val UntypedNil))
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"id"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))))
+  (Let "$a1" (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "content")) (Val #(go!""))))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "block"))
+  (Let "$a3" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Conn.ty go!"maxFrame"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.h2.EncodeBlock []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (Let "head" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"send"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")))
   (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "content")) (Val #(go!"")))))
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"finish"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"id"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))))
-  (Let "$a1" (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "content")) (Val #(go!""))))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "block"))
-  (Let "$a3" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Conn.ty go!"maxFrame"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))))
-  (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.h2.EncodeBlock []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "head"))
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"write"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0"))))
   (Let "$r0" (Val #false)
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -3707,6 +3771,19 @@ noncomputable def h2Conn.respond.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
   (App (Val doExecute)
   (Val #()))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "content")) (Val #(go!""))))))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "head"))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"send"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "head") (Var "$r0")))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Job.ty)))) (Pair (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"job"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))) (Var "$r0"))))))))
   (App (Val doExecute)
@@ -3719,7 +3796,7 @@ noncomputable def h2Conn.respond.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"progress"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))) (Var "$r0"))))))))
   (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "headOnly"))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
   (App (App (Val (GoInstruction (FuncResolve noBody []))) (Val #())) (Var "$a0")))) (Val #false))
-  (Let "$r0" (App (Val (GoInstruction (Convert (go.GoType.SliceType go.byte) go.string))) (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "body")))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "body"))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "content") (Var "$r0")))))
   (App (Val doExecute)
@@ -3736,7 +3813,7 @@ noncomputable def h2Conn.respond.impl [GooseExts] [GoGlobalContext] : val :=
     server asks it to stop (section 8.1). That a message is malformed is an error of the stream, also if it got a
     response (section 8.1.1).
 
-    go: h2conn.go:820:18 -/
+    go: h2conn.go:846:18 -/
 noncomputable def h2Conn.finish.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -3787,7 +3864,7 @@ noncomputable def h2Conn.finish.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- sendAll sends as much of all responses as the windows allow.
 
-    go: h2conn.go:833:18 -/
+    go: h2conn.go:859:18 -/
 noncomputable def h2Conn.sendAll.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam BAnon
@@ -3809,7 +3886,8 @@ noncomputable def h2Conn.sendAll.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"send"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0"))))
+  (Let "$a1" (Val #(go!""))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"send"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1")))))
   (Let "$r0" (Val #false)
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -3825,16 +3903,20 @@ noncomputable def h2Conn.sendAll.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
 /-- send sends as much of the response of st as the windows allow, or of the part of it that the handler
-    has given to Flush. It does nothing if there is none.
+    has given to Flush. It does nothing if there is none. head is the header section of the response, if
+    that has not left yet, or "". It leaves in one write with the first content, if the windows allow any.
 
-    go: h2conn.go:844:18 -/
+    go: h2conn.go:871:18 -/
 noncomputable def h2Conn.send.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
+  (Lam "head"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "p" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Conn.ty)))) (Var "p"))
+  (Let "head" (App (Val (GoInstruction (GoAlloc go.string))) (Var "head"))
   (Let "st" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val #true)
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -3842,6 +3924,16 @@ noncomputable def h2Conn.send.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "head")) (Val #(go!""))))))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "head"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"write"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
   (App (App (App (Val doFor) (Lam BAnon
   (If (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"progress"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")))) (Val sending))) (Val #true) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"progress"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")))) (Val handling)))))) (Lam BAnon
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
@@ -3868,6 +3960,8 @@ noncomputable def h2Conn.send.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (Slice go.string))) (Pair (Pair (Var "$s") (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size")))) (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$s")))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #(go!""))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (If (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "all")) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "last"))) (Val #false))
@@ -3889,13 +3983,14 @@ noncomputable def h2Conn.send.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"id"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))))
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size"))
   (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"sent"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Conn.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))))) (Var "$a0")) (Var "$a1"))))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (Let "$a0" (Let "$v0" (Val #(W64 0))
-  (Let "$v1" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"id"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))))
-  (Let "$v2" (App (Val (GoInstruction (GoLoad go.bool))) (Var "last"))
-  (Let "$v3" (App (Val (GoInstruction (GoLoad go.string))) (Var "data"))
-  (App (Val (GoInstruction (CompositeLiteral _root_.Perennial.github_com.iasakura.wandler.h2.Frame.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"Type")) (ElementExpression go.uint64 (Var "$v0"))), (KeyedElement (some (KeyField go!"Stream")) (ElementExpression go.uint64 (Var "$v1"))), (KeyedElement (some (KeyField go!"EndStream")) (ElementExpression go.bool (Var "$v2"))), (KeyedElement (some (KeyField go!"Data")) (ElementExpression go.string (Var "$v3")))]))))))
-  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.h2.Encode []))) (Val #())) (Var "$a0")))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"write"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0"))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "head") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "head")) (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"id"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.bool))) (Var "last"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size"))
+  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.h2.DataHeader []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "data"))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"writeData"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1")))))
   (Let "$r0" (Val #false)
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -3923,12 +4018,12 @@ noncomputable def h2Conn.send.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "size") (Var "$r0")))))))))
   (Lam BAnon
-  (Val #())))))))
-  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
+  (Val #()))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))))
 
 /-- sendable is how many octets of the response of st may leave in one frame (section 6.9.1).
 
-    go: h2conn.go:871:18 -/
+    go: h2conn.go:902:18 -/
 noncomputable def h2Conn.sendable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -4009,6 +4104,10 @@ noncomputable def h2Link.flush.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "sent")))
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"take"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Val #()))
+  (Let "over" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType LogEntry.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType LogEntry.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (GoLoad go.bool))) (Var "sent"))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -4017,7 +4116,12 @@ noncomputable def h2Link.flush.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType LogEntry.ty)))) (Var "over"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"tell"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Var "$a0")))))))
+  (App (Val doExecute)
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Unlock"))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l")))) (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType LogEntry.ty)))) (Pair (Var "over") (Var "$r0")))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"lost"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Var "$r0"))))))))
   (App (Val doExecute)
@@ -4029,7 +4133,7 @@ noncomputable def h2Link.flush.impl [GooseExts] [GoGlobalContext] : val :=
 /-- sendPart sends what w has, as much of it as the windows allow, and takes the body out of it. It
     returns false if nothing may leave. Its caller holds l.mu.
 
-    go: h2flush.go:38:18 -/
+    go: h2flush.go:40:18 -/
 noncomputable def h2Link.sendPart.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "job"
@@ -4076,8 +4180,7 @@ noncomputable def h2Link.sendPart.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"begin"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))
   (App (Val doExecute)
   (Val #()))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoGe go.uint64))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"sent"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")))) (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0")))))) (Val maxSent))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoGe go.uint64))) (Pair (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType ResponseWriter.ty) go!"size"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Val #())) (App (Val (GoInstruction (GoOp GoSub go.uint64))) (Pair (Val maxSent) (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"sent"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")))))))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val #false)
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -4115,7 +4218,7 @@ noncomputable def h2Link.sendPart.impl [GooseExts] [GoGlobalContext] : val :=
 /-- drain waits until all has left that job has given to sendPart. It returns false if that cannot be.
     Its caller holds l.mu, and drain gives it up while it waits.
 
-    go: h2flush.go:62:18 -/
+    go: h2flush.go:64:18 -/
 noncomputable def h2Link.drain.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "job"
@@ -4203,7 +4306,7 @@ noncomputable def h2Link.drain.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- giveUp ends a stream whose response does not become complete. Its caller holds l.mu.
 
-    go: h2flush.go:87:18 -/
+    go: h2flush.go:89:18 -/
 noncomputable def h2Link.giveUp.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "st"
@@ -4222,7 +4325,7 @@ noncomputable def h2Link.giveUp.impl [GooseExts] [GoGlobalContext] : val :=
 /-- wait waits until something has happened that a handler in drain may wait for. Its caller holds l.mu,
     and wait gives it up meanwhile.
 
-    go: h2flush.go:95:18 -/
+    go: h2flush.go:97:18 -/
 noncomputable def h2Link.wait.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam BAnon
@@ -4255,7 +4358,7 @@ noncomputable def h2Link.wait.impl [GooseExts] [GoGlobalContext] : val :=
 /-- tick counts time for the handlers that wait in drain, and wakes them, until none waits. One
     goroutine of the connection does this at a time.
 
-    go: h2flush.go:107:18 -/
+    go: h2flush.go:109:18 -/
 noncomputable def h2Link.tick.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam BAnon
@@ -4295,7 +4398,7 @@ noncomputable def h2Link.tick.impl [GooseExts] [GoGlobalContext] : val :=
 /-- fail is for when a write has failed: nothing more is sent on the connection, and the goroutine that
     reads it ends it. Its caller holds l.mu.
 
-    go: h2flush.go:122:18 -/
+    go: h2flush.go:124:18 -/
 noncomputable def h2Link.fail.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam BAnon
@@ -4314,7 +4417,7 @@ noncomputable def h2Link.fail.impl [GooseExts] [GoGlobalContext] : val :=
 /-- answering returns the stream whose request the handler of job has, or nil if the stream does not
     wait for the handler any more: the client or the server has reset it.
 
-    go: h2flush.go:129:18 -/
+    go: h2flush.go:131:18 -/
 noncomputable def h2Conn.answering.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "job"
@@ -4349,7 +4452,7 @@ noncomputable def h2Conn.answering.impl [GooseExts] [GoGlobalContext] : val :=
 /-- part sends what w has as the next part of the response on st, as much of it as the windows allow.
     The rest of the part before has left. The header section leaves with the first part.
 
-    go: h2flush.go:139:18 -/
+    go: h2flush.go:141:18 -/
 noncomputable def h2Conn.part.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -4360,19 +4463,16 @@ noncomputable def h2Conn.part.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
   (Let "st" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (Convert (go.GoType.SliceType go.byte) go.string))) (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w")))))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType go.byte)))) (Val UntypedNil))
+  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType ResponseWriter.ty) go!"take"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Val #()))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"send"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")))
+  (Let "$a1" (Val #(go!""))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"send"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1"))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Var "$r0"))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"rest"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))) (Var "$r0"))))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"begun"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w")))))
@@ -4398,7 +4498,7 @@ noncomputable def h2Conn.part.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- head sends the header section of a response of which nobody knows how long it is.
 
-    go: h2flush.go:152:18 -/
+    go: h2flush.go:153:18 -/
 noncomputable def h2Conn.head.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -4438,7 +4538,7 @@ noncomputable def h2Conn.head.impl [GooseExts] [GoGlobalContext] : val :=
 /-- end sends the rest of a response of which parts have left. If the handler has panicked, the client
     has a response that does not become complete, and the server says so (section 5.4.2).
 
-    go: h2flush.go:159:18 -/
+    go: h2flush.go:160:18 -/
 noncomputable def h2Conn.«end».impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "p"
   (Lam "st"
@@ -4453,7 +4553,7 @@ noncomputable def h2Conn.«end».impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val sending)
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (Convert (go.GoType.SliceType go.byte) go.string))) (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w")))))
+  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType ResponseWriter.ty) go!"content"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Val #()))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Job.ty)))) (Val UntypedNil))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -4482,7 +4582,8 @@ noncomputable def h2Conn.«end».impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"rest"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")))) (Val #(go!""))))))
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"send"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")))
+  (Let "$a1" (Val #(go!""))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"send"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1"))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
@@ -4496,8 +4597,7 @@ noncomputable def h2Conn.«end».impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"rest"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))) (Var "$r0"))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"progress"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))) (Var "$r0"))))))))
-  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "returned"))) (Val #true) (App (Val (GoInstruction (GoOp GoGe go.uint64))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"sent"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")))) (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))))
-  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0")))))) (Val maxSent))))
+  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "returned"))) (Val #true) (App (Val (GoInstruction (GoOp GoGe go.uint64))) (Pair (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType ResponseWriter.ty) go!"size"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Val #())) (App (Val (GoInstruction (GoOp GoSub go.uint64))) (Pair (Val maxSent) (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"sent"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")))))))))
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
   (Let "$a1" (Val #(W64 2))
   (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"reset"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (Var "p"))) (Var "$a0")) (Var "$a1"))))
@@ -6983,61 +7083,6 @@ noncomputable def parseStatusLine.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "version") (Var "$r0")))))))))))))))))
   (Pair (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res1"))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res2"))))))))
-
-/-- staysOpen says whether the server goes on with a connection after a response with this version and these
-    fields (RFC 9112, section 9.3): it speaks HTTP/1.1 and does not say close. To be sure of that, any value
-    of the field connection but keep-alive counts as close.
-
-    go: httpanswer.go:260:6 -/
-noncomputable def staysOpen.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "version"
-  (Lam "fields"
-  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
-  (Seq (App (Val exceptionDo)
-  (Let "fields" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Field.ty)))) (Var "fields"))
-  (Let "version" (App (Val (GoInstruction (GoAlloc go.string))) (Var "version"))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (Val #true)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (Let "$range" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Field.ty)))) (Var "fields"))
-  (Let "f" (App (Val (GoInstruction (GoAlloc Field.ty))) (App (Val (GoInstruction (GoZeroVal Field.ty))) (Val #())))
-  (App (App (Val (slice.forRange Field.ty)) (Var "$range"))
-  (Lam "$key"
-  (Lam "$value"
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (If (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Name"))) (Var "f")))
-  (Let "$a1" (Val #(go!"connection"))
-  (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1")))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Field.ty go!"Value"))) (Var "f")))
-  (Let "$a1" (Val #(go!"keep-alive"))
-  (App (App (App (Val (GoInstruction (FuncResolve equalLower []))) (Val #())) (Var "$a0")) (Var "$a1"))))) (Val #false))
-  (Let "$r0" (Val #false)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
-  (App (Val doExecute)
-  (Val #())))))
-  (App (Val doExecute)
-  (Var "$key")))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore Field.ty))) (Pair (Var "f") (Var "$value")))))))))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "version")) (Val #(go!"HTTP/1.1"))))))
-  (Let "$r0" (Val #false)
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
-  (App (Val doExecute)
-  (Val #())))))))
-  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
 end github_com.iasakura.wandler
 

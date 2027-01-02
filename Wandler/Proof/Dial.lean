@@ -6,7 +6,7 @@ The functions of `tcp/dial.go`, for the proofs of applications that call other s
 `Procedure.await`, which `App.answerCall` and `App.failCall` take. A proof that needs the
 connections in another way uses the specifications of `Wandler/Dial/Specs.lean`.
 
-`wp_DialAs` is `Dial` for whoever may ask other servers, a request or a job (`mayAsk`,
+`wp_DialAs` and `wp_DialTLSAs` are for whoever may ask other servers, a request or a job (`mayAsk`,
 `Wandler/Dial/Asker.lean`).
 
 `DialKept`, `LostDialed` and `KeepDialed` are in `Wandler/Proof/Keep.lean`.
@@ -157,15 +157,52 @@ theorem wp_DialAs (names : CallNames)
         if ok then ∃ number : Nat, onCall names c call number [] [] ∗ Left (.await number next)
         else Left (next none) }} := by
   wp_start as ⟨#Hasks, Hleft⟩
+  iapply wp_fupd
+  ihave #Hparts : mayAsk State names Left $$ []
+  · iexact Hasks
   unfold mayAsk
-  icases Hasks with ⟨-, #Hstart, -, -⟩
-  iapply Hstart $$ %call %next %Φ Hleft
+  icases Hparts with ⟨-, #Htry, #Hskip, -, -⟩
+  iapply Htry $$ %call %next %_ Hleft
   isplit
   · iintro Hleft
+    imod Hskip $$ Hleft with Hleft
+    imodintro
     iapply HΦ $$ %(W64 0) %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     iexact Hleft
   · iintro %c %number Hcall Hleft
+    imodintro
+    iapply HΦ $$ %c %true
+    simp only [↓reduceIte]
+    iexists number
+    iframe
+
+omit [Pos.Countable Result] in
+/-- `DialTLS` does the same, with the data inside TLS. -/
+theorem wp_DialTLSAs (names : CallNames)
+    (Left : Procedure (CallAction Action) (CallResult Result) → IProp GF) (call : Call)
+    (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
+    {{ mayAsk State names Left ∗ Left (.ask call next) }}
+      (App (Val (@! DialTLS)) (Val #(call.address : GoString)))
+    {{ (c : w64) (ok : Bool), RET (PairV #c #ok);
+        if ok then ∃ number : Nat, onCall names c call number [] [] ∗ Left (.await number next)
+        else Left (next none) }} := by
+  wp_start as ⟨#Hasks, Hleft⟩
+  iapply wp_fupd
+  ihave #Hparts : mayAsk State names Left $$ []
+  · iexact Hasks
+  unfold mayAsk
+  icases Hparts with ⟨-, #Htry, #Hskip, -, -⟩
+  iapply Htry $$ %call %next %_ Hleft
+  isplit
+  · iintro Hleft
+    imod Hskip $$ Hleft with Hleft
+    imodintro
+    iapply HΦ $$ %(W64 0) %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    iexact Hleft
+  · iintro %c %number Hcall Hleft
+    imodintro
     iapply HΦ $$ %c %true
     simp only [↓reduceIte]
     iexists number

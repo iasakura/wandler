@@ -110,6 +110,24 @@ func Read(c uint64, max uint64) (string, bool) {
 	return data, err == nil
 }
 
+// ReadFull waits until n bytes have come on c, and returns them. It returns false in the cases in which Read
+// does, and then the next Read returns the bytes that have come.
+//
+// It is for a caller that knows how much is coming, as from a Content-Length. It copies less than calls of
+// Read do. It takes the memory for n bytes only as the client sends them: n may come from the client, who
+// may not send as much.
+//
+// In the model ReadFull is Read with the limit n: what has come is received at the moment at which ReadFull
+// returns it. So the model does not say that it is n bytes, and a caller has to look.
+func ReadFull(c uint64, n uint64) (string, bool) {
+	conn := conns.Get(c)
+	if conn == nil || n == 0 {
+		return "", false
+	}
+	data, err := conn.ReadFull(n)
+	return data, err == nil
+}
+
 // Wait waits until Read on c does not have to wait: until data has come, or until Read would fail. It
 // reads at most max bytes ahead, and never more than 64 KiB, which the next Read returns first.
 //
@@ -160,6 +178,16 @@ func Write(c uint64, data string) bool {
 		return data == ""
 	}
 	return conn.Write(data) == nil
+}
+
+// WriteParts sends head, body and tail on c, one after the other. It is Write(c, head+body+tail), also in
+// the model, but it does not copy a large body to join them.
+func WriteParts(c uint64, head string, body string, tail string) bool {
+	conn := conns.Get(c)
+	if conn == nil {
+		return head == "" && body == "" && tail == ""
+	}
+	return conn.WriteParts(head, body, tail) == nil
 }
 
 // RemoteAddr returns the address of the client on c ("host:port"), or "" if it is not known. The

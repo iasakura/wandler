@@ -389,6 +389,97 @@ theorem wp_percentDecode (encoded : GoString) (plusIsSpace : Bool) :
     refine ⟨by simp, ?_⟩
     rw [Hdecode, Option.map_map]; congr 1; funext x; simp
 
+theorem wp_upperHexDigit (n : w8) (small : n.toNat < 16) :
+    {{ (True : IProp GF) }} (App (Val (@! upperHexDigit)) (Val #n))
+    {{ RET #(Byte.hexDigit n.toNat); (True : IProp GF) }} := by
+  wp_start
+  wp_auto
+  have isDecimal : ∀ n : Byte, n.toNat < 10 → Byte.hexDigit n.toNat = W8 48 + n := by decide +kernel
+  have isLetter : ∀ n : Byte, n.toNat < 16 → ¬ n.toNat < 10 →
+      Byte.hexDigit n.toNat = W8 65 + (n - W8 10) := by decide +kernel
+  by_cases decimal : n.toNat < 10
+  · rw [decide_true_of (Int.ofNat_lt.2 decimal : uint.Z n < uint.Z (W8 10)), isDecimal n decimal]
+    wp_auto
+    iapply HΦ; itrivial
+  · rw [decide_false_of (fun less => decimal (Int.ofNat_lt.1 less) : ¬ uint.Z n < uint.Z (W8 10)),
+      isLetter n small decimal]
+    wp_auto
+    iapply HΦ; itrivial
+
+/-- `PercentEncode` is `percentEncode`. -/
+theorem wp_PercentEncode (s : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! PercentEncode)) (Val #s))
+    {{ RET #(percentEncode s : GoString); (True : IProp GF) }} := by
+  wp_start
+  wp_auto
+  wp_apply wp_string_len as %Hl
+  wp_apply wp_slice_make3 (V := w8) (t := go.byte) _ _ ⟨by word, by word⟩ as %out ⟨Hout, Hcap, -⟩
+  ihave Hcap := ownSliceCapZero_ownSliceCap $$ Hcap
+  ihave HI : (∃ (pre post : GoString) (out : GoSlice), "i" ∷ i_ptr ↦ W64 (pre.length : Int) ∗
+      "encoded" ∷ encoded_ptr ↦ out ∗ "Hout" ∷ out ↦* percentEncode pre ∗
+      "Hcap" ∷ ownSliceCap w8 out (DFrac.own 1) ∗
+      "%Hsplit" ∷ ⌜s = pre ++ post⌝ : IProp GF) $$ [i encoded Hout Hcap]
+  · iexists [], s, out
+    iframe
+    ipureintro; rfl
+  wp_for HI
+  subst Hsplit
+  cases post with
+  | nil =>
+    rw [loop_off (not_index_lt pre)]
+    wp_auto
+    wp_apply wp_bytes_to_string $$ [$Hout] as Hout
+    rw [List.append_nil]
+    iapply HΦ
+    itrivial
+  | cons b post =>
+  rw [loop_on (index_lt Hl)]
+  wp_auto
+  rw [byte_at Hl]
+  wp_auto
+  wp_apply wp_isUnreserved
+  have next : percentEncode (pre ++ [b]) =
+      percentEncode pre ++ (if Byte.isUnreserved b then [b] else Byte.escape b) := by
+    simp [percentEncode]
+  cases unreserved : Byte.isUnreserved b with
+  | true =>
+    rw [unreserved, ite_eq_left rfl] at next
+    wp_auto
+    wp_apply wp_slice_literal
+    isplitr
+    · ipureintro; rfl
+    iintro %byte ⟨Hbyte, -⟩
+    wp_auto
+    wp_apply wp_slice_append $$ [$Hout $Hcap $Hbyte] as %out ⟨Hout, Hcap, -⟩
+    wp_for_post
+    iframe
+    iexists pre ++ [b], post, out
+    rw [next_index pre b, next]
+    iframe
+    ipureintro; simp
+  | false =>
+    rw [unreserved, ite_eq_right (by decide)] at next
+    wp_auto
+    wp_apply wp_upperHexDigit _ (show (b / W8 16).toNat < 16 by
+      rw [BitVec.toNat_udiv]; exact Nat.div_lt_of_lt_mul b.isLt)
+    wp_apply wp_upperHexDigit _ (show (b % W8 16).toNat < 16 by
+      rw [BitVec.toNat_umod]; exact Nat.mod_lt _ (by decide))
+    wp_apply wp_slice_literal
+    isplitr
+    · ipureintro; rfl
+    iintro %bytes ⟨Hbytes, -⟩
+    wp_auto
+    wp_apply wp_slice_append $$ [$Hout $Hcap $Hbytes] as %out ⟨Hout, Hcap, -⟩
+    wp_for_post
+    iframe
+    iexists pre ++ [b], post, out
+    rw [next_index pre b, next]
+    have escape : ∀ b : Byte, [W8 37, Byte.hexDigit (b / W8 16).toNat, Byte.hexDigit (b % W8 16).toNat] =
+        Byte.escape b := by intro b; rw [BitVec.toNat_udiv, BitVec.toNat_umod]; rfl
+    rw [← escape b]
+    iframe
+    ipureintro; simp
+
 theorem wp_decodePath (path : GoString) (absolute : path.head? = some Byte.slash) :
     {{ (True : IProp GF) }} (App (Val (@! decodePath)) (Val #path))
     {{ (s : GoSlice) (ok : Bool), RET (PairV #s #ok);

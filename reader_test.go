@@ -3,6 +3,7 @@ package wandler
 import (
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -114,6 +115,62 @@ func TestChunkedReaderIsLinear(t *testing.T) {
 		}
 		if in.buf != nil || in.body != nil {
 			t.Errorf("the reader keeps %d bytes of memory", cap(in.buf)+cap(in.body))
+		}
+	}
+}
+
+// A body of which the end arrives in one piece, as from tcp.ReadFull, and pieces that are longer or shorter
+// than what is missing.
+func TestReaderEndOfBody(t *testing.T) {
+	head := func(n int) string {
+		return "POST / HTTP/1.1\r\nHost: a\r\nContent-Length: " + strconv.Itoa(n) + "\r\n\r\n"
+	}
+	body := strings.Repeat("0123456789", 3000)
+	for _, arrived := range []int{0, 1, 29_999} { // how much of the body comes with the head
+		for _, pieces := range [][]int{{30_000}, {100, 30_000}, {30_000 - arrived - 1, 1}, {1, 1, 30_000}} {
+			in := newReader(Config{}.withDefaults())
+			if in.missing() != 0 {
+				t.Fatal("missing before the head")
+			}
+			in.add(head(len(body)) + body[:arrived])
+			n := arrived
+			for _, piece := range pieces {
+				if n == len(body) {
+					break
+				}
+				verdict, _ := in.next()
+				if got := in.missing(); verdict != needMore || got != uint64(len(body)-n) {
+					t.Fatalf("after %d bytes: verdict %d, %d bytes missing", n, verdict, got)
+				}
+				piece = min(piece, len(body)-n)
+				in.add(body[n : n+piece])
+				n += piece
+			}
+			if verdict, r := in.next(); verdict != complete || r.Body != body {
+				t.Fatalf("%d bytes and then %d: verdict %d, or not the body", arrived, pieces, verdict)
+			}
+		}
+	}
+	// What follows the body is the next request, whether it comes with the end of the body or later.
+	for _, late := range []bool{false, true} {
+		in := newReader(Config{}.withDefaults())
+		in.add(head(len(body)) + body[:10])
+		if verdict, _ := in.next(); verdict != needMore {
+			t.Fatalf("verdict %d", verdict)
+		}
+		if late {
+			in.add(body[10:])
+			in.add(head(1) + "x")
+		} else {
+			in.add(body[10:] + head(1) + "x")
+		}
+		for _, want := range []string{body, "x"} {
+			if verdict, r := in.next(); verdict != complete || r.Body != want {
+				t.Fatalf("late %t: verdict %d for a body of %d bytes", late, verdict, len(want))
+			}
+		}
+		if in.missing() != 0 || !in.isEmpty() {
+			t.Errorf("late %t: something is left", late)
 		}
 	}
 }

@@ -57,9 +57,10 @@ func BenchmarkRenderResponse(b *testing.B) {
 		w.Write(body)
 		date := dateLine(784111777)
 		b.ReportAllocs()
-		b.SetBytes(int64(len(renderResponse(w.status, w.fields, w.body, false, false, date))))
+		head, _ := renderResponse(w.status, w.fields, body, false, false, date)
+		b.SetBytes(int64(len(head) + len(body)))
 		for b.Loop() {
-			renderResponse(w.status, w.fields, w.body, false, false, date)
+			renderResponse(w.status, w.fields, w.content(), false, false, date)
 		}
 	}
 	for _, fields := range []int{0, 10, 100, 1000} {
@@ -184,20 +185,33 @@ func exchange(c net.Conn, in *bufio.Reader, request string) (closed bool, err er
 
 // Times vary with the machine, but the number of bytes that a function allocates does not. So this
 // can be checked: a large body that arrives in one piece is copied twice by requestReader, into its
-// buffer and into the request, and once by renderResponse.
+// buffer and into the request. If its end arrives in one piece, as from tcp.ReadFull, it is copied once. What
+// a handler writes at once is not copied.
 func TestAllocatedBytes(t *testing.T) {
 	const size = 1_000_000
 	body := strings.Repeat("x", size)
 	request := postRequest(10, body)
-	w := &ResponseWriter{status: 200}
-	w.Write(body)
 	for _, c := range []struct {
 		name  string
 		limit uint64
 		run   func()
 	}{
 		{"requestReader", 2*size + size/10, func() { parseRequest(request) }},
-		{"renderResponse", size + size/10, func() { renderResponse(w.status, w.fields, w.body, false, false, "") }},
+		{"requestReader, with the end in one piece", size + size/10, func() {
+			in := newReader(Config{}.withDefaults())
+			cut := len(request) - size + 10
+			in.add(request[:cut])
+			in.next()
+			in.add(request[cut:])
+			if verdict, r := in.next(); verdict != complete || r.Body != body {
+				t.Error("not read")
+			}
+		}},
+		{"ResponseWriter", size / 10, func() {
+			w := &ResponseWriter{status: 200}
+			w.Write(body)
+			renderResponse(w.status, w.fields, w.content(), false, false, "")
+		}},
 	} {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)

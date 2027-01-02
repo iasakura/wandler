@@ -3,9 +3,9 @@ The handlers of examples/shop/shop.go follow the model of `Wandler/Examples/Shop
 `PUT /orders/{key}`, and the server as a whole.
 
 A `PUT` is up to three steps, as in the model. `wp_place` places the order in a transaction. The
-other two are `charge` (`wp_charge`): it asks the payment provider with `wandler.AskLine`, whose
-rule is `wp_AskLine` (`Wandler/Proof/AskLine.lean`), and `wp_settle` settles the order in a second
-transaction, which may find that somebody else has settled it before.
+other two are `charge` (`wp_charge`): it asks the payment provider (`wp_Provider_ask`,
+`Wandler/Examples/ShopProvider.lean`), and `wp_settle` settles the order in a second transaction, which
+may find that somebody else has settled it before.
 
 `wp_charge` and `wp_settle` are for an `Actor`, a request or a job. The jobs are in
 `Wandler/Examples/ShopJobsProof.lean`.
@@ -16,9 +16,8 @@ that `New` makes such a server.
 module
 
 public import Wandler.Examples.ShopListProof
-public import Wandler.Proof.AskLine
+public import Wandler.Examples.ShopProvider
 public import Wandler.Proof.Url
-public import Wandler.Service.Asker
 
 @[expose] public section
 
@@ -202,7 +201,7 @@ theorem wp_isAmount (amount : GoString) :
 
 /-! ## The transactions -/
 
-variable (settings : Shop.Settings) (provider : Bytes) (initial : Shop.State) (names : JobNames)
+variable (settings : Shop.Settings) (provider : Shop.Provider) (initial : Shop.State) (names : JobNames)
 
 /-- The response for an order, by its state in the database. -/
 theorem wp_writeState (w : Loc) (now : Shop.Seconds) (tenant text : GoString) :
@@ -320,28 +319,6 @@ theorem wp_settle (s : Loc) (actor : Actor) (tenant key : GoString) (noSpace : B
     wp_auto
     iapply HΦ $$ Hleft
 
-/-- What is left after the call of the provider, by its answer. Without one, `AskLine` returns the
-empty string, which the shop does not understand. -/
-theorem settleProcedure_eq (tenant key : GoString) (next : Shop.Result → Shop.ShopProcedure)
-    (answer : Option Bytes) :
-    Shop.settleProcedure tenant key next answer =
-      if answer.getD [] = ascii "paid\n" then Shop.act (.settle tenant key .paid) next
-      else if answer.getD [] = ascii "declined\n" then Shop.act (.settle tenant key .declined) next
-      else next (Shop.stateResult tenant (ascii "placed")) := by
-  cases answer with
-  | none => rfl
-  | some answer =>
-    unfold Shop.settleProcedure Shop.outcomeOf
-    rw [Option.bind_some, Option.getD_some,
-      show Shop.Outcome.paid.line = ascii "paid\n" from rfl,
-      show Shop.Outcome.declined.line = ascii "declined\n" from rfl]
-    by_cases isPaid : answer = ascii "paid\n"
-    · rw [ite_eq_left isPaid, ite_eq_left isPaid]
-    rw [ite_eq_right isPaid, ite_eq_right isPaid]
-    by_cases isDeclined : answer = ascii "declined\n"
-    · rw [ite_eq_left isDeclined, ite_eq_left isDeclined]
-    · rw [ite_eq_right isDeclined, ite_eq_right isDeclined]; rfl
-
 /-- `charge` does `Shop.chargeProcedure`, for a request or a job, and returns the state of the
 order. -/
 theorem wp_charge (s : Loc) (actor : Actor) (tenant key amount : GoString)
@@ -360,43 +337,29 @@ theorem wp_charge (s : Loc) (actor : Actor) (tenant key amount : GoString)
   icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
   iStructNamed Hs
   wp_auto
-  unfold Shop.chargeProcedure
-  rw [Hprovider, show Shop.chargeCall provider tenant key amount = ⟨provider,
-    go!"charge " ++ tenant ++ go!" " ++ key ++ go!" " ++ amount ++ go!"\n"⟩ from rfl]
-  ihave #Hasks := App.mayAsk_actor names (Shop.Stores settings) actor $$ Hdb Hcalls Happ
   wp_apply observe.wp_Event
-  wp_apply wandler.wp_AskLine (State := WithJobs Shop.State Shop.OrderJob (CallResult Shop.Result))
-    names.calls _ provider _ (Shop.settleProcedure tenant key next) $$ [$Hasks $Hleft]
-    as %answer Hleft
-  rw [settleProcedure_eq]
-  generalize answer.getD [] = answer
-  by_cases isPaid : answer = ascii "paid\n"
-  · rw [ite_eq_left isPaid, decide_true_of (show answer = go!"paid\n" from isPaid)]
+  wp_apply wp_Provider_ask settings provider initial names server.provider' Hprovider actor tenant key
+    amount next $$ [$Hpkg $Happ $Hcalls $Hdb $Hleft] as %said Hleft
+  cases said with
+  | none =>
+    dsimp only
+    rw [show next (.charge tenant) = next (Shop.stateResult tenant (go!"placed")) from rfl]
+    rw [show outcomeText none = go!"" from rfl, decide_true_of rfl]
     wp_auto
-    rw [show (go!"paid" : GoString) = Shop.Outcome.paid.text from rfl]
-    wp_apply wp_settle settings provider initial names s actor tenant key noSpace .paid next
+    wp_apply observe.wp_Event
+    iapply HΦ $$ Hleft
+  | some outcome =>
+    rw [show outcomeText (some outcome) = outcome.text from rfl,
+      decide_false_of (by cases outcome <;> decide)]
+    wp_auto
+    wp_apply wp_settle settings provider initial names s actor tenant key noSpace outcome next
       $$ [$Hpkg $Hserver $Hleft] as %state Hleft
     iapply HΦ $$ Hleft
-  rw [ite_eq_right isPaid, decide_false_of (show ¬ answer = go!"paid\n" from isPaid)]
-  wp_auto
-  by_cases isDeclined : answer = ascii "declined\n"
-  · rw [ite_eq_left isDeclined, decide_true_of (show answer = go!"declined\n" from isDeclined)]
-    wp_auto
-    rw [show (go!"declined" : GoString) = Shop.Outcome.declined.text from rfl]
-    wp_apply wp_settle settings provider initial names s actor tenant key noSpace .declined next
-      $$ [$Hpkg $Hserver $Hleft] as %state Hleft
-    iapply HΦ $$ Hleft
-  rw [ite_eq_right isDeclined,
-    decide_false_of (show ¬ answer = go!"declined\n" from isDeclined),
-    show (ascii "placed" : GoString) = go!"placed" from rfl]
-  wp_auto
-  wp_apply observe.wp_Event
-  iapply HΦ $$ Hleft
 
 /-! ## Placing an order -/
 
 /-- What is left of a `PUT` when it has read `now` on the clock. -/
-def placing (provider : Bytes) (token : Shop.Token) (key : Shop.OrderKey) (amount : Shop.Amount)
+def placing (provider : Shop.Provider) (token : Shop.Token) (key : Shop.OrderKey) (amount : Shop.Amount)
     (now : Shop.Seconds) : Shop.ShopProcedure :=
   Shop.act (.place token key amount now) fun
     | .charge tenant => Shop.chargeProcedure provider tenant key amount (Shop.respondAt now)
@@ -935,13 +898,13 @@ theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) :
 
 /-- `New` makes a server for a database that holds the state of the model. Its provider is the
 server to which the model makes its calls. -/
-theorem wp_New (lifetime : w64) (newToken stop : GoFunc) (health : Loc)
+theorem wp_New (p : Provider) (isProvider : p.Is provider) (lifetime : w64) (newToken stop : GoFunc) (health : Loc)
     (Hlifetime : uint.nat lifetime = settings.lifetime ∧ settings.lifetime < 2 ^ 63) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.shop ∗
         examples.docs.isTokenSource newToken ∗ isStop stop ∗ wandler.isHealth health ∗
         (app settings provider initial).isApp names.calls.app ∗ callsMade names ∗
         inDatabase settings provider initial names }}
-      (App (App (App (App (App (Val (@! New)) (Val #(provider : GoString))) (Val #lifetime))
+      (App (App (App (App (App (Val (@! New)) (Val #p)) (Val #lifetime))
         (Val #newToken)) (Val #stop)) (Val #health))
     {{ (s : Loc), RET #s; isServer settings provider initial names s }} := by
   wp_start as ⟨#HnewToken, #Hstop, #Hhealth, #Happ, #Hcalls, #Hdb⟩
@@ -987,7 +950,7 @@ theorem wp_New (lifetime : w64) (newToken stop : GoFunc) (health : Loc)
   unfold isServer
   iexists _
   iframe #
-  ipureintro; exact ⟨rfl, Hlifetime⟩
+  ipureintro; exact ⟨isProvider, Hlifetime⟩
 
 /-- The server is a handler for the contract of the model. -/
 theorem isServer_isHandler (s : Loc) :

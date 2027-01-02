@@ -141,7 +141,7 @@ theorem TakesNoAction.silent {response : Response} (noAction : TakesNoAction res
     rcases isMux with ⟨-, h⟩ | ⟨-, h⟩ | ⟨-, h⟩ <;> rw [h] <;> decide
 
 section theorems
-variable {settings : Settings} {provider : Bytes} {history : List Event} {exchanges : List Exchange}
+variable {settings : Settings} {provider : Provider} {history : List Event} {exchanges : List Exchange}
 
 theorem answer_tells (serves : Serves settings provider history exchanges)
     {before after : List Event}

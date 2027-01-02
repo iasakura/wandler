@@ -1,7 +1,7 @@
 // Command shopv1 is the first version of cmd/shop, without package settings. Its payment provider is
-// always on localhost:8081, and a session always lasts 12 hours. It is kept as an example of an update:
-// a service that runs it can be updated to cmd/shop one process at a time, while the other processes go
-// on, and the theorems of Wandler/Examples/ShopGuarantees.lean hold all the time.
+// always on localhost:8081, without TLS and with the key "demo", and a session always lasts 12 hours. It is
+// kept as an example of an update: a service that runs it can be updated to cmd/shop one process at a time,
+// while the other processes go on, and the theorems of Wandler/Examples/ShopGuarantees.lean hold all the time.
 // Wandler/Examples/ShopNodes.lean says which processes may run together. This one does not look for orders that
 // wait for the provider; the processes of cmd/shop do that for its orders too.
 //
@@ -49,7 +49,8 @@ func main() {
 		waitForBalancers()
 		tcp.CloseListener(l)
 	}()
-	wandler.Serve(l, shop.New("localhost:8081", 43200, newToken, halt, health), wandler.Config{Log: observe.Count})
+	provider := shop.Provider{Address: "localhost:8081", Key: "demo"}
+	wandler.Serve(l, shop.New(provider, 43200, newToken, halt, health), wandler.Config{Log: observe.Count})
 }
 
 // newToken returns 128 random bits in hexadecimal.

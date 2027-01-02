@@ -1,7 +1,6 @@
 package shop_test
 
 import (
-	"bufio"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,6 +9,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -141,48 +142,73 @@ func (f *flaky) get(table string, key string) string {
 	return value
 }
 
-// A provider is a payment provider that gives the answers that the test has chosen.
+// A provider is a payment provider that gives the answers that the test has chosen. The test names an order with a line:
+// "charge TENANT KEY AMOUNT\n".
 type provider struct {
 	address string
 	mu      sync.Mutex
 	asked   []string
-	answers map[string]string // line to answer: "" closes the connection
+	answers map[string]string // line to answer: "paid\n", "declined\n", "" for a 503, or the body of a 200
 }
+
+const providerKey = "key-of-the-shop"
 
 func startProvider(t *testing.T) *provider {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-	p := &provider{address: l.Addr().String(), answers: map[string]string{}}
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
-			}
-			go p.serve(c)
-		}
-	}()
+	p := &provider{answers: map[string]string{}}
+	p.address = serveCharges(t, p.charge)
 	return p
 }
 
-func (p *provider) serve(c net.Conn) {
-	defer c.Close()
-	line, err := bufio.NewReader(c).ReadString('\n')
-	if err != nil {
-		return
+// serveCharges starts an HTTP server at which charge answers the requests to charge orders. Everything else is an
+// error of the test. It returns the address.
+func serveCharges(t *testing.T, charge func(w http.ResponseWriter, line string)) string {
+	t.Helper()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if line, ok := lineOf(t, r); ok {
+			charge(w, line)
+		}
+	}))
+	t.Cleanup(s.Close)
+	return s.Listener.Addr().String()
+}
+
+// lineOf returns the line that names the order of a request.
+func lineOf(t *testing.T, r *http.Request) (string, bool) {
+	path := strings.Split(r.URL.EscapedPath(), "/")
+	for i := range path {
+		segment, err := url.PathUnescape(path[i])
+		if err != nil {
+			t.Error(err)
+		}
+		path[i] = segment
 	}
+	body, err := io.ReadAll(r.Body)
+	amount, before := strings.CutPrefix(string(body), `{"amount":"`)
+	amount, after := strings.CutSuffix(amount, `"}`)
+	if err != nil || r.Method != "PUT" || len(path) != 4 || path[1] != "charges" || !before || !after ||
+		r.Header.Get("Authorization") != "Bearer "+providerKey || r.Header.Get("Content-Type") != "application/json" {
+		t.Errorf("the provider got %s %s with %q and %q", r.Method, r.URL, r.Header, body)
+		return "", false
+	}
+	return "charge " + path[2] + " " + path[3] + " " + amount + "\n", true
+}
+
+func (p *provider) charge(w http.ResponseWriter, line string) {
 	p.mu.Lock()
 	p.asked = append(p.asked, line)
 	answer, found := p.answers[line]
 	p.mu.Unlock()
-	if !found {
-		answer = "paid\n"
+	switch {
+	case !found || answer == "paid\n":
+		io.WriteString(w, `{"state":"paid"}`)
+	case answer == "declined\n":
+		io.WriteString(w, `{"state":"declined"}`)
+	case answer == "":
+		w.WriteHeader(503)
+	default:
+		io.WriteString(w, answer)
 	}
-	io.WriteString(c, answer)
 }
 
 func (p *provider) answer(line string, answer string) {
@@ -229,6 +255,11 @@ func start(t *testing.T, newToken func() string, stop func()) (*flaky, *provider
 	return db, p, serve(t, p.address, newToken, stop)
 }
 
+// newServer makes a server whose provider is at this address.
+func newServer(provider string, newToken func() string, stop func(), health *wandler.Health) *shop.Server {
+	return shop.New(shop.Provider{Address: provider, Key: providerKey}, lifetime, newToken, stop, health)
+}
+
 // serve starts a server on the database that package kv uses.
 func serve(t *testing.T, provider string, newToken func() string, stop func()) request {
 	t.Helper()
@@ -236,7 +267,7 @@ func serve(t *testing.T, provider string, newToken func() string, stop func()) r
 	if err != nil {
 		t.Fatal(err)
 	}
-	go wandler.Serve(tcp.AddListener(l), shop.New(provider, lifetime, newToken, stop, wandler.NewHealth()), wandler.Config{})
+	go wandler.Serve(tcp.AddListener(l), newServer(provider, newToken, stop, wandler.NewHealth()), wandler.Config{})
 	return func(method, path, token, body string) (int, string, string) {
 		t.Helper()
 		req, err := http.NewRequest(method, "http://"+l.Addr().String()+path, strings.NewReader(body))
@@ -442,7 +473,10 @@ func TestOrders(t *testing.T) {
 	calls("charge north k2 200\n")
 
 	// No answer, or none that the shop understands.
-	for i, answer := range []string{"", "paid", "yes\n", "paid\npaid\n", strings.Repeat("ab", 100)} {
+	for i, answer := range []string{"", "paid", `"paid"`, `{}`, `{"state":"PAID"}`, `{"state":["paid"]}`, `{"State":"paid"}`,
+		`{"state":"paid"`, `{"state":"paid"}{"state":"paid"}`, `{"state":true}`, `{"state":null,"id":"paid"}`,
+		`{"charge":{"state":"paid"}}`, `{"state":"declined","state":"paid"}`, `{"state":"paid","id":1,"state":"paid"}`,
+		`{"state":"paid","st\u0061te":"declined"}`, `[{"state":"paid"}]`, strings.Repeat("[", 100000)} {
 		key := fmt.Sprint("k3-", i)
 		line := "charge north " + key + " 300\n"
 		p.answer(line, answer)
@@ -455,6 +489,20 @@ func TestOrders(t *testing.T) {
 		check("GET", "/orders/"+key, alice, "", 200, "paid 300\n")
 		calls(line)
 	}
+
+	// Other members do not matter, and neither does the order of the members.
+	for i, answer := range []string{`{"state":"paid","id":1}`, `{"id":"ch_1","amount":"400","state":"paid"}`,
+		`{"created":1.5e9,"fees":[{"state":"declined"}],"state":"paid","note":null}`, `{ "st\u0061te" : "p\u0061id" }`} {
+		key := fmt.Sprint("k4-", i)
+		line := "charge north " + key + " 400\n"
+		p.answer(line, answer)
+		check("PUT", "/orders/"+key, alice, "400", 200, "paid\n")
+		calls(line)
+	}
+	p.answer("charge north k5 500\n", `{"state":"declined","reason":"paid"}`)
+	check("PUT", "/orders/k5", alice, "500", 402, "declined\n")
+	calls("charge north k5 500\n")
+
 	for _, c := range [][3]string{{"amounts/north", "k1", "100"}, {"states/north", "k1", "paid"},
 		{"amounts/south", "k1", "7"}, {"states/north", "k2", "declined"}} {
 		if got := db.get(c[0], c[1]); got != c[2] {
@@ -729,7 +777,7 @@ func TestHealth(t *testing.T) {
 	number := tcp.AddListener(l)
 	t.Cleanup(func() { tcp.CloseListener(number) })
 	newToken := func() string { return "t" }
-	go wandler.Serve(number, shop.New("", lifetime, newToken, unexpected(t), health), wandler.Config{})
+	go wandler.Serve(number, newServer("", newToken, unexpected(t), health), wandler.Config{})
 	url := "http://" + l.Addr().String()
 	check := func(what string, resp *http.Response, err error, status int, body string) {
 		t.Helper()

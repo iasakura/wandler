@@ -18,7 +18,7 @@ the provider's answer. Each step is atomic, and others act between them. If the 
 between, or the provider does not answer, the order stays placed. Then the shop goes on with it: for
 each order there is a job, which a server may start at any time and as often as it likes, without a
 request. A job finds out whether the order is placed and not settled, and if so it does what is left
-of the `PUT`: it asks the provider, with the same message, and settles the order. A later `PUT` with
+of the `PUT`: it asks the provider, with the same request, and settles the order. A later `PUT` with
 the same key does this too.
 
 A list of orders comes page by page. To read all orders, a client asks for a page, and then for the
@@ -36,9 +36,11 @@ in `Wandler/Examples/ShopHistory.lean`.
 module
 
 public import Perennial.Std.GMap
+public import Wandler.App.AskHttp
 public import Wandler.App.Jobs
 public import Wandler.App.Routes
 public import Wandler.Http.Request
+public import Wandler.Json.Read
 
 @[expose] public section
 
@@ -254,28 +256,51 @@ inductive Step (settings : Settings) (state : State) :
       Refuses settings state action → Step settings state action .refused state
   | unavailable {action : Action} : Step settings state action .unavailable state
 
-/-! ## The provider -/
+/-! ## The payment provider
+
+It has an HTTP API. To charge an order, the shop sends `PUT /charges/TENANT/KEY` with the amount, and the
+member `state` of the answer says `paid` or `declined`, both in JSON. -/
 
 def Outcome.text : Outcome → Bytes
   | .paid => ascii "paid"
   | .declined => ascii "declined"
 
-/-- The line that says it, from the provider to the shop and from the shop to the client. -/
+/-- The line that says it to the client. -/
 def Outcome.line (outcome : Outcome) : Bytes := outcome.text ++ ascii "\n"
 
-/-- What the provider has said, if the shop understands it. -/
-def outcomeOf (answer : Bytes) : Option Outcome :=
-  if answer = Outcome.paid.line then some .paid
-  else if answer = Outcome.declined.line then some .declined
-  else none
+/-- The payment provider, as the shop knows it. -/
+structure Provider where
+  /-- Its TCP address, `HOST:PORT`. -/
+  address : Bytes
+  /-- The secret with which the shop shows that it may have orders charged. -/
+  key : Bytes
 
-/-- To ask the provider for the order `key` of `tenant` is to send it the line
-`charge TENANT KEY AMOUNT`, at the address `provider`. However often it gets the line, it should
-charge the order once. -/
-def chargeCall (provider : Bytes) (tenant : TenantName) (key : OrderKey) (amount : Amount) :
-    Call where
-  address := provider
-  message := ascii "charge " ++ tenant ++ ascii " " ++ key ++ ascii " " ++ amount ++ ascii "\n"
+/-- The body of this request, in JSON. An amount has digits only, so it needs no escapes
+(`chargeBody_isText` in `Wandler/Examples/ShopHistory.lean`). -/
+def chargeBody (amount : Amount) : Bytes := ascii "{\"amount\":\"" ++ amount ++ ascii "\"}"
+
+/-- The request that has the order `key` of `tenant` charged. However often the provider gets it, it should
+charge the order once: `PUT` is idempotent (RFC 9110, 9.2.2). -/
+def chargeRequest (provider : Provider) (tenant : TenantName) (key : OrderKey) (amount : Amount) :
+    Request where
+  method := ascii "PUT"
+  target := encodePath [ascii "charges", tenant, key]
+  fields := [⟨ascii "authorization", ascii "Bearer " ++ provider.key⟩,
+    ⟨ascii "content-type", ascii "application/json"⟩]
+  body := chargeBody amount
+
+/-- What the provider has said with its response, if the shop understands it: the body is a JSON object
+whose member `state` is the string `paid` or `declined`. What other members it has does not matter. An
+object that has a name twice is not read (`Json.parse`). -/
+def outcomeOf (response : Response) : Option Outcome :=
+  if response.status = 200 ∨ response.status = 201 then
+    match ((Json.parse 128 response.body).bind (·.lookup (ascii "state"))).bind Json.string? with
+    | some state =>
+      if state = Outcome.paid.text then some .paid
+      else if state = Outcome.declined.text then some .declined
+      else none
+    | none => none
+  else none
 
 /-! ## The responses -/
 
@@ -382,19 +407,21 @@ def actOnce (action : Seconds → Action) : ShopProcedure := atTime fun now => a
 /-- Settle the order with the answer of the provider, and go on with the result. Without an answer
 that the shop understands, the order stays placed. -/
 def settleProcedure (tenant : TenantName) (key : OrderKey) (next : Result → ShopProcedure)
-    (providerAnswer : Option Bytes) : ShopProcedure :=
+    (providerAnswer : Option Response) : ShopProcedure :=
   match providerAnswer.bind outcomeOf with
   | some outcome => act (.settle tenant key outcome) next
   | none => next (.charge tenant)
 
 /-- Ask the provider for an order that is placed, settle the order with the answer, and go on with
-the result. Requests and jobs do this alike. -/
-def chargeProcedure (provider : Bytes) (tenant : TenantName) (key : OrderKey) (amount : Amount)
+the result. Requests and jobs do this alike. If nothing came back, the shop may ask a second time
+(`Procedure.askHttp`). -/
+def chargeProcedure (provider : Provider) (tenant : TenantName) (key : OrderKey) (amount : Amount)
     (next : Result → ShopProcedure) : ShopProcedure :=
-  .ask (chargeCall provider tenant key amount) (settleProcedure tenant key next)
+  .askHttp provider.address (chargeRequest provider tenant key amount)
+    (settleProcedure tenant key next)
 
 /-- A `PUT`: read the clock, place the order, ask the provider, settle the order. -/
-def placeProcedure (provider : Bytes) (token : Token) (key : OrderKey) (amount : Amount) :
+def placeProcedure (provider : Provider) (token : Token) (key : OrderKey) (amount : Amount) :
     ShopProcedure :=
   atTime fun now => act (.place token key amount now) fun
     | .charge tenant => chargeProcedure provider tenant key amount (respondAt now)
@@ -405,7 +432,7 @@ def withToken (request : Request) (procedure : Token → ShopProcedure) : ShopPr
   if tokenOf request = [] then .respond Result.refused.response else procedure (tokenOf request)
 
 /-- The routes of the shop, and what each does. -/
-def routes (provider : Bytes) :
+def routes (provider : Provider) :
     List (Route (RouteProcedure (CallAction Action) (CallResult Result))) :=
   [ { method := ascii "POST"
       pattern := [.constant (ascii "login"), .named (ascii "user")]
@@ -441,15 +468,15 @@ def routes (provider : Bytes) :
 abbrev OrderJob : Type := TenantName × OrderKey
 
 /-- A job: find the order and, if it is placed and not settled, go on with it as its `PUT` does. -/
-def jobProcedure (provider : Bytes) (job : OrderJob) : ShopProcedure :=
+def jobProcedure (provider : Provider) (job : OrderJob) : ShopProcedure :=
   act (.find job.1 job.2) fun
     | .order ⟨amount, .placed⟩ => chargeProcedure provider job.1 job.2 amount fun _ => .done
     | _ => .done
 
-/-- The shop, which asks the payment provider at the address `provider`. At first it is in the state
+/-- The shop, which asks the payment provider `provider`. At first it is in the state
 `initial`, without sessions and orders if nothing else is said. Its servers may start any job at any
 time. -/
-abbrev app (settings : Settings) (provider : Bytes) (initial : State := {}) : App :=
+abbrev app (settings : Settings) (provider : Provider) (initial : State := {}) : App :=
   App.withJobs initial (Step settings) (routedProcedure (routes provider)) (jobProcedure provider)
 
 /-- The state of `app`: that of the shop, the jobs that were started, and the calls made. -/

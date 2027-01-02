@@ -272,8 +272,38 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config :
       iframe
     subst Hanswer
     wp_auto
+    wp_apply wp_requestReader_missing config $$ Hreader as %missing Hreader
+    by_cases Hmany : 16384 < uint.nat missing
+    · -- the rest of a body that is known to be long
+      rw [decide_true_of (by word)]
+      wp_auto
+      wp_apply K.wp_ReadFull c _ rs ss $$ [$Hinv $Hc] as %d %ok Hread
+      cases ok with
+      | false =>
+        wp_auto
+        wp_for_post
+        iapply HΦ
+        iframe
+      | true =>
+      simp only [↓reduceIte]
+      icases Hread with ⟨Hc, Hgiven⟩
+      wp_auto
+      wp_apply wp_requestReader_add config $$ Hreader as Hreader
+      wp_for_post
+      iframe
+      obtain ⟨Hlen, Hnew⟩ := Hleft.newRequests Hparse d
+      iexists buf ++ d, rs ++ d, ss, n, told, checked
+      rw [Hnew, Hlen]
+      unfold pending ownAnyStream
+      iframe
+      isplitl [Hstream]
+      · iexists closing₀, started₀, lost₀
+        iexact Hstream
+      ipureintro; exact ⟨Hleft.recv d, Hss.recv d, Htold⟩
+    rw [decide_false_of (by word)]
+    wp_auto
     wp_apply wp_requestReader_isEmpty config $$ Hreader as Hreader
-    wp_apply wp_server_read γs R _ _ s conn c q _ (K.read c _ rs ss)
+    wp_apply wp_server_read γs R _ _ s conn c q _ (K.wp_Read c _ rs ss)
       $$ [$Hinv $Hserver $Hstarted $Hc]
       as %d %ok ⟨Hstarted, Hread⟩
     cases ok with
@@ -312,22 +342,21 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config :
     let bare : Response := { Response.refusal why with fields := [] }
     ihave Hnil : (slice.nil ↦* bare.fields.map Wandler.Field.toGo : IProp GF) $$ []
     · rw [show bare.fields.map Wandler.Field.toGo = [] from rfl]; iapply ownSlice_nil
-    wp_apply wp_string_to_bytes as %body ⟨Hbody, -⟩
     wp_apply wp_unixTime as %now -
     iunfold ownResponseStream at Hstream
     iNamed Hstream
     wp_apply wp_dateCache_at $$ Hdates as -
-    wp_apply wp_renderResponse (uint.nat now) bare slice.nil body _ _ true false
-      (by cases why <;> decide) $$ [$Hnil $Hbody] as -
+    wp_apply wp_renderResponse (uint.nat now) bare slice.nil _ true false
+      (by cases why <;> decide) $$ Hnil as %head %body ⟨%Hbytes, -⟩
     have Hrefused : bare.render (uint.nat now) true =
         (Response.refusal why).render (uint.nat now) true := by cases why <;> rfl
-    rw [Hrefused]
+    rw [Hrefused, ← List.append_nil (_ ++ _)] at Hbytes
     have Hmsg : (requests config.words buf)[0]? = some (.error why) := by
       rw [show requests config.words buf = [.error why] from
         messages_bad parseRequest_stable Hparse]; rfl
-    wp_apply K.write c rs buf ss [] ((Response.refusal why).render (uint.nat now) true) [] n told
+    wp_apply K.wp_WriteParts c rs buf ss [] head body go!"" [] n told
       (.error why) (.refusal why) true (fun _ => rfl) Hss
-      (by rw [List.append_nil]; exact renders_refusal why _) (Hnext.trans Hmsg) Hmsg
+      (by rw [List.append_nil, Hbytes]; exact renders_refusal why _) (Hnext.trans Hmsg) Hmsg
       $$ [$Hinv Hc] as %ok -
     · rw [List.append_nil]
       iframe
@@ -391,7 +420,7 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config :
     · iapply wp_ResponseWriter_Flush K st dates_ptr _ w c rs buf ss n told r r.wantsClose Hss
         (Hnext.trans Hmsg) Hmsg HstNull rfl $$ Hinv Hst Htarget link
     wp_apply wp_callHandler_stream R C.pre C.mayGive h w request ⟨tcpConn GF c, n⟩ r q taken lost
-      $$ [$Hhandler Hr HreqFields status fields body flushed Hstream Hc $Hflush $Hpre $HR]
+      $$ [$Hhandler Hr HreqFields status fields first body flushed Hstream Hc $Hflush $Hpre $HR]
       as ⟨Hafter, HR⟩
     · isplitl [Hr HreqFields]
       · unfold ownRequest
@@ -402,13 +431,11 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config :
       isplitr
       · ipureintro; rfl
       isplitr [Hstream Hc]
-      · iexists slice.nil, slice.nil
+      · iexists slice.nil
         iframe
         rw [List.map_nil]
-        isplitl []
-        · iapply ownSlice_nil
-        isplitl []
-        · iapply ownSliceCap_nil
+        isplitl [first body]
+        · iapply ownBody_nil $$ first body
         isplitl []
         · iapply ownSlice_nil
         · iapply ownSliceCap_nil
@@ -540,19 +567,22 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config :
       iintro %answer ⟨%closing, %Hanswer, s⟩
       subst Hanswer
       wp_auto
+      wp_apply wp_ResponseWriter_content $$ Hbody as Hbody
       wp_apply wp_unixTime as %now -
       wp_apply wp_dateCache_at $$ Hdates as Hdates
-      wp_apply wp_renderResponse (uint.nat now) v fields body _ _ closing
-        (decide (r.method = go!"HEAD")) Hstatus $$ [$Hfields $Hbody] as -
+      wp_apply wp_renderResponse (uint.nat now) v fields _ closing
+        (decide (r.method = go!"HEAD")) Hstatus $$ Hfields as %head %body ⟨%Hbytes, -⟩
+      rw [← List.append_nil (_ ++ _)] at Hbytes
       have Hrenders := renders_render (questionOf (.ok r)) (uint.nat now) closing Hvalid
       rw [show (questionOf (.ok r)).method = r.method from rfl] at Hrenders
       rw [show ascii "HEAD" = go!"HEAD" by decide] at Hrenders
-      wp_apply K.write c rs buf ss []
-        (v.render (uint.nat now) closing (decide (r.method = go!"HEAD"))) [] n told (.ok r)
+      rw [← Hbytes] at Hrenders
+      wp_apply K.wp_WriteParts c rs buf ss [] head body go!"" [] n told (.ok r)
         (v.onWire r.method) true (fun _ => rfl) Hss (by rw [List.append_nil]; exact Hrenders)
         (Hnext.trans Hmsg) Hmsg $$ [$Hinv $Hc Hprogress] as %ok Hc
       · unfold StreamContract.owed StreamContract.mayGive
         iexact Hprogress
+      wp_apply wp_ResponseWriter_size $$ Hbody as -
       wp_apply wp_sentBytes as %size -
       wp_apply wp_conclude $$ Hlog
       cases ok with
@@ -576,7 +606,7 @@ theorem wp_serveRequests (R : Qp → IProp GF) (C : StreamContract GF) (config :
       wp_apply wp_SetReadDeadline
       wp_for_post
       iframe
-      iexists rest, rs, ss ++ v.render (uint.nat now) false (decide (r.method = go!"HEAD")), n + 1,
+      iexists rest, rs, ss ++ (head ++ body ++ go!""), n + 1,
         false, false
       iframe
       unfold ownAnyStream ownResponseStream

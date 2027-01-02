@@ -196,6 +196,9 @@ noncomputable def number31 [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Encode [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/h2.Encode"
 
+noncomputable def DataHeader [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/h2.DataHeader"
+
 noncomputable def encodeSettings [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/h2.encodeSettings"
 
@@ -1677,7 +1680,49 @@ noncomputable def Encode.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "payload") (Var "$r0")))))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- go: frame.go:359:6 -/
+/-- DataHeader is the octets of a DATA frame without padding before its payload, which has size octets. A
+    server that sends the payload after them, and not Encode of the whole frame, need not copy it.
+
+    go: frame.go:361:6 -/
+noncomputable def DataHeader.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "stream"
+  (Lam "endStream"
+  (Lam "size"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "size" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "size"))
+  (Let "endStream" (App (Val (GoInstruction (GoAlloc go.bool))) (Var "endStream"))
+  (Let "stream" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "stream"))
+  (Let "$r0" (Val #(W8 0))
+  (Let "flags" (App (Val (GoInstruction (GoAlloc go.byte))) (App (Val (GoInstruction (GoZeroVal go.byte))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (Convert (go.GoType.SliceType go.byte) go.string))) (Let "$v0" (App (Val (GoInstruction (Convert go.uint64 go.byte))) (App (Val (GoInstruction (GoOp GoShiftr go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size")) (App (Val (GoInstruction (Convert go.untypedInt go.uint64))) (Val #(16 : Int))))))
+  (Let "$v1" (App (Val (GoInstruction (Convert go.uint64 go.byte))) (App (Val (GoInstruction (GoOp GoShiftr go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size")) (App (Val (GoInstruction (Convert go.untypedInt go.uint64))) (Val #(8 : Int))))))
+  (Let "$v2" (App (Val (GoInstruction (Convert go.uint64 go.byte))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "size")))
+  (Let "$v3" (App (Val (GoInstruction (Convert go.uint64 go.byte))) (Val DataFrame))
+  (Let "$v4" (App (Val (GoInstruction (GoLoad go.byte))) (Var "flags"))
+  (Let "$v5" (App (Val (GoInstruction (Convert go.uint64 go.byte))) (App (Val (GoInstruction (GoOp GoShiftr go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "stream")) (App (Val (GoInstruction (Convert go.untypedInt go.uint64))) (Val #(24 : Int))))))
+  (Let "$v6" (App (Val (GoInstruction (Convert go.uint64 go.byte))) (App (Val (GoInstruction (GoOp GoShiftr go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "stream")) (App (Val (GoInstruction (Convert go.untypedInt go.uint64))) (Val #(16 : Int))))))
+  (Let "$v7" (App (Val (GoInstruction (Convert go.uint64 go.byte))) (App (Val (GoInstruction (GoOp GoShiftr go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "stream")) (App (Val (GoInstruction (Convert go.untypedInt go.uint64))) (Val #(8 : Int))))))
+  (Let "$v8" (App (Val (GoInstruction (Convert go.uint64 go.byte))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "stream")))
+  (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType go.byte)))) (LiteralValue [(KeyedElement none (ElementExpression go.byte (Var "$v0"))), (KeyedElement none (ElementExpression go.byte (Var "$v1"))), (KeyedElement none (ElementExpression go.byte (Var "$v2"))), (KeyedElement none (ElementExpression go.byte (Var "$v3"))), (KeyedElement none (ElementExpression go.byte (Var "$v4"))), (KeyedElement none (ElementExpression go.byte (Var "$v5"))), (KeyedElement none (ElementExpression go.byte (Var "$v6"))), (KeyedElement none (ElementExpression go.byte (Var "$v7"))), (KeyedElement none (ElementExpression go.byte (Var "$v8")))]))))))))))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "endStream"))
+  (Let "$r0" (Val flagEndStream)
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.byte))) (Pair (Var "flags") (Var "$r0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.byte))) (Pair (Var "flags") (Var "$r0")))))))))))
+  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))))
+
+/-- go: frame.go:370:6 -/
 noncomputable def encodeSettings.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "settings"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1720,7 +1765,7 @@ noncomputable def encodeSettings.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- octets4 writes an unsigned integer in 4 octets, the most significant one first.
 
-    go: frame.go:369:6 -/
+    go: frame.go:380:6 -/
 noncomputable def octets4.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1742,7 +1787,7 @@ noncomputable def octets4.impl [GooseExts] [GoGlobalContext] : val :=
     not fit into its payload, which may have size octets (4.3). No other frame may be sent between
     them. size is SETTINGS_MAX_FRAME_SIZE of the client, and not 0.
 
-    go: frame.go:376:6 -/
+    go: frame.go:387:6 -/
 noncomputable def EncodeBlock.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "stream"
   (Lam "endStream"
@@ -2682,6 +2727,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   number_unfold : FuncUnfold number [] number.impl
   number31_unfold : FuncUnfold number31 [] number31.impl
   Encode_unfold : FuncUnfold Encode [] Encode.impl
+  DataHeader_unfold : FuncUnfold DataHeader [] DataHeader.impl
   encodeSettings_unfold : FuncUnfold encodeSettings [] encodeSettings.impl
   octets4_unfold : FuncUnfold octets4 [] octets4.impl
   EncodeBlock_unfold : FuncUnfold EncodeBlock [] EncodeBlock.impl
@@ -2708,6 +2754,7 @@ attribute [instance] Assumptions.Setting_instance
   Assumptions.number_unfold
   Assumptions.number31_unfold
   Assumptions.Encode_unfold
+  Assumptions.DataHeader_unfold
   Assumptions.encodeSettings_unfold
   Assumptions.octets4_unfold
   Assumptions.EncodeBlock_unfold

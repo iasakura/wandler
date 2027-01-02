@@ -29,7 +29,9 @@ func (l *h2Link) flush(job *h2Job, w *ResponseWriter) bool {
 	l.mu.Lock()
 	sent := l.sendPart(job, w) && l.drain(job)
 	w.lost = !sent
+	over := l.log.take()
 	l.mu.Unlock()
+	l.log.tell(over)
 	return sent
 }
 
@@ -43,7 +45,7 @@ func (l *h2Link) sendPart(job *h2Job, w *ResponseWriter) bool {
 	if st == nil {
 		return false
 	}
-	if st.sent+uint64(len(w.body)) >= maxSent {
+	if w.size() >= maxSent-st.sent {
 		l.giveUp(st)
 		return false
 	}
@@ -143,9 +145,8 @@ func (p *h2Conn) part(st *h2Stream, w *ResponseWriter) bool {
 		}
 		w.begun = true
 	}
-	st.rest = string(w.body)
-	w.body = nil
-	return p.send(st)
+	st.rest = w.take()
+	return p.send(st, "")
 }
 
 // head sends the header section of a response of which nobody knows how long it is.
@@ -157,14 +158,14 @@ func (p *h2Conn) head(st *h2Stream, status uint64, fields []Field) bool {
 // end sends the rest of a response of which parts have left. If the handler has panicked, the client
 // has a response that does not become complete, and the server says so (section 5.4.2).
 func (p *h2Conn) end(st *h2Stream, w *ResponseWriter, returned bool) bool {
-	if !returned || st.sent+uint64(len(w.body)) >= maxSent {
+	if !returned || w.size() >= maxSent-st.sent {
 		return p.reset(st, h2.InternalError)
 	}
 	st.progress = sending
-	st.rest = string(w.body)
+	st.rest = w.content()
 	st.job = nil
 	if st.rest != "" {
-		return p.send(st)
+		return p.send(st, "")
 	}
 	// A frame without content ends the stream, whatever the windows are (section 6.9.1).
 	if !p.write(h2.Encode(h2.Frame{Type: h2.DataFrame, Stream: st.id, EndStream: true})) {

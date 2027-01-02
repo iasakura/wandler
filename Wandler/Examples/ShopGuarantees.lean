@@ -5,9 +5,9 @@ The theorems are about all executions of the shop (`ShopExecution`,
 Wandler/Examples/ShopNodes.lean): any number of processes, the nodes, run on one database, and each
 of them may crash and start again at any time. Each node runs `cmd/shop` or its first version,
 `cmd/shopv1`. So the theorems also hold while the shop is updated one process at a time and both
-versions run. Every node asks the same payment provider, which is at `provider`, and lets a session
-last for `lifetime` seconds. The nodes may differ in their other settings, such as the address that
-they listen on.
+versions run. Every node asks the same payment provider `provider`, which is an address and the key that
+the nodes show to it, and lets a session last for `lifetime` seconds. The nodes may differ in their
+other settings, such as the address that they listen on.
 
 The nodes do not only answer requests. While they run, they go on by themselves with the orders that
 wait for the provider, also those of nodes that have crashed: each node asks for whichever of them
@@ -40,7 +40,8 @@ So the theorems hold at every moment. If an answer has just left and the theorem
 is in `history` or in `dialed`, it had happened before the answer left.
 
 To read the theorems, read the first section, the words that it takes from the first sections of
-`Wandler/Examples/ShopHistory.lean` and `Wandler/Examples/ShopExpiry.lean`, which nodes there may be
+`Wandler/Examples/ShopHistory.lean` and `Wandler/Examples/ShopExpiry.lean`, `IsCharge` and `AnswersWith` in
+the former, which nodes there may be
 (`Version` in `Wandler/Examples/ShopNodes.lean`), and the statements. The proofs apply the theorems
 of these files, which are about the model, to the nodes (`nodes_serve`).
 
@@ -112,23 +113,20 @@ def Ordered (store : KvStore) (lifetime : Seconds) (history : List NetEvent) (te
     .req placeId place ∈ seen history ∧ IsPlace place key ∧ place.body = amount ∧
       LoggedIn (settingsOf store lifetime) (seen history) (seen history) (tokenOf place) tenant
 
-/-- What the provider has to be sent to charge an order: `charge TENANT KEY AMOUNT` and a line
-feed. -/
-abbrev chargeLine (tenant : TenantName) (key : OrderKey) (amount : Amount) : Bytes :=
-  ascii "charge " ++ tenant ++ ascii " " ++ key ++ ascii " " ++ amount ++ ascii "\n"
-
-/-- The connection `exchange` is for charging an order. It is to the provider, which is at
-`provider`, and the line for the order, or the start of it, is all that was sent on it. -/
-def ChargesOrder (provider : Bytes) (exchange : Exchange) (tenant : TenantName) (key : OrderKey)
+/-- The connection `exchange` is for charging an order. It is to the provider, and the HTTP message that has
+the order charged (`IsCharge`), or the start of it, is all that was sent on it. -/
+def ChargesOrder (provider : Shop.Provider) (exchange : Exchange) (tenant : TenantName) (key : OrderKey)
     (amount : Amount) : Prop :=
-  exchange.address = provider ∧ exchange.sent <+: chargeLine tenant key amount
+  exchange.address = provider.address ∧
+    ∃ message : Bytes, IsCharge provider tenant key amount message ∧ exchange.sent <+: message
 
-/-- The provider, which is at `provider`, has said `outcome` of the order: there is a connection to
-it on which it got the line for the order and answered `paid`, or `declined`. -/
-def ProviderSaid (provider : Bytes) (dialed : List DialEvent) (tenant : TenantName)
+/-- The provider has said `outcome` of the order: there is a connection to it on which it got the whole
+message that has the order charged, and answered with a response whose JSON has the member `state` with
+the value `paid`, or `declined` (`AnswersWith`). -/
+def ProviderSaid (provider : Shop.Provider) (dialed : List DialEvent) (tenant : TenantName)
     (key : OrderKey) (amount : Amount) (outcome : Outcome) : Prop :=
-  { address := provider, sent := chargeLine tenant key amount,
-    received := outcome.line } ∈ exchanges dialed
+  ∃ exchange ∈ exchanges dialed, exchange.address = provider.address ∧
+    IsCharge provider tenant key amount exchange.sent ∧ AnswersWith exchange.received outcome
 
 end Wandler.Shop
 
@@ -144,7 +142,7 @@ attribute [local instance] serviceExts serviceExtsSemantics serviceExtsInterp se
   serviceExts_hasSettings serviceExts_hasSecret serviceExtsCrashInterp
 
 variable [GoGlobalContext] [GoLocalContext] [go.Semantics] [shop.Assumptions]
-  [shopv1.Assumptions] {provider : Bytes}
+  [shopv1.Assumptions] {provider : Shop.Provider}
   {lifetime : Seconds} {store : KvStore} {history : List NetEvent} {dialed : List DialEvent}
   {system : DistCfg}
   {before after : List Event} {tenant : TenantName} {key : OrderKey} {amount amount' : Amount}
@@ -413,7 +411,7 @@ theorem pages_in_order {start : OrderKey} {lines : List Bytes} (new : OnlyUsers 
 /-- The shop says `paid`, or `declined`, only if the provider has said so. Whatever the request was,
 if an answer says that an order is `paid`, then the request asks for an order, or for a list, and is
 by a user of some tenant. And for each order of which the answer says so, the provider has been sent
-the line for this order of this tenant, with this amount, and has answered `paid`. -/
+the message for this order of this tenant, with this amount, and has answered `paid`. -/
 theorem outcome_needs_provider (new : OnlyUsers store)
     (execution : ShopExecution provider lifetime store history dialed system)
     (sent : seen history = before ++ .resp requestId response :: after)
@@ -433,8 +431,8 @@ theorem outcome_needs_provider (new : OnlyUsers store)
 /-- The nodes open connections only to charge orders. There is one amount for each order
 (`amountOf`), the one that the users of its tenant are told. Every connection is for charging an
 order that a user has sent, with this amount. So however often the nodes ask about an order, they
-send the same bytes, and a provider that remembers the line can charge it once. No other order has
-the same line (`charge_lines_differ` in `Wandler/Examples/ShopHistory.lean`). -/
+send the same bytes, and a provider that remembers the path can charge it once. No other order has the same
+path (`charge_paths_differ` in `Wandler/Examples/ShopHistory.lean`). -/
 theorem charges_are_orders (new : OnlyUsers store)
     (execution : ShopExecution provider lifetime store history dialed system) :
     ∃ amountOf : TenantName → OrderKey → Amount,
@@ -446,10 +444,10 @@ theorem charges_are_orders (new : OnlyUsers store)
         Told store lifetime history tenant key amount → amountOf tenant key = amount := by
   obtain ⟨amountOf, charges, told⟩ := charges_are_for_orders (nodes_serve new execution)
   refine ⟨amountOf, fun exchange opened => ?_, fun tenant key amount => ?_⟩
-  · obtain ⟨address, tenant, key, placeId, place, line, arrived, isPlace, sameAmount, isKey,
-      isAmount, loggedIn⟩ := charges exchange opened
-    exact ⟨tenant, key, ⟨address, line⟩, ⟨placeId, place, arrived, isPlace, sameAmount, loggedIn⟩,
-      isKey, sameAmount ▸ isAmount⟩
+  · obtain ⟨address, tenant, key, placeId, place, message, isCharge, sent, arrived, isPlace, sameAmount,
+      isKey, isAmount, loggedIn⟩ := charges exchange opened
+    exact ⟨tenant, key, ⟨address, message, isCharge, sent⟩,
+      ⟨placeId, place, arrived, isPlace, sameAmount, loggedIn⟩, isKey, sameAmount ▸ isAmount⟩
   · rintro ⟨_, _, _, answered, says⟩
     exact told tenant key amount _ _ _ answered says
 

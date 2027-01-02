@@ -35,7 +35,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.examples.shop.Assumptions]
 
-variable (settings : Shop.Settings) (provider : Bytes) (initial : Shop.State) (names : JobNames)
+variable (settings : Shop.Settings) (provider : Shop.Provider) (initial : Shop.State) (names : JobNames)
 
 /-- `find` takes the first action of a job. If it returns true, the order waits, and it has the
 amount that `find` returns. If not, the job is over. -/

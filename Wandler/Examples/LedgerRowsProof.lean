@@ -33,7 +33,8 @@ namespace github_com.iasakura.wandler.examples.ledger
 open json (isValue areElements areMembers Value)
 
 /-- The Go value of a transfer. -/
-def goTransfer [GooseExts] [GoGlobalContext] (x : Ledger.Transfer) : transfer := ⟨x.id, x.source, x.target, W64 (x.amount : Int)⟩
+def goTransfer [GooseExts] [GoGlobalContext] (x : Ledger.Transfer) : transfer :=
+  ⟨x.id, x.source, x.target, W64 (x.amount : Int)⟩
 
 /-- `transferOf?`, as `readTransfer` computes it. -/
 theorem transferOf_eq {id : Ledger.TransferId} {request : Wandler.Request} {json : Json}

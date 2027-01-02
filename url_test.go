@@ -210,6 +210,33 @@ func TestReadsWhatNetURLEncodes(t *testing.T) {
 	}
 }
 
+// PercentEncode writes what net/url does, but for the space, and every server reads it as what it was.
+func TestPercentEncode(t *testing.T) {
+	rng := rand.New(rand.NewSource(6))
+	texts := []string{"", "north", "a b", "a/b?c#d", "100%", "Zürich", "-._~", "+&=;:@"}
+	for b := range 256 {
+		texts = append(texts, string([]byte{byte(b)}))
+	}
+	for range 10000 {
+		bytes := make([]byte, rng.Intn(20))
+		rng.Read(bytes)
+		texts = append(texts, string(bytes))
+	}
+	for _, text := range texts {
+		got := PercentEncode(text)
+		if want := strings.ReplaceAll(url.QueryEscape(text), "+", "%20"); got != want {
+			t.Fatalf("%q: %s, not %s", text, got, want)
+		}
+		r := &Request{Target: "/" + got + "/x?" + got + "=" + got}
+		if segments, ok := r.PathSegments(); !ok || !slices.Equal(segments, []string{text, "x"}) {
+			t.Fatalf("%s: %q, %t", r.Target, segments, ok)
+		}
+		if params, ok := r.Query(); !ok || !slices.Equal(params, []Param{{text, text}}) {
+			t.Fatalf("%s: %q, %t", r.Target, params, ok)
+		}
+	}
+}
+
 func describeParams(params []Param, ok bool) string {
 	if !ok {
 		return "none"

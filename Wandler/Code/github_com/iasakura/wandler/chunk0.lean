@@ -213,6 +213,9 @@ attribute [irreducible] ResponseWriter.ty
 @[reducible] noncomputable def defaultAskSeconds [GooseExts] [GoGlobalContext] : val :=
   #(W64 60)
 
+@[reducible] noncomputable def maxCalls [GooseExts] [GoGlobalContext] : val :=
+  #(W64 100)
+
 /-- undecided: a prefix of a request -/
 @[reducible] noncomputable def needMore [GooseExts] [GoGlobalContext] : val :=
   #(W64 0)
@@ -682,6 +685,12 @@ noncomputable def decodeParam [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def percentDecode [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.percentDecode"
 
+noncomputable def PercentEncode [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.PercentEncode"
+
+noncomputable def upperHexDigit [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.upperHexDigit"
+
 noncomputable def hexDigit [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.hexDigit"
 
@@ -1099,14 +1108,18 @@ structure h2Log [GooseExts] where
   log' : GoFunc
   mu' : _root_.Perennial.sync.Mutex
   open' : GoMap
+  over' : GoSlice
+  calls' : w64
 
 noncomputable instance h2Log.zero_val [GooseExts] : ZeroVal h2Log :=
-  ⟨h2Log.mk zeroValDef zeroValDef zeroValDef⟩
+  ⟨h2Log.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def h2Log.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"log" (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false []))),
 (go.field_decl.FieldDecl go!"mu" _root_.Perennial.sync.Mutex.ty),
-(go.field_decl.FieldDecl go!"open" (go.GoType.MapType go.uint64 LogEntry.ty))]
+(go.field_decl.FieldDecl go!"open" (go.GoType.MapType go.uint64 LogEntry.ty)),
+(go.field_decl.FieldDecl go!"over" (go.GoType.SliceType LogEntry.ty)),
+(go.field_decl.FieldDecl go!"calls" go.uint64)]
 
 @[irreducible] noncomputable def h2Log.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
   h2Log.fieldsUnsealed
@@ -1242,6 +1255,7 @@ structure requestReader [GooseExts] where
   maxBody' : w64
   maxOverhead' : w64
   buf' : GoSlice
+  rest' : GoString
   searched' : w64
   request' : Loc
   length' : w64
@@ -1252,13 +1266,14 @@ structure requestReader [GooseExts] where
   size' : w64
 
 noncomputable instance requestReader.zero_val [GooseExts] : ZeroVal requestReader :=
-  ⟨requestReader.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨requestReader.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def requestReader.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"maxHead" go.uint64),
 (go.field_decl.FieldDecl go!"maxBody" go.uint64),
 (go.field_decl.FieldDecl go!"maxOverhead" go.uint64),
 (go.field_decl.FieldDecl go!"buf" (go.GoType.SliceType go.byte)),
+(go.field_decl.FieldDecl go!"rest" go.string),
 (go.field_decl.FieldDecl go!"searched" go.uint64),
 (go.field_decl.FieldDecl go!"request" (go.GoType.PointerType Request.ty)),
 (go.field_decl.FieldDecl go!"length" go.uint64),
@@ -1392,6 +1407,7 @@ structure ResponseWriter [GooseExts] where
   mk ::
   status' : w64
   fields' : GoSlice
+  first' : GoString
   body' : GoSlice
   flushed' : Bool
   stream' : Loc
@@ -1401,11 +1417,12 @@ structure ResponseWriter [GooseExts] where
   lost' : Bool
 
 noncomputable instance ResponseWriter.zero_val [GooseExts] : ZeroVal ResponseWriter :=
-  ⟨ResponseWriter.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨ResponseWriter.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def ResponseWriter.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"status" go.uint64),
 (go.field_decl.FieldDecl go!"fields" (go.GoType.SliceType Field.ty)),
+(go.field_decl.FieldDecl go!"first" go.string),
 (go.field_decl.FieldDecl go!"body" (go.GoType.SliceType go.byte)),
 (go.field_decl.FieldDecl go!"flushed" go.bool),
 (go.field_decl.FieldDecl go!"stream" (go.GoType.PointerType responseStream.ty)),

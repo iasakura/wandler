@@ -384,57 +384,56 @@ section call
 variable {State Action Result : Type} [Pos.Countable State] [Pos.Countable Result] {initial : State}
   {step : State → Action → Result → State → Prop}
   {procedure : Wandler.Request → Procedure (CallAction Action) (CallResult Result)}
-variable (names : CallNames)
+variable (names : CallNames) (Left : Procedure (CallAction Action) (CallResult Result) → IProp GF)
 
 /-- `connect` is `Dial` in the model, inside TLS or not. -/
-theorem wp_connect (requestId : ReqId) (call : Call) (tls : Bool)
+theorem wp_connect (call : Call) (tls : Bool)
     (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
-    {{ callsInv (GF := GF) State names ∗
-        (App.withCalls initial step procedure).isApp names.app ∗
-        (App.withCalls initial step procedure).remaining names.app requestId (.ask call next) }}
+    {{ mayAsk State names Left ∗
+        Left (.ask call next) }}
       (App (App (Val (@! connect)) (Val #(call.address : GoString))) (Val #tls))
     {{ (c : w64) (ok : Bool), RET (PairV #c #ok);
         if ok then ∃ number : Nat, onCall names c call number [] [] ∗
-          (App.withCalls initial step procedure).remaining names.app requestId
-            (.await number next)
-        else (App.withCalls initial step procedure).remaining names.app requestId (next none) }} := by
-  wp_start as ⟨#Hcalls, #Happ, Hleft⟩
+          Left (.await number next)
+        else Left (next none) }} := by
+  wp_start as ⟨#Hasks, Hleft⟩
   wp_auto
   cases tls
   · wp_auto
-    wp_apply tcp.wp_Dial names requestId call next $$ [$Hcalls $Happ $Hleft] as %c %ok Hleft
+    wp_apply tcp.wp_DialAs (State := State) names Left call next $$ [$Hasks $Hleft] as %c %ok Hleft
     iapply HΦ $$ Hleft
   · wp_auto
-    wp_apply tcp.wp_DialTLS names requestId call next $$ [$Hcalls $Happ $Hleft] as %c %ok Hleft
+    wp_apply tcp.wp_DialTLSAs (State := State) names Left call next $$ [$Hasks $Hleft] as %c %ok Hleft
     iapply HΦ $$ Hleft
 
 /-- What is left to do after `askOn` is what the model does with the bytes that came back, in which the
 response was read, or what it does without an answer. That the connection was `lost` is no step of the
 model. -/
-theorem wp_askOn (requestId : ReqId) (c : w64) (address : Bytes) (question : Wandler.Request)
+theorem wp_askOn (c : w64) (address : Bytes) (question : Wandler.Request)
     (askable : question.Askable address) (config : AskConfig) (number : Nat)
     (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
-    {{ callsInv (GF := GF) State names ∗
-        (App.withCalls initial step procedure).isApp names.app ∗
+    {{ mayAsk State names Left ∗
         onCall names c ⟨address, (question.asSent address).bytes⟩ number [] [] ∗
-        (App.withCalls initial step procedure).remaining names.app requestId (.await number next) }}
+        Left (.await number next) }}
       (App (App (App (App (Val (@! askOn)) (Val #c)) (Val #((question.asSent address).bytes : GoString)))
         (Val #(question.method : GoString))) (Val #config))
     {{ (answer : Loc) (ok lost : Bool), RET (PairV (PairV #answer #ok) #lost); ⌜lost = true → ok = false⌝ ∗
         if ok then ∃ (received : Bytes) (response : Response),
           ⌜Wandler.readAnswer question.method received = some response⌝ ∗ ownAnswer answer response ∗
-          (App.withCalls initial step procedure).remaining names.app requestId (next (some received))
-        else (App.withCalls initial step procedure).remaining names.app requestId (next none) }} := by
-  wp_start as ⟨#Hcalls, #Happ, Hcall, Hleft⟩
+          Left (next (some received))
+        else Left (next none) }} := by
+  wp_start as ⟨#Hasks, Hcall, Hleft⟩
+  ihave #Hcalls := mayAsk_calls names Left $$ Hasks
   wp_auto
   wp_apply tcp.wp_LimitDialed c
-  wp_apply tcp.wp_WriteDialed names c (question.asSent address).bytes ⟨address, (question.asSent address).bytes⟩ number
+  wp_apply tcp.wp_WriteDialed names c (question.asSent address).bytes
+    ⟨address, (question.asSent address).bytes⟩ number
     [] [] (by exact List.prefix_refl _) $$ [$Hcalls $Hcall] as %ok ⟨%sent, %whole, Hcall⟩
   cases ok with
   | false =>
     wp_auto
     wp_apply tcp.wp_LostDialed c as %lost -
-    imod App.failCall names requestId c _ number _ _ next $$ Hcalls Happ Hcall Hleft with Hleft
+    imod mayAsk_fail names Left _ next c number _ _ $$ Hasks Hcall Hleft with Hleft
     wp_apply tcp.wp_CloseDialed names c $$ [$Hcalls]
     iapply HΦ $$ %_ %false %lost
     simp only [Bool.false_eq_true, ↓reduceIte]
@@ -443,7 +442,8 @@ theorem wp_askOn (requestId : ReqId) (c : w64) (address : Bytes) (question : Wan
   | true =>
   rw [show sent = (question.asSent address).bytes from whole rfl]
   wp_auto
-  wp_apply wp_answerReader_readAnswer names c ⟨address, (question.asSent address).bytes⟩ number _ question.method config
+  wp_apply wp_answerReader_readAnswer names c ⟨address, (question.asSent address).bytes⟩ number _
+    question.method config
     askable.method.2.2 $$ [$Hcalls Hcall «$r0»] as %answer %open_ %ok ⟨%received, Hcall, %Hopen, Hanswer⟩
   · unfold ownAnswerReader
     iexists slice.nil, W64 0
@@ -458,8 +458,8 @@ theorem wp_askOn (requestId : ReqId) (c : w64) (address : Bytes) (question : Wan
     simp only [↓reduceIte]
     icases Hanswer with ⟨%response, Hanswer⟩
     rw [show (⟨address, (question.asSent address).bytes⟩ : Call) = httpCall address question from rfl]
-    wp_apply tcp.wp_KeepDialed names requestId c address question number received next leavesOpen
-      $$ [$Hcalls $Happ $Hcall $Hleft] as Hleft
+    wp_apply tcp.wp_KeepDialed (State := State) names Left c address question number received next leavesOpen
+      $$ [$Hasks $Hcall $Hleft] as Hleft
     iapply HΦ $$ %answer %true %false
     simp only [↓reduceIte]
     isplitr
@@ -472,7 +472,7 @@ theorem wp_askOn (requestId : ReqId) (c : w64) (address : Bytes) (question : Wan
   | false =>
     wp_auto
     wp_apply tcp.wp_LostDialed c as %lost -
-    imod App.failCall names requestId c _ number _ _ next $$ Hcalls Happ Hcall Hleft with Hleft
+    imod mayAsk_fail names Left _ next c number _ _ $$ Hasks Hcall Hleft with Hleft
     wp_apply tcp.wp_CloseDialed names c $$ [$Hcalls]
     iapply HΦ $$ %answer %false %lost
     simp only [Bool.false_eq_true, ↓reduceIte]
@@ -482,8 +482,8 @@ theorem wp_askOn (requestId : ReqId) (c : w64) (address : Bytes) (question : Wan
     wp_auto
     simp only [↓reduceIte]
     icases Hanswer with ⟨%response, Hanswer⟩
-    imod App.answerCall names requestId c ⟨address, (question.asSent address).bytes⟩ number _ next
-      $$ Hcalls Happ Hcall Hleft with Hleft
+    imod mayAsk_answer names Left ⟨address, (question.asSent address).bytes⟩ next c number _
+      $$ Hasks Hcall Hleft with Hleft
     wp_apply tcp.wp_CloseDialed names c $$ [$Hcalls]
     iapply HΦ $$ %answer %true %false
     simp only [↓reduceIte]
@@ -493,25 +493,23 @@ theorem wp_askOn (requestId : ReqId) (c : w64) (address : Bytes) (question : Wan
     iframe
 
 /-- `askNew` is a whole call. -/
-theorem wp_askNew (requestId : ReqId) (address : Bytes) (question : Wandler.Request)
+theorem wp_askNew (address : Bytes) (question : Wandler.Request)
     (askable : question.Askable address) (config : AskConfig)
     (next : Option Bytes → Procedure (CallAction Action) (CallResult Result)) :
-    {{ callsInv (GF := GF) State names ∗
-        (App.withCalls initial step procedure).isApp names.app ∗
-        (App.withCalls initial step procedure).remaining names.app requestId
-          (.ask ⟨address, (question.asSent address).bytes⟩ next) }}
+    {{ mayAsk State names Left ∗
+        Left (.ask ⟨address, (question.asSent address).bytes⟩ next) }}
       (App (App (App (App (Val (@! askNew)) (Val #(address : GoString)))
         (Val #((question.asSent address).bytes : GoString))) (Val #(question.method : GoString)))
         (Val #config))
     {{ (answer : Loc) (ok : Bool), RET (PairV #answer #ok);
         if ok then ∃ (received : Bytes) (response : Response),
           ⌜Wandler.readAnswer question.method received = some response⌝ ∗ ownAnswer answer response ∗
-          (App.withCalls initial step procedure).remaining names.app requestId (next (some received))
-        else (App.withCalls initial step procedure).remaining names.app requestId (next none) }} := by
-  wp_start as ⟨#Hcalls, #Happ, Hleft⟩
+          Left (next (some received))
+        else Left (next none) }} := by
+  wp_start as ⟨#Hasks, Hleft⟩
   wp_auto
-  wp_apply wp_connect names requestId ⟨address, (question.asSent address).bytes⟩ config.TLS' next
-    $$ [$Hcalls $Happ $Hleft] as %c %ok Hleft
+  wp_apply wp_connect (State := State) names Left ⟨address, (question.asSent address).bytes⟩ config.TLS' next
+    $$ [$Hasks $Hleft] as %c %ok Hleft
   cases ok with
   | false =>
     wp_auto
@@ -522,8 +520,8 @@ theorem wp_askNew (requestId : ReqId) (address : Bytes) (question : Wandler.Requ
   simp only [↓reduceIte]
   icases Hleft with ⟨%number, Hcall, Hleft⟩
   wp_auto
-  wp_apply wp_askOn names requestId c address question askable config number next
-    $$ [$Hcalls $Happ $Hcall $Hleft] as %answer %ok %lost ⟨-, Hanswer⟩
+  wp_apply wp_askOn (State := State) names Left c address question askable config number next
+    $$ [$Hasks $Hcall $Hleft] as %answer %ok %lost ⟨-, Hanswer⟩
   iapply HΦ $$ %answer %ok Hanswer
 
 omit [HasExt tcpExt] [HasExt dialExt] in
@@ -580,25 +578,24 @@ theorem wp_isIdempotent (question : Wandler.Request) :
       fun h => names.2 (.inr (.inr (.inr (.inr (.inr h)))))⟩]
   iapply HΦ; itrivial
 
-/-- **The rule for `Ask`.** It is one step of a procedure: what is left to do after it is what the model
-does with the response, or what it does without one. This is so for every `config`, also whether it says
-`TLS` or not, and whether the connection is a new one or not. The field `Proto` of `*p` can have any value
-`proto`, also `""`. -/
-theorem wp_Ask (requestId : ReqId) (address : GoString) (p : Loc) (question : Wandler.Request)
+/-- **The rule for `Ask`**, for whoever may ask (`mayAsk`, `Wandler/Dial/Asker.lean`): a handler calls `Ask`
+for its request (`App.mayAsk_request`), and a goroutine that runs a job for that (`App.mayAsk_job`). It is
+one step of a procedure: what is left to do after it is what the model does with the response, or what it
+does without one. This is so for every `config`, also whether it says `TLS` or not, and whether the
+connection is a new one or not. The field `Proto` of `*p` can have any value `proto`, also `""`. -/
+theorem wp_AskAs (address : GoString) (p : Loc) (question : Wandler.Request)
     (proto : GoString) (config : AskConfig)
     (next : Option Response → Procedure (CallAction Action) (CallResult Result)) :
-    {{ callsInv (GF := GF) State names ∗
-        (App.withCalls initial step procedure).isApp names.app ∗
+    {{ mayAsk State names Left ∗
         ownRequest p { question with proto } ∗
-        (App.withCalls initial step procedure).remaining names.app requestId
-          (.askHttp address question next) }}
+        Left (.askHttp address question next) }}
       (App (App (App (Val (@! Ask)) (Val #address)) (Val #p)) (Val #config))
     {{ (answer : Loc) (ok : Bool), RET (PairV #answer #ok);
         ownRequest p { question with proto } ∗
         if ok then ∃ response : Response, ownAnswer answer response ∗
-          (App.withCalls initial step procedure).remaining names.app requestId (next (some response))
-        else (App.withCalls initial step procedure).remaining names.app requestId (next none) }} := by
-  wp_start as ⟨#Hcalls, #Happ, Hr, Hleft⟩
+          Left (next (some response))
+        else Left (next none) }} := by
+  wp_start as ⟨#Hasks, Hr, Hleft⟩
   wp_auto
   wp_apply wp_isAskable address p { question with proto } $$ [$Hr] as Hr
   rw [show decide (Request.Askable address { question with proto }) =
@@ -625,21 +622,18 @@ theorem wp_Ask (requestId : ReqId) (address : GoString) (p : Loc) (question : Wa
     ⟨_, ite_eq_left askable, fun _ _ h => by simp only [Option.bind_some, h], rfl⟩
   obtain ⟨afterSecond, second, answered', unanswered'⟩ :
       ∃ afterSecond : Option Bytes → Procedure (CallAction Action) (CallResult Result),
-        Procedure.askHttpOnce address question next = .ask ⟨address, (question.asSent address).bytes⟩ afterSecond ∧
+        Procedure.askHttpOnce address question next =
+          .ask ⟨address, (question.asSent address).bytes⟩ afterSecond ∧
         (∀ received response, Wandler.readAnswer question.method received = some response →
           afterSecond (some received) = next (some response)) ∧ afterSecond none = next none :=
     ⟨_, ite_eq_left askable, fun _ _ h => by simp only [Option.bind_some, h], rfl⟩
   -- without an answer to the first call, the program need not ask again
-  have noSecond : ⊢ callsInv (GF := GF) State names -∗
-      (App.withCalls initial step procedure).isApp names.app -∗
-      (App.withCalls initial step procedure).remaining names.app requestId (afterFirst none) ={⊤}=∗
-      (App.withCalls initial step procedure).remaining names.app requestId (next none) := by
-    iintro #Hcalls #Happ Hleft
+  have noSecond : ⊢ mayAsk State names Left -∗ Left (afterFirst none) ={⊤}=∗ Left (next none) := by
+    iintro #Hasks Hleft
     rw [unanswered]
     by_cases again : question.Idempotent
     · rw [ite_eq_left again, second, ← unanswered']
-      unfold Procedure.ask
-      iapply App.noCall names requestId ⟨address, (question.asSent address).bytes⟩ _ $$ Hcalls Happ Hleft
+      iapply mayAsk_skip names Left _ afterSecond $$ Hasks Hleft
     · rw [ite_eq_right again]
       imodintro
       iexact Hleft
@@ -649,20 +643,21 @@ theorem wp_Ask (requestId : ReqId) (address : GoString) (p : Loc) (question : Wa
   wp_apply wp_renderRequest address p { question with proto } $$ [$Hr] as Hr
   rw [show Request.asSent address { question with proto } = question.asSent address from rfl]
   wp_apply wp_AskConfig_withDefaults as %chosen -
-  wp_apply tcp.wp_DialKept names requestId ⟨address, (question.asSent address).bytes⟩ config.TLS' afterFirst
-    $$ [$Hcalls $Happ $Hleft] as %c %ok Hleft
+  wp_apply tcp.wp_DialKept (State := State) names Left ⟨address, (question.asSent address).bytes⟩
+    config.TLS' afterFirst
+    $$ [$Hasks $Hleft] as %c %ok Hleft
   unfold ownRequest
   icases Hr with ⟨%s, %addr, Hr, Hs⟩
   cases ok with
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte]
     wp_auto
-    wp_apply wp_askNew names requestId address question askable chosen afterFirst
-      $$ [$Hcalls $Happ $Hleft] as %answer %ok Hanswer
+    wp_apply wp_askNew (State := State) names Left address question askable chosen afterFirst
+      $$ [$Hasks $Hleft] as %answer %ok Hanswer
     cases ok with
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte]
-      imod noSecond $$ Hcalls Happ Hanswer with Hleft
+      imod noSecond $$ Hasks Hanswer with Hleft
       imodintro
       iapply HΦ $$ %answer %false
       simp only [Bool.false_eq_true, ↓reduceIte]
@@ -685,8 +680,8 @@ theorem wp_Ask (requestId : ReqId) (address : GoString) (p : Loc) (question : Wa
   simp only [↓reduceIte]
   icases Hleft with ⟨%number, Hcall, Hleft⟩
   wp_auto
-  wp_apply wp_askOn names requestId c address question askable chosen number afterFirst
-    $$ [$Hcalls $Happ $Hcall $Hleft] as %answer %ok %lost ⟨%Hlost, Hanswer⟩
+  wp_apply wp_askOn (State := State) names Left c address question askable chosen number afterFirst
+    $$ [$Hasks $Hcall $Hleft] as %answer %ok %lost ⟨%Hlost, Hanswer⟩
   cases ok with
   | true =>
     obtain rfl : lost = false := by cases lost <;> simp_all
@@ -710,8 +705,8 @@ theorem wp_Ask (requestId : ReqId) (address : GoString) (p : Loc) (question : Wa
     wp_apply wp_isIdempotent question
     rw [decide_true_of idempotent, unanswered, ite_eq_left idempotent, second]
     wp_auto
-    wp_apply wp_askNew names requestId address question askable chosen afterSecond
-      $$ [$Hcalls $Happ $Hanswer] as %answer %ok Hanswer
+    wp_apply wp_askNew (State := State) names Left address question askable chosen afterSecond
+      $$ [$Hasks $Hanswer] as %answer %ok Hanswer
     cases ok with
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte]
@@ -744,13 +739,33 @@ theorem wp_Ask (requestId : ReqId) (address : GoString) (p : Loc) (question : Wa
         wp_apply wp_isIdempotent question
         iframe; ipureintro
         rw [decide_false_of fun h => again ⟨rfl, h⟩]
-    imod noSecond $$ Hcalls Happ Hanswer with Hleft
+    imod noSecond $$ Hasks Hanswer with Hleft
     imodintro
     iapply HΦ $$ %answer %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     iframe Hleft
     iexists s, addr
     iframe
+
+/-- The rule for `Ask` in a handler, which is `wp_AskAs` for its request. -/
+theorem wp_Ask (requestId : ReqId) (address : GoString) (p : Loc) (question : Wandler.Request)
+    (proto : GoString) (config : AskConfig)
+    (next : Option Response → Procedure (CallAction Action) (CallResult Result)) :
+    {{ callsInv (GF := GF) State names ∗
+        (App.withCalls initial step procedure).isApp names.app ∗
+        ownRequest p { question with proto } ∗
+        (App.withCalls initial step procedure).remaining names.app requestId
+          (.askHttp address question next) }}
+      (App (App (App (Val (@! Ask)) (Val #address)) (Val #p)) (Val #config))
+    {{ (answer : Loc) (ok : Bool), RET (PairV #answer #ok);
+        ownRequest p { question with proto } ∗
+        if ok then ∃ response : Response, ownAnswer answer response ∗
+          (App.withCalls initial step procedure).remaining names.app requestId (next (some response))
+        else (App.withCalls initial step procedure).remaining names.app requestId (next none) }} := by
+  iintro %Φ ⟨#Hcalls, #Happ, Hr, Hleft⟩ HΦ
+  ihave #Hasks := App.mayAsk_request (step := step) names requestId $$ Hcalls Happ
+  iapply wp_AskAs (State := State) names _ address p question proto config next $$ [$Hasks $Hr $Hleft]
+  iexact HΦ
 
 end call
 

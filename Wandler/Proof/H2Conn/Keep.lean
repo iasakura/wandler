@@ -10,6 +10,7 @@ What the Go program keeps of a connection of HTTP/2 (`h2conn.go`), as `Serial` o
 module
 
 public import Wandler.Http.H2.Hpack
+public import Wandler.Http.H2.SerialHead
 public import Wandler.Proof.Date
 public import Wandler.Proof.Log
 public import Wandler.Proof.H2
@@ -215,6 +216,34 @@ theorem wp_h2Conn_write_parts (p : Loc) (v : h2Conn) (number : v.number' = c)
   rw [number]
   wp_apply wp_Write_http2 config.words H2.hpack C γ H2.hpack_unique c seen octets heard out server
     parts maySend answer answers $$ [$Hinv $Hc $Howed] as %ok Hc
+  iapply HΦ
+  iframe
+
+omit names in
+/-- `writeData` is `write` of the two strings as one. -/
+theorem wp_h2Conn_writeData (p : Loc) (v : h2Conn) (number : v.number' = c)
+    (seen : H2.Reading H2.hpack.Table) (octets : Bytes)
+    (heard : List (Nat × Except Refusal Wandler.Request)) (out data : GoString)
+    (server : H2.ServerSide H2.hpack.Table) (parts : List (Nat × H2.Part))
+    (maySend : H2.MaySendAll H2.hpack seen.state (out ++ data) server parts)
+    (answer : Option H2.Answer)
+    (answers : H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer) :
+    {{ httpInvAllAt config.words H2.hpack γ C ∗
+        ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
+        C.owes (tcpConn GF c) answer }}
+      (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"writeData")) (Val #out))
+        (Val #data))
+    {{ (ok : Bool), RET #ok; p ↦ v ∗
+        if ok then
+          ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (seen.withServer server) octets heard ∗
+            C.owesAfter (tcpConn GF c) parts answer
+        else True }} := by
+  wp_start as ⟨#Hinv, Hc, Hp, Howed⟩
+  wp_auto
+  rw [number]
+  wp_apply wp_WriteParts_http2 config.words H2.hpack C γ H2.hpack_unique c seen octets heard out data
+    go!"" server parts (by rw [show (go!"" : GoString) = [] from rfl, List.append_nil]; exact maySend)
+    answer answers $$ [$Hinv $Hc $Howed] as %ok Hc
   iapply HΦ
   iframe
 

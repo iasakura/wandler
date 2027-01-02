@@ -92,10 +92,18 @@ func sentBytes(sent bool, status uint64, size uint64, headOnly bool) uint64 {
 // their way at a time, each on its stream.
 type h2Log struct {
 	log func(LogEntry)
-	mu  sync.Mutex // protects open
+	mu  sync.Mutex // protects what follows
 	// open has the responses on their way, by their streams. Bytes is how much has been sent.
 	open map[uint64]LogEntry
+	// over has the responses of which log has to hear.
+	over []LogEntry
+	// calls is how many handlers have let go of the lock of the connection to have log hear of over.
+	calls uint64
 }
+
+// maxCalls is the greatest value of calls. If log is slow, and so many handlers wait for it, the next one
+// keeps the lock. So the connection waits until log has returned, and there are not ever more of them.
+const maxCalls uint64 = 100
 
 func newH2Log(log func(LogEntry)) *h2Log {
 	return &h2Log{log: log, open: make(map[uint64]LogEntry)}
@@ -127,7 +135,8 @@ func (g *h2Log) sent(stream uint64, size uint64) {
 	g.mu.Unlock()
 }
 
-// end has log hear of the response on stream, if one is on its way: nothing more of it is sent.
+// end notes that nothing more is sent of the response on stream, if one is on its way. Whoever holds
+// the lock of the connection has log hear of it after that (take).
 func (g *h2Log) end(stream uint64, cut bool) {
 	if g.log == nil {
 		return
@@ -135,14 +144,64 @@ func (g *h2Log) end(stream uint64, cut bool) {
 	g.mu.Lock()
 	e, ok := g.open[stream]
 	delete(g.open, stream)
-	g.mu.Unlock()
 	if ok {
-		conclude(g.log, e, e.Status, e.Bytes, cut)
+		e.Cut = cut
+		e.Nanos = ticks() - e.Nanos
+		g.over = append(g.over, e)
+	}
+	g.mu.Unlock()
+}
+
+// take returns the responses of which log has to hear. The caller gives them to tell when it has given
+// up the lock of the connection, so that the others do not wait for log.
+func (g *h2Log) take() []LogEntry {
+	if g.log == nil {
+		return nil
+	}
+	g.mu.Lock()
+	over := g.over
+	g.over = nil
+	g.mu.Unlock()
+	return over
+}
+
+// tell has log hear of the responses over, which take has returned.
+func (g *h2Log) tell(over []LogEntry) {
+	for _, e := range over {
+		g.log(e)
 	}
 }
 
-// endAll has log hear of all responses that are still on their way: the connection has ended.
+// enter says whether a handler may let go of the lock of the connection while it calls tell. If so, it
+// calls leave when it has the lock again.
+func (g *h2Log) enter() bool {
+	g.mu.Lock()
+	ok := g.calls < maxCalls
+	if ok {
+		g.calls = g.calls + 1
+	}
+	g.mu.Unlock()
+	return ok
+}
+
+func (g *h2Log) leave() {
+	g.mu.Lock()
+	g.calls = g.calls - 1
+	g.mu.Unlock()
+}
+
+// inside is how many handlers have called enter, and not yet leave.
+func (g *h2Log) inside() uint64 {
+	g.mu.Lock()
+	calls := g.calls
+	g.mu.Unlock()
+	return calls
+}
+
+// endAll has log hear of all responses that are left, also of those that are still on their way: the
+// connection has ended.
 func (g *h2Log) endAll() {
+	g.tell(g.take())
 	if g.log == nil {
 		return
 	}

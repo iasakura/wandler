@@ -12,7 +12,8 @@ crashes and restarts, if it is proved that they are of one run of the model (`Se
   `other_tenants_change_nothing` in `Wandler/Examples/ShopTenants.lean`.
 * One key is one order: `one_amount`, `one_outcome`, `placed_order_stays`, `settled_order_stays`,
   `settled_put_stays`.
-* The provider: `charges_are_for_orders`, `charge_lines_differ`, `settled_by_provider`.
+* The provider: `charges_are_for_orders`, `charges_differ`, `settled_by_provider`. Every order can be
+  sent to it: `chargeRequest_askable`.
 
 All are about safety: a shop that answers nobody satisfies them. To read them, read
 `Wandler/Examples/Shop.lean`, the first section here, and the statements. A run that shows that they
@@ -22,6 +23,7 @@ module
 
 public import Wandler.Dial.App
 public import Wandler.Examples.ShopLists
+public import Wandler.Json.WriteSteps
 
 @[expose] public section
 
@@ -34,9 +36,8 @@ open Perennial
 /-! ## Words for what clients see -/
 
 /-- Clients see `history` while `exchanges` goes over the connections that the shop opens, in one
-run of the shop, which had no sessions and no orders at first. The payment provider is at the
-address `provider`. -/
-def Serves (settings : Settings) (provider : Bytes) (history : List Event)
+run of the shop, which had no sessions and no orders at first. The payment provider is `provider`. -/
+def Serves (settings : Settings) (provider : Provider) (history : List Event)
     (exchanges : List Exchange) : Prop :=
   Wf history ∧ (app settings provider).ProducesWithCalls WithCalls.calls history exchanges
 
@@ -143,7 +144,7 @@ inductive GotAll (settings : Settings) (history : List Event) (tenant : TenantNa
 /-! ## From what clients see to the run -/
 
 section proofs
-variable {settings : Settings} {provider : Bytes}
+variable {settings : Settings} {provider : Provider}
   {trace : List (TraceItem (app settings provider))}
   {state : AppState} {pending : (app settings provider).Pending}
 
@@ -575,7 +576,9 @@ theorem settled_exchange (run : (app settings provider).Run trace state pending)
     {tenant : TenantName}
     {key : OrderKey} {amount : Amount} {outcome : Outcome}
     (here : state.value.value.orders !! (tenant, key) = some ⟨amount, .settled outcome⟩) :
-    (⟨chargeCall provider tenant key amount, .answered outcome.line⟩ : Called) ∈ state.calls := by
+    (chargeRequest provider tenant key amount).Askable provider.address ∧
+      ∃ received : Bytes, Says received outcome ∧
+        (⟨chargeCall provider tenant key amount, .answered received⟩ : Called) ∈ state.calls := by
   obtain ⟨_, _, settles⟩ := settled_from_settle (fun _ => rfl) run ⟨_, here⟩
   obtain ⟨_, learned, made⟩ := settle_from_provider run settles
   obtain ⟨_, here'⟩ := learned.now (hasAmount_lasts _ _) run
@@ -586,7 +589,7 @@ theorem settled_exchange (run : (app settings provider).Run trace state pending)
 end proofs
 
 section theorems
-variable {settings : Settings} {provider : Bytes} {history : List Event} {exchanges : List Exchange}
+variable {settings : Settings} {provider : Provider} {history : List Event} {exchanges : List Exchange}
 
 /-! ## Who may see and place orders -/
 
@@ -1091,15 +1094,171 @@ end orders
 
 /-! ## The provider -/
 
+/-- The request to charge the order `key` of `tenant`, as the provider gets it, where `TENANT` is the name
+with `%XX` for what a path cannot have:
+
+    PUT /charges/TENANT/KEY HTTP/1.1
+    host: ADDRESS
+    authorization: Bearer PROVIDER_KEY
+    content-type: application/json
+    content-length: LENGTH
+
+    {"amount":"AMOUNT"}
+-/
+def chargeAsSent (provider : Provider) (tenant : TenantName) (key : OrderKey) (amount : Amount) :
+    Request where
+  method := ascii "PUT"
+  target := encodePath [ascii "charges", tenant, key]
+  fields := [⟨ascii "host", provider.address⟩,
+    ⟨ascii "authorization", ascii "Bearer " ++ provider.key⟩,
+    ⟨ascii "content-type", ascii "application/json"⟩,
+    ⟨ascii "content-length", Bytes.ofNat (chargeBody amount).length⟩]
+  body := chargeBody amount
+  proto := ascii "HTTP/1.1"
+
+/-- `message` is the HTTP message that has the order charged. Read as RFC 9112 says, it is the request
+`chargeAsSent`. And it is always the same bytes, however often the shop asks about the order. -/
+structure IsCharge (provider : Provider) (tenant : TenantName) (key : OrderKey) (amount : Amount)
+    (message : Bytes) : Prop where
+  request : ∃ tree : Rfc9112.Request, Rfc9112.IsRequest message tree ∧
+    tree.toRequest = chargeAsSent provider tenant key amount
+  same : message = (chargeAsSent provider tenant key amount).bytes
+
+/-- `received`, all that came back from the provider on a connection, has a whole HTTP response to a `PUT`
+in it, as RFC 9112 says, and that says `outcome`: its status is 200 or 201, and its body is a JSON text, as
+RFC 8259 says, for an object that has the member `"state":"paid"`, or `"state":"declined"`, and whatever
+others. It has only one member `state`, so it does not say both (`AnswersWith.same`): `Json.IsText` holds of
+no object that has a name twice. Nor does it hold of a text that is nested more than 128 deep. -/
+def AnswersWith (received : Bytes) (outcome : Outcome) : Prop :=
+  ∃ answer : Rfc9112.Response, IsAnswer (ascii "PUT") received answer ∧
+    (answer.toResponse.status = 200 ∨ answer.toResponse.status = 201) ∧
+    ∃ members : List (Bytes × Json), Json.IsText 128 answer.toResponse.body (.object members) ∧
+      (ascii "state", .string outcome.text) ∈ members
+
+/-- What came back says one outcome at most. -/
+theorem AnswersWith.same {received : Bytes} {outcome outcome' : Outcome}
+    (says : AnswersWith received outcome) (says' : AnswersWith received outcome') :
+    outcome = outcome' := by
+  obtain ⟨answer, isAnswer, understood⟩ := says
+  obtain ⟨answer', isAnswer', understood'⟩ := says'
+  have read := (readAnswer_iff (by decide)).2 ⟨answer, isAnswer, rfl⟩
+  rw [(readAnswer_iff (by decide)).2 ⟨answer', isAnswer', rfl⟩] at read
+  rw [← Option.some.inj read] at understood
+  exact Option.some.inj ((outcomeOf_iff.2 understood).symm.trans (outcomeOf_iff.2 understood'))
+
+theorem Says.answersWith {received : Bytes} {outcome : Outcome} (says : Says received outcome) :
+    AnswersWith received outcome := by
+  obtain ⟨response, read, understood⟩ := says
+  obtain ⟨answer, isAnswer, rfl⟩ := (readAnswer_iff (by decide)).1 read
+  exact ⟨answer, isAnswer, outcomeOf_iff.1 understood⟩
+
+theorem chargeRequest_asSent (provider : Provider) (tenant : TenantName) (key : OrderKey)
+    (amount : Amount) :
+    (chargeRequest provider tenant key amount).asSent provider.address =
+      chargeAsSent provider tenant key amount := by
+  have host : Fields.values (chargeRequest provider tenant key amount).fields (ascii "host") = [] := by
+    have authorization : Bytes.toLower (ascii "authorization") ≠ ascii "host" := by decide
+    have contentType : Bytes.toLower (ascii "content-type") ≠ ascii "host" := by decide
+    simp [chargeRequest, Fields.values, authorization, contentType]
+  have length : (chargeRequest provider tenant key amount).saysLength = true := by
+    have put : ((ascii "PUT" : Bytes) = ascii "PUT") := rfl
+    simp [chargeRequest, Request.saysLength]
+  unfold Request.asSent
+  rw [host, length, ite_eq_left rfl, ite_eq_left rfl]
+  rfl
+
+set_option maxRecDepth 100000 in
+/-- The shop can ask about every order, whatever its tenant is called, if the address is one and the key has
+visible characters only. (`cmd/shop` does not start with another key.) -/
+theorem chargeRequest_askable {provider : Provider} (isAddress : isHostPort provider.address)
+    (some_key : provider.key ≠ []) (visible : ∀ byte ∈ provider.key, byte.isVisible)
+    (tenant : TenantName) (key : OrderKey) (amount : Amount) :
+    (chargeRequest provider tenant key amount).Askable provider.address where
+  method := show ascii "PUT" ≠ [] ∧ (ascii "PUT").all Byte.isToken ∧ ascii "PUT" ≠ ascii "CONNECT" by
+    decide
+  target := .inl (isOriginForm_encodePath (by simp))
+  fields := by
+    have bearer : ∀ byte ∈ ascii "Bearer ", byte.isFieldValue := by decide
+    have isValue : ∀ byte : Byte, byte.isVisible → byte.isFieldValue ∧ byte.isBlank = false := by decide
+    intro field mem
+    rcases List.mem_cons.1 mem with rfl | mem
+    · have name : ascii "authorization" ≠ [] ∧ (ascii "authorization").all Byte.isToken ∧
+          (reservedNames.contains (Bytes.toLower (ascii "authorization")) ||
+            connectionNames.contains (Bytes.toLower (ascii "authorization"))) = false := by decide
+      refine ⟨⟨name.1, name.2.1, List.all_eq_true.2 fun byte inside => ?_, ?_⟩, name.2.2⟩
+      · rcases List.mem_append.1 inside with inside | inside
+        · exact bearer byte inside
+        · exact (isValue byte (visible byte inside)).1
+      · refine trim_eq (fun byte first => ?_) (fun byte last => ?_)
+        · cases first; decide
+        · rw [List.getLast?_append, List.getLast?_eq_some_getLast some_key] at last
+          cases last
+          exact (isValue _ (visible _ (List.getLast_mem some_key))).2
+    · rw [List.mem_singleton.1 mem]; decide
+  host := by
+    have host : Fields.values (chargeRequest provider tenant key amount).fields (ascii "host") = [] := by
+      have authorization : Bytes.toLower (ascii "authorization") ≠ ascii "host" := by decide
+      have contentType : Bytes.toLower (ascii "content-type") ≠ ascii "host" := by decide
+      simp [chargeRequest, Fields.values, authorization, contentType]
+    rw [Request.hostAt, host]
+    exact ⟨by simp, isAddress⟩
+
+theorem chargeCall_isCharge {provider : Provider} {tenant : TenantName} {key : OrderKey}
+    {amount : Amount} (askable : (chargeRequest provider tenant key amount).Askable provider.address) :
+    IsCharge provider tenant key amount (chargeCall provider tenant key amount).message := by
+  have isRequest := isRequest_asSent askable
+  rw [chargeRequest_asSent] at isRequest
+  have same : (chargeCall provider tenant key amount).message =
+      (chargeAsSent provider tenant key amount).bytes := by rw [← chargeRequest_asSent]; rfl
+  exact ⟨by rw [same]; exact isRequest, same⟩
+
+set_option maxRecDepth 100000 in
+/-- The body says in JSON what the amount is. -/
+theorem chargeBody_isText {amount : Amount} (isAmount : IsAmount amount) :
+    Json.IsText 128 (chargeBody amount) (.object [(ascii "amount", .string amount)]) := by
+  have digits := isAmount.2.2
+  have plain : Json.escapeFrom 0 amount = amount := by
+    clear isAmount
+    induction amount with
+    | nil => rfl
+    | cons digit rest ih =>
+      have isPlain : IsPlain digit := by
+        have isDigit := digits digit List.mem_cons_self
+        clear digits ih
+        revert isDigit; revert digit; decide
+      rw [escapeFrom_plain isPlain, ih fun byte inside => digits byte (.tail _ inside)]
+      rfl
+  have utf8 : Rfc3629.IsUtf8 amount := by
+    refine Rfc3629.isUtf8_of_ascii (List.all_eq_true.2 fun byte inside => ?_)
+    have isDigit := digits byte inside
+    clear inside
+    revert isDigit; revert byte; decide
+  have written : chargeBody amount = (Json.object [(ascii "amount", .string amount)]).encode := by
+    have text : (Json.object [(ascii "amount", .string amount)]).encode =
+        ascii "{" ++ (Json.quote (ascii "amount") ++ ascii ":" ++ Json.quote amount) ++ ascii "}" := by
+      simp [Json.encode, Json.encodeMembers]
+    rw [text]
+    unfold Json.quote
+    rw [plain, show Json.escapeFrom 0 (ascii "amount") = ascii "amount" by decide]
+    unfold chargeBody
+    rw [show ascii "{\"amount\":\"" =
+        ascii "{" ++ ascii "\"" ++ ascii "amount" ++ ascii "\"" ++ ascii ":" ++ ascii "\"" by decide,
+      show ascii "\"}" = ascii "\"" ++ ascii "}" by decide]
+    simp only [List.append_assoc]
+  rw [written]
+  refine Json.encode_isText (.object ?_ ?_ (by simp))
+  · simpa using Json.WellFormed.string utf8
+  · simpa using Rfc3629.isUtf8_of_ascii (text := ascii "amount") (by decide)
+
 /-- Every connection that the shop opens is to the provider and for an order: a `PUT` of the order
-has arrived. What the shop sends there is the line for the order, or the start of it. An order has
-one amount, the one that the users of its tenant are told, so there is one line for it, however often
-it is sent. That no other order has the same line is `charge_lines_differ`. -/
+has arrived. What the shop sends there is the request to charge the order, or the start of it. An order
+has one amount, the one that the users of its tenant are told, so there is one message for it, however
+often it is sent. That no other order has the same one is `charges_differ`. -/
 theorem charges_are_for_orders (serves : Serves settings provider history exchanges) :
     ∃ amountOf : TenantName → OrderKey → Amount,
-      (∀ exchange ∈ exchanges, exchange.address = provider ∧
-        ∃ (tenant : TenantName) (key : OrderKey) (placeId : ReqId) (place : Request),
-          exchange.sent <+: (chargeCall provider tenant key (amountOf tenant key)).message ∧
+      (∀ exchange ∈ exchanges, exchange.address = provider.address ∧
+        ∃ (tenant : TenantName) (key : OrderKey) (placeId : ReqId) (place : Request) (message : Bytes),
+          IsCharge provider tenant key (amountOf tenant key) message ∧ exchange.sent <+: message ∧
           .req placeId place ∈ history ∧ IsPlace place key ∧ place.body = amountOf tenant key ∧
           IsKey key ∧ IsAmount place.body ∧
           LoggedIn settings history history (tokenOf place) tenant) ∧
@@ -1115,16 +1274,16 @@ theorem charges_are_for_orders (serves : Serves settings provider history exchan
   · obtain ⟨_, here⟩ := (answered.placed run wf says).now (hasAmount_lasts _ _) run
     simp only [here, Option.map_some, Option.getD_some]
   obtain ⟨called, made, carries⟩ := forall₂_left carried opened
-  obtain ⟨_, tenant, key, _, learned, asked⟩ := call_for_order run made
+  obtain ⟨_, tenant, key, _, learned, askable, asked⟩ := call_for_order run made
   obtain ⟨_, here⟩ := learned.now (hasAmount_lasts _ _) run
   obtain ⟨placeId, _, _, _, placed, acts⟩ := order_from_place (fun _ => rfl) run here
   obtain ⟨place, arrived, method, path, nonempty, rfl, rfl, isKey, isAmount⟩ := placed.asked run
   have address := carries.address
   have message := carries.message
   rw [asked] at address message
-  refine ⟨address, tenant, key, placeId, place, ?_, mem_wire_req.2 arrived,
+  refine ⟨address, tenant, key, placeId, place, _, ?_, message, mem_wire_req.2 arrived,
     ⟨method, path, nonempty⟩, ?_, isKey, isAmount, loggedIn_now run wf placed acts⟩
-  · simpa only [here, Option.map_some, Option.getD_some] using message
+  · simpa only [here, Option.map_some, Option.getD_some] using chargeCall_isCharge askable
   · simp only [here, Option.map_some, Option.getD_some]
 
 theorem last_word {byte : Byte} {before before' word word' : Bytes} (isWord : byte ∉ word)
@@ -1137,28 +1296,59 @@ theorem last_word {byte : Byte} {before before' word word' : Bytes} (isWord : by
       simp only [List.cons_append, List.cons.injEq] at rest
       simp_all
 
-/-- The lines for two orders differ, whatever the tenants are called. So the provider can tell which
-order a line is for, and that it has had it before. -/
-theorem charge_lines_differ {tenant tenant' : TenantName} {key key' : OrderKey}
-    {amount amount' : Amount} (isKey : IsKey key) (isKey' : IsKey key') (isAmount : IsAmount amount)
-    (isAmount' : IsAmount amount')
-    (same : (chargeCall provider tenant key amount).message =
-      (chargeCall provider tenant' key' amount').message) :
+/-- Two orders are charged at two paths, whatever the tenants are called. So the provider can tell by the
+path which order a request is for, and that it has had it before. -/
+theorem charge_paths_differ {provider : Provider} {tenant tenant' : TenantName} {key key' : OrderKey}
+    {amount amount' : Amount}
+    (same : (chargeAsSent provider tenant key amount).target =
+      (chargeAsSent provider tenant' key' amount').target) :
+    tenant = tenant' ∧ key = key' := by
+  have segments (tenant : TenantName) (key : OrderKey) (amount : Amount) :
+      decodePath (chargeAsSent provider tenant key amount).target =
+        some [ascii "charges", tenant, key] := decodePath_encodePath (by simp)
+  have same := (segments tenant key amount).symm.trans ((congrArg decodePath same).trans
+    (segments tenant' key' amount'))
+  simpa using same
+
+/-- The messages for two orders differ, and so do those for two amounts. -/
+theorem charges_differ {provider : Provider} {tenant tenant' : TenantName} {key key' : OrderKey}
+    {amount amount' : Amount} (isAmount : IsAmount amount) (isAmount' : IsAmount amount')
+    (same : (chargeAsSent provider tenant key amount).bytes =
+      (chargeAsSent provider tenant' key' amount').bytes) :
     tenant = tenant' ∧ key = key' ∧ amount = amount' := by
-  have noSpace {key : OrderKey} (isKey : IsKey key) : (32 : Byte) ∉ key := fun space => by
-    have := isKey.2.2 _ space; revert this; decide
-  have noSpace' {amount : Amount} (isAmount : IsAmount amount) : (32 : Byte) ∉ amount :=
-    fun space => by have := isAmount.2.2 _ space; revert this; decide
-  have same := List.append_cancel_right same
-  have words (tenant key amount : Bytes) :
-      ascii "charge " ++ tenant ++ ascii " " ++ key ++ ascii " " ++ amount =
-        (ascii "charge " ++ tenant ++ 32 :: key) ++ 32 :: amount := by
-    rw [show ascii " " = [32] by decide]; simp only [List.append_assoc, List.cons_append,
-      List.nil_append]
-  rw [words, words] at same
-  obtain ⟨before, sameAmount⟩ := last_word (noSpace' isAmount) (noSpace' isAmount') same
-  obtain ⟨sameTenant, sameKey⟩ := last_word (noSpace isKey) (noSpace isKey') before
-  exact ⟨List.append_cancel_left sameTenant, sameKey, sameAmount⟩
+  have noQuote {amount : Amount} (isAmount : IsAmount amount) : (34 : Byte) ∉ amount :=
+    fun quote => by have := isAmount.2.2 _ quote; revert this; decide
+  -- a message is `start`, which has no amount but its length, then the amount and `"}`
+  have parts (tenant : TenantName) (key : OrderKey) (amount : Amount) :
+      ∃ start : Bytes, (chargeAsSent provider tenant key amount).bytes =
+          (start ++ 34 :: amount) ++ ascii "\"}" ∧
+        start = ascii "PUT " ++ (chargeAsSent provider tenant key amount).target ++
+          (ascii " HTTP/1.1" ++
+            (chargeAsSent provider tenant key amount).fields.flatMap (crlf ++ ·.render) ++ crlf2 ++
+            ascii "{\"amount\":") := by
+    refine ⟨_, ?_, rfl⟩
+    rw [show (34 : Byte) :: amount = ascii "\"" ++ amount from rfl]
+    unfold Request.bytes
+    rw [show (chargeAsSent provider tenant key amount).body = chargeBody amount from rfl,
+      show (chargeAsSent provider tenant key amount).method = ascii "PUT" from rfl,
+      show (chargeAsSent provider tenant key amount).proto = ascii "HTTP/1.1" from rfl,
+      show ascii "PUT " = ascii "PUT" ++ ascii " " by decide,
+      show ascii " HTTP/1.1" = ascii " " ++ ascii "HTTP/1.1" by decide]
+    unfold chargeBody
+    rw [show ascii "{\"amount\":\"" = ascii "{\"amount\":" ++ ascii "\"" by decide]
+    simp only [List.append_assoc]
+  obtain ⟨start, message, isStart⟩ := parts tenant key amount
+  obtain ⟨start', message', isStart'⟩ := parts tenant' key' amount'
+  rw [message, message'] at same
+  obtain ⟨sameStart, rfl⟩ :=
+    last_word (noQuote isAmount) (noQuote isAmount') (List.append_cancel_right same)
+  rw [isStart, isStart'] at sameStart
+  have sameFields : (chargeAsSent provider tenant key amount).fields =
+      (chargeAsSent provider tenant' key' amount).fields := rfl
+  rw [sameFields] at sameStart
+  have sameTarget := List.append_cancel_left (List.append_cancel_right sameStart)
+  obtain ⟨rfl, rfl⟩ := charge_paths_differ (provider := provider) sameTarget
+  exact ⟨rfl, rfl, rfl⟩
 
 /-- If an answer says that an order is `paid`, or `declined`, the provider has said so about the order
 with this key and this amount, for the tenant of the token. If the answer is a list, that holds for
@@ -1171,8 +1361,8 @@ theorem settled_by_provider (serves : Serves settings provider history exchanges
     (says : SaysSettled key amount outcome request response) :
     ∃ tenant : TenantName, LoggedIn settings history history (tokenOf request) tenant ∧
       ∀ (key : OrderKey) (amount : Amount), SaysSettled key amount outcome request response →
-      { address := provider, sent := (chargeCall provider tenant key amount).message,
-        received := outcome.line } ∈ exchanges := by
+        ∃ exchange ∈ exchanges, exchange.address = provider.address ∧
+          IsCharge provider tenant key amount exchange.sent ∧ AnswersWith exchange.received outcome := by
   obtain ⟨wf, trace, state, pending, run, rfl, carried⟩ := serves
   have wf := (wf_wire _).1 wf
   have arrived := mem_wire_req.1 arrived
@@ -1185,7 +1375,8 @@ theorem settled_by_provider (serves : Serves settings provider history exchanges
   cases same_tenant run did did' acts acts'
   have here := order_known (hasAmount.now (hasAmount_lasts _ _) run)
     (isSettled.now (isSettled_lasts _ _) run)
-  exact exchange_of_called carried (settled_exchange run here)
+  obtain ⟨askable, received, says, made⟩ := settled_exchange run here
+  exact ⟨_, exchange_of_called carried made, rfl, chargeCall_isCharge askable, says.answersWith⟩
 
 end theorems
 
