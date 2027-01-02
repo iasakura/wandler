@@ -5,6 +5,8 @@ import Wandler.Http.RoutesFacts
 import Wandler.Http.Parts
 import Wandler.Http.Chunks
 import Wandler.Http.StreamTests
+import Wandler.Http.UploadsSteps
+import Wandler.Http.UploadsTests
 import Wandler.Http.RoutesTests
 import Wandler.Http.DateAgree
 import Wandler.Http.Unique
