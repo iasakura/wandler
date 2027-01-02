@@ -43,7 +43,7 @@ copy() { # copy FROM TO
   sed -e '/new-app\.sh/{N;d;}' -e "s/$from/$name/g; s/$From/$Name/g" "$1" >"$2"
   echo "$2"
 }
-for file in "examples/$from/$from.go" "examples/$from/${from}_test.go" "cmd/$from/main.go" "cmd/$from/postgres_test.go" \
+for file in "examples/$from/$from.go" "examples/$from/${from}_test.go" "cmd/$from/"*.go \
   "Wandler/Examples/$From"*.lean; do
   to=${file//$from/$name}
   copy "$file" "${to//$From/$Name}"
@@ -78,7 +78,8 @@ $name is there. To run it, with a database in memory:
 END
 [ "$from" != relay ] || cat <<END
 
-It delivers to the server at localhost:8081, or at the address in TARGET.
+It delivers to the server at localhost:8081, or at the address in TARGET. What that server does not take is tried again
+after 10 seconds, or the number in INTERVAL.
 END
 cat <<END
 
