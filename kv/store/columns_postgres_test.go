@@ -1028,12 +1028,15 @@ func TestPostgresColumnsEveryCharacter(t *testing.T) {
 	}
 	slices.Sort(keys)
 	keys = slices.Compact(keys)
-	writes = nil
-	for _, key := range keys {
-		writes = append(writes, putRow(name, key, "b/c", "7", "7", "0")...)
-	}
-	if got := s.Commit(nil, nil, writes); got != Committed {
-		t.Fatalf("Commit = %d", got)
+	// A transaction holds a lock for each key that it writes, and PostgreSQL has room for 6400 unless it is set otherwise.
+	for some := range slices.Chunk(keys, 200) {
+		writes = nil
+		for _, key := range some {
+			writes = append(writes, putRow(name, key, "b/c", "7", "7", "0")...)
+		}
+		if got := s.Commit(nil, nil, writes); got != Committed {
+			t.Fatalf("Commit = %d", got)
+		}
 	}
 	for _, table := range []string{"/user/b/c", "/total/7", "/end/7", "/open/0"} {
 		got := []string{}
