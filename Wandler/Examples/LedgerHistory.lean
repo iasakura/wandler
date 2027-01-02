@@ -3,7 +3,7 @@ What clients of the ledger can rely on, for the model (`Wandler/Examples/Ledger.
 
 The first section has the words in which the theorems speak of requests and answers. The theorems are
 about every history that the model produces (`Serves`). That the histories of the program are among them
-is in `Wandler/Examples/LedgerNodes.lean`, and `Wandler/Examples/LedgerGuarantees.lean` puts the two
+is in `Wandler/Examples/LedgerServer.lean`, and `Wandler/Examples/LedgerGuarantees.lean` puts the two
 together and says what each theorem means.
 
 The proofs go from an answer to the state in which its request acted (`Wandler/App/Moments.lean`), and use

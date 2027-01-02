@@ -1,17 +1,16 @@
 /-
 The program `cmd/ledger/main.go`, which serves the ledger with its data in a database.
 
-`wp_program` is about one process, from the initialization of its packages to the end of `main`. It uses
+`runs` is about one process, from the initialization of its packages to the end of `main`. It uses
 only what all processes share: the HTTP connections, the model and the database. So it is also the proof
-for any number of processes, in `Wandler/Examples/LedgerNodes.lean`, which has the theorems about
-executions.
+for any number of processes, which the last theorems are about.
 -/
 module
 
 public import Perennial.Proof.arbitraryString
 public import Wandler.Examples.LedgerProof
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.ledger
-public import Wandler.Proof.Serve
+public import Wandler.App.StoredNodes
 
 @[expose] public section
 
@@ -74,8 +73,7 @@ theorem wp_configure :
 
 theorem wp_main (accounts : Ledger.Accounts) (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.ledger ∗
-        httpInv Limits.default (Contract.ofApp (Ledger.app accounts) names).toOrdered.onWire ∗
-        (Ledger.stored accounts).inDatabase names }}
+        (Ledger.app accounts).httpShared names ∗ (Ledger.stored accounts).inDatabase names }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
   wp_start as ⟨#Hhttp, #Hdb⟩
@@ -98,37 +96,54 @@ theorem wp_main (accounts : Ledger.Accounts) (names : AppNames) :
   wp_apply examples.ledger.wp_New accounts names (functions halt []) health $$ [] as %m #Hserves
   · iframe #
     iapply halt_isStop
-  wp_apply wandler.wp_Serve (Contract.ofApp (Ledger.app accounts) names).toOrdered l
-    (interface.mk (go.PointerType wandler.Mux.ty) #m) _ $$ []
-  · rw [limitsOf_zero]
-    ihave #Hlog := isLog_nil
-    iframe #
-    rw [Contract.toOrdered_pre, Contract.toOrdered_post]
-    unfold App.serves
-    iexact Hserves
+  wp_apply (Ledger.app accounts).wp_Serve names l m $$ [$Hhttp $Hserves]
   iapply HΦ; itrivial
 
-/-! ## The whole program: the packages, then `main` -/
+end proof
+
+/-! ## Every execution of any number of processes that use one database
+
+`Ledger.Opens accounts store` says that the database `store` has the accounts, and no transfer, when the
+processes first start. What the theorems here mean for the money is in `Wandler/Examples/LedgerGuarantees.lean`. -/
 
 /-- What Go runs. -/
-def program : Expr := goProgram initialize' main
+def program [GooseExts] [GoGlobalContext] : Expr := goProgram initialize' main
 
-theorem wp_program (accounts : Ledger.Accounts) (names : AppNames) :
-    ⊢@{IProp GF} httpInv Limits.default
-        (Contract.ofApp (Ledger.app accounts) names).toOrdered.onWire -∗
-      (Ledger.app accounts).isApp names -∗
-      (Ledger.app accounts).inDatabase names (Ledger.Stores accounts) -∗ ownGoState ∅ -∗
-      WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
-  iintro #Hhttp #Happ #Hdb Hgs
-  unfold program
-  iapply wp_goProgram main (by init_table) wp_initialize' $$ Hgs
-  iintro #Hpkg
-  wp_apply wp_main accounts names $$ []
-  · unfold StoredApp.inDatabase
-    iframe #
-  ipureintro; rfl
+section executions
+attribute [local instance] dbExts dbExtsSemantics dbExtsInterp dbExts_hasTcp dbExts_hasKv
+  dbExtsCrashInterp
 
-end proof
+variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumptions]
+  {accounts : Ledger.Accounts} {store : KvStore} {history : List NetEvent} {system : DistCfg}
+
+theorem runs (accounts : Ledger.Accounts) : (Ledger.stored accounts).IsRunBy program := by
+  intro hG names sameContext
+  obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
+  cases sameContext
+  letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
+  exact (Ledger.stored accounts).wp_goProgram names main (by init_table) wp_initialize'
+    (wp_main accounts names)
+
+/-- Clients see one run of the model. A client cannot tell several nodes from one. -/
+theorem nodes_serves (execution : DbNodesExecution program store history system)
+    (opens : Ledger.Opens accounts store) : Ledger.Serves accounts (httpOf Limits.default history) :=
+  StoredApp.nodes_serve (runs accounts) opens.stores execution
+
+/-- Whatever a client has of a response, also of one that the crash of a node or a lost connection cut
+off, is the beginning of a response that the model could have given when the last of it left. -/
+theorem nodes_parts (execution : DbNodesExecution program store history system)
+    (opens : Ledger.Opens accounts store) :
+    PartsFit (Ledger.app accounts).ProducesOnWire (streamOf Limits.default history) :=
+  StoredApp.nodes_parts (runs accounts) opens.stores execution
+
+/-- No thread of any node has panicked, and none is stuck. -/
+theorem nodes_safe (execution : DbNodesExecution program store history system)
+    (opens : Ledger.Opens accounts store) {node : Nat} {threads : List Expr} {σ : state}
+    (at_node : system.nodes[node]? = some (threads, σ)) :
+    ∀ thread ∈ threads, RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread :=
+  StoredApp.nodes_safe (runs accounts) opens.stores execution at_node
+
+end executions
 
 end github_com.iasakura.wandler.cmd.ledger
 

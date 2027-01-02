@@ -42,6 +42,7 @@ import Wandler.App.Mux
 import Wandler.App.ServerStreams
 import Wandler.App.RouteTable
 import Wandler.App.Stored
+import Wandler.App.StoredNodes
 import Wandler.Dial.Adequacy
 import Wandler.Dial.CallsAdequacy
 import Wandler.Examples.DocsDbNodes

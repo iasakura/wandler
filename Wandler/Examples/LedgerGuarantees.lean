@@ -35,7 +35,7 @@ Who may ask for what is not part of this application: there is no authentication
 module
 
 public import Wandler.Examples.LedgerHistory
-public import Wandler.Examples.LedgerNodes
+public import Wandler.Examples.LedgerServer
 
 @[expose] public section
 
