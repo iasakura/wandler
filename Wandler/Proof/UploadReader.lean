@@ -1260,6 +1260,21 @@ theorem wp_requestReader_isEmpty_head (config : Config) (p : Loc) (bs : Bytes) :
   iexists s, searched, length, chunked, left, ended, size
   iframe
 
+theorem wp_newReader_head (config : Config) :
+    {{ (True : IProp GF) }} (App (Val (@! newReader)) (Val #config))
+    {{ (p : Loc), RET #p; beforeHead config p [] }} := by
+  wp_start
+  wp_auto
+  iapply HΦ
+  unfold beforeHead
+  iexists slice.nil, 0, W64 0, false, W64 0, false, W64 0
+  iframe
+  isplitl []
+  · iapply ownSlice_nil
+  isplitl []
+  · iapply ownSliceCap_nil
+  ipureintro; exact searched_zero _
+
 end github_com.iasakura.wandler
 
 end proof

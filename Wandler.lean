@@ -90,6 +90,7 @@ import Wandler.Examples.TicketsProof
 import Wandler.Examples.TicketsServer
 import Wandler.Spec.Serve
 import Wandler.Spec.ServeAll
+import Wandler.Spec.Uploads
 import Wandler.Proof.Clock
 import Wandler.Proof.Dial
 import Wandler.Proof.HttpClient
@@ -110,6 +111,7 @@ import Wandler.Proof.Json.Http
 import Wandler.Proof.Kv
 import Wandler.Proof.KvView
 import Wandler.Proof.Url
+import Wandler.Proof.Uploads
 import Wandler.Proof.ServeAll
 import Wandler.Proof.TcpH2
 import Wandler.Proof.SnapKv
