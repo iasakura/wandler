@@ -239,11 +239,12 @@ func TestHTTP2GoneWhileHandling(t *testing.T) {
 }
 
 // A handler that takes long does not keep the client from sending a large body of another request. But
-// of large bodies the server takes one at a time: while a handler has one, the client cannot send more
-// of the next than its first window, and gets what it has used of that when the handler returns.
+// of large bodies the server takes Config.MaxLarge at a time, here one: while a handler has one, the
+// client cannot send more of the next than its first window, and gets what it has used of that when the
+// handler returns.
 func TestHTTP2WindowsWhileHandling(t *testing.T) {
 	g := newGate()
-	addr := serveAllWith(t, g.handle, wandler.Config{})
+	addr := serveAllWith(t, g.handle, wandler.Config{MaxLarge: 1})
 	part := string(make([]byte, 16384))
 	half := func(stream uint64) string { return data(stream, false, part) + data(stream, false, part) }
 	ping := h2.Encode(h2.Frame{Type: h2.PingFrame, Data: "12345678"})
