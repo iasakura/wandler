@@ -262,7 +262,7 @@ theorem _root_.Wandler.App.Run.good (run : (app target).Run trace state pending)
           generalize isResult : Result.delivered = result at allowed
           cases allowed with
           | getDelivered _ noted => cases isAction; exact noted
-          | _ => first | cases isResult | cases isAction
+          | _ => cases isResult
   · intro trace stateBefore action result stateAfter before after good acts isOk
     obtain ⟨calls, delivered, names, items⟩ := good.step acts isOk
     refine ⟨calls, delivered, names, fun item mem => ?_, fun requestId name ⟨other, here⟩ => ?_⟩
