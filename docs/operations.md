@@ -354,6 +354,12 @@ What the theorems ask of you, beside what they ask for the table `kv`:
   whose name the version before used in the table `kv` does not use it while `kv` has rows of that name, and says so
   in its log: stop all nodes and move the rows first. A node of a version that does not declare the table does not
   see the rows of the SQL tables at all, and nothing tells it. So the two versions must not run together.
+* **An index that was added has to be emptied and filled** before a version reads it. While a version runs that does
+  not know the index, the index gets rows that are wrong, and nothing tells it: requests then see rows that were
+  changed or removed. [rows.md](rows.md#changing-a-table-while-servers-run) has the steps.
+* **Stay with one Store.** `store.SQL` does not read these SQL tables, and `store.Postgres` does not read what
+  `store.SQL` has put into `kv` under these names. To change it, stop all nodes, move the rows, and empty the tables
+  they came from. `store.OpenSerializable` returns an error while the SQL tables of a declared table have rows.
 * **All nodes find the tables under the same names**: they need the same `search_path`. Two services in one database
   share a table that both declare, also if each has another table for the rest (`-table`).
 

@@ -156,3 +156,65 @@ func TestPostgresRows(t *testing.T) {
 		t.Errorf("the SQL table of the index has %v for anna, want nothing", got)
 	}
 }
+
+// TestPostgresAddIndex adds an index as docs/rows.md says, while a process of the old version, which does not know it,
+// changes the table too. The index is wrong until somebody empties it, also when every row was put again.
+func TestPostgresAddIndex(t *testing.T) {
+	dsn := os.Getenv("WANDLER_PG_DSN")
+	if dsn == "" {
+		t.Skip("WANDLER_PG_DSN is not set")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
+	table, name := "kv_index_"+suffix, "indexed_"+suffix
+	if _, err := db.Exec("CREATE TABLE " + table +
+		" (tab BYTEA NOT NULL, k BYTEA NOT NULL, v BYTEA NOT NULL, PRIMARY KEY (tab, k))"); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Exec("DROP TABLE IF EXISTS " + table + ", " + name + ", " + name + "_by_owner, " + name + "_by_done")
+	v1 := newNotes(name)
+	old := &rows.Table{Name: name, Columns: v1.Columns} // it puts what a version without the indexes puts
+	s, err := store.OpenPostgres("pgx", dsn, table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.DB.Close()
+	kv.Use(s)
+	commit(t, func(tx uint64) { rows.Put(tx, old, note("n1", "anna", "from before", 1, false)) })
+	commit(t, func(tx uint64) {
+		rows.Put(tx, v1, note("n2", "anna", "", 1, false))
+		rows.Put(tx, v1, note("n3", "anna", "", 1, false))
+	})
+	commit(t, func(tx uint64) {
+		rows.Put(tx, old, note("n2", "ben", "", 1, false))
+		rows.Delete(tx, old, "n3")
+	})
+	// Now the old version is not there any more.
+	putAgain := func() {
+		commit(t, func(tx uint64) {
+			for _, kept := range rows.List(tx, v1, "", 100) {
+				rows.Put(tx, v1, rows.Read(v1, kept))
+			}
+		})
+	}
+	look := func(when string, anna []string) {
+		commit(t, func(tx uint64) {
+			for who, want := range map[string][]string{"anna": anna, "ben": {"n2"}} {
+				if got := keysOf(rows.ListBy(tx, v1, owner, rows.Text(who), "", 10)); !slices.Equal(got, want) {
+					t.Errorf("%s, the index has %q for %s, want %q", when, got, who, want)
+				}
+			}
+		})
+	}
+	putAgain()
+	look("when every row was put again", []string{"n1", "n2", "n3"})
+	if _, err := db.Exec("DELETE FROM " + name + "_by_owner; DELETE FROM " + name + "_by_done"); err != nil {
+		t.Fatal(err)
+	}
+	putAgain()
+	look("when it was emptied before", []string{"n1"})
+}
