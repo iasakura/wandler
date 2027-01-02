@@ -7,11 +7,12 @@ import "github.com/iasakura/wandler/tcp"
 // empty: the handler gets the body from body.Read.
 //
 // The response is sent after ServeUpload returns. A handler that has read the whole body may send parts
-// of it before, with w.Flush. Until then Flush sends nothing and returns true.
+// of it before, with w.Flush. While the body is arriving, Flush sends nothing and returns true.
 //
 // The handler may return without having read the whole body, to refuse it: with a 403, or with a 413 when it
 // has read more than it takes. Then the server sends the response at once, and closes the connection,
-// unless the rest of the body has arrived already.
+// unless the rest of the body has arrived already. Over HTTP/2 it only tells the client not to send the rest, and
+// the connection goes on.
 //
 // The handler may keep and change r, but not use w or body after it returns. The other rules are those
 // of Handler.
@@ -34,6 +35,12 @@ type Upload struct {
 	// stream is where writer sends parts of the response, when the whole body was read, or nil.
 	writer *ResponseWriter
 	stream *responseStream
+	// Over HTTP/2 conn and reader are not used. ready is what has arrived and Read has not returned. If job is
+	// not nil, the rest comes from job.body, under the lock of link (h2upload.go).
+	overHTTP2 bool
+	ready     string
+	link      *h2Link
+	job       *h2Job
 }
 
 // cutOff is the state of an Upload if the client is gone, or takes too long. It is not a verdict of a
@@ -51,6 +58,9 @@ const uploadSize uint64 = 65536
 // handler should return. The server does not send its response: it answers 400 or 413 itself if the
 // client is still there.
 func (u *Upload) Read() (string, bool) {
+	if u.overHTTP2 {
+		return u.readHTTP2()
+	}
 	for u.state == needMore {
 		verdict, part := u.reader.part()
 		if part != "" {
@@ -133,10 +143,14 @@ func ServeUploads(l uint64, h UploadHandler, config Config) {
 func (s *server) serveUploadConn(c *conn, h UploadHandler, config Config) {
 	defer s.finish(c)
 	tcp.SetReadDeadline(c.number, config.RequestSeconds)
+	s.serveUploadRequests(c, h, config, newReader(config))
+}
+
+// serveUploadRequests is serveRequests for an UploadHandler.
+func (s *server) serveUploadRequests(c *conn, h UploadHandler, config Config, reader *requestReader) {
 	addr := tcp.RemoteAddr(c.number)
 	var dates dateCache
 	stream := &responseStream{conn: c.number, dates: &dates}
-	reader := newReader(config)
 	for {
 		verdict, r := reader.head()
 		if verdict == needMore {

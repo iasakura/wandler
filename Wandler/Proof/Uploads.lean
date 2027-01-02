@@ -50,15 +50,15 @@ theorem wp_callUpload (R : Qp → IProp GF) (C : UploadContract GF) (h : GoInter
   iapply HΦ $$ Hv
 
 section after
-variable (config : Config) (C : UploadContract GF) (γ : GName) (u reader w st dates target : Loc)
+variable (config : Config) (C : UploadContract GF) (V : Http1Uploads config.words C) (u reader w st dates target : Loc)
   (c seconds : w64) (n : Nat) (r : Wandler.Request) (closing : Bool)
 
 /-- The field `started` can be read, and the rest is as before. -/
 theorem uploadUnsent_stream :
-    (uploadUnsent config C γ u reader w st dates target c seconds n r closing : IProp GF) ⊢
+    (uploadUnsent config C V u reader w st dates target c seconds n r closing : IProp GF) ⊢
       ownResponseStream st dates closing false false ∗
         (ownResponseStream st dates closing false false -∗
-          uploadUnsent config C γ u reader w st dates target c seconds n r closing) := by
+          uploadUnsent config C V u reader w st dates target c seconds n r closing) := by
   unfold uploadUnsent
   iintro (⟨%got, %v, %valid, Hreading, Hrest⟩ | ⟨%got, %v, %flushed, %valid, Htaken, Hrest⟩ |
     ⟨Hst, Hrest⟩)
@@ -104,7 +104,7 @@ def uploadParts : IProp GF :=
       PartsSent v closing true before sent ∧ v.body = before ++ written⌝ ∗
     ownResponseStream st dates closing true false ∗
     ownWriterAfter flushed w { v with body := written } ∗
-    ownUpload config.words γ (tcpConn GF c) x.rs (x.ss ++ sent) ∗
+    V.own c x.rs (x.ss ++ sent) ∗
     beforeHead config reader x.rest ∗
     pending config.words C.toStream (tcpConn GF c) x.rest (n + 1) ∗
     C.mayGive ⟨tcpConn GF c, n⟩ { r with body := got } v true)
@@ -112,16 +112,16 @@ def uploadParts : IProp GF :=
 /-- What the handler leaves, as the server distinguishes it. -/
 theorem upload_after :
     ((∃ (got : Bytes) (response : Response) (flushed : Bool),
-        ownStreamWriter (uploadTaken config C γ u reader w st dates target c seconds n r closing got)
+        ownStreamWriter (uploadTaken config C V u reader w st dates target c seconds n r closing got)
           flushed w response ∗ ⌜response.Valid⌝ ∗
         C.mayGive ⟨tcpConn GF c, n⟩ { r with body := got } response true) ∨
       (∃ (got : Bytes) (response : Response),
-        uploadReading config C γ u reader w st dates target c seconds n r closing got ∗
+        uploadReading config C V u reader w st dates target c seconds n r closing got ∗
         ownWriter w response ∗ ⌜response.Valid⌝ ∗
         C.mayGiveEarly ⟨tcpConn GF c, n⟩ { r with body := got } response) ∨
-      uploadLost config γ u reader w st dates target c seconds n closing : IProp GF) ⊢
-    uploadUnsent config C γ u reader w st dates target c seconds n r closing ∨
-      uploadParts config C γ reader w st dates c n r closing ∨
+      uploadLost config C V u reader w st dates target c seconds n closing : IProp GF) ⊢
+    uploadUnsent config C V u reader w st dates target c seconds n r closing ∨
+      uploadParts config C V reader w st dates c n r closing ∨
       ownResponseStream st dates closing true true := by
   iintro (⟨%got, %v, %flushed, Hw, %valid, Hprogress⟩ | ⟨%got, %v, Hreading, Hw, %valid, Hearly⟩ |
     Hlost)
@@ -152,7 +152,7 @@ theorem upload_after :
         unfold uploadParts
         rw [sends] at parts
         iexists x, got, v, true, before, written, sent
-        rw [Http1Conn.ofUpload_own]
+        
         icases Hserver with ⟨-, Hreader, Hpending⟩
         iframe Hst Hw Hc Hreader Hpending
         isplitr
@@ -193,20 +193,21 @@ end after
 
 /-- `serveUpload` answers a request whose head has arrived. If it returns true, the connection goes
 on, and the next request is awaited. -/
-theorem wp_serveUpload (R : Qp → IProp GF) (C : UploadContract GF) (γ : GName) (config : Config)
+theorem wp_serveUpload (R : Qp → IProp GF) (C : UploadContract GF) (config : Config)
+    (V : Http1Uploads config.words C)
     (γs : ServerNames) (s conn : Loc) (c : w64) (q : Qp) (h : GoInterfaceOk)
     (reader st dates request : Loc) (r : Wandler.Request) (buf : Bytes) (n : Nat)
     (noBody : r.body = []) (notNull : st ≠ null) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        uploadInvAt config.words γ C ∗ isUploadHandler R C h ∗ isLog config.Log' ∗
+        V.inv ∗ isUploadHandler R C h ∗ isLog config.Log' ∗
         isServer γs R s ∗ isConn conn c ∗ isResponseStream st c dates ∗ ownAnyStream st dates ∗
         ownRequest request r ∗ inParts config reader null buf r [] ∗
-        onLine config C γ c buf n false ∗ R q }}
+        onLine config C V c buf n false ∗ R q }}
       (App (App (App (App (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveUpload"))
         (Val #conn)) (Val #(interface.ok h))) (Val #config)) (Val #reader)) (Val #st))
         (Val #request))
     {{ (more : Bool), RET #more; R q ∗ if more then ∃ (rest : Bytes) (n : Nat),
-        ownAnyStream st dates ∗ beforeHead config reader rest ∗ onLine config C γ c rest n false
+        ownAnyStream st dates ∗ beforeHead config reader rest ∗ onLine config C V c rest n false
           else True }} := by
   wp_start as ⟨#Hinv, #Hhandler, #Hlog, #Hserver, #Hnumber, #Hst, Hstream, Hr, Hparts, Hline, HR⟩
   unfold needMore complete cutOff isConn
@@ -250,7 +251,7 @@ theorem wp_serveUpload (R : Qp → IProp GF) (C : UploadContract GF) (γ : GName
   clear Hsends
   generalize htarget : (if r.method ≠ ascii "HEAD" ∧ r.proto = ascii "HTTP/1.1" then st else null) =
     target
-  wp_join iprop("Hu" ∷ u ↦ Upload.mk c reader config.RequestSeconds' config.MaxBody'
+  wp_join iprop("Hu" ∷ u ↦ uploadAt c reader config.RequestSeconds' config.MaxBody'
       r.expectsContinue (W64 0) w target ∗
       "Hstream_ptr" ∷ stream_ptr ↦ st ∗ "Hu_ptr" ∷ u_ptr ↦ u)
     with [Hu Hstream_ptr Hu_ptr] as ⟨Hu, Hstream_ptr, Hu_ptr⟩
@@ -263,7 +264,7 @@ theorem wp_serveUpload (R : Qp → IProp GF) (C : UploadContract GF) (γ : GName
     subst htarget
     iframe
   ipersist link
-  ihave #Hread := wp_Upload_Read config C γ u reader w st dates target c config.RequestSeconds' n r
+  ihave #Hread := wp_Upload_Read config C V u reader w st dates target c config.RequestSeconds' n r
     r.wantsClose htarget.symm notNull $$ Hinv Hst link
   wp_apply wp_callUpload R C h w request u ⟨tcpConn GF c, n⟩ r q _ _ _
     $$ [$Hhandler Hr HreqFields status fields first body flushed Hu stream Hstream Hparts Hline
@@ -288,7 +289,7 @@ theorem wp_serveUpload (R : Qp → IProp GF) (C : UploadContract GF) (γ : GName
       iexists buf, false, r.expectsContinue
       iframe
       ipureintro; exact fun h => ⟨rfl, h⟩
-  ihave Hafter := upload_after config C γ u reader w st dates target c config.RequestSeconds' n r
+  ihave Hafter := upload_after config C V u reader w st dates target c config.RequestSeconds' n r
     r.wantsClose $$ Hafter
   icases Hafter with (Hunsent | Hparts | Hlost)
   rotate_left
@@ -297,12 +298,11 @@ theorem wp_serveUpload (R : Qp → IProp GF) (C : UploadContract GF) (γ : GName
     icases Hparts with ⟨%x, %got, %v, %flushed, %before, %written, %sent,
       ⟨%hx, %valid, %sends, %parts, %whole⟩, Hstream, Hw, Hc, Hreader, Hpending, Hprogress⟩
     obtain ⟨Hmsg, Hnext⟩ := hx.1.message hx.2
-    have finish := wp_finish (Http1Conn.ofUpload config.words C γ) st dates w c x.rs x.buf x.ss n
+    have finish := wp_finish V.toHttp1Conn st dates w c x.rs x.buf x.ss n
       x.told _ v r.wantsClose flushed before written sent hx.1.sent Hnext Hmsg valid sends parts whole
     have give (i : ReqId) (r : Wandler.Request) :
         C.toStream.progress i r (v.onWire r.method) true = C.mayGive i r v true := rfl
-    rw [Http1Conn.ofUpload_inv, give] at finish
-    simp only [Http1Conn.ofUpload_own] at finish
+    rw [give] at finish
     iunfold ownResponseStream at Hstream
     iNamed Hstream
     wp_auto
@@ -371,14 +371,14 @@ theorem wp_serveUpload (R : Qp → IProp GF) (C : UploadContract GF) (γ : GName
   -- nothing has been sent
   unfold isResponseStream
   iNamed Hst
-  icases uploadUnsent_stream config C γ u reader w st dates target c config.RequestSeconds' n r
+  icases uploadUnsent_stream config C V u reader w st dates target c config.RequestSeconds' n r
     r.wantsClose $$ Hunsent with ⟨Hstream, Hback⟩
   iunfold ownResponseStream at Hstream
   iNamed Hstream
   wp_auto
   ihave Hunsent := Hback $$ [Hclosing Hstarted Hlost Hcount Hdates]
   · unfold ownResponseStream; iframe
-  wp_apply wp_Upload_settle config C γ u reader w st dates target c config.RequestSeconds' n r
+  wp_apply wp_Upload_settle config C V u reader w st dates target c config.RequestSeconds' n r
     r.wantsClose $$ [$Hinv $Hunsent] as %verdict ⟨Hstream, Hsettled⟩
   iunfold ownResponseStream at Hstream
   iNamed Hstream
@@ -396,7 +396,7 @@ theorem wp_serveUpload (R : Qp → IProp GF) (C : UploadContract GF) (γ : GName
     wp_auto
     rw [decide_false_of (refusedWith_ne_complete why)]
     wp_auto
-    wp_apply wp_refuse config C γ c config.Log' dates n why $$ [$Hinv $Hlog $Hdates $Hrefused] as -
+    wp_apply wp_refuse config C V c config.Log' dates n why $$ [$Hinv $Hlog $Hdates $Hrefused] as -
     iapply HΦ
     iframe HR
     simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
@@ -411,12 +411,12 @@ theorem wp_serveUpload (R : Qp → IProp GF) (C : UploadContract GF) (γ : GName
       | false => wp_auto; iframe; ipureintro; rfl
     obtain ⟨afterAll, count⟩ := spoken.waiting parsed
     wp_apply wp_respond
-      iprop(uploadInvAt config.words γ C ∗ ownUpload config.words γ (tcpConn GF c) rs ss ∗
+      iprop(V.inv ∗ V.own c rs ss ∗
         C.early ⟨tcpConn GF c, n⟩ { r with body := got } (v.onWire r.method))
       (fun _ => iprop(True)) c config.Log' e w dates true flushed r v valid
       (fun head body renders => by
         iintro %Φ ⟨#Hinv, Hc, Hearly⟩ HΦ
-        wp_apply wp_WriteParts_early config.words C γ c rs buf ss head body go!"" n told
+        wp_apply V.early c rs buf ss head body go!"" n told
           { r with body := got ++ later } { r with body := got } (v.onWire r.method) spoken.early
           afterAll count now ⟨rfl, List.prefix_append _ _⟩ renders $$ [$Hinv $Hc $Hearly]
           as %ok -
@@ -451,18 +451,18 @@ theorem wp_serveUpload (R : Qp → IProp GF) (C : UploadContract GF) (γ : GName
     wp_auto
     obtain ⟨Hmsg, Hnext⟩ := hx.1.message hx.2
     wp_apply wp_respond
-      iprop(uploadInvAt config.words γ C ∗ ownUpload config.words γ (tcpConn GF c) x.rs x.ss ∗
+      iprop(V.inv ∗ V.own c x.rs x.ss ∗
         C.progress ⟨tcpConn GF c, n⟩ { r with body := all } (v.onWire r.method) true)
-      (fun bytes => ownUpload config.words γ (tcpConn GF c) x.rs (x.ss ++ bytes))
+      (fun bytes => V.own c x.rs (x.ss ++ bytes))
       c config.Log' e w dates closing flushed r v valid
       (fun head body renders => by
-        have write := (Http1Conn.ofUpload config.words C γ).wp_WriteParts c x.rs x.buf x.ss [] head
+        have write := V.toHttp1Conn.wp_WriteParts c x.rs x.buf x.ss [] head
           body go!"" [] n x.told (.ok { r with body := all }) (v.onWire r.method) true
           (fun _ => rfl) hx.1.sent (by rw [List.append_nil]; exact renders) Hnext Hmsg
-        rw [Http1Conn.ofUpload_inv, show C.toStream.owed ⟨tcpConn GF c, n⟩ (v.onWire r.method) true
+        rw [show C.toStream.owed ⟨tcpConn GF c, n⟩ (v.onWire r.method) true
           (.ok { r with body := all }) = C.progress ⟨tcpConn GF c, n⟩ { r with body := all }
             (v.onWire r.method) true from rfl] at write
-        simp only [Http1Conn.ofUpload_own, List.append_nil] at write
+        simp only [List.append_nil] at write
         iintro %Φ ⟨#Hinv, Hc, Hprogress⟩ HΦ
         wp_apply write $$ [$Hinv $Hc $Hprogress] as %ok Hc
         iapply HΦ
@@ -500,27 +500,27 @@ theorem wp_serveUpload (R : Qp → IProp GF) (C : UploadContract GF) (γ : GName
     iframe
     ipureintro; exact hx.1.next hx.2 Hrenders
 
-/-- `serveUploadConn` serves a connection on which nothing has arrived, and closes it. -/
-theorem wp_serveUploadConn (R : Qp → IProp GF) (C : UploadContract GF) (γ : GName)
-    (config : Config) (γs : ServerNames) (s conn : Loc) (c : w64) (q : Qp) (h : GoInterfaceOk) :
+/-- `serveUploadRequests` serves the requests of a connection of HTTP/1.1 on which `first` has arrived, and on
+which nothing was sent. -/
+theorem wp_serveUploadRequests (R : Qp → IProp GF) (C : UploadContract GF) (config : Config)
+    (V : Http1Uploads config.words C) (γs : ServerNames) (s conn : Loc) (c : w64) (q : Qp)
+    (h : GoInterfaceOk) (reader : Loc) (first : Bytes) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
-        uploadInvAt config.words γ C ∗ isUploadHandler R C h ∗ isLog config.Log' ∗
+        V.inv ∗ isUploadHandler R C h ∗ isLog config.Log' ∗
         isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
-        ownUpload config.words γ (tcpConn GF c) [] [] }}
-      (App (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveUploadConn"))
-        (Val #conn)) (Val #(interface.ok h))) (Val #config))
-    {{ RET #(); (True : IProp GF) }} := by
-  wp_start as ⟨#Hinv, #Hhandler, #Hlog, #Hserver, Hstarted, HR, Hc⟩
+        V.own c first [] ∗ beforeHead config reader first ∗
+        pending config.words C.toStream (tcpConn GF c) first 0 }}
+      (App (App (App (App
+        (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveUploadRequests")) (Val #conn))
+        (Val #(interface.ok h))) (Val #config)) (Val #reader))
+    {{ RET #(); ownStarted γs conn c q ∗ R q }} := by
+  wp_start as ⟨#Hinv, #Hhandler, #Hlog, #Hserver, Hstarted, HR, Hc, Hreader, Hpending⟩
   unfold needMore complete
   ihave #Hnumber : isConn conn c $$ [Hstarted]
   · unfold ownStarted; icases Hstarted with ⟨#H, -⟩; iexact H
-  wp_apply wp_with_defer as %defer defer
-  have close := (Http1Conn.ofUpload config.words C γ).close c
-  rw [Http1Conn.ofUpload_inv] at close
   ihave #Hconn := Hnumber
   iunfold isConn at Hconn
   wp_auto
-  wp_apply wp_SetReadDeadline
   wp_apply wp_RemoteAddr as %addr -
   ihave Hdates : (ownDateCache dates_ptr : IProp GF) $$ [dates]
   · unfold ownDateCache
@@ -538,23 +538,20 @@ theorem wp_serveUploadConn (R : Qp → IProp GF) (C : UploadContract GF) (γ : G
   ihave #Hst : (isResponseStream st c dates_ptr : IProp GF) $$ []
   · unfold isResponseStream named; iframe #
   ihave Hcount := ownCount_intro $$ [$status $sent]
-  wp_apply wp_newReader_head as %reader Hreader
   ihave HI : (∃ (buf : Bytes) (n : Nat),
       "Hreader" ∷ beforeHead config reader buf ∗
-      "Hline" ∷ onLine config C γ c buf n false ∗
+      "Hline" ∷ onLine config C V c buf n false ∗
       "Hstream" ∷ ownAnyStream st dates_ptr ∗
       "Hstarted" ∷ ownStarted γs conn c q ∗
       "HR" ∷ R q : IProp GF)
-      $$ [Hreader Hc closing started lost Hcount Hdates Hstarted HR]
-  · iexists [], 0
+      $$ [Hreader Hc Hpending closing started lost Hcount Hdates Hstarted HR]
+  · iexists first, 0
     iframe
-    isplitl [Hc]
+    isplitl [Hc Hpending]
     · unfold onLine
-      iexists [], []
-      iframe Hc
-      isplitl
-      · iapply pending_more; exact parseRequest_nil
-      · ipureintro; exact Spoken.nil
+      iexists first, []
+      iframe Hc Hpending
+      ipureintro; exact Spoken.start _
     · unfold ownAnyStream ownResponseStream
       iexists false, false, false
       iframe
@@ -566,18 +563,17 @@ theorem wp_serveUploadConn (R : Qp → IProp GF) (C : UploadContract GF) (γ : G
     subst Hverdict
     wp_auto
     wp_apply wp_requestReader_isEmpty_head config $$ Hreader as %empty Hreader
-    wp_apply wp_server_read γs R iprop(uploadInvAt config.words γ C ∗ onLine config C γ c buf n false)
-      (fun d ok => if ok then onLine config C γ c (buf ++ d) n false
-        else onLine config C γ c buf n false) s conn c q empty
-      (wp_Read_onLine config C γ c _ buf n false Hmore) $$ [$Hserver $Hstarted $Hinv $Hline]
+    wp_apply wp_server_read γs R iprop(V.inv ∗ onLine config C V c buf n false)
+      (fun d ok => if ok then onLine config C V c (buf ++ d) n false
+        else onLine config C V c buf n false) s conn c q empty
+      (wp_Read_onLine config C V c _ buf n false Hmore) $$ [$Hserver $Hstarted $Hinv $Hline]
       as %d %ok ⟨Hstarted, Hread⟩
     cases ok with
     | false =>
       wp_auto
       wp_for_post
-      wp_apply wp_server_finish γs R (uploadInvAt config.words γ C) s conn c q close
-        $$ [$Hinv $Hserver $Hstarted $HR]
-      iapply HΦ; itrivial
+      iapply HΦ
+      iframe
     | true =>
       simp only [↓reduceIte]
       wp_auto
@@ -596,7 +592,7 @@ theorem wp_serveUploadConn (R : Qp → IProp GF) (C : UploadContract GF) (γ : G
     irename Hstarted => Hconnected
     iNamed Hstream
     wp_auto
-    wp_apply wp_refuse config C γ c config.Log' dates_ptr n why $$ [$Hinv $Hlog $Hdates Hline]
+    wp_apply wp_refuse config C V c config.Log' dates_ptr n why $$ [$Hinv $Hlog $Hdates Hline]
       as -
     · unfold uploadRefused
       iunfold onLine at Hline
@@ -605,9 +601,8 @@ theorem wp_serveUploadConn (R : Qp → IProp GF) (C : UploadContract GF) (γ : G
       iframe Hc
       ipureintro; exact ⟨spoken, Hbad⟩
     wp_for_post
-    wp_apply wp_server_finish γs R (uploadInvAt config.words γ C) s conn c q close
-      $$ [$Hinv $Hserver $Hconnected $HR]
-    iapply HΦ; itrivial
+    iapply HΦ
+    iframe
   -- the request is served, while its body arrives
   subst Hverdict
   icases inParts_head $$ Hparts with %head
@@ -618,7 +613,7 @@ theorem wp_serveUploadConn (R : Qp → IProp GF) (C : UploadContract GF) (γ : G
   iunfold ownRequest at Hr
   icases Hr with ⟨%reqFields, %oldAddr, Hr, HreqFields⟩
   wp_auto
-  wp_apply wp_serveUpload R C γ config γs s conn c q h reader st dates_ptr request r buf n noBody
+  wp_apply wp_serveUpload R C config V γs s conn c q h reader st dates_ptr request r buf n noBody
     HstNull $$ [$Hinv $Hhandler $Hlog $Hserver $Hnumber $Hst $Hstream Hr HreqFields $Hparts $Hline
       $HR] as %more ⟨HR, Hnext⟩
   · unfold ownRequest
@@ -628,9 +623,8 @@ theorem wp_serveUploadConn (R : Qp → IProp GF) (C : UploadContract GF) (γ : G
   | false =>
     wp_auto
     wp_for_post
-    wp_apply wp_server_finish γs R (uploadInvAt config.words γ C) s conn c q close
-      $$ [$Hinv $Hserver $Hstarted $HR]
-    iapply HΦ; itrivial
+    iapply HΦ
+    iframe
   | true =>
     simp only [↓reduceIte]
     icases Hnext with ⟨%rest, %next, Hstream, Hreader, Hline⟩
@@ -639,6 +633,31 @@ theorem wp_serveUploadConn (R : Qp → IProp GF) (C : UploadContract GF) (γ : G
     wp_for_post
     unfold named
     iframe
+
+/-- `serveUploadConn` serves a connection on which nothing has arrived, and closes it. -/
+theorem wp_serveUploadConn (R : Qp → IProp GF) (C : UploadContract GF) (config : Config)
+    (V : Http1Uploads config.words C) (γs : ServerNames) (s conn : Loc) (c : w64) (q : Qp) (h : GoInterfaceOk) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
+        V.inv ∗ isUploadHandler R C h ∗ isLog config.Log' ∗
+        isServer γs R s ∗ ownStarted γs conn c q ∗ R q ∗
+        V.own c [] [] }}
+      (App (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"serveUploadConn"))
+        (Val #conn)) (Val #(interface.ok h))) (Val #config))
+    {{ RET #(); (True : IProp GF) }} := by
+  wp_start as ⟨#Hinv, #Hhandler, #Hlog, #Hserver, Hstarted, HR, Hc⟩
+  ihave #Hnumber : isConn conn c $$ [Hstarted]
+  · unfold ownStarted; icases Hstarted with ⟨#H, -⟩; iexact H
+  wp_apply wp_with_defer as %defer defer
+  have close := V.close c
+  iunfold isConn at Hnumber
+  wp_auto
+  wp_apply wp_SetReadDeadline
+  wp_apply wp_newReader_head as %reader Hreader
+  wp_apply wp_serveUploadRequests R C config V γs s conn c q h reader []
+    $$ [$Hinv $Hhandler $Hlog $Hserver $Hstarted $HR $Hc $Hreader] as ⟨Hstarted, HR⟩
+  · iapply pending_more; exact parseRequest_nil
+  wp_apply wp_server_finish γs R V.inv s conn c q close $$ [$Hinv $Hserver $Hstarted $HR]
+  iapply HΦ; itrivial
 
 /-- `ServeUploads` keeps the contract, whatever the application, and returns when no handler runs. -/
 theorem wp_ServeUploads : ServeUploads.spec (GF := GF) := by
@@ -665,8 +684,10 @@ theorem wp_ServeUploads : ServeUploads.spec (GF := GF) := by
     wp_auto
     wp_apply wp_server_start γs R s c $$ [$Hserver $Hserving] as %conn %q ⟨Hserving, Hstarted, HR⟩
     wp_apply wp_fork $$ [Hc Hstarted HR]
-    · have serves := wp_serveUploadConn R C γ config.full γs s conn c q h
-      rw [show config.full.Log' = config.Log' from rfl] at serves
+    · have serves := wp_serveUploadConn R C config.full
+        (Http1Uploads.ofUpload config.full.words C γ) γs s conn c q h
+      rw [show config.full.Log' = config.Log' from rfl, Http1Uploads.ofUpload_inv,
+        Http1Uploads.ofUpload_own] at serves
       wp_apply serves $$ [$Hinv $Hh $Hlog $Hserver $Hstarted $HR $Hc]
       ipureintro; simp
     wp_for_post

@@ -198,6 +198,15 @@ def RequestState.method : RequestState → Bytes
   | .ended method => method
   | _ => []
 
+/-- The message is a request that has arrived. -/
+def RequestState.Served : RequestState → Prop
+  | .ended _ => True
+  | .started .. | .refused | .failed => False
+
+instance : (request : RequestState) → Decidable request.Served
+  | .ended _ => .isTrue trivial
+  | .started .. | .refused | .failed => .isFalse id
+
 /-- 8.1: how far the response of a stream is. -/
 inductive ResponseState where
   /-- The header section of the response has not left. -/
@@ -729,6 +738,18 @@ structure State.Answers (state : State Table) (stream : Nat) (method : Bytes) : 
     request.method = method
   heard : ¬ state.server.Ignores stream
 
+/-- 8.1: the client has made no error with its message on the stream: the server has refused the message
+before it ended, or the message is a request that has arrived. -/
+def State.Blameless (state : State Table) (stream : Nat) : Prop :=
+  stream ∈ state.client.early ∨
+    ∃ request, state.client.requests stream = some request ∧ request.Served
+
+instance (state : State Table) (stream : Nat) : Decidable (state.Blameless stream) := by
+  unfold State.Blameless
+  cases state.client.requests stream with
+  | none => exact decidable_of_iff (stream ∈ state.client.early) (by simp)
+  | some request => exact decidable_of_iff (stream ∈ state.client.early ∨ request.Served) (by simp)
+
 /-- The server may send 100 Continue on the stream. RFC 9110, 10.1.1: "Upon receiving an HTTP/1.1
 (or later) request that has a method, target URI, and complete header section that contains a
 100-continue expectation and an indication that request content will follow, an origin server MUST
@@ -869,9 +890,12 @@ inductive Sends : State hpack.Table → Piece → ServerSide hpack.Table → Lis
     response does not depend on any portion of the request that has not been sent and received. When
     this is true, a server MAY request that the client abort transmission of a request without error
     by sending a RST_STREAM with an error code of NO_ERROR after sending a complete response". So the
-    server says NO_ERROR only after a complete response to a message that it has refused before it
-    ended (`ClientSide.early`). A message that is malformed is an error of its stream, also if it got
-    a response (8.1.1): after that response NO_ERROR is not allowed.
+    server says NO_ERROR only after a complete response, and only if the client has made no error with
+    its message (`State.Blameless`): the server has refused it before it ended (`ClientSide.early`),
+    or it is a request. A message that is malformed is an error of its stream, also if it got a
+    response (8.1.1): after that response NO_ERROR is not allowed. If the request has arrived whole,
+    the client has nothing to stop any more. But a server that answers before it has read the end
+    cannot know that, and a server that answers a request that is arriving does (`Uploading`).
 
   Which of the other codes the server sends is not checked: see "Error codes" at the end of this
   file. -/
@@ -879,7 +903,7 @@ inductive Sends : State hpack.Table → Piece → ServerSide hpack.Table → Lis
       state.server.started = true → ¬ state.client.Idle stream →
       (code = ErrorCode.refusedStream.toNat → state.server.responses stream = .none) →
       (code = ErrorCode.noError.toNat →
-        stream ∈ state.client.early ∧ state.server.responses stream = .ended) →
+        state.Blameless stream ∧ state.server.responses stream = .ended) →
       Sends state (.frame (.rstStream stream code))
         { state.server with reset := stream :: state.server.reset } []
   /-- 6.7: "An endpoint MUST set this flag in PING responses", which have "an identical frame
@@ -921,7 +945,7 @@ def MaySend (state : State Table) (frame : Frame) : Prop :=
 
 A server learns of a frame of the client some time after its octets have arrived. These rules
 are about the octets, so they cannot ask of the server what it can only do once it has read the
-frame. In four places they allow more than the RFC:
+frame. In five places they allow more than the RFC:
 
 * 6.4: "After receiving a RST_STREAM on a stream, the receiver MUST NOT send additional frames for
   that stream". Here a request that has arrived may be answered, whatever arrives after it
@@ -942,6 +966,10 @@ frame. In four places they allow more than the RFC:
   have arrived while the server refused the stream. So these rules also let a server give a request to
   a handler and then say that it has not processed it. A client sends such a request again, whatever
   its method is, and it may be processed twice. The octets do not show whether a handler was called.
+* 8.1: "A server can send a complete response prior to the client sending an entire request", and may
+  then send RST_STREAM with NO_ERROR. Here it may do so also if the entire request has arrived
+  (`Sends.reset`, `State.Blameless`): the server may not have read the end when it answers. The client
+  then has the whole response, and has nothing left to send.
 
 A server can still do what the RFC says, once it has read the frame: it may always stop sending on
 a stream, reset it, or send GOAWAY and close the connection.
@@ -953,8 +981,8 @@ An error code is checked where a client acts on it:
 * REFUSED_STREAM in RST_STREAM, and the last stream of GOAWAY: the client may send the request
   again (8.7), so the server has not begun to answer it (`Sends.reset`, `Sends.goaway`).
 * NO_ERROR in RST_STREAM: the client stops sending a request, and takes the response for the answer
-  (8.1). So the server has refused the message before it ended, and has sent the whole response
-  (`Sends.reset`).
+  (8.1). So the client has made no error with the message, and the server has sent the whole
+  response (`Sends.reset`).
 
 The other codes name an error of the client, and a client does not act on which one it is. The
 rules do not check them: neither that the client has made the error that a RST_STREAM or GOAWAY

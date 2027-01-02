@@ -74,8 +74,10 @@ type ResponseWriter struct {
 	stream  *responseStream // where Flush sends parts of the response, or nil if it cannot
 	link    *h2Link         // the same on a connection of HTTP/2, for the request job
 	job     *h2Job
-	begun   bool // over HTTP/2: the header section of the response has left
-	lost    bool // over HTTP/2: Flush has returned false, and nothing more is sent of the response
+	// Over HTTP/2: begun says that the header section of the response has left, and lost that Flush has
+	// returned false, and nothing more is sent of the response. If Upload.Read has returned false, both are true.
+	begun bool
+	lost  bool
 }
 
 // WriteHeader sets the status. It is 200 if the handler does not call WriteHeader. The status

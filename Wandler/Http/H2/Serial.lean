@@ -36,10 +36,10 @@ inductive Progress where
   /-- The header section of the response to `request` has left, and the octets `rest` of its content
   have not. -/
   | sending (request : Except Refusal Request) (response : Response) (rest : Bytes)
-  /-- The whole response has left, and the server has not ended the stream on its side yet. It does
-  that at once: it forgets the stream if the client has ended it, and resets it otherwise (`finish`
+  /-- The whole response to `request` has left, and the server has not ended the stream on its side yet.
+  It does that at once: it forgets the stream if the client has ended it, and resets it otherwise (`finish`
   in `h2conn.go`). -/
-  | answered
+  | answered (request : Except Refusal Request)
   /-- The server has nothing more to do with the stream, but the client may still send frames on it,
   which the server ignores: it has reset the stream, or answered before the message ended. -/
   | discarding
@@ -114,8 +114,8 @@ def Progress.Agrees (state : State Table) (stream : Nat) : Progress → Prop
       ¬ state.server.Ignores stream ∧ rest ≠ [] ∧
       ∃ fields content, state.server.responses stream = .started fields content ∧
         IsResponse (RequestState.arrived request).method fields (content ++ rest) response
-  | .answered =>
-    (∃ request, state.client.requests stream = some request) ∧
+  | .answered request =>
+    state.client.requests stream = some (.arrived request) ∧
       state.server.responses stream = .ended
   | .discarding => ∃ request, state.client.requests stream = some request
 
@@ -135,6 +135,8 @@ structure Serial.AgreesWithout (state : State Table) (serial : Serial Table) : P
   started : state.client.started = serial.started
   decoder : state.client.decoder = serial.decoder
   last : state.client.lastStream = serial.last
+  /-- 3.4: the client opens no stream before its first SETTINGS frame. -/
+  first : serial.started = false → serial.last = 0
   greeted : state.server.started = true
   noGoaway : state.server.goaway = none
   reset : ∀ stream ∈ state.server.reset, stream ≤ serial.last
@@ -207,7 +209,7 @@ theorem Kept.Agrees.elsewhere {before after : State Table} {kept : Kept} {stream
     | handling request => exact ⟨progress.1, progress.2.1, heard progress.2.2⟩
     | streaming request soFar rest => exact ⟨progress.1, heard progress.2.1, progress.2.2⟩
     | sending request response rest => exact ⟨progress.1, heard progress.2.1, progress.2.2⟩
-    | answered => exact progress
+    | answered request => exact progress
     | discarding => exact progress
   early isEarly := same.early _ (agrees.early isEarly)
 
@@ -217,8 +219,7 @@ theorem Kept.Agrees.known {state : State Table} {kept : Kept} (agrees : kept.Agr
   have progress := agrees.progress
   generalize kept.progress = how at progress
   cases how with
-  | receiving | arrived | handling | streaming | sending => exact ⟨_, progress.1⟩
-  | answered => exact progress.1
+  | receiving | arrived | handling | streaming | sending | answered => exact ⟨_, progress.1⟩
   | discarding => exact progress
 
 theorem Kept.Agrees.ne_zero {state : State Table} {kept : Kept} (agrees : kept.Agrees state) :
@@ -232,6 +233,17 @@ theorem Serial.Agrees.stream_le {state : State Table} {serial : Serial Table}
     (agrees : serial.Agrees state) {kept : Kept} (mem : kept ∈ serial.streams) :
     kept.stream ≤ serial.last :=
   Nat.not_lt.1 (agrees.last ▸ (not_idle_iff.1 (agrees.streams kept mem).opened).2)
+
+/-- A server that keeps a stream has read the first SETTINGS frame of the client. -/
+theorem Serial.Agrees.isStarted {state : State Table} {serial : Serial Table}
+    (agrees : serial.Agrees state) {kept : Kept} (mem : kept ∈ serial.streams) :
+    serial.started = true := by
+  cases started : serial.started with
+  | true => rfl
+  | false =>
+    have below := agrees.stream_le mem
+    rw [agrees.first started] at below
+    exact absurd (Nat.le_zero.1 below) (agrees.streams kept mem).ne_zero
 
 /-- 6.5.3: the settings of the client bind the server as soon as it has read them. -/
 theorem Serial.AgreesWithout.peer {state : State Table} {serial : Serial Table}
@@ -435,6 +447,7 @@ theorem Serial.Agrees.settings {state : State hpack.Table} {serial : Serial hpac
     exact
       { agrees.toAgreesWithout with
         started := rfl
+        first := nofun
         acknowledged := by simp [agrees.acknowledged]
         initial := by simp
         maxFrame := by simp
@@ -704,7 +717,7 @@ def Progress.request : Progress → Option (Except Refusal Request)
 the response has begun, or the server has nothing more to do with the stream. 8.7: the server does
 not refuse such a stream (`Serial.Agrees.sendReset`). -/
 def Progress.Past : Progress → Prop
-  | .handling .. | .streaming .. | .sending .. | .answered | .discarding => True
+  | .handling .. | .streaming .. | .sending .. | .answered _ | .discarding => True
   | _ => False
 
 /-- 8.1: what the header section that opens a stream makes of it. -/
@@ -785,6 +798,7 @@ theorem Serial.Agrees.opens (unique : hpack.Unique) {state : State hpack.Table}
       { agrees.toAgreesWithout with
         decoder := rfl
         last := rfl
+        first := fun is => absurd (started.symm.trans is) (by decide)
         reset := fun other mem => Nat.le_trans (agrees.reset other mem) (Nat.le_of_lt isNew)
         continued := fun other mem =>
           Nat.le_trans (agrees.continued other mem) (Nat.le_of_lt isNew)
@@ -996,20 +1010,10 @@ theorem Serial.Agrees.pastSection (unique : hpack.Unique) {state : State hpack.T
     rw [progress.1]
     cases request <;>
       exact ⟨_, _, rfl, keeps _ (aboutStream_decoder _ _ _) rfl progress⟩
-  | answered =>
-    obtain ⟨⟨request, isRequest⟩, ended⟩ := progress
-    rw [isRequest]
-    cases request with
-    | started fields content =>
-      cases endStream with
-      | true =>
-        exact ⟨_, _, rfl, keeps _ (aboutStream_setRequest _ _ _ _) rfl
-          ⟨⟨_, requests_setRequest _ _ _⟩, ended⟩⟩
-      | false =>
-        exact ⟨_, _, rfl, keeps _ (aboutStream_setRequest _ _ _ _) rfl
-          ⟨⟨_, requests_setRequest _ _ _⟩, ended⟩⟩
-    | ended | refused | failed =>
-      exact ⟨_, _, rfl, keeps _ (aboutStream_decoder _ _ _) rfl ⟨⟨_, isRequest⟩, ended⟩⟩
+  | answered request =>
+    rw [progress.1]
+    cases request <;>
+      exact ⟨_, _, rfl, keeps _ (aboutStream_decoder _ _ _) rfl progress⟩
   | discarding =>
     obtain ⟨request, isRequest⟩ := progress
     rw [isRequest]
@@ -1069,23 +1073,10 @@ theorem Serial.Agrees.pastContent {state : State hpack.Table}
     rw [progress.1]
     cases request <;>
       exact ⟨_, _, rfl, keeps _ (aboutStream_takes _ _ _) rfl rfl progress⟩
-  | answered =>
-    obtain ⟨⟨request, isRequest⟩, ended⟩ := progress
-    rw [isRequest]
-    cases request with
-    | started fields content =>
-      dsimp only
-      split
-      · exact ⟨_, _, rfl, keeps _ (aboutStream_content _ _ _ _) rfl rfl
-          ⟨⟨_, requests_setRequest _ _ _⟩, ended⟩⟩
-      · split
-        · exact ⟨_, _, rfl, keeps _
-            (aboutStream_marked _ _ _ _ fun _ isEarly => List.mem_cons_of_mem _ isEarly) rfl rfl
-            ⟨⟨_, requests_setRequest _ _ _⟩, ended⟩⟩
-        · exact ⟨_, _, rfl, keeps _ (aboutStream_content _ _ _ _) rfl rfl
-            ⟨⟨_, requests_setRequest _ _ _⟩, ended⟩⟩
-    | ended | refused | failed =>
-      exact ⟨_, _, rfl, keeps _ (aboutStream_takes _ _ _) rfl rfl ⟨⟨_, isRequest⟩, ended⟩⟩
+  | answered request =>
+    rw [progress.1]
+    cases request <;>
+      exact ⟨_, _, rfl, keeps _ (aboutStream_takes _ _ _) rfl rfl progress⟩
   | discarding =>
     obtain ⟨request, isRequest⟩ := progress
     rw [isRequest]
