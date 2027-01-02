@@ -320,7 +320,7 @@ theorem Http1Uploads.ofUpload_own (c : w64) (rs ss : Bytes) :
 
 /-- For the connections of `ServeAllUploads` on which the clients speak HTTP/1.1. -/
 def Http1Uploads.ofAll (limits : Limits) (hpack : H2.Compression) (C : UploadAllContract GF)
-    (γ : GName) (unique : hpack.Unique) : Http1Uploads limits C.toUpload :=
+    (γ : UploadNames) (unique : hpack.Unique) : Http1Uploads limits C.toUpload :=
   .ofSteps (.ofAll limits hpack C γ unique)
 
 end github_com.iasakura.wandler

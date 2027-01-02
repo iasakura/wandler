@@ -192,6 +192,105 @@ theorem UploadAllContract.after_end (C : UploadAllContract GF) (uploads : List U
   cases List.append_cancel_left same
   iexact HC
 
+/-- The event is that a request is complete, and its owner knows it from now on. -/
+def completes (γ : UploadNames) : UploadEvent → IProp GF
+  | .stream (.whole (.req i r)) => isComplete γ i r
+  | _ => iprop(True)
+
+/-- What the owner of a connection gets for an event that its client adds: for a request that is
+complete, `queued`, and that it is complete. -/
+def UploadAllContract.brings (C : UploadAllContract GF) (γ : UploadNames) (e : UploadEvent) :
+    IProp GF :=
+  iprop(C.arrival e ∗ completes γ e)
+
+omit [HasExt tcpExt] in
+theorem ownComplete_more (γ : UploadNames) (uploads more : List UploadEvent) :
+    ownComplete (GF := GF) γ uploads ⊢ ownComplete γ (uploads ++ more) := by
+  unfold ownComplete
+  iintro ⟨%complete, Hauth, %known⟩
+  iexists complete
+  iframe Hauth
+  ipureintro
+  intro i r found
+  rw [streamIn_append, wholeOf_append]
+  exact List.mem_append_left _ (known i r found)
+
+omit [HasExt tcpExt] in
+/-- New complete requests get into the table. -/
+theorem complete_arrive (γ : UploadNames) (new : List UploadEvent) :
+    ∀ uploads : List UploadEvent, Wf (wholeOf (streamIn uploads)) → MayArriveAll uploads new →
+      (⊢ ownComplete (GF := GF) γ uploads ={⊤ ∖ ↑httpN}=∗
+        ownComplete γ (uploads ++ new) ∗ [∗list] _k ↦ e ∈ new, completes γ e) := by
+  induction new with
+  | nil =>
+    intro uploads _ _
+    rw [List.append_nil]
+    iintro H
+    imodintro
+    iframe H
+    iapply BigSepL.bigSepL_nil.2
+    itrivial
+  | cons e new ih =>
+    intro uploads wf arrive
+    obtain ⟨first, rest⟩ := arrive
+    have quiet : completes (GF := GF) γ e = iprop(True) →
+        (⊢ ownComplete (GF := GF) γ uploads ={⊤ ∖ ↑httpN}=∗
+          ownComplete γ (uploads ++ [e]) ∗ completes γ e) := by
+      intro nothing
+      rw [nothing]
+      iintro H
+      imodintro
+      isplitl
+      · iapply ownComplete_more γ uploads [e] $$ H
+      · itrivial
+    have one : Wf (wholeOf (streamIn (uploads ++ [e]))) ∧
+        (⊢ ownComplete (GF := GF) γ uploads ={⊤ ∖ ↑httpN}=∗
+          ownComplete γ (uploads ++ [e]) ∗ completes γ e) := by
+      unfold MayArrive at first
+      split at first
+      · next i r =>
+        refine ⟨by
+          rw [streamIn_append, wholeOf_append]
+          exact (wf_snoc _ _).2 ⟨wf, first.1⟩, ?_⟩
+        unfold ownComplete
+        iintro ⟨%complete, Hauth, %known⟩
+        have new : complete.lookup i = none := by
+          cases found : complete.lookup i with
+          | none => rfl
+          | some r' => exact absurd (.inl ⟨r', known i r' found⟩) first.1
+        imod Perennial.ghost_map_insert_persist i r new $$ Hauth with ⟨Hauth, Hi⟩
+        imodintro
+        isplitl [Hauth]
+        · iexists complete.insert i r
+          iframe Hauth
+          ipureintro
+          intro j r' found
+          rw [streamIn_append, wholeOf_append]
+          rw [GMap.lookup_insert_eq_iff] at found
+          split at found
+          · next same =>
+            cases same; cases found
+            exact List.mem_append_right _ (by simp [streamIn, wholeOf])
+          · exact List.mem_append_left _ (known j r' found)
+        · unfold completes isComplete
+          iexact Hi
+      · refine ⟨by rw [streamIn_append, wholeOf_append]; simpa [streamIn, wholeOf] using wf,
+          quiet rfl⟩
+      · refine ⟨by
+          rw [streamIn_append, wholeOf_append]
+          exact (wf_snoc _ _).2 ⟨wf, first⟩, quiet rfl⟩
+      · exact first.elim
+    obtain ⟨wf', now⟩ := one
+    have later := ih (uploads ++ [e]) wf' rest
+    rw [List.append_cons]
+    iintro H
+    imod now $$ H with ⟨H, He⟩
+    imod later $$ H with ⟨H, Hnew⟩
+    imodintro
+    iframe H
+    iapply BigSepL.bigSepL_cons.2
+    iframe He Hnew
+
 omit [HasExt tcpExt] in
 /-- `inv_leave` for this contract: the next parts of the response to a complete message leave. -/
 theorem uploads_leave (C : UploadAllContract GF) {uploads : List UploadEvent}
@@ -262,18 +361,18 @@ theorem uploads_leaveEarly (C : UploadAllContract GF) {i : ReqId} {seen r : Requ
 
 /-! ## A connection of any version -/
 
-variable (limits : Limits) (hpack : H2.Compression) (C : UploadAllContract GF) (γ : GName)
+variable (limits : Limits) (hpack : H2.Compression) (C : UploadAllContract GF) (γ : UploadNames)
 
 /-- Accepting a connection: whoever accepts it owns it. If it fails, nothing happens. -/
 theorem uploadAll_accept :
     ⊢ uploadInvAllAt limits hpack γ C ={⊤,∅}=∗ ∃ h, tcpHist h ∗
       ((tcpHist h ={∅,⊤}=∗ True) ∧
        (∀ c, ⌜Fresh h c⌝ -∗ tcpHist (h ++ [.accept c]) ={∅,⊤}=∗
-         ownOctets (GF := GF) γ c [])) := by
+         ownOctets (GF := GF) γ.conns c [])) := by
   unfold uploadInvAllAt uploadStateAll
   iintro #Hinv
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >Hcomplete, >%Hwf, HC⟩, Hclose⟩
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hmask
   iexists h
@@ -281,10 +380,10 @@ theorem uploadAll_accept :
   isplit
   · iintro Hh
     imod Hmask
-    imod Hclose $$ [Hh HM HC] with -
+    imod Hclose $$ [Hh HM Hcomplete HC] with -
     · inext
       iexists h, M
-      iframe Hh HM HC
+      iframe Hh HM Hcomplete HC
       ipureintro; exact ⟨Ht, Hwf⟩
     imodintro
     itrivial
@@ -295,12 +394,12 @@ theorem uploadAll_accept :
     · exact absurd Hc h1
   imod Hmask
   imod Perennial.ghost_map_insert c ([] : List NetEvent) hM $$ HM with ⟨HM, Hc⟩
-  imod Hclose $$ [Hh HM HC] with -
+  imod Hclose $$ [Hh HM Hcomplete HC] with -
   · inext
     iexists h ++ [.accept c], M.insert c []
     iframe Hh HM
     rw [uploadsAllOf_accept]
-    iframe HC
+    iframe Hcomplete HC
     ipureintro
     refine ⟨fun c' => ?_, Hwf⟩
     have inserted : (M.insert c ([] : List NetEvent)).lookup c' =
@@ -321,14 +420,14 @@ theorem uploadAll_recv (c : Conn) (own : List NetEvent)
     (arrive : ∀ (h : List NetEvent) (d : Bytes), octetsOn c h = own →
       Wf (wholeOf (streamIn (uploadsAllOf limits hpack h))) →
       MayArriveAll (uploadsAllOf limits hpack h) (versionUploadsAt limits hpack own (.recv c d))) :
-    ⊢ uploadInvAllAt limits hpack γ C -∗ ownOctets γ c own ={⊤,∅}=∗ ∃ h, tcpHist h ∗
-      ((tcpHist h ={∅,⊤}=∗ ownOctets γ c own) ∧
-       (∀ d, £ 1 -∗ tcpHist (h ++ [.recv c d]) ={∅,⊤}=∗ ownOctets γ c (own ++ [.recv c d]) ∗
-         [∗list] _k ↦ e ∈ versionUploadsAt limits hpack own (.recv c d), C.arrival e)) := by
+    ⊢ uploadInvAllAt limits hpack γ C -∗ ownOctets γ.conns c own ={⊤,∅}=∗ ∃ h, tcpHist h ∗
+      ((tcpHist h ={∅,⊤}=∗ ownOctets γ.conns c own) ∧
+       (∀ d, £ 1 -∗ tcpHist (h ++ [.recv c d]) ={∅,⊤}=∗ ownOctets γ.conns c (own ++ [.recv c d]) ∗
+         [∗list] _k ↦ e ∈ versionUploadsAt limits hpack own (.recv c d), C.brings γ e)) := by
   unfold uploadInvAllAt uploadStateAll ownOctets
   iintro #Hinv Hc
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >Hcomplete, >%Hwf, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
   have hown := Ht.owned HM
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
@@ -338,10 +437,10 @@ theorem uploadAll_recv (c : Conn) (own : List NetEvent)
   isplit
   · iintro Hh
     imod Hmask
-    imod Hclose $$ [Hh HM HC] with -
+    imod Hclose $$ [Hh HM Hcomplete HC] with -
     · inext
       iexists h, M
-      iframe Hh HM HC
+      iframe Hh HM Hcomplete HC
       ipureintro; exact ⟨Ht, Hwf⟩
     imodintro
     iexact Hc
@@ -353,19 +452,23 @@ theorem uploadAll_recv (c : Conn) (own : List NetEvent)
       rw [uploadsAllOf_snoc, show (NetEvent.recv c d).conn = c from rfl, hown]
     obtain ⟨Hwf', step⟩ := uploads_arrive C _ _ Hwf (arrive h d hown Hwf)
     imod step $$ HC with ⟨HC, Hgiven⟩
+    imod complete_arrive γ _ _ Hwf (arrive h d hown Hwf) $$ Hcomplete with ⟨Hcomplete, Hnew⟩
     imod Perennial.ghost_map_update (own ++ [.recv c d] : List NetEvent) $$ HM Hc with ⟨HM, Hc⟩
-    imod Hclose $$ [Hh HM HC] with -
+    imod Hclose $$ [Hh HM Hcomplete HC] with -
     · inext
       iexists h ++ [.recv c d], M.insert c (own ++ [.recv c d])
       iframe Hh HM
       rw [added]
-      iframe HC
+      iframe Hcomplete HC
       ipureintro
       refine ⟨?_, Hwf'⟩
       have tracks := Ht.octets (e := .recv c d) (by simp [NetEvent.carries, NetEvent.conn])
       rwa [show (NetEvent.recv c d).conn = c from rfl, hown] at tracks
     imodintro
-    iframe Hc Hgiven
+    iframe Hc
+    unfold UploadAllContract.brings
+    iapply BigSepL.bigSepL_sep_eqv.2
+    iframe Hgiven Hnew
 
 /-- An update of the application's invariant that is not a step of the network, by the owner of `c`. The
 later credit comes from any step of the code. -/
@@ -374,23 +477,74 @@ theorem uploadAll_look (c : Conn) (own : List NetEvent) (P Q : IProp GF)
       Wf (wholeOf (streamIn (uploadsAllOf limits hpack h))) →
       ⊢ C.inv (uploadsAllOf limits hpack h) -∗ P ={⊤ ∖ ↑httpN}=∗
         C.inv (uploadsAllOf limits hpack h) ∗ Q) :
-    ⊢ uploadInvAllAt limits hpack γ C -∗ ownOctets γ c own -∗ P -∗ £ 1 ={⊤}=∗
-      ownOctets γ c own ∗ Q := by
+    ⊢ uploadInvAllAt limits hpack γ C -∗ ownOctets γ.conns c own -∗ P -∗ £ 1 ={⊤}=∗
+      ownOctets γ.conns c own ∗ Q := by
   unfold uploadInvAllAt uploadStateAll ownOctets
   iintro #Hinv Hc HP Hlc
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >Hcomplete, >%Hwf, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
   have hown := Ht.owned HM
   imod lc_fupd_elim_later $$ Hlc HC with HC
   imod look h hown Hwf $$ HC HP with ⟨HC, HQ⟩
-  imod Hclose $$ [Hh HM HC] with -
+  imod Hclose $$ [Hh HM Hcomplete HC] with -
   · inext
     iexists h, M
-    iframe Hh HM HC
+    iframe Hh HM Hcomplete HC
     ipureintro; exact ⟨Ht, Hwf⟩
   imodintro
   iframe Hc HQ
+
+/-- An update of the application's invariant about a request that is complete. The connection is not
+needed, so its handler can do this. -/
+theorem uploadAll_complete (i : ReqId) (r : Request) (P Q : IProp GF)
+    (look : ∀ uploads : List UploadEvent, Wf (wholeOf (streamIn uploads)) →
+      .req i r ∈ wholeOf (streamIn uploads) →
+      ⊢ C.inv uploads -∗ P ={⊤ ∖ ↑httpN}=∗ C.inv uploads ∗ Q) :
+    ⊢ uploadInvAllAt limits hpack γ C -∗ isComplete γ i r -∗ P -∗ £ 1 ={⊤}=∗ Q := by
+  unfold uploadInvAllAt uploadStateAll isComplete
+  iintro #Hinv #Hi HP Hlc
+  imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >Hcomplete, >%Hwf, HC⟩, Hclose⟩
+  iunfold ownComplete at Hcomplete
+  icases Hcomplete with ⟨%complete, Hauth, %known⟩
+  icases Perennial.ghost_map_lookup $$ Hauth Hi with %found
+  imod lc_fupd_elim_later $$ Hlc HC with HC
+  imod look _ Hwf (known i r found) $$ HC HP with ⟨HC, HQ⟩
+  imod Hclose $$ [Hh HM Hauth HC] with -
+  · inext
+    iexists h, M
+    iframe Hh HM HC
+    unfold ownComplete
+    isplitr
+    · ipureintro; exact Ht
+    isplitl
+    · iexists complete
+      iframe Hauth
+      ipureintro; exact known
+    · ipureintro; exact Hwf
+  imodintro
+  iexact HQ
+
+/-- The handler has read the whole body of `i`. -/
+theorem uploadAll_turn (i : ReqId) (r : Request) :
+    ⊢ uploadInvAllAt limits hpack γ C -∗ isComplete γ i r -∗ C.queued i r -∗ £ 1 ={⊤}=∗
+      C.pre i r :=
+  uploadAll_complete limits hpack C γ i r (C.queued i r) (C.pre i r)
+    fun uploads wf mem => C.on_turn uploads i r wf mem
+
+/-- The handler has answered `i` when it had read `seen` of it, and it is complete. -/
+theorem uploadAll_decided (i : ReqId) (r seen : Request) (response : Response)
+    (begins : seen.Begins r) :
+    ⊢ uploadInvAllAt limits hpack γ C -∗ isComplete γ i r -∗ C.queued i r -∗
+      C.early i seen response -∗ £ 1 ={⊤}=∗ C.progress i r response true := by
+  iintro #Hinv #Hi Hq He Hlc
+  iapply uploadAll_complete limits hpack C γ i r iprop(C.queued i r ∗ C.early i seen response)
+    (C.progress i r response true) (fun uploads wf mem => by
+      iintro HC ⟨Hq, He⟩
+      iapply C.on_decided uploads i seen r response wf mem begins $$ HC Hq He)
+    $$ Hinv Hi [Hq He] Hlc
+  iframe Hq He
 
 /-- Closing a connection changes nothing that the framework tracks. Its owner is not needed. -/
 theorem uploadAll_close (c : Conn) :
@@ -399,7 +553,7 @@ theorem uploadAll_close (c : Conn) :
   unfold uploadInvAllAt uploadStateAll
   iintro #Hinv
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >Hcomplete, >%Hwf, HC⟩, Hclose⟩
   iapply fupd_mask_intro Std.LawfulSet.empty_subset
   iintro Hmask
   iexists h
@@ -410,20 +564,20 @@ theorem uploadAll_close (c : Conn) :
   · rw [ite_eq_left ho]
     have Ht' : TracksAll M (h ++ [.close c]) :=
       Ht.noOctets (e := .close c) (fun fresh => fresh _ ho.1 rfl) (fun _ => rfl)
-    imod Hclose $$ [Hh HM HC] with -
+    imod Hclose $$ [Hh HM Hcomplete HC] with -
     · inext
       iexists h ++ [.close c], M
       iframe Hh HM
       rw [uploadsAllOf_close]
-      iframe HC
+      iframe Hcomplete HC
       ipureintro; exact ⟨Ht', Hwf⟩
     imodintro
     itrivial
   · rw [ite_eq_right ho]
-    imod Hclose $$ [Hh HM HC] with -
+    imod Hclose $$ [Hh HM Hcomplete HC] with -
     · inext
       iexists h, M
-      iframe Hh HM HC
+      iframe Hh HM Hcomplete HC
       ipureintro; exact ⟨Ht, Hwf⟩
     imodintro
     itrivial
@@ -435,13 +589,13 @@ theorem uploadAll_send (c : Conn) (own : List NetEvent) (d : Bytes) (P Q : IProp
       Wf (wholeOf (streamIn (uploadsAllOf limits hpack (h ++ [.send c d])))) ∧
         (⊢ C.inv (uploadsAllOf limits hpack h) -∗ P ={⊤ ∖ ↑httpN}=∗
           C.inv (uploadsAllOf limits hpack (h ++ [.send c d])) ∗ Q)) :
-    ⊢ uploadInvAllAt limits hpack γ C -∗ ownOctets γ c own -∗ P -∗ £ 1 ={⊤,∅}=∗
+    ⊢ uploadInvAllAt limits hpack γ C -∗ ownOctets γ.conns c own -∗ P -∗ £ 1 ={⊤,∅}=∗
       ∃ h, tcpHist h ∗ (tcpHist (h ++ [.send c d]) ={∅,⊤}=∗
-        ownOctets γ c (own ++ [.send c d]) ∗ Q) := by
+        ownOctets γ.conns c (own ++ [.send c d]) ∗ Q) := by
   unfold uploadInvAllAt uploadStateAll ownOctets
   iintro #Hinv Hc HP Hlc
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >%Hwf, HC⟩, Hclose⟩
+    with ⟨⟨%h, %M, >Hh, >HM, >%Ht, >Hcomplete, >%Hwf, HC⟩, Hclose⟩
   icases Perennial.ghost_map_lookup $$ HM Hc with %HM
   have hown : octetsOn c h = own := Ht.owned HM
   have Ht' : TracksAll (M.insert c (own ++ [.send c d])) (h ++ [.send c d]) := by
@@ -457,10 +611,13 @@ theorem uploadAll_send (c : Conn) (own : List NetEvent) (d : Bytes) (P Q : IProp
   imod Perennial.ghost_map_update (own ++ [.send c d] : List NetEvent) $$ HM Hc with ⟨HM, Hc⟩
   imod lc_fupd_elim_later $$ Hlc HC with HC
   imod step $$ HC HP with ⟨HC, HQ⟩
-  imod Hclose $$ [Hh HM HC] with -
+  ihave Hcomplete := ownComplete_more γ _
+    (versionUploadsAt limits hpack (octetsOn (NetEvent.send c d).conn h) (.send c d)) $$ Hcomplete
+  rw [← uploadsAllOf_snoc]
+  imod Hclose $$ [Hh HM Hcomplete HC] with -
   · inext
     iexists h ++ [.send c d], M.insert c (own ++ [.send c d])
-    iframe Hh HM HC
+    iframe Hh HM Hcomplete HC
     ipureintro; exact ⟨Ht', Hwf'⟩
   imodintro
   iframe Hc HQ

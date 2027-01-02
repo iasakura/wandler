@@ -99,12 +99,12 @@ def UploadSteps.ofUpload (limits : Limits) (C : UploadContract GF) (γ : GName) 
 
 /-! ## A connection of HTTP/1.1 of a server of both versions -/
 
-variable (limits : Limits) (hpack : H2.Compression) (C : UploadAllContract GF) (γ : GName)
+variable (limits : Limits) (hpack : H2.Compression) (C : UploadAllContract GF) (γ : UploadNames)
 
 /-- The owner of a connection on which the client speaks HTTP/1.1. `own` are the network events on it,
 and `own₀` are those without the pieces of early answers. -/
 def ownHttp1With (answers : Bytes → Bytes → Prop) (c : Conn) (rs ss : Bytes) : IProp GF :=
-  iprop(∃ own own₀, ownOctets γ c own ∗ ⌜received c own = rs ∧ sent c own = ss ∧
+  iprop(∃ own own₀, ownOctets γ.conns c own ∗ ⌜received c own = rs ∧ sent c own = ss ∧
     versionOf rs = .http1 ∧ Settled limits own own₀ ∧ answers rs ss⌝)
 
 /-- The server has answered only complete requests. -/
@@ -152,12 +152,12 @@ theorem http1_mayRespond (unique : hpack.Unique) {h own own₀ : List NetEvent} 
 omit [HasExt tcpExt] in
 /-- What a client adds on a connection of HTTP/1.1 gives `queued` for each new request. -/
 theorem uploads_given (c : Conn) (own : List NetEvent) (d : Bytes) :
-    ([∗list] _k ↦ e ∈ uploadsAt limits own (.recv c d), C.arrival e) ⊢
+    ([∗list] _k ↦ e ∈ uploadsAt limits own (.recv c d), C.brings γ e) ⊢
       [∗list] k ↦ m ∈ newRequests limits (received c own) d,
         C.toUpload.toStream.given ⟨c, (requests limits (received c own)).length + k⟩ m := by
   have same : ∀ (new : List (Except Refusal Request)) (n : Nat),
       ([∗list] _k ↦ e ∈ (new.mapIdx fun k m => inEvent c (n + k) m).map fun e =>
-        UploadEvent.stream (.whole e), C.arrival e) ⊢
+        UploadEvent.stream (.whole e), C.brings γ e) ⊢
       [∗list] k ↦ m ∈ new, C.toUpload.toStream.given ⟨c, n + k⟩ m := by
     intro new
     induction new with
@@ -173,6 +173,8 @@ theorem uploads_given (c : Conn) (own : List NetEvent) (d : Bytes) :
       simp only [Nat.add_right_comm n 1, Nat.add_assoc] at next
       iintro H
       icases BigSepL.bigSepL_cons.1 $$ H with ⟨Hm, H⟩
+      iunfold UploadAllContract.brings at Hm
+      icases Hm with ⟨Hm, -⟩
       iapply BigSepL.bigSepL_cons.2
       isplitl [Hm]
       · rw [Nat.add_zero]
@@ -240,7 +242,7 @@ theorem http1_recv (c : Conn) (rs ss : Bytes) :
       exact ⟨by simp [received_append, received], by simp [sent_append, sent],
         versionOf_http1 d version, settled.recv all d, by
           show none ∉ _; rw [responses_recv d all]; exact all⟩
-    · iapply uploads_given limits C c own d $$ Hgiven
+    · iapply uploads_given limits C γ c own d $$ Hgiven
 
 theorem http1_sendComplete (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
     (m : Except Refusal Request) (v : Response) (ended : Bool) (last : b = [] → ended = true)

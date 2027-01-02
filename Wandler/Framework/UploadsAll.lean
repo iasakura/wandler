@@ -11,6 +11,7 @@ module
 
 public import Wandler.Framework.All
 public import Wandler.Framework.Uploads
+public import Wandler.Framework.Countable
 public import Wandler.Http.VersionsUploadsKnown
 
 @[expose] public section
@@ -112,18 +113,40 @@ def UploadAllContract.toUpload (C : UploadAllContract GF) : UploadContract GF wh
 
 /-! ## The invariant -/
 
+/-- The names of the ghost maps of a server: `conns` says what each connection has received and sent, and
+`requests` has the requests that are complete. -/
+structure UploadNames where
+  conns : GName
+  requests : GName
+
+/-- The request `i` is complete, and it is `r`. This stays true. -/
+def isComplete (γ : UploadNames) (i : ReqId) (r : Request) : IProp GF :=
+  ghostMapElem γ.requests i .discard r
+
+instance isComplete_persistent (γ : UploadNames) (i : ReqId) (r : Request) :
+    Persistent (isComplete (GF := GF) γ i r) := by unfold isComplete; infer_instance
+
+/-- The complete requests of the history `uploads` that have an owner. -/
+def ownComplete (γ : UploadNames) (uploads : List UploadEvent) : IProp GF :=
+  iprop(∃ complete : GMap ReqId Request, ghostMapAuth γ.requests 1 complete ∗
+    ⌜∀ i r, complete.lookup i = some r → .req i r ∈ wholeOf (streamIn uploads)⌝)
+
+instance ownComplete_timeless (γ : UploadNames) (uploads : List UploadEvent) :
+    Timeless (ownComplete (GF := GF) γ uploads) := by unfold ownComplete; infer_instance
+
 /-- What the invariant holds: the application accepts the history with arriving requests, in which
 the responses to complete requests are right, and every connection has an owner. The history is that
 of a server with the limits `limits` whose connections speak HTTP/1.1 or HTTP/2 with the header
 compression `hpack`. -/
-def uploadStateAll (limits : Limits) (hpack : H2.Compression) (γ : GName)
+def uploadStateAll (limits : Limits) (hpack : H2.Compression) (γ : UploadNames)
     (C : UploadAllContract GF) : IProp GF :=
   iprop(∃ (h : List NetEvent) (M : GMap Conn (List NetEvent)),
-    tcpHist h ∗ ghostMapAuth γ 1 M ∗ ⌜TracksAll M h⌝ ∗
+    tcpHist h ∗ ghostMapAuth γ.conns 1 M ∗ ⌜TracksAll M h⌝ ∗
+      ownComplete γ (uploadsAllOf limits hpack h) ∗
       ⌜Wf (wholeOf (streamIn (uploadsAllOf limits hpack h)))⌝ ∗
       C.inv (uploadsAllOf limits hpack h))
 
-def uploadInvAllAt (limits : Limits) (hpack : H2.Compression) (γ : GName)
+def uploadInvAllAt (limits : Limits) (hpack : H2.Compression) (γ : UploadNames)
     (C : UploadAllContract GF) : IProp GF :=
   inv httpN (uploadStateAll limits hpack γ C)
 
@@ -132,7 +155,7 @@ arrive, and whose connections speak HTTP/1.1 or HTTP/2 with HPACK. -/
 def uploadInvAll (limits : Limits) (C : UploadAllContract GF) : IProp GF :=
   iprop(∃ γ, uploadInvAllAt limits H2.hpack γ C)
 
-instance uploadInvAllAt_persistent (limits : Limits) (hpack : H2.Compression) (γ : GName)
+instance uploadInvAllAt_persistent (limits : Limits) (hpack : H2.Compression) (γ : UploadNames)
     (C : UploadAllContract GF) : Persistent (uploadInvAllAt limits hpack γ C) := by
   unfold uploadInvAllAt; infer_instance
 
@@ -144,9 +167,10 @@ instance uploadInvAll_persistent (limits : Limits) (C : UploadAllContract GF) :
 theorem uploadInvAll_alloc (limits : Limits) (C : UploadAllContract GF) :
     ⊢ tcpHist (GF := GF) [] -∗ C.inv [] ={⊤}=∗ uploadInvAll limits C := by
   iintro Hh HC
-  imod ghost_map_alloc_empty (GF := GF) (K := Conn) (V := List NetEvent) with ⟨%γ, HM⟩
+  imod ghost_map_alloc_empty (GF := GF) (K := Conn) (V := List NetEvent) with ⟨%conns, HM⟩
+  imod ghost_map_alloc_empty (GF := GF) (K := ReqId) (V := Request) with ⟨%requests, Hcomplete⟩
   unfold uploadInvAll
-  iexists γ
+  iexists ⟨conns, requests⟩
   unfold uploadInvAllAt uploadStateAll
   iapply inv_alloc
   inext
@@ -154,8 +178,15 @@ theorem uploadInvAll_alloc (limits : Limits) (C : UploadAllContract GF) :
   iframe Hh HM
   rw [show uploadsAllOf limits H2.hpack [] = [] from rfl]
   iframe HC
+  unfold ownComplete
+  isplitr
+  · ipureintro; exact fun c => .inl ⟨by simp [Fresh], rfl⟩
+  isplitl
+  · iexists ∅
+    iframe Hcomplete
+    ipureintro; exact fun _ _ found => by cases found
   ipureintro
-  exact ⟨fun c => .inl ⟨by simp [Fresh], rfl⟩, trivial⟩
+  exact trivial
 
 /-- What the invariant is for: `uploadInv_good`, for a server of both versions. At any moment of any
 run, the history `h` of the network has every property `Good` that can be had from the application's
@@ -171,7 +202,7 @@ theorem uploadInvAll_good (limits : Limits) (C : UploadAllContract GF)
   unfold uploadInvAll uploadInvAllAt uploadStateAll
   iintro ⟨%γ, #Hinv⟩ Hgood Hnet
   imod inv_acc (E := ⊤) (N := httpN) (fun _ _ => CoPset.mem_full) $$ Hinv
-    with ⟨⟨%h', %M, >Hh, -, -, >%Hwf, HC⟩, -⟩
+    with ⟨⟨%h', %M, >Hh, -, -, -, >%Hwf, HC⟩, -⟩
   icases tcpHalf_agree _ _ _ $$ Hnet Hh with %Heq
   subst Heq
   imod Hgood $$ HC with %Hgood
