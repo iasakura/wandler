@@ -532,6 +532,280 @@ theorem wp_total (w : Loc) :
     · rw [List.getLast?_append, List.getLast?_eq_getElem?, full, isLast]; rfl
     · rw [List.length_append, full]; exact isWhole store same
 
+/-! ## Transfers -/
+
+/-- What the program has read of the account `name` is what it has after the transfers `done`. -/
+def Says (done : Ledger.Done) (name : Ledger.AccountName) (read : account) : Prop :=
+  match Ledger.balance accounts done name with
+  | none => read.found' = false
+  | some has => read.found' = true ∧ (uint.nat read.balance' : Int) = has ∧
+      uint.nat read.entries' = (Ledger.entries done name).length
+
+/-- `lock` reads an account. If the transaction commits, the account still has what was read. -/
+theorem wp_lock (t : w64) (name : GoString) (txn : KvTxn) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger ∗
+        inDatabase accounts names ∗ (app accounts).isApp names ∗ kvTxn t txn }}
+      (App (App (Val (@! lock)) (Val #t)) (Val #name))
+    {{ (read : account) (txn' : KvTxn), RET #read; kvTxn t txn' ∗
+        ⌜txn'.writes = txn.writes ∧ ∀ store done, Ledger.Stores accounts store done →
+          txn'.Current store → txn.Current store ∧ Says accounts done name read⌝ }} := by
+  wp_start as ⟨#Hdb, #Happ, Ht⟩
+  wp_auto
+  wp_apply kv.wp_GetForUpdate (app accounts) names (Ledger.Stores accounts) t _ name txn
+    $$ [$Hdb $Happ $Ht] as %seen Ht
+  wp_apply wp_accountIn as %has %count %read
+  iapply HΦ $$ %(account.mk has count seen.join.isSome)
+  iframe
+  ipureintro
+  refine ⟨rfl, fun store done stores isCurrent => ?_⟩
+  obtain ⟨current, rfl⟩ := (KvTxn.current_read _ _ _ _).1 isCurrent
+  refine ⟨current, ?_⟩
+  unfold Says
+  cases row : store !! (ascii "accounts", name) with
+  | none => 
+    rw [stores.account_none.1 row]
+    show (store !! (ascii "accounts", name)).isSome = false
+    rw [row]; rfl
+  | some value =>
+    obtain ⟨money, found, same, most⟩ := stores.account_some row
+    have fits := stores.fits
+    have few := stores.few name
+    have read := read money _ (by
+      show (some (store !! (ascii "accounts", name))).join.getD _ = _
+      rw [row]; exact same) (by omega) (by unfold Ledger.maxEntries at few; omega)
+    rw [found]
+    refine ⟨?_, by rw [read.1], read.2⟩
+    show (store !! (ascii "accounts", name)).isSome = true
+    rw [row]; rfl
+
+/-- `lockBoth` reads two accounts, in the order of their names. -/
+theorem wp_lockBoth (t : w64) (source target : GoString) (txn : KvTxn) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger ∗
+        inDatabase accounts names ∗ (app accounts).isApp names ∗ kvTxn t txn }}
+      (App (App (App (Val (@! lockBoth)) (Val #t)) (Val #source)) (Val #target))
+    {{ (from' to' : account) (txn' : KvTxn), RET (PairV #from' #to'); kvTxn t txn' ∗
+        ⌜txn'.writes = txn.writes ∧ ∀ store done, Ledger.Stores accounts store done →
+          txn'.Current store → txn.Current store ∧ Says accounts done source from' ∧
+            Says accounts done target to'⌝ }} := by
+  wp_start as ⟨#Hdb, #Happ, Ht⟩
+  wp_auto
+  wp_if_destruct
+  · wp_apply wp_lock accounts names t source txn $$ [$Hdb $Happ $Ht] as %first %txn1 ⟨Ht, %one⟩
+    wp_apply wp_lock accounts names t target txn1 $$ [$Hdb $Happ $Ht] as %second %txn2 ⟨Ht, %two⟩
+    iapply HΦ $$ %first %second
+    iframe
+    ipureintro
+    refine ⟨two.1.trans one.1, fun store done stores current => ?_⟩
+    obtain ⟨current, second⟩ := two.2 store done stores current
+    obtain ⟨current, first⟩ := one.2 store done stores current
+    exact ⟨current, first, second⟩
+  · wp_apply wp_lock accounts names t target txn $$ [$Hdb $Happ $Ht] as %first %txn1 ⟨Ht, %one⟩
+    wp_apply wp_lock accounts names t source txn1 $$ [$Hdb $Happ $Ht] as %second %txn2 ⟨Ht, %two⟩
+    iapply HΦ $$ %second %first
+    iframe
+    ipureintro
+    refine ⟨two.1.trans one.1, fun store done stores current => ?_⟩
+    obtain ⟨current, second⟩ := two.2 store done stores current
+    obtain ⟨current, first⟩ := one.2 store done stores current
+    exact ⟨current, second, first⟩
+
+/-- The result that a number of `move` stands for. `resultFailed` stands for none. -/
+def resultOf (x : Ledger.Transfer) (code : w64) : Option Ledger.Result :=
+  if code = W64 1 then some (.done x)
+  else if code = W64 2 then some .conflict
+  else if code = W64 3 then some .missing
+  else if code = W64 4 then some .insufficient
+  else none
+
+omit [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] sem package_sem in
+/-- The ID is used: a transaction that only reads finds out whether the transfer is the same. -/
+theorem commits_used {x : Ledger.Transfer} (valid : x.Valid) {row : Bytes} {txn : KvTxn}
+    (reads : ∀ store, txn.Current store → store !! (ascii "transfers", x.id) = some row)
+    (writes : txn.writes = []) :
+    (app accounts).Commits (Ledger.Stores accounts) txn (.transfer x)
+      (if row = x.row then .done x else .conflict) := by
+  intro store done stores current
+  obtain ⟨other, mem, sameId, rfl⟩ := (stores.transfer _ _).1 (reads store current)
+  refine ⟨done, ?_, by rw [KvTxn.apply_of_writes_nil writes]; exact stores⟩
+  split
+  · rename_i same
+    rw [(stores.sound.valid _ mem).row_injective valid same] at mem
+    exact .transferAgain mem
+  · rename_i differs
+    exact .transferConflict mem sameId fun same => differs (by rw [same])
+
+/-- `move` builds the transaction of a transfer. If it commits, the model takes the action with the
+result that the number stands for. -/
+theorem wp_move (t : w64) (x : Ledger.Transfer) (valid : x.Valid) (small : x.amount < 2 ^ 63) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger ∗
+        inDatabase accounts names ∗ (app accounts).isApp names ∗ kvTxn t {} }}
+      (App (App (Val (@! move)) (Val #t)) (Val #(goTransfer x)))
+    {{ (code : w64) (txn : KvTxn), RET #code; kvTxn t txn ∗
+        ⌜code = W64 0 ∨ ∃ result, resultOf x code = some result ∧
+          (app accounts).Commits (Ledger.Stores accounts) txn (.transfer x) result⌝ }} := by
+  wp_start as ⟨#Hdb, #Happ, Ht⟩
+  wp_auto
+  wp_apply kv.wp_Get (app accounts) names (Ledger.Stores accounts) t _ x.id {}
+    $$ [$Hdb $Happ $Ht] as %seen Ht
+  have codes : resultOf x (W64 1) = some (.done x) ∧ resultOf x (W64 2) = some .conflict ∧
+      resultOf x (W64 3) = some .missing ∧ resultOf x (W64 4) = some .insufficient :=
+    ⟨rfl, rfl, rfl, rfl⟩
+  cases isUsed : seen.join with
+  | some row =>
+    rw [Option.isSome_some, Option.getD_some]
+    have used := commits_used accounts valid (row := row)
+      (txn := ({} : KvTxn).read (ascii "transfers", x.id) seen) (fun store current => by
+        obtain ⟨-, rfl⟩ := (KvTxn.current_read _ _ _ _).1 current
+        exact isUsed) rfl
+    wp_auto
+    wp_apply wp_transfer_row x (by omega)
+    wp_if_destruct
+    · rw [ite_eq_left rfl] at used
+      unfold resultDone
+      wp_auto
+      iapply HΦ $$ %(W64 1)
+      iframe Ht
+      ipureintro; exact .inr ⟨_, codes.1, used⟩
+    · rw [ite_eq_right Hif] at used
+      unfold resultConflict
+      wp_auto
+      iapply HΦ $$ %(W64 2)
+      iframe Ht
+      ipureintro; exact .inr ⟨_, codes.2.1, used⟩
+  | none =>
+  rw [Option.isSome_none]
+  have new (store : KvStore) (done : Ledger.Done) (stores : Ledger.Stores accounts store done)
+      (current : (({} : KvTxn).read (ascii "transfers", x.id) seen).Current store) :
+      ∀ other ∈ done, other.id ≠ x.id := by
+    intro other mem same
+    obtain ⟨-, rfl⟩ := (KvTxn.current_read _ _ _ _).1 current
+    have := (stores.transfer x.id other.row).2 ⟨other, mem, same, rfl⟩
+    rw [Option.join_some, this] at isUsed
+    cases isUsed
+  wp_auto
+  wp_apply wp_lockBoth accounts names t x.source x.target _ $$ [$Hdb $Happ $Ht]
+    as %source %target %txn ⟨Ht, %writes, %reads⟩
+  replace writes : txn.writes = [] := writes
+  have reads (store : KvStore) (done : Ledger.Done) (stores : Ledger.Stores accounts store done)
+      (current : txn.Current store) := And.intro
+    (new store done stores (reads store done stores current).1) (reads store done stores current).2
+  clear new
+  -- a transaction that only reads leaves the state as it is
+  have only {result : Ledger.Result} (may : ∀ store done, Ledger.Stores accounts store done →
+      Says accounts done x.source source → Says accounts done x.target target →
+      Ledger.Step accounts done (.transfer x) result done) :
+      (app accounts).Commits (Ledger.Stores accounts) txn (.transfer x) result :=
+    fun store done stores current =>
+      have reads := reads store done stores current
+      ⟨done, may store done stores reads.2.1 reads.2.2, by
+        rw [KvTxn.apply_of_writes_nil writes]; exact stores⟩
+  obtain ⟨has, count, found⟩ := source
+  obtain ⟨has', count', found'⟩ := target
+  cases found with
+  | false =>
+    have missing := only (result := .missing) fun store done _ source _ => .transferMissing (.inl (by
+      unfold Says at source
+      cases balance : Ledger.balance accounts done x.source with
+      | none => rfl
+      | some _ => rw [balance] at source; exact absurd source.1 Bool.false_ne_true))
+    unfold resultMissing
+    wp_auto
+    iapply HΦ $$ %(W64 3)
+    iframe Ht
+    ipureintro; exact .inr ⟨_, codes.2.2.1, missing⟩
+  | true =>
+  cases found' with
+  | false =>
+    have missing := only (result := .missing) fun store done _ _ target => .transferMissing (.inr (by
+      unfold Says at target
+      cases balance : Ledger.balance accounts done x.target with
+      | none => rfl
+      | some _ => rw [balance] at target; exact absurd target.1 Bool.false_ne_true))
+    unfold resultMissing
+    wp_auto
+    iapply HΦ $$ %(W64 3)
+    iframe Ht
+    ipureintro; exact .inr ⟨_, codes.2.2.1, missing⟩
+  | true =>
+  -- both accounts exist, with what was read
+  have both {done : Ledger.Done} {name : Ledger.AccountName} {has count : w64}
+      (says : Says accounts done name ⟨has, count, true⟩) :
+      Ledger.balance accounts done name = some ((uint.nat has : Nat) : Int) ∧
+        uint.nat count = (Ledger.entries done name).length := by
+    unfold Says at says
+    cases balance : Ledger.balance accounts done name with
+    | none => rw [balance] at says; cases says
+    | some _ => rw [balance] at says; exact ⟨by rw [← says.2.1], says.2.2⟩
+  have amount : uint.nat (W64 (x.amount : Int)) = x.amount := by word
+  wp_auto
+  wp_if_destruct
+  · have insufficient := only (result := .insufficient) fun store done _ source _ =>
+      .transferInsufficient (both source).1 (by word)
+    unfold resultInsufficient
+    wp_auto
+    iapply HΦ $$ %(W64 4)
+    iframe Ht
+    ipureintro; exact .inr ⟨_, codes.2.2.2, insufficient⟩
+  by_cases many : (10000000000000000 : Int) ≤ uint.Z count ∨
+      (10000000000000000 : Int) ≤ uint.Z count'
+  · -- an account with as many entries as the keys have room for
+    by_cases first : (10000000000000000 : Int) ≤ uint.Z count
+    · rw [decide_true_of (by word)]
+      unfold resultFailed
+      wp_auto
+      iapply HΦ $$ %(W64 0)
+      iframe Ht
+      ipureintro; exact .inl rfl
+    · rw [decide_false_of (by word)]
+      wp_auto
+      rw [decide_true_of (by word)]
+      unfold resultFailed
+      wp_auto
+      iapply HΦ $$ %(W64 0)
+      iframe Ht
+      ipureintro; exact .inl rfl
+  rw [decide_false_of (by word)]
+  wp_auto
+  rw [decide_false_of (by word)]
+  wp_auto
+  wp_apply wp_transfer_row x (by omega)
+  wp_apply kv.wp_Put $$ [$Ht] as Ht
+  wp_apply wp_accountRow
+  wp_apply kv.wp_Put $$ [$Ht] as Ht
+  wp_apply wp_accountRow
+  wp_apply kv.wp_Put $$ [$Ht] as Ht
+  wp_apply wp_entryKey _ (by unfold Ledger.maxEntries; word)
+  wp_apply wp_transfer_row x (by omega)
+  wp_apply kv.wp_Put $$ [$Ht] as Ht
+  wp_apply wp_entryKey _ (by unfold Ledger.maxEntries; word)
+  wp_apply wp_transfer_row x (by omega)
+  wp_apply kv.wp_Put $$ [$Ht] as Ht
+  unfold resultDone
+  wp_auto
+  iapply HΦ $$ %(W64 1)
+  iframe Ht
+  ipureintro
+  refine .inr ⟨_, codes.1, fun store done stores current => ?_⟩
+  simp only [KvTxn.current_write] at current
+  obtain ⟨new, source, target⟩ := reads store done stores current
+  have source := both source
+  have target := both target
+  refine ⟨done ++ [x], .transfer new source.1 (by rw [target.1]; rfl) (by word), ?_⟩
+  have most := stores.sound.le_total target.1
+  have mostSource := stores.sound.le_total source.1
+  have fits := stores.fits
+  have after := stores.transfer_done valid new source.1 target.1 (by word)
+    (by unfold Ledger.maxEntries; word) (by unfold Ledger.maxEntries; word)
+  simp only [KvTxn.apply_put]
+  rw [KvTxn.apply_of_writes_nil writes]
+  rw [← source.2, ← target.2] at after
+  unfold Ledger.doTransfer at after
+  rw [show uint.nat (has - W64 (x.amount : Int)) = uint.nat has - x.amount by word,
+    show uint.nat (has' + W64 (x.amount : Int)) = uint.nat has' + x.amount by word,
+    show uint.nat (count + W64 1) = uint.nat count + 1 by word,
+    show uint.nat (count' + W64 1) = uint.nat count' + 1 by word]
+  exact after
+
 end proof
 
 end github_com.iasakura.wandler.examples.ledger
