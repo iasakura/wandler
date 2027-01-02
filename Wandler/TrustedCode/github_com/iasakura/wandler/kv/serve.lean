@@ -24,7 +24,7 @@ def waitForSignal.impl : val := λ: <>, #()
 def waitForBalancers.impl : val := λ: <>, #()
 
 /-- In Go it never returns. The model lets it return, and says no more. Type: func(string) -/
-def fail.impl : val := λ: "message", #()
+def Fail.impl : val := λ: "message", #()
 
 /-- In Go it ends the process. In the model it runs forever and does nothing. What a process does
 until it ends is the start of what this model does, so what holds at every moment of every

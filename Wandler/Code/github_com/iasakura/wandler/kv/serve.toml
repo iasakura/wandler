@@ -2,5 +2,5 @@
 # (Wandler/TrustedCode/github_com/iasakura/wandler/kv/serve.lean). They are all that uses the
 # standard library and the database behind package kv.
 translate = ["!*", "Run", "Row"]
-trusted = ["waitForSignal", "waitForBalancers", "fail", "halt", "configure"]
+trusted = ["waitForSignal", "waitForBalancers", "Fail", "halt", "configure"]
 imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/tcp"]

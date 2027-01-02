@@ -627,11 +627,11 @@ that (`docs/trusted.md`). Nothing limits how often somebody may try a password, 
 * asks other servers over HTTP (`wandler.Ask`), in a request or in a job;
 * does work that no request waits for, in threads of its own (jobs);
 * reads settings that its model depends on (`settings.Get`);
-* reads the computer's date (`clock.Unix`), writes to the log (`observe`), or makes tokens (`secret`).
+* reads the computer's date (`clock.Unix`) or waits (`clock.Sleep`), writes to the log (`observe`), or makes tokens (`secret`).
 
 It is one set of rules for all of these, and one theorem about every execution. The example is the relay: `examples/relay` takes
 items (`PUT /items/NAME`), keeps them in the database, delivers each to another server (`POST /items/NAME` there), and notes which
-ones that server took. Read `examples/relay/relay.go` and `Wandler/Examples/Relay*.lean` beside this section.
+ones that server took. What that server did not take is tried again after some time. Read `examples/relay/relay.go` and `Wandler/Examples/Relay*.lean` beside this section.
 `scripts/new-app.sh --service NAME` makes a copy of it to begin with. The steps are those of this document. What is different in
 each:
 
@@ -639,9 +639,12 @@ each:
 
 ```go
 // in the handler of PUT, after the transaction that takes the item:
-go func() {
-	s.deliver(name)
-}()
+if s.line.begin() {
+	go func() {
+		s.deliver(name)
+		s.line.end()
+	}()
+}
 
 // deliver sends the item with the name to the other server, and notes it as delivered if that server answers 200.
 func (s *server) deliver(name string) {
@@ -657,20 +660,54 @@ func (s *server) deliver(name string) {
 	if answer.Status != 200 {
 		return
 	}
-	retry.DoOrStop(tries, s.stop, func(t uint64) bool { kv.Put(t, "delivered", name, ""); return true })
+	s.line.taken()
+	retry.DoOrStop(tries, s.stop, func(t uint64) bool {
+		kv.Put(t, "delivered", name, "")
+		kv.Delete(t, "waiting", name)
+		return true
+	})
+}
+
+// redeliver delivers the items that wait, again and again, until health.Stop.
+func (s *server) redeliver() {
+	after := ""
+	wait := s.interval
+	for s.health.Serving() {
+		after = s.deliverNext(after) // the next s.atOnce rows of the table waiting, at the same time
+		if after == "" {
+			clock.Sleep(s.interval) // the end of the table: begin again
+			continue
+		}
+		if s.line.hasTaken() {
+			wait = s.interval
+			continue
+		}
+		clock.Sleep(wait)
+		if wait < patience*s.interval {
+			wait = 2 * wait
+		}
+	}
 }
 ```
 
 * A job is a function that is started with `go`. It uses the database only in transactions, as a handler does.
-* `New` starts `s.resume()` in a thread: it lists the items, page by page, and calls `deliver` for each. So a process that starts
-  again goes on with the deliveries that were not finished. It reads with `kv.Begin`, `kv.List` and `kv.Abort`: what it reads is
-  only a hint, because `deliver` reads the item again in its own transaction.
+* Nothing starts a job again by itself, neither when the other server is back nor when the process starts again: the program has to
+  do it. `New` starts `s.redeliver()` in a thread. It reads with `kv.Begin`, `kv.List` and `kv.Abort`: what it reads is only a hint,
+  because `deliver` reads the item again in its own transaction.
+* What is left to do has a table of its own, `waiting`. The transaction that takes an item puts its name there, and the one that
+  notes the delivery removes it. So the search reads the items that wait, and not all that there are. That no item is forgotten is
+  then a fact about the tables, which is proved (`Stores.listed` in `Wandler/Examples/RelayStores.lean`).
+* While the other server is down, the number of requests to it must not grow with the number of items. So at most `s.atOnce`
+  deliveries run at the same time in `redeliver`, and as many that requests have begun (`s.line.begin`): what is over that waits in
+  the table. `redeliver` also waits longer each time, and then goes on with the *next* items: otherwise a few items that the other
+  server never takes would hold back all others.
+* `clock.Sleep(seconds)` returns after some seconds. Look at `health.Serving()` after it: then the work ends soon after the process
+  was asked to end.
 * `wandler.Ask` returns `false` if there is no answer: no connection, no response in `Seconds` seconds, or one that is too long.
   The code has to go on without an answer, and the model has to allow that.
 * `main` reads the settings before it makes the handler: `target := settings.Get("target")`. `kv/serve.Run` reads the flags of the
-  command line itself, so give such a setting in the environment (`TARGET=other:8081 relay`), not as a flag.
-* Nothing starts a job again by itself after the process has stopped: the program has to do it when it starts, as `resume` does.
-  In the relay, a client that sends its `PUT` again starts another delivery too.
+  command line itself, so give such a setting in the environment (`TARGET=other:8081 relay`), not as a flag. If a setting is not as
+  it has to be, `serve.Fail(message)` ends the program.
 
 ### In the model (step 4)
 
@@ -701,7 +738,8 @@ with: in the relay the name of the item.
 `.act (.pick name now)`, and let `step` compare it with what the state holds. `clock.wp_Unix` says that the date may be any number,
 so theorems can only say what the server did with the number that it read. Package `account` has the date that a node read in
 its model in this way, for sessions that end (`Wandler/Account/Model.lean`). The time that a call may take is `AskConfig.Seconds`: it needs nothing in the model, because a
-call may always go on with `none`.
+call may always go on with `none`. `clock.Sleep` needs nothing in the model either: a job may begin at any time, so how long the
+program waits before it begins one makes no difference to the proof, and no theorem says anything of it.
 
 ### Theorems about the model (step 5)
 
@@ -762,14 +800,21 @@ request and for a job:
 | `go func() { job }()` | `wp_fork`, then `S.works_any` with the `S.Works` of the job | | |
 | `kv.Begin()`, `kv.List(t, …)`, `kv.Abort(t)`: reading without an action, for hints | `kv.wp_Begin`, `S.wp_List`, `kv.wp_Abort` | | |
 | the end of a handler | `service_answer S valid` | `.respond response` | |
-| `clock.Unix()`, `observe.Event(name)`, `secret.NewToken()` | `clock.wp_Unix`, `observe.wp_Event`, `secret.wp_NewToken` | the same | the same |
+| `clock.Unix()`, `clock.Sleep(seconds)`, `observe.Event(name)`, `secret.NewToken()` | `clock.wp_Unix`, `clock.wp_Sleep`, `observe.wp_Event`, `secret.wp_NewToken` | the same | the same |
 
 The proof of `deliver` in `Wandler/Examples/RelayProof.lean` (`wp_deliver`) has these in the order of the Go code: `S.wp_DoOrStop`,
-`S.wp_Ask`, `S.wp_DoOrStop`. The handler of `PUT` (`wp_put`) ends with `wp_fork` and `S.works_any`. `wp_resume` has the loop over
-the rows of a page, with `S.works_any` for each.
+`S.wp_Ask`, `S.wp_DoOrStop`. The handler of `PUT` (`wp_put`) ends with `wp_fork` and `S.works_any`. `wp_deliverNext` has the loop
+over the rows of a page, with `wp_fork` and `S.works_any` for each and a `sync.WaitGroup` for all, and `wp_redeliver` the loop
+around it.
+
+What the database holds (`Stores`, step 6) has two parts in the relay. `holds` is as in the other applications: the tables `items`
+and `delivered` have the rows of the state. `listed` is about the table `waiting`, which has nothing that the state does not say: each
+item that is not noted as delivered has its name there. It says nothing of other names, so a row that is too much is allowed, and
+`deliver` passes over it.
 
 The proofs need `[HasExt dialExt]` beside `[HasExt tcpExt]` and `[HasExt kvExt]`, and the proof of `main` needs
-`[HasExt settingsExt]` if it reads settings.
+`[HasExt settingsExt]` if it reads settings. A package that imports `clock` needs `[ExtSemantics clockExt] [ClockSemOk]
+[HasExt clockExt] [HasExt reflectExt]` for `package_initialization`: put it in a section of its own, as the relay does.
 
 ### main and the executions (steps 8 and 9)
 
@@ -1182,6 +1227,12 @@ The largest part that is new is the last one. For a model without jobs it is sho
 nothing that another request can make false. Before `ServiceApp`, the shop needed `Wandler/Examples/ShopNodes.lean` (267 lines) for
 `runs` and the executions, and `cmd/herald`, whose job sends one line and uses no database, needed 347 lines for its job, `main` and
 the executions.
+
+These are the numbers of the relay as it was first written, when only a process that started tried the items again. That it does so
+while it runs, with a limit and longer waits, took 91 more lines of Go without the tests, and 288 of Lean: 190 in `RelayProof.lean`
+(the limit 91, and the two loops `wp_deliverNext` and `wp_redeliver` instead of `wp_resume`), 41 in `RelayStores.lean` for the table
+`waiting`, 56 in `RelayServer.lean` for two settings that are numbers, and 1 in the model, in a comment. `RelayFacts.lean` and the
+four theorems did not change.
 
 ### With package `kv/rows`
 

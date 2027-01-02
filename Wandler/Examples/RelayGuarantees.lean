@@ -2,8 +2,8 @@
 # What the application of examples/relay guarantees
 
 The relay takes items from clients (`PUT /items/NAME`), keeps them in a database, and delivers each to another
-server: `POST /items/NAME` at the address `target`, with the value as the body. A process that starts delivers
-the items that are not noted as delivered again. A client can ask whether an item is delivered
+server: `POST /items/NAME` at the address `target`, with the value as the body. While a process runs, it tries
+again to deliver the items that are not noted as delivered. A client can ask whether an item is delivered
 (`GET /items/NAME`).
 
 The theorems here are about every execution of any number of processes that run `cmd/relay` and use one
@@ -24,12 +24,16 @@ was sent, and what was received. The words of the theorems are in `Wandler/Examp
 * `delivered_means_taken`: if a client was told that an item is delivered, then an item with this name was
   sent whole to `target`, and the answer to it is a response with the status 200.
 * `safe`: no thread of any process has panicked, and none is stuck. This includes the threads of deliveries,
-  and the thread that goes through the items when a process starts.
+  and the thread that tries them again.
 
 What they do not say:
 
 * that an item is delivered at all, or that a request is answered. A process may stop at any time, and the
-  other server may not answer. An item may also be sent more than once.
+  other server may not answer. An item may also be sent more than once. What is proved is that no item is
+  forgotten, and this is about the database and not about an execution: in every database that holds a state of
+  the model, as each transaction of the program leaves it, the table `waiting` has the name of each item that a
+  `GET` finds pending (`Stores.pending_waits` in `Wandler/Examples/RelayStores.lean`). The processes read this
+  table again and again to find what to deliver. That they do is in the code, and tested.
 * that the client has got the answer 202 before its item is sent. The item is sent after the database has
   taken it; the answer may leave later, or not at all if the process stops.
 * `one_value_for_a_name` does not use that two items with different values are written as different

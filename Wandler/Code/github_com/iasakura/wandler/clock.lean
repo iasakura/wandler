@@ -27,11 +27,17 @@ noncomputable def Clock.ty [GooseExts] [GoGlobalContext] : go.GoType :=
 
 attribute [irreducible] Clock.ty
 
+@[reducible] noncomputable def longest [GooseExts] [GoGlobalContext] : val :=
+  #(W64 8589934592)
+
 noncomputable def New [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/clock.New"
 
 noncomputable def Unix [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/clock.Unix"
+
+noncomputable def Sleep [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/clock.Sleep"
 
 /-- New makes a clock.
 
@@ -130,6 +136,27 @@ noncomputable def Unix.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.int64))) (Pair (Var "seconds") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")))))
 
+/-- Sleep returns after this many seconds, or after 1<<33 if there are more. It is for a goroutine that does something
+    again and again, and for no request. In the model it may return at any time: what a program does must be right
+    however long it waits.
+
+    go: sleep.go:11:6 -/
+noncomputable def Sleep.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "seconds"
+  (Seq (App (Val exceptionDo)
+  (Let "seconds" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "seconds"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoOp GoMul _root_.Perennial.time.Duration.ty))) (Pair (App (Val (GoInstruction (Convert go.uint64 _root_.Perennial.time.Duration.ty))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "seconds"))) (Val #(W64 1000000000))))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.time.Sleep []))) (Val #())) (Var "$a0"))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoGt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "seconds")) (Val longest))))
+  (Let "$r0" (Val longest)
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "seconds") (Var "$r0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (Val #())))
+
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.clock where
   pkgImportedPkgs := [pkg_id.sync, pkg_id.time]
 
@@ -196,12 +223,14 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Clock_instance : Clock.TypeAssumptions
   New_unfold : FuncUnfold New [] New.impl
   Unix_unfold : FuncUnfold Unix [] Unix.impl
+  Sleep_unfold : FuncUnfold Sleep [] Sleep.impl
   import_sync_Assumption : _root_.Perennial.sync.Assumptions
   import_time_Assumption : _root_.Perennial.time.Assumptions
 
 attribute [instance] Assumptions.Clock_instance
   Assumptions.New_unfold
   Assumptions.Unix_unfold
+  Assumptions.Sleep_unfold
   Assumptions.import_sync_Assumption
   Assumptions.import_time_Assumption
 

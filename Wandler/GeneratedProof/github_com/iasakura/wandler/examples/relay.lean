@@ -3,10 +3,12 @@ module
 
 public import Perennial.Proof.ProofPrelude
 public import Wandler.GeneratedProof.github_com.iasakura.wandler
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.clock
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.input
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.json
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv.retry
+public import Perennial.GeneratedProof.sync
 public import Perennial.Golang.Theory
 public import Wandler.Code.github_com.iasakura.wandler.examples.relay
 
@@ -35,6 +37,9 @@ noncomputable instance server_typed_pointsto :
     "stop" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"stop" l) v.stop' dq ∗
     "health" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"health" l) v.health' dq ∗
     "target" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"target" l) v.target' dq ∗
+    "interval" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"interval" l) v.interval' dq ∗
+    "atOnce" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"atOnce" l) v.atOnce' dq ∗
+    "line" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"line" l) v.line' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
   typedPointstoDef_timeless := by solve_typed_pointsto_timeless
@@ -92,8 +97,130 @@ noncomputable instance server_access_store_target (l : Loc) (v : github_com.iasa
  by
   solve_pointsto_access_struct
 
+noncomputable instance server_access_load_interval (l : Loc) (v : github_com.iasakura.wandler.examples.relay.server) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"interval" l) v.interval' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"interval" l) v.interval' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance server_access_store_interval (l : Loc) (v : github_com.iasakura.wandler.examples.relay.server) (interval' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"interval" l) v.interval' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"interval" l) interval' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with interval' := interval' } : github_com.iasakura.wandler.examples.relay.server) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance server_access_load_atOnce (l : Loc) (v : github_com.iasakura.wandler.examples.relay.server) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"atOnce" l) v.atOnce' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"atOnce" l) v.atOnce' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance server_access_store_atOnce (l : Loc) (v : github_com.iasakura.wandler.examples.relay.server) (atOnce' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"atOnce" l) v.atOnce' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"atOnce" l) atOnce' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with atOnce' := atOnce' } : github_com.iasakura.wandler.examples.relay.server) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance server_access_load_line (l : Loc) (v : github_com.iasakura.wandler.examples.relay.server) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"line" l) v.line' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"line" l) v.line' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance server_access_store_line (l : Loc) (v : github_com.iasakura.wandler.examples.relay.server) (line' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"line" l) v.line' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.server go!"line" l) line' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with line' := line' } : github_com.iasakura.wandler.examples.relay.server) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
 end def_
 end server
+
+namespace line
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.examples.relay.Assumptions]
+
+noncomputable instance line_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.examples.relay.line where
+  typedPointstoDef l v dq := iprop(
+    "mu" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"mu" l) v.mu' dq ∗
+    "free" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"free" l) v.free' dq ∗
+    "took" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"took" l) v.took' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance line_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.examples.relay.line github_com.iasakura.wandler.examples.relay.line.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance line_access_load_mu (l : Loc) (v : github_com.iasakura.wandler.examples.relay.line) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"mu" l) v.mu' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"mu" l) v.mu' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance line_access_store_mu (l : Loc) (v : github_com.iasakura.wandler.examples.relay.line) (mu' : _root_.Perennial.sync.Mutex) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"mu" l) v.mu' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"mu" l) mu' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with mu' := mu' } : github_com.iasakura.wandler.examples.relay.line) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance line_access_load_free (l : Loc) (v : github_com.iasakura.wandler.examples.relay.line) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"free" l) v.free' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"free" l) v.free' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance line_access_store_free (l : Loc) (v : github_com.iasakura.wandler.examples.relay.line) (free' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"free" l) v.free' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"free" l) free' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with free' := free' } : github_com.iasakura.wandler.examples.relay.line) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance line_access_load_took (l : Loc) (v : github_com.iasakura.wandler.examples.relay.line) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"took" l) v.took' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"took" l) v.took' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance line_access_store_took (l : Loc) (v : github_com.iasakura.wandler.examples.relay.line) (took' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"took" l) v.took' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.relay.line go!"took" l) took' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with took' := took' } : github_com.iasakura.wandler.examples.relay.line) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end line
 
 end github_com.iasakura.wandler.examples.relay
 end

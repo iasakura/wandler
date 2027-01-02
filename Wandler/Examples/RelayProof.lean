@@ -10,6 +10,9 @@ that the setting `target` gives the server that it delivers to.
 * A delivery is a job: a transaction that looks for the value, a question to the other server, and a second
   transaction if the answer is 200. `wp_deliver` follows its three steps.
 * If the database fails, the action has the result `unavailable`.
+* `redeliver` begins a delivery for each row of the table `waiting`, again and again (`wp_redeliver`). The model lets
+  the server begin any delivery at any time, so the proof needs to know nothing of when that is, or of what the table
+  has. That it has each item that is not noted as delivered is in `Relay.Stores`.
 
 `serveX_does` says for each route that its function does what the model says, and `wp_New` that the handler that
 `New` makes follows the model.
@@ -19,6 +22,7 @@ module
 public import Wandler.App.Service
 public import Wandler.Examples.RelayStores
 public import Wandler.Proof.AppSteps
+public import Wandler.Proof.Clock
 public import Wandler.Proof.Health
 public import Wandler.Proof.Input
 public import Wandler.Proof.Json.Access
@@ -120,8 +124,9 @@ open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
 
 namespace github_com.iasakura.wandler.examples.relay
 
-section proof
-variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
+section initialization
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt]
+variable [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] [HasExt reflectExt]
 variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
@@ -129,7 +134,109 @@ variable [package_sem : github_com.iasakura.wandler.examples.relay.Assumptions]
 
 package_initialization pkg_id.github_com.iasakura.wandler.examples.relay
 
+end initialization
+
+section proof
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] [HasExt dialExt]
+variable [go_gctx : GoGlobalContext]
+variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
+variable [sem : go.Semantics]
+variable [package_sem : github_com.iasakura.wandler.examples.relay.Assumptions]
+
 variable (names : JobNames) (target : Bytes)
+
+/-! ## The line: how many deliveries requests may begin, and whether the other server takes items
+
+The proofs need to know nothing of these numbers: any thread may use the line at any time. -/
+
+/-- What the lock of the line at `l` protects. -/
+def lineInv (l : Loc) : IProp GF :=
+  iprop(∃ (free : w64) (took : Bool),
+    "free" ∷ structFieldRef line go!"free" l ↦ free ∗ "took" ∷ structFieldRef line go!"took" l ↦ took)
+
+/-- `l` is a line. Any number of threads may use it. -/
+def isLine (l : Loc) : IProp GF :=
+  iprop(∃ lock : internal.sync.LockNames,
+    sync.isMutex lock (structFieldRef line go!"mu" l) (lineInv l))
+
+instance isLine_persistent (l : Loc) : Persistent (isLine (GF := GF) l) := by
+  unfold isLine; infer_instance
+
+theorem wp_line_begin (l : Loc) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.relay ∗ isLine l }}
+      (App (Val (l @!! go.GoType.PointerType line.ty @!! go!"begin")) (Val #()))
+    {{ (may : Bool), RET #may; True }} := by
+  wp_start as #Hline
+  unfold isLine
+  icases Hline with ⟨%lock, #Hlock⟩
+  wp_auto
+  wp_apply sync.Mutex.wp_Lock $$ [$Hlock] as ⟨Hlocked, Hinv⟩
+  unfold lineInv
+  iNamed Hinv
+  wp_auto
+  wp_if_destruct
+  all_goals
+    wp_apply sync.Mutex.wp_Unlock $$ [$Hlock $Hlocked free took]
+    · inext
+      iexists _, _
+      iframe
+    iapply HΦ; itrivial
+
+theorem wp_line_end (l : Loc) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.relay ∗ isLine l }}
+      (App (Val (l @!! go.GoType.PointerType line.ty @!! go!"end")) (Val #()))
+    {{ RET #(); True }} := by
+  wp_start as #Hline
+  unfold isLine
+  icases Hline with ⟨%lock, #Hlock⟩
+  wp_auto
+  wp_apply sync.Mutex.wp_Lock $$ [$Hlock] as ⟨Hlocked, Hinv⟩
+  unfold lineInv
+  iNamed Hinv
+  wp_auto
+  wp_apply sync.Mutex.wp_Unlock $$ [$Hlock $Hlocked free took]
+  · inext
+    iexists _, _
+    iframe
+  iapply HΦ; itrivial
+
+theorem wp_line_taken (l : Loc) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.relay ∗ isLine l }}
+      (App (Val (l @!! go.GoType.PointerType line.ty @!! go!"taken")) (Val #()))
+    {{ RET #(); True }} := by
+  wp_start as #Hline
+  unfold isLine
+  icases Hline with ⟨%lock, #Hlock⟩
+  wp_auto
+  wp_apply sync.Mutex.wp_Lock $$ [$Hlock] as ⟨Hlocked, Hinv⟩
+  unfold lineInv
+  iNamed Hinv
+  wp_auto
+  wp_apply sync.Mutex.wp_Unlock $$ [$Hlock $Hlocked free took]
+  · inext
+    iexists _, _
+    iframe
+  iapply HΦ; itrivial
+
+theorem wp_line_hasTaken (l : Loc) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.relay ∗ isLine l }}
+      (App (Val (l @!! go.GoType.PointerType line.ty @!! go!"hasTaken")) (Val #()))
+    {{ (took : Bool), RET #took; True }} := by
+  wp_start as #Hline
+  unfold isLine
+  icases Hline with ⟨%lock, #Hlock⟩
+  wp_auto
+  wp_apply sync.Mutex.wp_Lock $$ [$Hlock] as ⟨Hlocked, Hinv⟩
+  unfold lineInv
+  iNamed Hinv
+  wp_auto
+  wp_apply sync.Mutex.wp_Unlock $$ [$Hlock $Hlocked free took]
+  · inext
+    iexists _, _
+    iframe
+  iapply HΦ; itrivial
+
+/-! ## The server -/
 
 /-- The functions of the server at `s`, which delivers to `target`, may be called. -/
 def isServer (s : Loc) : IProp GF :=
@@ -138,7 +245,9 @@ def isServer (s : Loc) : IProp GF :=
     "#Hs" ∷ s ↦□ server ∗
     "#Hstop" ∷ isStop server.stop' ∗
     "#Hhealth" ∷ wandler.isHealth server.health' ∗
+    "#Hline" ∷ isLine server.line' ∗
     "%Htarget" ∷ ⌜server.target' = target⌝ ∗
+    "%Hfew" ∷ ⌜uint.nat server.atOnce' < 2 ^ 31 - 1⌝ ∗
     "#Hshared" ∷ (Relay.stored target).shared names)
 
 instance isServer_persistent (s : Loc) : Persistent (isServer (GF := GF) names target s) := by
@@ -369,7 +478,8 @@ theorem wp_deliver (s : Loc) (name : GoString) :
   rw [decide_true_of (show W64 (response.status : Int) = W64 200 by rw [is200]; rfl)]
   wp_auto
   rw [ite_eq_left is200]
-  -- the second transaction: note that the item is delivered
+  wp_apply wp_line_taken $$ [$Hpkg $Hline]
+  -- the second transaction: note that the item is delivered, and that it does not wait
   wp_apply (Relay.stored target).wp_DoOrStop names (.job number) (.mark name) _ _ _ _
     iprop(True) (fun _ => iprop(True)) (fun _ => by iintro -; itrivial)
     $$ [$Hshared $Hstop $Hleft] as %marked -
@@ -380,6 +490,7 @@ theorem wp_deliver (s : Loc) (name : GoString) :
     wp_call
     wp_auto
     wp_apply kv.wp_Put $$ [$Ht] as Ht
+    wp_apply kv.wp_Delete $$ [$Ht] as Ht
     iapply HΨ $$ %true
     iframe Ht
     simp only [↓reduceIte]
@@ -388,36 +499,23 @@ theorem wp_deliver (s : Loc) (name : GoString) :
     · ipureintro
       intro store state stores current
       refine ⟨_, .mark, ?_⟩
-      simp only [KvTxn.apply_put]
+      simp only [KvTxn.apply_put, KvTxn.apply_delete]
       exact stores.mark name
     · itrivial
   iapply HΦ; itrivial
 
-/-- `resume` begins a delivery for each item that it finds in the database. What it finds does not matter:
-a delivery reads its item itself. -/
-theorem wp_resume (s : Loc) :
+/-- `deliverNext` begins a delivery for each item that it finds in the table `waiting`, each in a thread of its own,
+and waits for them. What it finds does not matter: a delivery reads its item itself. -/
+theorem wp_deliverNext (s : Loc) (after : GoString) :
     {{ isServer (GF := GF) names target s }}
-      (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"resume")) (Val #()))
-    {{ RET #(); True }} := by
+      (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"deliverNext")) (Val #after))
+    {{ (last : GoString), RET #last; True }} := by
   wp_start as #Hserver
   unfold isServer
   iNamed Hserver
   iStructNamed Hs
   wp_auto
   ipersist s
-  ihave HI : (∃ after : GoString, "after" ∷ after_ptr ↦ after : IProp GF) $$ [after]
-  · iexists _
-    iframe
-  wp_for HI
-  wp_apply wandler.wp_Health_Serving $$ [$Hhealth] as %serving -
-  cases serving with
-  | false =>
-    rw [loop_false]
-    wp_auto
-    iapply HΦ; itrivial
-  | true =>
-  rw [loop_true]
-  wp_auto
   wp_apply kv.wp_Begin as %t Ht
   wp_apply (Relay.stored target).wp_List names t _ _ _ _ $$ [$Hshared $Ht]
     as %seen %rows ⟨%fits, Hrows, Ht⟩
@@ -425,19 +523,20 @@ theorem wp_resume (s : Loc) :
   generalize seen.getD [] = found at fits ⊢
   ihave %Hlen := ownSlice_len $$ Hrows
   simp only [List.length_map] at Hlen
-  have few : found.length < 2 ^ 31 - 1 := Nat.lt_of_le_of_lt fits (by decide)
+  have few : found.length < 2 ^ 31 - 1 := Nat.lt_of_le_of_lt fits Hfew
   clear fits
   wp_if_destruct
-  · wp_for_post
-    iapply HΦ; itrivial
+  · iapply HΦ; itrivial
   have isSome : found ≠ [] := fun h => by
     subst h
     exact Hif (by simp only [List.length_nil] at Hlen; word)
-  ihave HJ : (∃ (begun : Nat) (current : kv.Row), "i" ∷ i_ptr ↦ W64 (begun : Int) ∗
-      "row" ∷ row_ptr ↦ current ∗
+  imod sync.init_WaitGroup (sync.join.wgjN.@"wg") deliveries_ptr $$ deliveries with ⟨%groupNames, Hgroup⟩
+  imod sync.join.init deliveries_ptr groupNames $$ Hgroup with Hgroup
+  ihave HJ : (∃ (begun : Nat) (P : IProp GF), "i" ∷ i_ptr ↦ W64 (begun : Int) ∗
       "Hrows" ∷ rows ↦* found.map KvRow.toGo ∗
-      "%Hbegun" ∷ ⌜begun ≤ found.length⌝ : IProp GF) $$ [i row Hrows]
-  · iexists 0, _
+      "Hgroup" ∷ sync.join.ownAdder deliveries_ptr (W32 (begun : Int)) P ∗
+      "%Hbegun" ∷ ⌜begun ≤ found.length⌝ : IProp GF) $$ [i Hrows Hgroup]
+  · iexists 0, iprop(True)
     iframe
     ipureintro; exact Nat.zero_le _
   wp_for HJ
@@ -451,23 +550,34 @@ theorem wp_resume (s : Loc) :
       rw [show (sint.Z (W64 (begun : Int))).toNat = begun by word, List.getElem?_map,
         List.getElem?_eq_getElem more]
       rfl
-    -- a delivery of this item: a job, which this thread does itself
-    wp_apply (Relay.stored target).works_any names (isServer names target s) found[begun].1 _
-      (wp_deliver names target s found[begun].1) $$ []
-    · iframe Hshared
-      unfold isServer
-      iexists _
-      iframe #
-      ipureintro; exact Htarget
+    iStructNamed row
+    ipersist Key
+    wp_apply sync.join.WaitGroup.wp_Add iprop(True) deliveries_ptr P (W32 (begun : Int))
+      $$ [$Hgroup] as ⟨Hgroup, Hdone⟩
+    · ipureintro; word
+    wp_apply wp_fork $$ [Hdone]
+    · wp_auto
+      -- a delivery of this item: a job, which begins here
+      wp_apply (Relay.stored target).works_any names (isServer names target s) found[begun].1 _
+        (wp_deliver names target s found[begun].1) $$ []
+      · iframe Hshared
+        unfold isServer
+        iexists _
+        iframe #
+        ipureintro; exact ⟨Htarget, Hfew⟩
+      wp_apply sync.join.WaitGroup.wp_Done iprop(True) deliveries_ptr $$ [$Hdone]
+      itrivial
     wp_for_post
     iframe
     iexists begun + 1, _
-    rw [show W64 ((begun + 1 : Nat) : Int) = W64 (begun : Int) + W64 1 by word]
+    rw [show W64 ((begun + 1 : Nat) : Int) = W64 (begun : Int) + W64 1 by word,
+      show W32 ((begun + 1 : Nat) : Int) = W32 (begun : Int) + W32 1 by word]
     iframe
     ipureintro; exact more
   · obtain rfl : begun = found.length := by omega
     rw [loop_off (by word)]
     wp_auto
+    wp_apply sync.join.WaitGroup.wp_Wait P _ deliveries_ptr $$ [$Hgroup] as -
     rw [ite_eq_left (by word)]
     have isLast : (found.map KvRow.toGo)[(sint.Z (rows.len - W64 1)).toNat]? =
         some (found.getLast isSome).toGo := by
@@ -477,15 +587,66 @@ theorem wp_resume (s : Loc) :
     icases ownSlice_elem_acc _ _ rows _ _ (by word) isLast $$ Hrows with ⟨Hlast, -⟩
     iStructNamed Hlast
     wp_auto
+    iapply HΦ; itrivial
+
+/-- `redeliver` calls `deliverNext` again and again, whatever it finds and however long it waits between. -/
+theorem wp_redeliver (s : Loc) :
+    {{ isServer (GF := GF) names target s }}
+      (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"redeliver")) (Val #()))
+    {{ RET #(); True }} := by
+  wp_start as #Hserver
+  unfold isServer
+  iNamed Hserver
+  iStructNamed Hs
+  wp_auto
+  ipersist s
+  ihave HI : (∃ (after : GoString) (wait : w64), "after" ∷ after_ptr ↦ after ∗
+      "wait" ∷ wait_ptr ↦ wait : IProp GF) $$ [after wait]
+  · iexists _, _
+    iframe
+  wp_for HI
+  wp_apply wandler.wp_Health_Serving $$ [$Hhealth] as %serving -
+  cases serving with
+  | false =>
+    rw [loop_false]
+    wp_auto
+    iapply HΦ; itrivial
+  | true =>
+  rw [loop_true]
+  wp_auto
+  wp_apply wp_deliverNext names target s $$ [] as %last -
+  · unfold isServer
+    iexists _
+    iframe #
+    ipureintro; exact ⟨Htarget, Hfew⟩
+  wp_if_destruct
+  · wp_apply clock.wp_Sleep
     wp_for_post
     iframe
-    iexists _
+    iexists _, _
     iframe
+  wp_apply wp_line_hasTaken $$ [$Hpkg $Hline] as %took -
+  cases took with
+  | true =>
+    wp_auto
+    wp_for_post
+    iframe
+    iexists _, _
+    iframe
+  | false =>
+    wp_auto
+    wp_apply clock.wp_Sleep
+    wp_if_destruct
+    all_goals
+      wp_for_post
+      iframe
+      iexists _, _
+      iframe
 
 /-! ## Taking an item -/
 
 /-- `PUT /items/NAME`, when the request is as it has to be: the item is taken when the transaction commits,
-and then a delivery begins, in a thread of its own. -/
+and then a delivery may begin, in a thread of its own. -/
 theorem wp_put (s w : Loc) (name value : GoString) (requestId : ReqId) :
     {{ isServer (GF := GF) names target s ∗ ownWriter w .initial ∗
         (Relay.stored target).left names (.request requestId) (Relay.act (.put ⟨name, value⟩)) }}
@@ -543,6 +704,7 @@ theorem wp_put (s w : Loc) (name value : GoString) (requestId : ReqId) :
       simp only [Option.isSome_none, Option.getD_none]
       wp_auto
       wp_apply kv.wp_Put $$ [$Ht] as Ht
+      wp_apply kv.wp_Put $$ [$Ht] as Ht
       iapply HΨ $$ %true
       iframe Ht
       simp only [↓reduceIte]
@@ -550,7 +712,7 @@ theorem wp_put (s w : Loc) (name value : GoString) (requestId : ReqId) :
       isplitr
       · ipureintro
         intro store state stores current
-        rw [KvTxn.current_write, KvTxn.current_read] at current
+        rw [KvTxn.current_write, KvTxn.current_write, KvTxn.current_read] at current
         obtain ⟨-, rfl⟩ := current
         have isNew := stores.noItem (show store !! (ascii "items", name) = none from isSeen)
         refine ⟨_, .put (item := ⟨name, value⟩) isNew, ?_⟩
@@ -580,19 +742,28 @@ theorem wp_put (s w : Loc) (name value : GoString) (requestId : ReqId) :
   | true =>
     simp only [↓reduceIte]
     wp_auto
-    -- the delivery: a job, which begins here
-    wp_apply wp_fork
-    · wp_auto
-      wp_apply (Relay.stored target).works_any names (isServer names target s) name _
-        (wp_deliver names target s name) $$ []
-      · iframe Hshared
-        unfold isServer
-        iexists _
-        iframe #
-        ipureintro; exact Htarget
-      itrivial
-    wp_apply wp_respondValue w 202 _ (by omega) $$ [$Hw] as Hw
-    service_answer (Relay.stored target) (Relay.Result.response_valid .accepted)
+    wp_apply wp_line_begin $$ [$Hpkg $Hline] as %may -
+    cases may with
+    | false =>
+      wp_auto
+      wp_apply wp_respondValue w 202 _ (by omega) $$ [$Hw] as Hw
+      service_answer (Relay.stored target) (Relay.Result.response_valid .accepted)
+    | true =>
+      wp_auto
+      -- the delivery: a job, which begins here
+      wp_apply wp_fork
+      · wp_auto
+        wp_apply (Relay.stored target).works_any names (isServer names target s) name _
+          (wp_deliver names target s name) $$ []
+        · iframe Hshared
+          unfold isServer
+          iexists _
+          iframe #
+          ipureintro; exact ⟨Htarget, Hfew⟩
+        wp_apply wp_line_end $$ [$Hpkg $Hline]
+        itrivial
+      wp_apply wp_respondValue w 202 _ (by omega) $$ [$Hw] as Hw
+      service_answer (Relay.stored target) (Relay.Result.response_valid .accepted)
 
 /-! ## The functions of the routes -/
 
@@ -675,10 +846,12 @@ theorem serveHealth_does (s : Loc) :
 /-! ## The handler -/
 
 /-- `New` makes a handler that follows the model, if the database holds its state. -/
-theorem wp_New (stop : GoFunc) (health : Loc) :
+theorem wp_New (interval atOnce : w64) (stop : GoFunc) (health : Loc)
+    (few : uint.nat atOnce < 2 ^ 31 - 1) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.relay ∗
         isStop stop ∗ wandler.isHealth health ∗ (Relay.stored target).shared names }}
-      (App (App (App (Val (@! New)) (Val #(target : GoString))) (Val #stop)) (Val #health))
+      (App (App (App (App (App (Val (@! New)) (Val #(target : GoString))) (Val #interval)) (Val #atOnce))
+        (Val #stop)) (Val #health))
     {{ (m : Loc), RET #m; (Relay.app target).serves names.calls.app m }} := by
   wp_start as ⟨#Hstop, #Hhealth, #Hshared⟩
   wp_auto
@@ -686,16 +859,31 @@ theorem wp_New (stop : GoFunc) (health : Loc) :
   generalize «$r0_ptr» = s at *
   ipersist Hs
   ipersist s
-  -- the server first goes on with the deliveries that are left
+  iapply wp_fupd
+  -- the line
+  irename «$v5» => Hl
+  generalize «$v5_ptr» = l at *
+  iStructNamed Hl
+  imod sync.init_Mutex (lineInv l) ⊤ (structFieldRef line go!"mu" l) $$ mu [free took] with ⟨%lock, #Hlock⟩
+  · inext
+    unfold lineInv
+    iexists _, _
+    iframe
+  ihave #Hline : (isLine l : IProp GF) $$ []
+  · unfold isLine
+    iexists lock
+    iframe #
+  -- the server goes on with the deliveries that are left, and tries them again and again
   wp_apply wp_fork
   · wp_auto
-    wp_apply wp_resume names target s $$ []
+    wp_apply wp_redeliver names target s $$ []
     · unfold isServer
       iexists _
       iframe #
-      ipureintro; rfl
+      isplitr
+      · iexact Hline
+      ipureintro; exact ⟨rfl, few⟩
     itrivial
-  iapply wp_fupd
   wp_apply wandler.wp_NewMux as %m Hmux
   let method (name : GoString) : GoFunc := methods (go.GoType.PointerType server.ty) name #s
   let functions := [method go!"servePut", method go!"serveGet", method go!"serveHealth"]
@@ -707,7 +895,9 @@ theorem wp_New (stop : GoFunc) (health : Loc) :
   · unfold isServer
     iexists _
     iframe #
-    ipureintro; rfl
+    isplitr
+    · iexact Hline
+    ipureintro; exact ⟨rfl, few⟩
   imodintro
   iapply HΦ $$ Hserves
 

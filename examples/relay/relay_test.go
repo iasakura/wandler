@@ -1,10 +1,12 @@
 package relay_test
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,6 +39,7 @@ func TestRelay(t *testing.T) {
 	// An item that an earlier run of the server took, and did not deliver.
 	early := kv.Begin()
 	kv.Put(early, "items", "early", "kept")
+	kv.Put(early, "waiting", "early", "")
 	if state := kv.Commit(early); state != kv.Committed {
 		t.Fatalf("the first commit: %v", state)
 	}
@@ -46,7 +49,7 @@ func TestRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	stop := func() { t.Error("the database in memory does not know whether it committed") }
-	go wandler.Serve(tcp.AddListener(l), relay.New(strings.TrimPrefix(target.URL, "http://"), stop, health),
+	go wandler.Serve(tcp.AddListener(l), relay.New(strings.TrimPrefix(target.URL, "http://"), 10, 8, stop, health),
 		wandler.Config{})
 
 	ask := func(method, path, body string) (int, string) {
@@ -120,4 +123,115 @@ func TestRelay(t *testing.T) {
 	check("GET", "/health", "", 200, `{"healthy":true}`)
 	health.Stop()
 	check("GET", "/health", "", 503, `{"error":"try again"}`)
+}
+
+// put hands in an item with this name, and the server takes it.
+func put(t *testing.T, address, name string) {
+	t.Helper()
+	request, err := http.NewRequest("PUT", "http://"+address+"/items/"+name, strings.NewReader(`{"value":"v"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != 202 {
+		t.Fatalf("PUT %s: %d", name, response.StatusCode)
+	}
+}
+
+// waiting returns the names of the table waiting.
+func waiting() []string {
+	t := kv.Begin()
+	defer kv.Abort(t)
+	names := []string{}
+	for _, row := range kv.List(t, "waiting", "", 1000) {
+		names = append(names, row.Key)
+	}
+	return names
+}
+
+// Items that the other server did not take are delivered when it is there again, without another PUT or another start.
+func TestRedeliver(t *testing.T) {
+	const atOnce = 3
+	// The other server: while it is down it closes each connection without an answer. It never takes an item whose
+	// name begins with "a".
+	var mu sync.Mutex
+	down := true
+	asked, now, most := 0, 0, 0
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		isDown := down
+		asked++
+		now++
+		most = max(most, now)
+		mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+		mu.Lock()
+		now--
+		mu.Unlock()
+		if isDown {
+			panic(http.ErrAbortHandler)
+		}
+		if strings.HasPrefix(r.URL.Path, "/items/a") {
+			w.WriteHeader(400)
+		}
+	}))
+	defer target.Close()
+	set := func(isDown bool) int {
+		mu.Lock()
+		defer mu.Unlock()
+		down = isDown
+		return asked
+	}
+
+	kv.Use(store.NewMemory())
+	health := wandler.NewHealth()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := func() { t.Error("the database in memory does not know whether it committed") }
+	go wandler.Serve(tcp.AddListener(l), relay.New(strings.TrimPrefix(target.URL, "http://"), 1, atOnce, stop, health),
+		wandler.Config{})
+	address := l.Addr().String()
+
+	never := []string{"a0", "a1", "a2", "a3"}
+	all := slices.Clone(never)
+	for i := range 20 {
+		all = append(all, fmt.Sprintf("b%02d", i))
+	}
+	for _, name := range all {
+		put(t, address, name)
+	}
+	if got := waiting(); !slices.Equal(got, all) {
+		t.Errorf("%q wait, not %q", got, all)
+	}
+	// It tries again, but not all items, and less often each time: after 1, 2 and 4 seconds, and after an interval.
+	time.Sleep(2500 * time.Millisecond)
+	if count := set(false); count > len(all)+5*atOnce {
+		t.Errorf("the other server was asked %d times while it was down", count)
+	}
+	for end := time.Now().Add(20 * time.Second); !slices.Equal(waiting(), never); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%q still wait", waiting())
+		}
+	}
+	mu.Lock()
+	if most > 2*atOnce {
+		t.Errorf("%d deliveries ran at the same time", most)
+	}
+	mu.Unlock()
+
+	// After Stop it begins with no more.
+	health.Stop()
+	time.Sleep(1500 * time.Millisecond)
+	before := set(false)
+	time.Sleep(1500 * time.Millisecond)
+	if after := set(false); after != before {
+		t.Errorf("the other server was asked %d times after Stop", after-before)
+	}
 }
