@@ -280,6 +280,7 @@ func (in *requestReader) passes(data string) bool {
 // Config.
 func (in *requestReader) end(maxBody uint64) {
 	in.maxBody = maxBody
+	in.body = nil
 	if len(in.buf) == 0 {
 		in.buf = nil // so that a connection does not keep the memory of its last request
 	}

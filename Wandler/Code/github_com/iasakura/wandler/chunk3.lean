@@ -409,6 +409,8 @@ noncomputable def requestReader.«end».impl [GooseExts] [GoGlobalContext] : val
   (Let "maxBody" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "maxBody"))
   (Let "$r0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "maxBody"))
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType go.byte)))) (Val UntypedNil))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"buf"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))))
   (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0"))) (Val #(W64 0)))))
   (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType go.byte)))) (Val UntypedNil))
@@ -417,12 +419,14 @@ noncomputable def requestReader.«end».impl [GooseExts] [GoGlobalContext] : val
   (App (Val doExecute)
   (Val #())))))
   (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0"))))))))
+  (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"maxBody"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0")))))))))
   (Val #()))))
 
 /-- chunkPart is part for a chunked body.
 
-    go: upload.go:289:26 -/
+    go: upload.go:290:26 -/
 noncomputable def requestReader.chunkPart.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -485,7 +489,7 @@ noncomputable def requestReader.chunkPart.impl [GooseExts] [GoGlobalContext] : v
 /-- dataPart is part for the data of a chunk. It drops the CRLF after the chunk together with its last byte.
     So size is not 0 before the CRLF has arrived.
 
-    go: upload.go:304:26 -/
+    go: upload.go:305:26 -/
 noncomputable def requestReader.dataPart.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -591,7 +595,7 @@ noncomputable def requestReader.dataPart.impl [GooseExts] [GoGlobalContext] : va
 /-- readTrailers reads the trailer fields of a chunked body, and the empty line after them. It checks
     the fields and drops them.
 
-    go: upload.go:330:26 -/
+    go: upload.go:331:26 -/
 noncomputable def requestReader.readTrailers.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
