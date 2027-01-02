@@ -96,6 +96,7 @@ import Wandler.Examples.StockServer
 import Wandler.Examples.TicketsHistory
 import Wandler.Examples.TicketsProof
 import Wandler.Examples.TicketsServer
+import Wandler.Examples.UploadServer
 import Wandler.Spec.Serve
 import Wandler.Spec.ServeAll
 import Wandler.Spec.Uploads
