@@ -74,7 +74,7 @@ omit [HasExt tcpExt] names in
 /-- The trailers `fields` end a body. -/
 theorem wp_trailersVerdict (endStream long : Bool) (s : GoSlice) (fields : List Wandler.Field)
     (at' : Loc) (v : h2Body) :
-    {{ s ↦* fields.map Wandler.Field.toHpack ∗ (at' ↦ v : IProp GF) }}
+    {{ s ↦* (if long then [] else fields).map Wandler.Field.toHpack ∗ (at' ↦ v : IProp GF) }}
       (App (App (App (App (Val (@! trailersVerdict)) (Val #endStream)) (Val #s)) (Val #long))
         (Val #at'))
     {{ RET #(if endStream = false then W64 400 else if long then W64 431 else
@@ -89,6 +89,7 @@ theorem wp_trailersVerdict (endStream long : Bool) (s : GoSlice) (fields : List 
     cases long with
     | true => wp_auto; simp only [Bool.true_eq_false, ↓reduceIte]; iapply HΦ $$ Hv
     | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
       wp_auto
       wp_apply wp_isH2Trailer $$ Hs as -
       by_cases isTrailer : H2.IsTrailerSection fields

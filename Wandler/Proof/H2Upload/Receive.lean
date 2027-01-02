@@ -342,27 +342,13 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
       $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, Hgiven⟩
     rw [verdictOf_whole (by exact isLess), Option.toList_some, List.singleton_append]
     icases BigSepL.bigSepL_singleton.1 $$ Hgiven with Hgiven
-    rw [show (uploadParts C γ bodies).arrival (H2.arrivedEvent (tcpConn GF c)
-        (kept.stream, .ok (e.far (arrived ++ data)))) =
-      iprop(⌜¬ (e.far (arrived ++ data)).IsStandIn⌝ ∗
-        C.queued ⟨tcpConn GF c, kept.stream⟩ (e.far (arrived ++ data)) ∗
-        isComplete γ ⟨tcpConn GF c, kept.stream⟩ (e.far (arrived ++ data))) from rfl]
-    icases Hgiven with ⟨%isReal, Hqueued, #Hcomplete⟩
-    imod uploadHalf_more e true arrived data $$ Hhalf Hhalf' with ⟨Hhalf, Hhalf', Hended⟩
-    ihave #Hended := Hended $$ %rfl
-    rw [← isStream]
-    imod isWhole_alloc C γ (tcpConn GF c) e (arrived ++ data) $$ Hcomplete Hended Hqueued with #Hwhole
-    rw [isStream]
-    wp_apply wp_h2Link_endBody_complete config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c R total mu l s conn p reader jobs ended st at' longest _
-      $$ [$Hlink $Hbody] as Hbody
-    ihave Hserial := arriving_end config C γ bodies c (at' := at') (e := e) (arrived := arrived ++ data)
+    imod arriving_complete config C γ bodies c (at' := at') (e := e) (before := arrived) data
       (kept := { kept with
         consumed := kept.consumed + H2.dataLength data padding
-        progress := .arrived (.ok (e.far (arrived ++ data))) }) rfl isStream (by simp)
-      (fun request mem => by
-        rcases List.mem_cons.1 mem with same | old
-        · cases same; exact isReal
-        · exact absurd rfl (H2.mem_without.1 old).2) $$ [$Hserial $Hentry $Hhalf' $Hwhole]
+        progress := .arrived (.ok (e.far (arrived ++ data))) }) rfl isStream
+      $$ [$Hserial $Hgiven $Hentry $Hhalf $Hhalf'] with ⟨Hserial, Hhalf, #Hwhole⟩
+    wp_apply wp_h2Link_endBody_complete config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c R total mu l s conn p reader jobs ended st at' longest _
+      $$ [$Hlink $Hbody] as Hbody
     iapply HΦ $$ %true
     isplitl [Hbody Hcontent Hcap Hhalf Hgot]
     · iapply ownBody_whole config.words C γ (tcpConn GF c) (at' := at') (e := e)
@@ -441,6 +427,197 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
       iapply ownOthers_mono config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c (fun message mem =>
         List.mem_cons_of_mem _ (H2.mem_without.2 ⟨mem, (H2.mem_without.1 mem).2⟩))
       iexact Hothers
+
+/-- What the trailers `trailer` make of a request of which `arrived` has arrived: the server refuses it, or
+all of it has arrived. -/
+theorem trailers_make {e : UploadEntry} {b : h2Body} {arrived got content : Bytes}
+    (right : BodyIs config.words e b false arrived got content) (isOpen : b.state' = W64 0)
+    (endStream : Bool) (trailer : List Wandler.Field) :
+    (∃ why, H2.withSection config.words e.fields arrived endStream trailer = .arrived (.error why) ∧
+      (if endStream = false then W64 400
+        else if decide (config.words.head < Hpack.listSize trailer) then W64 431
+        else if H2.IsTrailerSection trailer then verdictOf b else W64 400) = refusedWith why) ∨
+    (endStream = true ∧
+      H2.withSection config.words e.fields arrived true trailer = .arrived (.ok (e.far arrived)) ∧
+      (if endStream = false then W64 400
+        else if decide (config.words.head < Hpack.listSize trailer) then W64 431
+        else if H2.IsTrailerSection trailer then verdictOf b else W64 400) = W64 2) := by
+  have isTotal := right.total (by rw [isOpen]; decide)
+  cases endStream with
+  | false =>
+    exact .inl ⟨.malformed, ite_eq_right (by decide), by rw [ite_eq_left rfl]; decide⟩
+  | true =>
+  rw [ite_eq_right (by decide), show H2.withSection config.words e.fields arrived true trailer =
+    .arrived (H2.withTrailer config.words trailer (H2.readRequest config.words e.fields arrived)) from
+      ite_eq_left rfl]
+  unfold H2.withTrailer
+  by_cases tooLong : config.words.head < Hpack.listSize trailer
+  · rw [decide_true_of tooLong, ite_eq_left tooLong, ite_eq_left rfl]
+    exact .inl ⟨.headTooLong, rfl, by decide⟩
+  rw [decide_false_of tooLong, ite_eq_right tooLong, ite_eq_right (show ¬ false = true by decide)]
+  by_cases isTrailer : H2.IsTrailerSection trailer
+  case neg =>
+    rw [ite_eq_right isTrailer, ite_eq_right isTrailer]
+    exact .inl ⟨.malformed, rfl, by decide⟩
+  rw [ite_eq_left isTrailer, ite_eq_left isTrailer]
+  by_cases isLess : b.sized' = true ∧ b.total' ≠ b.length'
+  · rw [verdictOf_less isLess,
+      right.opens.malformed right.fits isLess.1 (by have := isLess.2; word)]
+    exact .inl ⟨.malformed, rfl, by decide⟩
+  · rw [verdictOf_whole isLess, right.opens.whole right.fits (fun isSized => by
+      by_cases same : b.total' = b.length'
+      · rw [← same, isTotal]
+      · exact absurd ⟨isSized, same⟩ isLess)]
+    exact .inr ⟨rfl, rfl, rfl⟩
+
+/-- `receiveBody` reads the trailers. -/
+theorem wp_h2Link_receiveTrailers (mu : internal.sync.LockNames)
+    (l s conn p reader jobs ended st at' : Loc) (longest maxBlock : Nat) (v : h2Stream) (b : h2Body)
+    (kept : H2.Kept) (e : UploadEntry) (arrived got content : Bytes) (share : Qp)
+    (streams settings : GoSlice) (endStream : Bool) (block : Bytes)
+    {seen : H2.Reading H2.hpack.Table} {octets rest : Bytes}
+    (heard : List (Nat × Except Refusal Wandler.Request))
+    (facts : Arrives config heard v kept e at' b arrived got content)
+    (next : H2.nextStep maxBlock seen.receiving octets =
+      .piece (.block kept.stream endStream block) rest)
+    {serial : H2.Serial H2.hpack.Table} (agrees : serial.Agrees seen.state)
+    (started : serial.started = true) {front back : List H2.Kept}
+    (isAt : serial.streams = front ++ kept :: back) :
+    {{ (uploadsConn config C γ bodies c).inv ∗
+        isLink config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c R total mu l s conn p
+          reader jobs ended longest ∗
+        isUploadBody bodies at' e ∗ isHanded v.job' share (e.standIn at') ∗ ownTurn v.job' .whole ∗
+        (uploadsConn config C γ bodies c).own (tcpConn GF c) seen octets heard ∗
+        ownConn config c p streams serial ∗ st ↦ v ∗
+        ownOthers config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c heard streams st
+          front back ∗
+        at' ↦ b ∗ b.content' ↦* content ∗ ownSliceCap w8 b.content' (DFrac.own 1) ∗
+        uploadHalf e false arrived ∗ ghostVar e.got (1 : Qp).half got }}
+      (App (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"receiveBody"))
+        (Val #((h2.pieceFrame (.block kept.stream endStream block)).toGo settings))) (Val #st))
+        (Val #at'))
+    {{ (ok : Bool), RET #ok; ownBody config.words C γ (tcpConn GF c) at' e ∗
+        if ok then ownServed config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p rest
+        else True }} := by
+  wp_start as ⟨#Hinv, #Hlink, #Hentry, #Hhanded, Hturn, Hc, Hp, Hst, Hothers, Hbody, Hcontent, Hcap,
+    Hhalf, Hgot⟩
+  ihave #Hfields : (isLink config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c R total mu
+      l s conn p reader jobs ended longest : IProp GF) $$ []
+  · iexact Hlink
+  iunfold isLink at Hfields
+  iNamed Hfields
+  obtain ⟨keeps, isActive, isHandling, unsent, mem, noRest, isOpen, right⟩ := facts
+  iunfold ownConn at Hp
+  icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
+  obtain rfl := same.streams
+  have distinct := others_of_nodup (by have := agrees.nodup; rwa [isAt] at this)
+  have isMaxHead : config.words.head = uint.nat pv.maxHead' := by rw [same.maxHead]; rfl
+  have isFrame : (h2.pieceFrame (.block kept.stream endStream block)).toGo settings =
+    (⟨W64 1, W64 (kept.stream : Int), endStream, true, false, block, W64 0, slice.nil, W64 0, W64 0,
+      W64 0⟩ : h2.Frame) := rfl
+  rw [isFrame]
+  wp_auto
+  wp_apply hpack.wp_Decoder_Decode pv.decoder' serial.decoder block pv.maxHead' $$ Hdecoder
+    as %section' %long %ok Hdecoded
+  cases ok with
+  | false =>
+    wp_auto
+    wp_apply wp_h2Conn_goaway config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p pv same.number _ (by decide) seen octets heard serial agrees
+      same.last $$ [$Hinv $Hc $Hp]
+    iapply HΦ $$ %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    isplitl
+    · iapply ownBody_arriving config.words C γ (tcpConn GF c) right isOpen
+      iframe
+    · itrivial
+  | true =>
+  simp only [↓reduceIte]
+  icases Hdecoded with ⟨%fields, %decoder, Hdecoder, Hsection, %isBlock, %isLong⟩
+  rw [← isMaxHead] at isLong
+  wp_auto
+  wp_apply wp_trailersVerdict endStream long section' fields at' b $$ [$Hsection $Hbody] as Hbody
+  rw [isLong]
+  -- The server has the request itself while it reads the frame.
+  icases arriving_takeBack config C γ bodies c agrees isAt isHandling mem $$ [$Hc $Hentry $Hhalf]
+    with ⟨%taken, Hc, Hhalf, Hhalf'⟩
+  obtain ⟨isStream, begins, agrees'⟩ := taken
+  ihave Hothers := ownOthers_forget config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c kept.stream pv.streams' st front back distinct $$ Hothers
+  rw [show (heard.filter fun message => message.1 ≠ kept.stream) = H2.without heard kept.stream from rfl]
+  have clear := clear_without (withRequest seen kept.stream (.started e.fields arrived)) heard kept.stream
+  have next' : H2.nextStep maxBlock
+      (withRequest seen kept.stream (.started e.fields arrived)).receiving octets =
+    .piece (.block kept.stream endStream block) rest := next
+  obtain ⟨client, receives, after⟩ := agrees'.section (limits := config.words)
+    (serial := serial.keep (front ++ { kept with progress := .receiving e.fields arrived } :: back))
+    H2.hpack_unique (by exact started) rfl rfl endStream isBlock
+  have same' : Keeps config c pv pv.streams' { serial with decoder } := { same with }
+  -- The step that reads the frame, if that makes `progress` of the request.
+  have reads (request : Except Refusal Wandler.Request)
+      (isRequest : H2.withSection config.words e.fields arrived endStream fields = .arrived request) :
+      (uploadsConn config C γ bodies c).own (tcpConn GF c)
+          (withRequest seen kept.stream (.started e.fields arrived)) octets
+          (H2.without heard kept.stream) ∗
+        p ↦ pv ∗ hpack.ownDecoder pv.decoder' decoder ∗
+        ownNotes pv.dates' pv.log' pv.moved' ⊢
+      ownSerial config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p pv.streams' none rest
+          ((kept.stream, request) :: H2.without heard kept.stream)
+          (front ++ { kept with progress := .arrived request } :: back) ∗
+        (uploadParts C γ bodies).arrival (H2.arrivedEvent (tcpConn GF c) (kept.stream, request)) := by
+    rw [isRequest] at receives after
+    refine (ownSerial_piece config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c (arrived := some (kept.stream, request)) next' receives
+      (same'.keep config c _) after (fun _ is => by cases is; exact clear) rfl).trans ?_
+    rw [Option.toList_some, List.singleton_append]
+    exact sep_mono_right BigSepL.bigSepL_singleton.1
+  rcases trailers_make config right isOpen endStream fields with ⟨why, isRefused, isVerdict⟩ |
+    ⟨rfl, isWhole, isVerdict⟩
+  · rw [isVerdict]
+    icases reads (.error why) isRefused $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, -⟩
+    wp_apply wp_h2Link_endBody_refuse config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c R total mu l s conn p reader jobs ended st at' longest b
+      { v with ended' := endStream } { kept with progress := .arrived (.error why) }
+      { keeps with consumedSmall := fun is => absurd (show W64 0 = W64 4 from is) (by decide) }
+      pv.streams' rest (H2.without heard kept.stream) front back why rfl unsent
+      $$ [$Hinv $Hlink $Hserial $Hst $Hothers $Hbody] as %ok ⟨Hbody, Hafter⟩
+    iapply HΦ $$ %ok
+    iframe Hafter
+    iapply ownBody_taken config.words C γ (tcpConn GF c) right b.total'
+    iframe
+  rw [isVerdict]
+  icases reads (.ok (e.far arrived)) isWhole $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, Hgiven⟩
+  have isSame : arrived ++ [] = arrived := List.append_nil _
+  have complete := arriving_complete config C γ bodies c (at' := at') (e := e) (before := arrived) []
+    (p := p) (streams := pv.streams') (receiving := none) (octets := rest) (heard := heard)
+    (front := front) (back := back)
+    (kept := { kept with progress := .arrived (.ok (e.far arrived)) }) (by rw [isSame]) isStream
+  rw [isSame] at complete
+  imod complete $$ [$Hserial $Hgiven $Hentry $Hhalf $Hhalf'] with ⟨Hserial, Hhalf, #Hwhole⟩
+  wp_apply wp_h2Link_endBody_complete config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c R total mu l s conn p reader jobs ended st at' longest b
+    $$ [$Hlink $Hbody] as Hbody
+  iapply HΦ $$ %true
+  isplitl [Hbody Hcontent Hcap Hhalf Hgot]
+  · iapply ownBody_whole config.words C γ (tcpConn GF c) (at' := at') (e := e)
+      (v := { b with state' := W64 2 }) (arrived := arrived) (got := got) (content := content)
+      { right with
+        total := fun _ => right.total (by rw [isOpen]; decide)
+        state := .inr (.inr rfl)
+        arriving := fun is => absurd (show W64 2 = W64 0 from is) (by decide)
+        complete := fun _ => rfl
+        taken := fun _ => right.taken (by rw [isOpen]; decide) } rfl
+    iframe Hbody Hcontent Hcap Hhalf Hgot Hwhole
+  simp only [↓reduceIte]
+  iapply ownServed_put config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p st rest pv.streams' _ front back _
+  iframe Hserial
+  isplitl [Hst Hturn]
+  · iapply ownKept_intro config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c (v := { v with ended' := true })
+      (kept := { kept with progress := .handling (e.standIn at') }) { keeps with }
+    iframe Hst
+    unfold ownProgress
+    dsimp only
+    iframe Hturn
+    isplitr
+    · ipureintro; exact ⟨isActive, unsent, by simp, noRest⟩
+    · iexists share; iexact Hhanded
+  · iapply ownOthers_mono config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c (fun _ mem => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ mem))
+    iexact Hothers
 
 end github_com.iasakura.wandler
 

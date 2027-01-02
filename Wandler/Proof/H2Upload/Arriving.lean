@@ -9,7 +9,8 @@ here:
 
 * `arriving_takeBack`: before the frame.
 * `arriving_hand`: after the frame, if the body goes on.
-* `arriving_end`: after the frame, if it was the last one of a request that the server serves.
+* `arriving_end`, `arriving_complete`: after the frame, if it was the last one of a request that the server
+  serves.
 -/
 module
 
@@ -173,6 +174,45 @@ theorem arriving_end {p : Loc} {streams : GoSlice} {receiving : Option H2.Unfini
     (all := front ++ ⟨e.stream, credit, sent, consumed, .handling (e.standIn at')⟩ :: back)
     (same.keep config c _) after isNext rfl
   iframe
+
+/-- The last frame of a request that the server serves has arrived: what the application has given for the
+request is for the handler of the entry `e`. -/
+theorem arriving_complete {p : Loc} {streams : GoSlice} {receiving : Option H2.Unfinished} {octets : Bytes}
+    {heard : List (Nat × Except Refusal Wandler.Request)} {at' : Loc} {e : UploadEntry} {before : Bytes}
+    (more : Bytes) {front back : List H2.Kept} {kept : H2.Kept}
+    (isArrived : kept.progress = .arrived (.ok (e.far (before ++ more))))
+    (isStream : e.stream = kept.stream) :
+    ownSerial config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p streams receiving octets
+          ((kept.stream, .ok (e.far (before ++ more))) :: H2.without heard kept.stream)
+          (front ++ kept :: back) ∗
+        (uploadParts C γ bodies).arrival
+          (H2.arrivedEvent (tcpConn GF c) (kept.stream, .ok (e.far (before ++ more)))) ∗
+        isUploadBody bodies at' e ∗ uploadHalf e false before ∗ uploadHalf e false before ⊢
+      |={⊤}=> (ownSerial config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p streams receiving octets
+          ((kept.stream, .ok (e.standIn at')) :: (kept.stream, .ok (e.far (before ++ more))) ::
+            H2.without heard kept.stream)
+          (front ++ { kept with progress := .handling (e.standIn at') } :: back) ∗
+        uploadHalf e true (before ++ more) ∗ isWhole C γ (tcpConn GF c) e (before ++ more)) := by
+  iintro ⟨Hserial, Hgiven, #Hentry, Hhalf, Hhalf'⟩
+  rw [show (uploadParts C γ bodies).arrival (H2.arrivedEvent (tcpConn GF c)
+      (kept.stream, .ok (e.far (before ++ more)))) =
+    iprop(⌜¬ (e.far (before ++ more)).IsStandIn⌝ ∗
+      C.queued ⟨tcpConn GF c, kept.stream⟩ (e.far (before ++ more)) ∗
+      isComplete γ ⟨tcpConn GF c, kept.stream⟩ (e.far (before ++ more))) from rfl, ← isStream]
+  icases Hgiven with ⟨%isReal, Hqueued, #Hcomplete⟩
+  imod uploadHalf_more e true before more $$ Hhalf Hhalf' with ⟨Hhalf, Hhalf', Hended⟩
+  ihave #Hended := Hended $$ %rfl
+  imod isWhole_alloc C γ (tcpConn GF c) e (before ++ more) $$ Hcomplete Hended Hqueued with #Hwhole
+  imodintro
+  iframe Hhalf Hwhole
+  rw [isStream]
+  iapply arriving_end config C γ bodies c (at' := at') (e := e) (arrived := before ++ more)
+    isArrived isStream (by simp)
+    (fun request mem => by
+      rcases List.mem_cons.1 mem with same | old
+      · cases same; exact isReal
+      · exact absurd rfl (H2.mem_without.1 old).2)
+  iframe Hserial Hentry Hhalf' Hwhole
 
 end github_com.iasakura.wandler
 
