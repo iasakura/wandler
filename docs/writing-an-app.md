@@ -290,6 +290,8 @@ Most proofs are only this. Write them from the top, with `sorry` at the end, and
 | `len(s)` of a string | `wp_string_len` |
 | an answer that needs nothing of the database | `StoredApp.take`, with a result that fits every state |
 | all calls `m.Handle(…)` of `New` | `wp_add_routes` |
+| all calls `m.Handle(…)` and `m.HandleUpload(…)` of an `UploadMux` | `wp_add_upload_routes` |
+| `body.Read()` in a function that was added with `HandleUpload` | the hypothesis `canRead` of its specification: see `wp_count` in `Wandler/Examples/CountsProof.lean` |
 | `health.Serving()` | `wandler.wp_Health_Serving` |
 
 One structure connects the code with the model. It is all that the library has to know of an application which has its state in a
