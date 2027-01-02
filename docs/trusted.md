@@ -125,5 +125,7 @@ execution, so they hold of a process that ends in `fail` or `halt`.
   `Wandler/Service/Machine.lean`, `Wandler/Kv/Nodes.lean` and `Wandler/Examples/ShopNodes.lean`, and that there are databases
   to start with (`opens_example`). For the starter, the ledger, the bookings, the counts and the shop it proves, of a
   history with answers that a client of the program saw, that the model allows it and that the hypotheses of the theorems
-  about clients hold of it (`Wandler/Examples/…Example.lean`). That an execution of the program has such a history, which
+  about clients hold of it (`Wandler/Examples/…Example.lean`). For the relay it proves less: that each word of its
+  theorems holds of such messages, and not that the model allows them together (`Wandler/Examples/RelayExample.lean`).
+  That an execution of the program has such a history, which
   is the first hypothesis of these theorems, is shown by the tests only, which run the programs.

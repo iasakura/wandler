@@ -110,6 +110,7 @@ import Wandler.Examples.ShopNetworkExample
 import Wandler.Examples.News
 import Wandler.Examples.NewsServer
 import Wandler.Examples.RelayGuarantees
+import Wandler.Examples.RelayExample
 import Wandler.Examples.StarterGuarantees
 import Wandler.Examples.StarterExample
 import Wandler.Examples.StockServer

@@ -84,7 +84,7 @@ cat <<END
 
 To prove it:
 
-    lake build Wandler.Examples.${Name}Guarantees
+    lake build Wandler.Examples.${Name}Example
 
 docs/writing-an-app.md says how to change it, step by step.
 END
