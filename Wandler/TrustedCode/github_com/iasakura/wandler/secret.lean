@@ -1,9 +1,9 @@
 /-
-Trusted Go model of `github.com/iasakura/wandler/secret`: `Fits` and `Digest` are the operations of the
-extension for passwords and tokens (`Wandler/Secret/Impl.lean`). `secret/` must do nothing that this
-model does not allow.
+Trusted Go model of `github.com/iasakura/wandler/secret`: `Fits`, `Hash`, `Digest` and `NewToken` are the
+operations of the extension for passwords and tokens (`Wandler/Secret/Impl.lean`). `secret/` must do nothing
+that this model does not allow.
 
-The model leaves out the time that `Fits` takes, and that calls wait for each other.
+The model leaves out the time that `Fits` and `Hash` take, and that calls wait for each other.
 -/
 module
 
@@ -24,6 +24,14 @@ variable [GooseExts] [GoGlobalContext]
 /-- Type: func(string, string) bool -/
 def Fits.impl : val :=
   λ: "stored" "password", ExternalOp secretExt.name "Fits" ("stored", "password")
+
+/-- Type: func(string) string -/
+def Hash.impl : val :=
+  λ: "password", ExternalOp secretExt.name "Hash" (Var "password")
+
+/-- Type: func() string -/
+def NewToken.impl : val :=
+  λ: <>, ExternalOp secretExt.name "NewToken" (Val #())
 
 /-- Type: func(string) string -/
 def Digest.impl : val :=

@@ -3,6 +3,8 @@ module
 
 public import Perennial.Proof.ProofPrelude
 public import Wandler.GeneratedProof.github_com.iasakura.wandler
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.account
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.clock
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.input
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv.retry
@@ -20,7 +22,7 @@ open Iris Iris.BI
 noncomputable section
 namespace github_com.iasakura.wandler.examples.docsdb
 
-namespace Server
+namespace server
 section def_
 
 variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
@@ -28,54 +30,37 @@ variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
 variable [sem : go.Semantics]
 variable [package_sem' : github_com.iasakura.wandler.examples.docsdb.Assumptions]
 
-noncomputable instance Server_typed_pointsto :
-    TypedPointsto (GF := GF) github_com.iasakura.wandler.examples.docsdb.Server where
+noncomputable instance server_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.examples.docsdb.server where
   typedPointstoDef l v dq := iprop(
-    "newToken" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.Server go!"newToken" l) v.newToken' dq ∗
-    "stop" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.Server go!"stop" l) v.stop' dq ∗
+    "stop" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.server go!"stop" l) v.stop' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
   typedPointstoDef_timeless := by solve_typed_pointsto_timeless
   typedPointsto_agree := by solve_typed_pointsto_agree
 
-noncomputable instance Server_into_val_typed :
-    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.examples.docsdb.Server github_com.iasakura.wandler.examples.docsdb.Server.underlying := by
+noncomputable instance server_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.examples.docsdb.server github_com.iasakura.wandler.examples.docsdb.server.underlying := by
   solve_into_val_typed_struct
 
-noncomputable instance Server_access_load_newToken (l : Loc) (v : github_com.iasakura.wandler.examples.docsdb.Server) (dq : DFrac) :
+noncomputable instance server_access_load_stop (l : Loc) (v : github_com.iasakura.wandler.examples.docsdb.server) (dq : DFrac) :
     AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.Server go!"newToken" l) v.newToken' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.Server go!"newToken" l) v.newToken' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.server go!"stop" l) v.stop' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.server go!"stop" l) v.stop' dq)
       (typedPointsto l v dq) (typedPointsto l v dq) :=
  by
   solve_pointsto_access_struct
 
-noncomputable instance Server_access_store_newToken (l : Loc) (v : github_com.iasakura.wandler.examples.docsdb.Server) (newToken' : GoFunc) :
+noncomputable instance server_access_store_stop (l : Loc) (v : github_com.iasakura.wandler.examples.docsdb.server) (stop' : GoFunc) :
     AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.Server go!"newToken" l) v.newToken' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.Server go!"newToken" l) newToken' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with newToken' := newToken' } : github_com.iasakura.wandler.examples.docsdb.Server) (DFrac.own 1)) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance Server_access_load_stop (l : Loc) (v : github_com.iasakura.wandler.examples.docsdb.Server) (dq : DFrac) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.Server go!"stop" l) v.stop' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.Server go!"stop" l) v.stop' dq)
-      (typedPointsto l v dq) (typedPointsto l v dq) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance Server_access_store_stop (l : Loc) (v : github_com.iasakura.wandler.examples.docsdb.Server) (stop' : GoFunc) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.Server go!"stop" l) v.stop' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.Server go!"stop" l) stop' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with stop' := stop' } : github_com.iasakura.wandler.examples.docsdb.Server) (DFrac.own 1)) :=
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.server go!"stop" l) v.stop' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.docsdb.server go!"stop" l) stop' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with stop' := stop' } : github_com.iasakura.wandler.examples.docsdb.server) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 
 end def_
-end Server
+end server
 
 end github_com.iasakura.wandler.examples.docsdb
 end

@@ -8,7 +8,8 @@ The example is the ledger: `examples/ledger` moves money between accounts, `cmd/
 these processes may use one PostgreSQL. Read the files named here beside this text. If your application
 
 * keeps its state in memory and runs as one process, read `examples/stock` and `Wandler/Examples/Stock*.lean` too;
-* has logins, read `examples/shop` and `Wandler/Examples/Shop*.lean`;
+* has users who log in, read [Add a login](#add-a-login), and `examples/docsdb` and `Wandler/Examples/DocsDb*.lean`. If its
+  users belong to tenants, read `examples/shop` and `Wandler/Examples/Shop*.lean`;
 * asks whether there is *no* row in some range, or gives each client a secret, read `examples/booking` and
   `Wandler/Examples/Booking*.lean`. It is the second application that was made in the way of this document;
 * asks other servers, or needs settings or the computer's date in its model, also read the shop: its machine is the
@@ -27,6 +28,7 @@ these processes may use one PostgreSQL. Read the files named here beside this te
 * [Step 8: prove main](#step-8-prove-main)
 * [Step 9: connect to every execution](#step-9-connect-to-every-execution)
 * [Step 10: check everything](#step-10-check-everything)
+* [Add a login](#add-a-login)
 * [Errors and what they mean](#errors-and-what-they-mean)
 * [How much work it is](#how-much-work-it-is)
 
@@ -172,7 +174,8 @@ These habits make the proof short. The first one is needed: no rule in the libra
 | a writer and a reader for each row format, side by side | formats in the handlers | they get one lemma: what is written is read |
 | numbers in keys with a fixed count of digits | `"1"`, `"10"`, `"2"` | `kv.List` is in the order of the bytes |
 | `source`, `target`, `stop` | `from`, `to`, `end`, `open`, `at` | these are words of Lean, and the translation keeps the names |
-| `secret.Digest` of a text that was made at random | the text itself in the database | `secret.Hash` has no model: it is for a program of its own, such as `cmd/password` |
+| `secret.NewToken()` for a text that nobody can guess, and `secret.Digest` of it in the database | the text itself in the database | whoever reads the database could use the text |
+| `secret.Hash` of a password, and `secret.Fits` to compare | the password or its `Digest` in the database | a password can be found from its digest by trying |
 
 To find out that there is no row in a range, choose the key so that one row answers the question, and read it in the
 transaction that writes. The bookings of a room have their *end* as the key. They do not overlap, so only the first one
@@ -374,7 +377,7 @@ Most proofs are only this. Write them from the top, with `sorry` at the end, and
 | `kv.Get`, `kv.GetForUpdate` | `StoredApp.wp_Get`, `StoredApp.wp_GetForUpdate` |
 | `kv.List` | `StoredApp.wp_List`. In Lean the function is `kv.List'` |
 | `kv.Put`, `kv.Delete` | `kv.wp_Put`, `kv.wp_Delete` |
-| `secret.Digest(s)`, `secret.Fits(s, p)` | `secret.wp_Digest`, `secret.wp_Fits` |
+| `secret.Digest(s)`, `secret.Fits(s, p)`, `secret.Hash(p)`, `secret.NewToken()` | `secret.wp_Digest`, `secret.wp_Fits`, `secret.wp_Hash`, `secret.wp_NewToken` |
 | `len(s)` of a string | `wp_string_len` |
 | an answer that needs nothing of the database | `StoredApp.take`, with a result that fits every state |
 | all calls `m.Handle(…)` of `New` | `wp_add_routes` |
@@ -411,7 +414,7 @@ that it calls with such a value needs a theorem for every value, such as `wp_tim
 its key".
 
 If a request of yours takes several actions, or has a response that needs more than the action and the result, use the rules below
-`StoredApp`: `kv.wp_BeginView`, `kv.retry.wp_Do` and `App.refuse`. `Wandler/Examples/DocsDbProof.lean` does so.
+`StoredApp`: `kv.wp_BeginView`, `kv.retry.wp_Do` and `App.refuse`. The handlers of the shop do so.
 
 The order that worked for the ledger:
 
@@ -452,8 +455,9 @@ The machine, which is the definition of an execution, depends on what the progra
 | a database, several processes with crashes | `DbNodesExecution` | `StoredApp.nodes_serve`, `nodes_parts` and `nodes_safe`, or `App.adequacy_database_nodes` | `LedgerServer.lean` |
 | also other servers, settings or dates | `ServiceExecution` | those of `Wandler/Service/` | `ShopNodes.lean` |
 
-The machines with a database also have the functions of package `secret`. A program that uses them needs `dbExts_hasSecret` among
-the local instances, and its proofs `[HasExt secretExt]` (`BookingServer.lean`).
+The machines with a database also have the functions of package `secret` and the clocks. A program that uses package `secret` needs
+`dbExts_hasSecret` among the local instances, and its proofs `[HasExt secretExt]` (`BookingServer.lean`). One that uses package
+`clock` needs `dbExts_hasClock` and `dbExts_hasReflect` (`DocsDbServer.lean`).
 
 In `LedgerServer.lean`, `runs` says that one process follows the application (`StoredApp.IsRunBy`). It follows from `wp_main`. Then
 `nodes_serves` takes `runs` and `Opens.stores`, and gives the history that clients see. `nodes_safe` says that no thread panics.
@@ -489,6 +493,116 @@ small one. `scripts/demo-ledger.sh` is a shorter version, for people to watch.
 In `README.md`, add the theorem to *Status*, the folders to *Layout*, and trusted functions of your own to the paragraphs under
 *Limits* that begin with “Trusted”. Add those also to the tables of [trusted.md](trusted.md). How to run several processes is in
 [operations.md](operations.md).
+
+## Add a login
+
+Package `account` has users, passwords and sessions, for an application with its state in a database. It is verified, with a model and
+theorems that hold in every application that uses it. So you write neither the handlers nor the proofs of a login. `examples/docsdb`
+uses it: read `docsdb.go` and `Wandler/Examples/DocsDbModel.lean` beside this section.
+
+### In Go
+
+`New` of your application gets the accounts, and adds the routes that it wants:
+
+```go
+func New(accounts *account.Accounts, stop func()) *wandler.Mux {
+	m := wandler.NewMux()
+	s := &server{stop: stop}
+	m.Handle("POST", "/users/{user}", accounts.ServeRegister)
+	m.Handle("POST", "/login/{user}", accounts.ServeLogin)
+	m.Handle("POST", "/logout", accounts.ServeLogout)
+	m.Handle("POST", "/logout-all", accounts.ServeLogoutAll)
+	...
+```
+
+`main` makes them with `account.New(lifetime, isSecure, stop)`: how many seconds a session lasts, and whether the cookie is for TLS only,
+which it should be if clients come over TLS. Leave out `ServeRegister` if not everybody may be a user. Then the users are rows in the table
+`passwords`, whose values are from `secret.Hash` (`go run ./cmd/password` makes one).
+
+A handler asks who has sent the request inside the transaction that does the work, so a logout at another server cannot come in
+between:
+
+```go
+	token, now := account.Token(r), clock.Unix()
+	committed := retry.DoOrStop(tries, s.stop, func(t uint64) bool {
+		user, isUser := account.UserOf(t, token, now)
+		if !isUser {
+			isAllowed = false
+			return true
+		}
+		...
+```
+
+In a view it is `account.UserIn(v, token, now)`. Your application must not use the tables `passwords`, `generations` and `sessions` for
+anything else.
+
+### In the model
+
+The state of your model has the accounts, and its actions, results and steps those of the accounts (`Wandler/Account/Model.lean`):
+
+```lean
+structure State where
+  accounts : Account.State
+  ...
+
+inductive Action where
+  | account (action : Account.Action)
+  ...
+
+inductive Result where
+  | account (result : Account.Result)
+  ...
+
+inductive Step (lifetime : Nat) : State → Action → Result → State → Prop where
+  | account {state : State} {action : Account.Action} {result : Account.Result} {after : Account.State}
+      (step : Account.Step lifetime state.accounts action result after) :
+      Step lifetime state (.account action) (.account result) { state with accounts := after }
+  ...
+```
+
+`state.accounts.userAt token now = some user` says that the token is that of a session of `user` which is not over at `now`. A step that
+only a user may take has this as a hypothesis, for some `now`: the model lets the server read any time from its clock. Look at
+`MayRead` and at the steps `expired` and `denied` of the documents.
+
+Then prove `App.HasAccounts`, which says where your model has the accounts, and that only `account` and `expired` change them. It is one
+look at each step (`DocsDb.hasAccounts`). In return these theorems hold in every run of your application, whatever else it does:
+
+| Theorem | It says |
+|---|---|
+| `App.HasAccounts.logged_in` | whoever is taken for a user has a token from a login as this user, with a password that fits the text in the database. By the clocks of the servers, less than `lifetime` seconds have passed since. Or the session was there at the start |
+| `App.HasAccounts.text_from` | the text in the database is that of the start, or of the registration of this user |
+| `App.HasAccounts.registered_once` | nobody can register a name that somebody else has registered |
+| `App.HasAccounts.no_user_after_logout` | after a logout the token is that of no user |
+| `App.HasAccounts.no_user_after_logoutAll` | after a logout from all sessions, so are all tokens which the user had until then |
+
+What your clients can rely on follows from them, as in `document_needs_login` and `no_get_after_logout`
+(`Wandler/Examples/DocsDbHistory.lean`).
+
+### In the database and in the proofs of the handlers
+
+* `Stores` of your application contains `accounts : Account.Stores store state.accounts`. Each other table has a theorem that its name is
+  not one of `Account.tables` (`DocsDb.readers_other`). A transaction that writes only to your tables leaves the accounts as they are
+  (`Account.Stores.congr`), and one of package `account` leaves your tables as they are (`Account.apply_others`).
+* `StoredApp.HasAccounts` adds to `App.HasAccounts` that a transaction on the accounts is an action of your application, and that its
+  response is that of package `account` (`hasAccounts` in `DocsDbProof.lean`).
+* For the four routes, `wp_New` uses `account.ServeRegister_does`, `ServeLogin_does`, `ServeLogout_does` and `ServeLogoutAll_does`, as it
+  uses the theorems of your own handlers.
+
+| Go | Lean |
+|---|---|
+| `account.New(lifetime, isSecure, stop)` | `account.wp_New` |
+| `account.Token(r)` | `account.wp_Token`. The token is `Account.tokenOf request` |
+| `account.UserOf(t, token, now)` | `account.wp_UserOf`. It gives `Account.FindsUser`, which says what follows from the answer if the transaction commits |
+| `account.UserIn(v, token, now)` | `account.wp_UserIn` |
+| `clock.Unix()` | `clock.wp_Unix`: any number |
+
+The proofs need `[HasExt secretExt]`, `[ExtSemantics clockExt]`, `[ClockSemOk]` and `[HasExt clockExt]`. The line
+`package_initialization` also needs `[HasExt reflectExt]`, so give it a section of its own.
+
+### What you do not get
+
+No theorem says that nobody can guess a token, or that only the right password fits the text in the database: `secret/` is trusted for
+that (`docs/trusted.md`). Nothing limits how often somebody may try a password, and there is no function to change one.
 
 ## Errors and what they mean
 
