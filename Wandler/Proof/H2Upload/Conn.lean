@@ -38,7 +38,7 @@ namespace github_com.iasakura.wandler
 out of it. `whole` says that all of it has arrived. -/
 structure BodyIs (e : UploadEntry) (v : h2Body) (whole : Bool) (arrived got content : Bytes) : Prop where
   opens : H2.Opens limits e.fields e.request v.sized' (uint.nat v.length')
-  total : uint.nat v.total' = arrived.length
+  total : v.state' ≠ W64 1 → uint.nat v.total' = arrived.length
   fits : arrived.length ≤ limits.body
   state : v.state' = W64 0 ∨ v.state' = W64 1 ∨ v.state' = W64 2
   arriving : v.state' = W64 0 → whole = false
@@ -47,7 +47,8 @@ structure BodyIs (e : UploadEntry) (v : h2Body) (whole : Bool) (arrived got cont
   taken : v.state' ≠ W64 1 → arrived = got ++ content
   prefix' : got <+: arrived
 
-/-- The `h2Body` at `at'` has the body of the entry `e`. -/
+/-- The `h2Body` at `at'` has the body of the entry `e`. If the server has taken the request back, the
+handler has nothing of the body any more, and `ownBody` has both shares of it. -/
 def ownBody (at' : Loc) (e : UploadEntry) : IProp GF :=
   iprop(∃ (v : h2Body) (whole : Bool) (arrived got content : Bytes),
     "Hbody" ∷ at' ↦ v ∗
@@ -56,7 +57,67 @@ def ownBody (at' : Loc) (e : UploadEntry) : IProp GF :=
     "Hhalf" ∷ uploadHalf e whole arrived ∗
     "Hgot" ∷ ghostVar e.got (1 : Qp).half got ∗
     "#Hwhole" ∷ (⌜v.state' ≠ W64 2⌝ ∨ isWhole C γ c e arrived) ∗
+    "Htaken" ∷ (⌜v.state' ≠ W64 1⌝ ∨ uploadHalf e whole arrived) ∗
     "%Hright" ∷ ⌜BodyIs limits e v whole arrived got content⌝)
+
+/-- A body of which more is to arrive. -/
+theorem ownBody_arriving {at' : Loc} {e : UploadEntry} {v : h2Body} {arrived got content : Bytes}
+    (right : BodyIs limits e v false arrived got content) (isOpen : v.state' = W64 0) :
+    at' ↦ v ∗ v.content' ↦* content ∗ ownSliceCap w8 v.content' (DFrac.own 1) ∗
+        uploadHalf e false arrived ∗ ghostVar e.got (1 : Qp).half got ⊢
+      ownBody limits C γ c at' e := by
+  iintro ⟨Hbody, Hcontent, Hcap, Hhalf, Hgot⟩
+  unfold ownBody
+  iexists v, false, arrived, got, content
+  iframe
+  isplitr
+  · ileft; ipureintro; rw [isOpen]; decide
+  isplitr
+  · ileft; ipureintro; rw [isOpen]; decide
+  · ipureintro; exact right
+
+/-- A body that the server has taken back from the handler. -/
+theorem ownBody_taken {at' : Loc} {e : UploadEntry} {v : h2Body} {arrived got content : Bytes}
+    (right : BodyIs limits e v false arrived got content) (total : w64) :
+    at' ↦ { v with state' := W64 1, content' := slice.nil, total' := total } ∗
+        uploadHalf e false arrived ∗ uploadHalf e false arrived ∗ ghostVar e.got (1 : Qp).half got ⊢
+      ownBody limits C γ c at' e := by
+  iintro ⟨Hbody, Hhalf, Hhalf', Hgot⟩
+  unfold ownBody
+  iexists _, false, arrived, got, []
+  iframe Hbody Hhalf Hgot
+  isplitr
+  · iapply ownSlice_nil
+  isplitr
+  · iapply ownSliceCap_nil
+  isplitr
+  · ileft; ipureintro; exact show W64 1 ≠ W64 2 by decide
+  isplitl
+  · iright; iexact Hhalf'
+  · ipureintro
+    exact
+      { right with
+        total := fun is => absurd rfl is
+        state := .inr (.inl rfl)
+        arriving := fun is => absurd (show W64 1 = W64 0 from is) (by decide)
+        complete := fun is => absurd (show W64 1 = W64 2 from is) (by decide)
+        taken := fun is => absurd rfl is }
+
+/-- A body that has arrived. -/
+theorem ownBody_whole {at' : Loc} {e : UploadEntry} {v : h2Body} {arrived got content : Bytes}
+    (right : BodyIs limits e v true arrived got content) (isOver : v.state' = W64 2) :
+    at' ↦ v ∗ v.content' ↦* content ∗ ownSliceCap w8 v.content' (DFrac.own 1) ∗
+        uploadHalf e true arrived ∗ ghostVar e.got (1 : Qp).half got ∗ isWhole C γ c e arrived ⊢
+      ownBody limits C γ c at' e := by
+  iintro ⟨Hbody, Hcontent, Hcap, Hhalf, Hgot, #Hwhole⟩
+  unfold ownBody
+  iexists v, true, arrived, got, content
+  iframe
+  isplitr
+  · iright; iexact Hwhole
+  isplitr
+  · ileft; ipureintro; rw [isOver]; decide
+  · ipureintro; exact right
 
 /-- The bodies of the connection, by where they are. -/
 def ownBodies : IProp GF :=

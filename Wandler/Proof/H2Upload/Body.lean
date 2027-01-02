@@ -4,6 +4,7 @@ handler reads it.
 
 * `wp_h2Body_verdict`, `wp_trailersVerdict`: whether what has arrived may be the whole content.
 * `wp_h2Link_takeBack`: the server takes a request back from its handler.
+* `wp_h2Link_endBody_complete`, `wp_h2Link_endBody_refuse`: the end of a body.
 * `wp_h2Link_giveBack`: the client may send as much again as the handler has taken.
 -/
 module
@@ -37,6 +38,14 @@ variable (W : Http2Conn config.words H2.hpack C) (c : w64)
 
 /-- The status that ends a body of which `total` octets have arrived. -/
 def verdictOf (v : h2Body) : w64 := if v.sized' = true ∧ v.total' ≠ v.length' then W64 400 else W64 2
+
+omit [HasExt tcpExt] package_sem names in
+theorem verdictOf_less {v : h2Body} (isLess : v.sized' = true ∧ v.total' ≠ v.length') :
+    verdictOf v = W64 400 := ite_eq_left isLess
+
+omit [HasExt tcpExt] package_sem names in
+theorem verdictOf_whole {v : h2Body} (isWhole : ¬ (v.sized' = true ∧ v.total' ≠ v.length')) :
+    verdictOf v = W64 2 := ite_eq_right isWhole
 
 omit [HasExt tcpExt] names in
 theorem wp_h2Body_verdict (at' : Loc) (v : h2Body) :
@@ -111,6 +120,61 @@ theorem wp_h2Link_takeBack (mu : internal.sync.LockNames) (l s conn p reader job
   unfold cutOff receiving
   wp_auto
   wp_apply sync.Cond.wp_Broadcast $$ HisMoved
+  iapply HΦ
+  iframe
+
+/-- The whole content has arrived. -/
+theorem wp_h2Link_endBody_complete (mu : internal.sync.LockNames)
+    (l s conn p reader jobs ended st at' : Loc) (maxBlock : Nat) (b : h2Body) :
+    {{ isLink config C W c R total mu l s conn p reader jobs ended maxBlock ∗ at' ↦ b }}
+      (App (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"endBody")) (Val #st))
+        (Val #at')) (Val #(W64 2)))
+    {{ RET #true; at' ↦ { b with state' := W64 2 } }} := by
+  wp_start as ⟨#Hlink, Hbody⟩
+  iunfold isLink at Hlink
+  iNamed Hlink
+  icases HisMoved with ⟨%moved, #moved, #HisMoved⟩
+  unfold complete
+  wp_auto
+  wp_apply sync.Cond.wp_Broadcast $$ HisMoved
+  iapply HΦ $$ Hbody
+
+omit [HasExt tcpExt] package_sem go_gctx names in
+/-- The stream as `takeBack` leaves it. -/
+theorem KeepsStream.takenBack {v : h2Stream} {kept : H2.Kept} (keeps : KeepsStream v kept) :
+    KeepsStream { v with progress' := W64 0, job' := null } kept :=
+  { keeps with consumedSmall := fun is => absurd (show W64 0 = W64 4 from is) (by decide) }
+
+/-- The content ends a request that the server refuses. The handler gets no more of it. -/
+theorem wp_h2Link_endBody_refuse (mu : internal.sync.LockNames)
+    (l s conn p reader jobs ended st at' : Loc) (maxBlock : Nat) (b : h2Body) (v : h2Stream)
+    (kept : H2.Kept) (keeps : KeepsStream { v with progress' := W64 0, job' := null } kept)
+    (streams : GoSlice) (octets : Bytes) (heard : List (Nat × Except Refusal Wandler.Request))
+    (front back : List H2.Kept) (why : Refusal) (isArrived : kept.progress = .arrived (.error why))
+    (unsent : kept.sent = 0) :
+    {{ W.inv ∗ isLink config C W c R total mu l s conn p reader jobs ended maxBlock ∗
+        ownSerial config C W c p streams none octets ((kept.stream, .error why) :: heard)
+          (front ++ kept :: back) ∗
+        st ↦ v ∗ ownOthers config C W c heard streams st front back ∗ at' ↦ b }}
+      (App (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"endBody")) (Val #st))
+        (Val #at')) (Val #(refusedWith why)))
+    {{ (ok : Bool), RET #ok; at' ↦ { b with state' := W64 1, content' := slice.nil } ∗
+        if ok then ownServed config C W c p octets else True }} := by
+  wp_start as ⟨#Hinv, #Hlink, Hserial, Hst, Hothers, Hbody⟩
+  ihave #Hfields : (isLink config C W c R total mu l s conn p reader jobs ended maxBlock :
+      IProp GF) $$ []
+  · iexact Hlink
+  iunfold isLink at Hfields
+  iNamed Hfields
+  have notComplete : refusedWith why ≠ W64 2 := by cases why <;> decide
+  unfold complete
+  wp_auto
+  rw [decide_false_of notComplete]
+  wp_auto
+  wp_apply wp_h2Link_takeBack config C W c R total mu l s conn p reader jobs ended st at' maxBlock v b
+    $$ [$Hlink $Hst $Hbody] as ⟨Hst, Hbody⟩
+  wp_apply wp_h2Conn_refuse_arrived config C W c p st _ kept keeps streams octets heard front back why
+    isArrived unsent $$ [$Hinv $Hserial $Hst $Hothers] as %ok Hafter
   iapply HΦ
   iframe
 
