@@ -30,6 +30,7 @@ import Wandler.Http.H2.UploadsTracks
 import Wandler.Http.H2.UploadsSend
 import Wandler.Http.H2.UploadsBehind
 import Wandler.Http.H2.UploadsKnown
+import Wandler.Http.H2.UploadsLeave
 import Wandler.Http.VersionsUploadsFacts
 import Wandler.Http.VersionsUploadsTests
 import Wandler.Json.Agree
