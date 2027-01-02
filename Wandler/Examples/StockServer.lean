@@ -14,6 +14,7 @@ clients of all versions of HTTP.
 -/
 module
 
+public import Wandler.Proof.Program
 public import Wandler.App.ServerAll
 public import Wandler.Examples.StockProof
 public import Wandler.Proof.Json.Init
@@ -39,11 +40,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.cmd.stock.Assumptions]
 
-instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.cmd.stock :=
-  define_is_pkg_init iprop(True)
-instance get_isPkgInit_wf_inst :
-    GetIsPkgInitWf (IProp GF) pkg_id.github_com.iasakura.wandler.cmd.stock :=
-  build_get_is_pkg_init_wf
+package_initialization pkg_id.github_com.iasakura.wandler.cmd.stock
 
 variable (names : AppNames)
 
@@ -81,91 +78,8 @@ theorem wp_main :
 
 /-! ## The whole program: the packages, then `main` -/
 
-theorem examples_stock_initialize' (table : GoString → IProp GF)
-    (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.examples.stock table) :
-    {{ ownInitializing table }}
-      (App (Val examples.stock.initialize') (Val #()))
-    {{ RET #(); ownInitializing table ∗
-        isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.stock }} := by
-  wp_start as Hown
-  iapply wp_package_init (heq := Hinit.1) $$ [Hown] HΦ
-  iframe Hown
-  iintro Hown
-  wp_auto
-  wp_apply json.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hjson⟩
-  wp_apply wandler.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
-  wp_apply sync.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hsync⟩
-  iframe Hown
-  is_pkg_init_finish
-
-theorem wp_initialize' (table : GoString → IProp GF)
-    (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.cmd.stock table) :
-    {{ ownInitializing table }}
-      (App (Val initialize') (Val #()))
-    {{ RET #(); ownInitializing table ∗
-        isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.stock }} := by
-  wp_start as Hown
-  iapply wp_package_init (heq := Hinit.1) $$ [Hown] HΦ
-  iframe Hown
-  iintro Hown
-  wp_auto
-  wp_apply wandler.tcp.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
-  wp_apply examples_stock_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hstock⟩
-  wp_apply wandler.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
-  iframe Hown
-  is_pkg_init_finish
-
-/-- What each package has after its initialization. -/
-def table (package : GoString) : IProp GF :=
-  if package = pkg_id.github_com.iasakura.wandler.cmd.stock then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.stock
-  else if package = pkg_id.github_com.iasakura.wandler.examples.stock then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.stock
-  else if package = pkg_id.github_com.iasakura.wandler.json then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.json
-  else if package = pkg_id.github_com.iasakura.wandler then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler
-  else if package = pkg_id.github_com.iasakura.wandler.tcp then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.tcp
-  else if package = pkg_id.github_com.iasakura.wandler.hpack then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.hpack
-  else if package = pkg_id.github_com.iasakura.wandler.h2 then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.h2
-  else if package = pkg_id.sync then isPkgInit (PROP := IProp GF) pkg_id.sync
-  else if package = pkg_id.sync.atomic then isPkgInit (PROP := IProp GF) pkg_id.sync.atomic
-  else if package = pkg_id.internal.gomodel then
-    isPkgInit (PROP := IProp GF) pkg_id.internal.gomodel
-  else if package = pkg_id.internal.race then isPkgInit (PROP := IProp GF) pkg_id.internal.race
-  else if package = pkg_id.internal.sync then isPkgInit (PROP := IProp GF) pkg_id.internal.sync
-  else if package = pkg_id.internal.synctest then
-    isPkgInit (PROP := IProp GF) pkg_id.internal.synctest
-  else if package = pkg_id.unsafe then isPkgInit (PROP := IProp GF) pkg_id.unsafe
-  else iprop(True)
-
-omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] go_gctx hG sem package_sem in
-theorem table_ok :
-    GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.cmd.stock (table (GF := GF)) := by
-  have h1 : table (GF := GF) pkg_id.github_com.iasakura.wandler.cmd.stock = isPkgInit _ := rfl
-  have hstock : table (GF := GF) pkg_id.github_com.iasakura.wandler.examples.stock = isPkgInit _ :=
-    rfl
-  have hjson : table (GF := GF) pkg_id.github_com.iasakura.wandler.json = isPkgInit _ := rfl
-  have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler = isPkgInit _ := rfl
-  have h3 : table (GF := GF) pkg_id.github_com.iasakura.wandler.tcp = isPkgInit _ := rfl
-  have hpack : table (GF := GF) pkg_id.github_com.iasakura.wandler.hpack = isPkgInit _ := rfl
-  have h2' : table (GF := GF) pkg_id.github_com.iasakura.wandler.h2 = isPkgInit _ := rfl
-  have h4 : table (GF := GF) pkg_id.sync = isPkgInit _ := rfl
-  have h5 : table (GF := GF) pkg_id.sync.atomic = isPkgInit _ := rfl
-  have h6 : table (GF := GF) pkg_id.internal.gomodel = isPkgInit _ := rfl
-  have h7 : table (GF := GF) pkg_id.internal.race = isPkgInit _ := rfl
-  have h8 : table (GF := GF) pkg_id.internal.sync = isPkgInit _ := rfl
-  have h9 : table (GF := GF) pkg_id.internal.synctest = isPkgInit _ := rfl
-  have h10 : table (GF := GF) pkg_id.unsafe = isPkgInit _ := rfl
-  repeat' first | exact trivial | assumption | refine ⟨?_, ?_⟩
-
 /-- What Go runs. -/
-def program : Expr :=
-  Seq (App (Val initialize') (Val #()))
-    (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
+def program : Expr := goProgram initialize' main
 
 theorem wp_program :
     ⊢@{IProp GF} httpInvAll Limits.default (Contract.ofApp stockApp names).onWire -∗
@@ -173,15 +87,8 @@ theorem wp_program :
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ Hstate Hgs
   unfold program
-  wp_apply wp_initialize' table table_ok $$ [Hgs] as ⟨_, #Hpkg⟩
-  · rw [ownInitializing_unseal]
-    unfold ownInitializingDef
-    iexists ∅
-    iframe Hgs
-    iintro !>
-    iapply BigSepM.bigSepM_empty.2
-    iempintro
-  wp_pures
+  iapply wp_goProgram main (by init_table) wp_initialize' $$ Hgs
+  iintro #Hpkg
   wp_apply wp_main names $$ [Hstate]
   · iframe # ∗
   ipureintro; rfl

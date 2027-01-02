@@ -21,6 +21,7 @@ are about something, and what they do not say, is in `Wandler/Examples/ShopExamp
 -/
 module
 
+public import Wandler.App.Pages
 public import Wandler.Dial.App
 public import Wandler.Examples.ShopLists
 public import Wandler.Json.WriteSteps
@@ -112,11 +113,6 @@ def InRange (request : Request) (response : Response) (key : OrderKey) : Prop :=
   IsList request ∧ ∃ page : Page, pageOf request = some page ∧ page.after < key ∧
     ((linesOf response).length < page.limit ∨ ∃ line ∈ linesOf response, key ≤ keyIn line)
 
-/-- The request `laterId` arrived after the answer to `firstId` had left. -/
-def ArrivesAfter (history : List Event) (laterId firstId : ReqId) : Prop :=
-  ∃ (past middle rest : List Event) (first : Response) (later : Request),
-    history = past ++ .resp firstId first :: (middle ++ .req laterId later :: rest)
-
 /-- A user of `tenant` got `lines`, the first `limit` orders after the key `after`, as the answer to
 the request `requestId`. -/
 def GotPage (settings : Settings) (history : List Event) (tenant : TenantName) (requestId : ReqId)
@@ -129,17 +125,10 @@ def GotPage (settings : Settings) (history : List Event) (tenant : TenantName) (
 answer to the request `firstId`. Each other page begins after the last key of the page before, and
 the user asked for it when that page was there. The last page has fewer lines than it may have.
 `lines` are the lines of all these pages together. -/
-inductive GotAll (settings : Settings) (history : List Event) (tenant : TenantName) :
-    (firstId : ReqId) → (after : OrderKey) → (lines : List Bytes) → Prop
-  | last {firstId : ReqId} {after : OrderKey} {limit : Nat} {lines : List Bytes} :
-      GotPage settings history tenant firstId after limit lines → lines.length < limit →
-      GotAll settings history tenant firstId after lines
-  | next {firstId nextId : ReqId} {after : OrderKey} {limit : Nat} {lines rest : List Bytes}
-      {lastLine : Bytes} :
-      GotPage settings history tenant firstId after limit (lines ++ [lastLine]) →
-      ArrivesAfter history nextId firstId →
-      GotAll settings history tenant nextId (keyIn lastLine) rest →
-      GotAll settings history tenant firstId after (lines ++ [lastLine] ++ rest)
+def GotAll (settings : Settings) (history : List Event) (tenant : TenantName) (firstId : ReqId)
+    (after : OrderKey) (lines : List Bytes) : Prop :=
+  GotPages history (fun requestId after limit (_ : Unit) lines =>
+    GotPage settings history tenant requestId after limit lines) keyIn firstId after () lines
 
 /-! ## From what clients see to the run -/
 
@@ -147,24 +136,6 @@ section proofs
 variable {settings : Settings} {provider : Provider}
   {trace : List (TraceItem (app settings provider))}
   {state : AppState} {pending : (app settings provider).Pending}
-
-/-- What a client gets of an answer to another request than `HEAD`: a response with the same status
-and body. -/
-theorem answer_of_sent {answers : List Event} (wf : Wf answers) {requestId : ReqId}
-    {request : Request} {response : Response} (arrived : .req requestId request ∈ answers)
-    (notHead : request.method ≠ ascii "HEAD") (sent : .resp requestId response ∈ wire answers) :
-    ∃ answer : Response, .resp requestId answer ∈ answers ∧
-      response = { answer with fields := answer.sentFields } := by
-  obtain ⟨past, rest, split⟩ := List.append_of_mem sent
-  obtain ⟨past', answer, rest', rfl, -, rfl, -⟩ := wire_split split
-  refine ⟨answer, by simp, Response.onWire_of_ne ?_ answer⟩
-  rw [methodIn_eq]
-  cases found : requestIn past' requestId with
-  | none => simp only; decide
-  | some event =>
-    obtain ⟨request', rfl, arrived'⟩ := requestIn_some found
-    cases req_unique wf arrived (List.mem_append_left _ arrived')
-    exact notHead
 
 theorem cookie_of_sent {answer : Response} {token : Token}
     (cookie : sessionCookie token ∈ answer.sentFields) : sessionCookie token ∈ answer.fields := by
@@ -502,25 +473,6 @@ theorem run_until (run : (app settings provider).Run trace state pending)
     · exact mem_wire_req.2 here
     · cases List.mem_singleton.1 here
 
-/-- What arrives after the answer to a second request arrives after the answer to a first one, if
-the second came after that. -/
-theorem ArrivesAfter.trans {history : List Event} {firstId secondId thirdId : ReqId}
-    (third : ArrivesAfter history thirdId secondId) (wf : Wf history)
-    (second : ArrivesAfter history secondId firstId) : ArrivesAfter history thirdId firstId := by
-  obtain ⟨past, middle, rest, first, request, rfl⟩ := second
-  obtain ⟨past', middle', rest', answer, request', same⟩ := third
-  have arrived : Arrived past' secondId := by
-    rw [same] at wf; exact ((wf_append _ _).1 wf).2.1.1
-  rw [show past ++ .resp firstId first :: (middle ++ .req secondId request :: rest) =
-    (past ++ .resp firstId first :: middle) ++ .req secondId request :: rest by simp] at same wf
-  rcases List.append_eq_append_iff.1 same with ⟨more, rfl, same'⟩ | ⟨more, earlier, -⟩
-  · exact ⟨past, middle ++ more ++ .resp secondId answer :: middle', rest', first, request', by
-      rw [same']; simp⟩
-  · refine absurd ?_ ((wf_append _ _).1 wf).2.1
-    rw [earlier]
-    exact arrived.imp (Exists.imp fun _ => List.mem_append_left _)
-      (Exists.imp fun _ => List.mem_append_left _)
-
 /-- If one request arrives after the answer to another has left, all that the first one did came
 before all that the later one did. -/
 theorem acts_apart (run : (app settings provider).Run trace state pending)
@@ -530,34 +482,12 @@ theorem acts_apart (run : (app settings provider).Run trace state pending)
       (∀ fact : State → Prop, Learned trace firstId fact → Learned past firstId fact) ∧
       ∀ (action : Action) (result : Result) (stateBefore : State),
         Did trace laterId action result stateBefore → Did rest laterId action result stateBefore := by
-  obtain ⟨past, middle, rest, first, later, order⟩ := after
-  obtain ⟨t1, rest', rfl, -, order'⟩ := httpEvents_split order
-  obtain ⟨t2, t3, rfl, -, -⟩ := httpEvents_split order'
-  refine ⟨t1 ++ .http (.resp firstId first) :: t2, .http (.req laterId later) :: t3, by simp, ?_, ?_⟩
+  obtain ⟨past, rest, rfl, first, later⟩ := run.apart wf after
+  refine ⟨past, rest, rfl, ?_, ?_⟩
   · rintro fact ⟨action, result, _, ⟨before, rfl, _, here, rfl⟩, known⟩
-    refine ⟨action, result, _, did_of_mem ?_, known⟩
-    rcases List.mem_append.1 here with here | here
-    · exact List.mem_append_left _ here
-    · rcases List.mem_cons.1 here with here | here
-      · cases here
-      · exact absurd here (run.no_action_after_response wf _ _ _)
+    exact ⟨action, result, _, did_of_mem (first _ _ _ here), known⟩
   · rintro action result _ ⟨before, rfl, _, here, rfl⟩
-    refine did_of_mem ?_
-    rw [show t1 ++ .http (.resp firstId first) :: (t2 ++ .http (.req laterId later) :: t3) =
-      (t1 ++ .http (.resp firstId first) :: t2) ++ .http (.req laterId later) :: t3 by simp]
-      at run wf here
-    rcases List.mem_append.1 here with here | here
-    · exact absurd here (run.no_action_before_request wf _ _ _)
-    · exact here
-
-theorem arrivesAfter_of_sent {answers : List Event} {laterId firstId : ReqId}
-    (after : ArrivesAfter (wire answers) laterId firstId) : ArrivesAfter answers laterId firstId := by
-  obtain ⟨past, middle, rest, first, later, order⟩ := after
-  obtain ⟨past', first', rest', rfl, -, -, order⟩ := wire_split order
-  obtain ⟨middle', rest', rfl, -, order⟩ := wireFrom_eq_append order
-  obtain ⟨event, rest', rfl, isRequest, -⟩ := wireFrom_eq_cons order
-  obtain rfl := wireEvent_eq_req isRequest
-  exact ⟨past', middle', rest', first', later, rfl⟩
+    exact did_of_mem (later _ _ _ here)
 
 theorem exchange_of_called {called : List Called} {exchanges : List Exchange}
     (carried : List.Forall₂ Exchange.Carries exchanges called) {call : Call} {answer : Bytes}
@@ -1031,33 +961,12 @@ theorem GotPage.inOrder (serves : Serves settings provider history exchanges) {p
     · obtain ⟨⟨key, order⟩, mem', rfl⟩ := List.mem_map.1 mem
       rw [keys mem']; exact (shown.isHere _ _ mem').2
 
-theorem GotAll.after (serves : Serves settings provider history exchanges) {pageId : ReqId}
-    {after : OrderKey} {lines : List Bytes}
-    (got : GotAll settings history tenant pageId after lines) :
-    ∀ line ∈ lines, after < keyIn line := by
-  induction got with
-  | last page _ => exact (page.inOrder serves).2
-  | next page _ _ ih =>
-    intro line mem
-    rcases List.mem_append.1 mem with mem | mem
-    · exact (page.inOrder serves).2 line mem
-    · exact List.lt_trans ((page.inOrder serves).2 _ (by simp)) (ih line mem)
-
 /-- In all pages together each key comes once, and the keys are in their order. -/
 theorem all_pages_in_order (serves : Serves settings provider history exchanges) {pageId : ReqId}
     {after : OrderKey} {lines : List Bytes}
     (got : GotAll settings history tenant pageId after lines) :
-    lines.Pairwise fun line later => keyIn line < keyIn later := by
-  induction got with
-  | last page _ => exact (page.inOrder serves).1
-  | @next _ _ _ _ lines rest lastLine page _ others ih =>
-    have inPage := (page.inOrder serves).1
-    refine List.pairwise_append.2 ⟨inPage, ih, fun line mem later mem' => ?_⟩
-    have afterLast := others.after serves later mem'
-    rcases List.mem_append.1 mem with mem | mem
-    · have beforeLast := (List.pairwise_append.1 inPage).2.2 line mem lastLine (by simp)
-      exact List.lt_trans beforeLast afterLast
-    · rwa [List.mem_singleton.1 mem]
+    lines.Pairwise fun line later => keyIn line < keyIn later :=
+  (GotPages.in_order (less := (· < ·)) List.lt_trans (fun page => page.inOrder serves) got).1
 
 /-- An order of which a user of the tenant was told before the first page was asked for is in one of
 the pages. -/
@@ -1068,27 +977,19 @@ theorem all_pages_have (serves : Serves settings provider history exchanges) {pa
     (firstSays : SaysPlaced key amount first firstResponse)
     (isLater : ArrivesAfter history pageId firstId) (inRange : after < key) :
     ∃ orderState : OrderState, Order.listed key ⟨amount, orderState⟩ ∈ lines := by
-  have inPage {pageId : ReqId} {after : OrderKey} {limit : Nat} {lines : List Bytes}
-      (page : GotPage settings history tenant pageId after limit lines)
-      (isLater : ArrivesAfter history pageId firstId) (inRange : after < key)
-      (reaches : lines.length < limit ∨ ∃ line ∈ lines, key ≤ keyIn line) :
-      ∃ orderState : OrderState, Order.listed key ⟨amount, orderState⟩ ∈ lines := by
-    obtain ⟨request, response, answered, isList, isPage, ok, rfl⟩ := page
-    rcases placed_order_is_listed serves firstAnswered firstSays isLater answered
-      ⟨isList, _, isPage, inRange, reaches⟩ with says | refused
-    · rcases says with ⟨isPlace, -⟩ | ⟨isRead, -⟩ | ⟨-, shows⟩
-      · exact absurd (isPlace.1.symm.trans isList.1) (by decide)
-      · exact absurd (isRead.2.1.symm.trans isList.2) (by simp)
-      · exact shows
-    · rw [ok] at refused; exact absurd refused (by decide)
-  induction got with
-  | last page short => exact inPage page isLater inRange (.inl short)
-  | @next _ _ _ _ lines rest lastLine page isNext others ih =>
-    by_cases upTo : key ≤ keyIn lastLine
-    · exact (inPage page isLater inRange (.inr ⟨lastLine, by simp, upTo⟩)).imp fun _ here =>
-        List.mem_append_left _ here
-    · exact (ih (isNext.trans serves.1 isLater) (List.not_le.1 upTo)).imp fun _ here =>
-        List.mem_append_right _ here
+  obtain ⟨_, mem, orderState, rfl⟩ := GotPages.has (less := (· < ·)) serves.1
+    (Wanted := fun line => ∃ orderState : OrderState, line = Order.listed key ⟨amount, orderState⟩)
+    (fun page isLater inRange reaches => by
+      obtain ⟨request, response, answered, isList, isPage, ok, rfl⟩ := page
+      rcases placed_order_is_listed serves firstAnswered firstSays isLater answered
+        ⟨isList, _, isPage, inRange, by simpa only [List.not_lt] using reaches⟩ with says | refused
+      · rcases says with ⟨isPlace, -⟩ | ⟨isRead, -⟩ | ⟨-, orderState, shows⟩
+        · exact absurd (isPlace.1.symm.trans isList.1) (by decide)
+        · exact absurd (isRead.2.1.symm.trans isList.2) (by simp)
+        · exact ⟨_, shows, orderState, rfl⟩
+      · rw [ok] at refused; exact absurd refused (by decide))
+    got isLater inRange
+  exact ⟨orderState, mem⟩
 
 end orders
 

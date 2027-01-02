@@ -9,11 +9,13 @@ other, for an application in which a request acts once and answers with the resu
 * `App.Explains.acted`: behind an answer there is the action of its request, in some state.
 * `App.Explains.at_action`: that state was reached by a run of the model, so what holds after every run
   holds of it, and the action is a step of the model.
+* `App.Run.apart`: if a request arrives after the answer to another has left (`ArrivesAfter`), all that
+  the other did came before all that it did.
 * `App.Explains.in_order`: if a request arrives after the answer to another has left
   (`ArrivesAfter`), it acts in a state that comes after the one which the other has left. What "comes
   after" means is for the application to say, such as that a list has only grown.
 
-`Wandler/Examples/LedgerFacts.lean` uses them.
+`Wandler/Examples/LedgerHistory.lean` and `Wandler/Examples/ShopHistory.lean` use them.
 -/
 module
 
@@ -30,6 +32,53 @@ namespace Wandler
 def ArrivesAfter (history : List Event) (laterId firstId : ReqId) : Prop :=
   ∃ (past middle rest : List Event) (first : Response) (later : Request),
     history = past ++ .resp firstId first :: (middle ++ .req laterId later :: rest)
+
+/-- What arrives after the answer to a second request arrives after the answer to a first one, if
+the second came after that. -/
+theorem ArrivesAfter.trans {history : List Event} {firstId secondId thirdId : ReqId}
+    (third : ArrivesAfter history thirdId secondId) (wf : Wf history)
+    (second : ArrivesAfter history secondId firstId) : ArrivesAfter history thirdId firstId := by
+  obtain ⟨past, middle, rest, first, request, rfl⟩ := second
+  obtain ⟨past', middle', rest', answer, request', same⟩ := third
+  have arrived : Arrived past' secondId := by
+    rw [same] at wf; exact ((wf_append _ _).1 wf).2.1.1
+  rw [show past ++ .resp firstId first :: (middle ++ .req secondId request :: rest) =
+    (past ++ .resp firstId first :: middle) ++ .req secondId request :: rest by simp] at same wf
+  rcases List.append_eq_append_iff.1 same with ⟨more, rfl, same'⟩ | ⟨more, earlier, -⟩
+  · exact ⟨past, middle ++ more ++ .resp secondId answer :: middle', rest', first, request', by
+      rw [same']; simp⟩
+  · refine absurd ?_ ((wf_append _ _).1 wf).2.1
+    rw [earlier]
+    exact arrived.imp (Exists.imp fun _ => List.mem_append_left _)
+      (Exists.imp fun _ => List.mem_append_left _)
+
+/-- What a client gets of an answer to another request than `HEAD`: a response with the same status
+and body. -/
+theorem answer_of_sent {answers : List Event} (wf : Wf answers) {requestId : ReqId}
+    {request : Request} {response : Response} (arrived : .req requestId request ∈ answers)
+    (notHead : request.method ≠ ascii "HEAD") (sent : .resp requestId response ∈ wire answers) :
+    ∃ answer : Response, .resp requestId answer ∈ answers ∧
+      response = { answer with fields := answer.sentFields } := by
+  obtain ⟨past, rest, split⟩ := List.append_of_mem sent
+  obtain ⟨past', answer, rest', rfl, -, rfl, -⟩ := wire_split split
+  refine ⟨answer, by simp, Response.onWire_of_ne ?_ answer⟩
+  rw [methodIn_eq]
+  cases found : requestIn past' requestId with
+  | none => simp only; decide
+  | some event =>
+    obtain ⟨request', rfl, arrived'⟩ := requestIn_some found
+    cases req_unique wf arrived (List.mem_append_left _ arrived')
+    exact notHead
+
+/-- A client sees that a request arrived after an answer only if it was so. -/
+theorem arrivesAfter_of_sent {answers : List Event} {laterId firstId : ReqId}
+    (after : ArrivesAfter (wire answers) laterId firstId) : ArrivesAfter answers laterId firstId := by
+  obtain ⟨past, middle, rest, first, later, order⟩ := after
+  obtain ⟨past', first', rest', rfl, -, -, order⟩ := wire_split order
+  obtain ⟨middle', rest', rfl, -, order⟩ := wireFrom_eq_append order
+  obtain ⟨event, rest', rfl, isRequest, -⟩ := wireFrom_eq_cons order
+  obtain rfl := wireEvent_eq_req isRequest
+  exact ⟨past', middle', rest', first', later, rfl⟩
 
 /-- The only route that matches a request gets it. -/
 theorem routedProcedure_only {Action Result : Type}
@@ -180,13 +229,34 @@ theorem _root_.Wandler.App.Run.action_follows {follows : A.State → A.State →
 theorem arrivesAfter (explains : A.Explains trace history) {laterId firstId : ReqId}
     (after : ArrivesAfter history laterId firstId) :
     ArrivesAfter (httpEvents trace) laterId firstId := by
-  rw [← explains.seen] at after
-  obtain ⟨past, middle, rest, first, later, order⟩ := after
-  obtain ⟨past', first', rest', same, -, -, order⟩ := wire_split order
-  obtain ⟨middle', rest', rfl, -, order⟩ := wireFrom_eq_append order
-  obtain ⟨event, rest', rfl, isRequest, -⟩ := wireFrom_eq_cons order
-  obtain rfl := wireEvent_eq_req isRequest
-  exact ⟨past', middle', rest', first', later, same⟩
+  rw [← explains.seen] at after; exact arrivesAfter_of_sent after
+
+/-- If a request arrives after the answer to another has left, all that the other did came before all that
+it did. -/
+theorem _root_.Wandler.App.Run.apart {state : A.State} {pending : A.Pending}
+    (run : A.Run trace state pending) (wf : Wf (httpEvents trace)) {laterId firstId : ReqId}
+    (after : ArrivesAfter (httpEvents trace) laterId firstId) :
+    ∃ past rest : List (TraceItem A), trace = past ++ rest ∧
+      (∀ action result stateBefore, .action firstId action result stateBefore ∈ trace →
+        .action firstId action result stateBefore ∈ past) ∧
+      ∀ action result stateBefore, .action laterId action result stateBefore ∈ trace →
+        .action laterId action result stateBefore ∈ rest := by
+  obtain ⟨past, middle, rest, response, request, order⟩ := after
+  obtain ⟨t1, t, rfl, -, order⟩ := httpEvents_split order
+  obtain ⟨t2, t3, rfl, -, -⟩ := httpEvents_split order
+  refine ⟨t1 ++ .http (.resp firstId response) :: t2, .http (.req laterId request) :: t3, by simp,
+    fun _ _ _ first => ?_, fun _ _ _ later => ?_⟩
+  · rcases List.mem_append.1 first with here | here
+    · exact List.mem_append_left _ here
+    rcases List.mem_cons.1 here with here | here
+    · cases here
+    · exact absurd here (run.no_action_after_response wf _ _ _)
+  · rw [show t1 ++ .http (.resp firstId response) :: (t2 ++ .http (.req laterId request) :: t3) =
+      (t1 ++ .http (.resp firstId response) :: t2) ++ .http (.req laterId request) :: t3 by simp]
+      at run wf later
+    rcases List.mem_append.1 later with here | here
+    · exact absurd here (run.no_action_before_request wf _ _ _)
+    · exact here
 
 /-- If a request arrives after the answer to another has left, it acts after the other, in a state that
 comes after the one that the other has left. -/
@@ -202,31 +272,12 @@ theorem in_order (explains : A.Explains trace history) {follows : A.State → A.
       exact fun _ _ change => change.elim) :
     ∃ stateAfter, A.step firstState firstAction firstResult stateAfter ∧
       follows stateAfter laterState := by
-  have wf := explains.wf
   obtain ⟨_, _, run⟩ := explains.run
-  obtain ⟨past, middle, rest, response, request, order⟩ := explains.arrivesAfter after
-  obtain ⟨t1, t, rfl, -, order⟩ := httpEvents_split order
-  obtain ⟨t2, t3, rfl, -, -⟩ := httpEvents_split order
-  have inPast : .action firstId firstAction firstResult firstState ∈ t1 := by
-    rcases List.mem_append.1 first with here | here
-    · exact here
-    rcases List.mem_cons.1 here with here | here
-    · cases here
-    · exact absurd here (run.no_action_after_response wf _ _ _)
-  rw [show t1 ++ .http (.resp firstId response) :: (t2 ++ .http (.req laterId request) :: t3) =
-    (t1 ++ .http (.resp firstId response) :: t2) ++ .http (.req laterId request) :: t3 by simp]
-    at run wf later
-  have inRest : .action laterId laterAction laterResult laterState ∈ t3 := by
-    rcases List.mem_append.1 later with here | here
-    · exact absurd here (run.no_action_before_request wf _ _ _)
-    rcases List.mem_cons.1 here with here | here
-    · cases here
-    · exact here
-  obtain ⟨t4, t5, rfl⟩ := List.append_of_mem inRest
-  rw [← List.cons_append, ← List.append_assoc] at run
+  obtain ⟨past, rest, rfl, inPast, inRest⟩ := run.apart explains.wf (explains.arrivesAfter after)
+  obtain ⟨between, rest', rfl⟩ := List.append_of_mem (inRest _ _ _ later)
+  rw [← List.append_assoc] at run
   obtain ⟨_, _, _, run, -⟩ := run.at_action
-  exact run.action_follows refl trans steps environment
-    (List.mem_append_left _ (List.mem_append_left _ inPast))
+  exact run.action_follows refl trans steps environment (List.mem_append_left _ (inPast _ _ _ first))
 
 end App.Explains
 

@@ -7,11 +7,14 @@ are in `Wandler/Examples/LedgerProof.lean`.
 module
 
 public import Wandler.Examples.LedgerStores
+public import Wandler.Proof.AppSteps
 public import Wandler.Proof.Json.Access
 public import Wandler.Proof.Json.Http
+public import Wandler.Proof.Json.Init
 public import Wandler.Proof.Json.Lists
 public import Wandler.Proof.Kv
 public import Wandler.Proof.Number
+public import Wandler.Proof.Program
 public import Wandler.Proof.Request
 public import Wandler.Proof.Retry
 public import Wandler.Proof.Url
@@ -99,11 +102,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.examples.ledger.Assumptions]
 
-instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger :=
-  define_is_pkg_init iprop(True)
-instance get_isPkgInit_wf_inst :
-    GetIsPkgInitWf (IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger :=
-  build_get_is_pkg_init_wf
+package_initialization pkg_id.github_com.iasakura.wandler.examples.ledger
 
 /-! ## Names -/
 
@@ -157,12 +156,10 @@ theorem wp_isName (name : GoString) :
     by_cases isEmpty : pre = []
     · obtain rfl : false = r := by
         rw [← Hr, isEmpty]; rfl
-      rw [decide_true_of isEmpty]
-      wp_auto
+      wp_if isEmpty
       iapply HΦ; itrivial
     · have isSome : 1 ≤ pre.length := List.length_pos_iff.2 isEmpty
-      rw [decide_false_of isEmpty]
-      wp_auto
+      wp_if isEmpty
       wp_apply wp_string_len as %_
       obtain rfl : decide (uint.Z (W64 (pre.length : Int)) ≤ uint.Z (W64 64)) = r := by
         rw [← Hr]
@@ -175,8 +172,7 @@ theorem wp_isName (name : GoString) :
     wp_auto
     wp_apply wp_isNameByte
     by_cases Hb : Byte.isAlpha b ∨ Byte.isDigit b ∨ b ∈ ascii "-_"
-    · rw [decide_true_of Hb]
-      wp_auto
+    · wp_if Hb
       wp_for_post
       iframe
       iexists pre ++ [b], post
@@ -189,8 +185,7 @@ theorem wp_isName (name : GoString) :
       · rw [List.mem_singleton.1 mem]; exact Hb
     · obtain rfl : false = r := by
         rw [← Hr]; exact (decide_false_of fun isName => Hb (isName.2.2 b (by simp))).symm
-      rw [decide_false_of Hb]
-      wp_auto
+      wp_if Hb
       wp_for_post
       iapply HΦ; itrivial
 
@@ -243,29 +238,21 @@ theorem wp_readTransfer (id : GoString) (r : Loc) (request : Wandler.Request) :
     wp_apply wp_isName
     by_cases nameId : Ledger.IsName id
     case neg =>
-      rw [decide_false_of nameId]
-      wp_auto; iapply HΦ $$ %(zero_val transfer) %false; ipureintro; rw [refuse (by simp [nameId])]
-    rw [decide_true_of nameId]
-    wp_auto
+      wp_if nameId; iapply HΦ $$ %(zero_val transfer) %false; ipureintro; rw [refuse (by simp [nameId])]
+    wp_if nameId
     wp_apply wp_isName
     by_cases nameSource : Ledger.IsName source
     case neg =>
-      rw [decide_false_of nameSource]
-      wp_auto; iapply HΦ $$ %(zero_val transfer) %false; ipureintro; rw [refuse (by simp [nameSource])]
-    rw [decide_true_of nameSource]
-    wp_auto
+      wp_if nameSource; iapply HΦ $$ %(zero_val transfer) %false; ipureintro; rw [refuse (by simp [nameSource])]
+    wp_if nameSource
     wp_apply wp_isName
     by_cases nameTarget : Ledger.IsName target
     case neg =>
-      rw [decide_false_of nameTarget]
-      wp_auto; iapply HΦ $$ %(zero_val transfer) %false; ipureintro; rw [refuse (by simp [nameTarget])]
-    rw [decide_true_of nameTarget]
-    wp_auto
+      wp_if nameTarget; iapply HΦ $$ %(zero_val transfer) %false; ipureintro; rw [refuse (by simp [nameTarget])]
+    wp_if nameTarget
     by_cases same : source = target
-    · rw [decide_true_of same]
-      wp_auto; iapply HΦ $$ %(zero_val transfer) %false; ipureintro; rw [refuse (by simp [same])]
-    rw [decide_false_of same]
-    wp_auto
+    · wp_if same; iapply HΦ $$ %(zero_val transfer) %false; ipureintro; rw [refuse (by simp [same])]
+    wp_if same
     wp_if_destruct
     · iapply HΦ $$ %(zero_val transfer) %false; ipureintro
       rw [refuse fun h => by have := h.2.2.2.2.2.2.2; word]
@@ -293,28 +280,24 @@ theorem wp_numberOf (params : GoSlice) (values : List Wandler.Param) (name : GoS
   unfold Ledger.numberOf
   cases sent : Param.values values name with
   | nil =>
-    rw [decide_true_of (by rfl)]
-    wp_auto
+    wp_if
     iapply HΦ $$ %_ %true
     iframe
     ipureintro; rfl
   | cons digits others =>
     rw [sent] at fewer
     simp only [List.length_cons] at fewer ⊢
-    rw [decide_false_of (by word)]
-    wp_auto
+    wp_if
     cases others with
     | nil =>
-      rw [decide_false_of (by decide)]
-      wp_auto
+      wp_if
       wp_apply wp_ParseUint as %n %ok %parsed
       iapply HΦ $$ %n %ok
       iframe
       ipureintro; exact numberOf_parsed parsed
     | cons other others =>
       simp only [List.length_cons] at fewer ⊢
-      rw [decide_true_of (by word)]
-      wp_auto
+      wp_if
       iapply HΦ $$ %_ %false
       iframe
       ipureintro; rfl
@@ -515,8 +498,8 @@ theorem wp_entryValues (rows : GoSlice) (listed : List Ledger.Entry) (after : w6
       entry.number = uint.nat after + i + 1)
     (valid : ∀ entry ∈ listed, entry.transfer.Valid ∧ entry.transfer.amount < 2 ^ 63)
     (few : uint.nat after + listed.length < 2 ^ 63) :
-    {{ (rows ↦* listed.map fun entry =>
-        KvRow.toGo (Ledger.entryKey entry.number, entry.transfer.row) : IProp GF) }}
+    {{ (rows ↦* (listed.map fun entry =>
+        (Ledger.entryKey entry.number, entry.transfer.row)).map KvRow.toGo : IProp GF) }}
       (App (App (Val (@! entryValues)) (Val #rows)) (Val #after))
     {{ (values : GoSlice) (vs : List Value), RET #values; values ↦* vs ∗
         areElements vs (listed.map Ledger.Entry.toJson) }} := by
@@ -528,8 +511,8 @@ theorem wp_entryValues (rows : GoSlice) (listed : List Ledger.Entry) (after : w6
       "i" ∷ i_ptr ↦ W64 (done : Int) ∗ "values" ∷ values_ptr ↦ sl ∗
       "Hvalues" ∷ sl ↦* vs ∗ "Hcap" ∷ ownSliceCap Value sl (DFrac.own 1) ∗
       "#Hvs" ∷ areElements vs ((listed.take done).map Ledger.Entry.toJson) ∗
-      "Hrows" ∷ (rows ↦* listed.map fun entry =>
-        KvRow.toGo (Ledger.entryKey entry.number, entry.transfer.row)) ∗
+      "Hrows" ∷ (rows ↦* (listed.map fun entry =>
+        (Ledger.entryKey entry.number, entry.transfer.row)).map KvRow.toGo) ∗
       "%Hdone" ∷ ⌜done ≤ listed.length⌝ : IProp GF) $$ [i values Hrows]
   · iexists 0, slice.nil, []
     rw [show (zero_val GoSlice) = slice.nil from rfl]
@@ -552,19 +535,17 @@ theorem wp_entryValues (rows : GoSlice) (listed : List Ledger.Entry) (after : w6
     iframe # ∗
   rw [loop_on (by word)]
   wp_auto
-  rw [ite_eq_left (by word)]
   have here : listed[done]? = some listed[done] := List.getElem?_eq_getElem more
   have number := numbered done _ here
   obtain ⟨isValid, small⟩ := valid _ (List.getElem_mem more)
-  wp_apply wp_load_slice_index rows _ _ _ (KvRow.toGo (Ledger.entryKey listed[done].number,
-    listed[done].transfer.row)) (by word) $$ [Hrows] as Hrows
-  · iframe Hrows
-    ipureintro
-    rw [show (sint.Z (W64 (done : Int))).toNat = done by word, List.getElem?_map, here]
-    rfl
   generalize isEntry : listed[done] = entry at *
   wp_apply json.wp_Int as %number' #Hnumber
-  rw [show sint.Z (after + W64 (done : Int) + W64 1) = (entry.number : Int) by word]
+  rw [show sint.Z (after + W64 (done : Int) + W64 1) = (entry.number : Int) by word,
+    ite_eq_left (by word)]
+  wp_apply kv.wp_rows_value rows _ _ _ (Ledger.entryKey entry.number, entry.transfer.row) (by word)
+    $$ [$Hrows] as Hrows
+  · ipureintro
+    rw [show (sint.Z (W64 (done : Int))).toNat = done by word, List.getElem?_map, here]; rfl
   wp_apply wp_transferIn entry.transfer isValid (by omega)
   wp_apply wp_transfer_value entry.transfer small as %v #Hv
   wp_apply wp_slice_literal
@@ -636,12 +617,9 @@ theorem wp_sumOf (slice : GoSlice) (rows : List KvRow) :
   rw [loop_on (by word)]
   wp_auto
   rw [ite_eq_left (by word)]
-  wp_apply wp_load_slice_index slice _ _ _ rows[done].toGo (by word) $$ [Hrows] as Hrows
-  · iframe Hrows
-    ipureintro
-    rw [show (sint.Z (W64 (done : Int))).toNat = done by word, List.getElem?_map,
-      List.getElem?_eq_getElem more]
-    rfl
+  wp_apply kv.wp_rows_value slice _ _ _ rows[done] (by word) $$ [$Hrows] as Hrows
+  · ipureintro
+    rw [show (sint.Z (W64 (done : Int))).toNat = done by word]; exact List.getElem?_eq_getElem more
   wp_apply wp_accountIn as %has' %count' %isRow
   wp_for_post
   iframe

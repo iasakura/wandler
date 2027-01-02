@@ -12,6 +12,7 @@ itself: an action is by an `Actor`, which is a request or a job.
 module
 
 public import Wandler.App.JobFacts
+public import Wandler.App.Moments
 public import Wandler.Examples.Shop
 public import Wandler.Http.UrlFacts
 public import Wandler.Json.EncodeFacts
@@ -28,21 +29,6 @@ open Perennial
 
 section requests
 variable {provider : Provider} {request : Request}
-
-/-- The only route that matches a request gets it. -/
-theorem routedProcedure_only {Action Result : Type}
-    {routes : List (Route (RouteProcedure Action Result))} (unambiguous : Unambiguous routes)
-    {segments : List Bytes} (path : request.pathSegments = some segments)
-    {route : Route (RouteProcedure Action Result)} (mem : route ∈ routes)
-    (isMatch : route.matches request.method segments)
-    (only : ∀ other ∈ routes, other.matches request.method segments → other = route) :
-    routedProcedure routes request = route.handler request (route.pattern.values segments) := by
-  obtain ⟨chosen, found⟩ :=
-    Option.isSome_iff_exists.1 (chosenRoute_isSome unambiguous mem isMatch)
-  obtain ⟨mem', isMatch', -⟩ := chosenRoute_spec found
-  cases only chosen mem' isMatch'
-  unfold routedProcedure routing
-  simp only [path, found]
 
 theorem routes_unambiguous : Unambiguous (routes provider) := by
   simp only [Unambiguous, routes, List.pairwise_cons]

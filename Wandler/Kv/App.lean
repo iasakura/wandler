@@ -313,24 +313,30 @@ theorem App.wp_listTxn (Stores : KvStore → A.State → Prop) (t : w64) (table 
   iintro Ht
   iapply HΦ $$ %seen %fits Ht
 
-/-- A view as one action of the model, which does not change its state. `resultOf store` is the
-result of the action if the database holds `store` when the view begins. For a `store` without one,
-and when the view fails, the model does not move, and the request still has its action left. -/
+/-- What is left of a request after its view has begun. If the view `sees` the database, the database holds some
+`state` of the model, and the action has been taken, with the result `resultOf state`. If the view will fail, the
+request still has its action left. -/
+def App.afterBeginView (Stores : KvStore → A.State → Prop) (requestId : ReqId) (action : A.Action)
+    (next : A.Result → Procedure A.Action A.Result) (resultOf : A.State → A.Result)
+    (sees : Option KvStore) : IProp GF :=
+  match sees with
+  | none => A.remaining names requestId (.perform action next)
+  | some store => iprop(∃ state : A.State, ⌜Stores store state⌝ ∗
+      A.remaining names requestId (next (resultOf state)))
+
+/-- A view as one action of the model, which does not change its state. `resultOf state` is the
+result of the action if the model is in `state` when the view begins. When the view fails, the model does
+not move, and the request still has its action left. -/
 theorem App.wp_beginView (Stores : KvStore → A.State → Prop) (requestId : ReqId)
     (action : A.Action) (next : A.Result → Procedure A.Action A.Result)
-    (resultOf : KvStore → Option A.Result)
-    (isResult : ∀ (store : KvStore) (state : A.State) (result : A.Result), Stores store state →
-      resultOf store = some result → A.step state action result state)
+    (resultOf : A.State → A.Result)
+    (isResult : ∀ (store : KvStore) (state : A.State), Stores store state →
+      A.step state action (resultOf state) state)
     (Φ : val → IProp GF) :
     ⊢ A.inDatabase names Stores -∗ A.isApp names -∗
       A.remaining names requestId (.perform action next) -∗
       (∀ (n : w64) (sees : Option KvStore), kvView n { sees } -∗
-        ⌜∀ store, sees = some store → ∃ state, Stores store state⌝ -∗
-        A.remaining names requestId
-          (match sees.bind resultOf with
-            | some result => next result
-            | none => .perform action next) -∗
-        Φ #n) -∗
+        A.afterBeginView names Stores requestId action next resultOf sees -∗ Φ #n) -∗
       WP (ExternalOp kvExt.name "beginView" (Val #())) {{ Φ }} := by
   iintro #Hdb #Happ Hleft HΦ
   iapply wp_kvBeginView $$ []
@@ -353,12 +359,7 @@ theorem App.wp_beginView (Stores : KvStore → A.State → Prop) (requestId : Re
   imod Hmask
   imod A.settle names Stores appN_sub_kv settles state stores $$ Happ Hstate Hdoubt
     with ⟨%state', Hstate, %stores', Hdoubt⟩
-  have seen : ∀ store, sees = some store → ∃ state, Stores store state := by
-    rintro store rfl
-    rcases effect with ⟨none, -⟩ | ⟨-, same⟩
-    · cases none
-    · cases same; exact ⟨state', stores'⟩
-  cases found : sees.bind resultOf with
+  cases sees with
   | none =>
     imod Hclose $$ [Hs Hstate Hdoubt] with -
     · inext
@@ -367,16 +368,16 @@ theorem App.wp_beginView (Stores : KvStore → A.State → Prop) (requestId : Re
       ipureintro; exact stores'
     imodintro
     iintro %n Hn
-    ihave HΦ := HΦ $$ %n %sees Hn %seen
-    rw [found]
-    iapply HΦ $$ Hleft
-  | some result =>
-    have isResult' : resultOf db'.store = some result := by
-      rcases effect with ⟨rfl, -⟩ | ⟨-, rfl⟩
-      · cases found
-      · exact found
-    imod A.commit names appN_sub_kv requestId action next state' state' result
-      (isResult _ _ _ stores' isResult') $$ Happ Hstate Hleft with ⟨Hstate, Hleft⟩
+    iapply HΦ $$ %n %none Hn
+    unfold App.afterBeginView
+    iexact Hleft
+  | some store =>
+    obtain rfl : store = db'.store := by
+      rcases effect with ⟨none, -⟩ | ⟨-, same⟩
+      · cases none
+      · cases same; rfl
+    imod A.commit names appN_sub_kv requestId action next state' state' (resultOf state')
+      (isResult _ _ stores') $$ Happ Hstate Hleft with ⟨Hstate, Hleft⟩
     imod Hclose $$ [Hs Hstate Hdoubt] with -
     · inext
       iexists db', state'
@@ -384,9 +385,11 @@ theorem App.wp_beginView (Stores : KvStore → A.State → Prop) (requestId : Re
       ipureintro; exact stores'
     imodintro
     iintro %n Hn
-    ihave HΦ := HΦ $$ %n %sees Hn %seen
-    rw [found]
-    iapply HΦ $$ Hleft
+    iapply HΦ $$ %n %(some db'.store) Hn
+    unfold App.afterBeginView
+    iexists state'
+    iframe Hleft
+    ipureintro; exact stores'
 
 /-- A transaction as one action of the model. -/
 theorem App.wp_commitTxn (Stores : KvStore → A.State → Prop) (requestId : ReqId)

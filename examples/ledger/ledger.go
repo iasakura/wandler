@@ -53,36 +53,30 @@ import (
 	"github.com/iasakura/wandler/kv/retry"
 )
 
-// A Server is the application. It is a wandler.Handler. It keeps nothing in memory.
-type Server struct {
-	mux    *wandler.Mux
+// A server answers the requests. It keeps nothing in memory.
+type server struct {
 	stop   func()
 	health *wandler.Health
 }
 
-// New makes a server.
+// New makes the handler of the application.
 //
 // stop is called when the database cannot say whether a transfer was done. Then the server does not know
 // what to answer, so stop must not return: it should end the process.
 //
 // health answers GET /health. The program calls its Stop before it ends.
-func New(stop func(), health *wandler.Health) *Server {
+func New(stop func(), health *wandler.Health) *wandler.Mux {
+	s := &server{stop: stop, health: health}
 	m := wandler.NewMux()
-	s := &Server{mux: m, stop: stop, health: health}
 	m.Handle("PUT", "/transfers/{id}", s.serveTransfer)
 	m.Handle("GET", "/accounts/{name}", s.serveBalance)
 	m.Handle("GET", "/accounts/{name}/entries", s.serveEntries)
 	m.Handle("GET", "/total", s.serveTotal)
 	m.Handle("GET", "/health", s.serveHealth)
-	return s
+	return m
 }
 
-// ServeHTTP answers r.
-func (s *Server) ServeHTTP(w *wandler.ResponseWriter, r *wandler.Request) {
-	s.mux.ServeHTTP(w, r)
-}
-
-func (s *Server) serveTransfer(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+func (s *server) serveTransfer(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
 	id, _ := wandler.Lookup(values, "id")
 	x, ok := readTransfer(id, r)
 	if !ok {
@@ -92,12 +86,12 @@ func (s *Server) serveTransfer(w *wandler.ResponseWriter, r *wandler.Request, va
 	s.transfer(w, x)
 }
 
-func (s *Server) serveBalance(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+func (s *server) serveBalance(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
 	name, _ := wandler.Lookup(values, "name")
 	balance(w, name)
 }
 
-func (s *Server) serveEntries(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+func (s *server) serveEntries(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
 	name, _ := wandler.Lookup(values, "name")
 	after, limit, ok := pageOf(r)
 	if !ok {
@@ -107,11 +101,11 @@ func (s *Server) serveEntries(w *wandler.ResponseWriter, r *wandler.Request, val
 	entries(w, name, after, limit)
 }
 
-func (s *Server) serveTotal(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+func (s *server) serveTotal(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
 	total(w)
 }
 
-func (s *Server) serveHealth(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+func (s *server) serveHealth(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
 	if !s.health.Serving() {
 		unavailable(w)
 		return
@@ -207,7 +201,7 @@ const (
 const tries uint64 = 4
 
 // transfer does x unless it is done, in one transaction.
-func (s *Server) transfer(w *wandler.ResponseWriter, x transfer) {
+func (s *server) transfer(w *wandler.ResponseWriter, x transfer) {
 	result := resultFailed
 	outcome := retry.Do(tries, func(t uint64) bool {
 		result = move(t, x)
@@ -377,10 +371,9 @@ func entries(w *wandler.ResponseWriter, name string, after uint64, limit uint64)
 func entryValues(rows []kv.Row, after uint64) []json.Value {
 	var values []json.Value
 	for i := uint64(0); i < uint64(len(rows)); i++ {
-		row := rows[i]
 		values = append(values, json.Object([]json.Member{
 			{Name: "number", Value: json.Int(int64(after + i + 1))},
-			{Name: "transfer", Value: transferIn(row.Value).value()},
+			{Name: "transfer", Value: transferIn(rows[i].Value).value()},
 		}))
 	}
 	return values
@@ -400,8 +393,7 @@ func total(w *wandler.ResponseWriter) {
 		if uint64(len(rows)) < atOnce {
 			break
 		}
-		last := rows[atOnce-1]
-		after = last.Key
+		after = rows[atOnce-1].Key
 	}
 	if !v.End() {
 		unavailable(w)
@@ -414,8 +406,7 @@ func total(w *wandler.ResponseWriter) {
 func sumOf(rows []kv.Row) uint64 {
 	sum := uint64(0)
 	for i := uint64(0); i < uint64(len(rows)); i++ {
-		row := rows[i]
-		balance, _ := accountIn(row.Value)
+		balance, _ := accountIn(rows[i].Value)
 		sum += balance
 	}
 	return sum
