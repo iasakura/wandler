@@ -208,36 +208,68 @@ func (v *notedView) End() error {
 	return err
 }
 
+// A targets has what randomTransaction reads and writes: some of five keys in two tables that begin with prefix. If
+// declared is not "", it is a table that is declared as everyKind, and prefix is a number and "-". Then there are
+// also three keys of it that begin with prefix, and three of the rows with this number in its index of total.
+type targets struct{ prefix, declared string }
+
+// pick returns one of the tables and one of its keys, and the key after which a list of its keys begins.
+func (x targets) pick(rng *rand.Rand) (table string, key string, first string) {
+	if x.declared != "" && rng.Intn(4) > 0 {
+		key := fmt.Sprint(rng.Intn(3))
+		if rng.Intn(2) == 0 {
+			return x.declared, x.prefix + key, x.prefix
+		}
+		return x.declared + "/total/" + strings.TrimSuffix(x.prefix, "-"), key, ""
+	}
+	n := rng.Intn(5)
+	return x.prefix + "ab"[n%2:n%2+1], fmt.Sprint(n), ""
+}
+
+// value returns a value for table that has text in it. For a declared table it is no row sometimes.
+func (x targets) value(rng *rand.Rand, table string, text string) string {
+	if x.declared == "" || !strings.HasPrefix(table, x.declared) {
+		return text
+	}
+	number := strings.TrimSuffix(x.prefix, "-")
+	value := valueOfRow(text, number, number, "1")
+	switch rng.Intn(20) {
+	case 0:
+		return value[1:]
+	case 1:
+		return valueOfRow(text+"\x00", number, number, "1")
+	case 2:
+		return valueOfRow(text, "0"+number, number, "1")
+	default:
+		return value
+	}
+}
+
 // randomView reads some of the keys of randomTransaction in one view.
-func randomView(c *Client, rng *rand.Rand, prefix string) {
+func randomView(c *Client, rng *rand.Rand, in targets) {
 	v := c.BeginView()
 	for range 1 + rng.Intn(4) {
-		n := rng.Intn(5)
-		table := prefix + "ab"[n%2:n%2+1]
+		table, key, first := in.pick(rng)
 		if rng.Intn(3) > 0 {
-			c.GetIn(v, table, fmt.Sprint(n))
+			c.GetIn(v, table, key)
 		} else {
-			c.ListIn(v, table, "", uint64(1+rng.Intn(5)))
+			c.ListIn(v, table, first, uint64(1+rng.Intn(5)))
 		}
 		runtime.Gosched() // so that others write meanwhile, also if the Store does not let go of the processor
 	}
 	c.EndView(v)
 }
 
-// randomTransaction does one transaction on c, or one view, on some of five keys in two tables that begin with
-// prefix. Of what it writes, every value is new: name and counter are in it.
-func randomTransaction(c *Client, rng *rand.Rand, prefix string, name string, counter *int) {
-	key := func() (string, string) {
-		n := rng.Intn(5)
-		return prefix + "ab"[n%2:n%2+1], fmt.Sprint(n)
-	}
+// randomTransaction does one transaction on c, or one view. Of what it writes, every value is new: name and counter are
+// in it.
+func randomTransaction(c *Client, rng *rand.Rand, in targets, name string, counter *int) {
 	if rng.Intn(4) == 0 {
-		randomView(c, rng, prefix)
+		randomView(c, rng, in)
 		return
 	}
 	t := c.Begin()
 	for range rng.Intn(4) {
-		table, k := key()
+		table, k, first := in.pick(rng)
 		switch rng.Intn(6) {
 		case 0, 1:
 			c.GetForUpdate(t, table, k)
@@ -246,14 +278,15 @@ func randomTransaction(c *Client, rng *rand.Rand, prefix string, name string, co
 		case 4:
 			c.List(t, table, k, uint64(rng.Intn(3)))
 		case 5:
-			c.List(t, table, "", uint64(1+rng.Intn(5)))
+			c.List(t, table, first, uint64(1+rng.Intn(5)))
 		}
 	}
 	if rng.Intn(4) > 0 {
 		for range 1 + rng.Intn(3) {
-			table, k := key()
+			table, k, _ := in.pick(rng)
 			*counter++
-			c.Write(t, Write{Table: table, Key: k, Value: fmt.Sprint(name, ".", *counter), Delete: rng.Intn(4) == 0})
+			value := in.value(rng, table, fmt.Sprint(name, ".", *counter))
+			c.Write(t, Write{Table: table, Key: k, Value: value, Delete: rng.Intn(4) == 0})
 		}
 	}
 	c.Commit(t)
@@ -675,7 +708,7 @@ func TestMemoryHistories(t *testing.T) {
 				rng := rand.New(rand.NewSource(int64(h*100 + g)))
 				counter := 0
 				for range 50 {
-					randomTransaction(c, rng, "", fmt.Sprint(g), &counter)
+					randomTransaction(c, rng, targets{}, fmt.Sprint(g), &counter)
 				}
 			})
 		}

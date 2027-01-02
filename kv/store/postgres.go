@@ -8,16 +8,21 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Postgres is a Store in one table of a PostgreSQL database, the table that SQL describes. It locks the
 // keys of a transaction, where SQL leaves it to the isolation level SERIALIZABLE to find conflicts. So
 // transactions on different keys do not make each other fail. Get, List and Commit take one round trip each, and many
 // Gets that wait at the same time share one (together.go).
+//
+// The tables of kv that the program has declared (Declare) are in SQL tables of their own, with typed columns.
+// columns.go describes them, and says why all of the following holds for them too.
 //
 // Every program that changes the table must do so with Postgres, and none with SQL: a transaction that
 // takes no locks is not seen by those that do. A Postgres from OpenPostgres sees to that (kinds.go).
@@ -91,10 +96,11 @@ import (
 // (useIndex): every statement here finds its rows with the index of the primary key.
 //
 // On a connection that does not have them, a transaction fails with error 26000 in its first statement after the BEGIN,
-// which is one of them. So it has waited for no lock and written nothing. Then start prepares them all, and sends the
+// which is one of them. So it has waited for no lock and written nothing. Then start prepares them, and sends the
 // transaction again. OpenPostgres prepares them when it makes a connection: then there is no error, which PostgreSQL
 // would write to its log. Their names have a hash of all their texts, because a pooler can have connections on which
-// another version of this program, or a Postgres for another table, has prepared its own.
+// another version of this program, or a Postgres for another table, has prepared its own. Each SQL table of a
+// declaration has such a set of statements too, and a transaction that uses it looks for it in the same way.
 //
 // The statements of Get and List, and that of a Commit that only reads, have parameters. A driver can prepare those by
 // itself, and keep them, as their texts are always the same.
@@ -146,6 +152,40 @@ type Postgres struct {
 	// the numbers do not depend on the table, which may have several names ("kv", "public.kv").
 	Table string
 	turns turns // whose turn it is to get a connection
+	uses  uses  // the declared tables that it has used
+	once  sync.Once
+	rest  *relation // what undeclared returns, after once
+}
+
+// A relation is a table of SQL that has rows of kv: the one for all that is not declared, or one of those of a
+// declaration (columns.go).
+type relation struct {
+	name       string   // as SQL writes it
+	id         []column // its primary key. The last has the key of kv, and one before that says of which table the row is
+	others     []column // its other columns
+	isDeclared bool
+	fields     []column // of a declared table: the columns that make the value, in their order
+	indexed    int      // of an index: which of the fields is in id
+	hash       string   // of the prepared statements
+}
+
+// newRelation returns r with its hash.
+func newRelation(r relation) *relation {
+	hash := sha256.New()
+	for _, p := range r.prepared() {
+		hash.Write([]byte(p.verb + p.types + p.text + ";"))
+	}
+	r.hash = hex.EncodeToString(hash.Sum(nil)[:8])
+	return &r
+}
+
+// undeclared returns the relation with the rows of all tables that are not declared.
+func (s *Postgres) undeclared() *relation {
+	s.once.Do(func() {
+		s.rest = newRelation(relation{name: s.Table, id: []column{{"tab", ofBytes}, {"k", ofBytes}},
+			others: []column{{"v", ofBytes}}})
+	})
+	return s.rest
 }
 
 // lockNumber returns the number that stands for key in table among the advisory locks. All programs that use
@@ -209,19 +249,75 @@ func literal(s string) string {
 	return "decode('" + hex.EncodeToString([]byte(s)) + "', 'hex')"
 }
 
-// literals returns an array of the values of column.
-func literals(rows []Row, column func(Row) string) string {
-	var values []string
-	for _, row := range rows {
-		values = append(values, literal(column(row)))
+// literals returns the literals of values.
+func literals(values []string) []string {
+	var expressions []string
+	for _, value := range values {
+		expressions = append(expressions, literal(value))
 	}
-	return "ARRAY[" + strings.Join(values, ", ") + "]"
+	return expressions
 }
 
-// page returns a query for the rows of a page. Its parameters are the table, the key after which the page begins, and the
-// limit, as expressions.
-func (s *Postgres) page(table string, after string, limit string) string {
-	return "SELECT k, v FROM " + s.Table + " WHERE tab = " + table + " AND k > " + after + " ORDER BY k LIMIT " + limit
+// literalArray returns an array of the values of column.
+func literalArray(rows []Row, column func(Row) string) string {
+	var values []string
+	for _, row := range rows {
+		values = append(values, column(row))
+	}
+	return "ARRAY[" + strings.Join(literals(values), ", ") + "]"
+}
+
+// names returns the names of columns, for a list of SQL.
+func names(columns []column) string {
+	var text []string
+	for _, c := range columns {
+		text = append(text, c.name)
+	}
+	return strings.Join(text, ", ")
+}
+
+// from returns what follows FROM in a query for rows, and what goes before the names of the columns there. A declared
+// table may have a column with the name k. Without the t, ORDER BY would take that for the k that SELECT makes.
+func (r *relation) from() (name string, of string) {
+	if !r.isDeclared {
+		return r.name, ""
+	}
+	return r.name + " AS t", "t."
+}
+
+// where returns a condition for rows. With the operator "=" it is that the columns of the id are those of at, which are
+// expressions for their plain forms. With ">" the last one, the key, comes after that of at. The condition is about
+// the columns themselves, so that PostgreSQL can use the index of the primary key. of goes before their names.
+func (r *relation) where(of string, operator string, at []string) string {
+	var conditions []string
+	for i, c := range r.id {
+		if i < len(r.id)-1 {
+			conditions = append(conditions, of+c.name+" = "+c.typed(at[i]))
+		} else {
+			conditions = append(conditions, of+c.name+" "+operator+" "+c.typed(at[i]))
+		}
+	}
+	return strings.Join(conditions, " AND ")
+}
+
+// value returns an expression for the value in kv of a row. of goes before the names of the columns.
+func (r *relation) value(of string) string {
+	if !r.isDeclared {
+		return of + "v"
+	}
+	return valueFrom(r.fields, of)
+}
+
+// page returns a query for the rows of a page. Its parameters are the table and the key after which the page begins, as
+// location.at has them, and the limit, all as expressions.
+func (r *relation) page(at []string, limit string) string {
+	name, of := r.from()
+	key := of + r.id[len(r.id)-1].name
+	row := "k, v"
+	if r.isDeclared {
+		row = "convert_to(" + key + ", 'UTF8') AS k, " + r.value(of) + " AS v"
+	}
+	return "SELECT " + row + " FROM " + name + " WHERE " + r.where(of, ">", at) + " ORDER BY " + key + " LIMIT " + limit
 }
 
 // sqlLimit returns limit as a number that PostgreSQL has. No table has more rows.
@@ -231,16 +327,24 @@ func sqlLimit(limit uint64) int64 {
 
 // hasPages returns a condition: the query of each page returns the rows given there.
 func (s *Postgres) hasPages(pages []Page) string {
-	var conditions []string
+	conditions := []string{}
 	for _, p := range pages {
-		page := "(" + s.page(literal(p.Table), literal(p.After), strconv.FormatInt(sqlLimit(p.Limit), 10)) + ") AS page"
+		in, err := s.locate(p.Table)
+		if err != nil || !in.canHave(p.After) {
+			if err == nil && in.isEmpty && len(p.Rows) == 0 {
+				conditions = append(conditions, "true") // the table can have no rows
+				continue
+			}
+			return "false" // List does not return such a page
+		}
+		page := "(" + in.page(literals(in.at(p.After)), strconv.FormatInt(sqlLimit(p.Limit), 10)) + ") AS page"
 		if len(p.Rows) == 0 {
 			conditions = append(conditions, "NOT EXISTS (SELECT FROM "+page+")")
 		} else {
 			// IS TRUE because array_agg of no rows is NULL.
 			conditions = append(conditions, "(SELECT array_agg(k ORDER BY k) = "+
-				literals(p.Rows, func(row Row) string { return row.Key })+" AND array_agg(v ORDER BY k) = "+
-				literals(p.Rows, func(row Row) string { return row.Value })+" FROM "+page+") IS TRUE")
+				literalArray(p.Rows, func(row Row) string { return row.Key })+" AND array_agg(v ORDER BY k) = "+
+				literalArray(p.Rows, func(row Row) string { return row.Value })+" FROM "+page+") IS TRUE")
 		}
 	}
 	return strings.Join(conditions, "\n AND ")
@@ -250,7 +354,12 @@ func (s *Postgres) hasPages(pages []Page) string {
 func (s *Postgres) hasReads(reads []Read) string {
 	conditions := []string{"true"}
 	for _, r := range reads {
-		conditions = append(conditions, s.valueOf(literal(r.Table), literal(r.Key))+" IS NOT DISTINCT FROM "+contentOf(r))
+		in, err := s.locate(r.Table)
+		if err == nil && in.canHave(r.Key) {
+			conditions = append(conditions, in.valueOf(literals(in.at(r.Key)))+" IS NOT DISTINCT FROM "+contentOf(r))
+		} else if err != nil || r.Found {
+			return "false"
+		}
 	}
 	return strings.Join(conditions, "\n AND ")
 }
@@ -263,9 +372,9 @@ func contentOf(r Read) string {
 	return literal(r.Value)
 }
 
-// valueOf is an expression for the value of a key, or NULL if it has none.
-func (s *Postgres) valueOf(table string, key string) string {
-	return "(SELECT t.v FROM " + s.Table + " AS t WHERE t.tab = " + table + " AND t.k = " + key + ")"
+// valueOf is an expression for the value of a key, or NULL if it has none. at is as for where.
+func (r *relation) valueOf(at []string) string {
+	return "(SELECT " + r.value("t.") + " FROM " + r.name + " AS t WHERE " + r.where("t.", "=", at) + ")"
 }
 
 // arrayElement returns s as an element for array.
@@ -300,37 +409,84 @@ const (
 	remove = "remove" // remove removes a key if everything is as read
 )
 
-// prepared returns the statements that a transaction needs.
-func (s *Postgres) prepared() []prepared {
+// placeholders returns $1, $2 and so on, n of them.
+func placeholders(n int) []string {
+	var text []string
+	for i := range n {
+		text = append(text, "$"+strconv.Itoa(i+1))
+	}
+	return text
+}
+
+// prepared returns the statements that a transaction needs for r. The parameters are plain forms: first those of the
+// columns of the id, and then that of the value for look, and those of the other columns for put.
+func (r *relation) prepared() []prepared {
+	types := func(n int) string { return " (" + strings.Join(slices.Repeat([]string{"bytea"}, n), ", ") + ")" }
+	id, columns := len(r.id), slices.Concat(r.id, r.others)
+	var values, updates []string
+	for i, c := range columns {
+		values = append(values, c.typed("$"+strconv.Itoa(i+1)))
+	}
+	for _, c := range r.others {
+		updates = append(updates, c.name+" = excluded."+c.name)
+	}
+	update := "UPDATE SET " + strings.Join(updates, ", ")
+	if len(updates) == 0 {
+		update = "NOTHING"
+	}
 	return []prepared{
 		{expect, "", "SELECT set_config('wandler.committed', 'yes', false)"},
-		{look, " (bytea, bytea, bytea)", refuse + " WHERE " + s.valueOf("$1", "$2") + " IS DISTINCT FROM $3"},
-		{put, " (bytea, bytea, bytea)", "INSERT INTO " + s.Table + " (tab, k, v) SELECT $1, $2, $3 WHERE " + isAsRead +
-			" ON CONFLICT (tab, k) DO UPDATE SET v = excluded.v"},
-		{remove, " (bytea, bytea)", "DELETE FROM " + s.Table + " WHERE tab = $1 AND k = $2 AND " + isAsRead},
+		{look, types(id + 1), refuse + " WHERE " + r.valueOf(placeholders(id)) + " IS DISTINCT FROM $" + strconv.Itoa(id+1)},
+		{put, types(len(columns)), "INSERT INTO " + r.name + " (" + names(columns) + ") SELECT " +
+			strings.Join(values, ", ") + " WHERE " + isAsRead + " ON CONFLICT (" + names(r.id) + ") DO " + update},
+		{remove, types(id), "DELETE FROM " + r.name + " WHERE " + r.where("", "=", placeholders(id)) + " AND " + isAsRead},
 	}
 }
 
-// name returns the name under which the statement for verb is prepared. It is another one if any of the statements has
-// another text.
-func (s *Postgres) name(verb string) string {
-	hash := sha256.New()
-	for _, p := range s.prepared() {
-		hash.Write([]byte(p.verb + p.types + p.text + ";"))
+// statement returns the name under which the statement for verb is prepared. It is another one if any of the statements
+// has another text.
+func (r *relation) statement(verb string) string {
+	return "wandler_" + verb + "_" + r.hash
+}
+
+// prepare returns the statements that prepare those of r on a connection that has none of them.
+func (r *relation) prepare() string {
+	text := ""
+	for _, p := range r.prepared() {
+		text += "PREPARE " + r.statement(p.verb) + p.types + " AS " + p.text + ";\n"
 	}
-	return "wandler_" + verb + "_" + hex.EncodeToString(hash.Sum(nil)[:8])
+	return text
 }
 
 // useIndex makes PostgreSQL find rows with an index where there is one.
 const useIndex = "SET enable_seqscan = off;\nSET enable_bitmapscan = off;\n"
 
-// prepareAll returns the statements that prepare a connection for all that a transaction needs.
+// prepareAll returns the statements that prepare a new connection for all that a transaction needs.
 func (s *Postgres) prepareAll() string {
 	text := useIndex
-	for _, p := range s.prepared() {
-		text += "PREPARE " + s.name(p.verb) + p.types + " AS " + p.text + ";\n"
+	for _, r := range s.relations() {
+		text += r.prepare()
 	}
 	return text
+}
+
+// prepareMissing prepares the statements that a transaction needs and that conn does not have.
+func (s *Postgres) prepareMissing(conn *sql.Conn) error {
+	text := useIndex
+	for _, r := range s.relations() {
+		// Without parameters, and only for the number of rows: a driver may prepare other queries, and if somebody has
+		// removed the prepared statements of the connection, those of the driver are missing too.
+		result, err := conn.ExecContext(context.Background(), "SELECT 1 FROM pg_prepared_statements WHERE name = '"+
+			r.statement(expect)+"'")
+		if err != nil {
+			return err
+		}
+		if outcomeOf(result) != Committed {
+			text += r.prepare()
+		}
+	}
+	_, err := conn.ExecContext(context.Background(), text)
+	return err
 }
 
 // execute returns the statement that carries out a prepared one.
@@ -347,31 +503,70 @@ func (s *Postgres) transaction(reads []Read, pages []Page, writes []Write) strin
 const begin = "BEGIN ISOLATION LEVEL READ COMMITTED;\n"
 
 // checkAndWrite returns the statements of transaction after the first.
+//
+// For a transaction that can never be committed they only say so: with a write that puts no row into a declared table,
+// for example, or with a declared table that cannot be used.
 func (s *Postgres) checkAndWrite(reads []Read, pages []Page, writes []Write) string {
-	var text strings.Builder
-	text.WriteString(s.expect() + lockAll(reads, pages, writes))
-	look, put, remove := s.name(look), s.name(put), s.name(remove)
+	var looks, changes strings.Builder
+	var used []*relation // those of declared tables
+	run := func(text *strings.Builder, in location, verb string, parameters []string) {
+		if in.isDeclared && !slices.Contains(used, in.relation) {
+			used = append(used, in.relation)
+		}
+		text.WriteString(execute(in.statement(verb), parameters...))
+	}
+	const end = "COMMIT;\nSELECT 1 WHERE " + isAsRead
+	never := s.expect() + refuse + ";\n" + end
 	for _, r := range reads {
-		text.WriteString(execute(look, literal(r.Table), literal(r.Key), contentOf(r)))
-	}
-	if len(pages) > 0 {
-		text.WriteString(refuse + " WHERE NOT (" + s.hasPages(pages) + ");\n")
-	}
-	for _, w := range writes {
-		if w.Delete {
-			text.WriteString(execute(remove, literal(w.Table), literal(w.Key)))
-		} else {
-			text.WriteString(execute(put, literal(w.Table), literal(w.Key), literal(w.Value)))
+		in, err := s.locate(r.Table)
+		if err == nil && in.canHave(r.Key) {
+			run(&looks, in, look, append(literals(in.at(r.Key)), contentOf(r)))
+		} else if err != nil || r.Found {
+			return never
 		}
 	}
-	text.WriteString("COMMIT;\nSELECT 1 WHERE " + isAsRead)
-	return text.String()
+	if len(pages) > 0 {
+		looks.WriteString(refuse + " WHERE NOT (" + s.hasPages(pages) + ");\n")
+	}
+	for _, w := range writes {
+		in, err := s.locate(w.Table)
+		if err != nil {
+			return never
+		}
+		if w.Delete {
+			if in.canHave(w.Key) { // otherwise it has no value
+				run(&changes, in, remove, literals(in.at(w.Key)))
+			}
+			continue
+		}
+		row, isRow := in.row(w.Key, w.Value)
+		if !isRow {
+			return never
+		}
+		run(&changes, in, put, literals(row))
+	}
+	return s.expect() + expectDeclared(used) + lockAll(reads, pages, writes) + looks.String() + changes.String() + end
 }
 
 // expect returns the statement with which a transaction begins, after the BEGIN. It fails if the prepared statements
-// are not on the connection: start relies on that.
+// for the undeclared tables are not on the connection: start relies on that.
 func (s *Postgres) expect() string {
-	return "EXECUTE " + s.name(expect) + ";\n"
+	return "EXECUTE " + s.undeclared().statement(expect) + ";\n"
+}
+
+// toSavepoint is the statement with which a transaction goes back to where it was before expectDeclared.
+const toSavepoint = "ROLLBACK TO SAVEPOINT wandler"
+
+// expectDeclared returns statements that fail, as expect does, if those for used are not on the connection.
+func expectDeclared(used []*relation) string {
+	if len(used) == 0 {
+		return ""
+	}
+	text := "SAVEPOINT wandler;\n"
+	for _, r := range used {
+		text += "EXECUTE " + r.statement(expect) + ";\n"
+	}
+	return text + "RELEASE SAVEPOINT wandler;\n"
 }
 
 // Get implements Store.
@@ -396,14 +591,38 @@ type querier interface {
 
 // list returns the rows of a page.
 func (s *Postgres) list(on querier, table string, after string, limit uint64) ([]Row, error) {
-	return scan(on.QueryContext(context.Background(), s.page("$1", "$2", "$3"), []byte(table), []byte(after), sqlLimit(limit)))
+	in, err := s.locate(table)
+	if err != nil || in.isEmpty {
+		return nil, err
+	}
+	if !in.canHave(after) {
+		return nil, fmt.Errorf("store: no key of the declared table %q is before or after %q", table, after)
+	}
+	at := in.at(after)
+	query := in.page(placeholders(len(at)), "$"+strconv.Itoa(len(at)+1))
+	return scan(on.QueryContext(context.Background(), query, append(parameters(at), sqlLimit(limit))...))
+}
+
+// parameters returns values as parameters of the type bytea.
+func parameters(values []string) []any {
+	var out []any
+	for _, value := range values {
+		out = append(out, []byte(value))
+	}
+	return out
 }
 
 // read returns the value of key in table, and whether it has one.
 func (s *Postgres) read(on querier, table string, key string) (string, bool, error) {
+	in, err := s.locate(table)
+	if err != nil || !in.canHave(key) {
+		return "", false, err
+	}
+	name, of := in.from()
+	at := in.at(key)
 	var value []byte
-	err := on.QueryRowContext(context.Background(), "SELECT v FROM "+s.Table+" WHERE tab = $1 AND k = $2",
-		[]byte(table), []byte(key)).Scan(&value)
+	err = on.QueryRowContext(context.Background(), "SELECT "+in.value(of)+" FROM "+name+" WHERE "+
+		in.where(of, "=", placeholders(len(at))), parameters(at)...).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -456,18 +675,23 @@ func (s *Postgres) commit(statements string) uint64 {
 	if err != nil {
 		return Failed
 	}
-	result, err := s.start(conn, statements)
+	result, err := s.start(conn, statements, "ROLLBACK")
 	return s.finish(conn, result, err)
 }
 
-// start sends statements that begin with begin and expect. If the prepared statements are not on conn, the transaction
-// has done nothing but fail, before it waited for any lock. Then start prepares them, and sends statements again.
-func (s *Postgres) start(conn *sql.Conn, statements string) (sql.Result, error) {
+// start sends statements that begin with expect, after a begin if undo is ROLLBACK. If prepared statements are
+// missing on conn, they have done nothing but fail, before they waited for any lock. Then start goes back with the
+// statement undo, prepares what is missing, and sends statements again.
+func (s *Postgres) start(conn *sql.Conn, statements string, undo string) (sql.Result, error) {
 	result, err := conn.ExecContext(context.Background(), statements)
 	if stateOf(err) != notPrepared {
 		return result, err
 	}
-	if _, err := conn.ExecContext(context.Background(), "ROLLBACK;\n"+s.prepareAll()); err != nil {
+	_, err = conn.ExecContext(context.Background(), undo)
+	if err == nil {
+		err = s.prepareMissing(conn)
+	}
+	if err != nil {
 		drop(conn) // it may have some of them
 		return nil, driver.ErrBadConn
 	}

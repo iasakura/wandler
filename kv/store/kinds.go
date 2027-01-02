@@ -61,7 +61,7 @@ var (
 // OpenSerializable opens table on the PostgreSQL that the database/sql driver reaches at dsn, for SQL. It returns an
 // error if the database cannot be reached, or if a server uses the table with Postgres.
 func OpenSerializable(driverName string, dsn string, table string) (*SQL, error) {
-	db, err := openKind(driverName, dsn, table, serializable, locking, "")
+	db, err := openKind(driverName, dsn, table, serializable, locking, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -69,18 +69,22 @@ func OpenSerializable(driverName string, dsn string, table string) (*SQL, error)
 }
 
 // OpenPostgres opens table on the PostgreSQL that the database/sql driver reaches at dsn, for Postgres. It returns an
-// error if the database cannot be reached, or if a server uses the table with SQL.
+// error if the database cannot be reached, or if a server uses the table with SQL. It makes the SQL tables of all
+// that is declared (Declare), if they are not there.
 func OpenPostgres(driverName string, dsn string, table string) (*Postgres, error) {
 	s := &Postgres{Table: table}
-	db, err := openKind(driverName, dsn, table, locking, serializable, s.prepareAll())
+	db, err := openKind(driverName, dsn, table, locking, serializable, s.prepareAll)
 	if err != nil {
 		return nil, err
 	}
 	s.DB = db
+	s.useDeclared()
 	return s, nil
 }
 
-func openKind(driverName string, dsn string, table string, own kind, other kind, prepare string) (*sql.DB, error) {
+func openKind(driverName string, dsn string, table string, own kind, other kind, prepare func() string) (
+	*sql.DB, error,
+) {
 	// This opens no connection. It is the way to get a driver by its name.
 	named, err := sql.Open(driverName, dsn)
 	if err != nil {
@@ -115,7 +119,7 @@ type guarded struct {
 	driver.Connector
 	table      string
 	own, other kind
-	prepare    string // the statements that prepare others on a connection, or ""
+	prepare    func() string // returns the statements that prepare others on a connection, or is nil
 }
 
 // Connect implements driver.Connector.
@@ -128,8 +132,8 @@ func (g guarded) Connect(ctx context.Context) (driver.Conn, error) {
 		conn.Close()
 		return nil, err
 	}
-	if g.prepare != "" {
-		if _, err := conn.(driver.ExecerContext).ExecContext(ctx, g.prepare, nil); err != nil {
+	if g.prepare != nil {
+		if _, err := conn.(driver.ExecerContext).ExecContext(ctx, g.prepare(), nil); err != nil {
 			conn.Close()
 			return nil, err
 		}
