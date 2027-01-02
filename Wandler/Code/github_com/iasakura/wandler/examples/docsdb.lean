@@ -2,6 +2,7 @@
 module
 
 public import Wandler.Code.github_com.iasakura.wandler
+public import Wandler.Code.github_com.iasakura.wandler.input
 public import Wandler.Code.github_com.iasakura.wandler.kv
 public import Wandler.Code.github_com.iasakura.wandler.kv.retry
 public import Perennial.Golang.Defn
@@ -49,7 +50,7 @@ noncomputable def mayRead [GooseExts] [GoGlobalContext] : GoString :=
     stop is called when the database cannot say whether a transaction was committed. Then the
     server does not know what to answer, so stop must not return: it should end the process.
 
-    go: docsdb.go:42:6 -/
+    go: docsdb.go:44:6 -/
 noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "newToken"
   (Lam "stop"
@@ -107,7 +108,7 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Pair (Var "m") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Var "$res0"))))))
 
-/-- go: docsdb.go:53:18 -/
+/-- go: docsdb.go:55:18 -/
 noncomputable def Server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -139,7 +140,7 @@ noncomputable def Server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "user") (Var "$r0"))))))))))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:58:18 -/
+/-- go: docsdb.go:60:18 -/
 noncomputable def Server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -174,7 +175,7 @@ noncomputable def Server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:65:18 -/
+/-- go: docsdb.go:67:18 -/
 noncomputable def Server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -224,7 +225,7 @@ noncomputable def Server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:73:18 -/
+/-- go: docsdb.go:75:18 -/
 noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -247,6 +248,7 @@ noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)))) (Var "values"))
   (Let "$a1" (Val #(go!"doc"))
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Lookup []))) (Val #())) (Var "$a0")) (Var "$a1"))))
@@ -266,7 +268,21 @@ noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Var "$r1")))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "doc") (Var "$r0")))))))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "doc") (Var "$r0")))))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.input.IsName []))) (Val #())) (Var "$a0"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"Bad user name\n"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"Write"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(W64 400))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))
+  (App (Val doExecute)
+  (Val #()))))
   (App (Val doExecute)
   (Val #())))))
   (App (Val doExecute)
@@ -275,7 +291,7 @@ noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:81:18 -/
+/-- go: docsdb.go:89:18 -/
 noncomputable def Server.serveUnshare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -328,7 +344,7 @@ noncomputable def Server.serveUnshare.impl [GooseExts] [GoGlobalContext] : val :
 
 /-- requireToken returns the token of r. A request without one gets a 403.
 
-    go: docsdb.go:90:6 -/
+    go: docsdb.go:98:6 -/
 noncomputable def requireToken.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "r"
@@ -373,7 +389,7 @@ noncomputable def requireToken.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0"))))))))))
   (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))))))))
 
-/-- go: docsdb.go:99:6 -/
+/-- go: docsdb.go:107:6 -/
 noncomputable def forbid.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -390,7 +406,7 @@ noncomputable def forbid.impl [GooseExts] [GoGlobalContext] : val :=
 /-- transact does the transaction f, and says whether it was committed: see retry.Do. If the database cannot
     say, it does not return.
 
-    go: docsdb.go:110:18 -/
+    go: docsdb.go:118:18 -/
 noncomputable def Server.transact.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "f"
@@ -419,7 +435,7 @@ noncomputable def Server.transact.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "outcome") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
-/-- go: docsdb.go:118:18 -/
+/-- go: docsdb.go:126:18 -/
 noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -529,7 +545,7 @@ noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0"))))))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:140:18 -/
+/-- go: docsdb.go:148:18 -/
 noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -604,7 +620,7 @@ noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- mayRead reads, in the transaction t, whether the user of token may read doc.
 
-    go: docsdb.go:157:6 -/
+    go: docsdb.go:165:6 -/
 noncomputable def mayRead.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -664,7 +680,7 @@ noncomputable def mayRead.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "session") (Var "$r0"))))))))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))))
 
-/-- go: docsdb.go:166:18 -/
+/-- go: docsdb.go:174:18 -/
 noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -738,7 +754,7 @@ noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "content") (Var "$r0"))))))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:182:18 -/
+/-- go: docsdb.go:190:18 -/
 noncomputable def Server.share.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -802,7 +818,7 @@ noncomputable def Server.share.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "committed") (Var "$r0")))))))))))))
   (Val #())))))))
 
-/-- go: docsdb.go:197:18 -/
+/-- go: docsdb.go:205:18 -/
 noncomputable def Server.unshare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -866,7 +882,7 @@ noncomputable def Server.unshare.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))))
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.examples.docsdb where
-  pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.kv, pkg_id.github_com.iasakura.wandler.kv.retry]
+  pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.input, pkg_id.github_com.iasakura.wandler.kv, pkg_id.github_com.iasakura.wandler.kv.retry]
 
 noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
@@ -874,8 +890,11 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (App (Val exceptionDo)
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.initialize') (Val #())))))
+  (App (Val doExecute)
+  (App (Val _root_.Perennial.github_com.iasakura.wandler.input.initialize') (Val #()))))))
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.kv.initialize') (Val #()))))))
   (App (Val doExecute)
@@ -951,6 +970,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   forbid_unfold : FuncUnfold forbid [] forbid.impl
   mayRead_unfold : FuncUnfold mayRead [] mayRead.impl
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
+  import_input_Assumption : _root_.Perennial.github_com.iasakura.wandler.input.Assumptions
   import_kv_Assumption : _root_.Perennial.github_com.iasakura.wandler.kv.Assumptions
   import_retry_Assumption : _root_.Perennial.github_com.iasakura.wandler.kv.retry.Assumptions
 
@@ -960,6 +980,7 @@ attribute [instance] Assumptions.Server_instance
   Assumptions.forbid_unfold
   Assumptions.mayRead_unfold
   Assumptions.import_wandler_Assumption
+  Assumptions.import_input_Assumption
   Assumptions.import_kv_Assumption
   Assumptions.import_retry_Assumption
 

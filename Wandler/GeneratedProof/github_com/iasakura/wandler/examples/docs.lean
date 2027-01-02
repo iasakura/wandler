@@ -3,6 +3,7 @@ module
 
 public import Perennial.Proof.ProofPrelude
 public import Wandler.GeneratedProof.github_com.iasakura.wandler
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.input
 public import Perennial.GeneratedProof.sync
 public import Perennial.Golang.Theory
 public import Wandler.Code.github_com.iasakura.wandler.examples.docs

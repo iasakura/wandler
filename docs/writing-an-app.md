@@ -110,7 +110,8 @@ Change the model when one half does not work out. Do not change the theorems to 
 | `Wandler/Examples/LedgerProof.lean` | the handlers and the server | 7 |
 | `Wandler/Examples/LedgerServer.lean` | `main`, and every execution | 8, 9 |
 | `Wandler/Examples/LedgerGuarantees.lean` | the theorems of step 5, for every execution of the program | 9 |
-| `Wandler.lean` | imports: add the last file, so that `lake build` and the audit see all of them | 9 |
+| `Wandler/Examples/LedgerExample.lean` | a history to which the theorems apply, as bytes | 9 |
+| `Wandler.lean` | imports: add the last two files, so that `lake build` and the audit see all of them | 9 |
 
 `…` is `github_com/iasakura/wandler`. A reviewer has to read `Ledger.lean`, the words in `LedgerHistory.lean`, `Opens` in
 `LedgerStores.lean`, and `LedgerGuarantees.lean`. Lean checks the rest.
@@ -460,6 +461,11 @@ In `LedgerServer.lean`, `runs` says that one process follows the application (`S
 Then write `LedgerGuarantees.lean`: each theorem of step 5 again, for an `execution` and a database that `Opens`. Each proof is one
 line. Explain each theorem in words, and say at the top of the file what the theorems assume and what they do not say. Add the file to
 `Wandler.lean`.
+
+Last, show that the theorems are about something. `LedgerExample.lean` has the bytes of a few requests to the running program and
+of their answers, which are all 200. It proves that the model allows them (`example_serves`), and that the hypotheses of the theorems
+hold, such as `ToldDone` and `GotAll`. If a hypothesis has a mistake, so that it never holds, this is where you see it. Most of the
+proofs are `decide +kernel`; `Wandler/App/Example.lean` has the rest (`message`, `App.Answers`, `same_json`).
 
 ## Step 10: check everything
 

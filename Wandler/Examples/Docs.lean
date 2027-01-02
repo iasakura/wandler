@@ -20,6 +20,7 @@ module
 
 public import Perennial.Std.GMap
 public import Wandler.App.Routes
+public import Wandler.Http.Input
 public import Wandler.Http.Request
 
 @[expose] public section
@@ -471,6 +472,14 @@ def unshareProcedure (token : Token) (doc : DocName) (user : UserName) :
     | .done => .respond { status := 200, body := ascii "Unshared\n" }
     | _ => .respond forbidden
 
+def badName : Response := { status := 400, body := ascii "Bad user name\n" }
+
+/-- What a `share` of the user that the body names does. It is the only request whose text is kept as a key, so the text
+has to be a name (`IsName`): 1 to 64 letters, digits, `-` and `_`. -/
+def shareNamedProcedure (token : Token) (doc : DocName) (user : UserName) :
+    Procedure DocAction DocResult :=
+  if IsName user then shareProcedure token doc user else .respond badName
+
 /-- A request without a token does nothing. -/
 def withToken (request : Request) (procedure : Token → Procedure DocAction DocResult) :
     Procedure DocAction DocResult :=
@@ -492,7 +501,7 @@ def docRoutes : List (Route (RouteProcedure DocAction DocResult)) :=
     { method := ascii "POST"
       pattern := [.constant (ascii "share"), .named (ascii "doc")]
       handler := fun request values => withToken request fun token =>
-        shareProcedure token (segmentOf values (ascii "doc")) request.body },
+        shareNamedProcedure token (segmentOf values (ascii "doc")) request.body },
     { method := ascii "POST"
       pattern := [.constant (ascii "unshare"), .named (ascii "doc")]
       handler := fun request values => withToken request fun token =>
@@ -512,7 +521,7 @@ inductive DocRequest (request : Request) : Procedure DocAction DocResult → Pro
       DocRequest request (withToken request (readProcedure · doc))
   | share {doc : DocName} : request.method = ascii "POST" →
       request.pathSegments = some [ascii "share", doc] →
-      DocRequest request (withToken request (shareProcedure · doc request.body))
+      DocRequest request (withToken request (shareNamedProcedure · doc request.body))
   | unshare {doc : DocName} : request.method = ascii "POST" →
       request.pathSegments = some [ascii "unshare", doc] →
       DocRequest request (withToken request (unshareProcedure · doc request.body))
@@ -566,6 +575,13 @@ theorem docProcedure_uses (settings : DocSettings) (request : Request)
     rw [loginOf, path]
     exact ite_eq_left ⟨post, rfl, nonempty⟩
   | none _ => trivial
+  | share _ _ =>
+    unfold withToken shareNamedProcedure
+    split
+    · trivial
+    split
+    · exact one token fun result => by cases result <;> exact ⟨_, rfl⟩
+    · trivial
   | _ =>
     unfold withToken
     split

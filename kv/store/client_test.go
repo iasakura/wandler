@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -347,5 +348,38 @@ func TestGetForUpdate(t *testing.T) {
 			t.Errorf("%d transactions still have locks", s.open)
 		}
 		s.Commit(nil, nil, []Write{{Table: "a", Key: "y", Delete: true}})
+	}
+}
+
+// A transaction that sets a key that is too long fails, whatever the Store is, and writes nothing.
+func TestMaxKey(t *testing.T) {
+	c := NewClient()
+	m := NewMemory()
+	c.Use(m)
+	for _, test := range []struct {
+		table, key int
+		want       uint64
+	}{{1, MaxKey - 1, Committed}, {MaxKey, 0, Committed}, {1, MaxKey, Failed}, {MaxKey + 1, 0, Failed}} {
+		table, key := strings.Repeat("t", test.table), strings.Repeat("k", test.key)
+		tx := c.Begin()
+		c.Put(tx, "a", "x", "1")
+		c.Put(tx, table, key, "2")
+		c.Put(tx, "a", "y", "3")
+		if got := c.Commit(tx); got != test.want {
+			t.Errorf("Commit with a table of %d bytes and a key of %d = %d", test.table, test.key, got)
+		}
+		want := "1"
+		if test.want == Failed {
+			want = "(none)"
+		}
+		if got := value(t, m, "a", "x"); got != want {
+			t.Errorf("x = %q", got)
+		}
+		tx = c.Begin()
+		c.Delete(tx, "a", "x")
+		c.Delete(tx, table, key) // no such key can be there
+		if got := c.Commit(tx); got != Committed {
+			t.Errorf("Commit that deletes = %d", got)
+		}
 	}
 }
