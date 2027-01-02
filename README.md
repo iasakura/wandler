@@ -794,8 +794,7 @@ book, and can read the names of all bookings. They are about a database that has
 has the secret of a booking can cancel it, and the theorems do not say that nobody finds a text with the same SHA-256. The
 database has only this digest, without a salt: a secret must be made at random, and one that a person has thought of
 can be found from it. That `secret.Digest` is a function of its argument is trusted, as for the shop. All this is so for
-`cmd/booktable` too, where the database that has no booking is `BookTable.Opens`. On PostgreSQL it answers 503 to a
-booking whose name has a zero byte, each time, as a column of text cannot have one.
+`cmd/booktable` too, where the database that has no booking is `BookTable.Opens`.
 
 The theorems about `cmd/board` do not say that a request is answered. They are about a database that has no user and no post at
 first (`Board.Opens`). Who has the token of a user can write and delete as this user. The server speaks HTTP, so it belongs

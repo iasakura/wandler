@@ -871,9 +871,12 @@ Keep in mind:
   second `Put` of the key would not take the first one out of the indexes. The rule of `Put` asks you to show that
   the transaction has not written the row before.
 * With `store.Postgres` a text is UTF-8 without a zero byte, an int is at most 2^63 − 1, a time at most the last second
-  of the year 9999, and a bool 0 or 1. A transaction that puts another value never commits, and the client gets 503. To
-  answer 400 instead, refuse such input before the transaction: `_, _, hasZero := wandler.Cut(name, 0)` finds a zero
-  byte, with the rule `wp_Cut`.
+  of the year 9999, and a bool 0 or 1. A transaction that puts another value never commits, and the client gets 503 each
+  time. To answer 400 instead, refuse such input before the transaction, as `readBooking` in `booktable.go` does:
+  `_, _, hasZero := wandler.Cut(name, 0)` finds a zero byte, with the rule `wp_Cut` and the lemma `cutByte_eq_none`.
+  The model has to refuse it too: `bookingOf?` in `Wandler/Examples/Booking.lean` asks for `0 ∉ name`. A string of a
+  JSON body is always UTF-8 (`Request.utf8_of_get`). A segment of the path and a parameter of the query need not be:
+  `input.IsName` refuses those, and zero bytes as well.
 * The names of a table and of its columns are a lower-case letter, and then lower-case letters, digits and `_`. Do not
   use the name of a table, or a name that begins with it and `/`, for a table of your own in package `kv`.
 * Give an index to columns with short values. The value of an indexed column and the key have at most about 1900

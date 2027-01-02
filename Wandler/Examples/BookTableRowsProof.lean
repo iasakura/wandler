@@ -56,7 +56,7 @@ theorem bookingOf_eq {room : Rooms.RoomName} {id : Rooms.BookingId} {request : W
     (isSecret : (json.get (ascii "secret")).string? = if hasSecret then some secret else none) :
     Rooms.bookingOf? room id request =
       if hasStart = true ∧ hasStop = true ∧ hasName = true ∧ hasSecret = true ∧ Wandler.IsName room ∧
-        Wandler.IsName id ∧ 0 ≤ start ∧ start < stop ∧ stop ≤ Rooms.maxTime ∧ 16 ≤ secret.length then
+        Wandler.IsName id ∧ 0 ≤ start ∧ start < stop ∧ stop ≤ Rooms.maxTime ∧ 16 ≤ secret.length ∧ 0 ∉ name then
         some (⟨id, start.toNat, stop.toNat, name⟩, secret) else none := by
   unfold Rooms.bookingOf?
   simp only [isJson, isStart, isStop, isName, isSecret, Option.bind_eq_bind, Option.bind_some]
@@ -108,7 +108,8 @@ theorem wp_readBooking (room id : GoString) (r : Loc) (request : Wandler.Request
     have answer := bookingOf_eq (room := room) (id := id) Hjson isStart isStop isName isSecret
     have refuse (wrong : ¬ (hasStart = true ∧ hasStop = true ∧ hasName = true ∧ hasSecret = true ∧
         Wandler.IsName room ∧ Wandler.IsName id ∧ 0 ≤ sint.Z start ∧ sint.Z start < sint.Z stop ∧
-        sint.Z stop ≤ Rooms.maxTime ∧ 16 ≤ secret.length)) : Rooms.bookingOf? room id request = none :=
+        sint.Z stop ≤ Rooms.maxTime ∧ 16 ≤ secret.length ∧ 0 ∉ name)) :
+        Rooms.bookingOf? room id request = none :=
       answer.trans (ite_eq_right wrong)
     cases hasStart with
     | false => wp_auto; iapply HΦ $$ %(zero_val booking) %_ %false; ipureintro; rw [refuse (by simp)]
@@ -145,11 +146,18 @@ theorem wp_readBooking (room id : GoString) (r : Loc) (request : Wandler.Request
     wp_apply wp_string_len as %fewBytes
     wp_if_destruct
     · iapply HΦ $$ %(zero_val booking) %_ %false; ipureintro
-      rw [refuse fun h => by have := h.2.2.2.2.2.2.2.2.2; word]
+      rw [refuse fun h => by have := h.2.2.2.2.2.2.2.2.2.1; word]
+    wp_apply wandler.wp_Cut as %first %rest %hasZero %cut
+    cases hasZero with
+    | true =>
+      wp_auto; iapply HΦ $$ %(zero_val booking) %_ %false; ipureintro
+      rw [refuse fun h => nomatch cut.symm.trans (cutByte_eq_none.2 h.2.2.2.2.2.2.2.2.2.2)]
+    | false =>
+    wp_auto
     iapply HΦ $$ %_ %secret %true
     ipureintro
     rw [answer, ite_eq_left ⟨rfl, rfl, rfl, rfl, nameRoom, nameId, by word, by word,
-      by unfold Rooms.maxTime; word, by word⟩]
+      by unfold Rooms.maxTime; word, by word, cutByte_eq_none.1 cut⟩]
     refine ⟨rfl, ?_, rfl⟩
     unfold goBooking
     rw [show W64 (((sint.Z start).toNat : Nat) : Int) = start by word,

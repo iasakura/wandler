@@ -38,8 +38,9 @@
 // bookings. To read what is now and later, begin with the time that it is. M is a number from 1 to 1000, and 100 if the
 // query has no "limit". N is 0 if the query has no "after".
 //
-// IDs and names of rooms are 1 to 64 letters, digits, "-" and "_". Every such name is a room. name is any text, and
-// whoever reads the list sees it. Errors are {"error": MESSAGE}. There are no users: whoever reaches the server may book.
+// IDs and names of rooms are 1 to 64 letters, digits, "-" and "_". Every such name is a room. name is any text without a
+// zero byte, and whoever reads the list sees it. Errors are {"error": MESSAGE}. There are no users: whoever reaches the
+// server may book.
 //
 // The database has two tables of package kv/rows, and one of package kv:
 //
@@ -54,8 +55,9 @@
 // The bookings of a room in the calendar do not overlap, so the order of their ends is the order of their starts. And
 // only one of them can be in the way of a new one: the first that ends after the new one starts.
 //
-// With store.Postgres the two tables are SQL tables with these columns, which other programs can read. Then a name with
-// a zero byte cannot be kept, and a PUT with such a name is answered 503.
+// With store.Postgres the two tables are SQL tables with these columns, which other programs can read. Such a column
+// cannot have a zero byte, and a transaction that puts one never commits. So readBooking refuses a name with one. All
+// other texts that JSON has are UTF-8, which such a column takes.
 //
 // The database may be empty when the first server starts.
 //
@@ -198,6 +200,10 @@ func readBooking(room string, id string, r *wandler.Request) (booking, string, b
 		return booking{}, "", false
 	}
 	if !input.IsName(room) || !input.IsName(id) || start < 0 || stop <= start || stop > int64(maxTime) || len(code) < 16 {
+		return booking{}, "", false
+	}
+	_, _, hasZero := wandler.Cut(name, 0)
+	if hasZero {
 		return booking{}, "", false
 	}
 	return booking{id: id, start: uint64(start), stop: uint64(stop), name: name}, code, true

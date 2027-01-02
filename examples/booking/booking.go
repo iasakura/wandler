@@ -38,8 +38,9 @@
 // bookings. To read what is now and later, begin with the time that it is. M is a number from 1 to 1000, and 100 if the
 // query has no "limit". N is 0 if the query has no "after".
 //
-// IDs and names of rooms are 1 to 64 letters, digits, "-" and "_". Every such name is a room. name is any text, and
-// whoever reads the list sees it. Errors are {"error": MESSAGE}. There are no users: whoever reaches the server may book.
+// IDs and names of rooms are 1 to 64 letters, digits, "-" and "_". Every such name is a room. name is any text without a
+// zero byte, which a column of a database may not take (examples/booktable), and whoever reads the list sees it. Errors
+// are {"error": MESSAGE}. There are no users: whoever reaches the server may book.
 //
 // The database is that of package kv. Its tables, where a BOOKING is "ID START END NAME":
 //
@@ -154,6 +155,10 @@ func readBooking(room string, id string, r *wandler.Request) (booking, string, b
 		return booking{}, "", false
 	}
 	if !input.IsName(room) || !input.IsName(id) || start < 0 || stop <= start || stop > int64(maxTime) || len(code) < 16 {
+		return booking{}, "", false
+	}
+	_, _, hasZero := wandler.Cut(name, 0)
+	if hasZero {
 		return booking{}, "", false
 	}
 	return booking{id: id, start: uint64(start), stop: uint64(stop), name: name}, code, true
