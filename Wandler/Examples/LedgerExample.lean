@@ -3,8 +3,8 @@
 
 `exampleNetwork` is what one client sent to `cmd/ledger`, and what it got back, where alice had 100 and bob had 50 at
 first (`opens_example`). The hypotheses of the theorems in `Wandler/Examples/LedgerGuarantees.lean` hold of this
-history, but the first one: that it is the history of an execution of the program is no theorem. In its place, `example_serves`
-says that the model allows it.
+history, but the first one: that it is the history of an execution of the program is no theorem. In its place,
+`example_serves` says that the model allows it.
 -/
 module
 

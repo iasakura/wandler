@@ -51,7 +51,7 @@ def jsonAnswer (body : String) : Response where
   body := ascii body
 
 theorem int_natural (n : Nat) : Json.int n = .number (Bytes.ofNat n) := by
-  simp only [Json.int, Int.natAbs_natCast, if_neg (Int.not_lt.2 (Int.natCast_nonneg n))]
+  simp only [Json.int, Int.natAbs_natCast, ite_eq_right (Int.not_lt.2 (Int.natCast_nonneg n))]
 
 theorem int_literal (n : Nat) : Json.int (no_index (OfNat.ofNat n)) = .number (Bytes.ofNat n) := int_natural n
 
