@@ -8,6 +8,7 @@ route does what `handlesWhole` or `handlesUpload` says.
 -/
 module
 
+public import Wandler.App.UploadRoutes
 public import Wandler.Proof.Mux
 public import Wandler.Proof.StreamHandler
 public import Wandler.Spec.Uploads
@@ -95,10 +96,6 @@ theorem same_of_chosen {routes : List (Route RouteFunc)} {method : Bytes} {segme
   · rw [← isUpload]; exact mem
   · exact Pattern.within_iff.2 (.refl _)
   · exact Pattern.within_iff.2 (.refl _)
-
-/-- The response to a request with a longer body than an `UploadMux` takes for a function that was added with
-`Handle`. -/
-def tooLongForMux : Response := { status := 413, body := ascii "Content Too Large\n" }
 
 end pure
 
