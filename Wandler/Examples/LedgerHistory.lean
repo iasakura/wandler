@@ -12,7 +12,7 @@ other, because a transfer that was done stays in the list.
 -/
 module
 
-public import Wandler.App.Moments
+public import Wandler.App.Pages
 public import Wandler.Examples.LedgerFacts
 
 @[expose] public section
@@ -75,17 +75,10 @@ def GotPage (history : List Event) (name : AccountName) (requestId : ReqId) (pag
 is the answer to the request `firstId`. Each other page begins after the last entry of the page before,
 and the client asked for it when it had that page. The last page has fewer entries than it may have, and
 says that the balance is `has`. `listed` are the entries of all these pages together. -/
-inductive GotAll (history : List Event) (name : AccountName) :
-    (firstId : ReqId) → (after : Nat) → (has : Int) → (listed : List Entry) → Prop
-  | last {firstId : ReqId} {after limit : Nat} {has : Int} {listed : List Entry} :
-      GotPage history name firstId ⟨after, limit⟩ has listed → listed.length < limit →
-      GotAll history name firstId after has listed
-  | next {firstId nextId : ReqId} {after limit : Nat} {before has : Int} {listed rest : List Entry}
-      {last : Entry} :
-      GotPage history name firstId ⟨after, limit⟩ before (listed ++ [last]) →
-      ArrivesAfter history nextId firstId →
-      GotAll history name nextId last.number has rest →
-      GotAll history name firstId after has (listed ++ [last] ++ rest)
+def GotAll (history : List Event) (name : AccountName) (firstId : ReqId) (after : Nat) (has : Int)
+    (listed : List Entry) : Prop :=
+  GotPages history (fun requestId after limit has listed =>
+    GotPage history name requestId ⟨after, limit⟩ has listed) Entry.number firstId after has listed
 
 /-! ## JSON -/
 
@@ -429,40 +422,25 @@ theorem acted_all (apart : accounts.Apart) (explains : (app accounts).Explains t
       listed = (entries last name).drop after ∧
       ∀ transfer ∈ last, ∃ (putId : ReqId) (put : Request),
         .req putId put ∈ history ∧ IsTransfer put transfer := by
-  induction got with
-  | @last firstId after limit has listed got short =>
-    obtain ⟨done, here, sound, found, rfl, asked⟩ := acted_page apart explains got
-    refine ⟨_, _, _, done, done, here, List.prefix_rfl, sound, found, ?_, asked⟩
-    refine List.take_of_length_le ?_
-    rw [List.length_take] at short
-    dsimp only at short ⊢
-    omega
-  | @next firstId nextId after limit before has listed rest lastEntry got isNext _ ih =>
-    obtain ⟨done, here, -, -, page, -⟩ := acted_page apart explains got
-    obtain ⟨_, _, _, nextDone, last, nextHere, sofar, sound, found, rfl, asked⟩ := ih
-    obtain ⟨left, step, sofar'⟩ := in_order explains isNext here nextHere
-    have sofar := (step_prefix step).trans (sofar'.trans sofar)
-    refine ⟨_, _, _, done, last, here, sofar, sound, found, ?_, asked⟩
-    obtain ⟨more, same⟩ := entries_prefix sofar name
-    dsimp only at page
-    -- the page has the entries `after + 1` to `after + (listed.length + 1)`
-    have lengths := congrArg List.length page
-    rw [List.length_take, List.length_append, List.length_singleton, List.length_drop] at lengths
-    have exact : listed ++ [lastEntry] =
-        ((entries done name).drop after).take (listed.length + 1) := by
-      rw [page]
-      refine List.take_eq_take_iff.2 ?_
-      rw [List.length_drop]; omega
-    have number : lastEntry.number = after + listed.length + 1 := by
-      have at_last : (listed ++ [lastEntry])[listed.length]? = some lastEntry := by simp
-      rw [exact, List.getElem?_take_of_lt (by omega), List.getElem?_drop, getElem?_entries] at at_last
-      obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.1 at_last
-      rfl
-    rw [number, exact, ← same, List.drop_append_of_le_length (i := after) (by omega),
-      show after + listed.length + 1 = after + (listed.length + 1) by omega, ← List.drop_drop,
-      List.drop_append_of_le_length (i := after) (by omega),
-      List.drop_append_of_le_length (i := listed.length + 1) (by rw [List.length_drop]; omega),
-      ← List.append_assoc, List.take_append_drop]
+  obtain ⟨done, last, ⟨page, hadThen, shown, here⟩, sofar, ⟨sound, found, asked⟩, same⟩ :=
+    got.of_growing (entries · name)
+      (fun requestId done => ∃ page has listed,
+        .action requestId (.entries name page) (.entries has listed) done ∈ trace)
+      (fun done has => Sound accounts done ∧ balance accounts done name = some has ∧
+        ∀ transfer ∈ done, ∃ (putId : ReqId) (put : Request),
+          .req putId put ∈ history ∧ IsTransfer put transfer)
+      (· <+: ·) (fun _ => List.prefix_rfl) List.IsPrefix.trans (entries_prefix · name)
+      (fun found => by
+        rw [getElem?_entries] at found
+        obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.1 found
+        rfl)
+      (fun isLater ⟨_, _, _, first⟩ ⟨_, _, _, later⟩ =>
+        have ⟨_, step, sofar⟩ := in_order explains isLater first later
+        (step_prefix step).trans sofar)
+      (fun got =>
+        have ⟨done, here, sound, found, page, asked⟩ := acted_page apart explains got
+        ⟨done, ⟨_, _, _, here⟩, ⟨sound, found, asked⟩, page⟩)
+  exact ⟨page, hadThen, shown, done, last, here, sofar, sound, found, same, asked⟩
 
 end runs
 

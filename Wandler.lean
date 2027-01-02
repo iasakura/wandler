@@ -40,6 +40,7 @@ import Wandler.App.Contract
 import Wandler.App.Moments
 import Wandler.App.Mux
 import Wandler.App.ServerStreams
+import Wandler.App.Pages
 import Wandler.App.RouteTable
 import Wandler.App.Stored
 import Wandler.App.StoredNodes
