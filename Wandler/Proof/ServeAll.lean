@@ -126,6 +126,142 @@ theorem versionOf_http2 {received : Bytes} (isHttp2 : Wandler.versionOf received
 
 /-! ## A connection whose client chooses the version -/
 
+/-- `readVersion` reads until what has arrived says the version. `own first` is what the server knows of the
+connection when `first` has arrived. If the client does not say the version, nothing is left. -/
+theorem wp_readVersion (R : Qp → IProp GF) (γs : ServerNames) (s conn : Loc) (c : w64) (q : Qp)
+    (config : Config) (inv : IProp GF) [Persistent inv] (own : Bytes → IProp GF)
+    (reads : ∀ first, Wandler.versionOf first = .undecided →
+      {{ inv ∗ own first }} (App (App (Val (@! tcp.Read)) (Val #c)) (Val #(W64 16384)))
+      {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
+          if ok then own (first ++ d) else True }}) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
+        inv ∗ isServer γs R s ∗ ownStarted γs conn c q ∗ own [] }}
+      (App (App (Val (s @!! go.GoType.PointerType server.ty @!! go!"readVersion"))
+        (Val #conn)) (Val #config))
+    {{ (first : GoString), RET (PairV #(versionWord (Wandler.versionOf first)) #first);
+        ownStarted γs conn c q ∗
+        if Wandler.versionOf first = .undecided then True else own first }} := by
+  wp_start as ⟨#Hinv, #Hserver, Hstarted, Hc⟩
+  unfold undecided
+  ihave #Hnumber : isConn conn c $$ [Hstarted]
+  · unfold ownStarted; icases Hstarted with ⟨#H, -⟩; iexact H
+  unfold isConn
+  wp_auto
+  wp_apply wp_SetReadDeadline
+  ihave HI : (∃ first : GoString,
+      "received" ∷ received_ptr ↦ first ∗
+      "version" ∷ version_ptr ↦ versionWord (Wandler.versionOf first) ∗
+      "Hstarted" ∷ ownStarted γs conn c q ∗ "Hc" ∷ own first : IProp GF)
+      $$ [received version Hstarted Hc]
+  · iexists []
+    iframe
+  wp_for HI
+  by_cases isUndecided : Wandler.versionOf first = .undecided
+  · rw [isUndecided, decide_true_of (show versionWord .undecided = W64 0 from rfl),
+      ite_eq_left rfl]
+    wp_auto
+    wp_apply wp_server_read γs R _ _ s conn c q _ (reads first isUndecided)
+      $$ [$Hinv $Hserver $Hstarted $Hc] as %d %ok ⟨Hstarted, Hread⟩
+    cases ok with
+    | false =>
+      wp_auto
+      wp_for_post
+      have same : (W64 0 : w64) = versionWord (Wandler.versionOf first) := by rw [isUndecided]; rfl
+      rw [show versionWord .undecided = versionWord (Wandler.versionOf first) by rw [isUndecided]]
+      iapply HΦ
+      iframe Hstarted
+      rw [ite_eq_left isUndecided]
+      itrivial
+    | true =>
+      simp only [↓reduceIte]
+      wp_auto
+      wp_apply wp_versionOf
+      wp_for_post
+      iframe
+      iexists first ++ d
+      iframe
+  · rw [decide_false_of (show versionWord (Wandler.versionOf first) ≠ W64 0 by
+      cases version : Wandler.versionOf first with
+      | undecided => exact absurd version isUndecided
+      | http1 => decide
+      | http2 => decide), ite_eq_right (by simp), ite_eq_right (by simp)]
+    wp_auto
+    iapply HΦ
+    iframe Hstarted
+    rw [ite_eq_right isUndecided]
+    iexact Hc
+
+/-- What the server knows of a connection when `first` has arrived, which may say the version. -/
+def ownFirst (C : PartsContract GF) (config : Config) (γ : GName) (c : w64) (first : Bytes) :
+    IProp GF :=
+  iprop(∃ own : List NetEvent,
+    "Hpending" ∷ (⌜Wandler.versionOf first = .http1⌝ -∗
+      pending config.words C.toStream (tcpConn GF c) first 0) ∗
+    "Hc" ∷ (if Wandler.versionOf first = .http2 then
+      ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (H2.Reading.start H2.hpack)
+        (first.drop H2.clientPreface.length) []
+      else ownOctets γ (tcpConn GF c) own) ∗
+    "%Hfirst" ∷ ⌜received (tcpConn GF c) own = first⌝ ∗
+    "%Hsingle" ∷ ⌜∀ e ∈ own, e.carries (tcpConn GF c) = true⌝ ∗
+    "%Hsilent" ∷ ⌜∀ data, .send (tcpConn GF c) data ∉ own⌝)
+
+/-- More of `ownFirst` arrives. -/
+theorem wp_Read_first (C : PartsContract GF) (config : Config) (γ : GName) (c : w64) (first : Bytes)
+    (Hversion : Wandler.versionOf first = .undecided) :
+    {{ httpInvAllAt config.words H2.hpack γ C ∗ ownFirst C config γ c first }}
+      (App (App (Val (@! tcp.Read)) (Val #c)) (Val #(W64 16384)))
+    {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
+        if ok then ownFirst C config γ c (first ++ d) else True }} := by
+  iintro %Φ ⟨#Hinv, Hfirst⟩ HΦ
+  iunfold ownFirst at Hfirst
+  iNamed Hfirst
+  rw [Hversion, ite_eq_right (show Wandler.Version.undecided ≠ .http2 by decide)]
+  iapply wp_Read_all config.words H2.hpack C γ c _ own $$ [$Hinv $Hc]
+  iintro !> %d %ok Hread
+  iapply HΦ
+  cases ok with
+  | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
+  | true =>
+  simp only [↓reduceIte]
+  icases Hread with ⟨Hc, Harrived⟩
+  unfold ownFirst
+  iexists own ++ [.recv (tcpConn GF c) d]
+  ihave Hafter : ((⌜Wandler.versionOf (first ++ d) = .http1⌝ -∗
+        pending config.words C.toStream (tcpConn GF c) (first ++ d) 0) ∗
+      (if Wandler.versionOf (first ++ d) = .http2 then
+        ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (H2.Reading.start H2.hpack)
+          ((first ++ d).drop H2.clientPreface.length) []
+      else ownOctets γ (tcpConn GF c) (own ++ [.recv (tcpConn GF c) d])) : IProp GF)
+      $$ [Hc Harrived]
+  · by_cases isHttp2 : Wandler.versionOf (first ++ d) = .http2
+    · rw [ite_eq_left isHttp2]
+      isplitl []
+      · iintro %decided
+        exact absurd (decided.symm.trans isHttp2) (by decide)
+      · rw [← Hfirst] at isHttp2 Hversion ⊢
+        iapply http2_start config.words H2.hpack C γ (tcpConn GF c) own d Hsingle Hsilent
+          Hversion isHttp2
+        iframe
+    · rw [ite_eq_right isHttp2]
+      iframe Hc
+      iintro %decided
+      rw [versionEventsAt_decided_http1 Hsingle Hsilent (by rw [Hfirst]; exact Hversion)
+        (by rw [Hfirst]; exact decided), Hfirst]
+      have shift : inEvent (tcpConn GF c) = fun k m => inEvent (tcpConn GF c) (0 + k) m := by
+        funext k m; rw [Nat.zero_add]
+      rw [shift, pending]
+      iapply arrivals_given C (tcpConn GF c) _ 0 $$ Harrived
+  icases Hafter with ⟨Hpending, Hc⟩
+  iframe
+  ipureintro
+  refine ⟨by simp [received_append, received, Hfirst], fun e mem => ?_, fun data mem => ?_⟩
+  · rcases List.mem_append.1 mem with old | new
+    · exact Hsingle e old
+    · rw [List.mem_singleton.1 new]; simp [NetEvent.carries]
+  · rcases List.mem_append.1 mem with old | new
+    · exact Hsilent data old
+    · cases List.mem_singleton.1 new
+
 /-- `serveAnyConn` serves a connection on which nothing has arrived, and closes it. -/
 theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : PartsContract GF) (config : Config)
     (γ : GName)
@@ -138,27 +274,14 @@ theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : PartsContract 
         (Val #conn)) (Val #(interface.ok h))) (Val #config))
     {{ RET #(); (True : IProp GF) }} := by
   wp_start as ⟨#Hinv, #Hhandler, #Hlog, #Hserver, Hstarted, HR, Hc⟩
-  unfold undecided http1 http2
+  unfold http1 http2
   ihave #Hnumber : isConn conn c $$ [Hstarted]
   · unfold ownStarted; icases Hstarted with ⟨#H, -⟩; iexact H
   unfold isConn
   wp_apply wp_with_defer as %defer defer
-  wp_apply wp_SetReadDeadline
-  ihave HI : (∃ (first : GoString) (own : List NetEvent),
-      "received" ∷ received_ptr ↦ first ∗
-      "version" ∷ version_ptr ↦ versionWord (Wandler.versionOf first) ∗
-      "Hstarted" ∷ ownStarted γs conn c q ∗
-      "Hpending" ∷ (⌜Wandler.versionOf first = .http1⌝ -∗
-        pending config.words C.toStream (tcpConn GF c) first 0) ∗
-      "Hc" ∷ (if Wandler.versionOf first = .http2 then
-        ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (H2.Reading.start H2.hpack)
-          (first.drop H2.clientPreface.length) []
-        else ownOctets γ (tcpConn GF c) own) ∗
-      "%Hfirst" ∷ ⌜received (tcpConn GF c) own = first⌝ ∗
-      "%Hsingle" ∷ ⌜∀ e ∈ own, e.carries (tcpConn GF c) = true⌝ ∗
-      "%Hsilent" ∷ ⌜∀ data, .send (tcpConn GF c) data ∉ own⌝ : IProp GF)
-      $$ [received version Hstarted Hc]
-  · iexists [], []
+  ihave Hc : (ownFirst C config γ c [] : IProp GF) $$ [Hc]
+  · unfold ownFirst
+    iexists []
     rw [ite_eq_right (show Wandler.versionOf [] ≠ .http2 by decide)]
     iframe
     isplitl []
@@ -166,69 +289,20 @@ theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : PartsContract 
       exact absurd decided (by decide)
     ipureintro
     exact ⟨rfl, by simp, by simp⟩
-  wp_for HI
+  wp_apply wp_readVersion R γs s conn c q config _ _ (wp_Read_first C config γ c)
+    $$ [$Hinv $Hserver $Hstarted $Hc] as %first ⟨Hstarted, Hc⟩
   cases Hversion : Wandler.versionOf first with
   | undecided =>
-    rw [decide_true_of (show versionWord .undecided = W64 0 from rfl), ite_eq_left rfl,
-      ite_eq_right (show Wandler.Version.undecided ≠ .http2 by decide)]
+    rw [decide_false_of (show versionWord .undecided ≠ W64 1 by decide)]
     wp_auto
-    wp_apply wp_server_read γs R _ _ s conn c q _
-      (wp_Read_all config.words H2.hpack C γ c _ own)
-      $$ [$Hinv $Hserver $Hstarted $Hc] as %d %ok ⟨Hstarted, Hread⟩
-    cases ok with
-    | false =>
-      wp_auto
-      wp_for_post
-      wp_apply wp_server_finish γs R _ s conn c q (wp_Close_all config.words H2.hpack C γ c)
-        $$ [$Hinv $Hserver $Hstarted $HR]
-      iapply HΦ; itrivial
-    | true =>
-      simp only [↓reduceIte]
-      icases Hread with ⟨Hc, Harrived⟩
-      wp_auto
-      wp_apply wp_versionOf
-      wp_for_post
-      iframe
-      iexists first ++ d, own ++ [.recv (tcpConn GF c) d]
-      iframe
-      ihave Hafter : ((⌜Wandler.versionOf (first ++ d) = .http1⌝ -∗
-            pending config.words C.toStream (tcpConn GF c) (first ++ d) 0) ∗
-          (if Wandler.versionOf (first ++ d) = .http2 then
-            ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (H2.Reading.start H2.hpack)
-              ((first ++ d).drop H2.clientPreface.length) []
-          else ownOctets γ (tcpConn GF c) (own ++ [.recv (tcpConn GF c) d])) : IProp GF)
-          $$ [Hc Harrived]
-      · by_cases isHttp2 : Wandler.versionOf (first ++ d) = .http2
-        · rw [ite_eq_left isHttp2]
-          isplitl []
-          · iintro %decided
-            exact absurd (decided.symm.trans isHttp2) (by decide)
-          · rw [← Hfirst] at isHttp2 Hversion ⊢
-            iapply http2_start config.words H2.hpack C γ (tcpConn GF c) own d Hsingle Hsilent
-              Hversion isHttp2
-            iframe
-        · rw [ite_eq_right isHttp2]
-          iframe Hc
-          iintro %decided
-          rw [versionEventsAt_decided_http1 Hsingle Hsilent (by rw [Hfirst]; exact Hversion)
-            (by rw [Hfirst]; exact decided), Hfirst]
-          have shift : inEvent (tcpConn GF c) = fun k m => inEvent (tcpConn GF c) (0 + k) m := by
-            funext k m; rw [Nat.zero_add]
-          rw [shift, pending]
-          iapply arrivals_given C (tcpConn GF c) _ 0 $$ Harrived
-      icases Hafter with ⟨Hpending, Hc⟩
-      iframe
-      ipureintro
-      refine ⟨by simp [received_append, received, Hfirst], fun e mem => ?_, fun data mem => ?_⟩
-      · rcases List.mem_append.1 mem with old | new
-        · exact Hsingle e old
-        · rw [List.mem_singleton.1 new]; simp [NetEvent.carries]
-      · rcases List.mem_append.1 mem with old | new
-        · exact Hsilent data old
-        · cases List.mem_singleton.1 new
+    wp_apply wp_server_finish γs R _ s conn c q (wp_Close_all config.words H2.hpack C γ c)
+      $$ [$Hinv $Hserver $Hstarted $HR]
+    iapply HΦ; itrivial
   | http1 =>
-    rw [decide_false_of (show versionWord .http1 ≠ W64 0 by decide), ite_eq_right (by simp),
-      ite_eq_right (by simp), ite_eq_right (by simp)]
+    rw [ite_eq_right (by decide), decide_true_of (show versionWord .http1 = W64 1 from rfl)]
+    iunfold ownFirst at Hc
+    iNamed Hc
+    rw [Hversion, ite_eq_right (show Wandler.Version.http1 ≠ .http2 by decide)]
     ihave Hpending := Hpending $$ %rfl
     wp_auto
     wp_apply wp_newReader as %p Hreader
@@ -249,9 +323,10 @@ theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : PartsContract 
       $$ [$Hinv $Hserver $Hstarted $HR]
     iapply HΦ; itrivial
   | http2 =>
-    rw [ite_eq_left (rfl : Wandler.Version.http2 = .http2),
-      decide_false_of (show versionWord .http2 ≠ W64 0 by decide), ite_eq_right (by simp),
-      ite_eq_right (by simp)]
+    rw [ite_eq_right (by decide), decide_false_of (show versionWord .http2 ≠ W64 1 by decide)]
+    iunfold ownFirst at Hc
+    iNamed Hc
+    rw [Hversion, ite_eq_left (rfl : Wandler.Version.http2 = .http2)]
     wp_auto
     wp_apply wp_string_len as %Hlen
     have size : H2.clientPreface.length = 24 := by decide
@@ -261,7 +336,10 @@ theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : PartsContract 
       rw [size, List.take_of_length_le (by rw [List.length_drop]; word)]
     rw [ite_eq_left (by refine ⟨?_, ?_, ?_⟩ <;> word), all]
     wp_auto
-    wp_apply wp_serveHTTP2 config C γ c R γs s conn q h
+    have serves := wp_serveHTTP2 config C
+      (Http2Conn.ofAll config.words H2.hpack C H2.hpack_unique γ) c R γs s conn q h
+    rw [Http2Conn.ofAll_inv, Http2Conn.ofAll_own] at serves
+    wp_apply serves
       $$ [$Hinv $Hhandler $Hlog $Hserver $Hstarted $HR $Hc] as ⟨Hstarted, HR⟩
     wp_apply wp_server_finish γs R _ s conn c q (wp_Close_all config.words H2.hpack C γ c)
       $$ [$Hinv $Hserver $Hstarted $HR]

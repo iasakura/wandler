@@ -77,6 +77,12 @@ def Http2Conn.ofAll (unique : hpack.Unique) (γ : GName) : Http2Conn limits hpac
     wp_http2Write limits hpack C γ unique c seen octets heard out server parts maySend answer answers Φ
   step := http2_step limits hpack C γ
 
+theorem Http2Conn.ofAll_inv (unique : hpack.Unique) (γ : GName) :
+    (Http2Conn.ofAll limits hpack C unique γ).inv = httpInvAllAt limits hpack γ C := rfl
+
+theorem Http2Conn.ofAll_own (unique : hpack.Unique) (γ : GName) :
+    (Http2Conn.ofAll limits hpack C unique γ).own = ownHttp2 limits hpack C γ := rfl
+
 variable (W : Http2Conn limits hpack C)
 
 /-- Octets arrive after those that the server has not read. -/
