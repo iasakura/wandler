@@ -130,7 +130,7 @@ func TestPostgresViewOfSQLIsInTheOrder(t *testing.T) {
 	}
 }
 
-// A view that nobody ends is ended by PostgreSQL, and then says that it failed.
+// A view that nobody ends is ended by PostgreSQL, and then its calls fail.
 func TestPostgresViewIsNotForever(t *testing.T) {
 	if testing.Short() {
 		t.Skip("takes longer than idleLimit")
@@ -150,10 +150,10 @@ func TestPostgresViewIsNotForever(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, _, err = v.Get("t", "x")
-	if end := v.End(); err == nil || end == nil {
-		t.Errorf("Get: %v, End: %v", err, end)
+	if _, _, err = v.Get("t", "x"); err == nil {
+		t.Error("Get does not fail")
 	}
+	v.End()
 	if v, err = s.View(); err != nil || v.End() != nil {
 		t.Errorf("the next view: %v", err)
 	}

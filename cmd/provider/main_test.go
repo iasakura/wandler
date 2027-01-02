@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,26 +15,29 @@ func TestCharge(t *testing.T) {
 	p := &provider{key: "k", delay: time.Second, record: &record, orders: map[[2]string]*order{}}
 	s := httptest.NewServer(p.handler())
 	defer s.Close()
-	const paid, declined = `{"state":"paid"}`, `{"state":"declined"}`
+	says := func(id, amount, state string) string {
+		return fmt.Sprintf(`{"id":%q,"amount":%q,"state":%q}`, id, amount, state)
+	}
 	for _, c := range []struct {
 		path, key, body string
 		status          int // 0 if there is no whole response
 		answer          string
 		late            bool
 	}{
-		{"north/a", "k", `{"amount":"100"}`, 201, paid, false},
-		{"north/a", "k", `{"amount":"100"}`, 200, paid, false},
-		{"south/a", "k", `{"amount":"7"}`, 201, paid, false},
-		{"north/b", "k", `{"amount":"101"}`, 201, declined, false},
-		{"north/b", "k", `{"amount":"101"}`, 200, declined, false},
+		{"north/a", "k", `{"amount":"100"}`, 201, says("ch_1", "100", "paid"), false},
+		{"north/a", "k", `{"amount":"100"}`, 200, says("ch_1", "100", "paid"), false},
+		{"south/a", "k", `{"amount":"7"}`, 201, says("ch_2", "7", "paid"), false},
+		{"north/b", "k", `{"amount":"101"}`, 201, says("ch_3", "101", "declined"), false},
+		{"north/b", "k", `{"amount":"101"}`, 200, says("ch_3", "101", "declined"), false},
 		{"north/c", "k", `{"amount":"102"}`, 0, "", false},
-		{"north/c", "k", `{"amount":"102"}`, 200, paid, false},
+		{"north/c", "k", `{"amount":"102"}`, 200, says("ch_4", "102", "paid"), false},
 		{"north/d", "k", `{"amount":"103"}`, 503, "", false},
-		{"north/d", "k", `{"amount":"103"}`, 201, paid, false},
-		{"north/e", "k", `{"amount":"104"}`, 201, paid, true},
-		{"north/e", "k", `{"amount":"104"}`, 200, paid, false},
+		{"north/d", "k", `{"amount":"103"}`, 201, says("ch_5", "103", "paid"), false},
+		{"north/e", "k", `{"amount":"104"}`, 201, says("ch_6", "104", "paid"), true},
+		{"north/e", "k", `{"amount":"104"}`, 200, says("ch_6", "104", "paid"), false},
 		{"north/f", "k", `{"amount":"105"}`, 0, "", false},
-		{"north/f", "k", `{"amount":"105"}`, 200, paid, false},
+		{"north/f", "k", `{"amount":"105"}`, 200, says("ch_7", "105", "paid"), false},
+		{"a%20b%2Fc/f", "k", `{"amount":"8"}`, 201, says("ch_8", "8", "paid"), false},
 		{"north/a", "k", `{"amount":"101"}`, 409, "", false},
 		{"north/g", "wrong", `{"amount":"100"}`, 401, "", false},
 		{"north/g", "k", `{}`, 400, "", false},
@@ -72,7 +76,7 @@ func TestCharge(t *testing.T) {
 		}
 	}
 	if got, want := strings.Join(charged, ", "),
-		"north a 100, south a 7, north c 102, north d 103, north e 104, north f 105"; got != want {
+		"north a 100, south a 7, north c 102, north d 103, north e 104, north f 105, a%20b%2Fc f 8"; got != want {
 		t.Errorf("charged %s, not %s", got, want)
 	}
 	if got, want := strings.Join(mismatches, ", "), "north a 101"; got != want {

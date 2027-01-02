@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"crypto/rand"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -145,6 +147,23 @@ func TestNoAnswer(t *testing.T) {
 	check("PUT", "/orders/dropped", alice, "5", 200, "paid\n")
 	if n := asked.Load(); n != 2 {
 		t.Errorf("the provider was asked %d times after it had closed the connection", n)
+	}
+}
+
+// The orders of a tenant are charged, whatever it is called, and those of two tenants apart.
+func TestTenantNames(t *testing.T) {
+	db, p, send := start(t, rand.Text, unexpected(t))
+	check := checker(t, send)
+	alice := check("POST", "/login/alice", "", "alice-secret", 200, "Logged in\n")
+	for i, tenant := range []string{"north shop", "north%20shop", "a/b", "a", "100%", "?x=1#y", "Zürich", "\x00\xff\r\n", "..%2f"} {
+		db.Set("tenants", "alice", tenant)
+		p.answer("charge "+tenant+" b 5\n", `{"state":"declined"}`)
+		check("PUT", "/orders/b", alice, "5", 402, "declined\n")
+		check("PUT", fmt.Sprint("/orders/b", i), alice, "5", 200, "paid\n")
+		want := []string{"charge " + tenant + " b 5\n", fmt.Sprint("charge ", tenant, " b", i, " 5\n")}
+		if got := p.calls(); !slices.Equal(got, want) {
+			t.Errorf("the provider was asked %q, not %q", got, want)
+		}
 	}
 }
 

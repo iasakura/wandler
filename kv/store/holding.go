@@ -34,7 +34,7 @@ type holding struct {
 
 // Hold implements Locker.
 func (s *Postgres) Hold() (Holder, error) {
-	conn, err := s.DB.Conn(context.Background())
+	conn, err := s.connect()
 	if err != nil {
 		return nil, err
 	}
@@ -43,12 +43,17 @@ func (s *Postgres) Hold() (Holder, error) {
 
 // GetForUpdate implements Holder.
 func (h *holding) GetForUpdate(table string, key string) (string, bool, error) {
-	statements := lockOne(lockNumber(table, key), true)
-	if !h.begun {
-		statements = begin + "SET LOCAL idle_in_transaction_session_timeout = '" + idleLimit + "';\n" + statements
+	lock := lockOne(lockNumber(table, key), true)
+	var err error
+	if h.begun {
+		_, err = h.conn.ExecContext(context.Background(), lock)
+	} else {
 		h.begun = true
+		// With expect, so that Commit does not find that the prepared statements are missing, when it is too late.
+		_, err = h.store.start(h.conn, begin+h.store.expect()+
+			"SET LOCAL idle_in_transaction_session_timeout = '"+idleLimit+"';\n"+lock)
 	}
-	if _, err := h.conn.ExecContext(context.Background(), statements); err != nil {
+	if err != nil {
 		return "", false, err
 	}
 	return h.Get(table, key)
@@ -61,23 +66,29 @@ func (h *holding) Get(table string, key string) (string, bool, error) {
 
 // List implements Holder.
 func (h *holding) List(table string, after string, limit uint64) ([]Row, error) {
-	return scan(h.conn.QueryContext(context.Background(), h.store.page(table, after, limit)))
+	return h.store.list(h.conn, table, after, limit)
 }
 
 // Commit implements Holder.
 func (h *holding) Commit(reads []Read, pages []Page, writes []Write) uint64 {
-	return carryOut(h.conn, h.store.checkAndWrite(reads, pages, writes))
+	result, err := h.conn.ExecContext(context.Background(), h.store.checkAndWrite(reads, pages, writes))
+	return h.store.finish(h.conn, result, err)
 }
 
 // Abort implements Holder.
 func (h *holding) Abort() {
-	abandon(h.conn)
+	h.store.abandon(h.conn)
 }
 
 // abandon gives conn back to the pool, without a transaction on it.
-func abandon(conn *sql.Conn) {
+func (s *Postgres) abandon(conn *sql.Conn) {
 	if _, err := conn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
-		conn.Raw(func(any) error { return driver.ErrBadConn }) // closes the connection
+		drop(conn)
 	}
-	conn.Close()
+	s.release(conn)
+}
+
+// drop closes the connection to the database, so that it does not go back to the pool.
+func drop(conn *sql.Conn) {
+	conn.Raw(func(any) error { return driver.ErrBadConn })
 }

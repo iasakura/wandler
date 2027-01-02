@@ -59,44 +59,30 @@ theorem wp_BeginView_of (After : Option KvStore → IProp GF) (Φ : val → IPro
   iexact Hn
 
 /-- `BeginView` takes the action `action` of the model `A`, whose state is in the database, with the
-result that `resultOf` gives for what the view sees. The action does not change the state. If the
-view will fail, or `resultOf` has no result, the action is still left. What the view sees is a state
-of the model (`Stores`). -/
+result that `resultOf` gives for the state of the model. The action does not change the state. If the view
+sees the database, what it sees holds this state (`Stores`). If the view will fail, the action is still
+left (`App.afterBeginView`). -/
 theorem wp_BeginView (A : Wandler.App) [Pos.Countable A.State] [Pos.Countable A.Result]
     (names : AppNames) (Stores : KvStore → A.State → Prop) (requestId : ReqId)
     (action : A.Action) (next : A.Result → Procedure A.Action A.Result)
-    (resultOf : KvStore → Option A.Result)
-    (isResult : ∀ (store : KvStore) (state : A.State) (result : A.Result), Stores store state →
-      resultOf store = some result → A.step state action result state) :
+    (resultOf : A.State → A.Result)
+    (isResult : ∀ (store : KvStore) (state : A.State), Stores store state →
+      A.step state action (resultOf state) state) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv ∗
         A.inDatabase (GF := GF) names Stores ∗ A.isApp names ∗
         A.remaining names requestId (.perform action next) }}
       (App (Val (@! BeginView)) (Val #()))
     {{ (v : View) (sees : Option KvStore), RET #v; ownView v sees ∗
-        ⌜∀ store, sees = some store → ∃ state, Stores store state⌝ ∗
-        A.remaining names requestId
-          (match sees.bind resultOf with
-            | some result => next result
-            | none => .perform action next) }} := by
+        A.afterBeginView names Stores requestId action next resultOf sees }} := by
   iintro %Φ ⟨#Hpkg, #Hdb, #Happ, Hleft⟩ HΦ
-  iapply wp_BeginView_of (fun sees => iprop(
-    ⌜∀ store, sees = some store → ∃ state, Stores store state⌝ ∗ A.remaining names requestId
-      (match sees.bind resultOf with
-        | some result => next result
-        | none => .perform action next))) Φ
-    $$ Hpkg [Hleft]
+  iapply wp_BeginView_of (A.afterBeginView names Stores requestId action next resultOf) Φ $$ Hpkg [Hleft]
   · iintro %Ψ HΨ
     iapply A.wp_beginView names Stores requestId action next resultOf isResult Ψ
-      $$ Hdb Happ Hleft
-    iintro %n %sees Hn %seen Hleft
-    iapply HΨ $$ %n %sees Hn
-    iframe
-    ipureintro; exact seen
+      $$ Hdb Happ Hleft HΨ
   · inext
-    iintro %v %sees Hv ⟨%seen, Hleft⟩
+    iintro %v %sees Hv Hleft
     iapply HΦ
     iframe
-    ipureintro; exact seen
 
 omit [HasExt tcpExt] in
 /-- `Get` returns the value `seen` of the key in what the view sees, if the key has one. -/

@@ -22,8 +22,7 @@ module
 public import Wandler.Kv.Adequacy
 public import Wandler.Examples.DocsDbProof
 public import Wandler.Examples.DocsWire
-public import Wandler.Proof.Init
-public import Wandler.Proof.Serve
+public import Wandler.App.StoredNodes
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.docsdb
 
 @[expose] public section
@@ -47,11 +46,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.cmd.docsdb.Assumptions]
 
-instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docsdb :=
-  define_is_pkg_init iprop(True)
-instance get_isPkgInit_wf_inst :
-    GetIsPkgInitWf (IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docsdb :=
-  build_get_is_pkg_init_wf
+package_initialization pkg_id.github_com.iasakura.wandler.cmd.docsdb
 
 /-! ## Tokens -/
 
@@ -133,8 +128,8 @@ theorem wp_waitForSignal :
 
 omit [HasExt tcpExt] [HasExt kvExt] in
 /-- `halt` does not return. -/
-theorem halt_isStop : ⊢ examples.docsdb.isStop (GF := GF) (functions halt []) := by
-  unfold examples.docsdb.isStop
+theorem halt_isStop : ⊢ isStop (GF := GF) (functions halt []) := by
+  unfold isStop
   iintro !> %Φ !> - HΦ
   wp_func_call
   iloeb as IH
@@ -168,116 +163,18 @@ theorem wp_main (store : KvStore) (names : AppNames) :
     wp_apply wandler.wp_CloseListener
     ipureintro; simp
   wp_apply examples.docsdb.wp_New (Docs.settingsOf store) names (functions newToken [])
-    (functions halt []) $$ [] as %s #Hserver
+    (functions halt []) $$ [] as %m #Hserves
   · iframe #
     isplit
     · iapply newToken_isTokenSource
     · iapply halt_isStop
-  wp_apply wandler.wp_Serve (Contract.ofApp (docsApp store) names).toOrdered l
-    (interface.mk (go.PointerType examples.docsdb.Server.ty) #s) _ $$ []
-  · rw [limitsOf_zero]
-    ihave #Hlog := isLog_nil
-    iframe #
-    rw [Contract.toOrdered_pre, Contract.toOrdered_post,
-      show (Contract.ofApp (docsApp store) names : Contract GF) =
-        Docs.docContract (Docs.settingsOf store) Docs.docProcedure names from rfl]
-    iapply examples.docsdb.isServer_isHandler (Docs.settingsOf store) names s $$ [] Hserver
-    iPkgInit
+  wp_apply (docsApp store).wp_Serve names l m $$ [$Hhttp $Hserves]
   iapply HΦ; itrivial
 
 /-! ## The whole program: the packages, then `main` -/
 
-omit [HasExt tcpExt] [HasExt kvExt] in
-theorem examples_docsdb_initialize' (table : GoString → IProp GF)
-    (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.examples.docsdb table) :
-    {{ ownInitializing table }}
-      (App (Val examples.docsdb.initialize') (Val #()))
-    {{ RET #(); ownInitializing table ∗
-        isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb }} := by
-  wp_start as Hown
-  iapply wp_package_init (heq := Hinit.1) $$ [Hown] HΦ
-  iframe Hown
-  iintro Hown
-  wp_auto
-  wp_apply kv.retry.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hretry⟩
-  wp_apply kv.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hkv⟩
-  wp_apply wandler.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
-  iframe Hown
-  is_pkg_init_finish
-
-omit [HasExt tcpExt] [HasExt kvExt] in
-theorem wp_initialize' (table : GoString → IProp GF)
-    (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.cmd.docsdb table) :
-    {{ ownInitializing table }}
-      (App (Val initialize') (Val #()))
-    {{ RET #(); ownInitializing table ∗
-        isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docsdb }} := by
-  wp_start as Hown
-  iapply wp_package_init (heq := Hinit.1) $$ [Hown] HΦ
-  iframe Hown
-  iintro Hown
-  wp_auto
-  wp_apply wandler.tcp.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
-  wp_apply examples_docsdb_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hdocs⟩
-  wp_apply wandler.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
-  iframe Hown
-  is_pkg_init_finish
-
-/-- What each package has after its initialization. -/
-def table (package : GoString) : IProp GF :=
-  if package = pkg_id.github_com.iasakura.wandler.cmd.docsdb then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.docsdb
-  else if package = pkg_id.github_com.iasakura.wandler.examples.docsdb then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb
-  else if package = pkg_id.github_com.iasakura.wandler then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler
-  else if package = pkg_id.github_com.iasakura.wandler.tcp then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.tcp
-  else if package = pkg_id.github_com.iasakura.wandler.hpack then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.hpack
-  else if package = pkg_id.github_com.iasakura.wandler.h2 then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.h2
-  else if package = pkg_id.github_com.iasakura.wandler.kv then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv
-  else if package = pkg_id.github_com.iasakura.wandler.kv.retry then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv.retry
-  else if package = pkg_id.sync then isPkgInit (PROP := IProp GF) pkg_id.sync
-  else if package = pkg_id.sync.atomic then isPkgInit (PROP := IProp GF) pkg_id.sync.atomic
-  else if package = pkg_id.internal.gomodel then
-    isPkgInit (PROP := IProp GF) pkg_id.internal.gomodel
-  else if package = pkg_id.internal.race then isPkgInit (PROP := IProp GF) pkg_id.internal.race
-  else if package = pkg_id.internal.sync then isPkgInit (PROP := IProp GF) pkg_id.internal.sync
-  else if package = pkg_id.internal.synctest then
-    isPkgInit (PROP := IProp GF) pkg_id.internal.synctest
-  else if package = pkg_id.unsafe then isPkgInit (PROP := IProp GF) pkg_id.unsafe
-  else iprop(True)
-
-omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] go_gctx hG sem
-  package_sem in
-theorem table_ok :
-    GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.cmd.docsdb (table (GF := GF)) := by
-  have h1 : table (GF := GF) pkg_id.github_com.iasakura.wandler.cmd.docsdb = isPkgInit _ := rfl
-  have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.examples.docsdb = isPkgInit _ :=
-    rfl
-  have h3 : table (GF := GF) pkg_id.github_com.iasakura.wandler = isPkgInit _ := rfl
-  have h4 : table (GF := GF) pkg_id.github_com.iasakura.wandler.tcp = isPkgInit _ := rfl
-  have hpack : table (GF := GF) pkg_id.github_com.iasakura.wandler.hpack = isPkgInit _ := rfl
-  have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.h2 = isPkgInit _ := rfl
-  have h5 : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv = isPkgInit _ := rfl
-  have hretry : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv.retry = isPkgInit _ := rfl
-  have h6 : table (GF := GF) pkg_id.sync = isPkgInit _ := rfl
-  have h7 : table (GF := GF) pkg_id.sync.atomic = isPkgInit _ := rfl
-  have h8 : table (GF := GF) pkg_id.internal.gomodel = isPkgInit _ := rfl
-  have h9 : table (GF := GF) pkg_id.internal.race = isPkgInit _ := rfl
-  have h10 : table (GF := GF) pkg_id.internal.sync = isPkgInit _ := rfl
-  have h11 : table (GF := GF) pkg_id.internal.synctest = isPkgInit _ := rfl
-  have h12 : table (GF := GF) pkg_id.unsafe = isPkgInit _ := rfl
-  repeat' first | exact trivial | assumption | refine ⟨?_, ?_⟩
-
 /-- What Go runs. -/
-def program : Expr :=
-  Seq (App (Val initialize') (Val #()))
-    (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
+def program : Expr := goProgram initialize' main
 
 theorem wp_program (store : KvStore) (names : AppNames) :
     ⊢@{IProp GF} httpInv Limits.default (Contract.ofApp (docsApp store) names).toOrdered.onWire -∗
@@ -286,15 +183,8 @@ theorem wp_program (store : KvStore) (names : AppNames) :
       WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
   iintro #Hhttp #Happ #Hdb Hgs
   unfold program
-  wp_apply wp_initialize' table table_ok $$ [Hgs] as ⟨_, #Hpkg⟩
-  · rw [ownInitializing_unseal]
-    unfold ownInitializingDef
-    iexists ∅
-    iframe Hgs
-    iintro !>
-    iapply BigSepM.bigSepM_empty.2
-    iempintro
-  wp_pures
+  iapply wp_goProgram main (by init_table) wp_initialize' $$ Hgs
+  iintro #Hpkg
   wp_apply wp_main store names $$ []
   · iframe #
   ipureintro; rfl

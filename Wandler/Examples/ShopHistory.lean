@@ -12,7 +12,8 @@ crashes and restarts, if it is proved that they are of one run of the model (`Se
   `other_tenants_change_nothing` in `Wandler/Examples/ShopTenants.lean`.
 * One key is one order: `one_amount`, `one_outcome`, `placed_order_stays`, `settled_order_stays`,
   `settled_put_stays`.
-* The provider: `charges_are_for_orders`, `charges_differ`, `settled_by_provider`.
+* The provider: `charges_are_for_orders`, `charges_differ`, `settled_by_provider`. Every order can be
+  sent to it: `chargeRequest_askable`.
 
 All are about safety: a shop that answers nobody satisfies them. To read them, read
 `Wandler/Examples/Shop.lean`, the first section here, and the statements. A run that shows that they
@@ -20,6 +21,7 @@ are about something, and what they do not say, is in `Wandler/Examples/ShopExamp
 -/
 module
 
+public import Wandler.App.Pages
 public import Wandler.Dial.App
 public import Wandler.Examples.ShopLists
 public import Wandler.Json.WriteSteps
@@ -111,11 +113,6 @@ def InRange (request : Request) (response : Response) (key : OrderKey) : Prop :=
   IsList request ∧ ∃ page : Page, pageOf request = some page ∧ page.after < key ∧
     ((linesOf response).length < page.limit ∨ ∃ line ∈ linesOf response, key ≤ keyIn line)
 
-/-- The request `laterId` arrived after the answer to `firstId` had left. -/
-def ArrivesAfter (history : List Event) (laterId firstId : ReqId) : Prop :=
-  ∃ (past middle rest : List Event) (first : Response) (later : Request),
-    history = past ++ .resp firstId first :: (middle ++ .req laterId later :: rest)
-
 /-- A user of `tenant` got `lines`, the first `limit` orders after the key `after`, as the answer to
 the request `requestId`. -/
 def GotPage (settings : Settings) (history : List Event) (tenant : TenantName) (requestId : ReqId)
@@ -128,17 +125,10 @@ def GotPage (settings : Settings) (history : List Event) (tenant : TenantName) (
 answer to the request `firstId`. Each other page begins after the last key of the page before, and
 the user asked for it when that page was there. The last page has fewer lines than it may have.
 `lines` are the lines of all these pages together. -/
-inductive GotAll (settings : Settings) (history : List Event) (tenant : TenantName) :
-    (firstId : ReqId) → (after : OrderKey) → (lines : List Bytes) → Prop
-  | last {firstId : ReqId} {after : OrderKey} {limit : Nat} {lines : List Bytes} :
-      GotPage settings history tenant firstId after limit lines → lines.length < limit →
-      GotAll settings history tenant firstId after lines
-  | next {firstId nextId : ReqId} {after : OrderKey} {limit : Nat} {lines rest : List Bytes}
-      {lastLine : Bytes} :
-      GotPage settings history tenant firstId after limit (lines ++ [lastLine]) →
-      ArrivesAfter history nextId firstId →
-      GotAll settings history tenant nextId (keyIn lastLine) rest →
-      GotAll settings history tenant firstId after (lines ++ [lastLine] ++ rest)
+def GotAll (settings : Settings) (history : List Event) (tenant : TenantName) (firstId : ReqId)
+    (after : OrderKey) (lines : List Bytes) : Prop :=
+  GotPages history (fun requestId after limit (_ : Unit) lines =>
+    GotPage settings history tenant requestId after limit lines) keyIn firstId after () lines
 
 /-! ## From what clients see to the run -/
 
@@ -146,24 +136,6 @@ section proofs
 variable {settings : Settings} {provider : Provider}
   {trace : List (TraceItem (app settings provider))}
   {state : AppState} {pending : (app settings provider).Pending}
-
-/-- What a client gets of an answer to another request than `HEAD`: a response with the same status
-and body. -/
-theorem answer_of_sent {answers : List Event} (wf : Wf answers) {requestId : ReqId}
-    {request : Request} {response : Response} (arrived : .req requestId request ∈ answers)
-    (notHead : request.method ≠ ascii "HEAD") (sent : .resp requestId response ∈ wire answers) :
-    ∃ answer : Response, .resp requestId answer ∈ answers ∧
-      response = { answer with fields := answer.sentFields } := by
-  obtain ⟨past, rest, split⟩ := List.append_of_mem sent
-  obtain ⟨past', answer, rest', rfl, -, rfl, -⟩ := wire_split split
-  refine ⟨answer, by simp, Response.onWire_of_ne ?_ answer⟩
-  rw [methodIn_eq]
-  cases found : requestIn past' requestId with
-  | none => simp only; decide
-  | some event =>
-    obtain ⟨request', rfl, arrived'⟩ := requestIn_some found
-    cases req_unique wf arrived (List.mem_append_left _ arrived')
-    exact notHead
 
 theorem cookie_of_sent {answer : Response} {token : Token}
     (cookie : sessionCookie token ∈ answer.sentFields) : sessionCookie token ∈ answer.fields := by
@@ -501,25 +473,6 @@ theorem run_until (run : (app settings provider).Run trace state pending)
     · exact mem_wire_req.2 here
     · cases List.mem_singleton.1 here
 
-/-- What arrives after the answer to a second request arrives after the answer to a first one, if
-the second came after that. -/
-theorem ArrivesAfter.trans {history : List Event} {firstId secondId thirdId : ReqId}
-    (third : ArrivesAfter history thirdId secondId) (wf : Wf history)
-    (second : ArrivesAfter history secondId firstId) : ArrivesAfter history thirdId firstId := by
-  obtain ⟨past, middle, rest, first, request, rfl⟩ := second
-  obtain ⟨past', middle', rest', answer, request', same⟩ := third
-  have arrived : Arrived past' secondId := by
-    rw [same] at wf; exact ((wf_append _ _).1 wf).2.1.1
-  rw [show past ++ .resp firstId first :: (middle ++ .req secondId request :: rest) =
-    (past ++ .resp firstId first :: middle) ++ .req secondId request :: rest by simp] at same wf
-  rcases List.append_eq_append_iff.1 same with ⟨more, rfl, same'⟩ | ⟨more, earlier, -⟩
-  · exact ⟨past, middle ++ more ++ .resp secondId answer :: middle', rest', first, request', by
-      rw [same']; simp⟩
-  · refine absurd ?_ ((wf_append _ _).1 wf).2.1
-    rw [earlier]
-    exact arrived.imp (Exists.imp fun _ => List.mem_append_left _)
-      (Exists.imp fun _ => List.mem_append_left _)
-
 /-- If one request arrives after the answer to another has left, all that the first one did came
 before all that the later one did. -/
 theorem acts_apart (run : (app settings provider).Run trace state pending)
@@ -529,34 +482,12 @@ theorem acts_apart (run : (app settings provider).Run trace state pending)
       (∀ fact : State → Prop, Learned trace firstId fact → Learned past firstId fact) ∧
       ∀ (action : Action) (result : Result) (stateBefore : State),
         Did trace laterId action result stateBefore → Did rest laterId action result stateBefore := by
-  obtain ⟨past, middle, rest, first, later, order⟩ := after
-  obtain ⟨t1, rest', rfl, -, order'⟩ := httpEvents_split order
-  obtain ⟨t2, t3, rfl, -, -⟩ := httpEvents_split order'
-  refine ⟨t1 ++ .http (.resp firstId first) :: t2, .http (.req laterId later) :: t3, by simp, ?_, ?_⟩
+  obtain ⟨past, rest, rfl, first, later⟩ := run.apart wf after
+  refine ⟨past, rest, rfl, ?_, ?_⟩
   · rintro fact ⟨action, result, _, ⟨before, rfl, _, here, rfl⟩, known⟩
-    refine ⟨action, result, _, did_of_mem ?_, known⟩
-    rcases List.mem_append.1 here with here | here
-    · exact List.mem_append_left _ here
-    · rcases List.mem_cons.1 here with here | here
-      · cases here
-      · exact absurd here (run.no_action_after_response wf _ _ _)
+    exact ⟨action, result, _, did_of_mem (first _ _ _ here), known⟩
   · rintro action result _ ⟨before, rfl, _, here, rfl⟩
-    refine did_of_mem ?_
-    rw [show t1 ++ .http (.resp firstId first) :: (t2 ++ .http (.req laterId later) :: t3) =
-      (t1 ++ .http (.resp firstId first) :: t2) ++ .http (.req laterId later) :: t3 by simp]
-      at run wf here
-    rcases List.mem_append.1 here with here | here
-    · exact absurd here (run.no_action_before_request wf _ _ _)
-    · exact here
-
-theorem arrivesAfter_of_sent {answers : List Event} {laterId firstId : ReqId}
-    (after : ArrivesAfter (wire answers) laterId firstId) : ArrivesAfter answers laterId firstId := by
-  obtain ⟨past, middle, rest, first, later, order⟩ := after
-  obtain ⟨past', first', rest', rfl, -, -, order⟩ := wire_split order
-  obtain ⟨middle', rest', rfl, -, order⟩ := wireFrom_eq_append order
-  obtain ⟨event, rest', rfl, isRequest, -⟩ := wireFrom_eq_cons order
-  obtain rfl := wireEvent_eq_req isRequest
-  exact ⟨past', middle', rest', first', later, rfl⟩
+    exact did_of_mem (later _ _ _ here)
 
 theorem exchange_of_called {called : List Called} {exchanges : List Exchange}
     (carried : List.Forall₂ Exchange.Carries exchanges called) {call : Call} {answer : Bytes}
@@ -1030,33 +961,12 @@ theorem GotPage.inOrder (serves : Serves settings provider history exchanges) {p
     · obtain ⟨⟨key, order⟩, mem', rfl⟩ := List.mem_map.1 mem
       rw [keys mem']; exact (shown.isHere _ _ mem').2
 
-theorem GotAll.after (serves : Serves settings provider history exchanges) {pageId : ReqId}
-    {after : OrderKey} {lines : List Bytes}
-    (got : GotAll settings history tenant pageId after lines) :
-    ∀ line ∈ lines, after < keyIn line := by
-  induction got with
-  | last page _ => exact (page.inOrder serves).2
-  | next page _ _ ih =>
-    intro line mem
-    rcases List.mem_append.1 mem with mem | mem
-    · exact (page.inOrder serves).2 line mem
-    · exact List.lt_trans ((page.inOrder serves).2 _ (by simp)) (ih line mem)
-
 /-- In all pages together each key comes once, and the keys are in their order. -/
 theorem all_pages_in_order (serves : Serves settings provider history exchanges) {pageId : ReqId}
     {after : OrderKey} {lines : List Bytes}
     (got : GotAll settings history tenant pageId after lines) :
-    lines.Pairwise fun line later => keyIn line < keyIn later := by
-  induction got with
-  | last page _ => exact (page.inOrder serves).1
-  | @next _ _ _ _ lines rest lastLine page _ others ih =>
-    have inPage := (page.inOrder serves).1
-    refine List.pairwise_append.2 ⟨inPage, ih, fun line mem later mem' => ?_⟩
-    have afterLast := others.after serves later mem'
-    rcases List.mem_append.1 mem with mem | mem
-    · have beforeLast := (List.pairwise_append.1 inPage).2.2 line mem lastLine (by simp)
-      exact List.lt_trans beforeLast afterLast
-    · rwa [List.mem_singleton.1 mem]
+    lines.Pairwise fun line later => keyIn line < keyIn later :=
+  (GotPages.in_order (less := (· < ·)) List.lt_trans (fun page => page.inOrder serves) got).1
 
 /-- An order of which a user of the tenant was told before the first page was asked for is in one of
 the pages. -/
@@ -1067,33 +977,26 @@ theorem all_pages_have (serves : Serves settings provider history exchanges) {pa
     (firstSays : SaysPlaced key amount first firstResponse)
     (isLater : ArrivesAfter history pageId firstId) (inRange : after < key) :
     ∃ orderState : OrderState, Order.listed key ⟨amount, orderState⟩ ∈ lines := by
-  have inPage {pageId : ReqId} {after : OrderKey} {limit : Nat} {lines : List Bytes}
-      (page : GotPage settings history tenant pageId after limit lines)
-      (isLater : ArrivesAfter history pageId firstId) (inRange : after < key)
-      (reaches : lines.length < limit ∨ ∃ line ∈ lines, key ≤ keyIn line) :
-      ∃ orderState : OrderState, Order.listed key ⟨amount, orderState⟩ ∈ lines := by
-    obtain ⟨request, response, answered, isList, isPage, ok, rfl⟩ := page
-    rcases placed_order_is_listed serves firstAnswered firstSays isLater answered
-      ⟨isList, _, isPage, inRange, reaches⟩ with says | refused
-    · rcases says with ⟨isPlace, -⟩ | ⟨isRead, -⟩ | ⟨-, shows⟩
-      · exact absurd (isPlace.1.symm.trans isList.1) (by decide)
-      · exact absurd (isRead.2.1.symm.trans isList.2) (by simp)
-      · exact shows
-    · rw [ok] at refused; exact absurd refused (by decide)
-  induction got with
-  | last page short => exact inPage page isLater inRange (.inl short)
-  | @next _ _ _ _ lines rest lastLine page isNext others ih =>
-    by_cases upTo : key ≤ keyIn lastLine
-    · exact (inPage page isLater inRange (.inr ⟨lastLine, by simp, upTo⟩)).imp fun _ here =>
-        List.mem_append_left _ here
-    · exact (ih (isNext.trans serves.1 isLater) (List.not_le.1 upTo)).imp fun _ here =>
-        List.mem_append_right _ here
+  obtain ⟨_, mem, orderState, rfl⟩ := GotPages.has (less := (· < ·)) serves.1
+    (Wanted := fun line => ∃ orderState : OrderState, line = Order.listed key ⟨amount, orderState⟩)
+    (fun page isLater inRange reaches => by
+      obtain ⟨request, response, answered, isList, isPage, ok, rfl⟩ := page
+      rcases placed_order_is_listed serves firstAnswered firstSays isLater answered
+        ⟨isList, _, isPage, inRange, by simpa only [List.not_lt] using reaches⟩ with says | refused
+      · rcases says with ⟨isPlace, -⟩ | ⟨isRead, -⟩ | ⟨-, orderState, shows⟩
+        · exact absurd (isPlace.1.symm.trans isList.1) (by decide)
+        · exact absurd (isRead.2.1.symm.trans isList.2) (by simp)
+        · exact ⟨_, shows, orderState, rfl⟩
+      · rw [ok] at refused; exact absurd refused (by decide))
+    got isLater inRange
+  exact ⟨orderState, mem⟩
 
 end orders
 
 /-! ## The provider -/
 
-/-- The request to charge the order `key` of `tenant`, as the provider gets it:
+/-- The request to charge the order `key` of `tenant`, as the provider gets it, where `TENANT` is the name
+with `%XX` for what a path cannot have:
 
     PUT /charges/TENANT/KEY HTTP/1.1
     host: ADDRESS
@@ -1106,7 +1009,7 @@ end orders
 def chargeAsSent (provider : Provider) (tenant : TenantName) (key : OrderKey) (amount : Amount) :
     Request where
   method := ascii "PUT"
-  target := ascii "/charges/" ++ tenant ++ ascii "/" ++ key
+  target := encodePath [ascii "charges", tenant, key]
   fields := [⟨ascii "host", provider.address⟩,
     ⟨ascii "authorization", ascii "Bearer " ++ provider.key⟩,
     ⟨ascii "content-type", ascii "application/json"⟩,
@@ -1124,12 +1027,25 @@ structure IsCharge (provider : Provider) (tenant : TenantName) (key : OrderKey) 
 
 /-- `received`, all that came back from the provider on a connection, has a whole HTTP response to a `PUT`
 in it, as RFC 9112 says, and that says `outcome`: its status is 200 or 201, and its body is a JSON text, as
-RFC 8259 says, for the object `{"state":"paid"}`, or `{"state":"declined"}`. The object has no other
-member. (A JSON text that is nested more than 128 deep is not read, and this one is not.) -/
+RFC 8259 says, for an object that has the member `"state":"paid"`, or `"state":"declined"`, and whatever
+others. It has only one member `state`, so it does not say both (`AnswersWith.same`): `Json.IsText` holds of
+no object that has a name twice. Nor does it hold of a text that is nested more than 128 deep. -/
 def AnswersWith (received : Bytes) (outcome : Outcome) : Prop :=
   ∃ answer : Rfc9112.Response, IsAnswer (ascii "PUT") received answer ∧
     (answer.toResponse.status = 200 ∨ answer.toResponse.status = 201) ∧
-    Json.IsText 128 answer.toResponse.body outcome.json
+    ∃ members : List (Bytes × Json), Json.IsText 128 answer.toResponse.body (.object members) ∧
+      (ascii "state", .string outcome.text) ∈ members
+
+/-- What came back says one outcome at most. -/
+theorem AnswersWith.same {received : Bytes} {outcome outcome' : Outcome}
+    (says : AnswersWith received outcome) (says' : AnswersWith received outcome') :
+    outcome = outcome' := by
+  obtain ⟨answer, isAnswer, understood⟩ := says
+  obtain ⟨answer', isAnswer', understood'⟩ := says'
+  have read := (readAnswer_iff (by decide)).2 ⟨answer, isAnswer, rfl⟩
+  rw [(readAnswer_iff (by decide)).2 ⟨answer', isAnswer', rfl⟩] at read
+  rw [← Option.some.inj read] at understood
+  exact Option.some.inj ((outcomeOf_iff.2 understood).symm.trans (outcomeOf_iff.2 understood'))
 
 theorem Says.answersWith {received : Bytes} {outcome : Outcome} (says : Says received outcome) :
     AnswersWith received outcome := by
@@ -1151,6 +1067,42 @@ theorem chargeRequest_asSent (provider : Provider) (tenant : TenantName) (key : 
   unfold Request.asSent
   rw [host, length, ite_eq_left rfl, ite_eq_left rfl]
   rfl
+
+set_option maxRecDepth 100000 in
+/-- The shop can ask about every order, whatever its tenant is called, if the address is one and the key has
+visible characters only. (`cmd/shop` does not start with another key.) -/
+theorem chargeRequest_askable {provider : Provider} (isAddress : isHostPort provider.address)
+    (some_key : provider.key ≠ []) (visible : ∀ byte ∈ provider.key, byte.isVisible)
+    (tenant : TenantName) (key : OrderKey) (amount : Amount) :
+    (chargeRequest provider tenant key amount).Askable provider.address where
+  method := show ascii "PUT" ≠ [] ∧ (ascii "PUT").all Byte.isToken ∧ ascii "PUT" ≠ ascii "CONNECT" by
+    decide
+  target := .inl (isOriginForm_encodePath (by simp))
+  fields := by
+    have bearer : ∀ byte ∈ ascii "Bearer ", byte.isFieldValue := by decide
+    have isValue : ∀ byte : Byte, byte.isVisible → byte.isFieldValue ∧ byte.isBlank = false := by decide
+    intro field mem
+    rcases List.mem_cons.1 mem with rfl | mem
+    · have name : ascii "authorization" ≠ [] ∧ (ascii "authorization").all Byte.isToken ∧
+          (reservedNames.contains (Bytes.toLower (ascii "authorization")) ||
+            connectionNames.contains (Bytes.toLower (ascii "authorization"))) = false := by decide
+      refine ⟨⟨name.1, name.2.1, List.all_eq_true.2 fun byte inside => ?_, ?_⟩, name.2.2⟩
+      · rcases List.mem_append.1 inside with inside | inside
+        · exact bearer byte inside
+        · exact (isValue byte (visible byte inside)).1
+      · refine trim_eq (fun byte first => ?_) (fun byte last => ?_)
+        · cases first; decide
+        · rw [List.getLast?_append, List.getLast?_eq_some_getLast some_key] at last
+          cases last
+          exact (isValue _ (visible _ (List.getLast_mem some_key))).2
+    · rw [List.mem_singleton.1 mem]; decide
+  host := by
+    have host : Fields.values (chargeRequest provider tenant key amount).fields (ascii "host") = [] := by
+      have authorization : Bytes.toLower (ascii "authorization") ≠ ascii "host" := by decide
+      have contentType : Bytes.toLower (ascii "content-type") ≠ ascii "host" := by decide
+      simp [chargeRequest, Fields.values, authorization, contentType]
+    rw [Request.hostAt, host]
+    exact ⟨by simp, isAddress⟩
 
 theorem chargeCall_isCharge {provider : Provider} {tenant : TenantName} {key : OrderKey}
     {amount : Amount} (askable : (chargeRequest provider tenant key amount).Askable provider.address) :
@@ -1248,26 +1200,20 @@ theorem last_word {byte : Byte} {before before' word word' : Bytes} (isWord : by
 /-- Two orders are charged at two paths, whatever the tenants are called. So the provider can tell by the
 path which order a request is for, and that it has had it before. -/
 theorem charge_paths_differ {provider : Provider} {tenant tenant' : TenantName} {key key' : OrderKey}
-    {amount amount' : Amount} (isKey : IsKey key) (isKey' : IsKey key')
+    {amount amount' : Amount}
     (same : (chargeAsSent provider tenant key amount).target =
       (chargeAsSent provider tenant' key' amount').target) :
     tenant = tenant' ∧ key = key' := by
-  have noSlash {key : OrderKey} (isKey : IsKey key) : (47 : Byte) ∉ key := fun slash => by
-    have := isKey.2.2 _ slash; revert this; decide
-  have words (tenant key : Bytes) : ascii "/charges/" ++ tenant ++ ascii "/" ++ key =
-      (ascii "/charges/" ++ tenant) ++ 47 :: key := by
-    rw [show ascii "/" = [47] by decide]; simp only [List.append_assoc, List.cons_append,
-      List.nil_append]
-  change ascii "/charges/" ++ tenant ++ ascii "/" ++ key =
-    ascii "/charges/" ++ tenant' ++ ascii "/" ++ key' at same
-  rw [words, words] at same
-  obtain ⟨sameTenant, sameKey⟩ := last_word (noSlash isKey) (noSlash isKey') same
-  exact ⟨List.append_cancel_left sameTenant, sameKey⟩
+  have segments (tenant : TenantName) (key : OrderKey) (amount : Amount) :
+      decodePath (chargeAsSent provider tenant key amount).target =
+        some [ascii "charges", tenant, key] := decodePath_encodePath (by simp)
+  have same := (segments tenant key amount).symm.trans ((congrArg decodePath same).trans
+    (segments tenant' key' amount'))
+  simpa using same
 
 /-- The messages for two orders differ, and so do those for two amounts. -/
 theorem charges_differ {provider : Provider} {tenant tenant' : TenantName} {key key' : OrderKey}
-    {amount amount' : Amount} (isKey : IsKey key) (isKey' : IsKey key') (isAmount : IsAmount amount)
-    (isAmount' : IsAmount amount')
+    {amount amount' : Amount} (isAmount : IsAmount amount) (isAmount' : IsAmount amount')
     (same : (chargeAsSent provider tenant key amount).bytes =
       (chargeAsSent provider tenant' key' amount').bytes) :
     tenant = tenant' ∧ key = key' ∧ amount = amount' := by
@@ -1302,7 +1248,7 @@ theorem charges_differ {provider : Provider} {tenant tenant' : TenantName} {key 
       (chargeAsSent provider tenant' key' amount).fields := rfl
   rw [sameFields] at sameStart
   have sameTarget := List.append_cancel_left (List.append_cancel_right sameStart)
-  obtain ⟨rfl, rfl⟩ := charge_paths_differ (provider := provider) isKey isKey' sameTarget
+  obtain ⟨rfl, rfl⟩ := charge_paths_differ (provider := provider) sameTarget
   exact ⟨rfl, rfl, rfl⟩
 
 /-- If an answer says that an order is `paid`, or `declined`, the provider has said so about the order

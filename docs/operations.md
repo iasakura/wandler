@@ -20,6 +20,7 @@ the PostgreSQL server that takes changes. A **standby** is another one that gets
 * [TLS](#tls)
 * [PostgreSQL](#postgresql)
 * [Several nodes](#several-nodes)
+* [How many requests a node answers](#how-many-requests-a-node-answers)
 * [What to watch](#what-to-watch)
 * [Who makes the assumptions true](#who-makes-the-assumptions-true)
 * [Services that use more than the shop](#services-that-use-more-than-the-shop)
@@ -221,7 +222,8 @@ shop that did not try a transaction again, 38% of the answers were a 503. A node
 ends with `FATAL: sorry, too many clients already`. During a
 [replacement](#replace-the-nodes-one-at-a-time) the old node has ended before the new one starts, so
 that needs no more connections. Requests that find all connections of their node in use wait for
-one.
+one. Those that only read then share a connection, so more connections do not make them faster, but
+writes and lists: see [below](#how-many-requests-a-node-answers).
 
 ### Waiting and deadlocks
 
@@ -435,24 +437,27 @@ content-length: 16
 {"amount":"100"}
 ```
 
-The provider answers with the status 200 or 201, and with `{"state":"paid"}` or `{"state":"declined"}`.
-Everything else is no answer for the shop, and the order stays `placed`: another status, a response that is
-cut off, a body that is not JSON, another `state`, or an object that has more members than `state`. So if
-your provider says more in its answer, or has other paths or names, change `examples/shop/provider.go`, and
-its model and proof.
+The provider answers with the status 200 or 201, and with a JSON object whose member `state` is `"paid"` or
+`"declined"`, such as `{"id":"ch_1","amount":"100","state":"paid"}`. The shop does not look at the other
+members, so a provider may add some. Everything else is no answer for the shop, and the order stays
+`placed`: another status, a response that is cut off, a body that is not JSON, an object with the same name
+twice, or another `state`, such as `"pending"`. If your provider has other paths or names, change
+`examples/shop/provider.go`, and its model and proof.
 
 * `PUT` may be sent again (RFC 9110, 9.2.2), and the nodes do so. The path names the order, and no two
   orders have the same path (`charge_paths_differ`). The provider must charge once for a path at most, and
   answer all requests for it the same.
 * With `-provider-scheme=https` the computer of the node has to trust the authority that signed the
   certificate of the provider, and the certificate has to be for the host in `provider`.
-* The names of tenants may have letters, digits, `-`, `.`, `_` and `~`. The shop does not encode other
-  characters. For a name that a path cannot have, such as one with a space, it asks nobody, and the orders
-  of this tenant stay `placed`.
+* `TENANT` is the name of the tenant with `%XX` for each byte that is not a letter, a digit, `-`, `.`, `_` or
+  `~`. So the tenant `north shop` has the path `/charges/north%20shop/KEY`, and a tenant may have any name
+  (`chargeRequest_askable`). But do not call one `.` or `..`, or nothing: many servers take these for steps
+  in the path, and then do not find the order.
 * `curl` can ask, too. Do not do this with a real provider: it charges the order.
 
   ```sh
-  curl -X PUT -H 'Authorization: Bearer demo' -d '{"amount":"100"}' localhost:8081/charges/north/k1  # {"state":"paid"}
+  curl -X PUT -H 'Authorization: Bearer demo' -d '{"amount":"100"}' localhost:8081/charges/north/k1
+  # {"id":"ch_1","amount":"100","state":"paid"}
   ```
 
 ### Orders that stay `placed`
@@ -515,6 +520,11 @@ a mixture of both, and a provider with one of the two protocols does not underst
 the nodes settle the orders that wait, stop them all, and start the new ones, as [below](#when-all-nodes-have-to-stop)
 for another provider. An order that still waits is charged a second time, unless the provider knows by its
 tenant and key that it has charged it over the old protocol.
+
+A node that was built when the shop sent the names of tenants to the provider as they are has another path for the
+orders of a tenant whose name has one of ``! $ & ' ( ) * + , ; = : @ / %``. The provider may take the two paths
+for two orders. So if there is such a tenant, do the same: let the nodes settle the orders that wait, stop them
+all, and start the new ones.
 
 A node that was built before the shop had the list of orders answers 404 to `GET /orders`. So let clients
 use it only after all nodes have been replaced.
@@ -631,6 +641,45 @@ for address in localhost:8080 localhost:8082; do
   echo "$address: $(curl -si $address/healthz | tr -d '\r' | sed -n 's/^shop-time: //p'), here $(date +%s)"
 done
 ```
+
+## How many requests a node answers
+
+Measured with the shop on one computer, which also ran PostgreSQL, the provider and the clients, and other
+programs. The table had 10000 orders. Each node had `GOMAXPROCS=4` and 20
+connections, and each client sent its next request when the last one was answered. A `GET` is for one
+order, a list is one of 100 orders, and a `PUT` places a new order, which the provider charges. These are requests
+per second, and the time in which 99 of 100 were answered:
+
+| | 1 client | 16 clients | 128 clients | 128 clients, 2 nodes |
+| --- | --- | --- | --- | --- |
+| `GET` | 480, 3 ms | 5300, 4 ms | 19000, 10 ms | 17000, 12 ms |
+| list | 440, 3 ms | 4000, 6 ms | 4300, 34 ms | 5600, 29 ms |
+| `PUT` | 140, 14 ms | 1800, 12 ms | 3100, 49 ms | 4400, 41 ms |
+| login | 13, 81 ms | 27, 610 ms | 27, 4800 ms | |
+
+Use the numbers to see what matters, and measure with your own computers:
+
+* **The distance to PostgreSQL.** A node asks PostgreSQL five times for a `GET` or a list, and six times for a
+  `PUT`, and waits for each answer before it asks again. When each answer took 1 ms more, as over a network, a
+  `GET` took 10 ms instead of 2, and 128 clients got 8200 `GET`s, 1600 lists or 1700 `PUT`s per second from
+  a node. So put the nodes near to PostgreSQL.
+* **The CPU time of PostgreSQL.** With 128 clients it was 0.15 ms for a `GET`, 0.6 ms for a list, and 1 ms for a
+  `PUT`, and that of the node was 0.14, 0.6 and 0.4 ms. All nodes share the one PostgreSQL, so more
+  nodes help as long as it has CPU time and its disk can keep up with the commits. A `PUT` has two commits.
+* **`connections`.** With 128 clients of one node:
+
+  | `connections` | `GET` | list | `PUT` |
+  | --- | --- | --- | --- |
+  | 10 | 20000, 10 ms | 3400, 43 ms | 1700, 83 ms |
+  | 20 | 19000, 12 ms | 4700, 34 ms | 3200, 56 ms |
+  | 40 | 21000, 9 ms | 5600, 31 ms | 4500, 40 ms |
+  | 80 | 20000, 10 ms | 6100, 34 ms | 5600, 35 ms |
+
+  So give a node that has many writes at a time more than 20, if `max_connections` has room for that.
+* **Logins** [take CPU time on purpose](#logins-take-cpu-time).
+
+`internal/shopload` made the requests, and `internal/shopload/fill.sql` the table. `internal/plainshop` is the same shop with
+`net/http` and pgx and without proofs, to compare with.
 
 ## What to watch
 

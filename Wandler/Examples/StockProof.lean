@@ -8,7 +8,9 @@ public import Wandler.App.Contract
 public import Wandler.Examples.Stock
 public import Wandler.Proof.Json.Access
 public import Wandler.Proof.Json.Http
+public import Wandler.Proof.Json.Init
 public import Wandler.Proof.Json.Lists
+public import Wandler.Proof.Program
 public import Wandler.Proof.Request
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.stock
 
@@ -56,11 +58,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.examples.stock.Assumptions]
 
-instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.examples.stock :=
-  define_is_pkg_init iprop(True)
-instance get_isPkgInit_wf_inst :
-    GetIsPkgInitWf (IProp GF) pkg_id.github_com.iasakura.wandler.examples.stock :=
-  build_get_is_pkg_init_wf
+package_initialization pkg_id.github_com.iasakura.wandler.examples.stock
 
 /-! ## What a `Store` is -/
 

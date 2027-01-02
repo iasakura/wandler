@@ -229,6 +229,31 @@ func percentDecode(s string, plusIsSpace bool) (string, bool) {
 	return string(decoded), true
 }
 
+// PercentEncode returns s with "%XX" in the place of each byte that is not a letter, a digit, "-", ".", "_" or
+// "~". So a program can put any s into the target of a request to another server (Ask), as one segment of the
+// path, or as a name or a value in the query. Servers decode it, and get s. But they may take the segments "."
+// and ".." for steps in the path, encoded or not (RFC 3986, section 6.2.2).
+func PercentEncode(s string) string {
+	n := uint64(len(s))
+	encoded := make([]byte, 0, n)
+	for i := uint64(0); i < n; i++ {
+		b := s[i]
+		if isUnreserved(b) {
+			encoded = append(encoded, b)
+		} else {
+			encoded = append(encoded, '%', upperHexDigit(b/16), upperHexDigit(b%16))
+		}
+	}
+	return string(encoded)
+}
+
+func upperHexDigit(n byte) byte {
+	if n < 10 {
+		return '0' + n
+	}
+	return 'A' + (n - 10)
+}
+
 // hexDigit returns the value of a hexadecimal digit.
 func hexDigit(b byte) (byte, bool) {
 	if '0' <= b && b <= '9' {
