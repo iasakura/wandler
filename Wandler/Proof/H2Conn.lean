@@ -344,10 +344,10 @@ def isReceive (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p l jobs : Loc
         W.own (tcpConn GF c) seen octets heard ∗
         ownConn config c p streams serial ∗
         ownStreams config C W c heard streams serial.streams ∗
-        h2.ownFrame (DFrac.own 1) f (h2.pieceFrame piece) ∗ ownJobs W.body R q jobs }}
+        h2.ownFrame (DFrac.own 1) f (h2.pieceFrame piece) ∗ ownJobs W.body R q jobs ∗ W.held }}
       (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"receive")) (Val #f))
         (Val #(interface.ok h)))
-    {{ (ok : Bool), RET #ok; ownJobs W.body R q jobs ∗
+    {{ (ok : Bool), RET #ok; ownJobs W.body R q jobs ∗ W.held ∗
         if ok then ownServed config C W c p rest else True }})
 
 instance isReceive_persistent (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p l jobs : Loc)
@@ -363,13 +363,14 @@ theorem isReceive_whole (clear : ∀ seen heard stream, W.Clear seen heard strea
       isReceive config C W c R q h p l jobs maxBlock := by
   unfold isReceive
   iintro ⟨#Hinv, #Hhandle, #Hconn, #Hjobs, #Huploads⟩ !> %streams %f %piece %seen %octets %rest
-    %heard %serial %Φ !> ⟨%facts, Hc, Hp, Hstreams, Hf, HR⟩ HΦ
+    %heard %serial %Φ !> ⟨%facts, Hc, Hp, Hstreams, Hf, HR, Hheld⟩ HΦ
   obtain ⟨fits, next, agrees⟩ := facts
   wp_method_call; wp_call; wp_auto
   wp_apply wp_h2Conn_receive config C W c R q h p l jobs streams f piece fits heard next
     (fun stream _ => clear seen heard stream) agrees
-    $$ [$Hinv $Hhandle $Hjobs $Hc $Hp $Hstreams $Hf $HR] as %ok Hafter
-  iapply HΦ $$ Hafter
+    $$ [$Hinv $Hhandle $Hjobs $Hc $Hp $Hstreams $Hf $HR] as %ok ⟨HR, Hafter⟩
+  iapply HΦ
+  iframe HR Hheld Hafter
 
 /-- `frames` reads the frames of the client and does what they demand, until the server reads no more
 of the connection. The caller holds `mu`, and has it again at the end. Meanwhile the goroutines of
@@ -566,8 +567,14 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
     icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
     subst isReceiving isAll
     iunfold isReceive at Hhandle
-    wp_apply Hhandle $$ [$Hc $Hp $Hstreams $Hframe $Hjobs] as %ok ⟨Hjobs, Hafter⟩
+    iunfold ownWaits at Hwaits
+    icases Hwaits with ⟨%deaf, %ticking, %waiting, %ticks, Hdeaf, Hwaiting, Hticking, Hticks, Hheld⟩
+    wp_apply Hhandle $$ [$Hc $Hp $Hstreams $Hframe $Hjobs $Hheld] as %ok ⟨Hjobs, Hheld, Hafter⟩
     · ipureintro; exact ⟨fits, next, agrees⟩
+    ihave Hwaits : (ownWaits W.held l : IProp GF) $$ [Hdeaf Hwaiting Hticking Hticks Hheld]
+    · unfold ownWaits
+      iexists deaf, ticking, waiting, ticks
+      iframe
     cases ok with
     | false =>
       wp_auto
