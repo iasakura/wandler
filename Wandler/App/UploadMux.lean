@@ -344,7 +344,77 @@ theorem wp_UploadMux_HandleUpload_next (m : Loc) (maxBody : w64) (table : List (
     obtain rfl := List.mem_singleton.1 mem
     exact ok.2 _ (List.mem_of_getElem? next)
 
+end rule
+
+section meta_part
+open Lean Elab Meta Tactic
+
+/-- The arguments of the first call `m.Handle(method, text, f)` or `m.HandleUpload(method, text, f)` of an
+`UploadMux` in an expression. -/
+meta partial def findUploadHandleCall? (e : Lean.Expr) : Option (Lean.Expr × Lean.Expr × Lean.Expr) :=
+  call? e <|>
+    if e.isAppOf ``Expr.Val then none
+    else if let .const name _ := e.getAppFn then
+      if name.getPrefix == ``Perennial.Expr then e.getAppArgs.findSome? findUploadHandleCall? else none
+    else none
+where
+  call? (e : Lean.Expr) : Option (Lean.Expr × Lean.Expr × Lean.Expr) := do
+    let app (e : Lean.Expr) : Option (Lean.Expr × Lean.Expr) :=
+      if e.isAppOf ``Expr.App then some (e.appFn!.appArg!, e.appArg!) else none
+    let value (e : Lean.Expr) : Option Lean.Expr :=
+      if e.isAppOf ``Expr.Val && e.appArg!.isApp then some e.appArg!.appArg! else none
+    let (call, f) ← app e
+    let (call, text) ← app call
+    let (call, method) ← app call
+    let called ← value call
+    guard (called.find? (·.isConstOf ``github_com.iasakura.wandler.UploadMux.ty)).isSome
+    return (← value method, ← value text, ← value f)
+
+/-- `wp_add_upload_routes m maxBody functions routes` is `wp_add_routes` for a new `UploadMux` at `m`, with
+`Hmux : ownUploadMux m maxBody []`: it runs the calls of `m.Handle` and `m.HandleUpload` that are next. They have to
+add `functions`, in this order, with the methods and the patterns of `routes`. It leaves
+`Hmux : ownUploadMux m maxBody (uploadTable functions routes)`. -/
+elab "wp_add_upload_routes " m:term:max maxBody:term:max functions:term:max routes:term:max : tactic =>
+    withMainContext do
+  let Hmux := mkIdent `Hmux
+  let ok := mkIdent `routesOk
+  let table ← `(term| uploadTable $functions $routes)
+  evalTactic (← `(tactic|
+    have $ok : Unambiguous ($table) ∧ MethodsAreTokens ($table) := of_decide_eq_true rfl))
+  evalTactic (← `(tactic|
+    (irevert $Hmux:ident; rw [show ([] : List (Route RouteFunc)) = ($table).take 0 from rfl]
+     iintro $Hmux:ident)))
+  let mut n : Nat := 0
+  repeat
+    let call? ← withMainContext do
+      let some wp ← parseGooseWp? (← instantiateMVars (← getMainTarget)).consumeMData.appArg! | return none
+      let some (method, text, f) := findUploadHandleCall? wp.e | return none
+      return some (← Term.exprToSyntax method, ← Term.exprToSyntax text, ← Term.exprToSyntax f)
+    let some (method, text, f) := call? | break
+    let whole ← `(term|
+      wp_UploadMux_Handle_next $m $maxBody ($table) $(quote n) $ok $method $text $f _ rfl rfl)
+    let upload ← `(term|
+      wp_UploadMux_HandleUpload_next $m $maxBody ($table) $(quote n) $ok $method $text $f _ rfl rfl)
+    evalTactic (← `(tactic| first
+      | wp_apply $whole:term $$ $Hmux:ident as $Hmux:ident
+      | wp_apply $upload:term $$ $Hmux:ident as $Hmux:ident))
+    n := n + 1
+  evalTactic (← `(tactic|
+    (irevert $Hmux:ident; rw [show ($table).take $(quote n) = $table from rfl]; iintro $Hmux:ident)))
+
+end meta_part
+
 /-! ## The server -/
+
+section server
+variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
+variable [go_gctx : GoGlobalContext]
+variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
+variable [sem : go.Semantics]
+variable [package_sem : github_com.iasakura.wandler.Assumptions]
+variable (A : App) [Pos.Countable A.State] [Pos.Countable A.Result] (names : AppNames)
+
+open github_com.iasakura.wandler
 
 /-- `ServeUploads(l, m, config)`, with an `UploadMux` that follows the model. -/
 theorem App.wp_ServeUploads (l : w64) (m : Loc) (config : Config) :
@@ -361,6 +431,6 @@ theorem App.wp_ServeUploads (l : w64) (m : Loc) (config : Config) :
   · iframe #
   iapply HΦ; itrivial
 
-end rule
+end server
 
 end Wandler
