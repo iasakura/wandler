@@ -619,15 +619,13 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
   obtain ⟨inMemory, maySend, answers, next, ends⟩ := sends
   have isStream := agrees.isStream (kept := kept) (by rw [isAll]; simp)
   have maxFrame := agrees.sizes.2
-  wp_apply h2.wp_Encode_plain
-    (.data kept.stream last (v.rest'.take (uint.nat size)) none) rfl
-    ⟨isStream.1, isStream.2, trivial⟩ rfl (by
-      unfold H2.Frame.toGo
-      dsimp only
-      rw [keeps.id]
-      simp [H2.dataLength])
-  wp_apply wp_h2Conn_write_parts config C γ c p _ (by exact same.number) seen octets heard _ server
-    parts maySend (some answer) answers $$ [$Hinv $Hc $Hp $Howed] as %ok ⟨Hp, Hc⟩
+  rw [keeps.id]
+  wp_apply h2.wp_DataHeader kept.stream isStream.2 last size (v.rest'.take (uint.nat size))
+    (by rw [List.length_take]; omega) (by rw [List.length_take]; word) as %frameHead %isFrame
+  rw [← keeps.id]
+  wp_apply wp_h2Conn_writeData config C γ c p _ (by exact same.number) seen octets heard _
+    (v.rest'.take (uint.nat size)) server parts (by rw [List.append_assoc, isFrame]; exact maySend)
+    (some answer) answers $$ [$Hinv $Hc $Hp $Howed] as %ok ⟨Hp, Hc⟩
   cases ok with
   | false =>
     wp_auto

@@ -371,6 +371,11 @@ func (p *h2Conn) write(octets string) bool {
 	return tcp.Write(p.number, octets)
 }
 
+// writeData sends octets and then data, which is not copied if it is large.
+func (p *h2Conn) writeData(octets string, data string) bool {
+	return tcp.WriteParts(p.number, octets, data, "")
+}
+
 // goaway ends the connection with an error code (section 5.4.1). It returns false.
 func (p *h2Conn) goaway(code uint64) bool {
 	p.write(h2.Encode(h2.Frame{Type: h2.GoawayFrame, Last: p.last, Code: code}))
@@ -875,8 +880,7 @@ func (p *h2Conn) send(st *h2Stream, head string) bool {
 		p.window = p.window - size
 		st.sent = st.sent + size
 		st.rest = st.rest[size:]
-		frame := h2.Encode(h2.Frame{Type: h2.DataFrame, Stream: st.id, EndStream: last, Data: data})
-		if !p.write(head + frame) {
+		if !p.writeData(head+h2.DataHeader(st.id, last, size), data) {
 			return false
 		}
 		head = ""

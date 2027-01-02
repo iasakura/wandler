@@ -78,6 +78,35 @@ theorem wp_Write_http2 (unique : hpack.Unique) (c : w64) (seen : H2.Reading hpac
     simp only [Bool.false_eq_true, ↓reduceIte]
     itrivial
 
+/-- `wp_Write_http2` for octets in three strings. -/
+theorem wp_WriteParts_http2 (unique : hpack.Unique) (c : w64) (seen : H2.Reading hpack.Table)
+    (octets : Bytes) (heard : List (Nat × Except Refusal Wandler.Request))
+    (head body tail : GoString)
+    (server : H2.ServerSide hpack.Table) (parts : List (Nat × H2.Part))
+    (maySend : H2.MaySendAll hpack seen.state (head ++ body ++ tail) server parts)
+    (answer : Option H2.Answer)
+    (answers : H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer) :
+    {{ httpInvAllAt limits hpack γ C ∗
+        ownHttp2 limits hpack C γ (tcpConn GF c) seen octets heard ∗
+        C.owes (tcpConn GF c) answer }}
+      (App (App (App (App (Val (@! tcp.WriteParts)) (Val #c)) (Val #head)) (Val #body)) (Val #tail))
+    {{ (ok : Bool), RET #ok;
+        if ok then
+          ownHttp2 limits hpack C γ (tcpConn GF c) (seen.withServer server) octets heard ∗
+            C.owesAfter (tcpConn GF c) parts answer
+        else True }} := by
+  wp_start as ⟨#Hinv, Hc, Howed⟩
+  iapply wp_http2Write limits hpack C γ unique c seen octets heard (head ++ body ++ tail) server parts
+    maySend answer answers Φ $$ Hinv Hc Howed
+  isplit
+  · iintro Hc Howed
+    iapply HΦ $$ %true
+    simp only [↓reduceIte]
+    iframe Hc Howed
+  · iapply HΦ $$ %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    itrivial
+
 /-! ## What the server has read -/
 
 /-- What the server has read, if the client's side is `client` then, and no field block is open. -/
