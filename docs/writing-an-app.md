@@ -527,6 +527,7 @@ func New(accounts *account.Accounts, stop func()) *wandler.Mux {
 	m.Handle("POST", "/login/{user}", accounts.ServeLogin)
 	m.Handle("POST", "/logout", accounts.ServeLogout)
 	m.Handle("POST", "/logout-all", accounts.ServeLogoutAll)
+	m.Handle("POST", "/password/{user}", accounts.ServeChangePassword)
 	...
 ```
 
@@ -548,8 +549,24 @@ between:
 		...
 ```
 
-In a view it is `account.UserIn(v, token, now)`. Your application must not use the tables `passwords`, `generations` and `sessions` for
-anything else.
+In a view it is `account.UserIn(v, token, now)`. Your application must not use the tables `passwords`, `generations`, `sessions` and
+`failures` for anything else.
+
+`ServeChangePassword` takes a form with the fields `current` and `new`, and needs no session: who knows the password may change it. The
+change ends all sessions of the user, also that of whoever asked for it. So somebody who has got hold of a token loses it, and the
+client logs in again with the new password.
+
+After `account.MaxFailures` (10) wrong passwords for one user in `account.Window` (60) seconds, in logins and changes together and at all
+servers, `ServeLogin` and `ServeChangePassword` answer 429 until the 60 seconds are over. The right password gets 429 too, as another
+answer would tell that it is right. So
+
+* whoever guesses learns about 14,400 passwords of one user in a day at most. That does not save a password that is among the first
+  thousands that everybody tries;
+* whoever knows a name can keep its user from logging in, by sending 10 wrong passwords in each minute. Sessions go on, and the user can
+  log in at most 60 seconds after this stops. Against those who do it from one address, let the proxy limit the address
+  ([operations.md](operations.md#logins-take-cpu-time)).
+
+A wrong password costs one write to the database, and a right one none. Names that nobody has are not counted.
 
 ### In the model
 
@@ -585,10 +602,13 @@ look at each step (`DocsDb.hasAccounts`). In return these theorems hold in every
 | Theorem | It says |
 |---|---|
 | `App.HasAccounts.logged_in` | whoever is taken for a user has a token from a login as this user, with a password that fits the text in the database. By the clocks of the servers, less than `lifetime` seconds have passed since. Or the session was there at the start |
-| `App.HasAccounts.text_from` | the text in the database is that of the start, or of the registration of this user |
+| `App.HasAccounts.text_from` | the text in the database is that of the start, or of the registration of this user, or of a change of the password |
+| `App.HasAccounts.changed_by_owner` | the text of a user stays until somebody changes the password who has sent one that fits this text |
+| `App.HasAccounts.login_after_change` | a login after a change of the password needs one that fits the text of the new password, or of a later change. So the old one is of no use, unless one text fits both |
 | `App.HasAccounts.registered_once` | nobody can register a name that somebody else has registered |
 | `App.HasAccounts.no_user_after_logout` | after a logout the token is that of no user |
 | `App.HasAccounts.no_user_after_logoutAll` | after a logout from all sessions, so are all tokens which the user had until then |
+| `App.HasAccounts.no_user_after_change` | so it is after a change of the password |
 
 What your clients can rely on follows from them, as in `document_needs_login` and `no_get_after_logout`
 (`Wandler/Examples/DocsDbHistory.lean`).
@@ -600,8 +620,8 @@ What your clients can rely on follows from them, as in `document_needs_login` an
   (`Account.Stores.congr`), and one of package `account` leaves your tables as they are (`Account.apply_others`).
 * `StoredApp.HasAccounts` adds to `App.HasAccounts` that a transaction on the accounts is an action of your application, and that its
   response is that of package `account` (`hasAccounts` in `DocsDbProof.lean`).
-* For the four routes, `wp_New` uses `account.ServeRegister_does`, `ServeLogin_does`, `ServeLogout_does` and `ServeLogoutAll_does`, as it
-  uses the theorems of your own handlers.
+* For the five routes, `wp_New` uses `account.ServeRegister_does`, `ServeLogin_does`, `ServeLogout_does`, `ServeLogoutAll_does` and
+  `ServeChangePassword_does`, as it uses the theorems of your own handlers.
 
 | Go | Lean |
 |---|---|
@@ -617,7 +637,10 @@ The proofs need `[HasExt secretExt]`, `[ExtSemantics clockExt]`, `[ClockSemOk]` 
 ### What you do not get
 
 No theorem says that nobody can guess a token, or that only the right password fits the text in the database: `secret/` is trusted for
-that (`docs/trusted.md`). Nothing limits how often somebody may try a password, and there is no function to change one.
+that (`docs/trusted.md`). The model has the result `limited`, which changes nothing, and does not say when the server gives it: that it
+comes after too many wrong passwords is only tested. There is no function for a user who has forgotten the password: somebody who may
+write to the database puts a new text into the table `passwords` (`go run ./cmd/password` makes one), and adds 1 to the row of the user
+in `generations`, or writes `1` if there is none, which ends the sessions.
 
 ## Ask other servers, and work without a request
 
@@ -1068,8 +1091,8 @@ A `GET` must not change anything. `Guard` lets a request pass that has neither t
 sends such a `GET` to a server without TLS, also if a page of another site has a link to it.
 
 With package `account`, a form sends the name and the password to a handler of yours. It calls `accounts.Login`, `accounts.SetCookie`
-and `browser.SeeOther`, and answers itself with a page if the password is wrong. `Register`, `Logout`, `LogoutAll` and `IsAccount` are
-for the other forms.
+and `browser.SeeOther`, and answers itself with a page if the password is wrong. `Register`, `Logout`, `LogoutAll`, `ChangePassword` and
+`IsAccount` are for the other forms. `ChangePassword` does not look at how long the new password is.
 
 `static.New` takes the content of a file as a string. The translation to Lean does not know `go:embed`. So in a program that is
 proved, a function returns the content, and the `.toml` file of the package names it as trusted (`docs/trusted.md` says what this
@@ -1114,7 +1137,7 @@ not of bytes.
 | `html.Respond(w, status, page)` | `html.wp_Respond` |
 | `browser.Guard(f)` | `browser.wp_Guard`: if `f` does `procedure`, this does `guarded procedure` |
 | `browser.SeeOther(w, path)` | `browser.wp_SeeOther` |
-| `accounts.Login(name, password)` | `account.wp_Login`, and `wp_Register`, `wp_Logout`, `wp_LogoutAll`, `wp_SetCookie`, `wp_IsAccount` |
+| `accounts.Login(name, password)` | `account.wp_Login`, and `wp_Register`, `wp_Logout`, `wp_LogoutAll`, `wp_ChangePassword`, `wp_SetCookie`, `wp_IsAccount` |
 | `file.ServeRoute` | `static.ServeRoute_does` |
 
 A function that makes a part of a page has a proof of four lines. `wp_html` runs the calls of package `html`. Name the

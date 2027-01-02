@@ -4,6 +4,8 @@
 //	POST /login/NAME      the body is the password; the response sets the cookie "token"
 //	POST /logout          ends the session
 //	POST /logout-all      ends all sessions of the user
+//	POST /password/NAME   the body is a form with the passwords "current" and "new". It changes the password, and ends
+//	                      all sessions of the user
 //	GET  /docs/DOC        the document, if the user may read it
 //	POST /share/DOC       lets the user named in the body read DOC, if the sender may read it. The name
 //	                      has to be 1 to 64 letters, digits, "-" and "_"
@@ -51,6 +53,7 @@ func New(accounts *account.Accounts, stop func()) *wandler.Mux {
 	m.Handle("POST", "/login/{user}", accounts.ServeLogin)
 	m.Handle("POST", "/logout", accounts.ServeLogout)
 	m.Handle("POST", "/logout-all", accounts.ServeLogoutAll)
+	m.Handle("POST", "/password/{user}", accounts.ServeChangePassword)
 	m.Handle("GET", "/docs/{doc}", s.serveRead)
 	m.Handle("POST", "/share/{doc}", s.serveShare)
 	m.Handle("POST", "/unshare/{doc}", s.serveUnshare)

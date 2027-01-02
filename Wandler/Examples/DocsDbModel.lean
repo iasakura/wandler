@@ -5,6 +5,7 @@ the accounts of package account.
     POST /login/NAME     the body is the password; the response has the token
     POST /logout         ends the session
     POST /logout-all     ends all sessions of the user
+    POST /password/NAME  the body is a form with the passwords `current` and `new`; changes it, and ends all sessions
     GET  /docs/DOC       the document, if the user may read it
     POST /share/DOC      the user whom the body names may read DOC, if the sender may
     POST /unshare/DOC    the reverse
@@ -131,6 +132,13 @@ def routes : List (Route (RouteProcedure Action Result)) :=
     { method := ascii "POST"
       pattern := [.constant (ascii "logout-all")]
       handler := fun request _ => act isSecure lifetime (.account (.logoutAll (Account.tokenOf request))) },
+    { method := ascii "POST"
+      pattern := [.constant (ascii "password"), .named (ascii "user")]
+      handler := fun request values =>
+        if Account.minPassword ≤ (Account.formValue request (ascii "new")).length then
+          act isSecure lifetime (.account (.changePassword (segmentOf values (ascii "user"))
+            (Account.formValue request (ascii "current")) (Account.formValue request (ascii "new"))))
+        else .respond Account.badNewPassword },
     { method := ascii "GET"
       pattern := [.constant (ascii "docs"), .named (ascii "doc")]
       handler := fun request values =>
@@ -185,6 +193,11 @@ def hasAccounts (isSecure : Bool) (lifetime : Nat) (initial : State) :
 
 /-! ## What a request may do -/
 
+/-- The request asks to change the password of `user` from `current` to `next`. -/
+def AsksChange (request : Request) (user : UserName) (current next : Password) : Prop :=
+  request.method = ascii "POST" ∧ request.pathSegments = some [ascii "password", user] ∧
+    current = Account.formValue request (ascii "current") ∧ next = Account.formValue request (ascii "new")
+
 /-- The actions of a request are those that its method, its path and its body ask for, with the token that came with it.
 None is a registration. -/
 def Asks (request : Request) : Action → Prop
@@ -195,6 +208,7 @@ def Asks (request : Request) : Action → Prop
       token = Account.tokenOf request
   | .account (.logoutAll token) => request.method = ascii "POST" ∧
       request.pathSegments = some [ascii "logout-all"] ∧ token = Account.tokenOf request
+  | .account (.changePassword user current next) => AsksChange request user current next
   | .read token doc => request.method = ascii "GET" ∧ request.pathSegments = some [ascii "docs", doc] ∧
       token = Account.tokenOf request
   | .share token doc user => request.method = ascii "POST" ∧ request.pathSegments = some [ascii "share", doc] ∧
@@ -207,12 +221,12 @@ theorem procedure_cases (request : Request) :
     (∃ action, routedProcedure (routes isSecure lifetime) request = act isSecure lifetime action ∧
       Asks request action) ∨
     ∃ response, routedProcedure (routes isSecure lifetime) request = .respond response ∧
-      (response = badName ∨ IsMuxResponse response) := by
+      (response = badName ∨ response = Account.badNewPassword ∨ IsMuxResponse response) := by
   rcases routedProcedure_cases (routes isSecure lifetime) request with
     ⟨route, mem, values, ⟨method, segments, path, isMatch, rfl⟩, does⟩ | ⟨response, own, does⟩
   · rw [does]
     simp only [routes, List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with rfl | rfl | rfl | rfl | rfl | rfl
+    rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl
     · obtain ⟨user, rfl, -, value⟩ := Pattern.matches_constant_named isMatch
       dsimp only; rw [value]
       exact .inl ⟨_, rfl, method, path, rfl⟩
@@ -220,6 +234,11 @@ theorem procedure_cases (request : Request) :
       exact .inl ⟨_, rfl, method, path, rfl⟩
     · obtain rfl := Pattern.matches_constant isMatch
       exact .inl ⟨_, rfl, method, path, rfl⟩
+    · obtain ⟨user, rfl, -, value⟩ := Pattern.matches_constant_named isMatch
+      dsimp only; rw [value]
+      split
+      · exact .inl ⟨_, rfl, method, path, rfl, rfl⟩
+      · exact .inr ⟨_, rfl, .inr (.inl rfl)⟩
     all_goals
       obtain ⟨doc, rfl, -, value⟩ := Pattern.matches_constant_named isMatch
       dsimp only; rw [value]
@@ -228,7 +247,7 @@ theorem procedure_cases (request : Request) :
       · exact .inl ⟨_, rfl, method, path, rfl, rfl⟩
       · exact .inr ⟨_, rfl, .inl rfl⟩
     · exact .inl ⟨_, rfl, method, path, rfl, rfl⟩
-  · exact .inr ⟨response, does, .inr own⟩
+  · exact .inr ⟨response, does, .inr (.inr own)⟩
 
 theorem procedure_asks (request : Request) :
     (routedProcedure (routes isSecure lifetime) request).AllActions (Asks request) := by
@@ -250,30 +269,67 @@ theorem read_authorized {earlier later : List (TraceItem (app isSecure lifetime 
   cases step with
   | read may => exact ⟨_, may, rfl⟩
 
-/-- A user who could read `doc` from the start has logged in, with a password that fits the text which the database had
-for them at the start. -/
+/-- The text that the password of `user` has to fit, after the actions of `trace`, is one of these: the one that the
+database had at the start, or one that somebody has made for a new password, who sent with it a password that fits an
+earlier one. So whoever knows none of these passwords cannot make one. -/
+inductive TextOf (user : UserName) (trace : List (TraceItem (app isSecure lifetime initial))) : Text → Prop
+  | start {text : Text} : initial.accounts.texts !! user = some text → TextOf user trace text
+  | changed {former text : Text} {requestId : ReqId} {current next : Password} {stateBefore : State} :
+      TextOf user trace former → Secret.fits former current = true →
+      .action requestId (.account (.changePassword user current next)) (.account .changed) stateBefore ∈ trace →
+      Secret.fits text next = true → TextOf user trace text
+
+theorem TextOf.append {user : UserName} {trace : List (TraceItem (app isSecure lifetime initial))} {text : Text}
+    (textOf : TextOf user trace text) (more : List (TraceItem (app isSecure lifetime initial))) :
+    TextOf user (trace ++ more) text := by
+  induction textOf with
+  | start has => exact .start has
+  | changed _ fits mem fitsNext ih => exact .changed ih fits (List.mem_append_left _ mem) fitsNext
+
+/-- A user who could read `doc` from the start has logged in, with the right password (`TextOf`). -/
 def ReaderLoggedIn (doc : DocName) (trace : List (TraceItem (app isSecure lifetime initial))) : Prop :=
   ∃ (requestId : ReqId) (user : UserName) (password : Password) (text : Text) (result : Result) (stateBefore : State),
-    user ∈ initial.readersOf doc ∧ initial.accounts.texts !! user = some text ∧
-    Secret.fits text password = true ∧
+    user ∈ initial.readersOf doc ∧ TextOf user trace text ∧ Secret.fits text password = true ∧
     .action requestId (.account (.login user password)) result stateBefore ∈ trace
 
 theorem ReaderLoggedIn.append {doc : DocName} {trace : List (TraceItem (app isSecure lifetime initial))}
     (loggedIn : ReaderLoggedIn doc trace) (more : List (TraceItem (app isSecure lifetime initial))) :
     ReaderLoggedIn doc (trace ++ more) := by
   obtain ⟨i, user, password, text, result, before, reader, hasText, fits, mem⟩ := loggedIn
-  exact ⟨i, user, password, text, result, before, reader, hasText, fits, List.mem_append_left _ mem⟩
+  exact ⟨i, user, password, text, result, before, reader, hasText.append more, fits, List.mem_append_left _ mem⟩
 
 variable {trace : List (TraceItem (app isSecure lifetime initial))} {state : State}
   {pending : (app isSecure lifetime initial).Pending}
 
-/-- Authentication: whoever is taken for a user comes with a token from a login as this user, with a password that fits
-the text which the database had for them at the start. -/
+/-- Every text in the database is one of `TextOf`. -/
+theorem text_of (run : (app isSecure lifetime initial).Run trace state pending) {user : UserName} {text : Text}
+    (hasText : state.accounts.texts !! user = some text) : TextOf user trace text := by
+  induction trace using snocInduction generalizing state pending text with
+  | nil =>
+    generalize hU : ([] : List (TraceItem (app isSecure lifetime initial))) = U at run
+    cases run with
+    | start => exact .start hasText
+    | _ => simp at hU
+  | snoc trace item ih =>
+    obtain ⟨before, _, runBefore, hasText | ⟨i, password, did, got, rfl, sets, fits, step⟩⟩ :=
+      (hasAccounts isSecure lifetime initial).text_from_item run hasText
+    · exact (ih runBefore hasText).append _
+    cases sets with
+    | register =>
+      obtain ⟨_, -, asks⟩ := run.action_allowed procedure_asks (List.mem_append_right trace (List.mem_singleton.2 rfl))
+      exact asks.elim
+    | changePassword =>
+      obtain ⟨⟨former, hasFormer, fitsFormer⟩, -⟩ := step.changed
+      exact .changed ((ih runBefore hasFormer).append _) fitsFormer
+        (List.mem_append_right trace (List.mem_singleton.2 rfl)) fits
+
+/-- Authentication: whoever is taken for a user comes with a token from a login as this user, with the right password
+(`TextOf`). -/
 theorem user_logged_in (run : (app isSecure lifetime initial).Run trace state pending)
     (noSessions : ∀ digest, initial.accounts.sessions !! digest = none) {token : Token} {now : Seconds}
     {user : UserName} (isUser : state.accounts.userAt token now = some user) :
     ∃ (requestId : ReqId) (password : Password) (text : Text) (result : Result) (stateBefore : State),
-      initial.accounts.texts !! user = some text ∧ Secret.fits text password = true ∧
+      TextOf user trace text ∧ Secret.fits text password = true ∧
       .action requestId (.account (.login user password)) result stateBefore ∈ trace := by
   rcases (hasAccounts isSecure lifetime initial).logged_in run isUser with
     ⟨_, _, _, session⟩ | ⟨i, password, text, _, _, _, before, mem, hasText, fits, _, _⟩
@@ -281,10 +337,7 @@ theorem user_logged_in (run : (app isSecure lifetime initial).Run trace state pe
   refine ⟨i, password, text, _, before, ?_, fits, mem⟩
   obtain ⟨past, rest, rfl⟩ := List.append_of_mem mem
   obtain ⟨_, _, _, run, -, -⟩ := run.at_action
-  rcases (hasAccounts isSecure lifetime initial).text_from run hasText with hasText | ⟨_, _, _, registered, -⟩
-  · exact hasText
-  · obtain ⟨_, -, asks⟩ := run.action_allowed procedure_asks registered
-    exact asks.elim
+  exact (text_of run hasText).append _
 
 /-- Until a reader logs in, nobody gets a permission for `doc`. -/
 theorem readers_or_loggedIn (run : (app isSecure lifetime initial).Run trace state pending)

@@ -131,7 +131,7 @@ noncomputable def messagePage [GooseExts] [GoGlobalContext] : GoString :=
 
     health answers GET /health. The program calls its Stop before it ends.
 
-    go: board.go:65:6 -/
+    go: board.go:66:6 -/
 noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "accounts"
   (Lam "sheet"
@@ -223,7 +223,7 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType server.ty)))) (Pair (Var "s") (Var "$r0"))))))))))))
   (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Var "$res0"))))))))
 
-/-- go: board.go:92:18 -/
+/-- go: board.go:93:18 -/
 noncomputable def server.serveList.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -292,7 +292,7 @@ noncomputable def server.serveList.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)))) (Pair (Var "params") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: board.go:106:18 -/
+/-- go: board.go:107:18 -/
 noncomputable def server.serveEntrance.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -311,7 +311,7 @@ noncomputable def server.serveEntrance.impl [GooseExts] [GoGlobalContext] : val 
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.html.Respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))))))
   (Val #()))))))
 
-/-- go: board.go:110:18 -/
+/-- go: board.go:111:18 -/
 noncomputable def server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -342,9 +342,22 @@ noncomputable def server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
   (App (App (Val (GoInstruction (FuncResolve unavailable []))) (Val #())) (Var "$a0"))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val #(W64 429)))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (Val #(W64 429))
+  (Let "$a2" (Let "$a0" (Val #(go!"Too many passwords for this name were wrong. Please try again in a minute."))
+  (App (App (Val (GoInstruction (FuncResolve entrancePage []))) (Val #())) (Var "$a0")))
+  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.html.Respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))
+  (App (Val doExecute)
+  (Val #()))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val #(W64 403)))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -380,7 +393,7 @@ noncomputable def server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))))
   (Val #()))))))
 
-/-- go: board.go:124:18 -/
+/-- go: board.go:129:18 -/
 noncomputable def server.serveRegister.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -458,7 +471,7 @@ noncomputable def server.serveRegister.impl [GooseExts] [GoGlobalContext] : val 
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "name") (Var "$r0"))))))))))))))
   (Val #()))))))
 
-/-- go: board.go:142:18 -/
+/-- go: board.go:147:18 -/
 noncomputable def server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -487,7 +500,7 @@ noncomputable def server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))))))
   (Val #()))))))
 
-/-- go: board.go:151:18 -/
+/-- go: board.go:156:18 -/
 noncomputable def server.servePost.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -527,7 +540,7 @@ noncomputable def server.servePost.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "text") (Var "$r0"))))))))))))
   (Val #()))))))
 
-/-- go: board.go:160:18 -/
+/-- go: board.go:165:18 -/
 noncomputable def server.serveDelete.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -585,7 +598,7 @@ noncomputable def server.serveDelete.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "segment") (Var "$r0"))))))))))))))))
   (Val #()))))))
 
-/-- go: board.go:170:18 -/
+/-- go: board.go:175:18 -/
 noncomputable def server.serveHealth.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -604,7 +617,7 @@ noncomputable def server.serveHealth.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- formValue returns the value of a field of the form that r has sent, or "" if there is none.
 
-    go: board.go:175:6 -/
+    go: board.go:180:6 -/
 noncomputable def formValue.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Lam "name"
@@ -657,7 +670,7 @@ noncomputable def formValue.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)))) (Pair (Var "params") (Var "$r0")))))))))))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0"))))))
 
-/-- go: board.go:184:6 -/
+/-- go: board.go:189:6 -/
 noncomputable def noPage.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -670,7 +683,7 @@ noncomputable def noPage.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.html.Respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
   (Val #())))
 
-/-- go: board.go:188:6 -/
+/-- go: board.go:193:6 -/
 noncomputable def noPost.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -683,7 +696,7 @@ noncomputable def noPost.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.html.Respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
   (Val #())))
 
-/-- go: board.go:192:6 -/
+/-- go: board.go:197:6 -/
 noncomputable def noSession.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -696,7 +709,7 @@ noncomputable def noSession.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.html.Respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
   (Val #())))
 
-/-- go: board.go:196:6 -/
+/-- go: board.go:201:6 -/
 noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -711,7 +724,7 @@ noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- postKey is the key of the post with this number, which is at most numbers.
 
-    go: board.go:201:6 -/
+    go: board.go:206:6 -/
 noncomputable def postKey.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "number"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -728,7 +741,7 @@ noncomputable def postKey.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- postRow is a post as it is in the database, without its number.
 
-    go: board.go:206:6 -/
+    go: board.go:211:6 -/
 noncomputable def postRow.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "author"
   (Lam "time"
@@ -752,7 +765,7 @@ noncomputable def postRow.impl [GooseExts] [GoGlobalContext] : val :=
 /-- postIn reads what postKey and postRow have written. A transaction that will not commit may see any row, so postIn must not
     panic for one that they have not written.
 
-    go: board.go:212:6 -/
+    go: board.go:217:6 -/
 noncomputable def postIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "row"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc post.ty))) (App (Val (GoInstruction (GoZeroVal post.ty))) (Val #())))
@@ -868,7 +881,7 @@ noncomputable def postIn.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- list answers with the newest posts that have a number less than before, as they are at one moment.
 
-    go: board.go:225:18 -/
+    go: board.go:230:18 -/
 noncomputable def server.list.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -956,7 +969,7 @@ noncomputable def server.list.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- write writes a post of the user who has the session of token.
 
-    go: board.go:242:18 -/
+    go: board.go:247:18 -/
 noncomputable def server.write.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1119,7 +1132,7 @@ noncomputable def server.write.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- remove deletes a post of the user who has the session of token.
 
-    go: board.go:283:18 -/
+    go: board.go:288:18 -/
 noncomputable def server.remove.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1217,7 +1230,7 @@ noncomputable def server.remove.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- erase deletes the post in the transaction t. What it returns is so if t commits.
 
-    go: board.go:310:6 -/
+    go: board.go:315:6 -/
 noncomputable def erase.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"

@@ -5,9 +5,12 @@ The requests about accounts, their responses, and what an application with its s
     POST /login/NAME     the body is the password; the response sets the cookie `token`
     POST /logout         ends the session of the request
     POST /logout-all     ends all sessions of its user
+    POST /password/NAME  the body is a form with the passwords `current` and `new`; ends all sessions of the user
 
-The paths are for the application to choose. `registers`, `logsIn`, `logsOut` and `logsOutAll` are what the handlers of
-package `account` do with a request (`Wandler/Proof/Account.lean`).
+After too many wrong passwords for a user, 429 answers the second and the last.
+
+The paths are for the application to choose. `registers`, `logsIn`, `logsOut`, `logsOutAll` and `changesPassword` are
+what the handlers of package `account` do with a request (`Wandler/Proof/Account.lean`).
 -/
 module
 
@@ -32,8 +35,11 @@ def tokenOf (request : Request) : Token :=
   | some (scheme, token) => if scheme = ascii "Bearer" then token else request.cookie (ascii "token")
   | none => request.cookie (ascii "token")
 
-/-- How many bytes a password must have to register. -/
+/-- How many bytes a new password must have. -/
 def minPassword : Nat := 8
+
+/-- The value of the field `name` of the form in the body. It is `[]` without one, or if the body is no form. -/
+def formValue (request : Request) (name : Bytes) : Bytes := segmentOf (request.form.getD []) name
 
 /-! ## Responses -/
 
@@ -51,16 +57,22 @@ def Result.response (isSecure : Bool) (lifetime : Nat) : Result → Response
   | .issued token _ now =>
     { status := 200, fields := [sessionCookie isSecure token, endsField (now + lifetime)], body := ascii "Logged in\n" }
   | .loggedOut => { status := 200, body := ascii "Logged out\n" }
+  | .changed => { status := 200, body := ascii "Password changed\n" }
   | .refused => { status := 403, body := ascii "Forbidden\n" }
+  | .limited =>
+    { status := 429, fields := [⟨ascii "retry-after", ascii "60"⟩], body := ascii "Too Many Requests\n" }
   | .unavailable => { status := 503, body := ascii "Service Unavailable\n" }
 
-/-- The status that says so, which is also what `Register`, `Login` and `Logout` of package account return. -/
+/-- The status that says so, which is also what `Register`, `Login`, `Logout` and `ChangePassword` of package account
+return. -/
 def Result.status : Result → Nat
   | .registered => 201
   | .taken => 409
   | .issued _ _ _ => 200
   | .loggedOut => 200
+  | .changed => 200
   | .refused => 403
+  | .limited => 429
   | .unavailable => 503
 
 /-- Somebody may register with this name and this password. -/
@@ -70,6 +82,8 @@ instance (user : UserName) (password : Password) : Decidable (IsAccount user pas
   unfold IsAccount; infer_instance
 
 def badAccount : Response := { status := 400, body := ascii "Bad name or password\n" }
+
+def badNewPassword : Response := { status := 400, body := ascii "Bad new password\n" }
 
 theorem trim_ends {first last : Byte} {middle : Bytes} (isFirst : Byte.isBlank first = false)
     (isLast : Byte.isBlank last = false) :
@@ -121,6 +135,8 @@ theorem Result.response_valid (isSecure : Bool) (lifetime : Nat) (result : Resul
 
 theorem badAccount_valid : badAccount.Valid := by decide
 
+theorem badNewPassword_valid : badNewPassword.Valid := by decide
+
 end Wandler.Account
 
 namespace Wandler
@@ -164,6 +180,13 @@ def StoredApp.HasAccounts.logsOut (request : Request) (_ : List Param) : Procedu
 
 def StoredApp.HasAccounts.logsOutAll (request : Request) (_ : List Param) : Procedure S.app.Action S.app.Result :=
   S.act (has.app.action (.logoutAll (tokenOf request)))
+
+def StoredApp.HasAccounts.changesPassword (request : Request) (values : List Param) :
+    Procedure S.app.Action S.app.Result :=
+  if minPassword ≤ (formValue request (ascii "new")).length then
+    S.act (has.app.action (.changePassword (segmentOf values (ascii "user")) (formValue request (ascii "current"))
+      (formValue request (ascii "new"))))
+  else .respond badNewPassword
 
 end requests
 

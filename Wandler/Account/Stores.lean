@@ -2,8 +2,9 @@
 How a database holds accounts (`Wandler/Account/Model.lean`), and what the transactions of package `account` do to them.
 
     passwords      NAME     a text that the password of the user NAME fits
-    generations    NAME     how many times NAME has ended all sessions, or nothing
+    generations    NAME     how many times NAME has ended all sessions or changed the password, or nothing
     sessions       DIGEST   "ENDS GENERATION NAME", or "" if the session has ended
+    failures       NAME     how many wrong passwords came for NAME lately. It is no part of the accounts
 
 `Stores store state` says that the database `store` holds the accounts `state`. Every database holds some
 (`stores_accountsOf`): a row of `sessions` that does not have this form is an ended session. So nothing is asked of the
@@ -29,7 +30,7 @@ open Perennial
 
 /-! ## The tables -/
 
-def tables : List Bytes := [ascii "passwords", ascii "generations", ascii "sessions"]
+def tables : List Bytes := [ascii "passwords", ascii "generations", ascii "sessions", ascii "failures"]
 
 /-- The number that a text is, or 0 if it is none that a program can have. -/
 def numberOf (text : Bytes) : Nat := (text.toNat?.filter (· < 2 ^ 64)).getD 0
@@ -125,6 +126,13 @@ theorem Stores.setSession (stores : Stores store state) (digest : Digest) {row :
     by_cases same : digest = other
     · subst same; simp [isRow]
     · rw [ite_eq_right same, ite_eq_right (fun h => same (congrArg Prod.snd h))]; exact stores.session other
+
+/-- The count of wrong passwords is no part of the accounts. -/
+theorem Stores.setFailures (stores : Stores store state) (user : UserName) (row : Bytes) :
+    Stores (<[(ascii "failures", user) := row]> store) state where
+  text other := by rw [GMap.lookup_insert_ne _ _ (by simp [ascii])]; exact stores.text other
+  generation other := by rw [GMap.lookup_insert_ne _ _ (by simp [ascii])]; exact stores.generation other
+  session digest := by rw [GMap.lookup_insert_ne _ _ (by simp [ascii])]; exact stores.session digest
 
 /-! ## The accounts of any database -/
 
@@ -234,36 +242,94 @@ theorem commits_registered {seen : Option (Option GoString)} (isNew : seen.join 
     exact stores.setText user text
   others := by simp [KvTxn.write, KvTxn.read, tables]
 
-theorem commits_issued {isToken : Secret.IsToken token} {seen used generation : Option (Option GoString)}
+/-- What a transaction finds out about a password that came for `user`, and that `isRight` if it fits `text`. -/
+inductive Verdict where
+  /-- It fits the text of the user. -/
+  | right
+  | wrong
+  /-- Too many were wrong. -/
+  | limited
+  /-- The user has another text than `text`. -/
+  | changed
+
+/-- The transaction `txn` has found out the verdict. Unless the password is right, the action that came with it is
+over. -/
+def Judges (txn : KvTxn) (user : UserName) (text : Text) (isRight : Bool) : Verdict → Prop
+  | .right => isRight = true ∧ ∃ seen failures : Option (Option GoString), seen.join = some text ∧
+      txn = (({} : KvTxn).read (ascii "passwords", user) seen).read (ascii "failures", user) failures
+  | .wrong => ∀ {lifetime : Nat} {action : Action} {password : Password}, action.Shows user password →
+      isRight = Secret.fits text password → Commits lifetime txn action .refused
+  | .limited => ∀ {lifetime : Nat} {action : Action} {password : Password}, action.Shows user password →
+      Commits lifetime txn action .limited
+  | .changed => True
+
+theorem judges_nobody {seen : Option (Option GoString)} {isRight : Bool} (isNobody : seen.join = none) :
+    Judges (({} : KvTxn).read (ascii "passwords", user) seen) user text isRight .wrong := fun shows _ =>
+  { steps := fun {store state} stores current => by
+      simp only [KvTxn.current_read, KvTxn.current_empty, _root_.true_and] at current
+      subst current
+      refine ⟨state, by simpa using stores, .inl (.wrongPassword shows fun text has => ?_)⟩
+      cases isNobody.symm.trans ((stores.text user).symm.trans has)
+    others := nofun }
+
+theorem judges_wrong {seen failures : Option (Option GoString)} {isRight : Bool} (here : seen.join = some text)
+    (isWrong : isRight = false) (row : Bytes) :
+    Judges (((({} : KvTxn).read (ascii "passwords", user) seen).read (ascii "failures", user) failures).write
+      (ascii "failures", user) (some row)) user text isRight .wrong := fun shows isFit =>
+  { steps := fun {store state} stores current => by
+      simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty, _root_.true_and] at current
+      obtain ⟨rfl, rfl⟩ := current
+      refine ⟨state, ?_, .inl (.wrongPassword shows fun other has => ?_)⟩
+      · rw [KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_empty]
+        exact stores.setFailures user row
+      · cases here.symm.trans ((stores.text user).symm.trans has)
+        exact isFit.symm.trans isWrong
+    others := by simp [KvTxn.write, KvTxn.read, tables] }
+
+theorem judges_limited {txn : KvTxn} {isRight : Bool} (writesNothing : txn.writes = []) :
+    Judges txn user text isRight .limited := fun shows =>
+  { steps := fun {store state} stores _ =>
+      ⟨state, by rw [KvTxn.apply_of_writes_nil writesNothing]; exact stores, .inl (.limited shows)⟩
+    others := by rw [writesNothing]; nofun }
+
+theorem commits_issued {isToken : Secret.IsToken token} {seen failures used generation : Option (Option GoString)}
     (here : seen.join = some text)
     (fits : Secret.fits text password = true) (unused : used.join = none) (endsFits : now + lifetime < 2 ^ 64)
     (row : Bytes) (isRow : row = sessionRow (now + lifetime) (numberOf (generation.join.getD [])) user) :
-    Commits lifetime ((((({} : KvTxn).read (ascii "passwords", user) seen).read
+    Commits lifetime (((((({} : KvTxn).read (ascii "passwords", user) seen).read (ascii "failures", user) failures).read
         (ascii "sessions", Secret.digest token) used).read (ascii "generations", user) generation).write
         (ascii "sessions", Secret.digest token) (some row))
       (.login user password) (.issued token isToken now) where
   steps {store state} stores current := by
     simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty, _root_.true_and] at current
-    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := current
+    obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩ := current
     have number : numberOf ((some (store !! (ascii "generations", user))).join.getD []) = state.generation user :=
       (stores.generation user).symm
     refine ⟨_, ?_, .inl (.login ((stores.text user).trans here) fits ?_)⟩
-    · rw [KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_empty]
+    · rw [KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_empty]
       refine stores.setSession _ ?_
       rw [isRow, number]
       exact sessionOf_row user endsFits (number ▸ numberOf_lt _)
     · rw [stores.session, show store !! (ascii "sessions", Secret.digest token) = none from unused]; rfl
   others := by simp [KvTxn.write, KvTxn.read, tables]
 
-theorem commits_wrongPassword {seen : Option (Option GoString)}
-    (wrong : ∀ text, seen.join = some text → Secret.fits text password = false) :
-    Commits lifetime (({} : KvTxn).read (ascii "passwords", user) seen) (.login user password) .refused where
+theorem commits_changed {next : Password} {nextText : Text} {seen failures generation : Option (Option GoString)}
+    (here : seen.join = some text) (fits : Secret.fits text password = true)
+    (fitsNext : Secret.fits nextText next = true) (small : numberOf (generation.join.getD []) + 1 < 2 ^ 64) :
+    Commits lifetime (((((({} : KvTxn).read (ascii "passwords", user) seen).read (ascii "failures", user) failures).read
+        (ascii "generations", user) generation).write (ascii "passwords", user) (some nextText)).write
+        (ascii "generations", user) (some (Bytes.ofNat (numberOf (generation.join.getD []) + 1))))
+      (.changePassword user password next) .changed where
   steps {store state} stores current := by
-    simp only [KvTxn.current_read, KvTxn.current_empty, _root_.true_and] at current
-    subst current
-    exact ⟨state, by simpa using stores, .inl (.wrongPassword fun text has =>
-      wrong text ((stores.text user).symm.trans has))⟩
-  others := nofun
+    simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty, _root_.true_and] at current
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := current
+    have number : numberOf ((some (store !! (ascii "generations", user))).join.getD []) = state.generation user :=
+      (stores.generation user).symm
+    refine ⟨_, ?_, .inl (.changePassword ((stores.text user).trans here) fits fitsNext)⟩
+    rw [KvTxn.apply_put, KvTxn.apply_put, KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_read, KvTxn.apply_empty]
+    rw [number] at small ⊢
+    exact (stores.setText user nextText).setGeneration user small
+  others := by simp [KvTxn.write, KvTxn.read, tables]
 
 theorem FindsUser.commits_refused {txn : KvTxn} {action : Action} (finds : FindsUser {} txn token now none)
     (uses : action = .logout token ∨ action = .logoutAll token) : Commits lifetime txn action .refused where

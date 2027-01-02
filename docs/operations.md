@@ -457,6 +457,11 @@ With PostgreSQL on the same computer, the time of 99 of 100 `GET`s went from 5 t
     http-request deny deny_status 429 if { path_beg /login/ } { sc0_http_req_rate gt 10 }
   ```
 
+* Package `account` also counts the wrong passwords for each user, in the database: after 10 in 60 seconds, all nodes
+  answer 429 to logins as this user and changes of the password until the 60 seconds are over. This is against those who
+  guess passwords from many addresses. But it lets anybody who knows a name keep its user from logging in, with 10
+  requests in each minute. Sessions are not touched by it. So limit the addresses at the proxy too, also for the path that
+  changes passwords. (The shop has logins of its own, which do not count.)
 * A login that has begun goes on after its client has given up.
 * A login that waits holds a connection to the node, and none to PostgreSQL.
 
