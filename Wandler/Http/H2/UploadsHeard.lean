@@ -21,22 +21,25 @@ variable {Table : Type} {limits : Limits} {hpack : Compression} {handed : Nat �
 /-! ## Stand-ins -/
 
 /-- What the proofs write for a request on the stream `stream` whose handler is called before its body has
-arrived. No request that arrives is like this: `proto` is never empty then. -/
-def standIn (stream : Nat) (method : Bytes) : Request :=
-  { method, target := [], fields := [], body := List.replicate stream 0, proto := [] }
+arrived. `tag` says where the server keeps the body. No request that arrives is like this: `proto` is never
+empty then. -/
+def standIn (stream : Nat) (method : Bytes) (tag : Nat) : Request :=
+  { method, target := List.replicate tag 0, fields := [], body := List.replicate stream 0, proto := [] }
 
 def _root_.Wandler.Request.IsStandIn (request : Request) : Prop := request.proto = []
 
 instance (request : Request) : Decidable request.IsStandIn := by
   unfold Request.IsStandIn; infer_instance
 
-theorem standIn_isStandIn (stream : Nat) (method : Bytes) : (standIn stream method).IsStandIn := rfl
+theorem standIn_isStandIn (stream : Nat) (method : Bytes) (tag : Nat) :
+    (standIn stream method tag).IsStandIn := rfl
 
-theorem standIn_inj {stream other : Nat} {method its : Bytes}
-    (same : standIn stream method = standIn other its) : stream = other ∧ method = its := by
+theorem standIn_inj {stream other tag mark : Nat} {method its : Bytes}
+    (same : standIn stream method tag = standIn other its mark) :
+    stream = other ∧ method = its ∧ tag = mark := by
   unfold standIn at same
-  injection same with isMethod _ _ isBody _
-  exact ⟨by simpa using congrArg List.length isBody, isMethod⟩
+  injection same with isMethod isTag _ isBody _
+  exact ⟨by simpa using congrArg List.length isBody, isMethod, by simpa using congrArg List.length isTag⟩
 
 theorem IsRequest.proto_eq {fields : List Field} {content : Bytes} {request : Request}
     (h : IsRequest fields content request) : request.proto = ascii "HTTP/2.0" := by
@@ -185,14 +188,19 @@ theorem Reading.afterStep_elsewhere {reading next : Reading hpack.Table} (maxBlo
 /-! ## What is known of what the server has heard -/
 
 /-- A request that the server has handed to a handler before its body had arrived: the request as it was
-then, without a body, what has come of the body since then, and whether that is all of it. -/
+then, what has come of the body, whether that is all of it, and where the server keeps it. -/
 structure UploadBody where
   request : Request
+  tag : Nat
   arrived : Bytes := []
   whole : Bool := false
 
 /-- The request with as much of the body as the server has read. -/
 def UploadBody.far (body : UploadBody) : Request := { body.request with body := body.arrived }
+
+/-- What stands for it in `heard`. -/
+def UploadBody.standIn (body : UploadBody) (stream : Nat) : Request :=
+  H2.standIn stream body.request.method body.tag
 
 /-- What is known of a handed request that the server may answer. `before` is what the client has sent up
 to where the server has read. -/
@@ -223,7 +231,7 @@ structure Uploading.Hears (limits : Limits) (hpack : Compression) (c : Conn)
       (∃ method, before.state.client.requests stream = some (.ended method)) ∧
       ¬ before.state.client.Idle stream
   holds : ∀ stream request, (stream, .ok request) ∈ heard → request.IsStandIn →
-    ∃ body, bodies stream = some body ∧ request = standIn stream body.request.method ∧
+    ∃ body, bodies stream = some body ∧ request = body.standIn stream ∧
       handed stream = some body.request.method ∧
       uploading.Holds limits c uploads before stream body
 
@@ -262,7 +270,7 @@ theorem Uploading.Hears.hold
     (isHanded : handed stream = some body.request.method)
     (holds : uploading.Holds limits c uploads before stream body) :
     uploading.Hears limits hpack c handed uploads before octets bodies
-      ((stream, .ok (standIn stream body.request.method)) :: heard) where
+      ((stream, .ok (body.standIn stream)) :: heard) where
   waiting := h.waiting
   refused other why mem := by
     rcases List.mem_cons.1 mem with is | mem
@@ -270,7 +278,7 @@ theorem Uploading.Hears.hold
     · exact h.refused other why mem
   complete other request mem notStandIn := by
     rcases List.mem_cons.1 mem with is | mem
-    · cases is; exact absurd (standIn_isStandIn _ _) notStandIn
+    · cases is; exact absurd (standIn_isStandIn _ _ _) notStandIn
     · exact h.complete other request mem notStandIn
   holds other request mem isStandIn := by
     rcases List.mem_cons.1 mem with is | mem
@@ -691,5 +699,136 @@ theorem Uploading.Hears.send
           · rw [knows.arriving stream fields _ now]; exact beginning_iff.2 begins
         · obtain ⟨isEarly, arrived⟩ := holds.answered notWhole isNone
           exact ⟨partEvents_begins c _ stream parts _ (.inl isEarly), arrived⟩
+
+/-! ## A body that arrives -/
+
+/-- The messages of the other streams. -/
+def without (heard : List (Nat × Except Refusal Request)) (stream : Nat) :
+    List (Nat × Except Refusal Request) :=
+  heard.filter fun message => message.1 ≠ stream
+
+theorem mem_without {heard : List (Nat × Except Refusal Request)} {stream : Nat}
+    {message : Nat × Except Refusal Request} :
+    message ∈ without heard stream ↔ message ∈ heard ∧ message.1 ≠ stream := by
+  unfold without; simp
+
+/-- What is kept of the stream `stream` changes: `handed` and `bodies` there. -/
+theorem Uploading.Hears.change
+    (h : uploading.Hears limits hpack c handed uploads before octets bodies heard) (stream : Nat)
+    (method : Option Bytes) (body : Option UploadBody) :
+    uploading.Hears limits hpack c (fun other => if other = stream then method else handed other)
+      uploads before octets (fun other => if other = stream then body else bodies other)
+      (without heard stream) :=
+  (h.forget (less := without heard stream) fun message mem => (mem_without.1 mem).1).elsewhere
+    (stream := stream) (fun message mem => (mem_without.1 mem).2)
+    (fun _ ne => ite_eq_right ne) fun _ ne => ite_eq_right ne
+
+/-- The server hands the request on `stream` to a handler, whose header section is `fields` and of whose
+content `content` has arrived. -/
+theorem Uploading.Hears.hand
+    (h : uploading.Hears limits hpack c handed uploads before octets bodies heard)
+    (behind : uploading.Behind limits hpack handed before seen octets) {stream : Nat}
+    {fields : List Field} {content : Bytes} {r : Request} (opened : ¬ seen.state.client.Idle stream)
+    (isStarted : seen.state.client.requests stream = some (.started fields content))
+    (begins : Begins limits fields content r) (tag : Nat) :
+    uploading.Behind limits hpack (fun other => if other = stream then some r.method else handed other)
+        before { seen with state := { seen.state with
+          client := seen.state.client.setRequest stream (.ended r.method) } } octets ∧
+      uploading.Hears limits hpack c (fun other => if other = stream then some r.method else handed other)
+        uploads before octets
+        (fun other => if other = stream then some ⟨r, tag, content, false⟩ else bodies other)
+        ((stream, .ok (standIn stream r.method tag)) :: without heard stream) := by
+  have isNone : handed stream = none := by
+    cases is : handed stream with
+    | none => rfl
+    | some method =>
+      rw [behind.isHanded.client.ended stream method is] at isStarted; cases isStarted
+  have startedBefore : before.state.client.requests stream = some (.started fields content) := by
+    rw [← behind.isHanded.client.others stream isNone]; exact isStarted
+  have openedBefore : ¬ before.state.client.Idle stream := by
+    intro idle
+    refine opened ?_
+    rw [behind.isHanded.client.same]; exact idle
+  have isBody : r.body = content := by
+    obtain ⟨whole, -, rfl⟩ := begins; rfl
+  refine ⟨behind.hand openedBefore startedBefore begins, ?_⟩
+  refine (h.change stream (some r.method) (some ⟨r, tag, content, false⟩)).hold
+    (body := ⟨r, tag, content, false⟩) (ite_eq_left rfl) (ite_eq_left rfl) ⟨nofun, fun _ _ =>
+      ⟨fields, startedBefore, ?_⟩, fun _ goesOn => ?_⟩
+  · have : UploadBody.far ⟨r, tag, content, false⟩ = r := by
+      unfold UploadBody.far; subst isBody; rfl
+    rw [this]; exact begins
+  · obtain ⟨-, request, isRequest, isArrived⟩ := behind.begun stream goesOn
+    rw [startedBefore] at isRequest; cases isRequest; exact isArrived.elim
+
+/-- The server takes the request on `stream` back from its handler. Then it knows of the request what the
+client has sent. -/
+theorem Uploading.Hears.takeBack
+    (h : uploading.Hears limits hpack c handed uploads before octets bodies heard)
+    (behind : uploading.Behind limits hpack handed before seen octets) {stream : Nat}
+    {request : RequestState} (isRequest : before.state.client.requests stream = some request) :
+    uploading.Behind limits hpack (fun other => if other = stream then none else handed other)
+        before { seen with state := { seen.state with
+          client := seen.state.client.setRequest stream request } } octets ∧
+      uploading.Hears limits hpack c (fun other => if other = stream then none else handed other)
+        uploads before octets (fun other => if other = stream then none else bodies other)
+        (without heard stream) :=
+  ⟨behind.takeBack isRequest, h.change stream none none⟩
+
+/-- The next frame goes on with the body of the request on `stream`, which a handler reads and to which the
+server has not begun to answer. -/
+theorem Uploading.Hears.advance
+    (h : uploading.Hears limits hpack c handed uploads before octets bodies heard)
+    (behind : uploading.Behind limits hpack handed before seen octets) (maxBlock : Nat)
+    {next : Reading hpack.Table} {rest : Bytes} {arrived : Option (Nat × Except Refusal Request)}
+    (step : seen.afterStep limits hpack octets (nextStep maxBlock seen.receiving octets) =
+      some (next, rest, arrived)) {stream : Nat}
+    (fills : (nextStep maxBlock seen.receiving octets).fills = some stream) {request : Request}
+    (isHeard : (stream, .ok request) ∈ heard) (isStandIn : request.IsStandIn) :
+    ∃ after message, before.afterStep limits hpack octets
+          (nextStep maxBlock before.receiving octets) = some (after, rest, message) ∧
+      (∀ one, message = some one → one.1 = stream) ∧
+      arrived = none ∧ uploading.Behind limits hpack handed after next rest ∧
+      before.waiting limits hpack octets = message.toList ++ after.waiting limits hpack rest ∧
+      uploading.Hears limits hpack c handed uploads after rest bodies (without heard stream) := by
+  have sameReceiving : before.receiving = seen.receiving := by rw [behind.isHanded.same]
+  obtain ⟨body, isBody, isRequest, isHanded, holds⟩ := h.holds stream request isHeard isStandIn
+  have noCut : (nextStep maxBlock seen.receiving octets).cuts = none := by
+    generalize nextStep maxBlock seen.receiving octets = its at fills
+    unfold Step.fills at fills
+    split at fills
+    · rfl
+    · rfl
+    · cases fills
+  obtain ⟨after, message, isStep, isArrived, behind', waiting, hears⟩ :=
+    h.step behind maxBlock step (heard' := without heard stream) fun one mem =>
+      .inr ⟨by rw [Step.still_of_none noCut]; exact (mem_without.1 mem).1, fun is => by
+        rw [fills] at is; cases is; exact absurd rfl (mem_without.1 mem).2⟩
+  have onStream : ∀ one, message = some one → one.1 = stream := by
+    rintro ⟨its, m⟩ isMessage
+    have := ((Reading.afterStep_elsewhere maxBlock isStep).2 its m isMessage).1
+    rw [sameReceiving, fills] at this
+    cases this; rfl
+  refine ⟨after, message, isStep, onStream, ?_, behind', waiting, hears⟩
+  rw [isArrived]
+  cases message with
+  | none => rfl
+  | some one =>
+    have := onStream one rfl
+    unfold notHanded
+    rw [Option.filter_some, this, isHanded]; rfl
+
+/-- More of the body is there, and the server has not begun to answer. -/
+theorem Uploading.Hears.goOn
+    (h : uploading.Hears limits hpack c handed uploads before octets bodies heard) {stream : Nat}
+    {body : UploadBody} (isHanded : handed stream = some body.request.method)
+    (absent : ∀ message ∈ heard, message.1 ≠ stream)
+    (holds : uploading.Holds limits c uploads before stream body) :
+    uploading.Hears limits hpack c handed uploads before octets
+      (fun other => if other = stream then some body else bodies other)
+      ((stream, .ok (body.standIn stream)) :: heard) :=
+  (h.elsewhere (handed' := handed) absent (fun _ _ => rfl)
+    (bodies' := fun other => if other = stream then some body else bodies other)
+    fun _ ne => ite_eq_right ne).hold (ite_eq_left rfl) isHanded holds
 
 end Wandler.H2
