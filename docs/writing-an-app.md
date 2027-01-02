@@ -430,7 +430,7 @@ not seen Wandler before, in the order of the steps:
 | all of Lean | 4059 | 3437 | 3401 |
 
 The bookings needed 364 more lines that were not there, and that are now in the library: `Wandler/App/Before.lean`,
-`Wandler/Json/Strings.lean` and `Wandler/Kv/SortedPages.lean`. About 340 lines of `BookingRowsProof.lean` are those of the
+`Wandler/Json/Strings.lean` and `Wandler/Kv/SortedPages.lean`. About 400 of the 626 lines of `BookingRowsProof.lean` are those of the
 ledger with other names: `isName`, `numberOf`, `pageOf` and the loop that makes the JSON of a list.
 
 Of `LedgerServer.lean` and `wp_New` only the names are those of the ledger.
