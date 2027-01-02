@@ -207,7 +207,8 @@ the words of databases: strict serializable and durable. It has no other program
 | `synchronous_commit` | not `off`; the default is `on` | with `off`, a commit that others have seen can be lost in a crash |
 | `max_connections` | more than `connections` × nodes, with room for other programs | see below |
 | `lock_timeout` | for the role of the service, some seconds | a transaction that waits longer fails. If each of its four tries does, the client gets a 503. Without it, a request can wait as long as somebody holds a lock |
-| `statement_timeout` | `0` for the role of the service | a node **ends** if its commit takes longer: it cannot know whether the commit happened |
+| `statement_timeout` | `0` for the role of the service | a transaction that takes longer fails, as with `lock_timeout`. But a node **ends** if the time is over just after its commit: it cannot know whether the commit happened |
+| `transaction_timeout` | `0`, the default, for the role of the service (PostgreSQL 17 and later) | PostgreSQL ends the connection of a transaction that takes longer, and then the node **ends**: it cannot know whether the commit happened |
 | `log_min_error_statement` | `panic` for the role of the service | otherwise the log of PostgreSQL has the statements that failed, and these have orders and the names of users, in hexadecimal |
 | `log_lock_waits` | `on` | the log says when a transaction waits for longer than a second |
 | `tcp_keepalives_idle` | some minutes | PostgreSQL then notices a computer that is gone, and frees its connections |

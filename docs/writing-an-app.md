@@ -480,7 +480,8 @@ requests, and checks the sentences of step 1 on the answers. Package `internal/n
 small one. `scripts/demo-ledger.sh` is a shorter version, for people to watch.
 
 In `README.md`, add the theorem to *Status*, the folders to *Layout*, and trusted functions of your own to the paragraphs under
-*Limits* that begin with “Trusted”. How to run several processes is in [operations.md](operations.md).
+*Limits* that begin with “Trusted”. Add those also to the tables of [trusted.md](trusted.md). How to run several processes is in
+[operations.md](operations.md).
 
 ## Errors and what they mean
 
