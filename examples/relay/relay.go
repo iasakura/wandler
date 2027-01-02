@@ -86,6 +86,9 @@ func unavailable(w *wandler.ResponseWriter) {
 // tries is how many times a transaction is tried, if it fails because others have changed what it has read.
 const tries uint64 = 4
 
+// seconds is how long a delivery waits for the whole response of the other server.
+const seconds uint64 = 10
+
 // put takes the value as the item with the name, unless the name has another value, and begins to deliver it.
 func (s *server) put(w *wandler.ResponseWriter, name string, value string) {
 	same := true
@@ -145,7 +148,7 @@ func (s *server) deliver(name string) {
 	if !found {
 		return
 	}
-	answer, ok := wandler.Ask(s.target, question(name, value), wandler.AskConfig{})
+	answer, ok := wandler.Ask(s.target, question(name, value), wandler.AskConfig{Seconds: seconds})
 	if !ok {
 		return
 	}

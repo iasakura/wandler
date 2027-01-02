@@ -40,6 +40,7 @@ import Wandler.Account.App
 import Wandler.App.AskHttp
 import Wandler.App.Jobs
 import Wandler.App.JobFacts
+import Wandler.App.JobsSound
 import Wandler.App.Clock
 import Wandler.App.ClockAdequacy
 import Wandler.App.Contract
@@ -50,6 +51,8 @@ import Wandler.App.ServerStreams
 import Wandler.App.Pages
 import Wandler.App.RouteTable
 import Wandler.App.Stored
+import Wandler.App.Service
+import Wandler.App.ServiceNodes
 import Wandler.App.StoredNodes
 import Wandler.App.UploadNodes
 import Wandler.Dial.Adequacy
@@ -106,6 +109,7 @@ import Wandler.Examples.ShopGuarantees
 import Wandler.Examples.ShopNetworkExample
 import Wandler.Examples.News
 import Wandler.Examples.NewsServer
+import Wandler.Examples.RelayGuarantees
 import Wandler.Examples.StarterGuarantees
 import Wandler.Examples.StarterExample
 import Wandler.Examples.StockServer

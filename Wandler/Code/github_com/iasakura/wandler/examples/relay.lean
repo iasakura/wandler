@@ -33,6 +33,9 @@ attribute [irreducible] server.ty
 @[reducible] noncomputable def tries [GooseExts] [GoGlobalContext] : val :=
   #(W64 4)
 
+@[reducible] noncomputable def seconds [GooseExts] [GoGlobalContext] : val :=
+  #(W64 10)
+
 noncomputable def New [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/examples/relay.New"
 
@@ -299,7 +302,7 @@ noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- put takes the value as the item with the name, unless the name has another value, and begins to deliver it.
 
-    go: relay.go:90:18 -/
+    go: relay.go:93:18 -/
 noncomputable def server.put.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -415,7 +418,7 @@ noncomputable def server.put.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- get answers with how far the item with the name is.
 
-    go: relay.go:117:6 -/
+    go: relay.go:120:6 -/
 noncomputable def get.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "name"
@@ -499,7 +502,7 @@ noncomputable def get.impl [GooseExts] [GoGlobalContext] : val :=
 /-- deliver hands the item with the name to the other server, and notes that it is delivered if that server answers
     200. No request waits for it.
 
-    go: relay.go:138:18 -/
+    go: relay.go:141:18 -/
 noncomputable def server.deliver.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "name"
@@ -550,7 +553,8 @@ noncomputable def server.deliver.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
   (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
   (App (App (App (Val (GoInstruction (FuncResolve question []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "$a2" (App (Val (GoInstruction (CompositeLiteral _root_.Perennial.github_com.iasakura.wandler.AskConfig.ty))) (LiteralValue []))
+  (Let "$a2" (Let "$v0" (Val seconds)
+  (App (Val (GoInstruction (CompositeLiteral _root_.Perennial.github_com.iasakura.wandler.AskConfig.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"Seconds")) (ElementExpression go.uint64 (Var "$v0")))])))
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Ask []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
   (Let "$ret0" (Fst (Var "__p"))
   (Let "$ret1" (Snd (Var "__p"))
@@ -611,7 +615,7 @@ noncomputable def server.deliver.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- question is the request that delivers the item.
 
-    go: relay.go:162:6 -/
+    go: relay.go:165:6 -/
 noncomputable def question.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "value"
