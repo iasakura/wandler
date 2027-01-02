@@ -285,6 +285,7 @@ theorem wp_Upload_Read (htarget : target =
   icases Hpart with (⟨⟨%Hverdict, %Hpart⟩, Hparts⟩ | ⟨⟨%Hverdict, %Hpart, %Hmore⟩, Hparts⟩ |
     ⟨%why, %Hverdict, %Hpart, %Hbad⟩ | ⟨%rest, ⟨%Hverdict, %Hpart, %Hdone⟩, Hend⟩)
   · subst Hverdict
+    icases inParts_length $$ Hparts with %Hlength
     rw [decide_false_of Hpart]
     wp_auto
     wp_for_post
@@ -292,7 +293,7 @@ theorem wp_Upload_Read (htarget : target =
     iapply HΦ
     ileft
     isplitr
-    · ipureintro; exact ⟨rfl, Hpart⟩
+    · ipureintro; exact ⟨rfl, Hpart, Hlength⟩
     unfold uploadReading
     iexists buf, told, waits
     iframe
@@ -330,13 +331,14 @@ theorem wp_Upload_Read (htarget : target =
     | true =>
       simp only [↓reduceIte]
       icases Hparts with ⟨%Hdata, Hparts⟩
+      icases inParts_length $$ Hparts with %Hlength
       wp_auto
       wp_for_post
       imodintro
       iapply HΦ
       ileft
       isplitr
-      · ipureintro; exact ⟨rfl, Hdata⟩
+      · ipureintro; exact ⟨rfl, Hdata, Hlength⟩
       unfold uploadReading
       iexists buf ++ data, told, false
       iframe
