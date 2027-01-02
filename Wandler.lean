@@ -40,6 +40,7 @@ import Wandler.App.JobFacts
 import Wandler.App.Clock
 import Wandler.App.ClockAdequacy
 import Wandler.App.Contract
+import Wandler.App.Example
 import Wandler.App.Moments
 import Wandler.App.Mux
 import Wandler.App.ServerStreams
@@ -79,6 +80,7 @@ import Wandler.Examples.GateNodes
 import Wandler.Examples.GuardServer
 import Wandler.Examples.HeraldServer
 import Wandler.Examples.LedgerGuarantees
+import Wandler.Examples.LedgerExample
 import Wandler.Examples.BookingGuarantees
 import Wandler.Examples.ShopOrderProof
 import Wandler.Examples.ShopJobsProof
@@ -96,6 +98,7 @@ import Wandler.Examples.ShopGuarantees
 import Wandler.Examples.News
 import Wandler.Examples.NewsServer
 import Wandler.Examples.StarterGuarantees
+import Wandler.Examples.StarterExample
 import Wandler.Examples.StockServer
 import Wandler.Examples.TicketsHistory
 import Wandler.Examples.TicketsProof

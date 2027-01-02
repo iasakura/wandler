@@ -3,8 +3,8 @@
 #
 #   scripts/new-app.sh orders
 #
-# It is a copy of examples/starter with another name, and has one theorem about what clients can rely on. The script
-# translates its Go code to Lean (scripts/translate.sh), and says how to run and how to prove it.
+# It is a copy of examples/starter with another name, and has one theorem about what clients can rely on, with an
+# example. The script translates its Go code to Lean (scripts/translate.sh), and says how to run and how to prove it.
 # docs/writing-an-app.md says how to go on.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -51,7 +51,7 @@ add() { # add FILE EXPRESSION: the sed expression must change the file
 }
 add scripts/translate.sh "s| \./examples/starter | ./examples/$name&|; s| \./cmd/starter | ./cmd/$name&|"
 add .github/workflows/ci.yml "/ -tags pgx /s| \./cmd/starter| ./cmd/$name&|"
-add Wandler.lean "s/^import Wandler\.Examples\.StarterGuarantees\$/import Wandler.Examples.${Name}Guarantees\n&/"
+add Wandler.lean "s/^import Wandler\.Examples\.StarterGuarantees\$/import Wandler.Examples.${Name}Guarantees\nimport Wandler.Examples.${Name}Example\n&/"
 
 scripts/translate.sh
 echo "Wandler/Code/$package/{examples,cmd}/$name.lean"
