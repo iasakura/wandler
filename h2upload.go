@@ -18,6 +18,9 @@ import (
 // if the request is large, as at most maxLarge are, and firstWindow otherwise. Unlike in advance, the others
 // do not wait: they go on with the smaller window.
 
+// smallPart is how many octets a part of an h2Body has at least, or two neighbours together have more.
+const smallPart uint64 = 1024
+
 // tickSeconds is how long a tick of an h2Link takes (pause).
 const tickSeconds uint64 = 10
 
@@ -27,8 +30,11 @@ type h2Body struct {
 	// state is needMore while the content arrives, and complete when all of it has. It is cutOff if the
 	// server has taken the request back from the handler (takeBack).
 	state uint64
-	// content is what has arrived, and the handler has not taken.
-	content []byte
+	// parts is what has arrived, and the handler has not taken. Each call of Read takes one part, which is the
+	// content of a DATA frame, or of several small ones. So the server copies no content here. No part is empty.
+	// held is how many octets they have together.
+	parts []string
+	held  uint64
 	// total is how many octets have arrived. If sized is true, the client has said that there are length.
 	total  uint64
 	sized  bool
@@ -69,8 +75,9 @@ func (l *h2Link) begin(st *h2Stream) bool {
 	}
 	r.RemoteAddr = p.addr
 	entry := startEntry(p.log.log, r.Method, r.Target, r.Proto)
-	job := &h2Job{stream: st.id, headOnly: r.Method == "HEAD", entry: entry,
-		body: &h2Body{content: st.content, total: uint64(len(st.content)), sized: sized, length: length}}
+	body := &h2Body{total: uint64(len(st.content)), sized: sized, length: length}
+	body.add(string(st.content))
+	job := &h2Job{stream: st.id, headOnly: r.Method == "HEAD", entry: entry, body: body}
 	st.progress = handling
 	st.fields = nil
 	st.content = nil
@@ -114,7 +121,7 @@ func (l *h2Link) receiveBody(f h2.Frame, st *h2Stream, body *h2Body) bool {
 		l.takeBack(st, body)
 		return p.reset(st, h2.ProtocolError)
 	}
-	body.content = append(body.content, f.Data...)
+	body.add(f.Data)
 	if f.EndStream {
 		return l.endBody(st, body, body.verdict())
 	}
@@ -145,6 +152,30 @@ func (b *h2Body) verdict() uint64 {
 	return complete
 }
 
+// add puts content at the end of the body. It joins small parts, since each part needs memory of its own, and a
+// client may send frames of one octet.
+func (b *h2Body) add(data string) {
+	if data == "" {
+		return
+	}
+	b.held = b.held + uint64(len(data))
+	n := uint64(len(b.parts))
+	if n != 0 && uint64(len(b.parts[n-1]))+uint64(len(data)) <= smallPart {
+		b.parts[n-1] = b.parts[n-1] + data
+		return
+	}
+	b.parts = append(b.parts, data)
+}
+
+// take takes the first part out of the body, which has one.
+func (b *h2Body) take() string {
+	part := b.parts[0]
+	b.parts[0] = "" // so that the slice does not keep it
+	b.parts = b.parts[1:]
+	b.held = b.held - uint64(len(part))
+	return part
+}
+
 // endBody ends the body: the whole content has arrived if verdict is complete. Otherwise the server answers
 // with this status itself, and the handler gets no more of the body.
 func (l *h2Link) endBody(st *h2Stream, body *h2Body, verdict uint64) bool {
@@ -161,7 +192,8 @@ func (l *h2Link) endBody(st *h2Stream, body *h2Body, verdict uint64) bool {
 // Read returns false from then on, and the response of the handler is not sent.
 func (l *h2Link) takeBack(st *h2Stream, body *h2Body) {
 	body.state = cutOff
-	body.content = nil
+	body.parts = nil
+	body.held = 0
 	st.progress = receiving
 	st.job = nil
 	l.moved.Broadcast()
@@ -173,8 +205,8 @@ func (l *h2Link) takeBack(st *h2Stream, body *h2Body) {
 func (l *h2Link) giveBack(st *h2Stream, body *h2Body) bool {
 	p := l.conn
 	room := p.larges() < p.maxLarge
-	left := uint64(len(body.content))
-	if st.consumed < left+grantAfter {
+	left := body.held
+	if st.consumed < left || st.consumed-left < grantAfter {
 		return true
 	}
 	octets := st.consumed - left
@@ -217,10 +249,9 @@ func (l *h2Link) takeBody(job *h2Job, seconds uint64) (uint64, string) {
 	l.await(job, body, seconds/tickSeconds+1)
 	state := body.state
 	content := ""
-	if len(body.content) != 0 {
+	if body.held != 0 {
 		state = needMore
-		content = string(body.content)
-		body.content = nil
+		content = body.take()
 		if body.state == needMore && !l.dead {
 			st := l.conn.answering(job)
 			if st != nil && !l.giveBack(st, body) {
@@ -242,7 +273,7 @@ func (l *h2Link) takeBody(job *h2Job, seconds uint64) (uint64, string) {
 // waits.
 func (l *h2Link) await(job *h2Job, body *h2Body, patience uint64) {
 	since := l.ticks
-	for body.state == needMore && len(body.content) == 0 {
+	for body.state == needMore && body.held == 0 {
 		if l.dead {
 			break
 		}

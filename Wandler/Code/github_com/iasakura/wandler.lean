@@ -529,8 +529,10 @@ class h2Body.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   underlying : go.UnderlyingDirectedEq h2Body.ty h2Body.underlying
   get_state : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"state") #x (Val #(x.state'))
   set_state : ∀ (x : h2Body) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"state") (PairV #x #y) (Val #(({ x with state' := y } : h2Body)))
-  get_content : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"content") #x (Val #(x.content'))
-  set_content : ∀ (x : h2Body) (y : GoSlice), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"content") (PairV #x #y) (Val #(({ x with content' := y } : h2Body)))
+  get_parts : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"parts") #x (Val #(x.parts'))
+  set_parts : ∀ (x : h2Body) (y : GoSlice), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"parts") (PairV #x #y) (Val #(({ x with parts' := y } : h2Body)))
+  get_held : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"held") #x (Val #(x.held'))
+  set_held : ∀ (x : h2Body) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"held") (PairV #x #y) (Val #(({ x with held' := y } : h2Body)))
   get_total : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"total") #x (Val #(x.total'))
   set_total : ∀ (x : h2Body) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"total") (PairV #x #y) (Val #(({ x with total' := y } : h2Body)))
   get_sized : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"sized") #x (Val #(x.sized'))
@@ -538,15 +540,19 @@ class h2Body.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   get_length : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"length") #x (Val #(x.length'))
   set_length : ∀ (x : h2Body) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"length") (PairV #x #y) (Val #(({ x with length' := y } : h2Body)))
   method_set : go.MethodSetIs h2Body.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Body.ty) [(go!"github.com/iasakura/wandler.verdict", (some (go.signature.Signature [] false [go.uint64])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Body.ty) [(go!"github.com/iasakura/wandler.add", (some (go.signature.Signature [go.string] false []))), (go!"github.com/iasakura/wandler.take", (some (go.signature.Signature [] false [go.string]))), (go!"github.com/iasakura/wandler.verdict", (some (go.signature.Signature [] false [go.uint64])))]
+  ptr_add_unfold : MethodUnfold (go.GoType.PointerType h2Body.ty) go!"add" h2Body.add.impl
+  ptr_take_unfold : MethodUnfold (go.GoType.PointerType h2Body.ty) go!"take" h2Body.take.impl
   ptr_verdict_unfold : MethodUnfold (go.GoType.PointerType h2Body.ty) go!"verdict" h2Body.verdict.impl
 
 attribute [instance] h2Body.TypeAssumptions.type_repr
   h2Body.TypeAssumptions.underlying
   h2Body.TypeAssumptions.get_state
   h2Body.TypeAssumptions.set_state
-  h2Body.TypeAssumptions.get_content
-  h2Body.TypeAssumptions.set_content
+  h2Body.TypeAssumptions.get_parts
+  h2Body.TypeAssumptions.set_parts
+  h2Body.TypeAssumptions.get_held
+  h2Body.TypeAssumptions.set_held
   h2Body.TypeAssumptions.get_total
   h2Body.TypeAssumptions.set_total
   h2Body.TypeAssumptions.get_sized
@@ -555,6 +561,8 @@ attribute [instance] h2Body.TypeAssumptions.type_repr
   h2Body.TypeAssumptions.set_length
   h2Body.TypeAssumptions.method_set
   h2Body.TypeAssumptions.ptr_method_set
+  h2Body.TypeAssumptions.ptr_add_unfold
+  h2Body.TypeAssumptions.ptr_take_unfold
   h2Body.TypeAssumptions.ptr_verdict_unfold
 
 class arrivingUpload.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where

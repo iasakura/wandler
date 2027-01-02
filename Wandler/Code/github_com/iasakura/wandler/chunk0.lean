@@ -227,6 +227,9 @@ attribute [irreducible] ResponseWriter.ty
 @[reducible] noncomputable def connWindow [GooseExts] [GoGlobalContext] : val :=
   #(W64 1073741824)
 
+@[reducible] noncomputable def h2ReadSize [GooseExts] [GoGlobalContext] : val :=
+  #(W64 65536)
+
 @[reducible] noncomputable def refillAfter [GooseExts] [GoGlobalContext] : val :=
   #(W64 1048576)
 
@@ -256,6 +259,9 @@ attribute [irreducible] ResponseWriter.ty
 
 @[reducible] noncomputable def maxSent [GooseExts] [GoGlobalContext] : val :=
   #(W64 9223372036854775808)
+
+@[reducible] noncomputable def smallPart [GooseExts] [GoGlobalContext] : val :=
+  #(W64 1024)
 
 @[reducible] noncomputable def tickSeconds [GooseExts] [GoGlobalContext] : val :=
   #(W64 10)
@@ -1120,17 +1126,19 @@ noncomputable instance equals_unfold_h2Conn [GooseExts] [GoGlobalContext] :
 structure h2Body [GooseExts] where
   mk ::
   state' : w64
-  content' : GoSlice
+  parts' : GoSlice
+  held' : w64
   total' : w64
   sized' : Bool
   length' : w64
 
 noncomputable instance h2Body.zero_val [GooseExts] : ZeroVal h2Body :=
-  ⟨h2Body.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨h2Body.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def h2Body.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"state" go.uint64),
-(go.field_decl.FieldDecl go!"content" (go.GoType.SliceType go.byte)),
+(go.field_decl.FieldDecl go!"parts" (go.GoType.SliceType go.string)),
+(go.field_decl.FieldDecl go!"held" go.uint64),
 (go.field_decl.FieldDecl go!"total" go.uint64),
 (go.field_decl.FieldDecl go!"sized" go.bool),
 (go.field_decl.FieldDecl go!"length" go.uint64)]

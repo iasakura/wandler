@@ -58,12 +58,12 @@ theorem ownBodies_new (limits : Limits) (conn : Conn) (at' : Loc) (b : h2Body) (
     (opens : H2.Opens limits fields request b.sized' (uint.nat b.length'))
     (isTotal : uint.nat b.total' = arrived.length) (fits : arrived.length ≤ limits.body)
     (isOpen : b.state' = W64 0) :
-    ⊢ ownBodies limits C γ bodies conn -∗ at' ↦ b -∗ b.content' ↦* arrived -∗
-      ownSliceCap w8 b.content' (DFrac.own 1) ==∗ ∃ e : UploadEntry,
+    ⊢ ownBodies limits C γ bodies conn -∗ at' ↦ b -∗
+      ownContent b.parts' b.held' arrived ==∗ ∃ e : UploadEntry,
         ⌜e.stream = stream ∧ e.request = request ∧ e.fields = fields⌝ ∗
         ownBodies limits C γ bodies conn ∗ isUploadBody bodies at' e ∗ uploadHalf e false arrived ∗
         ghostVar e.got (1 : Qp).half ([] : Bytes) ∗ ghostVar e.right 1 () := by
-  iintro H Hbody Hcontent Hcap
+  iintro H Hbody Hcontent
   iunfold ownBodies at H
   icases H with ⟨%kept, Hauth, Hkept⟩
   ihave %new : ⌜kept !! at' = none⌝ $$ [Hbody Hkept]
@@ -183,15 +183,21 @@ theorem wp_h2Link_begin [Fractional R] (h : GoInterfaceOk) (mu : internal.sync.L
     icases Hr with ⟨%reqFields, %remote, Hr, HreqFields⟩
     wp_auto
     wp_apply wp_startEntry as %entry -
+    irename «$r0» => Hbody
+    generalize «$r0_ptr» = at' at *
+    irename body => Hlocal
+    ihave %isLength := ownSlice_len $$ Hcontent
+    wp_apply wp_bytes_to_string $$ Hcontent as -
+    wp_apply wp_h2Body_add at' _ [] content (by rw [List.length_nil]; word) $$ [$Hbody]
+      as %parts' %held' ⟨Hbody, Hcontent⟩
+    · iapply ownContent_nil _ (show uint.nat (0 : w64) = 0 by decide)
+    rw [List.nil_append]
     irename «$r0» => Hjob
     generalize «$r0_ptr» = job at *
-    irename «$v3» => Hbody
-    generalize «$v3_ptr» = at' at *
     obtain ⟨opens, noBody⟩ := right
     icases typedPointsto_not_null_dup _ _ _ $$ Hbody with ⟨Hbody, %notNull⟩
-    ihave %isLength := ownSlice_len $$ Hcontent
     imod ownBodies_new C γ bodies config.words (tcpConn GF c) at' _ kept.stream request fields content
-      opens (by word) fits rfl $$ Hbodies Hbody Hcontent Hcap
+      opens (by word) fits rfl $$ Hbodies Hbody Hcontent
       with ⟨%e, %is, Hbodies, #Hentry, Hhalf, Hgot, Hright⟩
     obtain ⟨sameStream, rfl, rfl⟩ := is
     icases typedPointsto_not_null_dup _ _ _ $$ Hjob with ⟨Hjob, %isJob⟩
