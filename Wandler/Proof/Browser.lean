@@ -1,9 +1,10 @@
 /-
-The functions of package browser compute what `Wandler/Http/Browser.lean` defines: `wp_SeeOther`, `wp_SetCookie` and
-`wp_IsFromOtherSite`.
+The functions of package browser compute what `Wandler/Http/Browser.lean` defines: `wp_SeeOther`, `wp_SetCookie`,
+`wp_IsFromOtherSite` and `wp_Guard`.
 -/
 module
 
+public import Wandler.App.RouteTable
 public import Wandler.Http.Browser
 public import Wandler.Proof.AppSteps
 public import Wandler.Proof.Init
@@ -380,6 +381,42 @@ theorem wp_IsFromOtherSite (p : Loc) (r : Wandler.Request) :
           !decide (origin = go!"https://" ++ r.host) by
             rw [← decide_not]; exact decide_eq_decide.2 ⟨fun h => h.2, fun h => ⟨plain, h⟩⟩]
         iapply HΦ $$ Hr
+
+/-- `Guard(next)` does what `guarded` says, if `next` does `procedure`. -/
+theorem wp_Guard (A : Wandler.App) [Pos.Countable A.State] [Pos.Countable A.Result] (names : AppNames) (next : GoFunc)
+    (procedure : RouteProcedure A.Action A.Result) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.browser ∗ A.does names next procedure }}
+      (App (Val (@! Guard)) (Val #next))
+    {{ (f : GoFunc), RET #f; A.does names f (guarded procedure) }} := by
+  wp_start as #Hnext
+  iapply wp_fupd
+  wp_auto
+  ipersist next
+  imodintro
+  iapply HΦ
+  unfold App.does
+  iintro !> %w %r %requestId %request %vs %values %Ψ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΨ
+  rw [← recv_eq_func_mk BAnon (BNamed "w")]
+  wp_call
+  wp_auto
+  wp_apply wp_IsFromOtherSite $$ [$Hr] as Hr
+  unfold guarded
+  cases request.isFromOtherSite with
+  | true =>
+    simp only [↓reduceIte]
+    wp_auto
+    wp_apply wandler.wp_ResponseWriter_WriteHeader w _ 403 (by omega) $$ [$Hw] as Hw
+    wp_apply wandler.wp_ResponseWriter_Write $$ [$Hw] as Hw
+    iapply HΨ $$ %crossSite
+    iframe Hleft
+    rw [show crossSite = { status := 403, body := [] ++ go!"This request was not made on a page of this site.\n" } from rfl]
+    iframe Hw
+    ipureintro; decide
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    wp_auto
+    wp_apply Hnext $$ %w %r %requestId %request %vs %values [$Hr $Hw $Hvalues $Hleft] as %response Hanswer
+    iapply HΨ $$ Hanswer
 
 end proof
 

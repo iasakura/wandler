@@ -120,6 +120,7 @@ import Wandler.Spec.Uploads
 import Wandler.Proof.Account
 import Wandler.Proof.Browser
 import Wandler.Proof.Html
+import Wandler.Proof.HtmlSteps
 import Wandler.Proof.Static
 import Wandler.Proof.Clock
 import Wandler.Proof.Dial

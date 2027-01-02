@@ -1,11 +1,9 @@
 // Package browser has what an application for browsers needs besides its pages (package html): the answer to a form,
 // cookies, and a way to tell the requests that a page of another site has made.
 //
+//	m.Handle("POST", "/posts", browser.Guard(s.servePost))
+//
 //	func (s *server) servePost(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
-//		if browser.IsFromOtherSite(r) {
-//			html.Respond(w, 403, ...)
-//			return
-//		}
 //		... // change the database
 //		browser.SeeOther(w, "/")
 //	}
@@ -141,4 +139,18 @@ func IsFromOtherSite(r *wandler.Request) bool {
 	}
 	host, _ := r.Header("Host")
 	return origin != "http://"+host && origin != "https://"+host
+}
+
+// Guard returns the function of a route that gives next only the requests that are not from a page of another site
+// (IsFromOtherSite). It answers those with a 403 itself. An application should have it on every route that changes
+// something.
+func Guard(next func(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param)) func(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	return func(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+		if IsFromOtherSite(r) {
+			w.WriteHeader(403)
+			w.Write("This request was not made on a page of this site.\n")
+			return
+		}
+		next(w, r, values)
+	}
 }

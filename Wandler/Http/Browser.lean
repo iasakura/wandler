@@ -7,7 +7,7 @@ these definitions (`Wandler/Proof/Browser.lean`).
   reads the field Set-Cookie, finds the same name, value and attributes;
 * `Request.isFromOtherSite`: whether a page of another site has made the browser send the request.
   `Request.IsFromPage` is what the Fetch Standard says that the browser sends, and `isFromOtherSite_of_page` and
-  `isFromOtherSite_of_own` say that the function tells the two apart.
+  `isFromOtherSite_of_own` say that the function tells the two apart. `guarded` answers such requests without an action.
 -/
 module
 
@@ -375,5 +375,13 @@ theorem Request.isFromOtherSite_of_own {request : Request} {page : Origin} (own 
 theorem Request.isFromOtherSite_of_none {request : Request} (origin : request.header (ascii "Origin") = [])
     (site : request.header (ascii "Sec-Fetch-Site") = []) : request.isFromOtherSite = false := by
   unfold Request.isFromOtherSite; rw [site, origin]
+
+/-- The answer to a request of another site. -/
+def crossSite : Response := { status := 403, body := ascii "This request was not made on a page of this site.\n" }
+
+/-- What a route does with a guard: a request of another site gets a 403, and does nothing. -/
+def guarded {Action Result : Type} (next : Request → List Param → Procedure Action Result) (request : Request)
+    (values : List Param) : Procedure Action Result :=
+  if request.isFromOtherSite then .respond crossSite else next request values
 
 end Wandler

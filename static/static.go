@@ -14,6 +14,9 @@
 //
 // The requests for a part of the file (Range) get the whole, which is allowed (RFC 9110, 14.2).
 //
+// The translation to Lean does not know go:embed. So in a program that is proved, a function returns the variable, and it
+// is trusted (docs/trusted.md).
+//
 // It is verified: Wandler/Http/Static.lean says what it does, for every content, and Wandler/Proof/Static.lean has the
 // proofs.
 package static

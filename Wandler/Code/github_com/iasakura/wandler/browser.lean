@@ -54,12 +54,15 @@ noncomputable def isCookieByte [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def IsFromOtherSite [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/browser.IsFromOtherSite"
 
+noncomputable def Guard [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/browser.Guard"
+
 /-- SeeOther answers a form: the browser goes to path with a GET (303). So a reload does not send the form again.
 
     path is one of this site, with or without a query, such as "/posts?page=2". If it is not, the browser goes to "/". So
     path may come from the client: it does not lead to another site.
 
-    go: browser.go:26:6 -/
+    go: browser.go:24:6 -/
 noncomputable def SeeOther.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "path"
@@ -77,7 +80,7 @@ noncomputable def SeeOther.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0"))))))))
   (Val #()))))
 
-/-- go: browser.go:31:6 -/
+/-- go: browser.go:29:6 -/
 noncomputable def here.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "path"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -105,7 +108,7 @@ noncomputable def here.impl [GooseExts] [GoGlobalContext] : val :=
 /-- IsPath says whether path begins with one slash, and has only visible ASCII characters. A browser takes "//a" and
     "/\a" for the site a, and leaves out a line break or a tab.
 
-    go: browser.go:40:6 -/
+    go: browser.go:38:6 -/
 noncomputable def IsPath.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "path"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -148,7 +151,7 @@ noncomputable def IsPath.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- areVisible says whether text has only visible ASCII characters.
 
-    go: browser.go:52:6 -/
+    go: browser.go:50:6 -/
 noncomputable def areVisible.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "text"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -189,7 +192,7 @@ noncomputable def areVisible.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0")))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: browser.go:62:6 -/
+/-- go: browser.go:60:6 -/
 noncomputable def isVisible.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -205,7 +208,7 @@ noncomputable def isVisible.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Encode returns the value of the field Set-Cookie.
 
-    go: browser.go:86:17 -/
+    go: browser.go:84:17 -/
 noncomputable def Cookie.Encode.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "c"
   (Lam BAnon
@@ -254,7 +257,7 @@ noncomputable def Cookie.Encode.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- SetCookie adds the cookie to the response. It panics if Name or Value is not as Cookie says.
 
-    go: browser.go:102:6 -/
+    go: browser.go:100:6 -/
 noncomputable def SetCookie.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "c"
@@ -279,7 +282,7 @@ noncomputable def SetCookie.impl [GooseExts] [GoGlobalContext] : val :=
 /-- IsCookieValue says whether text has only characters that a cookie may have: visible ASCII characters except `"`, `,`,
     `;` and `\`.
 
-    go: browser.go:111:6 -/
+    go: browser.go:109:6 -/
 noncomputable def IsCookieValue.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "text"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -320,7 +323,7 @@ noncomputable def IsCookieValue.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0")))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: browser.go:121:6 -/
+/-- go: browser.go:119:6 -/
 noncomputable def isCookieByte.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -344,7 +347,7 @@ noncomputable def isCookieByte.impl [GooseExts] [GoGlobalContext] : val :=
 
     The server must get the same Host as the browser sends. A proxy before it should not change it.
 
-    go: browser.go:133:6 -/
+    go: browser.go:131:6 -/
 noncomputable def IsFromOtherSite.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -418,6 +421,51 @@ noncomputable def IsFromOtherSite.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "site") (Var "$r0"))))))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
+
+/-- Guard returns the function of a route that gives next only the requests that are not from a page of another site
+    (IsFromOtherSite). It answers those with a 403 itself. An application should have it on every route that changes
+    something.
+
+    go: browser.go:147:6 -/
+noncomputable def Guard.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "next"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))))) (App (Val (GoInstruction (GoZeroVal (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "next" (App (Val (GoInstruction (GoAlloc (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))))) (Var "next"))
+  (Let "$r0" (Lam "w"
+  (Lam "r"
+  (Lam "values"
+  (Seq (App (Val exceptionDo)
+  (Let "values" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)))) (Var "values"))
+  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))
+  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)))) (Var "values"))
+  (App (App (App (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))))) (Var "next")) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
+  (If (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))
+  (App (App (Val (GoInstruction (FuncResolve IsFromOtherSite []))) (Val #())) (Var "$a0")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"This request was not made on a page of this site.\n"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"Write"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(W64 403))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))
+  (App (Val doExecute)
+  (Val #()))))))))
+  (Val #())))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))))) (Var "$res0")))))
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.browser where
   pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.input]
@@ -513,6 +561,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   IsCookieValue_unfold : FuncUnfold IsCookieValue [] IsCookieValue.impl
   isCookieByte_unfold : FuncUnfold isCookieByte [] isCookieByte.impl
   IsFromOtherSite_unfold : FuncUnfold IsFromOtherSite [] IsFromOtherSite.impl
+  Guard_unfold : FuncUnfold Guard [] Guard.impl
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
   import_input_Assumption : _root_.Perennial.github_com.iasakura.wandler.input.Assumptions
 
@@ -526,6 +575,7 @@ attribute [instance] Assumptions.Cookie_instance
   Assumptions.IsCookieValue_unfold
   Assumptions.isCookieByte_unfold
   Assumptions.IsFromOtherSite_unfold
+  Assumptions.Guard_unfold
   Assumptions.import_wandler_Assumption
   Assumptions.import_input_Assumption
 

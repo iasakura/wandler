@@ -117,6 +117,11 @@ execution, so they hold of a process that ends in `fail` or `halt`.
 * **That a request gets an answer.** All theorems say what answers can be, not that there is one. A model lets each
   transaction fail for no reason, and lets a server stop. So an error that makes a server slow, or ends it, is in no
   theorem. Tests look for these.
+* **What a browser does.** `Wandler/Html/Whatwg.lean` says what the bytes of a page mean, `readSetCookie` what a field
+  `Set-Cookie` says, and `Request.IsFromPage` what a browser sends for a page of another site (`Wandler/Http/Browser.lean`).
+  They follow the HTML Standard, RFC 6265 and the Fetch Standard, which each definition cites, and no test runs a browser. A
+  browser also repairs pages in which elements are in wrong places, and nothing checks that. No theorem says what the field
+  `Content-Security-Policy` of `html.Respond` does.
 * **That a response which was cut off means anything.** `seen history` has the responses that left whole.
 * **Which error codes HTTP/2 uses.** `MaySendAll` allows nearly any in RST_STREAM and GOAWAY. `scripts/h2spec.sh` tests
   them. *Where the rules are lenient* in `Wandler/Http/H2/Connection.lean` has the other places where the rules allow more

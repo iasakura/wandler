@@ -42,7 +42,7 @@ noncomputable def contains [GooseExts] [GoGlobalContext] : GoString :=
 
     A browser may use the file for maxAge seconds without asking whether it is still the same. With 0 it asks each time.
 
-    go: static.go:39:6 -/
+    go: static.go:42:6 -/
 noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "contentType"
   (Lam "content"
@@ -96,7 +96,7 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
 /-- Serve answers r, which should be a GET or a HEAD, with the content, or with 304 if the client has it. The server
     leaves the content out if r is a HEAD.
 
-    go: static.go:59:16 -/
+    go: static.go:62:16 -/
 noncomputable def File.Serve.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "f"
   (Lam "w"
@@ -147,7 +147,7 @@ noncomputable def File.Serve.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- ServeRoute is Serve, for a route of a wandler.Mux. A Mux answers a HEAD only if it has a route for it.
 
-    go: static.go:74:16 -/
+    go: static.go:77:16 -/
 noncomputable def File.ServeRoute.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "f"
   (Lam "w"
@@ -172,7 +172,7 @@ noncomputable def File.ServeRoute.impl [GooseExts] [GoGlobalContext] : val :=
     text. A "W/" before it means that the client got it from a proxy that has changed how the content is sent, such as
     compressed it. It does not count here. Of several such fields only the first counts.
 
-    go: static.go:85:6 -/
+    go: static.go:88:6 -/
 noncomputable def names.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Lam "tag"
@@ -205,7 +205,7 @@ noncomputable def names.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- contains says whether part is somewhere in text.
 
-    go: static.go:91:6 -/
+    go: static.go:94:6 -/
 noncomputable def contains.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "text"
   (Lam "part"

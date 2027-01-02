@@ -105,7 +105,12 @@ func TestIsFromOtherSite(t *testing.T) {
 	for _, site := range []string{absent, "same-origin", "same-site", "cross-site", "none", "Same-Origin"} {
 		for _, origin := range []string{absent, "http://HOST", "https://HOST", "null", "http://elsewhere", "http://HOST.elsewhere", "http://HOST:1"} {
 			var want, got bool
-			ask(t, func(w *wandler.ResponseWriter, r *wandler.Request) { got = browser.IsFromOtherSite(r) }, func(r *http.Request) {
+			passed := false
+			guarded := browser.Guard(func(*wandler.ResponseWriter, *wandler.Request, []wandler.Param) { passed = true })
+			response := ask(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+				got = browser.IsFromOtherSite(r)
+				guarded(w, r, nil)
+			}, func(r *http.Request) {
 				if site != absent {
 					r.Header.Set("Sec-Fetch-Site", site)
 				}
@@ -115,7 +120,7 @@ func TestIsFromOtherSite(t *testing.T) {
 				r.Host = r.URL.Host
 				want = protection.Check(r) != nil
 			})
-			if got != want {
+			if got != want || passed == want || (response.StatusCode == 403) != want {
 				t.Errorf("Sec-Fetch-Site %q, Origin %q: %t, and net/http says %t", site, origin, got, want)
 			}
 		}
