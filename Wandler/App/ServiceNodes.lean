@@ -60,7 +60,7 @@ theorem _root_.Wandler.App.wp_Run (A : Wandler.App) [Pos.Countable A.State] [Pos
   wp_apply wandler.wp_Listen as %l %ok _
   cases ok
   · wp_auto
-    wp_apply wp_fail
+    wp_apply wp_Fail
     iapply HΦ; itrivial
   wp_auto
   ipersist l

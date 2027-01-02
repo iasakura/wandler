@@ -40,8 +40,8 @@ variable [HasExt tcpExt] [HasExt kvExt]
 /-! ## The functions that are trusted -/
 
 omit [HasExt tcpExt] [HasExt kvExt] in
-theorem wp_fail (message : GoString) :
-    {{ (True : IProp GF) }} (App (Val (@! fail)) (Val #message)) {{ RET #(); True }} := by
+theorem wp_Fail (message : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! Fail)) (Val #message)) {{ RET #(); True }} := by
   wp_start
   iapply HΦ; itrivial
 
@@ -92,7 +92,7 @@ theorem _root_.Wandler.StoredApp.wp_Run (S : StoredApp) [Pos.Countable S.app.Sta
   wp_apply wandler.wp_Listen as %l %ok _
   cases ok
   · wp_auto
-    wp_apply wp_fail
+    wp_apply wp_Fail
     iapply HΦ; itrivial
   wp_auto
   ipersist l

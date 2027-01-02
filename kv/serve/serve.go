@@ -54,7 +54,7 @@ func Run(newMux func(stop func(), health *wandler.Health) *wandler.Mux, first []
 	address := configure(first)
 	l, ok := tcp.Listen(address)
 	if !ok {
-		fail("cannot listen on " + address)
+		Fail("cannot listen on " + address)
 		return
 	}
 	health := wandler.NewHealth()
@@ -85,8 +85,8 @@ func waitForBalancers() {
 	time.Sleep(drain)
 }
 
-// fail ends the program with a message.
-func fail(message string) {
+// Fail ends the program with a message. It is for main too, for example if a setting is not as it has to be.
+func Fail(message string) {
 	log.Fatal(message)
 }
 
