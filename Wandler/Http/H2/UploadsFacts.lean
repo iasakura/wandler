@@ -372,22 +372,26 @@ theorem streamIn_receiveUploads (connection : Conn) (reading : Reading hpack.Tab
     · rfl
     · exact streamIn_framesUploads connection _ _
 
+/-- What the client sends lets its side grow. -/
+theorem Reading.receive_grows (reading : Reading hpack.Table) (octets : Bytes) :
+    reading.state.client.Grows (reading.receive limits hpack octets).1.state.client := by
+  unfold Reading.receive
+  split
+  · exact .refl _
+  · dsimp only
+    have same : ({ reading with received := reading.received ++ octets } :
+        Reading hpack.Table).afterPreface.state = reading.state := afterPreface_state _
+    generalize ({ reading with received := reading.received ++ octets } :
+      Reading hpack.Table).afterPreface = arrived at same ⊢
+    rw [← same]
+    split
+    · exact .refl _
+    · exact receiveFrames_grows { arrived with received := (rawFrames arrived.received).2 } _
+
 theorem Reading.receive_sound {reading : Reading hpack.Table} (sound : reading.state.Sound)
     (octets : Bytes) : (reading.receive limits hpack octets).1.state.Sound := by
   have server := reading.receive_server (limits := limits) octets
-  have grows : reading.state.client.Grows (reading.receive limits hpack octets).1.state.client := by
-    unfold Reading.receive
-    split
-    · exact .refl _
-    · dsimp only
-      have same : ({ reading with received := reading.received ++ octets } :
-          Reading hpack.Table).afterPreface.state = reading.state := afterPreface_state _
-      generalize ({ reading with received := reading.received ++ octets } :
-        Reading hpack.Table).afterPreface = arrived at same ⊢
-      rw [← same]
-      split
-      · exact .refl _
-      · exact receiveFrames_grows { arrived with received := (rawFrames arrived.received).2 } _
+  have grows := reading.receive_grows (limits := limits) octets
   have next := sound.grows grows
   unfold State.Sound at next ⊢
   rw [server]; exact next

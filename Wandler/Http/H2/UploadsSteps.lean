@@ -525,10 +525,12 @@ def Piece.responds : Piece → Option Nat
   | .frame (.data stream _ _ _) => some stream
   | _ => none
 
-/-- Of the requests, `Sends` asks only whether the server may answer the stream of the piece. -/
+/-- Of the requests, `Sends` asks only whether the server may answer the stream of the piece, and that
+only if the piece shows a part of the response, or if the response has begun. -/
 theorem Sends.with_requests {state : State hpack.Table} {requests : Nat → Option RequestState}
     {piece : Piece} {server : ServerSide hpack.Table} {parts : List (Nat × Part)}
-    (able : ∀ stream method, piece.responds = some stream → state.Answers stream method →
+    (able : ∀ stream method, piece.responds = some stream →
+      parts ≠ [] ∨ state.server.responses stream ≠ .none → state.Answers stream method →
       State.Answers { state with client := { state.client with requests } } stream method)
     (sends : Sends hpack state piece server parts) :
     Sends hpack { state with client := { state.client with requests } } piece server parts := by
@@ -538,13 +540,15 @@ theorem Sends.with_requests {state : State hpack.Table} {requests : Nat → Opti
   | interim started may isBlock signals =>
     exact .interim started ⟨may.expected, may.first, may.before, may.heard⟩ isBlock signals
   | responseHead started answers isNone isBlock signals isResponse =>
-    exact .responseHead started (able _ _ rfl answers) isNone isBlock signals isResponse
+    exact .responseHead started (able _ _ rfl (.inl nofun) answers) isNone isBlock signals isResponse
   | responseWithoutContent started answers isNone isBlock signals isResponse =>
-    exact .responseWithoutContent started (able _ _ rfl answers) isNone isBlock signals isResponse
+    exact .responseWithoutContent started (able _ _ rfl (.inl nofun) answers) isNone isBlock signals
+      isResponse
   | content started answers isStarted stream window isResponse =>
-    exact .content started (able _ _ rfl answers) isStarted stream window isResponse
+    exact .content started (able _ _ rfl (.inr (by rw [isStarted]; exact nofun)) answers) isStarted stream window isResponse
   | lastContent started answers isStarted windows isResponse =>
-    exact .lastContent started (able _ _ rfl answers) isStarted windows isResponse
+    exact .lastContent started (able _ _ rfl (.inr (by rw [isStarted]; exact nofun)) answers)
+      isStarted windows isResponse
   | reset started opened code => exact .reset started opened code
   | pingAck started fewer => exact .pingAck started fewer
   | goaway started lower last => exact .goaway started lower last
@@ -663,7 +667,7 @@ theorem ClientSide.Handed.sendRaw_completed (unique : hpack.Unique) {reading : R
                   { seen with requests := (reading.state.client.completed limits).requests } := by
                 rw [h.same]; rfl
               rw [isCompleted]
-              refine sends.with_requests fun stream method responds answers => ?_
+              refine sends.with_requests fun stream method responds _ answers => ?_
               dsimp only
               rw [← isCompleted]
               exact h.answers answers fun its isIts request isRequest =>
