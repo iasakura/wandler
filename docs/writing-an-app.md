@@ -14,6 +14,7 @@ these processes may use one PostgreSQL. Read the files named here beside this te
 * asks other servers, or needs settings or the computer's date in its model, also read the shop: its machine is the
   one of `Wandler/Service/`, and steps 8 and 9 are different.
 
+* [Begin with a copy](#begin-with-a-copy)
 * [The result](#the-result)
 * [The files](#the-files)
 * [Step 1: say what clients can rely on](#step-1-say-what-clients-can-rely-on)
@@ -28,6 +29,39 @@ these processes may use one PostgreSQL. Read the files named here beside this te
 * [Step 10: check everything](#step-10-check-everything)
 * [Errors and what they mean](#errors-and-what-they-mean)
 * [How much work it is](#how-much-work-it-is)
+
+## Begin with a copy
+
+`scripts/new-app.sh` makes an application that runs and is proved. It needs the name, in small letters:
+
+```sh
+scripts/new-app.sh orders
+go test ./examples/orders
+go run ./cmd/orders &                            # the database is in memory
+lake build Wandler.Examples.OrdersGuarantees     # seconds, if the rest of Wandler is built
+```
+
+It is a copy of `examples/starter`, which keeps one value for each name: `PUT /items/NAME` and `GET /items/NAME`. Its one theorem,
+`kept_values_are_read`, says that a value that a client was told is kept is what every later `GET` answers, until another `PUT` for
+the name. This holds for any number of processes on one database. The script also adds the application to
+`scripts/translate.sh`, `Wandler.lean` and the tests with PostgreSQL in CI, so nothing has to be done for step 3. CI builds
+`examples/starter` every time, and makes a copy and builds that too.
+
+Write the sentences of step 1 for your application. Then change the copy in small steps, and prove everything again after each. Read the
+steps below when you come to them: they have the reasons, and the rules. The ledger has an example for each:
+
+| Change | In Go | In Lean | In the ledger |
+|---|---|---|---|
+| 1. What a row has: other fields than `value` | a type, a function that reads it from a request, and a writer and a reader of its row | `Item`, `valueOf?`, `rows`, and a file `…RowsProof.lean` for these functions | `readTransfer`, `row`, `transferIn` |
+| 2. A route that reads | a handler with `kv.BeginView` | an action, a result and a step in the model, its route, what the state gives for it (`look`), `wp_…` and `serve…_does` | `balance` |
+| 3. A `PUT` that may be refused | read in the transaction before you write, and keep in a variable what became of it | a step for each case. `Commits` for each way through the function | `move`, `transfer` |
+| 4. A second table | `kv.Put` to both in one transaction | a constructor of `Table`, its name and its `rows`. `Stores.put` has one more goal, about this table only | `transfers`, `entries/NAME` |
+| 5. A list, a page at a time | `input.Page`, `json.ArrayOf`, keys with a fixed count of digits | `page.of`, `KvStore.Holds.page`, `GotPages` | `entries` |
+| 6. Theorems about what has happened, such as sums | nothing | the state becomes the list of what was done, and what the database has are functions of it. Facts about them go to `…Facts.lean` | `Done`, `balance`, `LedgerFacts.lean` |
+
+This is the order in which the parts need each other. If you know that you need the last one, do it first: it changes all
+proofs. Prove a theorem for clients as soon as the model can say it. `App.Explains.still`
+(`Wandler/App/Before.lean`) is for theorems of the form "what this request has done is still so when that one acts".
 
 ## The result
 
@@ -65,11 +99,8 @@ Change the model when one half does not work out. Do not change the theorems to 
 | File | What is in it | Step |
 |---|---|---|
 | `examples/ledger/ledger.go`, `ledger_test.go` | the handlers, and their tests | 2 |
-| `cmd/ledger/main.go`, `pgx.go` | the program | 2 |
-| `scripts/translate.sh` | the list of packages to translate: add both | 3 |
-| `Wandler/Code/…/cmd/ledger.toml` | which functions of `main.go` are trusted | 3 |
-| `Wandler/TrustedCode/…/cmd/ledger.lean` | what these functions do in the model of Go | 3 |
-| `Wandler/ManualProof/…/cmd/ledger.lean` | a file that only has an import | 3 |
+| `cmd/ledger/main.go`, `postgres_test.go` | the program, and a test of two processes | 2, 10 |
+| `scripts/translate.sh` | the list of packages to translate: has both | 3 |
 | `Wandler/Code/…/ledger.lean`, `Wandler/GeneratedProof/…/ledger.lean` | made by the script: do not edit | 3 |
 | `Wandler/Examples/Ledger.lean` | the model, without proofs | 4 |
 | `Wandler/Examples/LedgerFacts.lean` | facts about states of the model | 5 |
@@ -106,9 +137,9 @@ two things:
 
 * **It reads.** `v := kv.BeginView()`, then `v.Get` and `v.List`, then `if !v.End() { unavailable(w); return }`, and only
   then an answer. All reads of one view see the database at one moment.
-* **It changes something.** `retry.Do(tries, func(t uint64) bool { … })` with `kv.Get`, `kv.GetForUpdate`, `kv.List` and
-  `kv.Put` in the function. The function may run several times, so it must set its results anew each time. If the outcome is
-  `kv.Unknown`, nobody knows whether the transaction was committed: call `stop`, which ends the process.
+* **It changes something.** `retry.DoOrStop(tries, stop, func(t uint64) bool { … })` with `kv.Get`, `kv.GetForUpdate`, `kv.List`
+  and `kv.Put` in the function. The function may run several times, so it must set its results anew each time. If nobody knows
+  whether the transaction was committed, `DoOrStop` calls `stop`, which ends the process.
 
 Make a request that changes something repeatable. The client of the ledger chooses the ID of a transfer, so it may send a
 `PUT` again after a crash.
@@ -123,6 +154,8 @@ Do not write again what the library has with a theorem:
 | `input.Number`, `input.Text` | one parameter of a query | `numberOf`, `textOf` | `input.wp_Number`, `input.wp_Text` |
 | `json.ArrayOf(n, func(i uint64) json.Value { … })` | the JSON of a list, without a loop | `.array (list.map toJson)` | `json.wp_ArrayOf` |
 | `json.RespondError(w, status, message)` | `{"error": message}` | `errorResponse` | `json.wp_RespondError` |
+| `json.RespondHealth(w, health)` | the answer to `GET /health` | `healthResponse` | `json.wp_RespondHealth` |
+| `serve.Run(New, first)` of `kv/serve` | all that `main` does: flags, the choice of the database, signals, and the server | nothing | `StoredApp.wp_Run` |
 
 The definitions for the model are in `Wandler/Http/Input.lean` and `Wandler/Json/Http.lean`. What is on a page of a list is
 `page.of key list`.
@@ -151,24 +184,25 @@ about the first database, as here: the sum of all balances fits into 64 bits.
 Test the package with the database in memory (`store.NewMemory`) and `-race`, also with several goroutines. It is much
 cheaper to find a mistake now than in step 7.
 
-`main` stays small. What uses the standard library goes into functions of their own, which are trusted: signals, flags,
-the choice of the database, and the end of the process. Copy them from `cmd/ledger/main.go`.
+`main` only calls `serve.Run`. If your program needs more, such as another flag, write its own `main`. What uses the standard library
+goes into functions of their own, which are trusted, as in `kv/serve/serve.go` and `cmd/shop/main.go`.
 
 ## Step 3: translate it
 
-1. Add `./examples/NAME` and `./cmd/NAME` to both lists in `scripts/translate.sh`.
-2. Write `Wandler/Code/github_com/iasakura/wandler/cmd/NAME.toml`. It says that only `main` is translated, and names the
-   trusted functions.
-3. Write `Wandler/TrustedCode/github_com/iasakura/wandler/cmd/NAME.lean`, with a model of each of them, such as
-   `def waitForSignal.impl : val := λ: <>, #()`. It must allow all that the Go function may do. `configure` returns any
-   string, and `halt` runs forever.
-4. Write `Wandler/ManualProof/github_com/iasakura/wandler/cmd/NAME.lean` with the one import.
-5. Run `scripts/translate.sh`, and build the result:
+`scripts/translate.sh` names `./examples/NAME` and `./cmd/NAME`, and so translates them:
 
 ```sh
 scripts/translate.sh
 lake build Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.ledger
 ```
+
+A program with trusted functions of its own needs three more files. `kv/serve` is an example:
+
+1. `Wandler/Code/github_com/iasakura/wandler/kv/serve.toml` says what is translated, and names the trusted functions.
+2. `Wandler/TrustedCode/github_com/iasakura/wandler/kv/serve.lean` has a model of each of them, such as
+   `def waitForSignal.impl : val := λ: <>, #()`. It must allow all that the Go function may do. `configure` returns any
+   string, and `halt` runs forever.
+3. `Wandler/ManualProof/github_com/iasakura/wandler/kv/serve.lean` only has an import.
 
 Run the script again after every change of the Go code. CI fails if the files in the repository differ from its output.
 
@@ -329,12 +363,13 @@ Most proofs are only this. Write them from the top, with `sorry` at the end, and
 | `json.Int`, `json.String`, `json.Array`, `json.Object` | `json.wp_Int` and so on, with `json.areMembers_cons` for the members |
 | `json.ArrayOf(n, func(i uint64) json.Value { … })` | `json.wp_ArrayOf _ _ elements R`, where `R` has all that the function reads, also the variables `x_ptr ↦ x` around it. Its proof begins with ``rw [← recv_eq_func_mk BAnon (BNamed "i")]`` and `wp_call` |
 | `json.Body(r)`, `json.Respond(w, …)`, `json.RespondError(w, …)` | `json.wp_Body`, `json.wp_Respond`, `json.wp_RespondError` |
+| `json.RespondHealth(w, health)` | `json.wp_RespondHealth`, and `StoredApp.take` for the action |
 | `input.IsName(s)`, `input.Page(r, most)` | `input.wp_IsName`, `input.wp_Page` |
 | `wandler.Lookup`, `r.Query()` | `wandler.wp_Lookup`, `wp_Request_Query` |
 | `wandler.Cut`, `FormatUint`, `ParseUint` | `wp_Cut`, `wp_FormatUint`, `wp_ParseUint` |
 | `kv.BeginView()` | `StoredApp.wp_BeginView`: the action of the request is taken here |
 | `v.Get`, `v.List`, `v.End` | `kv.wp_View_Get`, `kv.wp_View_List`, `kv.wp_View_End` |
-| `retry.Do(tries, f)` | `StoredApp.wp_Do`: the action is taken when the transaction commits |
+| `retry.DoOrStop(tries, stop, f)`, `retry.Do(tries, f)` | `StoredApp.wp_DoOrStop`, `StoredApp.wp_Do`: the action is taken when the transaction commits |
 | `kv.Get`, `kv.GetForUpdate` | `StoredApp.wp_Get`, `StoredApp.wp_GetForUpdate` |
 | `kv.List` | `StoredApp.wp_List`. In Lean the function is `kv.List'` |
 | `kv.Put`, `kv.Delete` | `kv.wp_Put`, `kv.wp_Delete` |
@@ -381,7 +416,7 @@ The order that worked for the ledger:
    initialization of your package from its imports;
 2. `isServer`, which says what the fields of the server are;
 3. the reading handlers, each with `StoredApp.wp_BeginView`;
-4. the function that builds the transaction (`wp_move`), and then the handler around `retry.Do` (`wp_transfer`);
+4. the function that builds the transaction (`wp_move`), and then the handler around `retry.DoOrStop` (`wp_transfer`);
 5. for each route, `serveX_does`, which begins with `wp_route`;
 6. `wp_New`, with the list of these theorems: `New` returns a handler that follows the model (`App.serves`).
 
@@ -394,12 +429,14 @@ lake build Wandler.Examples.LedgerProof      # needed before another file can im
 
 ## Step 8: prove main
 
-Copy `LedgerServer.lean` and change the names. It has
+The copy has this already, in `…Server.lean`:
 
 * `package_initialization pkg_id.….cmd.NAME`;
-* a theorem for each trusted function;
-* `wp_main`, which follows `main` and uses `wp_Listen`, `wp_New`, `wp_fork` for `go`, and `App.wp_Serve`;
+* `wp_main`, which uses `StoredApp.wp_Run` and `wp_New`;
 * `program`, which is `goProgram initialize' main`: what Go runs.
+
+For a `main` of your own, read `Wandler/Proof/KvServe.lean`. It has a theorem for each trusted function, and `wp_Run`, which uses
+`wp_Listen`, `wp_fork` for `go`, and `App.wp_Serve`.
 
 ## Step 9: connect to every execution
 
@@ -437,11 +474,11 @@ Then start the program and send it requests with `curl`. The theorems do not say
 
 If it uses a database, run two processes on a real PostgreSQL too. The theorems trust the code in `kv/store`, and a test is the
 only check of it. `cmd/ledger/postgres_test.go` kills the processes and cuts their connections to the database while clients send
-requests, and checks the sentences of step 1 on the answers. `scripts/demo-ledger.sh` is a shorter version, for people to watch.
+requests, and checks the sentences of step 1 on the answers. Package `internal/nodes` has what such tests need, and the copy has a
+small one. `scripts/demo-ledger.sh` is a shorter version, for people to watch.
 
-In `README.md`, add the theorem to *Status*, the folders to *Layout*, and the trusted functions of `main.go` to the paragraphs under *Limits* that begin with “Trusted”. If
-the program has a build tag for a driver, add it to the line with `go vet -tags pgx` in `.github/workflows/ci.yml`. How to run
-several processes is in [operations.md](operations.md).
+In `README.md`, add the theorem to *Status*, the folders to *Layout*, and trusted functions of your own to the paragraphs under
+*Limits* that begin with “Trusted”. How to run several processes is in [operations.md](operations.md).
 
 ## Errors and what they mean
 
@@ -470,23 +507,23 @@ several processes is in [operations.md](operations.md).
 
 Counted in lines. The ledger was first written before the library had anything for an application with a database (column 1).
 Then came `StoredApp`, `RouteTable`, `GotPages` and the commands for the packages (column 2), and then package `input`,
-`json.ArrayOf`, `json.RespondError` and `Wandler/Kv/Tables.lean` (column 3). The bookings were written with this document, by
+`json.ArrayOf`, `json.RespondError`, `Wandler/Kv/Tables.lean` and `kv/serve` (column 3). The bookings were written with this document, by
 somebody who had not seen Wandler before, in the order of the steps, when the library was as in column 2 (column 4). Column 5 has
-them with the library as it is now.
+them with the library as it is now. The last column is what `scripts/new-app.sh` makes.
 
-| Part | 1. Ledger | 2. Ledger | 3. Ledger | 4. Bookings | 5. Bookings |
-|---|---|---|---|---|---|
-| Go: handlers, tests, program | 422, 293, 138 | 413, 293, 138 | 363, 293, 138 | 392, 337, 136 | 344, 337, 136 |
-| the model, without proofs | 271 | 271 | 243 | 280 | 249 |
-| theorems for clients, with their explanations (`…Guarantees.lean`) | 168 | 165 | 167 | 167 | 163 |
-| proofs about the model (`…Facts.lean`, `…History.lean`) | 937 | 882 | 876 | 995 | 970 |
-| proofs about the database (`…Stores.lean`) | 486 | 419 | 346 | 373 | 305 |
-| proofs about the handlers (`…RowsProof.lean`, `…Proof.lean`) | 1864 | 1550 | 1242 | 1436 | 1140 |
-| `main` and the executions (`…Server.lean`) | 333 | 150 | 150 | 150 | 150 |
-| all of Lean | 4059 | 3437 | 3024 | 3401 | 2977 |
+| Part | 1. Ledger | 2. Ledger | 3. Ledger | 4. Bookings | 5. Bookings | Starter |
+|---|---|---|---|---|---|---|
+| Go: handlers, tests, program | 422, 293, 138 | 413, 293, 138 | 356, 293, 35 | 392, 337, 136 | 334, 337, 33 | 113, 59, 29 |
+| the model, without proofs | 271 | 271 | 243 | 280 | 249 | 114 |
+| theorems for clients, with their explanations (`…Guarantees.lean`) | 168 | 165 | 167 | 167 | 163 | 56 |
+| proofs about the model (`…Facts.lean`, `…History.lean`) | 937 | 882 | 876 | 995 | 970 | 168 |
+| proofs about the database (`…Stores.lean`) | 486 | 419 | 346 | 373 | 305 | 66 |
+| proofs about the handlers (`…RowsProof.lean`, `…Proof.lean`) | 1864 | 1550 | 1208 | 1436 | 1092 | 380 |
+| `main` and the executions (`…Server.lean`) | 333 | 150 | 97 | 150 | 92 | 66 |
+| all of Lean | 4059 | 3437 | 2937 | 3401 | 2871 | 850 |
 
 The bookings needed 364 more lines that were not there, and that are now in the library: `Wandler/App/Before.lean`,
 `Wandler/Json/Strings.lean` and `Wandler/Kv/SortedPages.lean`.
 
-What is still the same in both applications, with other names, is most of `…Server.lean`, `wp_New`, and the proofs for the JSON of
-one object, which have about 20 lines each.
+What is still the same in all of them, with other names, is `isServer`, `wp_New`, and the proofs for the JSON of one object, which
+have about 20 lines each. The script writes the first copy of these.
