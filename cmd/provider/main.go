@@ -6,6 +6,8 @@
 //
 //	curl -i -X PUT -H 'Authorization: Bearer demo' -d '{"amount":"100"}' localhost:8081/charges/north/k1
 //
+// The answer is {"id":"ch_1","amount":"100","state":"paid"}, with another id for each order.
+//
 // It decides once about each order, which is a tenant and a key, and answers the same whenever it is asked
 // again. So an order is charged at most once. The status is 201 when it decides, and 200 after that. The last two
 // digits of the amount choose what happens:
@@ -22,6 +24,8 @@
 //	asked TENANT KEY AMOUNT
 //	charged TENANT KEY AMOUNT
 //
+// TENANT is as in the path, so that it has no spaces.
+//
 // An order that is sent with another amount than the first time gets a 409, and a line
 // "mismatch TENANT KEY AMOUNT" in the record. A request without the key of -key gets a 401.
 //
@@ -35,6 +39,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -43,6 +48,7 @@ import (
 
 // An order is what the provider knows of an order that it has been asked about.
 type order struct {
+	id     string
 	amount string
 	state  string // "" if it has not decided
 }
@@ -59,6 +65,7 @@ type provider struct {
 // An answer is what the provider does with a request.
 type answer struct {
 	status int
+	id     string        // that of the order
 	state  string        // that of the charge, or "" if the status is an error
 	delay  time.Duration // before the response
 	lost   string        // "cut" if the response is cut off, "all" if there is none, and "" if it arrives
@@ -74,30 +81,29 @@ func (p *provider) note(format string, args ...any) {
 func (p *provider) decide(tenant, key, amount string) answer {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.note("asked %s %s %s", tenant, key, amount)
-	id := [2]string{tenant, key}
-	o, known := p.orders[id]
+	p.note("asked %s %s %s", url.PathEscape(tenant), key, amount)
+	o, known := p.orders[[2]string{tenant, key}]
 	if !known {
-		o = &order{amount: amount}
-		p.orders[id] = o
+		o = &order{id: fmt.Sprint("ch_", len(p.orders)+1), amount: amount}
+		p.orders[[2]string{tenant, key}] = o
 	}
 	if o.amount != amount {
-		p.note("mismatch %s %s %s", tenant, key, amount)
+		p.note("mismatch %s %s %s", url.PathEscape(tenant), key, amount)
 		return answer{status: http.StatusConflict}
 	}
 	if o.state != "" {
-		return answer{status: http.StatusOK, state: o.state}
+		return answer{status: http.StatusOK, id: o.id, state: o.state}
 	}
 	if !known && strings.HasSuffix(amount, "03") {
 		return answer{status: http.StatusServiceUnavailable}
 	}
 	if strings.HasSuffix(amount, "01") {
 		o.state = "declined"
-		return answer{status: http.StatusCreated, state: o.state}
+		return answer{status: http.StatusCreated, id: o.id, state: o.state}
 	}
 	o.state = "paid"
-	p.note("charged %s %s %s", tenant, key, amount)
-	a := answer{status: http.StatusCreated, state: o.state}
+	p.note("charged %s %s %s", url.PathEscape(tenant), key, amount)
+	a := answer{status: http.StatusCreated, id: o.id, state: o.state}
 	switch {
 	case strings.HasSuffix(amount, "02"):
 		a.lost = "cut"
@@ -128,7 +134,11 @@ func (p *provider) charge(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf(`{"error":%q}`, http.StatusText(a.status)), a.status)
 		return
 	}
-	body, err := json.Marshal(map[string]string{"state": a.state})
+	body, err := json.Marshal(struct {
+		ID     string `json:"id"`
+		Amount string `json:"amount"`
+		State  string `json:"state"`
+	}{a.id, order.Amount, a.state})
 	if err != nil {
 		log.Fatal(err)
 	}

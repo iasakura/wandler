@@ -566,6 +566,26 @@ theorem Json.IsText.wellFormed {depth : Nat} {text : Bytes} {json : Json}
   obtain ⟨tree, ⟨_, hvalue, _⟩, hsupported, rfl⟩ := h
   exact Rfc8259.toJson_wellFormed hsupported ⟨_, hvalue⟩
 
+/-- A text stands for no object that has a name twice. So `lookup` finds every member by its name. -/
+theorem Json.IsText.lookup_iff {depth : Nat} {text : Bytes} {members : List (Bytes × Json)}
+    (h : Json.IsText depth text (.object members)) {name : Bytes} {value : Json} :
+    (Json.object members).lookup name = some value ↔ (name, value) ∈ members := by
+  have distinct : (members.map fun member => member.1).Nodup := by
+    cases h.wellFormed with | object _ _ distinct => exact distinct
+  clear h
+  change List.lookup name members = some value ↔ _
+  induction members with
+  | nil => simp
+  | cons member rest ih =>
+    obtain ⟨first, here⟩ := member
+    rw [List.map_cons, List.nodup_cons] at distinct
+    by_cases same : name = first
+    · subst same
+      have notInRest : (name, value) ∉ rest := fun mem => distinct.1 (List.mem_map.2 ⟨_, mem, rfl⟩)
+      simp [notInRest, eq_comm]
+    · have differ : (name == first) = false := by simpa using same
+      simp [List.lookup_cons, differ, ih distinct.2, same]
+
 /-- A reader with the limit `depth` gets the value that Wandler wrote, if some text stands for it.
 There is no such text for a value with a string that is not in UTF-8, for example. -/
 theorem Json.parse_encode {depth : Nat} {json : Json} :
