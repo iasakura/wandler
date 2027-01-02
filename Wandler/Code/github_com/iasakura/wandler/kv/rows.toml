@@ -1,0 +1,5 @@
+# declare tells the database where to keep a table (Wandler/TrustedCode/github_com/iasakura/wandler/kv/rows.lean). It
+# is all of this package that uses package kv/store.
+translate = ["*", "!declare"]
+trusted = ["declare"]
+imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/kv"]
