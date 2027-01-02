@@ -92,6 +92,7 @@ import Wandler.Examples.LedgerGuarantees
 import Wandler.Examples.LedgerExample
 import Wandler.Examples.BookingGuarantees
 import Wandler.Examples.BookingExample
+import Wandler.Examples.BookTableGuarantees
 import Wandler.Examples.ShopOrderProof
 import Wandler.Examples.ShopJobsProof
 import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.shop
