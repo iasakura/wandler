@@ -9,6 +9,8 @@ these processes may use one PostgreSQL. Read the files named here beside this te
 
 * keeps its state in memory and runs as one process, read `examples/stock` and `Wandler/Examples/Stock*.lean` too;
 * has logins, read `examples/shop` and `Wandler/Examples/Shop*.lean`;
+* asks whether there is *no* row in some range, or gives each client a secret, read `examples/booking` and
+  `Wandler/Examples/Booking*.lean`. It is the second application that was made in the way of this document;
 * asks other servers, or needs settings or the computer's date in its model, also read the shop: its machine is the
   one of `Wandler/Service/`, and steps 8 and 9 are different.
 
@@ -121,7 +123,13 @@ These habits make the proof short. The first one is needed: no rule in the libra
 | one function for each loop and for each text format | a long handler | each function gets one theorem |
 | a writer and a reader for each row format, side by side | formats in the handlers | they get one lemma: what is written is read |
 | numbers in keys with a fixed count of digits | `"1"`, `"10"`, `"2"` | `kv.List` is in the order of the bytes |
-| `source`, `target` | `from` | `from` is a word of Lean, and the translation keeps the names |
+| `source`, `target`, `stop` | `from`, `to`, `end`, `open`, `at` | these are words of Lean, and the translation keeps the names |
+| `secret.Digest` of a text that was made at random | the text itself in the database | `secret.Hash` has no model: it is for a program of its own, such as `cmd/password` |
+
+To find out that there is no row in a range, choose the key so that one row answers the question, and read it in the
+transaction that writes. The bookings of a room have their *end* as the key. They do not overlap, so only the first one
+that ends after a new one starts can be in its way: `kv.List(t, "calendar/"+room, timeKey(start), 1)`. If another
+transaction puts a row there, this one does not commit.
 
 Say in a comment why an addition cannot overflow. The proof will need the reason, and the reason may be an assumption
 about the first database, as here: the sum of all balances fits into 64 bits.
@@ -210,13 +218,19 @@ Then there are two kinds of proofs.
 | something that all states have | it, for the state of an action | `App.Explains.at_action` |
 | request B arrived after the answer to A | B's state comes after A's | `App.Explains.in_order` |
 | an entry that is in the state now | the request that put it there | `App.Run.action_follows` |
+| the answer to A, and the state in which A acted | the requests that came before this state had arrived before the answer left | `App.Explains.before_answer` in `Wandler/App/Before.lean` |
+| an action in the run | what its request is answered | `App.Explains.answer_of_action` in `Wandler/App/Before.lean` |
 | a part of the state | it is still there later | `App.Run.prefix_follows` |
 
 For a client that reads a list page by page, say what one page is (`GotPage`), and define `GotAll` with `GotPages` of
 `Wandler/App/Pages.lean`. Then theorems about one page give theorems about all pages together: `GotPages.in_order` and `GotPages.has`
 for a list with keys in an order, which may also change, and `GotPages.of_growing` for a list that only grows at its end.
 
-`json_wellFormed [totalJson]` proves that a value of yours is a JSON text (`Wandler/Json/Automation.lean`).
+`json_wellFormed [totalJson]` proves that a value of yours is a JSON text (`Wandler/Json/Automation.lean`). If an answer has a text
+that a client has sent, you need that it is UTF-8: `Request.utf8_of_get` in `Wandler/Json/Strings.lean`.
+
+If nobody asked for something, it has not happened: to prove this, say of every state of a run that there is a request for all that
+is in it (`Known` and `of_run` in `BookingHistory.lean`).
 
 Try the theorems early. If one is false, the model or the sentence is wrong, and you have not spent time on Go proofs yet.
 
@@ -233,7 +247,8 @@ Then prove, still without Go:
 
 * what a row that is there says, and what follows if there is none (`Stores.account_some`, `Stores.account_none`);
 * what a page of a table is (`Stores.page`, from `Wandler/Kv/Pages.lean`). If the keys are numbers, use `Bytes.ofNat_lt_ofNat` in
-  `Wandler/Kv/NumberKeys.lean`;
+  `Wandler/Kv/NumberKeys.lean`. If the model has the rows as a sorted list, `KvStore.IsPage.of_sorted` in
+  `Wandler/Kv/SortedPages.lean` says that the page is the one of the model;
 * that the writes of each transaction lead to the next state (`Stores.transfer_done`);
 * for the actions that only read, which result the model gives in a state (`look`), and that this is a step (`step_look`).
 
@@ -269,7 +284,10 @@ Most proofs are only this. Write them from the top, with `sorry` at the end, and
 | `v.Get`, `v.List`, `v.End` | `kv.wp_View_Get`, `kv.wp_View_List`, `kv.wp_View_End` |
 | `retry.Do(tries, f)` | `StoredApp.wp_Do`: the action is taken when the transaction commits |
 | `kv.Get`, `kv.GetForUpdate` | `StoredApp.wp_Get`, `StoredApp.wp_GetForUpdate` |
-| `kv.List`, `kv.Put` | `kv.wp_List`, `kv.wp_Put` |
+| `kv.List` | `StoredApp.wp_List`. In Lean the function is `kv.List'` |
+| `kv.Put`, `kv.Delete` | `kv.wp_Put`, `kv.wp_Delete` |
+| `secret.Digest(s)`, `secret.Fits(s, p)` | `secret.wp_Digest`, `secret.wp_Fits` |
+| `len(s)` of a string | `wp_string_len` |
 | an answer that needs nothing of the database | `StoredApp.take`, with a result that fits every state |
 | all calls `m.Handle(…)` of `New` | `wp_add_routes` |
 | `health.Serving()` | `wandler.wp_Health_Serving` |
@@ -296,7 +314,11 @@ For an application `S` of this kind:
   result is `unavailable`. `stored_answer S action result` ends the proof when this response is written.
 * `S.Commits txn action result` is what you prove of a transaction: wherever its reads are still right, the model can take `action`
   with `result`, and `Stores` holds after its writes. This is an ordinary proposition. Its proof uses step 6, `KvTxn.current_read` for
-  what was read, and `KvTxn.apply_put` for what is written (`wp_move`).
+  what was read, `KvTxn.current_list` for a page, and `KvTxn.apply_put` for what is written (`wp_move`, and `wp_enter` for a page).
+
+What a transaction has read is known to be right only if it commits, and you prove that in `S.Commits`, after the code. So a function
+that it calls with such a value needs a theorem for every value, such as `wp_timeKey_of_any`: "if the number is a time, the result is
+its key".
 
 If a request of yours takes several actions, or has a response that needs more than the action and the result, use the rules below
 `StoredApp`: `kv.wp_BeginView`, `kv.retry.wp_Do` and `App.refuse`. `Wandler/Examples/DocsDbProof.lean` does so.
@@ -336,7 +358,10 @@ The machine, which is the definition of an execution, depends on what the progra
 | no database | `Execution` | `App.adequacy`, or `App.adequacy_all` with `ServeAll` | `StockServer.lean` |
 | a database, one process with crashes | `DbCrashExecution` | `App.adequacy_database_crash` | `DocsDbServer.lean` |
 | a database, several processes with crashes | `DbNodesExecution` | `StoredApp.nodes_serve`, `nodes_parts` and `nodes_safe`, or `App.adequacy_database_nodes` | `LedgerServer.lean` |
-| also other servers, settings, secrets or dates | `ServiceExecution` | those of `Wandler/Service/` | `ShopNodes.lean` |
+| also other servers, settings or dates | `ServiceExecution` | those of `Wandler/Service/` | `ShopNodes.lean` |
+
+The machines with a database also have the functions of package `secret`. A program that uses them needs `dbExts_hasSecret` among
+the local instances, and its proofs `[HasExt secretExt]` (`BookingServer.lean`).
 
 In `LedgerServer.lean`, `runs` says that one process follows the application (`StoredApp.IsRunBy`). It follows from `wp_main`. Then
 `nodes_serves` takes `runs` and `Opens.stores`, and gives the history that clients see. `nodes_safe` says that no thread panics.
@@ -381,23 +406,31 @@ several processes is in [operations.md](operations.md).
 | `did not find an occurrence of the pattern (ascii "accounts", …)` | the goal has the bytes of the string. Write `show` with the string, or prove the equation in a `have` with `rfl` |
 | `failed to unify` after you stored a struct or a string | fold it back: `rw [show … = … from rfl]` |
 | `Invalid pattern: Not enough arguments` | a variable in a pattern has the name of a definition |
+| `failed to synthesize FuncUnfold f …` | the Go function has the name of something in Lean, and is `f'` in the translation, such as `list'` |
+| `The environment does not contain List.wp_…` | a variable has the name of the package, such as `secret`. Rename it |
+| `unexpected token '#time'` | `#` and the name of a variable are a command of Lean. Rename the variable in the theorem |
 | `decide` or `rfl` fails for `Bytes.ofNat 100` | `simp only [ofNat_literal]` (`Wandler/Proof/Digits.lean`), then `decide` |
 | a goal about `w64`, `sint.Z` or `uint.nat` | `word`, with all limits as hypotheses |
 
 ## How much work it is
 
-For the ledger, counted in lines. The second column is the first version, which was written before the library had `StoredApp`,
-`RouteTable`, `GotPages` and the commands for the packages:
+Counted in lines. The column "ledger, before" is its first version, which was written before the library had `StoredApp`,
+`RouteTable`, `GotPages` and the commands for the packages. The bookings were written with this document, by somebody who had
+not seen Wandler before, in the order of the steps:
 
-| Part | Lines | Before |
-|---|---|---|
-| Go: handlers, tests, program | 413, 293, 138 | 422, 293, 138 |
-| the model, without proofs | 271 | 271 |
-| theorems for clients, with their explanations (`LedgerGuarantees.lean`) | 165 | 168 |
-| proofs about the model (`LedgerFacts.lean`, `LedgerHistory.lean`) | 882 | 937 |
-| proofs about the database (`LedgerStores.lean`) | 419 | 486 |
-| proofs about the handlers (`LedgerRowsProof.lean`, `LedgerProof.lean`) | 1550 | 1864 |
-| `main` and the executions (`LedgerServer.lean`) | 150 | 333 |
-| all of Lean | 3437 | 4059 |
+| Part | Ledger, before | Ledger | Bookings |
+|---|---|---|---|
+| Go: handlers, tests, program | 422, 293, 138 | 413, 293, 138 | 392, 337, 136 |
+| the model, without proofs | 271 | 271 | 280 |
+| theorems for clients, with their explanations (`…Guarantees.lean`) | 168 | 165 | 167 |
+| proofs about the model (`…Facts.lean`, `…History.lean`) | 937 | 882 | 995 |
+| proofs about the database (`…Stores.lean`) | 486 | 419 | 373 |
+| proofs about the handlers (`…RowsProof.lean`, `…Proof.lean`) | 1864 | 1550 | 1436 |
+| `main` and the executions (`…Server.lean`) | 333 | 150 | 150 |
+| all of Lean | 4059 | 3437 | 3401 |
+
+The bookings needed 364 more lines that were not there, and that are now in the library: `Wandler/App/Before.lean`,
+`Wandler/Json/Strings.lean` and `Wandler/Kv/SortedPages.lean`. About 400 of the 626 lines of `BookingRowsProof.lean` are those of the
+ledger with other names: `isName`, `numberOf`, `pageOf` and the loop that makes the JSON of a list.
 
 Of `LedgerServer.lean` and `wp_New` only the names are those of the ledger.

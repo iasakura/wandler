@@ -196,6 +196,22 @@ theorem _root_.Wandler.StoredApp.wp_GetForUpdate (t : w64) (table key : GoString
   icases Hdb with ⟨#Happ, #Hdb⟩
   iapply kv.wp_GetForUpdate S.app names S.Stores t table key txn $$ [$Hdb $Happ $Ht] HΦ
 
+/-- `List` in a transaction. It returns the rows `seen.getD []`, and the transaction notes `seen`. What follows
+from it is said when the transaction commits (`StoredApp.Commits`): then `seen` is the page that the database has at
+that moment (`KvTxn.current_list`), so also a key that is not in it is not there. -/
+theorem _root_.Wandler.StoredApp.wp_List (t : w64) (table after : GoString) (limit : w64) (txn : KvTxn) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv ∗ S.inDatabase names ∗
+        kvTxn t txn }}
+      (App (App (App (App (Val (@! kv.List')) (Val #t)) (Val #table)) (Val #after)) (Val #limit))
+    {{ (seen : Option (List KvRow)) (rows : GoSlice),
+        RET #rows; ⌜(seen.getD []).length ≤ limit.toNat⌝ ∗
+          rows ↦* (seen.getD []).map KvRow.toGo ∗
+          kvTxn t (txn.list ⟨table, after, limit.toNat⟩ seen) }} := by
+  iintro %Φ ⟨#Hpkg, #Hdb, Ht⟩ HΦ
+  unfold StoredApp.inDatabase
+  icases Hdb with ⟨#Happ, #Hdb⟩
+  iapply kv.wp_List S.app names S.Stores t table after limit txn $$ [$Hpkg $Hdb $Happ $Ht] HΦ
+
 /-- `Do(tries, f)` takes the action of a request at the step at which a transaction that `f` has built commits.
 Each run of `f` begins with `before` and a new transaction. If it returns true, the transaction does the action,
 with some result, and `f` has found out `after result`. If `Do` returns that the transaction has

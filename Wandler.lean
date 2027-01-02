@@ -77,6 +77,7 @@ import Wandler.Examples.GateNodes
 import Wandler.Examples.GuardServer
 import Wandler.Examples.HeraldServer
 import Wandler.Examples.LedgerGuarantees
+import Wandler.Examples.BookingGuarantees
 import Wandler.Examples.ShopOrderProof
 import Wandler.Examples.ShopJobsProof
 import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.shop
