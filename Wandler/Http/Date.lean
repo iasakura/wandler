@@ -64,4 +64,7 @@ def httpDate (now : Nat) : Bytes :=
 /-- The start of the year 10000, as a time. A date has four digits for the year (RFC 9110, 5.6.7). -/
 def endOfDates : Nat := 253402300800
 
+/-- A time as text, for a page: as in the field `Date`. From the year 10000 on it is `[]`. -/
+def dateText (seconds : Nat) : Bytes := if seconds < endOfDates then httpDate seconds else []
+
 end Wandler

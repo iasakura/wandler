@@ -37,11 +37,32 @@ attribute [irreducible] Accounts.ty
 @[reducible] noncomputable def tries [GooseExts] [GoGlobalContext] : val :=
   #(W64 4)
 
+@[reducible] noncomputable def LoggedIn [GooseExts] [GoGlobalContext] : val :=
+  #(W64 200)
+
+@[reducible] noncomputable def LoggedOut [GooseExts] [GoGlobalContext] : val :=
+  #(W64 200)
+
+@[reducible] noncomputable def Registered [GooseExts] [GoGlobalContext] : val :=
+  #(W64 201)
+
+@[reducible] noncomputable def Refused [GooseExts] [GoGlobalContext] : val :=
+  #(W64 403)
+
+@[reducible] noncomputable def Taken [GooseExts] [GoGlobalContext] : val :=
+  #(W64 409)
+
+@[reducible] noncomputable def Unavailable [GooseExts] [GoGlobalContext] : val :=
+  #(W64 503)
+
 noncomputable def New [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/account.New"
 
 noncomputable def Token [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/account.Token"
+
+noncomputable def IsAccount [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/account.IsAccount"
 
 noncomputable def UserOf [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/account.UserOf"
@@ -64,11 +85,8 @@ noncomputable def readSession [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def respond [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/account.respond"
 
-noncomputable def refuse [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler/account.refuse"
-
-noncomputable def unavailable [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler/account.unavailable"
+noncomputable def answer [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/account.answer"
 
 /-- New makes the handlers. A session lasts for lifetime seconds after the login, which must be less than 1 << 63. All
     servers of one database should have the same lifetime.
@@ -79,7 +97,7 @@ noncomputable def unavailable [GooseExts] [GoGlobalContext] : GoString :=
     stop is called when the database cannot say whether a transaction was committed. It must not return: it should end
     the process.
 
-    go: account.go:65:6 -/
+    go: account.go:69:6 -/
 noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "lifetime"
   (Lam "isSecure"
@@ -115,7 +133,7 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
 /-- Token returns the token that came with r, in the field "Authorization: Bearer TOKEN" or else in the cookie "token".
     Without one it returns "", which is the token of no session.
 
-    go: account.go:75:6 -/
+    go: account.go:79:6 -/
 noncomputable def Token.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -177,7 +195,7 @@ noncomputable def Token.impl [GooseExts] [GoGlobalContext] : val :=
 /-- ServeRegister makes an account with the name {user} of the path and the password in the body. It answers 201, 409 if
     somebody has the name, and 400 if it is no name (input.IsName) or the password is shorter than MinPassword.
 
-    go: account.go:86:20 -/
+    go: account.go:90:20 -/
 noncomputable def Accounts.ServeRegister.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -201,12 +219,13 @@ noncomputable def Accounts.ServeRegister.impl [GooseExts] [GoGlobalContext] : va
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "user"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))))
-  (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Accounts.ty) go!"register"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
-  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "user"))
-  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.input.IsName []))) (Val #())) (Var "$a0")))) (Val #true) (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))))
-  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0")))) (App (Val (GoInstruction (Convert go.untypedInt go.uint64))) (Val MinPassword)))))
+  (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "user"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Accounts.ty) go!"Register"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))) (Var "$a0")) (Var "$a1"))))
+  (App (App (App (Val (GoInstruction (FuncResolve answer []))) (Val #())) (Var "$a0")) (Var "$a1")))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "user"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))))
+  (App (App (App (Val (GoInstruction (FuncResolve IsAccount []))) (Val #())) (Var "$a0")) (Var "$a1")))))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
@@ -227,7 +246,7 @@ noncomputable def Accounts.ServeRegister.impl [GooseExts] [GoGlobalContext] : va
     in a cookie, and in the field "Session-Ends" when the session will be over, in seconds since the start of 1970. If the
     password is not right, or nobody has the name, it answers 403.
 
-    go: account.go:98:20 -/
+    go: account.go:102:20 -/
 noncomputable def Accounts.ServeLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -248,11 +267,52 @@ noncomputable def Accounts.ServeLogin.impl [GooseExts] [GoGlobalContext] : val :
   (Let "user" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "user"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Accounts.ty) go!"Login"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Fst (Var "__p")))
+  (Let "$ret1" (Snd (Fst (Var "__p")))
+  (Let "$ret2" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "$r2" (Var "$ret2")
+  (Let "status" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Let "ends" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Let "token" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"Logged in\n"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"Write"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0"))))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"Session-Ends"))
+  (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "ends"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.FormatUint []))) (Val #())) (Var "$a0")))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"AddHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")) (Var "$a1"))))))))
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "user"))
-  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))))
-  (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Accounts.ty) go!"login"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Accounts.ty) go!"SetCookie"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))) (Var "$a0")) (Var "$a1"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val LoggedIn)))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
+  (App (App (App (Val (GoInstruction (FuncResolve answer []))) (Val #())) (Var "$a0")) (Var "$a1"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "status") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "ends") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (App (Val doExecute)
   (Var "$r1")))))
   (App (Val doExecute)
@@ -261,7 +321,7 @@ noncomputable def Accounts.ServeLogin.impl [GooseExts] [GoGlobalContext] : val :
 
 /-- ServeLogout ends the session of the request. It answers 200, and 403 if there is none.
 
-    go: account.go:104:20 -/
+    go: account.go:115:20 -/
 noncomputable def Accounts.ServeLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -274,16 +334,16 @@ noncomputable def Accounts.ServeLogout.impl [GooseExts] [GoGlobalContext] : val 
   (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))
+  (Let "$a1" (Let "$a0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))
   (App (App (Val (GoInstruction (FuncResolve Token []))) (Val #())) (Var "$a0")))
-  (Let "$a2" (Val #false)
-  (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Accounts.ty) go!"logout"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))))))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Accounts.ty) go!"Logout"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))) (Var "$a0")))
+  (App (App (App (Val (GoInstruction (FuncResolve answer []))) (Val #())) (Var "$a0")) (Var "$a1"))))))))))
   (Val #()))))))
 
 /-- ServeLogoutAll ends all sessions of the user who has sent the request. It answers 200, and 403 if it comes without a
     session.
 
-    go: account.go:110:20 -/
+    go: account.go:121:20 -/
 noncomputable def Accounts.ServeLogoutAll.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -296,23 +356,46 @@ noncomputable def Accounts.ServeLogoutAll.impl [GooseExts] [GoGlobalContext] : v
   (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))
+  (Let "$a1" (Let "$a0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))
   (App (App (Val (GoInstruction (FuncResolve Token []))) (Val #())) (Var "$a0")))
-  (Let "$a2" (Val #true)
-  (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Accounts.ty) go!"logout"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))))))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Accounts.ty) go!"LogoutAll"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))) (Var "$a0")))
+  (App (App (App (Val (GoInstruction (FuncResolve answer []))) (Val #())) (Var "$a0")) (Var "$a1"))))))))))
   (Val #()))))))
 
-/-- go: account.go:114:20 -/
-noncomputable def Accounts.register.impl [GooseExts] [GoGlobalContext] : val :=
+/-- IsAccount says whether somebody may register with this name and this password: the name must be one (input.IsName),
+    and the password have at least MinPassword bytes.
+
+    go: account.go:127:6 -/
+noncomputable def IsAccount.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "user"
+  (Lam "password"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "password" (App (Val (GoInstruction (GoAlloc go.string))) (Var "password"))
+  (Let "user" (App (Val (GoInstruction (GoAlloc go.string))) (Var "user"))
+  (Let "$r0" (If (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "user"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.input.IsName []))) (Val #())) (Var "$a0"))) (App (Val (GoInstruction (GoOp GoLe go.uint64))) (Pair (App (Val (GoInstruction (Convert go.untypedInt go.uint64))) (Val MinPassword)) (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "password"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0")))))) (Val #false))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
+
+/-- Register makes an account. IsAccount must be true of the name and the password. It returns Registered, Taken or
+    Unavailable.
+
+    go: account.go:146:20 -/
+noncomputable def Accounts.Register.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
-  (Lam "w"
   (Lam "user"
   (Lam "password"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "a" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Accounts.ty)))) (Var "a"))
   (Let "password" (App (Val (GoInstruction (GoAlloc go.string))) (Var "password"))
   (Let "user" (App (Val (GoInstruction (GoAlloc go.string))) (Var "user"))
-  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
   (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "password"))
   (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.secret.Hash []))) (Val #())) (Var "$a0")))
   (Let "text" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -362,29 +445,28 @@ noncomputable def Accounts.register.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (Let "$a1" (Val #(W64 201))
-  (Let "$a2" (Val #(go!"Registered\n"))
-  (App (App (App (App (Val (GoInstruction (FuncResolve respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
-  (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "isTaken"))
+  (Let "$r0" (Val Registered)
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (Let "$a1" (Val #(W64 409))
-  (Let "$a2" (Val #(go!"Taken\n"))
-  (App (App (App (App (Val (GoInstruction (FuncResolve respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "isTaken"))
+  (Let "$r0" (Val Taken)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))
   (App (Val doExecute)
   (Val #()))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "committed")))
+  (Let "$r0" (Val Unavailable)
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (App (App (Val (GoInstruction (FuncResolve unavailable []))) (Val #())) (Var "$a0")))))
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
@@ -392,20 +474,24 @@ noncomputable def Accounts.register.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "isTaken") (Var "$r0")))))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "text") (Var "$r0"))))))))))))
-  (Val #()))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "text") (Var "$r0")))))))))))
+  (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")))))))
 
-/-- go: account.go:136:20 -/
-noncomputable def Accounts.login.impl [GooseExts] [GoGlobalContext] : val :=
+/-- Login makes a session for the user, if the password is right. It returns the token of the session, when the session
+    will be over, and LoggedIn, or else Refused or Unavailable.
+
+    go: account.go:168:20 -/
+noncomputable def Accounts.Login.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
-  (Lam "w"
   (Lam "user"
   (Lam "password"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Let "$res2" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "a" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Accounts.ty)))) (Var "a"))
   (Let "password" (App (Val (GoInstruction (GoAlloc go.string))) (Var "password"))
   (Let "user" (App (Val (GoInstruction (GoAlloc go.string))) (Var "user"))
-  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
   (Let "$r0" (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.BeginView []))) (Val #())) (Val #()))
   (Let "v" (App (Val (GoInstruction (GoAlloc _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (App (Val (GoInstruction (GoZeroVal _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -533,36 +619,52 @@ noncomputable def Accounts.login.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (Let "$r1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "ends"))
+  (Let "$r2" (Val LoggedIn)
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doExecute)
-  (Let "$a0" (Val #(go!"Logged in\n"))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"Write"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0"))))))
-  (App (Val doExecute)
-  (Let "$a0" (Val #(go!"Session-Ends"))
-  (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "ends"))
-  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.FormatUint []))) (Val #())) (Var "$a0")))
-  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"AddHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")) (Var "$a1"))))))))
-  (App (Val doExecute)
-  (Let "$a0" (Val #(go!"Set-Cookie"))
-  (Let "$a1" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"token=")) (App (Val (GoInstruction (GoLoad go.string))) (Var "token")))) (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Accounts.ty go!"attributes"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))))))
-  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"AddHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")) (Var "$a1"))))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "isIssued")))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (App (App (Val (GoInstruction (FuncResolve refuse []))) (Val #())) (Var "$a0")))))
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "isIssued")))
+  (Let "$r0" (Val #(go!""))
+  (Let "$r1" (Val #(W64 0))
+  (Let "$r2" (Val Refused)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val doExecute)
   (Val #()))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "committed")))
+  (Let "$r0" (Val #(go!""))
+  (Let "$r1" (Val #(W64 0))
+  (Let "$r2" (Val Unavailable)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (App (App (Val (GoInstruction (FuncResolve unavailable []))) (Val #())) (Var "$a0")))))
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
@@ -578,12 +680,20 @@ noncomputable def Accounts.login.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "isRight") (Var "$r0")))))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (App (Val (GoInstruction (MethodResolve _root_.Perennial.github_com.iasakura.wandler.kv.View.ty go!"End"))) (App (Val (GoInstruction (GoLoad _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Var "v"))) (Val #())))
+  (Let "$r0" (Val #(go!""))
+  (Let "$r1" (Val #(W64 0))
+  (Let "$r2" (Val Unavailable)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (App (App (Val (GoInstruction (FuncResolve unavailable []))) (Val #())) (Var "$a0")))))
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
@@ -591,20 +701,77 @@ noncomputable def Accounts.login.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "text") (Var "$r0")))))))))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Pair (Var "v") (Var "$r0"))))))))))))
-  (Val #()))))))
+  (App (Val (GoInstruction (GoStore _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Pair (Var "v") (Var "$r0")))))))))))
+  (Pair (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res1"))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res2"))))))))))
 
-/-- go: account.go:179:20 -/
-noncomputable def Accounts.logout.impl [GooseExts] [GoGlobalContext] : val :=
+/-- SetCookie gives the client the token of a session, which Login has returned.
+
+    go: account.go:207:20 -/
+noncomputable def Accounts.SetCookie.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
   (Lam "token"
+  (Seq (App (Val exceptionDo)
+  (Let "a" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Accounts.ty)))) (Var "a"))
+  (Let "token" (App (Val (GoInstruction (GoAlloc go.string))) (Var "token"))
+  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"Set-Cookie"))
+  (Let "$a1" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"token=")) (App (Val (GoInstruction (GoLoad go.string))) (Var "token")))) (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Accounts.ty go!"attributes"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))))))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"AddHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")) (Var "$a1")))))))))
+  (Val #())))))
+
+/-- Logout ends the session with this token. It returns LoggedOut, Refused or Unavailable.
+
+    go: account.go:212:20 -/
+noncomputable def Accounts.Logout.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "a"
+  (Lam "token"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "a" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Accounts.ty)))) (Var "a"))
+  (Let "token" (App (Val (GoInstruction (GoAlloc go.string))) (Var "token"))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (Let "$a1" (Val #false)
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Accounts.ty) go!"logout"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))) (Var "$a0")) (Var "$a1"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0"))))))
+
+/-- LogoutAll ends all sessions of the user who has the session with this token. It returns LoggedOut, Refused or
+    Unavailable.
+
+    go: account.go:218:20 -/
+noncomputable def Accounts.LogoutAll.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "a"
+  (Lam "token"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "a" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Accounts.ty)))) (Var "a"))
+  (Let "token" (App (Val (GoInstruction (GoAlloc go.string))) (Var "token"))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
+  (Let "$a1" (Val #true)
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Accounts.ty) go!"logout"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))) (Var "$a0")) (Var "$a1"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0"))))))
+
+/-- go: account.go:222:20 -/
+noncomputable def Accounts.logout.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "a"
+  (Lam "token"
   (Lam "isAll"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "a" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Accounts.ty)))) (Var "a"))
   (Let "isAll" (App (Val (GoInstruction (GoAlloc go.bool))) (Var "isAll"))
   (Let "token" (App (Val (GoInstruction (GoAlloc go.string))) (Var "token"))
-  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
   (Let "$r0" (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.clock.Unix []))) (Val #())) (Val #()))
   (Let "now" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -702,25 +869,28 @@ noncomputable def Accounts.logout.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doExecute)
-  (Let "$a0" (Val #(go!"Logged out\n"))
-  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"Write"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0"))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "found")))
+  (Let "$r0" (Val LoggedOut)
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (App (App (Val (GoInstruction (FuncResolve refuse []))) (Val #())) (Var "$a0")))))
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "found")))
+  (Let "$r0" (Val Refused)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))
   (App (Val doExecute)
   (Val #()))))))
   (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "committed")))
+  (Let "$r0" (Val Unavailable)
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (App (App (Val (GoInstruction (FuncResolve unavailable []))) (Val #())) (Var "$a0")))))
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0"))))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
@@ -728,8 +898,8 @@ noncomputable def Accounts.logout.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "found") (Var "$r0")))))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "now") (Var "$r0"))))))))))))
-  (Val #()))))))
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "now") (Var "$r0")))))))))))
+  (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")))))))
 
 /-- UserOf returns, in the transaction t, the user who has the session token at the time now, which should be from
     clock.Unix. It returns false if there is none.
@@ -737,7 +907,7 @@ noncomputable def Accounts.logout.impl [GooseExts] [GoGlobalContext] : val :=
     If the session is over, UserOf ends it: from the commit of t on it is over for every server, whatever their clocks
     show. So a transaction that finds no user should be committed too.
 
-    go: account.go:215:6 -/
+    go: account.go:256:6 -/
 noncomputable def UserOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -860,7 +1030,7 @@ noncomputable def UserOf.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- UserIn is UserOf in a View. So it cannot end a session that is over.
 
-    go: account.go:233:6 -/
+    go: account.go:274:6 -/
 noncomputable def UserIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam "token"
@@ -969,7 +1139,7 @@ noncomputable def UserIn.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- generationOf returns, in the transaction t, how many times the user has ended all sessions.
 
-    go: account.go:247:6 -/
+    go: account.go:288:6 -/
 noncomputable def generationOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "user"
@@ -1003,7 +1173,7 @@ noncomputable def generationOf.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- numberOf returns the number that text is, or 0 if it is none.
 
-    go: account.go:253:6 -/
+    go: account.go:294:6 -/
 noncomputable def numberOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "text"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -1044,7 +1214,7 @@ noncomputable def numberOf.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- sessionRow returns "ENDS GENERATION NAME".
 
-    go: account.go:262:6 -/
+    go: account.go:303:6 -/
 noncomputable def sessionRow.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "ends"
   (Lam "generation"
@@ -1066,7 +1236,7 @@ noncomputable def sessionRow.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readSession reads what sessionRow has written. For another text, such as "", it returns false.
 
-    go: account.go:267:6 -/
+    go: account.go:308:6 -/
 noncomputable def readSession.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "row"
   (Let "user" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1187,7 +1357,7 @@ noncomputable def readSession.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "first") (Var "$r0")))))))))))))))))
   (Pair (Pair (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res1"))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res2"))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res3")))))))))))))
 
-/-- go: account.go:279:6 -/
+/-- go: account.go:320:6 -/
 noncomputable def respond.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "status"
@@ -1205,29 +1375,69 @@ noncomputable def respond.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))))))
   (Val #())))))
 
-/-- go: account.go:284:6 -/
-noncomputable def refuse.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "w"
-  (Seq (App (Val exceptionDo)
-  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (Let "$a1" (Val #(W64 403))
-  (Let "$a2" (Val #(go!"Forbidden\n"))
-  (App (App (App (App (Val (GoInstruction (FuncResolve respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
-  (Val #())))
+/-- answer says what a status of Register, Login or Logout means.
 
-/-- go: account.go:288:6 -/
-noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
+    go: account.go:326:6 -/
+noncomputable def answer.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
+  (Lam "status"
   (Seq (App (Val exceptionDo)
+  (Let "status" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "status"))
   (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (Let "$a1" (Val #(W64 503))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
   (Let "$a2" (Val #(go!"Service Unavailable\n"))
   (App (App (App (App (Val (GoInstruction (FuncResolve respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
-  (Val #())))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val Taken))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
+  (Let "$a2" (Val #(go!"Taken\n"))
+  (App (App (App (App (Val (GoInstruction (FuncResolve respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val Refused))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
+  (Let "$a2" (Val #(go!"Forbidden\n"))
+  (App (App (App (App (Val (GoInstruction (FuncResolve respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val Registered))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
+  (Let "$a2" (Val #(go!"Registered\n"))
+  (App (App (App (App (Val (GoInstruction (FuncResolve respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status")) (Val LoggedOut))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
+  (Let "$a2" (Val #(go!"Logged out\n"))
+  (App (App (App (App (Val (GoInstruction (FuncResolve respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))
+  (App (Val doExecute)
+  (Val #())))))))
+  (Val #()))))
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.account where
   pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.clock, pkg_id.github_com.iasakura.wandler.input, pkg_id.github_com.iasakura.wandler.kv, pkg_id.github_com.iasakura.wandler.kv.retry, pkg_id.github_com.iasakura.wandler.secret]
@@ -1288,14 +1498,17 @@ class Accounts.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [G
   get_stop : ∀ (x : Accounts), go.IsGoStepPureDetTagged under (StructFieldGet Accounts.underlying go!"stop") #x (Val #(x.stop'))
   set_stop : ∀ (x : Accounts) (y : GoFunc), go.IsGoStepPureDetTagged under (StructFieldSet Accounts.underlying go!"stop") (PairV #x #y) (Val #(({ x with stop' := y } : Accounts)))
   method_set : go.MethodSetIs Accounts.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Accounts.ty) [(go!"ServeLogin", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"ServeLogout", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"ServeLogoutAll", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"ServeRegister", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/account.login", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string] false []))), (go!"github.com/iasakura/wandler/account.logout", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.bool] false []))), (go!"github.com/iasakura/wandler/account.register", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string] false [])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Accounts.ty) [(go!"Login", (some (go.signature.Signature [go.string, go.string] false [go.string, go.uint64, go.uint64]))), (go!"Logout", (some (go.signature.Signature [go.string] false [go.uint64]))), (go!"LogoutAll", (some (go.signature.Signature [go.string] false [go.uint64]))), (go!"Register", (some (go.signature.Signature [go.string, go.string] false [go.uint64]))), (go!"ServeLogin", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"ServeLogout", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"ServeLogoutAll", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"ServeRegister", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"SetCookie", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string] false []))), (go!"github.com/iasakura/wandler/account.logout", (some (go.signature.Signature [go.string, go.bool] false [go.uint64])))]
+  ptr_Login_unfold : MethodUnfold (go.GoType.PointerType Accounts.ty) go!"Login" Accounts.Login.impl
+  ptr_Logout_unfold : MethodUnfold (go.GoType.PointerType Accounts.ty) go!"Logout" Accounts.Logout.impl
+  ptr_LogoutAll_unfold : MethodUnfold (go.GoType.PointerType Accounts.ty) go!"LogoutAll" Accounts.LogoutAll.impl
+  ptr_Register_unfold : MethodUnfold (go.GoType.PointerType Accounts.ty) go!"Register" Accounts.Register.impl
   ptr_ServeLogin_unfold : MethodUnfold (go.GoType.PointerType Accounts.ty) go!"ServeLogin" Accounts.ServeLogin.impl
   ptr_ServeLogout_unfold : MethodUnfold (go.GoType.PointerType Accounts.ty) go!"ServeLogout" Accounts.ServeLogout.impl
   ptr_ServeLogoutAll_unfold : MethodUnfold (go.GoType.PointerType Accounts.ty) go!"ServeLogoutAll" Accounts.ServeLogoutAll.impl
   ptr_ServeRegister_unfold : MethodUnfold (go.GoType.PointerType Accounts.ty) go!"ServeRegister" Accounts.ServeRegister.impl
-  ptr_login_unfold : MethodUnfold (go.GoType.PointerType Accounts.ty) go!"login" Accounts.login.impl
+  ptr_SetCookie_unfold : MethodUnfold (go.GoType.PointerType Accounts.ty) go!"SetCookie" Accounts.SetCookie.impl
   ptr_logout_unfold : MethodUnfold (go.GoType.PointerType Accounts.ty) go!"logout" Accounts.logout.impl
-  ptr_register_unfold : MethodUnfold (go.GoType.PointerType Accounts.ty) go!"register" Accounts.register.impl
 
 attribute [instance] Accounts.TypeAssumptions.type_repr
   Accounts.TypeAssumptions.underlying
@@ -1307,18 +1520,22 @@ attribute [instance] Accounts.TypeAssumptions.type_repr
   Accounts.TypeAssumptions.set_stop
   Accounts.TypeAssumptions.method_set
   Accounts.TypeAssumptions.ptr_method_set
+  Accounts.TypeAssumptions.ptr_Login_unfold
+  Accounts.TypeAssumptions.ptr_Logout_unfold
+  Accounts.TypeAssumptions.ptr_LogoutAll_unfold
+  Accounts.TypeAssumptions.ptr_Register_unfold
   Accounts.TypeAssumptions.ptr_ServeLogin_unfold
   Accounts.TypeAssumptions.ptr_ServeLogout_unfold
   Accounts.TypeAssumptions.ptr_ServeLogoutAll_unfold
   Accounts.TypeAssumptions.ptr_ServeRegister_unfold
-  Accounts.TypeAssumptions.ptr_login_unfold
+  Accounts.TypeAssumptions.ptr_SetCookie_unfold
   Accounts.TypeAssumptions.ptr_logout_unfold
-  Accounts.TypeAssumptions.ptr_register_unfold
 
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   Accounts_instance : Accounts.TypeAssumptions
   New_unfold : FuncUnfold New [] New.impl
   Token_unfold : FuncUnfold Token [] Token.impl
+  IsAccount_unfold : FuncUnfold IsAccount [] IsAccount.impl
   UserOf_unfold : FuncUnfold UserOf [] UserOf.impl
   UserIn_unfold : FuncUnfold UserIn [] UserIn.impl
   generationOf_unfold : FuncUnfold generationOf [] generationOf.impl
@@ -1326,8 +1543,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   sessionRow_unfold : FuncUnfold sessionRow [] sessionRow.impl
   readSession_unfold : FuncUnfold readSession [] readSession.impl
   respond_unfold : FuncUnfold respond [] respond.impl
-  refuse_unfold : FuncUnfold refuse [] refuse.impl
-  unavailable_unfold : FuncUnfold unavailable [] unavailable.impl
+  answer_unfold : FuncUnfold answer [] answer.impl
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
   import_clock_Assumption : _root_.Perennial.github_com.iasakura.wandler.clock.Assumptions
   import_input_Assumption : _root_.Perennial.github_com.iasakura.wandler.input.Assumptions
@@ -1338,6 +1554,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
 attribute [instance] Assumptions.Accounts_instance
   Assumptions.New_unfold
   Assumptions.Token_unfold
+  Assumptions.IsAccount_unfold
   Assumptions.UserOf_unfold
   Assumptions.UserIn_unfold
   Assumptions.generationOf_unfold
@@ -1345,8 +1562,7 @@ attribute [instance] Assumptions.Accounts_instance
   Assumptions.sessionRow_unfold
   Assumptions.readSession_unfold
   Assumptions.respond_unfold
-  Assumptions.refuse_unfold
-  Assumptions.unavailable_unfold
+  Assumptions.answer_unfold
   Assumptions.import_wandler_Assumption
   Assumptions.import_clock_Assumption
   Assumptions.import_input_Assumption

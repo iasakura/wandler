@@ -25,8 +25,8 @@ func TestHTTPDate(t *testing.T) {
 		times = append(times, uint64(rng.Int63n(int64(endOfDates))))
 	}
 	for _, now := range times {
-		if got, want := httpDate(now), time.Unix(int64(now), 0).UTC().Format(http.TimeFormat); got != want {
-			t.Fatalf("httpDate(%d) = %q, not %q", now, got, want)
+		if got, want := FormatDate(now), time.Unix(int64(now), 0).UTC().Format(http.TimeFormat); got != want {
+			t.Fatalf("FormatDate(%d) = %q, not %q", now, got, want)
 		}
 	}
 }
@@ -37,6 +37,9 @@ func TestNoDate(t *testing.T) {
 	for _, now := range []uint64{endOfDates, uint64(beforeDates), 1 << 63} {
 		if got := dateLine(now); got != "" {
 			t.Errorf("dateLine(%d) = %q", now, got)
+		}
+		if got := FormatDate(now); got != "" {
+			t.Errorf("FormatDate(%d) = %q", now, got)
 		}
 	}
 }

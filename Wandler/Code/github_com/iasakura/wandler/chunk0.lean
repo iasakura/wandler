@@ -345,6 +345,9 @@ noncomputable def unixTime [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def dateLine [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.dateLine"
 
+noncomputable def FormatDate [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.FormatDate"
+
 noncomputable def httpDate [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.httpDate"
 
