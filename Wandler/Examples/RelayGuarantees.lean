@@ -2,8 +2,9 @@
 # What the application of examples/relay guarantees
 
 The relay takes items from clients (`PUT /items/NAME`), keeps them in a database, and delivers each to another
-server: `POST /items/NAME` at the address `target`, with the value as the body. A client can ask whether an
-item is delivered (`GET /items/NAME`).
+server: `POST /items/NAME` at the address `target`, with the value as the body. A process that starts delivers
+the items that are not noted as delivered again. A client can ask whether an item is delivered
+(`GET /items/NAME`).
 
 The theorems here are about every execution of any number of processes that run `cmd/relay` and use one
 database (`ServiceExecution`, `Wandler/Service/Machine.lean`), while each process may crash and start again at
@@ -22,7 +23,8 @@ was sent, and what was received. The words of the theorems are in `Wandler/Examp
   if they have the same name.
 * `delivered_means_taken`: if a client was told that an item is delivered, then an item with this name was
   sent whole to `target`, and the answer to it is a response with the status 200.
-* `safe`: no thread of any process has panicked, and none is stuck. This includes the threads of deliveries.
+* `safe`: no thread of any process has panicked, and none is stuck. This includes the threads of deliveries,
+  and the thread that goes through the items when a process starts.
 
 What they do not say:
 

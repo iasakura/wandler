@@ -36,6 +36,9 @@ attribute [irreducible] server.ty
 @[reducible] noncomputable def seconds [GooseExts] [GoGlobalContext] : val :=
   #(W64 10)
 
+@[reducible] noncomputable def atOnce [GooseExts] [GoGlobalContext] : val :=
+  #(W64 1000)
+
 noncomputable def New [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/examples/relay.New"
 
@@ -75,6 +78,12 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (CompositeLiteral server.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"stop")) (ElementExpression (go.GoType.FunctionType (go.signature.Signature [] false [])) (Var "$v0"))), (KeyedElement (some (KeyField go!"health")) (ElementExpression (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty) (Var "$v1"))), (KeyedElement (some (KeyField go!"target")) (ElementExpression go.string (Var "$v2")))]))))))
   (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType server.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType server.ty)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$go" (Lam BAnon
+  (Seq (App (Val exceptionDo)
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"resume"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Val #()))))
+  (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.NewMux []))) (Val #())) (Val #()))
   (Let "m" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -105,10 +114,13 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Pair (Var "m") (Var "$r0")))))))))
   (App (Val doExecute)
+  (Fork
+  (App (Var "$go") (Val #()))))))))
+  (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType server.ty)))) (Pair (Var "s") (Var "$r0")))))))))))
   (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Var "$res0")))))))
 
-/-- go: relay.go:50:18 -/
+/-- go: relay.go:53:18 -/
 noncomputable def server.servePut.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -167,7 +179,7 @@ noncomputable def server.servePut.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "name") (Var "$r0"))))))))))))))))
   (Val #()))))))
 
-/-- go: relay.go:60:18 -/
+/-- go: relay.go:63:18 -/
 noncomputable def server.serveGet.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -198,7 +210,7 @@ noncomputable def server.serveGet.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "name") (Var "$r0"))))))))))))))))
   (Val #()))))))
 
-/-- go: relay.go:65:18 -/
+/-- go: relay.go:68:18 -/
 noncomputable def server.serveHealth.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -217,7 +229,7 @@ noncomputable def server.serveHealth.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readValue returns the value that the body of r has. Other members of the body are ignored.
 
-    go: relay.go:70:6 -/
+    go: relay.go:73:6 -/
 noncomputable def readValue.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -268,7 +280,7 @@ noncomputable def readValue.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore _root_.Perennial.github_com.iasakura.wandler.json.Value.ty))) (Pair (Var "body") (Var "$r0"))))))))))))))
   (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))
 
-/-- go: relay.go:78:6 -/
+/-- go: relay.go:81:6 -/
 noncomputable def respondValue.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "status"
@@ -288,7 +300,7 @@ noncomputable def respondValue.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.Respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))))
   (Val #())))))
 
-/-- go: relay.go:82:6 -/
+/-- go: relay.go:85:6 -/
 noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -302,7 +314,7 @@ noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- put takes the value as the item with the name, unless the name has another value, and begins to deliver it.
 
-    go: relay.go:93:18 -/
+    go: relay.go:99:18 -/
 noncomputable def server.put.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -418,7 +430,7 @@ noncomputable def server.put.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- get answers with how far the item with the name is.
 
-    go: relay.go:120:6 -/
+    go: relay.go:126:6 -/
 noncomputable def get.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "name"
@@ -499,10 +511,74 @@ noncomputable def get.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Pair (Var "v") (Var "$r0"))))))))))
   (Val #()))))
 
-/-- deliver hands the item with the name to the other server, and notes that it is delivered if that server answers
-    200. No request waits for it.
+/-- resume delivers the items that are there and are not noted as delivered, such as those whose delivery an earlier
+    run of the process did not finish. It returns when it has been through all of them, or soon after health.Stop.
 
-    go: relay.go:141:18 -/
+    go: relay.go:147:18 -/
+noncomputable def server.resume.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "s"
+  (Lam BAnon
+  (Seq (App (Val exceptionDo)
+  (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType server.ty)))) (Var "s"))
+  (Let "$r0" (Val #(go!""))
+  (Let "after" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (App (Val doFor) (Lam BAnon
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty) go!"Serving"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (App (Val (GoInstruction (StructFieldRef server.ty go!"health"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))))) (Val #())))) (Lam BAnon
+  (Let "$r0" (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.Begin []))) (Val #())) (Val #()))
+  (Let "t" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
+  (Let "$a1" (Val #(go!"items"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "after"))
+  (Let "$a3" (Val atOnce)
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.List' []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))
+  (Let "rows" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty go!"Key"))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows")) (App (Val (GoInstruction (GoOp GoSub go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)]))) (Val #())) (Var "$a0"))) (Val #(W64 1))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "after") (Var "$r0")))))))
+  (Let "$range" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows"))
+  (Let "row" (App (Val (GoInstruction (GoAlloc _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (App (Val (GoInstruction (GoZeroVal _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (Val #())))
+  (App (App (Val (slice.forRange _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)) (Var "$range"))
+  (Lam "$key"
+  (Lam "$value"
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty go!"Key"))) (Var "row")))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType server.ty) go!"deliver"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))) (Var "$a0"))))))
+  (App (Val doExecute)
+  (Var "$key")))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty))) (Pair (Var "row") (Var "$value")))))))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Var "rows"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)]))) (Val #())) (Var "$a0"))) (Val #(W64 0)))))
+  (App (Val doReturn)
+  (Val #()))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.Abort []))) (Val #())) (Var "$a0")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.kv.Row.ty)))) (Pair (Var "rows") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "t") (Var "$r0")))))))))
+  (Lam BAnon
+  (Val #())))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "after") (Var "$r0")))))))))
+  (Val #()))))
+
+/-- deliver hands the item with the name to the other server, unless it is noted as delivered, and notes that it is
+    delivered if that server answers 200. No request waits for it.
+
+    go: relay.go:167:18 -/
 noncomputable def server.deliver.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "name"
@@ -530,9 +606,21 @@ noncomputable def server.deliver.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "stored" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
+  (Let "$a1" (Val #(go!"delivered"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "name"))
+  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.Get []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "delivered" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "stored"))
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))
+  (Let "$r0" (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "delivered")))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
@@ -540,6 +628,19 @@ noncomputable def server.deliver.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "value") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "delivered") (Var "$r1")))))))
+  (App (Val doExecute)
+  (Var "$r0")))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
+  (Let "$r0" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r1")))))))
   (App (Val doExecute)
@@ -615,7 +716,7 @@ noncomputable def server.deliver.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- question is the request that delivers the item.
 
-    go: relay.go:165:6 -/
+    go: relay.go:195:6 -/
 noncomputable def question.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "value"
@@ -690,9 +791,10 @@ class server.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   get_target : ∀ (x : server), go.IsGoStepPureDetTagged under (StructFieldGet server.underlying go!"target") #x (Val #(x.target'))
   set_target : ∀ (x : server) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet server.underlying go!"target") (PairV #x #y) (Val #(({ x with target' := y } : server)))
   method_set : go.MethodSetIs server.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType server.ty) [(go!"github.com/iasakura/wandler/examples/relay.deliver", (some (go.signature.Signature [go.string] false []))), (go!"github.com/iasakura/wandler/examples/relay.put", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string] false []))), (go!"github.com/iasakura/wandler/examples/relay.serveGet", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/relay.serveHealth", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/relay.servePut", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false [])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType server.ty) [(go!"github.com/iasakura/wandler/examples/relay.deliver", (some (go.signature.Signature [go.string] false []))), (go!"github.com/iasakura/wandler/examples/relay.put", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string] false []))), (go!"github.com/iasakura/wandler/examples/relay.resume", (some (go.signature.Signature [] false []))), (go!"github.com/iasakura/wandler/examples/relay.serveGet", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/relay.serveHealth", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/relay.servePut", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false [])))]
   ptr_deliver_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"deliver" server.deliver.impl
   ptr_put_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"put" server.put.impl
+  ptr_resume_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"resume" server.resume.impl
   ptr_serveGet_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveGet" server.serveGet.impl
   ptr_serveHealth_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"serveHealth" server.serveHealth.impl
   ptr_servePut_unfold : MethodUnfold (go.GoType.PointerType server.ty) go!"servePut" server.servePut.impl
@@ -709,6 +811,7 @@ attribute [instance] server.TypeAssumptions.type_repr
   server.TypeAssumptions.ptr_method_set
   server.TypeAssumptions.ptr_deliver_unfold
   server.TypeAssumptions.ptr_put_unfold
+  server.TypeAssumptions.ptr_resume_unfold
   server.TypeAssumptions.ptr_serveGet_unfold
   server.TypeAssumptions.ptr_serveHealth_unfold
   server.TypeAssumptions.ptr_servePut_unfold

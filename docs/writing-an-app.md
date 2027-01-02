@@ -648,12 +648,15 @@ func (s *server) deliver(name string) {
 ```
 
 * A job is a function that is started with `go`. It uses the database only in transactions, as a handler does.
+* `New` starts `s.resume()` in a thread: it lists the items, page by page, and calls `deliver` for each. So a process that starts
+  again goes on with the deliveries that were not finished. It reads with `kv.Begin`, `kv.List` and `kv.Abort`: what it reads is
+  only a hint, because `deliver` reads the item again in its own transaction.
 * `wandler.Ask` returns `false` if there is no answer: no connection, no response in `Seconds` seconds, or one that is too long.
   The code has to go on without an answer, and the model has to allow that.
 * `main` reads the settings before it makes the handler: `target := settings.Get("target")`. `kv/serve.Run` reads the flags of the
   command line itself, so give such a setting in the environment (`TARGET=other:8081 relay`), not as a flag.
-* Nothing starts a job again after the process has stopped. In the relay, a client that sends its `PUT` again starts another
-  delivery.
+* Nothing starts a job again by itself after the process has stopped: the program has to do it when it starts, as `resume` does.
+  In the relay, a client that sends its `PUT` again starts another delivery too.
 
 ### In the model (step 4)
 
@@ -743,11 +746,13 @@ request and for a job:
 | `wandler.Ask(address, request, config)` | `S.wp_Ask` | `.askHttp address question next` | `next (some response)` with the response, or `next none` |
 | an action that changes nothing, such as the answer to `GET /health` | `S.take` | `.act action next` | `next result` |
 | `go func() { job }()` | `wp_fork`, then `S.works_any` with the `S.Works` of the job | | |
+| `kv.Begin()`, `kv.List(t, …)`, `kv.Abort(t)`: reading without an action, for hints | `kv.wp_Begin`, `S.wp_List`, `kv.wp_Abort` | | |
 | the end of a handler | `service_answer S valid` | `.respond response` | |
 | `clock.Unix()`, `observe.Event(name)`, `secret.NewToken()` | `clock.wp_Unix`, `observe.wp_Event`, `secret.wp_NewToken` | the same | the same |
 
 The proof of `deliver` in `Wandler/Examples/RelayProof.lean` (`wp_deliver`) has these in the order of the Go code: `S.wp_DoOrStop`,
-`S.wp_Ask`, `S.wp_DoOrStop`. The handler of `PUT` (`wp_put`) ends with `wp_fork` and `S.works_any`.
+`S.wp_Ask`, `S.wp_DoOrStop`. The handler of `PUT` (`wp_put`) ends with `wp_fork` and `S.works_any`. `wp_resume` has the loop over
+the rows of a page, with `S.works_any` for each.
 
 The proofs need `[HasExt dialExt]` beside `[HasExt tcpExt]` and `[HasExt kvExt]`, and the proof of `main` needs
 `[HasExt settingsExt]` if it reads settings.
@@ -784,7 +789,8 @@ attribute [local instance] serviceExts serviceExtsSemantics serviceExtsInterp se
 
 ### What you do not get
 
-* No theorem says that a job ends, or that it is started again after the process has stopped. "At least once" is no theorem.
+* No theorem says that a job ends, or that it is started again after the process has stopped. "At least once" is no theorem:
+  `resume` is proved to do nothing wrong, and not to deliver everything.
 * A job that has asked another server and then stops leaves a call without an answer in the model. So what was sent may be sent
   again by another job: the other server has to take the same request twice.
 * The model has no time: no theorem compares two dates, or says that `Seconds` is kept.
@@ -841,27 +847,28 @@ have about 20 lines each. The script writes the first copy of these.
 
 The relay was made with `scripts/new-app.sh relay` and then changed to use `ServiceApp`, when `Wandler/App/Service.lean`,
 `ServiceNodes.lean` and `JobsSound.lean` were new (839 lines, now in the library). It has two tables, a job that asks another
-server, and a setting:
+server, a thread that starts this job for the items that are left, and a setting:
 
 | Part | Relay | Starter |
 |---|---|---|
-| Go: handlers, tests, program | 167, 116, 42 | 113, 59, 29 |
+| Go: handlers, tests, program | 197, 123, 42 | 113, 59, 29 |
 | the model, without proofs | 160 | 114 |
 | theorems for clients and about the other server, with their explanations (`…Guarantees.lean`) | 107 | 56 |
 | proofs about the model (`…Facts.lean`, `…History.lean`) | 483 | 168 |
 | proofs about the database (`…Stores.lean`) | 119 | 66 |
-| proofs about the handlers and the job (`…Proof.lean`) | 604 | 380 |
+| proofs about the handlers and the jobs (`…Proof.lean`) | 716 | 380 |
 | `main` and the executions (`…Server.lean`) | 93 | 66 |
-| all of Lean | 1566 | 850 |
+| all of Lean | 1678 | 850 |
 
-Of the 1382 lines of Lean that are not empty, 413 are the same as in the starter after the names are changed. What the job, the
+Of the 1493 lines of Lean that are not empty, 413 are the same as in the starter after the names are changed. What the job, the
 question to the other server and the setting took:
 
 | For | Lines |
 |---|---|
 | the job in the model (`deliver`) | 8 |
-| the job in Go, with its two transactions and the question (`wp_deliver`, `wp_question`) | 113, of which one `wp_apply` for `wandler.Ask` |
+| the job in Go, with its two transactions and the question (`wp_deliver`, `wp_question`) | 126, of which one `wp_apply` for `wandler.Ask` |
 | the start of the job in the handler (`wp_fork`, `works_any`) | 9 |
+| the thread that goes through the items when a process starts (`wp_resume`, and its start in `wp_New`) | 96 |
 | the setting: `targetOf`, `configured`, and the lines of `wp_main` that read it | 13 |
 | every execution: `runs`, and one line in each theorem | 7, and 1 each |
 | what holds at every moment of a model with a job (`Good`, `Ok`, `Later`, and their proofs up to `App.Run.good`) | 230 |

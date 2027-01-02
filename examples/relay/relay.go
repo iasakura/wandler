@@ -7,8 +7,8 @@
 //
 // A name is 1 to 64 letters, digits, "-" and "_". A value is any text. To deliver an item is to send the request
 // POST /items/NAME with the value as its body to the other server. The item is delivered when that server has
-// answered 200. Until then, each PUT with the same value begins another delivery, so the other server may get an
-// item more than once. Errors are {"error": MESSAGE}: 400 for a request that is not as above, 404 if there is no
+// answered 200. Until then, each PUT with the same value begins another delivery, and so does each start of a
+// server, for all items that are not delivered. So the other server may get an item more than once. Errors are {"error": MESSAGE}: 400 for a request that is not as above, 404 if there is no
 // such item, 409 for a PUT whose name has another value already, and 503 if the database has failed.
 //
 // There are no users: whoever reaches the server may put and get everything.
@@ -40,6 +40,9 @@ type server struct {
 // process. health answers GET /health. Package kv/serve has both.
 func New(target string, stop func(), health *wandler.Health) *wandler.Mux {
 	s := &server{stop: stop, health: health, target: target}
+	go func() {
+		s.resume()
+	}()
 	m := wandler.NewMux()
 	m.Handle("PUT", "/items/{name}", s.servePut)
 	m.Handle("GET", "/items/{name}", s.serveGet)
@@ -89,6 +92,9 @@ const tries uint64 = 4
 // seconds is how long a delivery waits for the whole response of the other server.
 const seconds uint64 = 10
 
+// atOnce is how many items resume reads at a time.
+const atOnce uint64 = 1000
+
 // put takes the value as the item with the name, unless the name has another value, and begins to deliver it.
 func (s *server) put(w *wandler.ResponseWriter, name string, value string) {
 	same := true
@@ -136,14 +142,38 @@ func get(w *wandler.ResponseWriter, name string) {
 	respondValue(w, 200, "pending")
 }
 
-// deliver hands the item with the name to the other server, and notes that it is delivered if that server answers
-// 200. No request waits for it.
+// resume delivers the items that are there and are not noted as delivered, such as those whose delivery an earlier
+// run of the process did not finish. It returns when it has been through all of them, or soon after health.Stop.
+func (s *server) resume() {
+	after := ""
+	for s.health.Serving() {
+		// The rows are only hints: deliver reads the item again. So this transaction need not commit. It writes
+		// nothing, so that nobody waits for it.
+		t := kv.Begin()
+		rows := kv.List(t, "items", after, atOnce)
+		kv.Abort(t)
+		if len(rows) == 0 {
+			return
+		}
+		for _, row := range rows {
+			s.deliver(row.Key)
+		}
+		after = rows[len(rows)-1].Key
+	}
+}
+
+// deliver hands the item with the name to the other server, unless it is noted as delivered, and notes that it is
+// delivered if that server answers 200. No request waits for it.
 func (s *server) deliver(name string) {
 	value := ""
 	found := retry.DoOrStop(tries, s.stop, func(t uint64) bool {
 		stored, ok := kv.Get(t, "items", name)
+		if !ok {
+			return false
+		}
+		_, delivered := kv.Get(t, "delivered", name)
 		value = stored
-		return ok
+		return !delivered
 	})
 	if !found {
 		return

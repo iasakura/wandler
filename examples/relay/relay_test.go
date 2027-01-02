@@ -34,6 +34,12 @@ func TestRelay(t *testing.T) {
 	defer target.Close()
 
 	kv.Use(store.NewMemory())
+	// An item that an earlier run of the server took, and did not deliver.
+	early := kv.Begin()
+	kv.Put(early, "items", "early", "kept")
+	if state := kv.Commit(early); state != kv.Committed {
+		t.Fatalf("the first commit: %v", state)
+	}
 	health := wandler.NewHealth()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -79,6 +85,7 @@ func TestRelay(t *testing.T) {
 		t.Errorf("GET %s did not become %s", path, answer)
 	}
 	const wrong = `{"error":"the body must be a JSON object with a text as value, and the name letters and digits"}`
+	until("/items/early", `{"value":"delivered"}`)
 	check("GET", "/items/a", "", 404, `{"error":"there is no such item"}`)
 	check("PUT", "/items/a", `{"value": "red"}`, 202, `{"value":"accepted"}`)
 	until("/items/a", `{"value":"delivered"}`)
@@ -105,7 +112,7 @@ func TestRelay(t *testing.T) {
 			t.Errorf("the other server got %q for a", body)
 		}
 	}
-	if len(got["POST /items/a"]) == 0 || len(got["POST /items/late"]) < 2 {
+	if len(got["POST /items/a"]) != 1 || len(got["POST /items/late"]) < 2 || len(got["POST /items/early"]) != 1 {
 		t.Errorf("the other server got %v", got)
 	}
 	mu.Unlock()
