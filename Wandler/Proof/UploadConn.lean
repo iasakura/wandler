@@ -4,7 +4,8 @@ they do with `uploadInvAt`.
 
 To requests that are complete such a server answers as any other. `Http1Conn.ofUpload` says so: it
 gives the invariant to all that is proved for an `Http1Conn`. `wp_WriteParts_early` is for a request
-that is not complete.
+that is not complete. `Http1Uploads` is what the proofs need of both, so that they are also about a
+server on whose other connections the clients speak HTTP/2 (`ServeAllUploads`).
 -/
 module
 
@@ -279,6 +280,39 @@ theorem wp_WriteParts_early (c : w64) (rs buf ss : Bytes) (head body tail : GoSt
       iapply HΦ; itrivial
     · iintro %rest -
       iapply HΦ; itrivial
+
+/-- What a server that reads bodies while they arrive needs of a connection of HTTP/1.1: what every
+server needs, and what it may do when it has answered before the request was complete. -/
+structure Http1Uploads (limits : Limits) (C : UploadContract GF) extends
+    Http1Conn limits C.toStream where
+  /-- `wp_WriteParts_early` -/
+  early : ∀ (c : w64) (rs buf ss : Bytes) (head body tail : GoString) (n : Nat)
+      (told : Bool) (r seen : Wandler.Request) (v : Response),
+    SentForUploads limits rs buf ss n told → afterMessages limits rs = buf →
+    (requests limits rs).length = n → arriving limits buf = some r →
+    seen.Begins r → Renders (questionOf (.ok r)) v (head ++ body ++ tail) →
+    {{ inv ∗ own c rs ss ∗ C.early ⟨tcpConn GF c, n⟩ seen v }}
+      (App (App (App (App (Val (@! tcp.WriteParts)) (Val #c)) (Val #head)) (Val #body)) (Val #tail))
+    {{ (ok : Bool), RET #ok; True }}
+  /-- `upload_decided`: the request is complete, and the response was decided before. -/
+  decided : ∀ (c : w64) (rs buf ss : Bytes) (n : Nat) (told : Bool) (r seen : Wandler.Request)
+      (response : Response),
+    Sent limits rs buf ss n told → (requests limits rs)[n]? = some (.ok r) → seen.Begins r →
+    ⊢ inv -∗ own c rs ss -∗ C.queued ⟨tcpConn GF c, n⟩ r -∗
+      C.early ⟨tcpConn GF c, n⟩ seen response -∗ £ 1 ={⊤}=∗
+        own c rs ss ∗ C.progress ⟨tcpConn GF c, n⟩ r response true
+
+/-- For `ServeUploads`. -/
+def Http1Uploads.ofUpload : Http1Uploads limits C where
+  toHttp1Conn := Http1Conn.ofUpload limits C γ
+  early := wp_WriteParts_early limits C γ
+  decided c := upload_decided limits C γ (tcpConn GF c)
+
+theorem Http1Uploads.ofUpload_inv :
+    (Http1Uploads.ofUpload limits C γ).inv = uploadInvAt limits γ C := rfl
+
+theorem Http1Uploads.ofUpload_own (c : w64) (rs ss : Bytes) :
+    (Http1Uploads.ofUpload limits C γ).own c rs ss = ownUpload limits γ (tcpConn GF c) rs ss := rfl
 
 end github_com.iasakura.wandler
 

@@ -34,6 +34,10 @@ theorem tell (h : Spoken limits rs buf ss n false) (expects : expectsContinue li
     Spoken limits rs buf (ss ++ continueResponse) n true :=
   ⟨h.left, h.sent.tell expects, h.early.tell expects, h.after⟩
 
+/-- `rs` has arrived on a connection on which nothing was sent. -/
+theorem start (rs : Bytes) : Spoken limits rs rs [] 0 false :=
+  nil.recv rs
+
 theorem next (h : Spoken limits rs buf ss n told) {r : Request} {rest : Bytes}
     (hbuf : parseRequest limits buf = .done r rest) {v : Response} {bytes : Bytes}
     (hr : Renders (questionOf (.ok r)) v bytes) :

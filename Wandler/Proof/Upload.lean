@@ -105,27 +105,30 @@ theorem canFlush_some {X : Type} (known : X → Prop) (rest : X → IProp GF)
     iframe
     ipureintro; exact hx
 
+/-- The `Upload` of a request over HTTP/1.1. -/
+abbrev uploadAt (c : w64) (reader : Loc) (seconds maxBody : w64) (waits : Bool) (state : w64)
+    (writer stream : Loc) : Upload :=
+  Upload.mk c reader seconds maxBody waits state writer stream false go!"" null null null
+
 section upload
-variable (config : Config) (C : UploadContract GF) (γ : GName)
+variable (config : Config) (C : UploadContract GF) (V : Http1Uploads config.words C)
 
 /-- The connection with the number `c`. `buf` follows the `n` requests that were answered. -/
 def onLine (c : w64) (buf : Bytes) (n : Nat) (told : Bool) : IProp GF :=
-  iprop(∃ rs ss : Bytes, ownUpload config.words γ (tcpConn GF c) rs ss ∗
+  iprop(∃ rs ss : Bytes, V.own c rs ss ∗
     pending config.words C.toStream (tcpConn GF c) buf n ∗
     ⌜Spoken config.words rs buf ss n told⌝)
 
 theorem wp_Read_onLine (c max : w64) (buf : Bytes) (n : Nat) (told : Bool)
     (more : Wandler.parseRequest config.words buf = .more) :
-    {{ uploadInvAt config.words γ C ∗ onLine config C γ c buf n told }}
+    {{ V.inv ∗ onLine config C V c buf n told }}
       (App (App (Val (@! tcp.Read)) (Val #c)) (Val #max))
     {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
-        if ok then onLine config C γ c (buf ++ d) n told else onLine config C γ c buf n told }} := by
+        if ok then onLine config C V c (buf ++ d) n told else onLine config C V c buf n told }} := by
   iintro %Φ ⟨#Hinv, Hline⟩ HΦ
   unfold onLine
   icases Hline with ⟨%rs, %ss, Hc, Hpending, %Hspoken⟩
-  have read := (Http1Conn.ofUpload config.words C γ).wp_Read c max rs ss
-  rw [Http1Conn.ofUpload_inv] at read
-  simp only [Http1Conn.ofUpload_own] at read
+  have read := V.toHttp1Conn.wp_Read c max rs ss
   wp_apply read $$ [$Hinv $Hc] as %d %ok H
   iapply HΦ
   cases ok with
@@ -148,14 +151,14 @@ theorem wp_Read_onLine (c max : w64) (buf : Bytes) (n : Nat) (told : Bool)
 theorem wp_Upload_receive (u reader w target : Loc) (c seconds : w64) (buf : Bytes) (n : Nat)
     (told waits : Bool) (more : Wandler.parseRequest config.words buf = .more)
     (may : waits = true → told = false ∧ Wandler.expectsContinue config.words buf = true) :
-    {{ uploadInvAt config.words γ C ∗
-        u ↦ Upload.mk c reader seconds config.MaxBody' waits (W64 0) w target ∗
-        onLine config C γ c buf n told }}
+    {{ V.inv ∗
+        u ↦ uploadAt c reader seconds config.MaxBody' waits (W64 0) w target ∗
+        onLine config C V c buf n told }}
       (App (Val (u @!! go.GoType.PointerType Upload.ty @!! go!"receive")) (Val #()))
     {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
-        if ok then u ↦ Upload.mk c reader seconds config.MaxBody' false (W64 0) w target ∗
-            ∃ told, onLine config C γ c (buf ++ d) n told
-          else ∃ waits, u ↦ Upload.mk c reader seconds config.MaxBody' waits (W64 0) w target }} := by
+        if ok then u ↦ uploadAt c reader seconds config.MaxBody' false (W64 0) w target ∗
+            ∃ told, onLine config C V c (buf ++ d) n told
+          else ∃ waits, u ↦ uploadAt c reader seconds config.MaxBody' waits (W64 0) w target }} := by
   wp_start as ⟨#Hinv, Hu, Hline⟩
   unfold uploadSize
   wp_auto
@@ -163,7 +166,7 @@ theorem wp_Upload_receive (u reader w target : Loc) (c seconds : w64) (buf : Byt
   | false =>
     wp_auto
     wp_apply wp_SetReadDeadline
-    wp_apply wp_Read_onLine config C γ _ _ _ _ _ more $$ [$Hinv $Hline] as %d %ok Hline
+    wp_apply wp_Read_onLine config C V _ _ _ _ _ more $$ [$Hinv $Hline] as %d %ok Hline
     iapply HΦ
     cases ok with
     | false => simp only [Bool.false_eq_true, ↓reduceIte]; iexists false; iexact Hu
@@ -175,7 +178,7 @@ theorem wp_Upload_receive (u reader w target : Loc) (c seconds : w64) (buf : Byt
       unfold continueResponse; congr 1]
     iunfold onLine at Hline
     icases Hline with ⟨%rs, %ss, Hc, Hpending, %Hspoken⟩
-    wp_apply wp_upload_Write_continue config.words C γ c rs buf ss n Hspoken.sent expects
+    wp_apply V.writeContinue c rs buf ss n Hspoken.sent expects
       $$ [$Hinv $Hc] as %ok Hc
     cases ok with
     | false =>
@@ -186,13 +189,13 @@ theorem wp_Upload_receive (u reader w target : Loc) (c seconds : w64) (buf : Byt
     | true =>
       simp only [↓reduceIte]
       wp_auto
-      ihave Hline : iprop(onLine config C γ c buf n true) $$ [Hc Hpending]
+      ihave Hline : iprop(onLine config C V c buf n true) $$ [Hc Hpending]
       · unfold onLine
         iexists rs, _
         iframe
         ipureintro; exact Hspoken.tell expects
       wp_apply wp_SetReadDeadline
-      wp_apply wp_Read_onLine config C γ _ _ _ _ _ more $$ [$Hinv $Hline] as %d %ok Hline
+      wp_apply wp_Read_onLine config C V _ _ _ _ _ more $$ [$Hinv $Hline] as %d %ok Hline
       iapply HΦ
       cases ok with
       | false => simp only [Bool.false_eq_true, ↓reduceIte]; iexists false; iexact Hu
@@ -210,8 +213,8 @@ variable (u reader w st dates target : Loc) (c seconds : w64) (n : Nat) (r : Wan
 /-- The handler has read `got` of the body, and the end has not been read. -/
 def uploadReading (got : Bytes) : IProp GF :=
   iprop(∃ (buf : Bytes) (told waits : Bool),
-    u ↦ Upload.mk c reader seconds config.MaxBody' waits (W64 0) w target ∗
-    inParts config reader null buf r got ∗ onLine config C γ c buf n told ∗
+    u ↦ uploadAt c reader seconds config.MaxBody' waits (W64 0) w target ∗
+    inParts config reader null buf r got ∗ onLine config C V c buf n told ∗
     structFieldRef ResponseWriter go!"stream" w ↦ null ∗
     ownResponseStream st dates closing false false ∗
     ⌜waits = true → told = false ∧ r.expectsContinue = true⌝)
@@ -233,15 +236,15 @@ def Whole.Is (x : Whole) (got : Bytes) : Prop :=
 /-- The handler has read the whole body, `got`. `taken` is what `Flush` has taken of the response. -/
 def uploadTaken (got : Bytes) (taken : Option Response) : IProp GF :=
   iprop(∃ x : Whole, ⌜x.Is config n r got⌝ ∗
-    ((∃ waits, u ↦ Upload.mk c reader seconds config.MaxBody' waits (W64 2) w target) ∗
+    ((∃ waits, u ↦ uploadAt c reader seconds config.MaxBody' waits (W64 2) w target) ∗
       beforeHead config reader x.rest ∗
       pending config.words C.toStream (tcpConn GF c) x.rest (n + 1)) ∗
-    streamTaken (Http1Conn.ofUpload config.words C γ) st dates c x.rs x.ss { r with body := got }
+    streamTaken V.toHttp1Conn st dates c x.rs x.ss { r with body := got }
       closing taken)
 
 /-- The rest of the request is refused because of `why`, and nothing of the response was sent. -/
 def uploadRefused (why : Refusal) : IProp GF :=
-  iprop(∃ (rs buf ss : Bytes) (told : Bool), ownUpload config.words γ (tcpConn GF c) rs ss ∗
+  iprop(∃ (rs buf ss : Bytes) (told : Bool), V.own c rs ss ∗
     ⌜Spoken config.words rs buf ss n told ∧
       Wandler.parseRequest config.words buf = .bad why⌝)
 
@@ -249,18 +252,18 @@ def uploadRefused (why : Refusal) : IProp GF :=
 def uploadLost : IProp GF :=
   iprop(ownResponseStream st dates closing true true ∨
     (ownResponseStream st dates closing false false ∗ ∃ (waits : Bool) (state : w64),
-      u ↦ Upload.mk c reader seconds config.MaxBody' waits state w target ∗
-      (⌜state = W64 1⌝ ∨ ∃ why, ⌜state = refusedWith why⌝ ∗ uploadRefused config γ c n why)))
+      u ↦ uploadAt c reader seconds config.MaxBody' waits state w target ∗
+      (⌜state = W64 1⌝ ∨ ∃ why, ⌜state = refusedWith why⌝ ∗ uploadRefused config C V c n why)))
 
 theorem wp_Upload_Read (htarget : target =
       if r.method ≠ ascii "HEAD" ∧ r.proto = ascii "HTTP/1.1" then st else null)
     (notNull : st ≠ null) :
-    ⊢ uploadInvAt config.words γ C -∗ isResponseStream st c dates -∗
+    ⊢ V.inv -∗ isResponseStream st c dates -∗
       structFieldRef ResponseWriter go!"link" w ↦□ null -∗
       canRead C ⟨tcpConn GF c, n⟩ r
-        (uploadReading config C γ u reader w st dates target c seconds n r closing)
-        (uploadTaken config C γ u reader w st dates target c seconds n r closing)
-        (uploadLost config γ u reader w st dates target c seconds n closing) w u := by
+        (uploadReading config C V u reader w st dates target c seconds n r closing)
+        (uploadTaken config C V u reader w st dates target c seconds n r closing)
+        (uploadLost config C V u reader w st dates target c seconds n closing) w u := by
   iintro #Hinv #Hst #Hlink
   unfold canRead
   iintro !> %got
@@ -269,10 +272,16 @@ theorem wp_Upload_Read (htarget : target =
   unfold needMore complete cutOff
   wp_auto
   irename u => Hu_ptr
+  iunfold uploadReading at Hreading
+  icases Hreading with ⟨%buf₀, %told₀, %waits₀, Hu, Hafter⟩
+  wp_auto
   ihave HI : ("Hu_ptr" ∷ u_ptr ↦ u ∗ "Hreading" ∷
-      uploadReading config C γ u reader w st dates target c seconds n r closing got : IProp GF)
-      $$ [Hu_ptr Hreading]
-  · iframe
+      uploadReading config C V u reader w st dates target c seconds n r closing got : IProp GF)
+      $$ [Hu_ptr Hu Hafter]
+  · unfold uploadReading
+    iframe Hu_ptr
+    iexists buf₀, told₀, waits₀
+    iframe
   wp_for HI
   iunfold uploadReading at Hreading
   icases Hreading with ⟨%buf, %told, %waits, Hu, Hparts, Hline, Hstream, Hst', %Hmay⟩
@@ -301,7 +310,7 @@ theorem wp_Upload_Read (htarget : target =
   · subst Hverdict Hpart
     rw [decide_true_of rfl]
     wp_auto
-    wp_apply wp_Upload_receive config C γ u reader w target c seconds buf n told waits Hmore
+    wp_apply wp_Upload_receive config C V u reader w target c seconds buf n told waits Hmore
       (fun h => ⟨(Hmay h).1, by
         obtain ⟨kind, rest, hread⟩ := Hhead
         exact hread.expects.trans (Hmay h).2⟩) $$ [$Hinv $Hu $Hline] as %data %ok Hdata
@@ -389,7 +398,9 @@ theorem wp_Upload_Read (htarget : target =
     have first := pending_done config.words C.toStream (tcpConn GF c) n Hdone
     rw [show C.toStream.queued = C.queued from rfl] at first
     icases first $$ Hpending with ⟨Hqueued, Hpending⟩
-    imod upload_turn config.words C γ (tcpConn GF c) rs buf ss n told _ Hspoken.sent Hnext
+    have turn := V.turn c rs buf ss n told _ Hspoken.sent Hnext
+    rw [show C.toStream.queued = C.queued from rfl, show C.toStream.pre = C.pre from rfl] at turn
+    imod turn
       $$ Hinv Hc Hqueued Hlc1 with ⟨Hc, Hpre⟩
     wp_apply wp_requestReader_end config reader rest $$ Hend as Hreader
     wp_for_post
@@ -403,7 +414,7 @@ theorem wp_Upload_Read (htarget : target =
     isplitl
     · unfold uploadTaken
       iexists ⟨rs, buf, ss, rest, told⟩
-      rw [streamTaken_none, Http1Conn.ofUpload_own]
+      rw [streamTaken_none]
       iframe Hreader Hpending Hst' Hc
       isplitr
       · ipureintro; exact ⟨Hspoken, Hdone⟩
@@ -416,15 +427,15 @@ theorem wp_Upload_Read (htarget : target =
       ileft; iexact H
     iintro !> %x %hx
     obtain ⟨Hmsg, Hnext⟩ := hx.1.message hx.2
-    have flush := wp_ResponseWriter_Flush (Http1Conn.ofUpload config.words C γ) st dates target w c
+    have flush := wp_ResponseWriter_Flush V.toHttp1Conn st dates target w c
       x.rs x.buf x.ss n x.told { r with body := got } closing hx.1.sent Hnext Hmsg notNull htarget
-    rw [Http1Conn.ofUpload_inv, show C.toStream.mayGive = C.mayGive from rfl] at flush
+    rw [show C.toStream.mayGive = C.mayGive from rfl] at flush
     iapply flush $$ Hinv Hst Hstream Hlink
 
 omit [HasExt tcpExt] in
 /-- Nothing is read if the handler has read all that there is, or `Read` has failed. -/
 theorem wp_Upload_drop_state (waits : Bool) (state : w64) (hs : state ≠ W64 0) :
-    {{ (u ↦ Upload.mk c reader seconds config.MaxBody' waits state w target : IProp GF) }}
+    {{ (u ↦ uploadAt c reader seconds config.MaxBody' waits state w target : IProp GF) }}
       (App (Val (u @!! go.GoType.PointerType Upload.ty @!! go!"drop")) (Val #()))
     {{ RET #state; True }} := by
   wp_start as Hu
@@ -438,20 +449,20 @@ theorem wp_Upload_drop_state (waits : Bool) (state : w64) (hs : state ≠ W64 0)
 about all that has arrived of the request. -/
 def uploadDropped (got : Bytes) (verdict : w64) : IProp GF :=
   iprop((⌜verdict = W64 0⌝ ∗ ∃ (rs buf ss : Bytes) (told : Bool) (now : Wandler.Request),
-      ownUpload config.words γ (tcpConn GF c) rs ss ∗
+      V.own c rs ss ∗
       ⌜Spoken config.words rs buf ss n told ∧ Wandler.parseRequest config.words buf = .more ∧
         arriving config.words buf = some now ∧ { r with body := got }.Begins now⌝) ∨
-    (∃ why, ⌜verdict = refusedWith why⌝ ∗ uploadRefused config γ c n why) ∨
+    (∃ why, ⌜verdict = refusedWith why⌝ ∗ uploadRefused config C V c n why) ∨
     (⌜verdict = W64 2⌝ ∗ ∃ (x : Whole) (all : Bytes), ⌜x.Is config n r all ∧ got <+: all⌝ ∗
-      ownUpload config.words γ (tcpConn GF c) x.rs x.ss ∗ beforeHead config reader x.rest ∗
+      V.own c x.rs x.ss ∗ beforeHead config reader x.rest ∗
       pending config.words C.toStream (tcpConn GF c) x.buf n))
 
 /-- What has arrived of the body is read, and no more is awaited. -/
 theorem wp_Upload_drop (got : Bytes) :
-    {{ (uploadReading config C γ u reader w st dates target c seconds n r closing got : IProp GF) }}
+    {{ (uploadReading config C V u reader w st dates target c seconds n r closing got : IProp GF) }}
       (App (Val (u @!! go.GoType.PointerType Upload.ty @!! go!"drop")) (Val #()))
     {{ (verdict : w64), RET #verdict; ownResponseStream st dates closing false false ∗
-        uploadDropped config C γ reader c n r got verdict ∗ £ 1 }} := by
+        uploadDropped config C V reader c n r got verdict ∗ £ 1 }} := by
   wp_start as Hreading
   unfold needMore complete uploadReading
   icases Hreading with ⟨%buf, %told, %waits, Hu, Hparts, Hline, -, Hst', -⟩
@@ -460,7 +471,7 @@ theorem wp_Upload_drop (got : Bytes) :
   wp_auto_lc 1
   irename u => Hu_ptr
   ihave HI : (∃ all : Bytes, "Hu_ptr" ∷ u_ptr ↦ u ∗
-      "Hu" ∷ u ↦ Upload.mk c reader seconds config.MaxBody' waits (W64 0) w target ∗
+      "Hu" ∷ u ↦ uploadAt c reader seconds config.MaxBody' waits (W64 0) w target ∗
       "Hparts" ∷ inParts config reader null buf r all ∗ "%Hall" ∷ ⌜got <+: all⌝ : IProp GF)
       $$ [Hu_ptr Hu Hparts]
   · iexists got
@@ -530,43 +541,43 @@ response, which the handler gave after it had read all of the request or only a 
 if `Read` has failed. -/
 def uploadUnsent : IProp GF :=
   iprop((∃ (got : Bytes) (v : Response), ⌜v.Valid⌝ ∗
-      uploadReading config C γ u reader w st dates target c seconds n r closing got ∗
+      uploadReading config C V u reader w st dates target c seconds n r closing got ∗
       ownWriter w v ∗ C.mayGiveEarly ⟨tcpConn GF c, n⟩ { r with body := got } v) ∨
     (∃ (got : Bytes) (v : Response) (flushed : Bool), ⌜v.Valid⌝ ∗
-      uploadTaken config C γ u reader w st dates target c seconds n r closing got none ∗
+      uploadTaken config C V u reader w st dates target c seconds n r closing got none ∗
       ownWriterAfter flushed w v ∗ C.mayGive ⟨tcpConn GF c, n⟩ { r with body := got } v true) ∨
     (ownResponseStream st dates closing false false ∗ ∃ (waits : Bool) (state : w64),
-      u ↦ Upload.mk c reader seconds config.MaxBody' waits state w target ∗
-      (⌜state = W64 1⌝ ∨ ∃ why, ⌜state = refusedWith why⌝ ∗ uploadRefused config γ c n why)))
+      u ↦ uploadAt c reader seconds config.MaxBody' waits state w target ∗
+      (⌜state = W64 1⌝ ∨ ∃ why, ⌜state = refusedWith why⌝ ∗ uploadRefused config C V c n why)))
 
 /-- What the server does next, when it has looked at the rest of the request. -/
 def uploadSettled (verdict : w64) : IProp GF :=
   iprop(⌜verdict = W64 1⌝ ∨
-    (∃ why, ⌜verdict = refusedWith why⌝ ∗ uploadRefused config γ c n why) ∨
+    (∃ why, ⌜verdict = refusedWith why⌝ ∗ uploadRefused config C V c n why) ∨
     ∃ (v : Response) (flushed : Bool), ⌜v.Valid⌝ ∗ ownWriterAfter flushed w v ∗
       ((⌜verdict = W64 0⌝ ∗ ∃ (rs buf ss got more : Bytes) (told : Bool),
-          ownUpload config.words γ (tcpConn GF c) rs ss ∗
+          V.own c rs ss ∗
           ⌜Spoken config.words rs buf ss n told ∧
             Wandler.parseRequest config.words buf = .more ∧
             arriving config.words buf = some { r with body := got ++ more }⌝ ∗
           C.early ⟨tcpConn GF c, n⟩ { r with body := got } (v.onWire r.method)) ∨
         (⌜verdict = W64 2⌝ ∗ ∃ (x : Whole) (all : Bytes), ⌜x.Is config n r all⌝ ∗
-          ownUpload config.words γ (tcpConn GF c) x.rs x.ss ∗ beforeHead config reader x.rest ∗
+          V.own c x.rs x.ss ∗ beforeHead config reader x.rest ∗
           pending config.words C.toStream (tcpConn GF c) x.rest (n + 1) ∗
           C.progress ⟨tcpConn GF c, n⟩ { r with body := all } (v.onWire r.method) true)))
 
 theorem wp_Upload_settle :
-    {{ uploadInvAt config.words γ C ∗
-        uploadUnsent config C γ u reader w st dates target c seconds n r closing }}
+    {{ V.inv ∗
+        uploadUnsent config C V u reader w st dates target c seconds n r closing }}
       (App (Val (u @!! go.GoType.PointerType Upload.ty @!! go!"drop")) (Val #()))
     {{ (verdict : w64), RET #verdict; ownResponseStream st dates closing false false ∗
-        uploadSettled config C γ reader w c n r verdict }} := by
+        uploadSettled config C V reader w c n r verdict }} := by
   iintro %Φ ⟨#Hinv, Hunsent⟩ HΦ
   unfold uploadUnsent
   icases Hunsent with (⟨%got, %v, %valid, Hreading, Hw, Hearly⟩ |
     ⟨%got, %v, %flushed, %valid, Htaken, Hw, Hprogress⟩ | ⟨Hst, %waits, %state, Hu, Hwhy⟩)
   · iapply wp_fupd
-    wp_apply wp_Upload_drop config C γ u reader w st dates target c seconds n r closing got
+    wp_apply wp_Upload_drop config C V u reader w st dates target c seconds n r closing got
       $$ Hreading as %verdict ⟨Hst, Hdropped, Hlc⟩
     unfold uploadDropped
     icases Hdropped with (⟨%more, %rs, %buf, %ss, %told, %now, Hc, %known⟩ |
@@ -610,7 +621,7 @@ theorem wp_Upload_settle :
       rw [show C.toStream.queued = C.queued from rfl] at first
       icases first $$ Hpending with ⟨Hqueued, Hpending⟩
       iunfold UploadContract.mayGiveEarly at Hearly
-      imod upload_decided config.words C γ (tcpConn GF c) x.rs x.buf x.ss n x.told _ _ _
+      imod V.decided c x.rs x.buf x.ss n x.told _ _ _
         spoken.sent (spoken.message parsed).2 (show Request.Begins { r with body := got }
           { r with body := all } from ⟨rfl, begins⟩) $$ Hinv Hc Hqueued Hearly Hlc
         with ⟨Hc, Hprogress⟩
@@ -632,7 +643,7 @@ theorem wp_Upload_settle :
       ipureintro; exact ⟨spoken, parsed⟩
   · iunfold uploadTaken at Htaken
     icases Htaken with ⟨%x, %hx, ⟨⟨%waits, Hu⟩, Hreader, Hpending⟩, Htaken⟩
-    rw [streamTaken_none, Http1Conn.ofUpload_own]
+    rw [streamTaken_none]
     icases Htaken with ⟨Hst, Hc⟩
     wp_apply wp_Upload_drop_state config u reader w target c seconds waits (W64 2) (by decide)
       $$ Hu
@@ -722,10 +733,10 @@ theorem wp_respond (P : IProp GF) (Q : Bytes → IProp GF) (c : w64) (log : GoFu
     ipureintro; exact Hrenders
 
 /-- `refuse` answers bytes that `parseRequest` refuses. -/
-theorem wp_refuse (config : Config) (C : UploadContract GF) (γ : GName) (c : w64) (log : GoFunc)
+theorem wp_refuse (config : Config) (C : UploadContract GF) (V : Http1Uploads config.words C) (c : w64) (log : GoFunc)
     (dates : Loc) (n : Nat) (why : Refusal) :
-    {{ uploadInvAt config.words γ C ∗ isLog log ∗ ownDateCache dates ∗
-        uploadRefused config γ c n why }}
+    {{ V.inv ∗ isLog log ∗ ownDateCache dates ∗
+        uploadRefused config C V c n why }}
       (App (App (App (App (Val (@! refuse)) (Val #c)) (Val #log)) (Val #(refusedWith why)))
         (Val #dates))
     {{ RET #(); ownDateCache dates }} := by
@@ -748,11 +759,9 @@ theorem wp_refuse (config : Config) (C : UploadContract GF) (γ : GName) (c : w6
   have Hrefused : bare.render (uint.nat now) true =
       (Response.refusal why).render (uint.nat now) true := by cases why <;> rfl
   rw [Hrefused, ← List.append_nil (_ ++ _)] at Hbytes
-  have write := (Http1Conn.ofUpload config.words C γ).wp_WriteParts c rs buf ss [] head body go!""
+  have write := V.toHttp1Conn.wp_WriteParts c rs buf ss [] head body go!""
     [] n told (.error why) (.refusal why) true (fun _ => rfl) Hspoken.sent
     (by rw [List.append_nil, Hbytes]; exact renders_refusal why _) Hnext Hmsg
-  rw [Http1Conn.ofUpload_inv] at write
-  simp only [Http1Conn.ofUpload_own] at write
   wp_apply write $$ [$Hinv Hc] as %ok -
   · rw [List.append_nil]
     iframe
