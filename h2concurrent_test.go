@@ -52,7 +52,7 @@ func TestHTTP2SlowHandler(t *testing.T) {
 	addr := serveAllWith(t, g.handle, wandler.Config{})
 	ping := h2.Encode(h2.Frame{Type: h2.PingFrame, Data: "12345678"})
 	p := dialH2(t, addr, settings, headers(1, true, "GET", "/wait/a"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	<-g.entered
 	p.send(headers(3, true, "GET", "/b"))
 	p.expect("head 3 200", `data 3 "GET /b " end`)
@@ -70,7 +70,7 @@ func TestHTTP2Parallel(t *testing.T) {
 	g := newGate()
 	addr := serveAllWith(t, g.handle, wandler.Config{})
 	p := dialH2(t, addr, settings)
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	for i := range uint64(100) {
 		p.send(headers(2*i+1, true, "GET", fmt.Sprint("/wait/", i)))
 	}
@@ -143,7 +143,7 @@ func TestHTTP2ResetWhileHandling(t *testing.T) {
 	addr := serveAllWith(t, g.handle, wandler.Config{})
 	ping := h2.Encode(h2.Frame{Type: h2.PingFrame, Data: "12345678"})
 	p := dialH2(t, addr, settings)
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	for i := range uint64(100) {
 		p.send(headers(2*i+1, true, "GET", "/wait/"), rst(2*i+1))
 	}
@@ -174,7 +174,7 @@ func TestHTTP2DataWhileHandling(t *testing.T) {
 	g := newGate()
 	addr := serveAllWith(t, g.handle, wandler.Config{})
 	p := dialH2(t, addr, settings, headers(1, true, "GET", "/wait/a"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	<-g.entered
 	p.send(data(1, true, "x"))
 	p.expect("reset 1 5")
@@ -198,7 +198,7 @@ func TestHTTP2StopWhileHandling(t *testing.T) {
 		close(returned)
 	}()
 	p := dialH2(t, l.Addr().String(), settings, headers(1, true, "GET", "/wait/a"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	<-g.entered
 	tcp.CloseListener(number)
 	select {
@@ -225,7 +225,7 @@ func TestHTTP2GoneWhileHandling(t *testing.T) {
 		close(returned)
 	}()
 	p := dialH2(t, l.Addr().String(), settings, headers(1, true, "GET", "/wait/a"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	<-g.entered
 	p.conn.Close()
 	tcp.CloseListener(number)
@@ -244,25 +244,24 @@ func TestHTTP2GoneWhileHandling(t *testing.T) {
 // handler returns.
 func TestHTTP2WindowsWhileHandling(t *testing.T) {
 	g := newGate()
-	addr := serveAllWith(t, g.handle, wandler.Config{MaxLarge: 1})
+	addr := serveAllWith(t, g.handle, wandler.Config{MaxLarge: 1, MaxWindow: 1})
 	part := string(make([]byte, 16384))
 	half := func(stream uint64) string { return data(stream, false, part) + data(stream, false, part) }
 	ping := h2.Encode(h2.Frame{Type: h2.PingFrame, Data: "12345678"})
 	p := dialH2(t, addr, settings, headers(1, true, "GET", "/wait/a"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	<-g.entered
 
 	// The handler of stream 1 has a request without a body: stream 3 gets more window.
 	p.send(headers(3, false, "POST", "/wait/b"), half(3))
-	p.expect("window 0 32768", "window 3 32768")
+	p.expect("window 3 32768")
 	p.send(half(3))
-	p.expect("window 0 32768", "window 3 32768")
+	p.expect("window 3 32768")
 	p.send(data(3, true, "x"))
 	<-g.entered
 
 	// The handler of stream 3 has a large body: stream 5 has its first window only.
 	p.send(headers(5, false, "POST", "/c"), half(5))
-	p.expect("window 0 32769") // with the last octet of stream 3
 	p.send(data(5, false, part), ping)
 	p.expect("ping true 12345678") // the server has read it all
 	g.leave <- struct{}{}

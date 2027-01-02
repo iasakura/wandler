@@ -53,8 +53,10 @@ structure Keeps (v : h2Conn) (streams : GoSlice) (serial : H2.Serial H2.hpack.Ta
   last : v.last' = W64 (serial.last : Int)
   window : v.window' = W64 (serial.window : Int)
   windowSmall : serial.window < 2 ^ 31
-  consumed : (uint.nat v.consumed' : Int) ≤ serial.consumed
-  consumedSmall : uint.nat v.consumed' < 32768
+  /-- The server has made the window of the connection as much larger (`connWindow`). -/
+  consumed : (uint.nat v.consumed' : Int) ≤ serial.consumed + (2 ^ 30 - 65535)
+  consumedSmall : uint.nat v.consumed' < 2 ^ 20
+  largeWindow : 65535 ≤ uint.nat v.largeWindow' ∧ uint.nat v.largeWindow' < 2 ^ 31
   initial : v.initial' = W64 (serial.initial : Int)
   maxFrame : v.maxFrame' = W64 (serial.maxFrame : Int)
   streams : v.streams' = streams
@@ -96,6 +98,73 @@ def refusing : H2.Progress → Prop
   | .receiving .. | .arrived .. | .handling .. | .streaming .. | .sending (.ok _) .. | .answered (.ok _) |
     .discarding => False
 
+/-- By how many octets the window of a stream may be larger than at first, if the request is large or not. -/
+def widened (large : Bool) : Nat := if large then 2 ^ 31 - 1 - 65535 else 0
+
+omit [GooseSemantics] [GooseInterp] names [HasExt tcpExt] in
+theorem widened_true : widened true = 2147418112 := by decide
+
+omit [GooseSemantics] [GooseInterp] names [HasExt tcpExt] in
+theorem widened_le (large : Bool) : widened large ≤ 2 ^ 31 - 1 - 65535 := by
+  cases large <;> decide
+
+omit names [HasExt tcpExt] in
+/-- `windowOf` returns the window of the stream, which its requests keeps to. -/
+theorem wp_h2Conn_windowOf (p st : Loc) (pv : h2Conn) (v : h2Stream) :
+    {{ (p ↦ pv ∗ st ↦ v : IProp GF) }}
+      (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"windowOf")) (Val #st))
+    {{ (window : w64), RET #window;
+        ⌜65535 ≤ uint.nat pv.largeWindow' ∧ uint.nat pv.largeWindow' < 2 ^ 31 →
+          uint.nat window ≤ 65535 + widened v.large'⌝ ∗ p ↦ pv ∗ st ↦ v }} := by
+  wp_start as ⟨Hp, Hst⟩
+  unfold firstWindow
+  wp_auto
+  cases isLarge : v.large' with
+  | false =>
+    wp_auto
+    iapply HΦ
+    iframe
+    ipureintro
+    exact fun _ => by decide
+  | true =>
+    wp_auto
+    iapply HΦ
+    iframe
+    ipureintro
+    intro right
+    rw [widened_true]
+    omega
+
+omit names [HasExt tcpExt] in
+/-- `enlarge` makes a request large. Then the window of its stream may be as much larger as `enlarge` says. -/
+theorem wp_h2Conn_enlarge (p st : Loc) (pv : h2Conn) (v : h2Stream) :
+    {{ (p ↦ pv ∗ st ↦ v : IProp GF) }}
+      (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"enlarge")) (Val #st))
+    {{ (octets : w64), RET #octets;
+        ⌜65535 ≤ uint.nat pv.largeWindow' ∧ uint.nat pv.largeWindow' < 2 ^ 31 →
+          uint.nat octets + widened v.large' ≤ 2 ^ 31 - 1 - 65535⌝ ∗
+        p ↦ pv ∗ st ↦ { v with large' := true } }} := by
+  wp_start as ⟨Hp, Hst⟩
+  unfold firstWindow
+  wp_auto
+  cases isLarge : v.large' with
+  | true =>
+    wp_auto
+    iapply HΦ
+    rw [show ({ v with large' := true } : h2Stream) = v by rw [← isLarge]]
+    iframe
+    ipureintro
+    exact fun _ => by decide
+  | false =>
+    wp_auto
+    iapply HΦ
+    iframe
+    ipureintro
+    intro right
+    unfold widened
+    rw [ite_eq_right (by decide)]
+    word
+
 omit [GooseSemantics] [GooseInterp] in
 /-- `v` has what the program keeps of a stream, but for the progress. The windows have at most 31
 bits (6.9.1), and the server sends no content that does not fit in the memory. -/
@@ -104,9 +173,9 @@ structure KeepsStream (v : h2Stream) (kept : H2.Kept) : Prop where
   stream : kept.stream < 2 ^ 31
   credit : v.credit' = W64 (kept.credit : Int)
   sent : v.sent' = W64 (kept.sent : Int)
-  consumed : uint.nat v.consumed' ≤ kept.consumed
+  consumed : (uint.nat v.consumed' : Int) ≤ kept.consumed + widened v.large'
   /-- While a handler has the request, the client has not sent more than its window allows. -/
-  consumedSmall : v.progress' = W64 4 → uint.nat v.consumed' ≤ 65535
+  consumedSmall : v.progress' = W64 4 → uint.nat v.consumed' ≤ 65535 + widened v.large'
   creditSmall : kept.credit ≤ 2 ^ 31 + kept.sent
   sentSmall : kept.sent < 2 ^ 63
   /-- 8.1: if the server refuses a message that the client has not ended, the message is malformed, or it
@@ -128,7 +197,7 @@ handler has returned, it has that for the whole response. -/
 def ownProgress (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2Stream)
     (kept : H2.Kept) : H2.Progress → IProp GF
   | .receiving fields content =>
-    iprop(⌜v.progress' = W64 0 ∧ v.ended' = false ∧ uint.nat v.consumed' ≤ 65535 ∧
+    iprop(⌜v.progress' = W64 0 ∧ v.ended' = false ∧ uint.nat v.consumed' ≤ 65535 + widened v.large' ∧
         kept.sent = 0 ∧ Hpack.listSize fields ≤ config.words.head ∧
         content.length ≤ config.words.body⌝ ∗
       v.fields' ↦* fields.map Wandler.Field.toHpack ∗

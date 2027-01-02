@@ -179,12 +179,47 @@ theorem wp_h2Link_endBody_refuse (mu : internal.sync.LockNames)
   iapply HΦ
   iframe
 
+/-- A handler has the request, and has not returned. -/
+def HasHandler : H2.Progress → Prop
+  | .handling _ | .streaming .. => True
+  | .receiving .. | .arrived _ | .sending .. | .answered _ | .discarding => False
+
+theorem ownProgress_hasHandler (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2Stream)
+    (kept : H2.Kept) (progress : H2.Progress) :
+    ownProgress config C W c heard v kept progress ⊢ ⌜v.progress' = W64 4 ↔ HasHandler progress⌝ := by
+  cases progress with
+  | receiving =>
+    unfold ownProgress
+    iintro ⟨%right, -⟩
+    ipureintro
+    exact ⟨fun is => absurd (right.1.symm.trans is) (by decide), False.elim⟩
+  | arrived | answered =>
+    unfold ownProgress
+    exact BI.false_elim
+  | handling | streaming =>
+    unfold ownProgress
+    iintro ⟨%right, -⟩
+    ipureintro
+    exact ⟨fun _ => trivial, fun _ => right.1⟩
+  | sending =>
+    unfold ownProgress
+    iintro ⟨%right, -⟩
+    ipureintro
+    exact ⟨fun is => absurd (right.1.symm.trans is) (by decide), False.elim⟩
+  | discarding =>
+    unfold ownProgress
+    iintro %right
+    ipureintro
+    refine ⟨fun is => absurd (right.symm.trans is) ?_, False.elim⟩
+    cases v.ended' <;> decide
+
 /-- What the program has of a stream whose handler has not returned does not depend on the octets
 that the client may not send again yet. -/
 theorem ownProgress_consumed (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2Stream)
-    (kept : H2.Kept) (consumed' : w64) (consumed : Nat) (isActive : v.progress' = W64 4) :
+    (kept : H2.Kept) (consumed' : w64) (large' : Bool) (consumed : Int) (isActive : v.progress' = W64 4) :
     ownProgress config C W c heard v kept kept.progress ⊢
-      ownProgress config C W c heard { v with consumed' } { kept with consumed } kept.progress := by
+      ownProgress config C W c heard { v with consumed', large' } { kept with consumed }
+        kept.progress := by
   generalize kept.progress = progress
   cases progress with
   | receiving =>
@@ -196,27 +231,41 @@ theorem ownProgress_consumed (heard : List (Nat × Except Refusal Wandler.Reques
 /-- `giveBack` lets the client send as much again as the handler has taken out of the body, if that is
 enough for a frame. -/
 theorem wp_h2Link_giveBack (mu : internal.sync.LockNames) (l s conn p reader jobs ended st at' : Loc)
-    (maxBlock : Nat) (v : h2Stream) (b : h2Body) (content : Bytes) (kept : H2.Kept)
-    (keeps : KeepsStream v kept) (isActive : v.progress' = W64 4) (streams : GoSlice)
+    (maxBlock : Nat) (b : h2Body) (content : Bytes) (kept : H2.Kept)
+    (hasHandler : HasHandler kept.progress) (streams : GoSlice)
     (receiving : Option H2.Unfinished) (octets : Bytes)
     (heard : List (Nat × Except Refusal Wandler.Request)) (front back : List H2.Kept) :
     {{ W.inv ∗ isLink config C W c R total mu l s conn p reader jobs ended maxBlock ∗
-        ownSerial config C W c p streams receiving octets heard (front ++ kept :: back) ∗ st ↦ v ∗
-        ownProgress config C W c heard v kept kept.progress ∗
+        ownSerial config C W c p streams receiving octets heard (front ++ kept :: back) ∗
+        ownKept config C W c heard st kept ∗ ownOthers config C W c heard streams st front back ∗
         at' ↦ b ∗ b.content' ↦* content }}
       (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"giveBack")) (Val #st)) (Val #at'))
     {{ (ok : Bool), RET #ok; at' ↦ b ∗ b.content' ↦* content ∗
         if ok then ∃ kept,
           ownSerial config C W c p streams receiving octets heard (front ++ kept :: back) ∗
-          ownKept config C W c heard st kept
+          ownKept config C W c heard st kept ∗ ownOthers config C W c heard streams st front back
         else True }} := by
-  wp_start as ⟨#Hinv, #Hlink, Hserial, Hst, Hmessage, Hbody, Hcontent⟩
+  wp_start as ⟨#Hinv, #Hlink, Hserial, Hst, Hothers, Hbody, Hcontent⟩
   iunfold isLink at Hlink
   iNamed Hlink
   unfold grantAfter
   ihave %isLeft := ownSlice_len $$ Hcontent
-  have few := keeps.consumedSmall isActive
+  iunfold ownSerial at Hserial
+  icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
+  iunfold ownConn at Hp
+  icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
+  obtain rfl := same.streams
   wp_auto
+  wp_apply wp_h2Conn_larges_others config C W c p st pv front back kept heard $$ [$Hp $Hothers $Hst]
+    as %large ⟨Hp, Hothers, Hst⟩
+  iunfold ownKept at Hst
+  icases Hst with ⟨%v, Hst, %keeps, Hmessage⟩
+  ihave %isHandling := ownProgress_hasHandler config C W c heard v kept kept.progress $$ Hmessage
+  have isActive := isHandling.2 hasHandler
+  have few := keeps.consumedSmall isActive
+  have atMost := widened_le v.large'
+  wp_auto
+  generalize decide (uint.Z large < uint.Z pv.maxLarge') = room
   have isLen : uint.nat b.content'.len = content.length := by word
   by_cases less : uint.nat v.consumed' < content.length + 32768
   · rw [decide_true_of (by word)]
@@ -225,25 +274,59 @@ theorem wp_h2Link_giveBack (mu : internal.sync.LockNames) (l s conn p reader job
     simp only [↓reduceIte]
     iframe Hbody Hcontent
     iexists kept
-    iframe Hserial
+    iframe Hothers
+    isplitl [Hc Hp Hdecoder Hdates]
+    · iapply ownSerial_intro config C W c same agrees isReceiving isAll
+      iframe
     iapply ownKept_intro config C W c keeps
     iframe
   rw [decide_false_of (by word)]
   wp_auto
-  iunfold ownSerial at Hserial
-  icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
-  iunfold ownConn at Hp
-  icases Hp with ⟨%pv, Hp, %same, Hdecoder, Hdates⟩
   have read := keeps.consumed
   have small := keeps.stream
   have isOctets : uint.nat (v.consumed' - b.content'.len) = uint.nat v.consumed' - content.length := by
     word
   have isId : uint.nat v.id' = kept.stream := by rw [keeps.id]; word
   have isStream := agrees.isStream (kept := kept) (by rw [isAll]; simp)
-  obtain ⟨server, maySend, granted⟩ := agrees.sendStreamWindowPart isAll
-    (increment := uint.nat (v.consumed' - b.content'.len)) ⟨by omega, by omega⟩ (by omega)
+  -- The request may become large here.
+  wp_bind (If _ _ _)
+  iapply wp_wand (Φ := fun answer => iprop(⌜answer = executeVal⌝ ∗ ∃ (octets : w64) (large' : Bool),
+    ⌜uint.nat octets ≠ 0 ∧ uint.nat octets < 2 ^ 31 ∧
+      (uint.nat octets : Int) + content.length ≤ kept.consumed + widened large' ∧
+      widened v.large' ≤ widened large'⌝ ∗
+    octets_ptr ↦ octets ∗ p_ptr ↦ p ∗ st_ptr ↦ st ∗ p ↦ pv ∗ st ↦ { v with large' }))
+    $$ [octets p st Hp Hst]
+  · cases room with
+    | false =>
+      wp_auto
+      isplitr
+      · itrivial
+      iexists _, v.large'
+      iframe
+      ipureintro
+      exact ⟨by omega, by omega, by omega, Nat.le_refl _⟩
+    | true =>
+      wp_auto
+      wp_apply wp_h2Conn_enlarge $$ [$Hp $Hst] as %more ⟨%isMore, Hp, Hst⟩
+      replace isMore := isMore same.largeWindow
+      have isSum : uint.nat (v.consumed' - b.content'.len + more) =
+        uint.nat (v.consumed' - b.content'.len) + uint.nat more := by word
+      isplitr
+      · itrivial
+      iexists _, true
+      iframe
+      ipureintro
+      rw [widened_true]
+      exact ⟨by omega, by omega, by omega, atMost⟩
+  iintro %answer ⟨%isAnswer, %increment, %large', %right, octets, p, st, Hp, Hst⟩
+  subst isAnswer
+  obtain ⟨notZero, isSmall, isRead, wider⟩ := right
+  have atMost' := widened_le large'
+  wp_auto
+  obtain ⟨server, maySend, granted⟩ := agrees.sendStreamWindow isAll
+    (increment := uint.nat increment) ⟨notZero, isSmall⟩ (by omega)
   wp_apply wp_h2Conn_grant config C W c p _ _ (by rw [isId]; exact isStream.2)
-    ⟨by omega, by omega⟩ _ (by exact same.number) seen octets heard server
+    ⟨notZero, isSmall⟩ _ (by exact same.number) seen octets heard server
     (by rw [isId]; exact maySend) $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
   iapply HΦ $$ %ok
   iframe Hbody Hcontent
@@ -251,18 +334,19 @@ theorem wp_h2Link_giveBack (mu : internal.sync.LockNames) (l s conn p reader job
   | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
   | true =>
     simp only [↓reduceIte]
-    iexists { kept with consumed := kept.consumed - uint.nat (v.consumed' - b.content'.len) }
+    iexists { kept with consumed := kept.consumed - uint.nat increment }
+    iframe Hothers
     isplitl [Hc Hp Hdecoder Hdates]
     · iapply ownSerial_intro config C W c (seen := seen.withServer server) (same.keep config c _)
         granted isReceiving rfl
       iframe
-    · iapply ownKept_intro config C W c (v := { v with consumed' := b.content'.len })
-        (kept := { kept with consumed := kept.consumed - uint.nat (v.consumed' - b.content'.len) })
+    · iapply ownKept_intro config C W c (v := { v with consumed' := b.content'.len, large' })
+        (kept := { kept with consumed := kept.consumed - uint.nat increment })
         { keeps with
           consumed := by dsimp only; omega
           consumedSmall := fun _ => by dsimp only; omega }
       iframe Hst
-      iapply ownProgress_consumed config C W c heard v kept _ _ isActive $$ Hmessage
+      iapply ownProgress_consumed config C W c heard v kept _ _ _ isActive $$ Hmessage
 
 end github_com.iasakura.wandler
 

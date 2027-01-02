@@ -55,37 +55,4 @@ theorem Serial.Agrees.takeBack {state : State Table} {serial : Serial Table}
   rw [isHandling] at progress
   exact agrees.setRequest isAt ⟨ite_eq_left rfl, progress.2⟩
 
-/-- 6.9: the server lets the client send a part of what it has read on a stream again. -/
-theorem Serial.Agrees.sendStreamWindowPart {hpack : Compression} {state : State hpack.Table}
-    {serial : Serial hpack.Table} {front back : List Kept} {kept : Kept} (agrees : serial.Agrees state)
-    (isAt : serial.streams = front ++ kept :: back) {increment : Nat}
-    (isIncrement : increment ≠ 0 ∧ increment < 2 ^ 31) (read : increment ≤ kept.consumed) :
-    ∃ server, MaySendAll hpack state (Frame.windowUpdate kept.stream increment).encode server [] ∧
-      (serial.keep (front ++ { kept with consumed := kept.consumed - increment } :: back)).Agrees
-        { state with server } := by
-  have right := agrees.at isAt
-  have granted := right.granted
-  have mem : kept ∈ serial.streams := by rw [isAt]; simp
-  have small := Nat.lt_of_le_of_lt (agrees.stream_le mem) agrees.bounds.1
-  refine ⟨_, .one (agrees.encodes rfl ⟨small, isIncrement⟩ ?_)
-    (.windowUpdate agrees.greeted (.inr right.opened) ?_), ?_⟩
-  · simp [Frame.payloadLength, Frame.encode, writeFrame_length, toUint_length]
-  · show ((65535 : Nat) + state.server.granted kept.stream + increment : Int) ≤
-      (2 ^ 31 - 1 : Nat) + _
-    omega
-  · refine agrees.update isAt rfl ?_ rfl
-      (elsewhere_server (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => id)
-        fun other ne => by simp [ne])
-      ⟨right.opened, right.credit, right.sent, by simp only [↓reduceIte]; omega, right.progress,
-        right.early⟩
-    exact
-      { agrees.toAgreesWithout with
-        ungranted := fun other (above : serial.last < other) => by
-          have ne : other ≠ kept.stream := by have := agrees.stream_le mem; omega
-          simpa [ne] using agrees.ungranted other above
-        window := agrees.window
-        granted := by
-          have := agrees.granted
-          simpa [right.ne_zero.symm] using this }
-
 end Wandler.H2

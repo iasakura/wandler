@@ -123,14 +123,15 @@ theorem Serial.Agrees.sendGoaway {state : State hpack.Table} {serial : Serial hp
     (.goaway agrees.greeted (by rw [agrees.noGoaway]; simp) agrees.lastResponse)⟩
   simp [Frame.payloadLength, Frame.encode, writeFrame_length, toUint_length]
 
-/-- 6.9: the server lets the client send as many octets again on the connection as it has read, and
-those of the next DATA frame, which has `ahead` octets. -/
+/-- 6.9: the server lets the client send more on the connection. `rest` is what it has then read and not
+let the client send again. It is negative by what the window is larger than at first, and by the octets
+of the next DATA frame, if the server gives them back before it reads them. -/
 theorem Serial.Agrees.sendWindow {state : State hpack.Table} {serial : Serial hpack.Table}
-    (agrees : serial.Agrees state) {increment ahead : Nat}
+    (agrees : serial.Agrees state) {increment : Nat} {rest : Int}
     (isIncrement : increment ≠ 0 ∧ increment < 2 ^ 31)
-    (read : (increment : Int) ≤ serial.consumed + ahead) (few : ahead ≤ 16384) :
+    (read : rest + increment ≤ serial.consumed) (few : -(2 ^ 31 - 1 - 65535) ≤ rest) :
     ∃ server, MaySendAll hpack state (Frame.windowUpdate 0 increment).encode server [] ∧
-      { serial with consumed := -ahead }.Agrees { state with server } := by
+      { serial with consumed := rest }.Agrees { state with server } := by
   have granted := agrees.granted
   refine ⟨_, .one (agrees.encodes rfl ⟨by decide, isIncrement⟩ ?_)
     (.windowUpdate agrees.greeted (.inl rfl) ?_), ?_⟩
@@ -150,13 +151,16 @@ theorem Serial.Agrees.sendWindow {state : State hpack.Table} {serial : Serial hp
           simp only [↓reduceIte]
           omega }
 
-/-- 6.9: the server lets the client send as many octets again on a stream as it has read. -/
+/-- 6.9: the server lets the client send more on a stream: what it has read, or more than that, if the
+window does not get too large (6.9.1). -/
 theorem Serial.Agrees.sendStreamWindow {state : State hpack.Table} {serial : Serial hpack.Table}
     {front back : List Kept} {kept : Kept} (agrees : serial.Agrees state)
     (isAt : serial.streams = front ++ kept :: back) {increment : Nat}
-    (isIncrement : increment ≠ 0 ∧ increment < 2 ^ 31) (read : increment ≤ kept.consumed) :
+    (isIncrement : increment ≠ 0 ∧ increment < 2 ^ 31)
+    (read : increment ≤ kept.consumed + (2 ^ 31 - 1 - 65535)) :
     ∃ server, MaySendAll hpack state (Frame.windowUpdate kept.stream increment).encode server [] ∧
-      (serial.keep (front ++ { kept with consumed := 0 } :: back)).Agrees { state with server } := by
+      (serial.keep (front ++ { kept with consumed := kept.consumed - increment } :: back)).Agrees
+        { state with server } := by
   have right := agrees.at isAt
   have granted := right.granted
   have mem : kept ∈ serial.streams := by rw [isAt]; simp

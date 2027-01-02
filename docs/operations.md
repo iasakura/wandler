@@ -865,6 +865,12 @@ nobody wait. The shop lists a table only in such transactions.
 them at the same time. So a proxy that speaks HTTP/2 to the nodes needs few connections, and
 `maxconn` in the configuration above no longer limits the requests. `cmd/shop` speaks only HTTP/1.1.
 
+**Large bodies over HTTP/2 (`Config.MaxWindow`).** Of a large request a client sends at most
+`MaxWindow` bytes, 1 MiB by default, for each round trip to the node. If clients are far away and
+uploads are slow, make it larger. With `ServeAllUploads`, a connection whose handlers do not read
+then makes the node keep up to `MaxLarge` times `MaxWindow` bytes, and 6 MiB for its other requests.
+A proxy in front of the nodes has windows of its own, which count for the clients.
+
 **Responses in parts (`Flush`).** The client gets a part when the handler sends it, if the proxy
 does not hold it back. For such a service, the limits of time of the proxy are about the pause
 between two parts. Over HTTP/2, a node gives up a response of which the client, or the proxy, has

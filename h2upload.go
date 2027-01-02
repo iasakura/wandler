@@ -14,7 +14,9 @@ import (
 //
 // The client may send as much as its windows allow. The window of the connection grows when content has
 // arrived, so that the other streams go on, whatever the handler does. The window of the stream grows when the
-// handler has taken the content out (giveBack). So an h2Body has at most firstWindow octets.
+// handler has taken the content out (giveBack). So an h2Body has at most as many octets as that window: largeWindow
+// if the request is large, as at most maxLarge are, and firstWindow otherwise. Unlike in advance, the others
+// do not wait: they go on with the smaller window.
 
 // tickSeconds is how long a tick of an h2Link takes (pause).
 const tickSeconds uint64 = 10
@@ -96,7 +98,7 @@ func (l *h2Link) receiveBody(f h2.Frame, st *h2Stream, body *h2Body) bool {
 	}
 	st.ended = f.EndStream
 	st.consumed = st.consumed + length
-	if st.consumed > firstWindow {
+	if st.consumed > p.windowOf(st) {
 		l.takeBack(st, body)
 		return p.reset(st, h2.FlowControlError)
 	}
@@ -166,15 +168,21 @@ func (l *h2Link) takeBack(st *h2Stream, body *h2Body) {
 }
 
 // giveBack lets the client send as much again on st as the handler has taken out of body, if that is enough for a
-// frame. What counts for the window of st is in body, or the handler has taken it, or it was padding.
+// frame. What counts for the window of st is in body, or the handler has taken it, or it was padding. If one more
+// request may be large, this one is from here on.
 func (l *h2Link) giveBack(st *h2Stream, body *h2Body) bool {
+	p := l.conn
+	room := p.larges() < p.maxLarge
 	left := uint64(len(body.content))
 	if st.consumed < left+grantAfter {
 		return true
 	}
 	octets := st.consumed - left
+	if room {
+		octets = octets + p.enlarge(st)
+	}
 	st.consumed = left
-	return l.conn.grant(st.id, octets)
+	return p.grant(st.id, octets)
 }
 
 // readHTTP2 is Read for a request that came over HTTP/2.
