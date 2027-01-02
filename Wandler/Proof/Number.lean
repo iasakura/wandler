@@ -33,6 +33,24 @@ namespace Perennial
 
 open Wandler Iris Iris.BI Iris.ProgramLogic Iris.Std Iris.ProofMode
 
+/-- `ParseUint` with the largest limit reads the number that is there. -/
+theorem parsed_number {digits : GoString} {number : w64} {ok : Bool}
+    (parsed : if ok then digits ≠ [] ∧ digits.all Byte.isDigit = true ∧
+        uint.nat number = decimalOf digits ∧ uint.nat number ≤ uint.nat (W64 18446744073709551615)
+      else digits = [] ∨ digits.all Byte.isDigit = false ∨
+        uint.nat (W64 18446744073709551615) < decimalOf digits)
+    {n : Nat} (isNumber : digits = Bytes.ofNat n) (fits : n < 2 ^ 64) : uint.nat number = n := by
+  subst isNumber
+  rw [decimalOf_ofNat, ofNat_all_digits] at parsed
+  cases ok with
+  | true => exact parsed.2.2.1
+  | false =>
+    have limit : uint.nat (W64 18446744073709551615) = 2 ^ 64 - 1 := by decide
+    rcases parsed with none | notDigits | over
+    · exact absurd none (Bytes.ofNat_ne_nil n)
+    · cases notDigits
+    · rw [limit] at over; omega
+
 section proof
 variable [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
 variable [go_gctx : GoGlobalContext]

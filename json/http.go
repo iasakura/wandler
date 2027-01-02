@@ -19,3 +19,8 @@ func Respond(w *wandler.ResponseWriter, status uint64, v Value) {
 	w.AddHeader("Content-Type", "application/json")
 	w.Write(v.Encode())
 }
+
+// RespondError answers with the status and {"error": message}.
+func RespondError(w *wandler.ResponseWriter, status uint64, message string) {
+	Respond(w, status, Object([]Member{{Name: "error", Value: String(message)}}))
+}

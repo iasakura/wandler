@@ -58,11 +58,7 @@ open Perennial.github_com.iasakura.wandler.cmd.booking (program Assumptions node
 def seen (history : List NetEvent) : List Event := httpOf Limits.default history
 
 /-- An empty database. -/
-theorem opens_example : Opens ∅ where
-  bookings _ _ := GMap.lookup_empty _
-  digests _ _ := GMap.lookup_empty _
-  cancelled _ _ := GMap.lookup_empty _
-  calendar _ _ := GMap.lookup_empty _
+theorem opens_example : Opens ∅ := fun _ _ => GMap.lookup_empty _
 
 section executions
 attribute [local instance] dbExts dbExtsSemantics dbExtsInterp dbExts_hasTcp dbExts_hasKv
@@ -86,7 +82,7 @@ theorem no_double_booking (execution : DbNodesExecution program store history sy
 /-- **A page has no overlap.** On a page, each booking ends before the next ones begin, or when they begin. Each has a
 length, and ends after the time with which the client asked for the page. -/
 theorem a_page_has_no_overlap (execution : DbNodesExecution program store history system)
-    (opens : Opens store) {requestId : ReqId} {room : RoomName} {page : Page} {listed : List Booking}
+    (opens : Opens store) {requestId : ReqId} {room : RoomName} {page : Page Nat} {listed : List Booking}
     (got : GotPage (seen history) room requestId page listed) :
     (listed.Pairwise fun booking later => booking.stop ≤ later.start) ∧
       ∀ booking ∈ listed, booking.start < booking.stop ∧ page.after < booking.stop :=

@@ -60,6 +60,7 @@ package booking
 
 import (
 	"github.com/iasakura/wandler"
+	"github.com/iasakura/wandler/input"
 	"github.com/iasakura/wandler/json"
 	"github.com/iasakura/wandler/kv"
 	"github.com/iasakura/wandler/kv/retry"
@@ -93,7 +94,7 @@ func (s *server) serveBook(w *wandler.ResponseWriter, r *wandler.Request, values
 	id, _ := wandler.Lookup(values, "id")
 	b, code, ok := readBooking(room, id, r)
 	if !ok {
-		respondError(w, 400, "the body must be a JSON object with start, end, name and secret")
+		json.RespondError(w, 400, "the body must be a JSON object with start, end, name and secret")
 		return
 	}
 	s.book(w, room, b, secret.Digest(code))
@@ -104,7 +105,7 @@ func (s *server) serveCancel(w *wandler.ResponseWriter, r *wandler.Request, valu
 	id, _ := wandler.Lookup(values, "id")
 	code, ok := readSecret(r)
 	if !ok {
-		respondError(w, 400, "the body must be a JSON object with secret")
+		json.RespondError(w, 400, "the body must be a JSON object with secret")
 		return
 	}
 	s.cancel(w, room, id, secret.Digest(code))
@@ -112,9 +113,9 @@ func (s *server) serveCancel(w *wandler.ResponseWriter, r *wandler.Request, valu
 
 func (s *server) serveList(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
 	room, _ := wandler.Lookup(values, "room")
-	after, limit, ok := pageOf(r)
+	after, limit, ok := input.Page(r, maxTime)
 	if !ok {
-		respondError(w, 400, "after and limit must be numbers, and limit from 1 to 1000")
+		json.RespondError(w, 400, "after and limit must be numbers, and limit from 1 to 1000")
 		return
 	}
 	list(w, room, after, limit)
@@ -128,13 +129,8 @@ func (s *server) serveHealth(w *wandler.ResponseWriter, r *wandler.Request, valu
 	json.Respond(w, 200, json.Object([]json.Member{{Name: "healthy", Value: json.Bool(true)}}))
 }
 
-// respondError answers with the status and {"error": message}.
-func respondError(w *wandler.ResponseWriter, status uint64, message string) {
-	json.Respond(w, status, json.Object([]json.Member{{Name: "error", Value: json.String(message)}}))
-}
-
 func unavailable(w *wandler.ResponseWriter) {
-	respondError(w, 503, "try again")
+	json.RespondError(w, 503, "try again")
 }
 
 // A booking is for the times from start on and before stop. start is less than stop, and stop at most maxTime.
@@ -161,7 +157,7 @@ func readBooking(room string, id string, r *wandler.Request) (booking, string, b
 	if !hasStart || !hasStop || !hasName || !hasSecret {
 		return booking{}, "", false
 	}
-	if !isName(room) || !isName(id) || start < 0 || stop <= start || stop > int64(maxTime) || len(code) < 16 {
+	if !input.IsName(room) || !input.IsName(id) || start < 0 || stop <= start || stop > int64(maxTime) || len(code) < 16 {
 		return booking{}, "", false
 	}
 	return booking{id: id, start: uint64(start), stop: uint64(stop), name: name}, code, true
@@ -174,20 +170,6 @@ func readSecret(r *wandler.Request) (string, bool) {
 		return "", false
 	}
 	return body.Get("secret").AsString()
-}
-
-// isName says whether name may be the ID of a booking or the name of a room.
-func isName(name string) bool {
-	for i := uint64(0); i < uint64(len(name)); i++ {
-		if !isNameByte(name[i]) {
-			return false
-		}
-	}
-	return name != "" && uint64(len(name)) <= 64
-}
-
-func isNameByte(b byte) bool {
-	return 'A' <= b && b <= 'Z' || 'a' <= b && b <= 'z' || '0' <= b && b <= '9' || b == '-' || b == '_'
 }
 
 // row is the booking as it is in the database. The name is last, as it may have spaces.
@@ -258,14 +240,14 @@ func (s *server) book(w *wandler.ResponseWriter, room string, b booking, digest 
 		return
 	}
 	if result == resultUsed {
-		respondError(w, 409, "another booking has this ID")
+		json.RespondError(w, 409, "another booking has this ID")
 		return
 	}
 	if result == resultGone {
-		respondError(w, 410, "this booking was cancelled")
+		json.RespondError(w, 410, "this booking was cancelled")
 		return
 	}
-	respondError(w, 409, "the room is taken at this time")
+	json.RespondError(w, 409, "the room is taken at this time")
 }
 
 // enter makes the booking b in the transaction t. What it returns is so if t commits.
@@ -320,10 +302,10 @@ func (s *server) cancel(w *wandler.ResponseWriter, room string, id string, diges
 		return
 	}
 	if result == resultMissing {
-		respondError(w, 404, "there is no such booking")
+		json.RespondError(w, 404, "there is no such booking")
 		return
 	}
-	respondError(w, 403, "the booking has another secret")
+	json.RespondError(w, 403, "the booking has another secret")
 }
 
 // remove cancels the booking id in the transaction t. What it returns is so if t commits.
@@ -346,31 +328,6 @@ func remove(t uint64, room string, id string, digest string) uint64 {
 	return resultCancelled
 }
 
-// pageOf returns the "after" and the "limit" in the query of r. It returns false if one of the two is not a number as
-// the package says, if it was sent twice, or if the query cannot be decoded. Other names are ignored.
-func pageOf(r *wandler.Request) (uint64, uint64, bool) {
-	params, isQuery := r.Query()
-	if !isQuery {
-		return 0, 0, false
-	}
-	after, hasAfter := numberOf(params, "after", 0, maxTime)
-	limit, hasLimit := numberOf(params, "limit", 100, 1000)
-	return after, limit, hasAfter && hasLimit && limit != 0
-}
-
-// numberOf returns the value of the parameter name, or otherwise if the client has not sent it. It returns false if
-// the value is not a number, if it is more than max, or if the parameter was sent twice.
-func numberOf(params []wandler.Param, name string, otherwise uint64, max uint64) (uint64, bool) {
-	digits, times := wandler.Lookup(params, name)
-	if times == 0 {
-		return otherwise, true
-	}
-	if times > 1 {
-		return 0, false
-	}
-	return wandler.ParseUint(digits, max)
-}
-
 // list answers with the first limit bookings of the room that end after the time after, as they are at one moment.
 func list(w *wandler.ResponseWriter, room string, after uint64, limit uint64) {
 	v := kv.BeginView()
@@ -379,14 +336,9 @@ func list(w *wandler.ResponseWriter, room string, after uint64, limit uint64) {
 		unavailable(w)
 		return
 	}
-	json.Respond(w, 200, json.Object([]json.Member{{Name: "bookings", Value: json.Array(bookingValues(rows))}}))
-}
-
-// bookingValues makes the JSON of rows of a calendar.
-func bookingValues(rows []kv.Row) []json.Value {
-	var values []json.Value
-	for i := uint64(0); i < uint64(len(rows)); i++ {
-		values = append(values, bookingIn(rows[i].Value).value())
-	}
-	return values
+	json.Respond(w, 200, json.Object([]json.Member{
+		{Name: "bookings", Value: json.ArrayOf(uint64(len(rows)), func(i uint64) json.Value {
+			return bookingIn(rows[i].Value).value()
+		})},
+	}))
 }

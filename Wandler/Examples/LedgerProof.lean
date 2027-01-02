@@ -110,36 +110,14 @@ abbrev Answers (w : Loc) (action : Ledger.Action) (call : Expr) : Prop :=
 
 /-! ## Errors -/
 
-theorem wp_respondError (w : Loc) (status : Nat) (message : GoString)
-    (hstatus : 200 ≤ status ∧ status ≤ 599) :
-    {{ (ownWriter w .initial : IProp GF) }}
-      (App (App (App (Val (@! respondError)) (Val #w)) (Val #(W64 (status : Int)))) (Val #message))
-    {{ RET #(); ownWriter w (Ledger.errorResponse status message) }} := by
-  wp_start as Hw
-  wp_auto
-  wp_apply json.wp_String as %text #Htext
-  wp_apply wp_slice_literal
-  isplitr
-  · ipureintro; rfl
-  iintro %sl ⟨Hsl, -⟩
-  wp_auto
-  wp_apply json.wp_Object _ _ _ [(go!"error", .string message)] $$ [$Hsl] as %v #Hv
-  · iapply json.areMembers_cons
-    iframe Htext
-    iapply json.areMembers_nil
-  wp_apply json.wp_Respond w status v _ hstatus $$ [$Hw $Hv] as Hw
-  iapply HΦ
-  rw [Ledger.errorResponse, show ascii "error" = go!"error" from rfl]
-  iframe Hw
-
 theorem wp_unavailable (w : Loc) :
     {{ (ownWriter w .initial : IProp GF) }} (App (Val (@! unavailable)) (Val #w))
     {{ RET #(); ownWriter w Ledger.Result.unavailable.response }} := by
   wp_start as Hw
   wp_auto
-  wp_apply wp_respondError w 503 _ (by omega) $$ [$Hw] as Hw
+  wp_apply json.wp_RespondError w 503 _ (by omega) $$ [$Hw] as Hw
   iapply HΦ
-  rw [show Ledger.Result.unavailable.response = Ledger.errorResponse 503 go!"try again" from rfl]
+  rw [show Ledger.Result.unavailable.response = Wandler.errorResponse 503 go!"try again" from rfl]
   iexact Hw
 
 /-! ## Requests that read -/
@@ -171,7 +149,7 @@ theorem wp_balance (w : Loc) (name : GoString) :
     have missing := stores.account_none.1 isRow.symm
     rw [Option.isSome_none]
     wp_auto
-    wp_apply wp_respondError w 404 _ (by omega) $$ [$Hw] as Hw
+    wp_apply json.wp_RespondError w 404 _ (by omega) $$ [$Hw] as Hw
     rw [show Ledger.look accounts done (.balance name) = .missing by simp only [Ledger.look, missing]]
     stored_answer (Ledger.stored accounts) (.balance name) .missing
   | some row =>
@@ -228,7 +206,7 @@ theorem wp_entries (w : Loc) (name : GoString) (after limit : w64)
     have missing := stores.account_none.1 isRow.symm
     rw [Option.isSome_none]
     wp_auto
-    wp_apply wp_respondError w 404 _ (by omega) $$ [$Hw] as Hw
+    wp_apply json.wp_RespondError w 404 _ (by omega) $$ [$Hw] as Hw
     rw [show Ledger.look accounts done (.entries name ⟨uint.nat after, uint.nat limit⟩) = .missing by
       simp only [Ledger.look, missing]]
     stored_answer (Ledger.stored accounts) (.entries name ⟨uint.nat after, uint.nat limit⟩) .missing
@@ -244,32 +222,63 @@ theorem wp_entries (w : Loc) (name : GoString) (after limit : w64)
     rw [show sint.Z has' = (has : Int) by word]
     subst listed
     rw [show Ledger.look accounts done (.entries name ⟨uint.nat after, uint.nat limit⟩) =
-      .entries has (Ledger.Page.of ⟨uint.nat after, uint.nat limit⟩ (Ledger.entries done name)) by
+      .entries has (Page.of ⟨uint.nat after, uint.nat limit⟩ Ledger.Entry.number (Ledger.entries done name)) by
         simp only [Ledger.look, found]]
     have isListed := Ledger.page_of_entries ⟨uint.nat after, uint.nat limit⟩ done name
-    generalize Ledger.Page.of ⟨uint.nat after, uint.nat limit⟩ (Ledger.entries done name) = listed
-      at isListed ⊢
-    wp_apply wp_entryValues slice listed after (fun i entry here => ?numbered) (fun entry mem => ?valid)
-      ?few $$ [$Hrows] as %values %vs ⟨Hvalues, #Hvs⟩
-    case numbered =>
-      subst isListed
+    generalize isPageOf : Page.of ⟨uint.nat after, uint.nat limit⟩ Ledger.Entry.number (Ledger.entries done name) =
+      listed at isListed ⊢
+    ihave %rowsLen := ownSlice_len $$ Hrows
+    simp only [List.length_map] at rowsLen
+    wp_apply json.wp_ArrayOf _ _ (listed.map Ledger.Entry.toJson)
+      iprop(after_ptr ↦ after ∗ rows_ptr ↦ slice ∗ slice ↦* (listed.map fun entry =>
+        (Ledger.entryKey entry.number, entry.transfer.row)).map KvRow.toGo)
+      (by rw [List.length_map]; word) $$ [$after $rows $Hrows] as %array ⟨-, #Harray⟩
+    · iintro !> %i %json %isJson %Ψ !> ⟨after, rows, Hrows⟩ HΨ
+      rw [← recv_eq_func_mk BAnon (BNamed "i")]
+      wp_call
+      wp_auto
+      rw [List.getElem?_map, Option.map_eq_some_iff] at isJson
+      obtain ⟨entry, here, rfl⟩ := isJson
       have inside := (List.getElem?_eq_some_iff.1 here).1
-      rw [List.length_take] at inside
-      rw [List.getElem?_take_of_lt (by omega), List.getElem?_drop, Ledger.getElem?_entries,
-        Option.map_eq_some_iff] at here
-      obtain ⟨_, -, rfl⟩ := here
-      rfl
-    case valid =>
-      subst isListed
-      have inDone := (Ledger.mem_entries (List.mem_of_mem_drop (List.mem_of_mem_take mem))).1
-      have := stores.sound.small _ inDone
-      exact ⟨stores.sound.valid _ inDone, by omega⟩
-    case few =>
-      subst isListed
-      rw [List.length_take, List.length_drop]
-      dsimp only
-      unfold Ledger.maxEntries at few begins; omega
-    wp_apply json.wp_Array $$ [$Hvalues $Hvs] as %array #Harray
+      -- the entry at the position `i` of the page
+      have isNumber : entry.number = uint.nat after + uint.nat i + 1 := by
+        rw [isListed] at here inside
+        rw [List.length_take] at inside
+        rw [List.getElem?_take_of_lt (by omega), List.getElem?_drop, Ledger.getElem?_entries,
+          Option.map_eq_some_iff] at here
+        obtain ⟨_, -, rfl⟩ := here
+        rfl
+      have mem := Page.mem_of (isPageOf ▸ List.mem_of_getElem? here)
+      have inDone := (Ledger.mem_entries mem.1).1
+      have small := stores.sound.small _ inDone
+      have most := Ledger.number_le mem.1
+      unfold Ledger.maxEntries at few
+      wp_apply json.wp_Int as %number' #Hnumber'
+      rw [show sint.Z (after + i + W64 1) = (entry.number : Int) by word, ite_eq_left (by word)]
+      wp_apply kv.wp_rows_value slice _ _ _ (Ledger.entryKey entry.number, entry.transfer.row) (by word)
+        $$ [$Hrows] as Hrows
+      · ipureintro
+        rw [show (sint.Z i).toNat = uint.nat i by word, List.getElem?_map, here]; rfl
+      wp_apply wp_transferIn entry.transfer (stores.sound.valid _ inDone) (by omega)
+      wp_apply wp_transfer_value entry.transfer (by omega) as %v #Hv
+      wp_apply wp_slice_literal
+      isplitr
+      · ipureintro; rfl
+      iintro %members ⟨Hmembers, -⟩
+      wp_auto
+      wp_apply json.wp_Object _ _ _ [(go!"number", .int entry.number),
+        (go!"transfer", entry.transfer.toJson)] $$ [$Hmembers] as %object #Hobject
+      · rw [show ∀ a b z : json.Member, [a, z].set (sint.nat (W64 (0 + 1))) b = [a, b] from
+          fun _ _ _ => rfl]
+        iapply json.areMembers_cons
+        iframe Hnumber'
+        iapply json.areMembers_cons
+        iframe Hv
+        iapply json.areMembers_nil
+      iapply HΨ
+      rw [show entry.toJson = .object [(go!"number", .int entry.number), (go!"transfer", entry.transfer.toJson)]
+        from rfl]
+      iframe after rows Hrows Hobject
     wp_apply wp_slice_literal
     isplitr
     · ipureintro; rfl
@@ -725,13 +734,13 @@ theorem wp_transfer (s w : Loc) (x : Ledger.Transfer) (valid : x.Valid)
       wp_apply json.wp_Respond w 200 v _ (by omega) $$ [$Hw $Hv] as Hw
       stored_answer (Ledger.stored accounts) (.transfer x) (.done x)
     · wp_auto
-      wp_apply wp_respondError w 409 _ (by omega) $$ [$Hw] as Hw
+      wp_apply json.wp_RespondError w 409 _ (by omega) $$ [$Hw] as Hw
       stored_answer (Ledger.stored accounts) (.transfer x) .conflict
     · wp_auto
-      wp_apply wp_respondError w 404 _ (by omega) $$ [$Hw] as Hw
+      wp_apply json.wp_RespondError w 404 _ (by omega) $$ [$Hw] as Hw
       stored_answer (Ledger.stored accounts) (.transfer x) .missing
     · wp_auto
-      wp_apply wp_respondError w 402 _ (by omega) $$ [$Hw] as Hw
+      wp_apply json.wp_RespondError w 402 _ (by omega) $$ [$Hw] as Hw
       stored_answer (Ledger.stored accounts) (.transfer x) .insufficient
   · have other : decide (outcome = W64 2) = false ∧ decide (outcome = W64 1) = false := by
       rcases failed with rfl | rfl
@@ -768,7 +777,7 @@ theorem serveTransfer_does (s : Loc) :
     rw [described] at isRead
     subst isRead
     wp_auto
-    wp_apply wp_respondError w 400 _ (by omega) $$ [$Hw] as Hw
+    wp_apply json.wp_RespondError w 400 _ (by omega) $$ [$Hw] as Hw
     iapply HΦ $$ %Ledger.badTransfer
     iframe
     ipureintro; exact Response.json_valid (by omega) (by omega)
@@ -806,12 +815,13 @@ theorem serveEntries_does (s : Loc) :
   wp_route
   wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
   rw [show (Param.values values go!"name").headD [] = segmentOf values (ascii "name") from rfl]
-  wp_apply wp_pageOf $$ [$Hr] as %after %limit %ok ⟨%isPage, %begins⟩
-  rw [isPage]
+  wp_apply input.wp_Page $$ [$Hr] as %after %limit %ok ⟨-, %isPage, %begins⟩
+  rw [show Ledger.pageOf request = request.page (uint.nat (W64 10000000000000000)) from
+    congrArg request.page (by decide), isPage]
   cases ok with
   | false =>
     wp_auto
-    wp_apply wp_respondError w 400 _ (by omega) $$ [$Hw] as Hw
+    wp_apply json.wp_RespondError w 400 _ (by omega) $$ [$Hw] as Hw
     iapply HΦ $$ %Ledger.badPage
     simp only [Bool.false_eq_true, ↓reduceIte]
     iframe

@@ -72,6 +72,17 @@ func Array(elements []Value) Value {
 	return Value{kind: kindArray, parts: &parts{elements: elements}}
 }
 
+// ArrayOf returns the array of element(0), element(1), and so on, with length elements.
+//
+//	json.ArrayOf(uint64(len(names)), func(i uint64) json.Value { return json.String(names[i]) })
+func ArrayOf(length uint64, element func(i uint64) Value) Value {
+	var elements []Value
+	for i := uint64(0); i < length; i++ {
+		elements = append(elements, element(i))
+	}
+	return Array(elements)
+}
+
 // Object returns an object. The names should differ: Parse refuses an object that has a name twice. The
 // caller must not change members after this.
 func Object(members []Member) Value {

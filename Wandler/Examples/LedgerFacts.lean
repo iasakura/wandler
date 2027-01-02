@@ -308,7 +308,7 @@ theorem filter_entries (done : Done) (name : AccountName) (after : Nat) :
   exact from_start _ 1
 
 theorem page_of_entries (page : Page) (done : Done) (name : AccountName) :
-    page.of (entries done name) = ((entries done name).drop page.after).take page.limit := by
+    page.of Entry.number (entries done name) = ((entries done name).drop page.after).take page.limit := by
   unfold Page.of; rw [filter_entries]
 
 /-- The entries of an account add up to what has changed in its balance. -/

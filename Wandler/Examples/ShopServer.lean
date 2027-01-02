@@ -386,10 +386,11 @@ theorem examples_shop_initialize' [github_com.iasakura.wandler.examples.shop.Ass
   iframe Hown
   iintro Hown
   wp_auto
-  wp_apply secret.wp_initialize' _ Hinit.2.2.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hsecret⟩
-  wp_apply wandler.observe.wp_initialize' _ Hinit.2.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hobserve⟩
-  wp_apply kv.retry.wp_initialize' _ Hinit.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hretry⟩
-  wp_apply kv.wp_initialize' _ Hinit.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hkv⟩
+  wp_apply secret.wp_initialize' _ Hinit.2.2.2.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hsecret⟩
+  wp_apply wandler.observe.wp_initialize' _ Hinit.2.2.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hobserve⟩
+  wp_apply kv.retry.wp_initialize' _ Hinit.2.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hretry⟩
+  wp_apply kv.wp_initialize' _ Hinit.2.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hkv⟩
+  wp_apply input.wp_initialize' _ Hinit.2.2.2.2.2.1 $$ Hown as ⟨Hown, #Hinput⟩
   wp_apply clock.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Hclock⟩
   wp_apply sync.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hsync⟩
   wp_apply json.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hjson⟩
@@ -445,6 +446,8 @@ def table (package : GoString) : IProp GF :=
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.clock
   else if package = pkg_id.github_com.iasakura.wandler.json then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.json
+  else if package = pkg_id.github_com.iasakura.wandler.input then
+    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.input
   else if package = pkg_id.time then isPkgInit (PROP := IProp GF) pkg_id.time
   else if package = pkg_id.errors then isPkgInit (PROP := IProp GF) pkg_id.errors
   else if package = pkg_id.internal.reflectlite then
@@ -481,6 +484,7 @@ theorem table_ok :
   have secret : table (GF := GF) pkg_id.github_com.iasakura.wandler.secret = isPkgInit _ := rfl
   have clock : table (GF := GF) pkg_id.github_com.iasakura.wandler.clock = isPkgInit _ := rfl
   have json : table (GF := GF) pkg_id.github_com.iasakura.wandler.json = isPkgInit _ := rfl
+  have input : table (GF := GF) pkg_id.github_com.iasakura.wandler.input = isPkgInit _ := rfl
   have time : table (GF := GF) pkg_id.time = isPkgInit _ := rfl
   have errors : table (GF := GF) pkg_id.errors = isPkgInit _ := rfl
   have reflectlite : table (GF := GF) pkg_id.internal.reflectlite = isPkgInit _ := rfl
