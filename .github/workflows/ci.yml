@@ -70,3 +70,7 @@ jobs:
           go vet ./examples/trial ./cmd/trial
           go test -race ./examples/trial
           LEAN_NUM_THREADS=4 lake build Wandler.Examples.TrialExample
+          scripts/new-app.sh --service courier
+          go vet ./examples/courier ./cmd/courier
+          go test -race ./examples/courier
+          LEAN_NUM_THREADS=4 lake build Wandler.Examples.CourierGuarantees
