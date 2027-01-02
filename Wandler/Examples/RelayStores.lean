@@ -1,6 +1,12 @@
 /-
-How a database holds the state of the application of `Wandler/Examples/Relay.lean`: its table has a row for each item,
-with the name as the key. Nothing here is about Go.
+How a database holds the state of the application of `Wandler/Examples/Relay.lean`: the table `items` has a row for
+each item, with the name as the key, and the table `delivered` one for each name that is noted as delivered. Nothing
+here is about Go.
+
+A third table, `waiting`, is where the servers look for the items to deliver again. It has the name of each item that is
+not noted as delivered (`Stores.listed`), so the servers forget no item: if a client is told that an item is pending, its
+name is there (`Stores.pending_waits`). Each transaction of the program keeps this (`Stores.put`, `Stores.mark`), and
+`Wandler/Examples/RelayProof.lean` uses these for the program. That an item is delivered at some time is not said.
 -/
 module
 
@@ -13,7 +19,7 @@ namespace Wandler.Relay
 
 open Perennial
 
-/-- The tables. -/
+/-- The tables that have what the state has. -/
 inductive Table where
   | items
   | delivered
@@ -31,14 +37,20 @@ def rows (state : State) : Table → List KvRow
   | .delivered => state.delivered.map fun name => (name, [])
 
 /-- The database `store` holds the state. -/
-def Stores (store : KvStore) (state : State) : Prop := store.Holds Table.name (rows state)
+structure Stores (store : KvStore) (state : State) : Prop where
+  /-- The tables `items` and `delivered` have the rows of the state, and no others. -/
+  holds : store.Holds Table.name (rows state)
+  /-- An item that is not noted as delivered has its name in the table `waiting`. -/
+  listed : ∀ item ∈ state.items, item.name ∉ state.delivered →
+    (store !! (ascii "waiting", item.name)).isSome
 
-/-- The database is as the first process may find it: the tables are empty. -/
+/-- The database is as the first process may find it: the tables are empty. What is in the table `waiting` does not
+matter. -/
 def Opens (store : KvStore) : Prop := ∀ (table : Table) (key : Bytes), store !! (table.name, key) = none
 
-theorem Opens.stores {store : KvStore} (opens : Opens store) : Stores store ⟨[], []⟩ := by
-  intro table key value
-  rw [opens]; cases table <;> simp [rows]
+theorem Opens.stores {store : KvStore} (opens : Opens store) : Stores store ⟨[], []⟩ where
+  holds table key value := by rw [opens]; cases table <;> simp [rows]
+  listed _ mem := by cases mem
 
 theorem mem_items {state : State} {name value : Bytes} :
     (name, value) ∈ rows state .items ↔ ⟨name, value⟩ ∈ state.items := by
@@ -55,65 +67,94 @@ theorem mem_delivered {state : State} {name value : Bytes} :
 /-- The row of an item. -/
 theorem Stores.item {store : KvStore} {state : State} (stores : Stores store state) {name value : Bytes} :
     store !! (ascii "items", name) = some value ↔ ⟨name, value⟩ ∈ state.items :=
-  (stores .items name value).trans mem_items
+  (stores.holds .items name value).trans mem_items
 
 /-- A name without a row has no item. -/
 theorem Stores.noItem {store : KvStore} {state : State} (stores : Stores store state) {name : Bytes}
     (none : store !! (ascii "items", name) = none) : ∀ item ∈ state.items, item.name ≠ name := by
   intro item mem same
-  have := (KvStore.Holds.none (table := Table.items) stores).1 none item.value
+  have := (KvStore.Holds.none (table := Table.items) stores.holds).1 none item.value
   exact this (mem_items.2 (by cases item; cases same; exact mem))
 
 /-- Whether an item is noted as delivered. -/
 theorem Stores.isDelivered {store : KvStore} {state : State} (stores : Stores store state) {name : Bytes} :
     (store !! (ascii "delivered", name)).isSome ↔ name ∈ state.delivered := by
-  rw [show ascii "delivered" = Table.name .delivered from rfl, KvStore.Holds.isSome stores]
+  rw [show ascii "delivered" = Table.name .delivered from rfl, KvStore.Holds.isSome stores.holds]
   exact ⟨fun ⟨_, mem⟩ => (mem_delivered.1 mem).1, fun mem => ⟨[], mem_delivered.2 ⟨mem, rfl⟩⟩⟩
+
+/-- **No item is forgotten.** If a `GET` finds that the item `name` is pending, the table `waiting` has the name. -/
+theorem Stores.pending_waits {store : KvStore} {state stateAfter : State} {name : Bytes}
+    (stores : Stores store state) (isPending : Step state (.get name) .pending stateAfter) :
+    (store !! (ascii "waiting", name)).isSome := by
+  generalize isAction : Action.get name = action at isPending
+  cases isPending with
+  | getPending mem notDelivered => cases isAction; exact stores.listed _ mem notDelivered
+
+/-- The table `waiting` is another one than those of the state. -/
+theorem Table.name_ne (table : Table) (key key' : Bytes) :
+    (ascii "waiting", key) ≠ (table.name, key') := by
+  cases table <;> simp [Table.name, ascii]
 
 /-- What a `PUT` of a new item writes. -/
 theorem Stores.put {store : KvStore} {state : State} (stores : Stores store state) (item : Item)
     (isNew : ∀ other ∈ state.items, other.name ≠ item.name) :
-    Stores (<[(ascii "items", item.name) := item.value]> store)
-      { state with items := item :: state.items } := by
-  classical
-  intro table key value
-  rw [show ascii "items" = Table.name .items from rfl, KvStore.lookup_put Table.name_injective]
-  cases table with
-  | items =>
-    refine KvStore.added (stores .items key value) ?_ ?_
-    · rintro ⟨-, rfl⟩ mem
-      exact isNew _ (mem_items.1 mem) rfl
-    · rw [mem_items, mem_items]
-      obtain ⟨name, new⟩ := item
-      simp only [List.mem_cons, Item.mk.injEq, true_and]
-      constructor
-      · rintro (⟨rfl, rfl⟩ | mem)
-        · exact .inr ⟨rfl, rfl⟩
-        · exact .inl mem
-      · rintro (mem | ⟨rfl, rfl⟩)
-        · exact .inr mem
-        · exact .inl ⟨rfl, rfl⟩
-  | delivered =>
-    rw [ite_eq_right (by rintro ⟨same, -⟩; cases same)]
-    exact stores .delivered key value
+    Stores (<[(ascii "waiting", item.name) := []]> (<[(ascii "items", item.name) := item.value]> store))
+      { state with items := item :: state.items } where
+  holds table key value := by
+    classical
+    rw [GMap.lookup_insert_ne _ _ (table.name_ne _ _), show ascii "items" = Table.name .items from rfl,
+      KvStore.lookup_put Table.name_injective]
+    cases table with
+    | items =>
+      refine KvStore.added (stores.holds .items key value) ?_ ?_
+      · rintro ⟨-, rfl⟩ mem
+        exact isNew _ (mem_items.1 mem) rfl
+      · rw [mem_items, mem_items]
+        obtain ⟨name, new⟩ := item
+        simp only [List.mem_cons, Item.mk.injEq, true_and]
+        constructor
+        · rintro (⟨rfl, rfl⟩ | mem)
+          · exact .inr ⟨rfl, rfl⟩
+          · exact .inl mem
+        · rintro (mem | ⟨rfl, rfl⟩)
+          · exact .inr mem
+          · exact .inl ⟨rfl, rfl⟩
+    | delivered =>
+      rw [ite_eq_right (by rintro ⟨same, -⟩; cases same)]
+      exact stores.holds .delivered key value
+  listed other mem notDelivered := by
+    rw [GMap.lookup_insert_eq_iff]
+    split
+    · rfl
+    · next isOther =>
+      rcases List.mem_cons.1 mem with rfl | mem
+      · exact absurd rfl isOther
+      · rw [GMap.lookup_insert_ne _ _ (by simp [ascii])]
+        exact stores.listed other mem notDelivered
 
 /-- What a delivery writes when the other server has taken the item. -/
 theorem Stores.mark {store : KvStore} {state : State} (stores : Stores store state) (name : Bytes) :
-    Stores (<[(ascii "delivered", name) := []]> store)
-      { state with delivered := name :: state.delivered } := by
-  classical
-  intro table key value
-  rw [show ascii "delivered" = Table.name .delivered from rfl, KvStore.lookup_put Table.name_injective]
-  cases table with
-  | items =>
-    rw [ite_eq_right (by rintro ⟨same, -⟩; cases same)]
-    exact stores .items key value
-  | delivered =>
-    refine KvStore.changed (stores .delivered key value) ?_
-    rw [mem_delivered, mem_delivered]
-    simp only [List.mem_cons, true_and]
-    by_cases here : name = key
-    · subst here; simp
-    · simp [here, Ne.symm here]
+    Stores ((<[(ascii "delivered", name) := []]> store).delete (ascii "waiting", name))
+      { state with delivered := name :: state.delivered } where
+  holds table key value := by
+    classical
+    rw [GMap.lookup_delete_ne _ (table.name_ne _ _), show ascii "delivered" = Table.name .delivered from rfl,
+      KvStore.lookup_put Table.name_injective]
+    cases table with
+    | items =>
+      rw [ite_eq_right (by rintro ⟨same, -⟩; cases same)]
+      exact stores.holds .items key value
+    | delivered =>
+      refine KvStore.changed (stores.holds .delivered key value) ?_
+      rw [mem_delivered, mem_delivered]
+      simp only [List.mem_cons, true_and]
+      by_cases here : name = key
+      · subst here; simp
+      · simp [here, Ne.symm here]
+  listed item mem notDelivered := by
+    obtain ⟨other, notBefore⟩ := not_or.1 fun h => notDelivered (List.mem_cons.2 h)
+    rw [GMap.lookup_delete_ne _ (fun same => other (Prod.mk.inj same).2.symm),
+      GMap.lookup_insert_ne _ _ (by simp [ascii])]
+    exact stores.listed item mem notBefore
 
 end Wandler.Relay
