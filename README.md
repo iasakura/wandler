@@ -179,6 +179,8 @@ of these relations that Wandler supports.
 | From an answer in a history of a model to the state in which its request acted, and the order of these states (`App.Explains`, `App.Run.prefix_follows` in `Wandler/App/Moments.lean`), and what a client has that read a list page by page (`GotPages` in `Wandler/App/Pages.lean`), for theorems about what clients see | proved |
 | What an application with its state in a database needs beside its model, if it answers each request after one action (`StoredApp` in `Wandler/App/Stored.lean`): the rules for its requests that read and that write, its `Mux` from the functions of its routes (`App.serves_of_routes` in `Wandler/App/RouteTable.lean`), and every execution of any number of its processes (`StoredApp.nodes_serve`, `nodes_parts` and `nodes_safe` in `Wandler/App/StoredNodes.lean`) | proved |
 | **Every execution of the program `cmd/news`**, which calls `ServeAll`, and whose clients get messages while the response goes on (Server-Sent Events): the history is what clients see of one run of the model, also of the responses that are not complete, and it does not panic. At every moment there is one list of messages, each posted by a request of its own, and whoever reads along has a beginning of the events of this list (`one_board` in `Wandler/Examples/NewsServer.lean`). A client that asks again, after the last message that it got, misses none and gets none twice (`Explains.ask_again` in `Wandler/Examples/News.lean`) | proved |
+| **Every execution of the program `cmd/upload`**, which says how many lines and bytes a body has, and reads it while it arrives: each response with the status 200 answers a request that has arrived to its end, and has the right numbers for its whole body (`counted` in `Wandler/Examples/UploadServer.lean`). A client whose upload is cut gets no numbers: what leaves before a request is complete belongs to a 404 or a 405 (`early_refused`). It does not panic. The same for every application that is given by what it may answer to a request (`UploadRules` and `uploads_adequacy` in `Wandler/App/Uploads.lean`) | proved |
+| `cmd/upload` does not keep the body: it counts one of 256 MB with less than 32 MB of memory, those of the client included (`cmd/upload/main_test.go`) | tested |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
 | Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved |
 | Sessions of the shop end with time, whatever the clocks of the nodes show. A session is used only while the clock of the node shows a time before its end, and once a token from a login has got 403, it is of no use at any node. Each answer says what the clock showed, so these theorems are about what clients see. If no clock is more than `skew` seconds wrong, no session is used `lifetime + 2 * skew` seconds after its login (`Wandler/Examples/ShopExpiry.lean`) | proved |
@@ -251,6 +253,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `cmd/guard/` | the same, where the other server is an HTTP or HTTPS server |
 | `cmd/herald/` | a program that says hello, and tells another server when it starts |
 | `cmd/news/` | a program where clients that speak HTTP/1.1 or HTTP/2 post messages, and read along in a browser while messages come |
+| `cmd/upload/` | a program that says how many lines and bytes a body has, which may be larger than the memory |
 | `clock/` | the time since a server started, and the computer's date, for handlers |
 | `examples/tickets/`, `cmd/tickets/` | an application that issues tickets which expire, and a program that serves it; the model and the proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
@@ -287,8 +290,9 @@ versions of HTTP, read `Wandler/Http/H2/Stream.lean`, `Wandler/Http/VersionsStre
 `PartsContract` and `ServeAll.stream_spec`. For such a handler of a model, read `App.Shows` in `Wandler/App/Parts.lean`. For a program with such handlers,
 read the first section of `Wandler/Examples/News.lean`, `Explains` there, and the last section of
 `Wandler/Examples/NewsServer.lean`. For handlers that read the body while it arrives, read
-the definitions in `Wandler/Http/Uploads.lean`, `UploadContract` in `Wandler/Framework/Uploads.lean`, and
-`Wandler/Spec/Uploads.lean`.
+the definitions in `Wandler/Http/Uploads.lean`, `UploadContract` in `Wandler/Framework/Uploads.lean`,
+`Wandler/Spec/Uploads.lean`, `UploadRules` in `Wandler/App/Uploads.lean`, and the last section of
+`Wandler/Examples/UploadServer.lean`.
 For applications, read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
 `Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`, and
 for which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
@@ -579,7 +583,7 @@ counts as received when it returns all of it (in the model it is `tcp.Read`), an
 strings is `tcp.Write` of the three joined, and the models of
 `random`, `waitForSignal` and `fail` in `cmd/docs/main.go` and `cmd/docstls/main.go`, of
 `waitAnHour` and `fail` in `cmd/expiry/main.go`, of `fail` in `cmd/first/main.go` and
-`cmd/stock/main.go`, and of `waitAWhile` and `fail` in `cmd/news/main.go`. That tokens are hard to guess
+`cmd/stock/main.go`, of `waitAWhile` and `fail` in `cmd/news/main.go`, and of `fail` in `cmd/upload/main.go`. That tokens are hard to guess
 is not in the model.
 For a program that uses `observe`, also that its functions do nothing that the program or its clients
 see: in the model they only return (`Wandler/TrustedCode/github_com/iasakura/wandler/observe.lean`).
