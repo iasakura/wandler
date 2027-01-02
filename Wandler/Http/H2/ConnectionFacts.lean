@@ -270,7 +270,9 @@ noncomputable def receiveBlock (limits : Limits) (hpack : Compression) (state : 
           (state.server.hears stream (arrival limits fields []))
       else if limits.head < Hpack.listSize fields then
         .next
-          ({ state.client with decoder, lastStream := stream }.setRequest stream .refused)
+          ({ state.client with
+              decoder, lastStream := stream, early := stream :: state.client.early }.setRequest
+            stream .refused)
           (state.server.hears stream (.error .headTooLong))
       else
         .next
@@ -312,7 +314,9 @@ noncomputable def receiveData (limits : Limits) (state : State Table) (stream : 
             (.arrived (arrival limits fields (content ++ data))))
           (state.server.hears stream (arrival limits fields (content ++ data)))
       else if limits.body < (content ++ data).length then
-        .next ((state.client.takes stream length).setRequest stream .refused)
+        .next
+          ({ state.client.takes stream length with
+              early := stream :: state.client.early }.setRequest stream .refused)
           (state.server.hears stream (.error .bodyTooLong))
       else
         .next

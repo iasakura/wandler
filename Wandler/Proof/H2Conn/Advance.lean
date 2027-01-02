@@ -56,6 +56,7 @@ theorem ownProgress_handling (heard : List (Nat × Except Refusal Wandler.Reques
     rw [isHandling] at right
     exact absurd right.1 (by decide)
   | arrived request => iintro H; iexfalso; iexact H
+  | answered => iintro H; iexfalso; iexact H
   | handling request => exact BI.pure_intro (.inl ⟨request, rfl⟩)
   | streaming request soFar rest => exact BI.pure_intro (.inr ⟨request, soFar, rest, rfl⟩)
   | sending request response rest =>

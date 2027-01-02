@@ -231,9 +231,10 @@ theorem wp_h2Conn_deliver (p job w : Loc) (stream : w64) (request : Wandler.Requ
   wp_auto
   wp_apply wp_ResponseWriter_content $$ Hbody as -
   wp_apply wp_h2Conn_respond config C γ c p st v
-    { kept with progress := .arrived (.ok request) } { keeps with } pv.streams' receiving octets
-    heard front back (.ok request) rfl isProgress.2 response valid responseFields _
+    { kept with progress := .arrived (.ok request) } { keeps with early := nofun } pv.streams'
+    receiving octets heard front back (.ok request) rfl isProgress.2 response valid responseFields _
     (decide (request.method = ascii "HEAD")) rfl
+    (keeps.early (by rw [isProgress.1]; trivial))
     $$ [$Hinv $Hserial $Hst $HresponseFields Howed] as %ok Hafter
   · unfold owesAnswer
     iexists .ok request

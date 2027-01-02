@@ -46,7 +46,7 @@ theorem elsewhere_server {stream : Nat} {state : State Table} {server : ServerSi
       server.granted other = state.server.granted other := by exact fun _ _ => rfl) :
     Elsewhere stream state { state with server } :=
   ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _, responses, sent,
-    granted, ignores⟩
+    granted, ignores, fun _ isEarly => isEarly⟩
 
 /-! ## The connection -/
 
@@ -169,7 +169,8 @@ theorem Serial.Agrees.sendStreamWindow {state : State hpack.Table} {serial : Ser
   · refine agrees.update isAt rfl ?_ rfl
       (elsewhere_server (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => id)
         fun other ne => by simp [ne])
-      ⟨right.opened, right.credit, right.sent, by simp only [↓reduceIte]; omega, right.progress⟩
+      ⟨right.opened, right.credit, right.sent, by simp only [↓reduceIte]; omega, right.progress,
+        right.early⟩
     exact
       { agrees.toAgreesWithout with
         ungranted := fun other (above : serial.last < other) => by
@@ -196,8 +197,9 @@ theorem Serial.Agrees.discard {state : State Table} {serial : Serial Table}
   have right := agrees.at isAt
   exact agrees.update isAt rfl { agrees.toAgreesWithout with } rfl
     ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _,
-      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id⟩
-    ⟨right.opened, right.credit, right.sent, right.granted, right.known⟩
+      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id,
+      fun _ isEarly => isEarly⟩
+    ⟨right.opened, right.credit, right.sent, right.granted, right.known, right.early⟩
 
 /-- The server has not begun the response of a stream whose message it reads or has just read. -/
 theorem Progress.Agrees.unanswered {state : State Table} {stream : Nat} {progress : Progress}
@@ -205,15 +207,17 @@ theorem Progress.Agrees.unanswered {state : State Table} {stream : Nat} {progres
     state.server.responses stream = .none := by
   cases progress with
   | receiving | arrived => exact agrees.2.1
-  | handling | streaming | sending | discarding => exact absurd trivial notPast
+  | handling | streaming | sending | answered | discarding => exact absurd trivial notPast
 
 /-- 6.4: the server resets a stream. What the client still sends on it is discarded. 8.7: it does not
-refuse a stream whose response has begun, nor one whose request a handler has got. -/
+refuse a stream whose response has begun, nor one whose request a handler has got. 8.1: it says
+NO_ERROR only after the whole response to a message that it has refused before the message ended. -/
 theorem Serial.Agrees.sendReset {state : State hpack.Table} {serial : Serial hpack.Table}
     {front back : List Kept} {kept : Kept} (agrees : serial.Agrees state)
     (isAt : serial.streams = front ++ kept :: back)
     {code : Nat} (isCode : code < 2 ^ 32)
-    (notRefused : code = ErrorCode.refusedStream.toNat → ¬ kept.progress.Past) :
+    (notRefused : code = ErrorCode.refusedStream.toNat → ¬ kept.progress.Past)
+    (noError : code = ErrorCode.noError.toNat → kept.early = true ∧ kept.progress = .answered) :
     ∃ server, MaySendAll hpack state (Frame.rstStream kept.stream code).encode server [] ∧
       (serial.keep (front ++ { kept with progress := .discarding } :: back)).Agrees
         { state with server } := by
@@ -221,12 +225,16 @@ theorem Serial.Agrees.sendReset {state : State hpack.Table} {serial : Serial hpa
   have right := agrees.streams kept mem
   obtain ⟨nonzero, small⟩ := agrees.isStream mem
   refine ⟨_, .one (agrees.encodes rfl ⟨nonzero, small, isCode⟩ ?_)
-    (.reset agrees.greeted right.opened fun refused =>
-      right.progress.unanswered (notRefused refused)), ?_⟩
+    (.reset agrees.greeted right.opened
+      (fun refused => right.progress.unanswered (notRefused refused))
+      fun isNoError => ⟨right.early (noError isNoError).1, by
+        have progress := right.progress
+        rw [(noError isNoError).2] at progress
+        exact progress.2⟩), ?_⟩
   · simp [Frame.payloadLength, Frame.encode, writeFrame_length, toUint_length]
   · refine agrees.update isAt rfl ?_ rfl
       (elsewhere_server (fun _ _ => rfl) (fun _ _ => rfl) fun other ne => ?_)
-      ⟨right.opened, right.credit, right.sent, right.granted, right.known⟩
+      ⟨right.opened, right.credit, right.sent, right.granted, right.known, right.early⟩
     · exact
         { agrees.toAgreesWithout with
           reset := fun other mem' => by
@@ -237,17 +245,18 @@ theorem Serial.Agrees.sendReset {state : State hpack.Table} {serial : Serial hpa
       · exact .inl ((List.mem_cons.1 mem').resolve_left ne)
       · exact .inr above
 
-/-- 6.4: the server resets a stream that it does not keep. -/
+/-- 6.4: the server resets a stream that it does not keep, with a code that names an error. -/
 theorem Serial.Agrees.sendResetElsewhere {state : State hpack.Table} {serial : Serial hpack.Table}
     (agrees : serial.Agrees state) {stream code : Nat} (isCode : code < 2 ^ 32)
-    (notRefused : code ≠ ErrorCode.refusedStream.toNat) (opened : byClient stream ∧ stream ≤ serial.last)
+    (notRefused : code ≠ ErrorCode.refusedStream.toNat) (isError : code ≠ ErrorCode.noError.toNat)
+    (opened : byClient stream ∧ stream ≤ serial.last)
     (absent : ∀ kept ∈ serial.streams, kept.stream ≠ stream) :
     ∃ server, MaySendAll hpack state (Frame.rstStream stream code).encode server [] ∧
       serial.Agrees { state with server } := by
   refine ⟨_, .one (agrees.encodes rfl ⟨?_, Nat.lt_of_le_of_lt opened.2 agrees.bounds.1, isCode⟩ ?_)
     (.reset agrees.greeted (not_idle_iff.2
       ⟨opened.1, by rw [agrees.last]; exact Nat.not_lt.2 opened.2⟩)
-      fun refused => absurd refused notRefused), ?_⟩
+      (fun refused => absurd refused notRefused) fun isNoError => absurd isNoError isError), ?_⟩
   · rintro rfl; exact absurd opened.1 (by decide)
   · simp [Frame.payloadLength, Frame.encode, writeFrame_length, toUint_length]
   · refine agrees.others rfl ?_ absent
@@ -298,8 +307,9 @@ theorem Serial.Agrees.hand {state : State Table} {serial : Serial Table}
   rw [arrived] at progress
   exact agrees.update isAt rfl { agrees.toAgreesWithout with } rfl
     ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _,
-      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id⟩
-    ⟨right.opened, right.credit, right.sent, right.granted, progress⟩
+      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id,
+      fun _ isEarly => isEarly⟩
+    ⟨right.opened, right.credit, right.sent, right.granted, progress, right.early⟩
 
 /-- The handler of a stream has returned: the request is one that has arrived and is not answered
 yet, as before the handler got it. -/
@@ -314,14 +324,15 @@ theorem Serial.Agrees.handled {state : State Table} {serial : Serial Table}
   rw [handling] at progress
   exact agrees.update isAt rfl { agrees.toAgreesWithout with } rfl
     ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _,
-      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id⟩
-    ⟨right.opened, right.credit, right.sent, right.granted, progress⟩
+      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id,
+      fun _ isEarly => isEarly⟩
+    ⟨right.opened, right.credit, right.sent, right.granted, progress, right.early⟩
 
 /-! ## Responses -/
 
 /-- How far the server is with a response when `rest` of its content has not left. -/
 def leftover (request : Except Refusal Request) (response : Response) (rest : Bytes) : Progress :=
-  if rest = [] then .discarding else .sending request response rest
+  if rest = [] then .answered else .sending request response rest
 
 /-- The end of a response, if nothing of its content is left. -/
 def lastPart (stream : Nat) (response : Response) (rest : Bytes) : List (Nat × Part) :=
@@ -375,7 +386,7 @@ theorem Serial.Agrees.sendHead {state : State hpack.Table} {serial : Serial hpac
       (elsewhere_server (fun other ne => by simp [ServerSide.setResponse, ne]) (fun _ _ => rfl)
         fun _ _ => id)
       ⟨right.opened, right.credit, right.sent, right.granted,
-        isRight _ rfl (by simp [ServerSide.setResponse]) id⟩
+        isRight _ rfl (by simp [ServerSide.setResponse]) id, right.early⟩
     exact
       { agrees.toAgreesWithout with
         unopened := fun other (above : serial.last < other) => by
@@ -387,8 +398,8 @@ theorem Serial.Agrees.sendHead {state : State hpack.Table} {serial : Serial hpac
   · subst empty
     simp only [↓reduceIte, decide_true]
     exact ⟨_, .one (encodes _) (.responseWithoutContent agrees.greeted answers unanswered isBlock
-      signals isResponse), keeps .ended .discarding fun state' client _ _ =>
-        ⟨_, by rw [client]; exact isRequest⟩, fun some => absurd rfl some⟩
+      signals isResponse), keeps .ended .answered fun state' client isAnswer _ =>
+        ⟨⟨_, by rw [client]; exact isRequest⟩, isAnswer⟩, fun some => absurd rfl some⟩
   · simp only [ite_eq_right empty, decide_eq_false empty]
     exact ⟨_, .one (encodes _) (.responseHead agrees.greeted answers unanswered isBlock
       signals isResponse), keeps (.started fields []) (.sending request response content)
@@ -463,7 +474,7 @@ theorem Serial.Agrees.sendData {state : State hpack.Table} {serial : Serial hpac
       (elsewhere_server (fun other ne => by simp [ServerSide.setResponse, ne])
         (fun other ne => by simp [ServerSide.setResponse, ne]) fun _ _ => id)
       ⟨right.opened, right.credit, by simp [ServerSide.setResponse, length, right.sent],
-        right.granted, isRight _ rfl (by simp [ServerSide.setResponse]) id⟩
+        right.granted, isRight _ rfl (by simp [ServerSide.setResponse]) id, right.early⟩
     exact
       { agrees.toAgreesWithout with
         unopened := fun other (above : serial.last < other) => by
@@ -485,8 +496,8 @@ theorem Serial.Agrees.sendData {state : State hpack.Table} {serial : Serial hpac
   · rw [empty, List.append_nil] at whole
     simp only [ite_eq_left empty, decide_eq_true empty]
     exact ⟨_, .one (encodes _) (.lastContent agrees.greeted answers started
-      (.inl ⟨inStream, inConnection⟩) whole), keeps .ended .discarding fun state' client _ _ =>
-        ⟨_, by rw [client]; exact isRequest⟩⟩
+      (.inl ⟨inStream, inConnection⟩) whole), keeps .ended .answered fun state' client isAnswer _ =>
+        ⟨⟨_, by rw [client]; exact isRequest⟩, isAnswer⟩⟩
   · simp only [ite_eq_right empty, decide_eq_false empty, List.append_nil]
     exact ⟨_, .one (encodes _) (.content agrees.greeted answers started inStream inConnection whole),
       keeps (.started fields (content ++ rest.take size))
