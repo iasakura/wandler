@@ -569,15 +569,14 @@ theorem wp_forget (t : w64) (tl : Loc) (table : Rows.Table) (key : GoString) (tx
         unfold Rows.Table.forget; rw [ite_eq_right noIndex, isSeen, List.take_of_length_le (by omega)]]
       iexact Ht
 
-/-- `Put` writes the row to the table and to its indexes: the transaction after it is one that `Table.Puts` is true
-of. -/
-theorem wp_Put (t : w64) (tl : Loc) (table : Rows.Table) (slice : GoSlice) (row : Rows.Row) (dq : DFrac)
+/-- `Put` builds the transaction `table.put`, where `seen` is what it has read of the row that was there. -/
+theorem wp_Put_exact (t : w64) (tl : Loc) (table : Rows.Table) (slice : GoSlice) (row : Rows.Row) (dq : DFrac)
     (fits : table.Fits row) (txn : KvTxn) :
     {{ A.inDatabase (GF := GF) names Stores ∗ A.isApp names ∗ isTable tl table ∗
         slice ↦*{dq} row.map goValue ∗ kvTxn t txn }}
       (App (App (App (Val (@! Put)) (Val #t)) (Val #tl)) (Val #slice))
-    {{ (after : KvTxn), RET #(); slice ↦*{dq} row.map goValue ∗ kvTxn t after ∗
-        ⌜table.Puts row txn after⌝ }} := by
+    {{ (seen : Option (Option GoString)), RET #(); slice ↦*{dq} row.map goValue ∗
+        kvTxn t (table.put row seen txn) ∗ ⌜table.Valid⌝ }} := by
   wp_start as ⟨#Hdb, #Happ, #Htable, Hrow, Ht⟩
   ihave ⟨%columns, %indexes, #Htl, #Hcolumns, #Hindexes, %Hvalid⟩ := isTable_open tl table $$ Htable
   iStructNamed Htl
@@ -640,13 +639,45 @@ theorem wp_Put (t : w64) (tl : Loc) (table : Rows.Table) (slice : GoSlice) (row 
       ite_eq_right Bool.false_ne_true, ite_eq_right Bool.false_ne_true]
     wp_auto
     wp_apply kv.wp_Put $$ [$Ht] as Ht
-    iapply HΦ $$ %(table.put row seen txn)
+    iapply HΦ $$ %seen
     iframe Hrow
     isplitl
     · unfold Rows.Table.put
       rw [List.take_of_length_le (by omega), isKey]
       iexact Ht
-    · ipureintro; exact Rows.Table.put_puts Hvalid fits seen txn
+    · ipureintro; exact Hvalid
+
+/-- `Put` writes the row to the table and to its indexes: the transaction after it is one that `Table.Puts` is true
+of. -/
+theorem wp_Put (t : w64) (tl : Loc) (table : Rows.Table) (slice : GoSlice) (row : Rows.Row) (dq : DFrac)
+    (fits : table.Fits row) (txn : KvTxn) :
+    {{ A.inDatabase (GF := GF) names Stores ∗ A.isApp names ∗ isTable tl table ∗
+        slice ↦*{dq} row.map goValue ∗ kvTxn t txn }}
+      (App (App (App (Val (@! Put)) (Val #t)) (Val #tl)) (Val #slice))
+    {{ (after : KvTxn), RET #(); slice ↦*{dq} row.map goValue ∗ kvTxn t after ∗
+        ⌜table.Puts row txn after⌝ }} := by
+  iintro %Φ Hpre HΦ
+  wp_apply wp_Put_exact A names Stores t tl table slice row dq fits txn $$ Hpre as %seen ⟨Hrow, Ht, %valid⟩
+  iapply HΦ $$ %(table.put row seen txn)
+  iframe
+  ipureintro; exact Rows.Table.put_puts valid fits seen txn
+
+/-- `Delete` builds the transaction `table.delete`, where `seen` is what it has read of the row that was there. -/
+theorem wp_Delete_exact (t : w64) (tl : Loc) (table : Rows.Table) (key : GoString) (txn : KvTxn) :
+    {{ A.inDatabase (GF := GF) names Stores ∗ A.isApp names ∗ isTable tl table ∗ kvTxn t txn }}
+      (App (App (App (Val (@! Delete)) (Val #t)) (Val #tl)) (Val #key))
+    {{ (seen : Option (Option GoString)), RET #(); kvTxn t (table.delete key seen txn) ∗ ⌜table.Valid⌝ }} := by
+  wp_start as ⟨#Hdb, #Happ, #Htable, Ht⟩
+  ihave ⟨%columns, %indexes, #Htl, #Hcolumns, #Hindexes, %Hvalid⟩ := isTable_open tl table $$ Htable
+  iStructNamed Htl
+  wp_auto
+  wp_apply wp_forget A names Stores t tl table key txn $$ [$Hdb $Happ $Htable $Ht] as %seen Ht
+  wp_apply kv.wp_Delete $$ [$Ht] as Ht
+  iapply HΦ $$ %seen
+  isplitl
+  · unfold Rows.Table.delete
+    iexact Ht
+  · ipureintro; exact Hvalid
 
 /-- `Delete` removes the row of a key from the table and from its indexes: the transaction after it is one that
 `Table.Deletes` is true of. -/
@@ -654,17 +685,11 @@ theorem wp_Delete (t : w64) (tl : Loc) (table : Rows.Table) (key : GoString) (tx
     {{ A.inDatabase (GF := GF) names Stores ∗ A.isApp names ∗ isTable tl table ∗ kvTxn t txn }}
       (App (App (App (Val (@! Delete)) (Val #t)) (Val #tl)) (Val #key))
     {{ (after : KvTxn), RET #(); kvTxn t after ∗ ⌜table.Deletes key txn after⌝ }} := by
-  wp_start as ⟨#Hdb, #Happ, #Htable, Ht⟩
-  ihave ⟨%columns, %indexes, #Htl, #Hcolumns, #Hindexes, %Hvalid⟩ := isTable_open tl table $$ Htable
-  iStructNamed Htl
-  wp_auto
-  wp_apply wp_forget A names Stores t tl table key txn $$ [$Hdb $Happ $Htable $Ht] as %seen Ht
-  wp_apply kv.wp_Delete $$ [$Ht] as Ht
+  iintro %Φ Hpre HΦ
+  wp_apply wp_Delete_exact A names Stores t tl table key txn $$ Hpre as %seen ⟨Ht, %valid⟩
   iapply HΦ $$ %(table.delete key seen txn)
-  isplitl
-  · unfold Rows.Table.delete
-    iexact Ht
-  · ipureintro; exact Rows.Table.delete_deletes Hvalid key seen txn
+  iframe
+  ipureintro; exact Rows.Table.delete_deletes valid key seen txn
 
 /-! ## Pages in a transaction -/
 

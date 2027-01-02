@@ -73,6 +73,7 @@ import Wandler.Kv.ServerAll
 import Wandler.Kv.ReplayFacts
 import Wandler.Kv.NumberKeys
 import Wandler.Kv.Pages
+import Wandler.Kv.RowsIndexes
 import Wandler.Kv.RowsWrites
 import Wandler.Service.Adequacy
 import Wandler.Service.Example
