@@ -108,7 +108,8 @@ func TestAccounts(t *testing.T) {
 		r := send("POST", "/login/alice", "alice-secret")
 		expect(t, r, 200, "Logged in\n")
 		ends, err := strconv.ParseInt(r.Header.Get("Session-Ends"), 10, 64)
-		if err != nil || ends < before+lifetime || ends > time.Now().Unix()+lifetime {
+		// The clock of the machine may be set at any time, so this leaves some seconds.
+		if err != nil || ends < before+lifetime-5 || ends > time.Now().Unix()+lifetime+5 {
 			t.Errorf("Session-Ends: %s", r.Header.Get("Session-Ends"))
 		}
 		c := r.Cookies()[0]
