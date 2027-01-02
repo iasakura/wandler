@@ -14,6 +14,8 @@ nodes and all their runs together, in the order in which things happened:
   a request with the password of one of its readers arrived, at the same node or at another.
 * `nodes_logout_works` and `nodes_logout_all_works`: after a logout at one node, a GET request with the
   token does not succeed at any node.
+* `nodes_change_works`: after a change of the password at one node, a login with the one from before does not succeed at
+  any node, unless it fits the same text as a later one.
 
 The proof about the program is the one for one process (`runs`): it uses only what all nodes share.
 -/
@@ -88,7 +90,8 @@ theorem nodes_content_needs_login (execution : DbNodesExecution program store hi
       ∃ (loginId : ReqId) (login : Wandler.Request) (user : Account.UserName)
         (text : Account.Text),
         (store !! (ascii "readers/" ++ doc, user)).isSome ∧
-        store !! (ascii "passwords", user) = some text ∧ Secret.fits text login.body = true ∧
+        DocsDb.TextAfter (store !! (ascii "passwords", user)) user before text ∧
+        Secret.fits text login.body = true ∧
         .req loginId login ∈ before ∧
         login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user] := by
   obtain ⟨⟨_, produces⟩, -⟩ := nodes_adequate execution
@@ -109,7 +112,8 @@ theorem nodes_content_needs_login_shown
       ∃ (loginId : ReqId) (login : Wandler.Request) (user : Account.UserName)
         (text : Account.Text),
         (store !! (ascii "readers/" ++ doc, user)).isSome ∧
-        store !! (ascii "passwords", user) = some text ∧ Secret.fits text login.body = true ∧
+        DocsDb.TextAfter (store !! (ascii "passwords", user)) user (wholeOf before) text ∧
+        Secret.fits text login.body = true ∧
         .req loginId login ∈ wholeOf before ∧
         login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user] :=
   content_needs_login_of_parts noSessions (nodes_parts execution) sent notFixed notRefused
@@ -144,6 +148,27 @@ theorem nodes_logout_all_works (execution : DbNodesExecution program store histo
     (sameToken : Account.tokenOf get = Account.tokenOf logout) :
     response.status ≠ 200 :=
   no_get_after_logout (nodes_adequate execution).1 order asked ⟨isLogout.1, .inr isLogout.2⟩ succeeded isGet sameToken
+
+/-- Once the response to a change of the password has left a node, a login as this user that arrives later, at that
+node or at another, succeeds only with a password that fits a text which the new password fits too, or that of another
+request for a change. So the password from before is of no use, unless one text fits both. -/
+theorem nodes_change_works (execution : DbNodesExecution program store history system)
+    {changeId loginId : ReqId} {change login : Wandler.Request} {changed response : Response}
+    {user : Account.UserName} {current next : Account.Password}
+    (later : ArrivesAfter (httpOf Limits.default history) loginId changeId)
+    (asked : .req changeId change ∈ httpOf Limits.default history)
+    (told : .resp changeId changed ∈ httpOf Limits.default history)
+    (arrived : .req loginId login ∈ httpOf Limits.default history)
+    (answered : .resp loginId response ∈ httpOf Limits.default history)
+    (isChange : DocsDb.AsksChange change user current next) (succeeded : changed.status = 200)
+    (isLogin : login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user])
+    (ok : response.status = 200) :
+    ∃ (last : Account.Password) (text : Account.Text),
+      Secret.fits text last = true ∧ Secret.fits text login.body = true ∧
+      (last = next ∨ ∃ (requestId : ReqId) (request : Wandler.Request) (former : Account.Password),
+        .req requestId request ∈ httpOf Limits.default history ∧ DocsDb.AsksChange request user former last) :=
+  DocsDb.login_after_change (nodes_adequate execution).1.2 (nodes_adequate execution).1.1 later asked told arrived answered
+    isChange succeeded isLogin ok
 
 end executions
 

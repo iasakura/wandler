@@ -73,7 +73,7 @@ theorem accountResponse_valid (isSecure : Bool) (action : Account.Action) (resul
     cases action with
     | login => exact Response.html_valid (by omega) (by omega)
     | _ => exact toList
-  | loggedOut => exact toList
+  | loggedOut | changed => exact toList
   | _ => exact Response.html_valid (by omega) (by omega)
 
 theorem response_valid (isSecure : Bool) (action : Board.Action) (result : Board.Result) :
@@ -832,7 +832,7 @@ theorem serveLogin_does :
   ihave Hleft := accountLeft isSecure lifetime sheet names requestId _ $$ Hleft
   wp_apply account.wp_Login names (keepsAccounts isSecure lifetime sheet) _ _ _ requestId
     $$ [$Hinit $Hdb $Haccounts $Hleft] as %token %ends %got ⟨%is, Hleft⟩
-  rcases is with ⟨isToken, now, rfl, -⟩ | rfl | rfl
+  rcases is with ⟨isToken, now, rfl, -⟩ | rfl | rfl | rfl
   · rw [show W64 ((Account.Result.issued token isToken now).status : Int) = W64 200 from rfl]
     wp_auto
     wp_apply browser.wp_SeeOther $$ [$Hw] as Hw
@@ -848,6 +848,13 @@ theorem serveLogin_does :
     stored_answer (stored isSecure lifetime sheet)
       (.account (.login (Board.formValue request go!"name") (Board.formValue request go!"password")))
       (.account .refused)
+  · rw [show W64 (Account.Result.limited.status : Int) = W64 429 from rfl]
+    wp_auto
+    wp_apply wp_entrancePage
+    wp_apply html.wp_Respond w 429 _ (by omega) $$ [$Hw] as Hw
+    stored_answer (stored isSecure lifetime sheet)
+      (.account (.login (Board.formValue request go!"name") (Board.formValue request go!"password")))
+      (.account .limited)
   · rw [show W64 (Account.Result.unavailable.status : Int) = W64 503 from rfl]
     wp_auto
     wp_apply wp_unavailable $$ [$Hw] as Hw

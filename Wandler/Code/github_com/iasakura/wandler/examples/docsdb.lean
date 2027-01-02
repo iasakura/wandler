@@ -48,7 +48,7 @@ noncomputable def respond [GooseExts] [GoGlobalContext] : GoString :=
     stop is called when the database cannot say whether a transaction was committed. Then the
     server does not know what to answer, so stop must not return: it should end the process.
 
-    go: docsdb.go:48:6 -/
+    go: docsdb.go:50:6 -/
 noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "accounts"
   (Lam "stop"
@@ -62,6 +62,7 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$r0" (App (Val (GoInstruction (GoAlloc server.ty))) (Let "$v0" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [] false []))))) (Var "stop"))
   (App (Val (GoInstruction (CompositeLiteral server.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"stop")) (ElementExpression (go.GoType.FunctionType (go.signature.Signature [] false [])) (Var "$v0")))]))))
   (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType server.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType server.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -92,6 +93,11 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty) go!"Handle"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Var "m"))) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))))
   (App (Val doExecute)
   (Let "$a0" (Val #(go!"POST"))
+  (Let "$a1" (Val #(go!"/password/{user}"))
+  (Let "$a2" (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.account.Accounts.ty) go!"ServeChangePassword"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.account.Accounts.ty)))) (Var "accounts")))
+  (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty) go!"Handle"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Var "m"))) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"POST"))
   (Let "$a1" (Val #(go!"/logout-all"))
   (Let "$a2" (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.account.Accounts.ty) go!"ServeLogoutAll"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.account.Accounts.ty)))) (Var "accounts")))
   (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty) go!"Handle"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Var "m"))) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))))
@@ -111,7 +117,7 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Pair (Var "m") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Var "$res0"))))))
 
-/-- go: docsdb.go:60:18 -/
+/-- go: docsdb.go:63:18 -/
 noncomputable def server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -144,7 +150,7 @@ noncomputable def server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "doc") (Var "$r0"))))))))))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:65:18 -/
+/-- go: docsdb.go:68:18 -/
 noncomputable def server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -192,7 +198,7 @@ noncomputable def server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:75:18 -/
+/-- go: docsdb.go:78:18 -/
 noncomputable def server.serveUnshare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -229,7 +235,7 @@ noncomputable def server.serveUnshare.impl [GooseExts] [GoGlobalContext] : val :
 
 /-- mayRead reads, in the transaction t, whether the user who has the session of token may read doc.
 
-    go: docsdb.go:81:6 -/
+    go: docsdb.go:84:6 -/
 noncomputable def mayRead.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -290,7 +296,7 @@ noncomputable def mayRead.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "user") (Var "$r0")))))))))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))))
 
-/-- go: docsdb.go:90:18 -/
+/-- go: docsdb.go:93:18 -/
 noncomputable def server.read.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -392,7 +398,7 @@ noncomputable def server.read.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- share lets user read doc, or no longer.
 
-    go: docsdb.go:113:18 -/
+    go: docsdb.go:116:18 -/
 noncomputable def server.share.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -509,7 +515,7 @@ noncomputable def server.share.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "now") (Var "$r0"))))))))))))))
   (Val #()))))))))
 
-/-- go: docsdb.go:143:6 -/
+/-- go: docsdb.go:146:6 -/
 noncomputable def respond.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "status"

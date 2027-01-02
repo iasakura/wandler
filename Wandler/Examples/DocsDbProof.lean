@@ -427,7 +427,7 @@ theorem wp_New (accounts : Loc) (stop : GoFunc) :
   let login (name : GoString) : GoFunc := methods (go.GoType.PointerType account.Accounts.ty) name #accounts
   let method (name : GoString) : GoFunc := methods (go.GoType.PointerType server.ty) name #s
   let functions := [login go!"ServeLogin", login go!"ServeLogout", login go!"ServeLogoutAll",
-    method go!"serveRead", method go!"serveShare", method go!"serveUnshare"]
+    login go!"ServeChangePassword", method go!"serveRead", method go!"serveShare", method go!"serveUnshare"]
   let routes := DocsDb.routes isSecure lifetime
   wp_add_routes m functions routes
   let S := stored isSecure lifetime initial
@@ -437,6 +437,7 @@ theorem wp_New (accounts : Loc) (stop : GoFunc) :
     (each_does [sep_elim_right.trans (account.ServeLogin_does names has accounts),
       sep_elim_right.trans (account.ServeLogout_does names has accounts),
       sep_elim_right.trans (account.ServeLogoutAll_does names has accounts),
+      sep_elim_right.trans (account.ServeChangePassword_does names has accounts),
       sep_elim_left.trans (serveRead_does isSecure lifetime initial names s),
       sep_elim_left.trans (serveShare_does isSecure lifetime initial names s),
       sep_elim_left.trans (serveUnshare_does isSecure lifetime initial names s)]) $$ Hmux [] with #Hserves

@@ -227,6 +227,7 @@ theorem routes_unambiguous : Unambiguous (routes isSecure sheet) := of_decide_eq
 def Asks (request : Request) : Action → Prop
   | .account (.login user password) => IsLogin request user password ∧ request.isFromOtherSite = false
   | .account (.register user password) => Account.IsAccount user password
+  | .account (.changePassword _ _ _) => False
   | .post token text =>
     IsPosting request text ∧ Account.tokenOf request = token ∧ request.isFromOtherSite = false
   | .delete token number =>
@@ -609,12 +610,19 @@ theorem is_user (explains : (app isSecure lifetime sheet).Explains trace history
       cookie_sent explains inTrace arrived isLogin own sent⟩, ?_⟩
     obtain ⟨start, between, rfl⟩ := List.append_of_mem login
     obtain ⟨_, _, _, runStart, -⟩ := runPast.at_action
-    rcases has.text_from runStart hasText with noText | ⟨registerId, chosen, before, registered, -⟩
+    rcases has.text_from runStart hasText with
+      noText | ⟨registerId, chosen, did, got, before, given, sets, -⟩
     · rw [show (has.accounts (app isSecure lifetime sheet).initial).texts = ∅ from rfl, Perennial.GMap.lookup_empty] at noText
       cases noText
-    · obtain ⟨_, _, isAccount⟩ := asked explains (List.mem_append_left
-        (.action requestId action result state :: rest) (List.mem_append_left _ registered))
-      exact name_shown isAccount.1
+    · cases sets with
+      | register =>
+        obtain ⟨_, _, isAccount⟩ := asked explains (List.mem_append_left
+          (.action requestId action result state :: rest) (List.mem_append_left _ given))
+        exact name_shown isAccount.1
+      | changePassword =>
+        obtain ⟨_, _, never⟩ := asked explains (List.mem_append_left
+          (.action requestId action result state :: rest) (List.mem_append_left _ given))
+        exact never.elim
 
 /-- If a wanted post is there after one request, one is on the pages that a client gets later, or its author has deleted
 it. -/

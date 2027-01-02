@@ -84,7 +84,8 @@ func start(t *testing.T, stop func()) (*flaky, func(method, path, token, body st
 }
 
 // serve starts a server on the database that package kv uses. It returns a function that sends a
-// request to this server and returns the status, the body, and the cookie that was set.
+// request to this server and returns the status, the body, and the cookie that was set. The method FORM is a POST whose
+// body is a form.
 func serve(t *testing.T, stop func()) func(method, path, token, body string) (int, string, string) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -94,9 +95,16 @@ func serve(t *testing.T, stop func()) func(method, path, token, body string) (in
 	go wandler.Serve(tcp.AddListener(l), docsdb.New(account.New(3600, false, stop), stop), wandler.Config{})
 	return func(method, path, token, body string) (int, string, string) {
 		t.Helper()
+		isForm := method == "FORM"
+		if isForm {
+			method = "POST"
+		}
 		req, err := http.NewRequest(method, "http://"+l.Addr().String()+path, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if isForm {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
 		if token != "" {
 			req.AddCookie(&http.Cookie{Name: "theme", Value: "dark"})
@@ -243,6 +251,53 @@ func TestTwoServers(t *testing.T) {
 	}
 	if status, _, _ := second("GET", "/docs/plan", alice, ""); status != 403 {
 		t.Errorf("read after the logout: %d", status)
+	}
+}
+
+// A change of the password at one server ends the sessions at the other, and wrong passwords at both are counted together.
+func TestPasswords(t *testing.T) {
+	_, first := start(t, unexpected(t))
+	second := serve(t, unexpected(t))
+	change := func(send func(method, path, token, body string) (int, string, string), body string) int {
+		t.Helper()
+		status, _, _ := send("FORM", "/password/alice", "", body)
+		return status
+	}
+	_, _, alice := first("POST", "/login/alice", "", "a-secret")
+	if status := change(second, "current=b-secret&new=another+secret"); status != 403 {
+		t.Errorf("a change with a wrong password: %d", status)
+	}
+	if status := change(second, "current=a-secret&new=short"); status != 400 {
+		t.Errorf("a change to a short password: %d", status)
+	}
+	if status, _, _ := first("GET", "/docs/plan", alice, ""); status != 200 {
+		t.Errorf("read before the change: %d", status)
+	}
+	if status := change(second, "current=a-secret&new=another+secret"); status != 200 {
+		t.Errorf("a change: %d", status)
+	}
+	if status, _, _ := first("GET", "/docs/plan", alice, ""); status != 403 {
+		t.Errorf("read after the change at the other server: %d", status)
+	}
+	if status, _, _ := first("POST", "/login/alice", "", "a-secret"); status != 403 {
+		t.Errorf("login with the password from before: %d", status)
+	}
+	_, _, alice = first("POST", "/login/alice", "", "another secret")
+
+	// Two were wrong until here.
+	for i := 2; i < int(account.MaxFailures); i++ {
+		send := []func(method, path, token, body string) (int, string, string){first, second}[i%2]
+		if status, _, _ := send("POST", "/login/alice", "", "guess"); status != 403 {
+			t.Errorf("the wrong password %d: %d", i, status)
+		}
+	}
+	for _, send := range []func(method, path, token, body string) (int, string, string){first, second} {
+		if status, _, _ := send("POST", "/login/alice", "", "another secret"); status != 429 {
+			t.Errorf("login after too many wrong passwords: %d", status)
+		}
+		if status, _, _ := send("GET", "/docs/plan", alice, ""); status != 200 {
+			t.Errorf("read with a session from before: %d", status)
+		}
 	}
 }
 

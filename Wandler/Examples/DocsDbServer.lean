@@ -13,6 +13,8 @@ program first starts. The history is that of all the runs together:
   request with the password of one of its readers arrived.
 * `logout_works` and `logout_all_works`: after a logout, a GET request with the token does not succeed,
   also if the server has crashed and started again in between.
+* `change_works`: after a change of the password, a login with the one from before does not succeed, unless it fits the
+  same text as a later one.
 
 `go.Semantics` and `Assumptions`, which they take as hypotheses, are Perennial's model of Go and the
 translation of the program.
@@ -159,19 +161,20 @@ theorem content_needs_login_of_produces
       ∃ (loginId : ReqId) (login : Wandler.Request) (user : Account.UserName)
         (text : Account.Text),
         (store !! (ascii "readers/" ++ doc, user)).isSome ∧
-        store !! (ascii "passwords", user) = some text ∧ Secret.fits text login.body = true ∧
+        DocsDb.TextAfter (store !! (ascii "passwords", user)) user before text ∧
+        Secret.fits text login.body = true ∧
         .req loginId login ∈ before ∧
         login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user] := by
   obtain ⟨doc, content, loginId, login, user, text, reader, hasText, fits, arrived, post, path⟩ :=
     DocsDb.document_needs_login (DocsDb.noSessions_stateOf noSessions) produces notFixed notRefused notHead
   have stores := DocsDb.stores_stateOf store
   exact ⟨doc, content.trans (stores.content doc), loginId, login, user, text, (stores.reader doc user).1 reader,
-    (stores.accounts.text user).symm.trans hasText, fits, arrived, post, path⟩
+    stores.accounts.text user ▸ hasText, fits, arrived, post, path⟩
 
-/-- Before a response shows the content of a document, a request arrived that logs in, with a
-password that fits the text which the database had for them, a user whom the database named as a reader of the
-document. The database had no session when the program first started. The response to a `HEAD`
-request shows nothing: it has no body. -/
+/-- Before a response shows the content of a document, a request arrived that logs in, with the right password, a
+user whom the database named as a reader of the document. The right password fits the text that the database had for
+the user at the start, or the one of a later change of the password (`DocsDb.TextAfter`). The database had no session
+when the program first started. The response to a `HEAD` request shows nothing: it has no body. -/
 theorem content_needs_login (execution : DbCrashExecution program store history threads machine)
     (noSessions : ∀ digest : Account.Text, store !! (ascii "sessions", digest) = none)
     {before after : List Event} {requestId : ReqId} {response : Response}
@@ -183,7 +186,8 @@ theorem content_needs_login (execution : DbCrashExecution program store history 
       ∃ (loginId : ReqId) (login : Wandler.Request) (user : Account.UserName)
         (text : Account.Text),
         (store !! (ascii "readers/" ++ doc, user)).isSome ∧
-        store !! (ascii "passwords", user) = some text ∧ Secret.fits text login.body = true ∧
+        DocsDb.TextAfter (store !! (ascii "passwords", user)) user before text ∧
+        Secret.fits text login.body = true ∧
         .req loginId login ∈ before ∧
         login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user] := by
   obtain ⟨⟨_, produces⟩, -⟩ := program_adequate execution
@@ -204,7 +208,8 @@ theorem content_needs_login_of_no_head
       ∃ (loginId : ReqId) (login : Wandler.Request) (user : Account.UserName)
         (text : Account.Text),
         (store !! (ascii "readers/" ++ doc, user)).isSome ∧
-        store !! (ascii "passwords", user) = some text ∧ Secret.fits text login.body = true ∧
+        DocsDb.TextAfter (store !! (ascii "passwords", user)) user before text ∧
+        Secret.fits text login.body = true ∧
         .req loginId login ∈ before ∧
         login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user] :=
   content_needs_login execution noSessions sent notFixed notRefused fun _ request arrived =>
@@ -225,21 +230,22 @@ theorem content_needs_login_of_parts
       ∃ (loginId : ReqId) (login : Wandler.Request) (user : Account.UserName)
         (text : Account.Text),
         (store !! (ascii "readers/" ++ doc, user)).isSome ∧
-        store !! (ascii "passwords", user) = some text ∧ Secret.fits text login.body = true ∧
+        DocsDb.TextAfter (store !! (ascii "passwords", user)) user (wholeOf before) text ∧
+        Secret.fits text login.body = true ∧
         .req loginId login ∈ wholeOf before ∧
         login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user] := by
   obtain ⟨doc, content, loginId, login, user, text, reader, hasText, isPassword, arrived, post, path⟩ :=
     DocsDb.document_needs_login_shown (DocsDb.noSessions_stateOf noSessions) fits sent notFixed notRefused
   have stores := DocsDb.stores_stateOf store
   exact ⟨doc, stores.content doc ▸ content, loginId, login, user, text, (stores.reader doc user).1 reader,
-    (stores.accounts.text user).symm.trans hasText, isPassword, arrived, post, path⟩
+    stores.accounts.text user ▸ hasText, isPassword, arrived, post, path⟩
 
 /-- `content_needs_login`, for what a client has of a response, whether or not the response ever
 becomes complete: the connection may be lost after any byte, and the server may crash. When the
 bytes `now` of a body leave, the client has `shownOf before requestId ++ now` of it. If this is not
 the beginning of one of the other bodies that the server sends, it is the beginning of the content
-of a document. And before these bytes left, a request arrived that logs in, with the password that
-the database had for them, a user whom the database named as a reader of the document. -/
+of a document. And before these bytes left, a request arrived that logs in, with the right password, a
+user whom the database named as a reader of the document. -/
 theorem content_needs_login_shown
     (execution : DbCrashExecution program store history threads machine)
     (noSessions : ∀ digest : Account.Text, store !! (ascii "sessions", digest) = none)
@@ -252,7 +258,8 @@ theorem content_needs_login_shown
       ∃ (loginId : ReqId) (login : Wandler.Request) (user : Account.UserName)
         (text : Account.Text),
         (store !! (ascii "readers/" ++ doc, user)).isSome ∧
-        store !! (ascii "passwords", user) = some text ∧ Secret.fits text login.body = true ∧
+        DocsDb.TextAfter (store !! (ascii "passwords", user)) user (wholeOf before) text ∧
+        Secret.fits text login.body = true ∧
         .req loginId login ∈ wholeOf before ∧
         login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user] :=
   content_needs_login_of_parts noSessions (program_parts execution) sent notFixed notRefused
@@ -307,6 +314,27 @@ theorem logout_all_works (execution : DbCrashExecution program store history thr
     (sameToken : Account.tokenOf get = Account.tokenOf logout) :
     response.status ≠ 200 :=
   no_get_after_logout (program_adequate execution).1 order asked ⟨isLogout.1, .inr isLogout.2⟩ succeeded isGet sameToken
+
+/-- Once the response to a change of the password has left, a login as this user that arrives later, in the same run or
+in a later one, succeeds only with a password that fits a text which the new password fits too, or that of another
+request for a change. So the password from before is of no use, unless one text fits both. -/
+theorem change_works (execution : DbCrashExecution program store history threads machine)
+    {changeId loginId : ReqId} {change login : Wandler.Request} {changed response : Response}
+    {user : Account.UserName} {current next : Account.Password}
+    (later : ArrivesAfter (httpOf Limits.default history) loginId changeId)
+    (asked : .req changeId change ∈ httpOf Limits.default history)
+    (told : .resp changeId changed ∈ httpOf Limits.default history)
+    (arrived : .req loginId login ∈ httpOf Limits.default history)
+    (answered : .resp loginId response ∈ httpOf Limits.default history)
+    (isChange : DocsDb.AsksChange change user current next) (succeeded : changed.status = 200)
+    (isLogin : login.method = ascii "POST" ∧ login.pathSegments = some [ascii "login", user])
+    (ok : response.status = 200) :
+    ∃ (last : Account.Password) (text : Account.Text),
+      Secret.fits text last = true ∧ Secret.fits text login.body = true ∧
+      (last = next ∨ ∃ (requestId : ReqId) (request : Wandler.Request) (former : Account.Password),
+        .req requestId request ∈ httpOf Limits.default history ∧ DocsDb.AsksChange request user former last) :=
+  DocsDb.login_after_change (program_adequate execution).1.2 (program_adequate execution).1.1 later asked told arrived answered
+    isChange succeeded isLogin ok
 
 end executions
 
