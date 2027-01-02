@@ -47,6 +47,7 @@ import Wandler.App.Pages
 import Wandler.App.RouteTable
 import Wandler.App.Stored
 import Wandler.App.StoredNodes
+import Wandler.App.UploadNodes
 import Wandler.Dial.Adequacy
 import Wandler.Dial.CallsAdequacy
 import Wandler.Examples.DocsDbNodes
