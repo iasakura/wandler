@@ -6,15 +6,16 @@ does, and does not know in which pieces the request arrived. What a handler may 
 read all of the request follows from the model: an answer that the model gives whatever the rest of
 the request is (`App.AnswersEarly`).
 
-`HttpServer.uploads` is the kind of server of `ServeUploads`. So what is proved for every kind of
-server (`HttpServer`, `Wandler/App/Server.lean`) holds for these applications too, also with their state
-in a database.
+`HttpServer.uploads` is the kind of server of `ServeUploads`, and `HttpServer.uploadsAll` that of
+`ServeAllUploads`. So what is proved for every kind of server (`HttpServer`, `Wandler/App/Server.lean`)
+holds for these applications too, also with their state in a database.
 -/
 module
 
 public import Wandler.App.Adequacy
 public import Wandler.App.StreamContract
 public import Wandler.App.Uploads
+public import Wandler.Framework.UploadsAll
 
 @[expose] public section
 
@@ -106,65 +107,65 @@ theorem streamIn_snoc_arriving (uploads : List UploadEvent) (i : ReqId) (r : Req
   rw [streamIn_append]; simp [streamIn]
 
 /-- The contract of an application whose specification is the model `A`, for handlers that read the
-body of a request while it arrives. For complete requests it is `StreamContract.ofApp`: the handler
-gets what it has to do for the request when it has read all of it. Before that it has nothing to do,
-and it may give an answer that is right whatever follows. -/
-def UploadContract.ofApp : UploadContract GF where
-  inv uploads := iprop((StreamContract.ofApp A names).inv (streamIn uploads) ∗
+body of a request while it arrives, for every version of HTTP. For complete requests it is
+`PartsContract.ofApp`: the handler gets what it has to do for the request when it has read all of it. Before
+that it has nothing to do, and it may give an answer that is right whatever follows. -/
+def UploadAllContract.ofApp : UploadAllContract GF where
+  inv uploads := iprop((PartsContract.ofApp A names).inv (streamIn uploads) ∗
     ⌜A.EarlyRight uploads⌝)
   queued requestId request := A.remaining names requestId (A.procedure request)
   pre requestId request := A.remaining names requestId (A.procedure request)
-  progress := (StreamContract.ofApp A names).progress
+  progress := (PartsContract.ofApp A names).progress
   early _ seen response := iprop(⌜∃ answer : Response,
     A.AnswersEarly seen answer ∧ response = answer.onWire seen.method⌝)
-  on_req uploads i r wf order := by
-    rw [show A.remaining names i (A.procedure r) = (StreamContract.ofApp A names).queued i r from rfl]
+  on_req uploads i r wf := by
+    rw [show A.remaining names i (A.procedure r) = (PartsContract.ofApp A names).pre i r from rfl]
     iintro ⟨HC, %right⟩
-    imod (StreamContract.ofApp A names).on_req _ i r wf order $$ HC with ⟨HC, Hi⟩
+    imod (PartsContract.ofApp A names).on_req _ i r wf $$ HC with ⟨HC, Hi⟩
     imodintro
     rw [streamIn_snoc_stream]
     iframe HC
     isplitr
     · ipureintro; exact right.stream _
     · iexact Hi
-  on_turn uploads i r _ _ _ _ := by
+  on_turn uploads i r _ _ := by
     iintro HC Hi
     imodintro
     iframe HC Hi
-  on_part uploads i r response ended part wf order arrived next := by
+  on_part uploads i r response ended part wf arrived next := by
     iintro ⟨HC, %right⟩ Hi
-    imod (StreamContract.ofApp A names).on_part _ i r response ended part wf order arrived next
+    imod (PartsContract.ofApp A names).on_part _ i r response ended part wf arrived next
       $$ HC Hi with ⟨HC, Hi⟩
     imodintro
     rw [streamIn_snoc_stream]
     iframe HC Hi
     ipureintro; exact right.stream _
-  on_resp uploads i r response wf order arrived left := by
+  on_resp uploads i r response wf arrived left := by
     iintro ⟨HC, %right⟩ Hi
-    imod (StreamContract.ofApp A names).on_resp _ i r response wf order arrived left
+    imod (PartsContract.ofApp A names).on_resp _ i r response wf arrived left
       $$ HC Hi with HC
     imodintro
     rw [streamIn_snoc_stream]
     iframe HC
     ipureintro; exact right.stream _
-  on_bad uploads i why wf order := by
+  on_bad uploads i why wf := by
     iintro ⟨HC, %right⟩
-    imod (StreamContract.ofApp A names).on_bad _ i why wf order $$ HC with HC
+    imod (PartsContract.ofApp A names).on_bad _ i why wf $$ HC with HC
     imodintro
     rw [streamIn_snoc_stream]
     iframe HC
     ipureintro; exact right.stream _
-  on_refuse_part uploads i why part wf order arrived next := by
+  on_refuse_part uploads i why part wf arrived next := by
     iintro ⟨HC, %right⟩
-    imod (StreamContract.ofApp A names).on_refuse_part _ i why part wf order arrived next
+    imod (PartsContract.ofApp A names).on_refuse_part _ i why part wf arrived next
       $$ HC with HC
     imodintro
     rw [streamIn_snoc_stream]
     iframe HC
     ipureintro; exact right.stream _
-  on_refuse uploads i why wf order arrived left := by
+  on_refuse uploads i why wf arrived left := by
     iintro ⟨HC, %right⟩
-    imod (StreamContract.ofApp A names).on_refuse _ i why wf order arrived left $$ HC with HC
+    imod (PartsContract.ofApp A names).on_refuse _ i why wf arrived left $$ HC with HC
     imodintro
     rw [streamIn_snoc_stream]
     iframe HC
@@ -187,13 +188,13 @@ def UploadContract.ofApp : UploadContract GF where
       rw [show r.method = seen.method by rw [← begins.1]]
       exact leftOf
     · iright; ipureintro; exact answers
-  on_decided uploads i seen r response _ _ _ _ begins := by
+  on_decided uploads i seen r response _ _ begins := by
     iintro HC Hi %answers
     obtain ⟨answer, answers, rfl⟩ := answers
     imodintro
     iframe HC
     rw [answers r begins,
-      show (StreamContract.ofApp (GF := GF) A names).progress i r = fun response ended =>
+      show (PartsContract.ofApp (GF := GF) A names).progress i r = fun response ended =>
         iprop(∃ answer : Response, ⌜response = answer.onWire r.method⌝ ∗
           A.answering names i answer ended) from rfl]
     iexists answer
@@ -203,6 +204,9 @@ def UploadContract.ofApp : UploadContract GF where
     · unfold App.answering
       rw [ite_eq_left rfl]
       iexact Hi
+
+/-- The same contract for a server of HTTP/1.1. Handlers are proved for this one. -/
+def UploadContract.ofApp : UploadContract GF := (UploadAllContract.ofApp A names).toUpload
 
 theorem UploadContract.ofApp_inv (uploads : List UploadEvent) :
     (UploadContract.ofApp (GF := GF) A names).inv uploads =
@@ -235,6 +239,31 @@ theorem ofApp_uploads_good (limits : Limits) (networkHistory : List NetEvent) :
   imodintro
   ipureintro; exact ⟨produces, right⟩
 
+/-- At the start, there is nothing that clients have seen. -/
+theorem UploadAllContract.ofApp_start :
+    (Contract.ofApp (GF := GF) A names).inv [] ⊢ (UploadAllContract.ofApp A names).inv [] :=
+  UploadContract.ofApp_start A names
+
+/-- At any moment, the history of complete requests is well-formed, and what clients see is what `A`
+produces, whichever versions they speak. -/
+theorem ofApp_uploads_good_all (limits : Limits) (networkHistory : List NetEvent) :
+    ⊢ uploadInvAll (GF := GF) limits (UploadAllContract.ofApp A names) -∗
+      A.isApp names -∗
+      tcpHalf (extGlobalGS tcpExt) networkHistory ={⊤, ∅}=∗
+      ⌜Wf (wholeOf (streamIn (uploadsAllOf limits H2.hpack networkHistory))) ∧
+        A.ProducesUploads (uploadsAllOf limits H2.hpack networkHistory)⌝ := by
+  iintro #Hinv #Happ Hnet
+  iapply uploadInvAll_good limits _ A.ProducesUploads ∅ networkHistory $$ Hinv [] Hnet
+  rw [show (UploadAllContract.ofApp (GF := GF) A names).inv
+      (uploadsAllOf limits H2.hpack networkHistory) =
+    iprop((PartsContract.ofApp A names).inv
+      (streamIn (uploadsAllOf limits H2.hpack networkHistory)) ∗
+        ⌜A.EarlyRight (uploadsAllOf limits H2.hpack networkHistory)⌝) from rfl]
+  iintro ⟨HC, >%right⟩
+  imod ofApp_stream_produces A names $$ Happ HC with %produces
+  imodintro
+  ipureintro; exact ⟨produces, right⟩
+
 end contract
 
 /-- The server of `ServeUploads`, whose connections speak HTTP/1.1. -/
@@ -255,6 +284,27 @@ def HttpServer.uploads [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt
     imodintro
     ipureintro
     exact ⟨⟨good.1, good.2.2.1.onWire⟩, good.2.2⟩
+  next _ _ _ := .rfl
+
+/-- The server of `ServeAllUploads`, each of whose connections speaks HTTP/1.1 or HTTP/2, as its client
+chooses. -/
+def HttpServer.uploadsAll [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt]
+    [GoGlobalContext] {GF : BundledGFunctors} (A : App) [Pos.Countable A.State]
+    [Pos.Countable A.Result] (limits : Limits) : HttpServer GF A where
+  history h := wholeOf (streamIn (uploadsAllOf limits H2.hpack h))
+  Parts h := A.ProducesUploads (uploadsAllOf limits H2.hpack h)
+  invariant names := uploadInvAll limits (UploadAllContract.ofApp A names)
+  persistent _ := inferInstance
+  start names := by
+    iintro Hh Hinv
+    ihave Hinv := UploadAllContract.ofApp_start A names $$ Hinv
+    iapply uploadInvAll_alloc limits $$ Hh Hinv
+  good names networkHistory := by
+    iintro #Hinv #Happ Hnet
+    imod ofApp_uploads_good_all A names limits networkHistory $$ Hinv Happ Hnet with %good
+    imodintro
+    ipureintro
+    exact ⟨⟨good.1, good.2.1.onWire⟩, good.2⟩
   next _ _ _ := .rfl
 
 /-! ## Adequacy -/

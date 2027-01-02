@@ -248,6 +248,16 @@ theorem State.MayContinue.grows {state : State Table} {client : ClientSide Table
     State.MayContinue { state with client } stream :=
   ⟨grows.expecting stream may.expected, may.first, may.before, may.heard⟩
 
+theorem State.Blameless.grows {state : State Table} {client : ClientSide Table} {stream : Nat}
+    (blameless : state.Blameless stream) (notIdle : ¬ state.client.Idle stream)
+    (grows : state.client.Grows client) : State.Blameless { state with client } stream := by
+  rcases blameless with isEarly | ⟨request, isRequest, served⟩
+  · exact .inl (grows.early _ isEarly)
+  · exact .inr ⟨request, grows.requests stream request notIdle isRequest (by
+      cases request with
+      | ended => trivial
+      | started | refused | failed => exact served.elim), served⟩
+
 /-- What the server may send, it may send when the client's side has grown, and it does the same
 to the server's side. -/
 theorem Sends.of_grows {state : State hpack.Table} {client : ClientSide hpack.Table}
@@ -303,7 +313,7 @@ theorem Sends.of_grows {state : State hpack.Table} {client : ClientSide hpack.Ta
       isResponse
   | reset started notIdle notRefused noError =>
     exact .reset started (grows.not_idle notIdle) notRefused
-      fun isNoError => ⟨grows.early _ (noError isNoError).1, (noError isNoError).2⟩
+      fun isNoError => ⟨(noError isNoError).1.grows notIdle grows, (noError isNoError).2⟩
   | pingAck started owed =>
     exact .pingAck started (Nat.lt_of_lt_of_le owed (grows.pings _))
   | goaway started notHigher notBelow => exact .goaway started notHigher notBelow

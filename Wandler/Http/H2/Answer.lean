@@ -34,6 +34,56 @@ def Answers (connection : Conn) (heard : List (Nat × Except Refusal Request))
       MayLeaveAfter connection answer.stream (responses answer.stream) answer.response parts ∧
       ((answer.stream, .ended answer.response) ∈ parts → answer.ended = true)
 
+/-- The stream whose request the next step of the server goes on with: it reads content or a header
+section. -/
+def Step.fills : Step → Option Nat
+  | .piece (.block stream _ _) _ | .piece (.frame (.data stream _ _ _)) _ => some stream
+  | _ => none
+
+/-- The stream that the next step of the server ends before its request is complete, or that it makes
+useless: the client resets it, or makes an error on it. -/
+def Step.cuts : Step → Option Nat
+  | .piece (.frame (.rstStream stream _)) _ | .streamError stream _ _ => some stream
+  | _ => none
+
+/-- What the server has heard and still counts after the step. It answers nothing on a stream that the
+step has cut. -/
+def Step.still (step : Step) (heard : List (Nat × Except Refusal Request)) :
+    List (Nat × Except Refusal Request) :=
+  match step.cuts with
+  | some stream => heard.filter fun message => message.1 ≠ stream
+  | none => heard
+
+theorem Step.still_sub (step : Step) (heard : List (Nat × Except Refusal Request)) :
+    ∀ message ∈ step.still heard, message ∈ heard := by
+  intro message mem
+  unfold Step.still at mem
+  split at mem
+  · exact (List.mem_filter.1 mem).1
+  · exact mem
+
+theorem Step.still_of_none {step : Step} (none : step.cuts = none)
+    (heard : List (Nat × Except Refusal Request)) : step.still heard = heard := by
+  unfold Step.still; rw [none]
+
+theorem Step.mem_still {step : Step} {stream : Nat} (cuts : step.cuts = some stream)
+    {heard : List (Nat × Except Refusal Request)} {message : Nat × Except Refusal Request}
+    (mem : message ∈ heard) (other : message.1 ≠ stream) : message ∈ step.still heard := by
+  unfold Step.still; rw [cuts]
+  exact List.mem_filter.2 ⟨mem, by simpa using other⟩
+
+/-- The server may begin to answer the message on the stream `stream`: it has read all whole frames
+that have arrived, or it refuses the message. `octets` have arrived after what it has read. This is
+for a server that answers before the request is complete: then it knows whether the request is
+complete. -/
+def MayBegin (octets : Bytes) (heard : List (Nat × Except Refusal Request)) (stream : Nat) : Prop :=
+  (rawFrames octets).1 = [] ∨ ∃ why, (stream, .error why) ∈ heard
+
+/-- If the response of `answer` begins, it may (`MayBegin`). -/
+def Late (octets : Bytes) (heard : List (Nat × Except Refusal Request))
+    (responses : Nat → ResponseState) (answer : Option Answer) : Prop :=
+  ∀ one, answer = some one → responses one.stream = .none → MayBegin octets heard one.stream
+
 variable {limits : Limits} {hpack : Compression}
 
 /-- At the start of a write, all events that it adds may leave next of the answer. `own` are the

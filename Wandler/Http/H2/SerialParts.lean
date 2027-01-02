@@ -304,7 +304,7 @@ theorem Serial.Agrees.sendEnd {state : State hpack.Table} {serial : Serial hpack
       IsResponse request.method fields soFar.body soFar) ∧
     ∃ server, MaySendAll hpack state (Frame.data kept.stream true [] none).encode server
         [(kept.stream, .ended soFar)] ∧
-      (serial.keep (front ++ { kept with progress := .answered } :: back)).Agrees
+      (serial.keep (front ++ { kept with progress := .answered (.ok request) } :: back)).Agrees
         { state with server } := by
   have mem : kept ∈ serial.streams := by rw [isAt]; simp
   have right := agrees.streams kept mem
@@ -321,8 +321,8 @@ theorem Serial.Agrees.sendEnd {state : State hpack.Table} {serial : Serial hpack
     (answers_of_arrived right.opened isRequest heard) started (.inr rfl)
     (by rw [List.append_nil]; exact grows.isResponse)
   refine ⟨⟨fields, started, grows.isResponse⟩, _, .one encodes sends, ?_⟩
-  exact agrees.sentContent (size := 0) isAt (Nat.zero_le _) .ended .answered
-    fun state' client isAnswer _ => ⟨⟨_, by rw [client]; exact isRequest⟩, isAnswer⟩
+  exact agrees.sentContent (size := 0) isAt (Nat.zero_le _) .ended (.answered (.ok request))
+    fun state' client isAnswer _ => ⟨by rw [client]; exact isRequest, isAnswer⟩
 
 end H2
 

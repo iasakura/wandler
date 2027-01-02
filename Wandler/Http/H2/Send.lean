@@ -127,7 +127,7 @@ def sendPiece (state : State hpack.Table) :
     if state.server.started = true ∧ ¬ state.client.Idle stream ∧
         (code = ErrorCode.refusedStream.toNat → state.server.responses stream = .none) ∧
         (code = ErrorCode.noError.toNat →
-          stream ∈ state.client.early ∧ state.server.responses stream = .ended) then
+          state.Blameless stream ∧ state.server.responses stream = .ended) then
       some ({ state.server with reset := stream :: state.server.reset }, [])
     else none
   | .frame (.ping ack data) =>

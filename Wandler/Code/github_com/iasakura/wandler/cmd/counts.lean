@@ -45,7 +45,7 @@ noncomputable def halt [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def configure [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/cmd/counts.configure"
 
-/-- go: main.go:40:6 -/
+/-- go: main.go:42:6 -/
 noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (Seq (App (Val exceptionDo)
@@ -89,7 +89,7 @@ noncomputable def main.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.examples.counts.New []))) (Val #())) (Var "$a0")) (Var "$a1")))))
   (Let "$a2" (Let "$v0" (Val #(W64 1099511627776))
   (App (Val (GoInstruction (CompositeLiteral _root_.Perennial.github_com.iasakura.wandler.Config.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"MaxBody")) (ElementExpression go.uint64 (Var "$v0")))])))
-  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.ServeUploads []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
+  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.ServeAllUploads []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
   (App (Val doExecute)
   (Fork
   (App (Var "$go") (Val #()))))))))

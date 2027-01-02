@@ -529,6 +529,31 @@ theorem nextStep_streamError {maxBlock stream : Nat} {code : ErrorCode}
             · cases step
             · split at step <;> cases step
 
+/-- If the server needs more octets, no whole frame has arrived. -/
+theorem rawFrames_more {maxBlock : Nat} {receiving : Option Unfinished} {octets : Bytes}
+    (step : nextStep maxBlock receiving octets = .more) : (rawFrames octets).1 = [] := by
+  have none : readRaw octets = none := by
+    cases isRaw : readRaw octets with
+    | none => rfl
+    | some read =>
+      obtain ⟨raw, rest⟩ := read
+      unfold nextStep announced at step
+      have long : ¬ octets.length < 9 := by
+        unfold readRaw at isRaw
+        split at isRaw
+        · simp
+        · cases isRaw
+      rw [ite_eq_right long, isRaw] at step
+      dsimp only at step
+      split at step
+      · cases step
+      unfold frameStep at step
+      repeat' split at step
+      all_goals cases step
+  unfold rawFrames
+  cases octets.length with
+  | zero => rfl
+  | succ n => unfold rawFramesWith; rw [none]
 /-- A piece that a step has read is one that `Receives` speaks of. -/
 theorem nextStep_proper {maxBlock : Nat} {receiving : Option Unfinished} {octets rest : Bytes}
     {piece : Piece} (step : nextStep maxBlock receiving octets = .piece piece rest) :
