@@ -190,6 +190,7 @@ of these relations that Wandler supports.
 | **Every execution of several processes of `cmd/booking`**, which book rooms in one database, each with any number of crashes and restarts, for a database that has no booking at first. If clients are told that they have two bookings of one room which overlap, one of the two was cancelled before the client of the other was told. The bookings on a page of a list do not overlap. A booking that a client is told it has is in every list that is begun later, until it is cancelled, and then in none. Only who sends the secret with which a booking was made cancels it, where two secrets count as the same if they have the same SHA-256. No answer has a secret (`Wandler/Examples/BookingGuarantees.lean`, from `StoredApp.nodes_serve`; the model is `Wandler/Examples/Booking.lean`). That no row of a table is in the way of a booking is a part of what its transaction has read (`StoredApp.wp_List`) | proved |
 | **Every execution of several processes of `cmd/booktable`**, which is `cmd/booking` with its data in two tables of `kv/rows`, each process with any number of crashes and restarts, for a database whose two tables are empty at first: the theorems about `cmd/booking`, with the same statements (`Wandler/Examples/BookTableGuarantees.lean`; the model is that of the bookings, `Wandler/Examples/Booking.lean`, and `Wandler/Examples/BookTableStores.lean` says which rows the tables have in a state) | proved |
 | With `store.Postgres`, the tables of `cmd/booktable` are SQL tables with columns of `text`, `bigint` and `boolean`. What plain SQL reads of them agrees with what clients were told, while two processes are killed and lose their connections (`cmd/booktable/postgres_test.go`) | tested |
+| **Every execution of several processes of `cmd/board`**, a board for browsers on which users write posts, in one database, each with any number of crashes and restarts, for a database that has no user and no post at first. Who reads the HTML of a list finds the page of some posts, and nothing else: what users have written is in it only as text (`posts_are_text`). Each post on a page was sent in a form with the token of a login as its author, and not on a page of another site (`posts_were_asked`). Once a client is told that a post is written, every list that is begun later has it under the name of the user who sent it, unless a request to delete it has arrived that has the token of a login as its author and was not made on a page of another site (`posted_posts_stay`, and `only_authors_delete` for every post that was on a page). If a page of another site makes a browser send a form, also with the cookie of a user, then clients see nothing else than what they could see without this request (`other_sites_change_nothing`, in `Wandler/Examples/BoardGuarantees.lean`, from `StoredApp.nodes_serve`; the model is `Wandler/Examples/Board.lean`, and its pages are in `BoardPages.lean`) | proved |
 | The tables of an application with a database, whose rows are a function of the state of its model: what a put and a delete change, and what a page of a table is (`KvStore.Holds` in `Wandler/Kv/Tables.lean`) | proved |
 | Rows with typed columns for an application with a database, and indexes of them (`kv/rows`). The rows are keys and values of `kv/`, so the model of the database is as it was. An application says which rows a table has in a state of its model, and `Rows.Table.Holds` in `Wandler/Kv/Rows.lean` says how a database holds them: the table, and for each column with an index and each value the rows that have it. A row is read as it was written, whatever bytes its texts have (`Rows.Table.rowOf_fields` in `Wandler/Kv/RowsFacts.lean`). After `Put` and `Delete` the database holds the new rows and their indexes (`put_puts`, `delete_deletes` in `Wandler/Kv/RowsWrites.lean`), and after `Insert` and `Remove`, which do not read, if there was no row with the key, or the row that was given (`insert_inserts`, `remove_removes` in `Wandler/Kv/RowsKnown.lean`). What a transaction has read is a row of the table, and a page of an index is the page of the rows with the value (`Rows.Table.Holds.found`, `pageBy`). `Put` and `Delete` of a table with more indexes keep the table with fewer, for a new version of a program that adds an index (`Wandler/Kv/RowsIndexes.lean`) | proved |
 | The Go functions of package `kv/rows` build these transactions, and return the rows that the bytes are (`Wandler/Proof/Rows.lean`, `Wandler/Proof/RowsKnown.lean`). `Wandler/Kv/RowsKit.lean` and `Wandler/Proof/RowsKit.lean` have what the proofs of an application need beside: the values of a row as the Go code reads them, keys of two parts, a page of an index as a page of the model, and the rules for an application of the kind of `StoredApp` | proved |
@@ -275,6 +276,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `kv/serve/` | the main function of programs with their data in a database: flags, the choice of the database, signals and the server. The first three are trusted |
 | `examples/booking/`, `cmd/booking/` | an application that books rooms, so that no two bookings of one room overlap, whose requests and responses are JSON, with all its data in the database, and a program that serves it. It was made by following `docs/writing-an-app.md` |
 | `examples/booktable/`, `cmd/booktable/` | the same application once more, with its data in two tables of `kv/rows`: tables with columns, and an index. It has the model and the theorems of the bookings. [docs/writing-an-app.md](docs/writing-an-app.md#with-package-kvrows) compares the two |
+| `examples/board/`, `cmd/board/` | an application for a browser: a board on which users who log in write posts that everybody can read, with pages and forms and without a script, with all its data in the database, and a program that serves it |
 | `cmd/shopv1/` | the first version of `cmd/shop`, kept as an example of an update: both versions may run together |
 | `docs/writing-an-app.md` | how to write and prove a new application, step by step |
 | `docs/operations.md` | how to run a service so that the assumptions of its theorems hold |
@@ -673,7 +675,7 @@ For a program that reads its settings, also: that `settings/` does nothing that
 every time. What the settings of a process are is not in the model: a theorem holds for the processes
 whose settings are as it says.
 
-For a program that checks passwords or compares digests with `secret/`, as `cmd/shop`, `cmd/shopv1`, `cmd/booking`, `cmd/booktable` and `cmd/docsdb` do, also:
+For a program that checks passwords or compares digests with `secret/`, as `cmd/shop`, `cmd/shopv1`, `cmd/booking`, `cmd/booktable`, `cmd/board` and `cmd/docsdb` do, also:
 that `secret/` does nothing that `Wandler/Secret/Impl.lean` does not allow, which is that `Fits` returns the same
 answer for the same two strings every time, `Digest` the same digest for the same token, `Hash` a text that the
 password fits, and `NewToken` 26 letters and digits. That `Fits` returns
@@ -687,16 +689,18 @@ read it, and that the other side is the one that its certificate names.
 
 For a program that uses the clock, also: Perennial's models of the computer's clocks and of the
 reflection that Go's package `time` uses, and for `cmd/tickets` the models of `random` and `fail` in
-its `main.go`. `cmd/docsdb` uses the clock for the end of its sessions, and `cmd/relay` only to wait (`clock.Sleep`,
-which is `time.Sleep`, and may return at any time in Perennial's model).
+its `main.go`. `cmd/docsdb` and `cmd/board` use the clock for the end of their sessions, and `cmd/board` for the times
+of its posts. `cmd/relay` uses it only to wait (`clock.Sleep`, which is `time.Sleep`, and may return at any time in
+Perennial's model).
 
 For a program that uses the database, also: that `kv/` and the database behind it do nothing that
 `Wandler/Kv/Impl.lean` does not allow, and for `cmd/shop` and `cmd/shopv1` the models of
 `random`, `waitForSignal`, `fail`, `halt`, `connect` and `waitForBalancers` in their `main.go`, and for `cmd/shop`
-that of `pause`. For `cmd/ledger`, `cmd/booking`, `cmd/booktable`, `cmd/docsdb`, `cmd/relay`
+that of `pause`. For `cmd/ledger`, `cmd/board`, `cmd/booking`, `cmd/booktable`, `cmd/docsdb`, `cmd/relay`
 and `cmd/starter` they are in `kv/serve/serve.go`: `configure`, which reads the flags and returns any string in the
-model, `waitForSignal`, `waitForBalancers`, `Fail` and `halt`. `cmd/counts` has the same five in its `main.go`. All
-nine programs built with the tag `pgx` also have the driver
+model, `waitForSignal`, `waitForBalancers`, `Fail` and `halt`. `cmd/counts` has the same five in its `main.go`, and `cmd/board` has
+`styleSheet`, which returns some string, the same each time: the file that `go:embed` has put into the program. All
+ten programs built with the tag `pgx` also have the driver
 [pgx](https://github.com/jackc/pgx) for PostgreSQL, which is trusted as the database is; without the
 tag, nothing here needs another module. The model of `kv/` asks the database to be strict serializable
 and to keep what it has committed. The model has no crash of the database, no other program that writes
@@ -795,6 +799,12 @@ can be found from it. That `secret.Digest` is a function of its argument is trus
 `cmd/booktable` too, where the database that has no booking is `BookTable.Opens`. On PostgreSQL it answers 503 to a
 booking whose name has a zero byte, each time, as a column of text cannot have one.
 
+The theorems about `cmd/board` do not say that a request is answered. They are about a database that has no user and no post at
+first (`Board.Opens`). Who has the token of a user can write and delete as this user. The server speaks HTTP, so it belongs
+behind a proxy that speaks HTTPS, and the cookie is then better for HTTPS only (`isSecure` in `cmd/board/main.go`). That a form of
+another site is found out is proved for browsers that do what `Request.IsFromPage` says. Nothing limits how many posts a user writes,
+or how often somebody tries a password.
+
 The theorems about `cmd/counts` do not say that a request is answered, and it has no authentication. That it does not keep
 the files is measured, and no theorem speaks of memory. An `UploadMux` reads bodies of the routes that do not read
 them while they arrive, up to the limit of `NewUploadMux`, which is 1024 bytes here.
@@ -808,10 +818,10 @@ that was made before, and to refuse a commit when a transaction that committed s
 of the same keys. `snapkv/store` has only a database in memory: one on `database/sql` is not written.
 
 When the database fails, or refuses a transaction because another one has changed what it has read,
-`cmd/booking`, `cmd/booktable`, `cmd/counts`, `cmd/docsdb`, `cmd/docssnap`, `cmd/ledger`, `cmd/relay`, `cmd/shop` and `cmd/starter` do the transaction up to
-four times. If each try fails, `cmd/docssnap` answers 403, and the others 503, and a delivery of `cmd/relay` ends, and is tried again later. A list of orders, which others cannot make fail, is
+`cmd/board`, `cmd/booking`, `cmd/booktable`, `cmd/counts`, `cmd/docsdb`, `cmd/docssnap`, `cmd/ledger`, `cmd/relay`, `cmd/shop` and `cmd/starter` do the transaction up to
+four times. If each try fails, `cmd/docssnap` answers 403, and the others 503, and a delivery of `cmd/relay` ends, and is tried again later. A list of orders or of posts, which others cannot make fail, is
 read once. No theorem says how often that
-is. All nine stop when the database cannot say whether it committed a transaction: the models have no
+is. All ten stop when the database cannot say whether it committed a transaction: the models have no
 response for a request whose action may or may not have happened.
 
 ## Building

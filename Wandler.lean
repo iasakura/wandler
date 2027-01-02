@@ -56,6 +56,7 @@ import Wandler.App.Service
 import Wandler.App.ServiceNodes
 import Wandler.App.StoredNodes
 import Wandler.App.UploadNodes
+import Wandler.App.Without
 import Wandler.Dial.Adequacy
 import Wandler.Dial.CallsAdequacy
 import Wandler.Examples.CountsGuarantees
@@ -95,6 +96,8 @@ import Wandler.Examples.GuardServer
 import Wandler.Examples.HeraldServer
 import Wandler.Examples.LedgerGuarantees
 import Wandler.Examples.LedgerExample
+import Wandler.Examples.BoardGuarantees
+import Wandler.Examples.BoardExample
 import Wandler.Examples.BookingGuarantees
 import Wandler.Examples.BookingExample
 import Wandler.Examples.BookTableGuarantees
