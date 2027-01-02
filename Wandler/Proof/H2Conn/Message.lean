@@ -223,6 +223,80 @@ theorem wp_h2Conn_answer_arrived (R : Qp → IProp GF) [Fractional R] (q : Qp) (
 
 /-! ## DATA -/
 
+/-- `consume` counts the octets of a frame that is being read, for the window of the connection. In this
+proof the server lets the client send the octets of the frame again before the step that reads the frame,
+so what it keeps is behind by them. -/
+theorem wp_h2Conn_consume (p : Loc) (pv : h2Conn) (streams : GoSlice) (length : w64) (read : Nat)
+    (isLength : uint.nat length = read) (few : read ≤ 16384) {seen : H2.Reading H2.hpack.Table} (octets : Bytes)
+    (heard : List (Nat × Except Refusal Wandler.Request)) (stream : Nat)
+    (clear : W.Clear seen heard stream) {serial : H2.Serial H2.hpack.Table}
+    (agrees : serial.Agrees seen.state) (same : Keeps config c pv streams serial) :
+    {{ W.inv ∗ W.own (tcpConn GF c) seen octets heard ∗ p ↦ pv }}
+      (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"consume")) (Val #length))
+    {{ (ok : Bool), RET #ok;
+        if ok then ∃ (consumed : w64) (server : H2.ServerSide H2.hpack.Table),
+          ⌜{ serial with consumed := (uint.nat consumed : Int) - read }.Agrees
+              { seen.state with server } ∧ W.Clear (seen.withServer server) heard stream ∧
+            Keeps config c { pv with consumed' := consumed } streams
+              (H2.Serial.reads
+                { serial with consumed := (uint.nat consumed : Int) - read }
+                read)⌝ ∗
+          p ↦ { pv with consumed' := consumed } ∗
+          W.own (tcpConn GF c) (seen.withServer server) octets heard
+        else True }} := by
+  wp_start as ⟨#Hinv, Hc, Hp⟩
+  have isConsumed := same.consumed
+  have consumedSmall := same.consumedSmall
+  unfold grantAfter
+  wp_auto
+  have keeps (consumed : w64) (small : uint.nat consumed < 32768) :
+      Keeps config c { pv with consumed' := consumed } streams
+        (H2.Serial.reads { serial with consumed := (uint.nat consumed : Int) - read }
+          read) :=
+    { same with
+      consumed := by dsimp only [H2.Serial.reads]; omega
+      consumedSmall := small }
+  by_cases more : 32768 ≤ uint.nat (pv.consumed' + length)
+  · rw [decide_false_of (by word)]
+    wp_auto
+    obtain ⟨server, maySend, granted⟩ := agrees.sendWindow
+      (increment := uint.nat (pv.consumed' + length)) (ahead := read)
+      ⟨by omega, by word⟩ (by word) few
+    wp_apply wp_h2Conn_grant config C W c p (W64 0) _ (by decide) ⟨by omega, by word⟩ _
+      (by exact same.number) seen octets heard server maySend $$ [$Hinv $Hc $Hp]
+      as %ok ⟨Hp, Hc⟩
+    iapply HΦ
+    cases ok with
+    | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
+    | true =>
+      simp only [↓reduceIte]
+      iexists W64 0, server
+      iframe
+      ipureintro
+      refine ⟨?_, W.clearServer maySend clear, keeps _ (by decide)⟩
+      rw [show ((uint.nat (W64 0) : Nat) : Int) - read = -(read : Int) by
+        rw [show uint.nat (W64 0) = 0 by decide]; omega]
+      exact granted
+  · rw [decide_true_of (by word)]
+    wp_auto
+    iapply HΦ $$ %true
+    simp only [↓reduceIte]
+    iexists _, seen.state.server
+    iframe
+    ipureintro
+    refine ⟨agrees.others (stream := 0) rfl ?_ agrees.ne_zero
+      (H2.elsewhere_server (fun _ _ => rfl) (fun _ _ => rfl) fun _ _ => id), clear,
+      keeps _ (by omega)⟩
+    exact
+      { agrees.toAgreesWithout with
+        window := agrees.window
+        granted := by
+          have granted := agrees.granted
+          dsimp only
+          have : uint.nat (pv.consumed' + length) = uint.nat pv.consumed' + uint.nat length := by
+            word
+          omega }
+
 /-- `receiveData` reads content. If it is the last of a request, the handler gets the share of the
 connection while it runs. -/
 theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInterfaceOk)
@@ -256,7 +330,7 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
   have isConsumed := same.consumed
   have consumedSmall := same.consumedSmall
   have dataFits : data.length ≤ H2.dataLength data padding := Nat.le_add_right _ _
-  unfold H2.Frame.toGo grantAfter
+  unfold H2.Frame.toGo
   dsimp only
   wp_auto
   wp_apply wp_h2Conn_isIdle p pv _ $$ Hp as Hp
@@ -277,87 +351,21 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
   generalize isLength : W64 (data.length : Int) +
     W64 ((H2.dataLength data padding - data.length : Nat) : Int) = length
   have isLength : uint.nat length = H2.dataLength data padding := by word
-  -- The window of the connection. In this proof the server lets the client send the octets of the frame
-  -- again before the step that reads the frame, so what it keeps is behind by them.
-  wp_bind (If _ _ _)
-  iapply wp_wand (Φ := fun answer => iprop(
-    (⌜answer = executeVal⌝ ∗ ∃ (consumed : w64) (server : H2.ServerSide H2.hpack.Table),
-      ⌜uint.nat consumed < 32768 ∧
-        { serial with consumed := (uint.nat consumed : Int) - H2.dataLength data padding }.Agrees
-          { seen.state with server } ∧ W.Clear (seen.withServer server) heard stream⌝ ∗ p_ptr ↦ p ∗
-      p ↦ { pv with consumed' := consumed } ∗ «$res0_ptr» ↦ zero_val Bool ∗
-      W.own (tcpConn GF c) (seen.withServer server) octets
-        heard) ∨
-    (⌜answer = returnVal #()⌝ ∗ «$res0_ptr» ↦ false))) $$ [p Hp «$res0» Hc]
-  · by_cases more : 32768 ≤ uint.nat (pv.consumed' + length)
-    · rw [decide_true_of (by word)]
-      wp_auto
-      obtain ⟨server, maySend, granted⟩ := agrees.sendWindow
-        (increment := uint.nat (pv.consumed' + length)) (ahead := H2.dataLength data padding)
-        ⟨by omega, by word⟩ (by word) fits.2
-      wp_apply wp_h2Conn_grant config C W c p (W64 0) _ (by decide) ⟨by omega, by word⟩ _
-        (by exact same.number) seen octets heard server maySend $$ [$Hinv $Hc $Hp]
-        as %ok ⟨Hp, Hc⟩
-      cases ok with
-      | false =>
-        wp_auto
-        iright
-        iframe
-        ipureintro; rfl
-      | true =>
-        simp only [↓reduceIte]
-        wp_auto
-        ileft
-        isplitr
-        · ipureintro; rfl
-        iexists W64 0, server
-        iframe
-        ipureintro
-        refine ⟨by decide, ?_, W.clearServer maySend clear⟩
-        rw [show ((uint.nat (W64 0) : Nat) : Int) - H2.dataLength data padding =
-          -(H2.dataLength data padding : Int) by
-            rw [show uint.nat (W64 0) = 0 by decide]; omega]
-        exact granted
-    · rw [decide_false_of (by word)]
-      wp_auto
-      ileft
-      isplitr
-      · ipureintro; rfl
-      iexists _, seen.state.server
-      iframe
-      ipureintro
-      refine ⟨by omega, agrees.others (stream := 0) rfl ?_ agrees.ne_zero
-        (H2.elsewhere_server (fun _ _ => rfl) (fun _ _ => rfl) fun _ _ => id), clear⟩
-      exact
-        { agrees.toAgreesWithout with
-          window := agrees.window
-          granted := by
-            have granted := agrees.granted
-            dsimp only
-            have : uint.nat (pv.consumed' + length) = uint.nat pv.consumed' + uint.nat length := by
-              word
-            omega }
-  iintro %answer H
-  icases H with (⟨%isAnswer, %consumed, %server, %after, p, Hp, «$res0», Hc⟩ |
-    ⟨%isAnswer, «$res0»⟩)
-  rotate_left
-  · subst isAnswer
+  wp_apply wp_h2Conn_consume config C W c p pv pv.streams' length _ isLength fits.2 octets heard stream clear
+    agrees same $$ [$Hinv $Hc $Hp] as %ok Hafter
+  cases ok with
+  | false =>
     wp_auto
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     iframe HR
-  subst isAnswer
-  obtain ⟨small, granted, clear'⟩ := after
+  | true =>
+  simp only [↓reduceIte]
+  icases Hafter with ⟨%consumed, %server, %after, Hp, Hc⟩
+  obtain ⟨granted, clear', same'⟩ := after
   clear clear
   have clear := clear'
   clear clear'
-  have same' : Keeps config c { pv with consumed' := consumed } pv.streams'
-      (H2.Serial.reads
-        { serial with consumed := (uint.nat consumed : Int) - H2.dataLength data padding }
-        (H2.dataLength data padding)) :=
-    { same with
-      consumed := by dsimp only [H2.Serial.reads]; omega
-      consumedSmall := small }
   clear isConsumed consumedSmall agrees
   have agrees := granted
   clear granted
@@ -371,6 +379,8 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
   · subst isNull
     wp_auto
     obtain ⟨client, arrived, receives, after⟩ := agrees.contentElsewhere (limits := config.words)
+      (serial := { serial with
+        consumed := (uint.nat consumed : Int) - H2.dataLength data padding })
       (by exact started) opened absent endStream data padding
     obtain ⟨server', maySend, reset⟩ := after.sendResetElsewhere (code := 5) (by decide)
       (by decide) opened absent
@@ -418,6 +428,8 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
     rw [decide_false_of notReceiving]
     wp_auto
     obtain ⟨client, arrived, receives, after⟩ := agrees.pastContent (limits := config.words)
+      (serial := { serial with
+        consumed := (uint.nat consumed : Int) - H2.dataLength data padding })
       (by exact started) isAt past endStream data padding
     icases ownSerial_piece config C W c next receives same' after
       (fun _ is => by cases is; exact clear) rfl $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, -⟩
@@ -445,6 +457,8 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
   ihave %contentLength := ownSlice_len $$ Hcontent
   have isMaxBody : config.words.body = uint.nat pv.maxBody' := by rw [same.maxBody]; rfl
   obtain ⟨client, receives, after⟩ := agrees.content (limits := config.words)
+      (serial := { serial with
+        consumed := (uint.nat consumed : Int) - H2.dataLength data padding })
     (by exact started) isAt
     isReceiving endStream data padding
   have streamRead := keeps.consumed

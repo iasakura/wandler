@@ -724,12 +724,8 @@ func (p *h2Conn) receiveData(f h2.Frame, l *h2Link, h Handler) bool {
 	}
 	// The padding counts for the windows too (section 6.1).
 	length := uint64(len(f.Data)) + f.Padding
-	p.consumed = p.consumed + length
-	if p.consumed >= grantAfter {
-		if !p.grant(0, p.consumed) {
-			return false
-		}
-		p.consumed = 0
+	if !p.consume(length) {
+		return false
 	}
 	st := p.find(f.Stream)
 	if st == nil {
@@ -752,6 +748,18 @@ func (p *h2Conn) receiveData(f h2.Frame, l *h2Link, h Handler) bool {
 		return p.answer(st, l, h)
 	}
 	return true
+}
+
+// consume counts length octets of content for the window of the connection. If that is enough for a frame, it
+// lets the client send as many again.
+func (p *h2Conn) consume(length uint64) bool {
+	p.consumed = p.consumed + length
+	if p.consumed < grantAfter {
+		return true
+	}
+	octets := p.consumed
+	p.consumed = 0
+	return p.grant(0, octets)
 }
 
 // grant lets the client send more octets of content, on a stream or, if id is 0, on the connection.

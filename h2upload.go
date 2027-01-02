@@ -91,12 +91,8 @@ func (l *h2Link) receiveBody(f h2.Frame, st *h2Stream, body *h2Body) bool {
 		return l.endBody(st, body, trailersVerdict(f.EndStream, fields, long, body))
 	}
 	length := uint64(len(f.Data)) + f.Padding
-	p.consumed = p.consumed + length
-	if p.consumed >= grantAfter {
-		if !p.grant(0, p.consumed) {
-			return false
-		}
-		p.consumed = 0
+	if !p.consume(length) {
+		return false
 	}
 	st.ended = f.EndStream
 	st.consumed = st.consumed + length
