@@ -43,27 +43,26 @@ noncomputable def forbid [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def mayRead [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/examples/docsdb.mayRead"
 
-/-- New makes a server. newToken must return a string of letters, digits and other characters of a
+/-- New makes the handler of the application. newToken must return a string of letters, digits and other characters of a
     header field's name. That nobody can guess it is up to newToken: use rand.Text of crypto/rand.
 
     stop is called when the database cannot say whether a transaction was committed. Then the
     server does not know what to answer, so stop must not return: it should end the process.
 
-    go: docsdb.go:43:6 -/
+    go: docsdb.go:42:6 -/
 noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "newToken"
   (Lam "stop"
-  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Server.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Server.ty)))) (Val #())))
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "stop" (App (Val (GoInstruction (GoAlloc (go.GoType.FunctionType (go.signature.Signature [] false []))))) (Var "stop"))
   (Let "newToken" (App (Val (GoInstruction (GoAlloc (go.GoType.FunctionType (go.signature.Signature [] false [go.string]))))) (Var "newToken"))
   (Let "$r0" (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.NewMux []))) (Val #())) (Val #()))
   (Let "m" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoAlloc Server.ty))) (Let "$v0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Var "m"))
-  (Let "$v1" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [] false [go.string]))))) (Var "newToken"))
-  (Let "$v2" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [] false []))))) (Var "stop"))
-  (App (Val (GoInstruction (CompositeLiteral Server.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"mux")) (ElementExpression (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty) (Var "$v0"))), (KeyedElement (some (KeyField go!"newToken")) (ElementExpression (go.GoType.FunctionType (go.signature.Signature [] false [go.string])) (Var "$v1"))), (KeyedElement (some (KeyField go!"stop")) (ElementExpression (go.GoType.FunctionType (go.signature.Signature [] false [])) (Var "$v2")))]))))))
+  (Let "$r0" (App (Val (GoInstruction (GoAlloc Server.ty))) (Let "$v0" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [] false [go.string]))))) (Var "newToken"))
+  (Let "$v1" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [] false []))))) (Var "stop"))
+  (App (Val (GoInstruction (CompositeLiteral Server.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"newToken")) (ElementExpression (go.GoType.FunctionType (go.signature.Signature [] false [go.string])) (Var "$v0"))), (KeyedElement (some (KeyField go!"stop")) (ElementExpression (go.GoType.FunctionType (go.signature.Signature [] false [])) (Var "$v1")))])))))
   (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Server.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Server.ty)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -71,12 +70,12 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Var "m"))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Server.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val doExecute)
   (Let "$a0" (Val #(go!"POST"))
   (Let "$a1" (Val #(go!"/unshare/{doc}"))
@@ -106,26 +105,9 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType Server.ty)))) (Pair (Var "s") (Var "$r0")))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Pair (Var "m") (Var "$r0"))))))))))
-  (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "$res0"))))))
+  (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (Var "$res0"))))))
 
-/-- ServeHTTP answers r.
-
-    go: docsdb.go:55:18 -/
-noncomputable def Server.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "s"
-  (Lam "w"
-  (Lam "r"
-  (Seq (App (Val exceptionDo)
-  (Let "s" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Server.ty)))) (Var "s"))
-  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))
-  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))
-  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty) go!"ServeHTTP"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (App (Val (GoInstruction (StructFieldRef Server.ty go!"mux"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))))) (Var "$a0")) (Var "$a1")))))))))
-  (Val #())))))
-
-/-- go: docsdb.go:59:18 -/
+/-- go: docsdb.go:53:18 -/
 noncomputable def Server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -157,7 +139,7 @@ noncomputable def Server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "user") (Var "$r0"))))))))))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:64:18 -/
+/-- go: docsdb.go:58:18 -/
 noncomputable def Server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -192,7 +174,7 @@ noncomputable def Server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:71:18 -/
+/-- go: docsdb.go:65:18 -/
 noncomputable def Server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -242,7 +224,7 @@ noncomputable def Server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:79:18 -/
+/-- go: docsdb.go:73:18 -/
 noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -293,7 +275,7 @@ noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:87:18 -/
+/-- go: docsdb.go:81:18 -/
 noncomputable def Server.serveUnshare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -346,7 +328,7 @@ noncomputable def Server.serveUnshare.impl [GooseExts] [GoGlobalContext] : val :
 
 /-- requireToken returns the token of r. A request without one gets a 403.
 
-    go: docsdb.go:96:6 -/
+    go: docsdb.go:90:6 -/
 noncomputable def requireToken.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "r"
@@ -391,7 +373,7 @@ noncomputable def requireToken.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0"))))))))))
   (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))))))))
 
-/-- go: docsdb.go:105:6 -/
+/-- go: docsdb.go:99:6 -/
 noncomputable def forbid.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -408,7 +390,7 @@ noncomputable def forbid.impl [GooseExts] [GoGlobalContext] : val :=
 /-- transact does the transaction f, and says whether it was committed: see retry.Do. If the database cannot
     say, it does not return.
 
-    go: docsdb.go:116:18 -/
+    go: docsdb.go:110:18 -/
 noncomputable def Server.transact.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "f"
@@ -437,7 +419,7 @@ noncomputable def Server.transact.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "outcome") (Var "$r0"))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
-/-- go: docsdb.go:124:18 -/
+/-- go: docsdb.go:118:18 -/
 noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -547,7 +529,7 @@ noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0"))))))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:146:18 -/
+/-- go: docsdb.go:140:18 -/
 noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -622,7 +604,7 @@ noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- mayRead reads, in the transaction t, whether the user of token may read doc.
 
-    go: docsdb.go:163:6 -/
+    go: docsdb.go:157:6 -/
 noncomputable def mayRead.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -682,7 +664,7 @@ noncomputable def mayRead.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "session") (Var "$r0"))))))))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))))
 
-/-- go: docsdb.go:172:18 -/
+/-- go: docsdb.go:166:18 -/
 noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -756,7 +738,7 @@ noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "content") (Var "$r0"))))))))))))
   (Val #()))))))
 
-/-- go: docsdb.go:188:18 -/
+/-- go: docsdb.go:182:18 -/
 noncomputable def Server.share.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -820,7 +802,7 @@ noncomputable def Server.share.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "committed") (Var "$r0")))))))))))))
   (Val #())))))))
 
-/-- go: docsdb.go:203:18 -/
+/-- go: docsdb.go:197:18 -/
 noncomputable def Server.unshare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -901,16 +883,14 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
 
 structure Server [GooseExts] where
   mk ::
-  mux' : Loc
   newToken' : GoFunc
   stop' : GoFunc
 
 noncomputable instance Server.zero_val [GooseExts] : ZeroVal Server :=
-  ⟨Server.mk zeroValDef zeroValDef zeroValDef⟩
+  ⟨Server.mk zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def Server.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
-  [(go.field_decl.FieldDecl go!"mux" (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)),
-(go.field_decl.FieldDecl go!"newToken" (go.GoType.FunctionType (go.signature.Signature [] false [go.string]))),
+  [(go.field_decl.FieldDecl go!"newToken" (go.GoType.FunctionType (go.signature.Signature [] false [go.string]))),
 (go.field_decl.FieldDecl go!"stop" (go.GoType.FunctionType (go.signature.Signature [] false [])))]
 
 @[irreducible] noncomputable def Server.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
@@ -926,15 +906,12 @@ noncomputable instance equals_unfold_Server [GooseExts] [GoGlobalContext] :
 class Server.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   type_repr : go.TypeReprUnderlying Server.underlying Server
   underlying : go.UnderlyingDirectedEq Server.ty Server.underlying
-  get_mux : ∀ (x : Server), go.IsGoStepPureDetTagged under (StructFieldGet Server.underlying go!"mux") #x (Val #(x.mux'))
-  set_mux : ∀ (x : Server) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet Server.underlying go!"mux") (PairV #x #y) (Val #(({ x with mux' := y } : Server)))
   get_newToken : ∀ (x : Server), go.IsGoStepPureDetTagged under (StructFieldGet Server.underlying go!"newToken") #x (Val #(x.newToken'))
   set_newToken : ∀ (x : Server) (y : GoFunc), go.IsGoStepPureDetTagged under (StructFieldSet Server.underlying go!"newToken") (PairV #x #y) (Val #(({ x with newToken' := y } : Server)))
   get_stop : ∀ (x : Server), go.IsGoStepPureDetTagged under (StructFieldGet Server.underlying go!"stop") #x (Val #(x.stop'))
   set_stop : ∀ (x : Server) (y : GoFunc), go.IsGoStepPureDetTagged under (StructFieldSet Server.underlying go!"stop") (PairV #x #y) (Val #(({ x with stop' := y } : Server)))
   method_set : go.MethodSetIs Server.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Server.ty) [(go!"ServeHTTP", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.login", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.logout", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.read", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.serveLogin", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.serveLogout", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.serveRead", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.serveShare", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.serveUnshare", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.share", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string, go.string] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.transact", (some (go.signature.Signature [(go.GoType.FunctionType (go.signature.Signature [go.uint64] false [go.bool]))] false [go.bool]))), (go!"github.com/iasakura/wandler/examples/docsdb.unshare", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string, go.string] false [])))]
-  ptr_ServeHTTP_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"ServeHTTP" Server.ServeHTTP.impl
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Server.ty) [(go!"github.com/iasakura/wandler/examples/docsdb.login", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.logout", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.read", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.serveLogin", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.serveLogout", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.serveRead", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.serveShare", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.serveUnshare", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty), (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.share", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string, go.string] false []))), (go!"github.com/iasakura/wandler/examples/docsdb.transact", (some (go.signature.Signature [(go.GoType.FunctionType (go.signature.Signature [go.uint64] false [go.bool]))] false [go.bool]))), (go!"github.com/iasakura/wandler/examples/docsdb.unshare", (some (go.signature.Signature [(go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty), go.string, go.string, go.string] false [])))]
   ptr_login_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"login" Server.login.impl
   ptr_logout_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"logout" Server.logout.impl
   ptr_read_unfold : MethodUnfold (go.GoType.PointerType Server.ty) go!"read" Server.read.impl
@@ -949,15 +926,12 @@ class Server.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
 
 attribute [instance] Server.TypeAssumptions.type_repr
   Server.TypeAssumptions.underlying
-  Server.TypeAssumptions.get_mux
-  Server.TypeAssumptions.set_mux
   Server.TypeAssumptions.get_newToken
   Server.TypeAssumptions.set_newToken
   Server.TypeAssumptions.get_stop
   Server.TypeAssumptions.set_stop
   Server.TypeAssumptions.method_set
   Server.TypeAssumptions.ptr_method_set
-  Server.TypeAssumptions.ptr_ServeHTTP_unfold
   Server.TypeAssumptions.ptr_login_unfold
   Server.TypeAssumptions.ptr_logout_unfold
   Server.TypeAssumptions.ptr_read_unfold
