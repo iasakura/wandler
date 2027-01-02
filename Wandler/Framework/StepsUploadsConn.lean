@@ -320,12 +320,13 @@ theorem uploadConn_leaves (c : Conn) (uploading : H2.Uploading hpack.Table)
           · ipureintro; exact ⟨rfl, rfl⟩
           ileft
           iframe Hi H
-        · obtain ⟨body, isBody, isRequest, isHanded, holds⟩ :=
+        · obtain ⟨body, isBody, isRequest, holds⟩ :=
             hears.holds e.stream _ isHeard (H2.standIn_isStandIn _ _ _)
           icases BigSepM.bigSepM_lookup_acc isBody $$ Hkept with ⟨Hbody, Hkept⟩
           iunfold ownUploadBody at Hbody
-          icases Hbody with ⟨%loc, %e', %isTag, #Hentry', Hwhole, Harrived, Hstate⟩
-          obtain ⟨isTag, sameStream, sameRequest⟩ := isTag
+          iunfold uploadHalf at Hbody
+          icases Hbody with ⟨%loc, %e', %isTag, #Hentry', ⟨Hwhole, Harrived⟩, Hstate⟩
+          obtain ⟨isTag, sameStream, sameRequest, sameFields⟩ := isTag
           obtain ⟨-, -, tag⟩ := H2.standIn_inj isRequest
           have isLoc : at' = loc := locTag_inj (tag.trans isTag)
           subst isLoc
@@ -351,13 +352,13 @@ theorem uploadConn_leaves (c : Conn) (uploading : H2.Uploading hpack.Table)
             iframe Hc
             isplitl [Hkept Hwhole Harrived]
             · iapply Hkept
-              unfold ownUploadBody
+              unfold ownUploadBody uploadHalf
               iexists at', e
               iframe Hentry Harrived
               rw [isWholeBody]
               iframe Hwhole
               isplitr
-              · ipureintro; exact ⟨isTag, sameStream, sameRequest⟩
+              · ipureintro; exact ⟨isTag, sameStream, sameRequest, sameFields⟩
               iright
               unfold isWhole
               iframe Hi Hinv'
@@ -383,19 +384,20 @@ theorem uploadConn_leaves (c : Conn) (uploading : H2.Uploading hpack.Table)
             have isEarly : uploading.AnswersEarly e.stream ∧
                 ∃ r, arrivedIn uploads ⟨c, e.stream⟩ = some r ∧ (e.far got).Begins r := by
               by_cases isNone : before.state.server.responses e.stream = .none
-              · obtain ⟨fields, isStarted, goesOn⟩ := holds.arriving isWholeBody isNone
+              · obtain ⟨isStarted, goesOn⟩ := holds.arriving isWholeBody isNone
+                have isHanded := holds.isHanded isWholeBody
                 have nil : (H2.rawFrames octets).1 = [] := by
                   rcases late _ rfl (by rw [sameServer]; exact isNone) with nil | ⟨why, mem⟩
                   · exact nil
                   · rw [(hears.refused _ why mem).1] at isHanded; cases isHanded
                 have now : uploading.reading.state.client.requests e.stream =
-                    some (.started fields body.arrived) := by
+                    some (.started body.fields body.arrived) := by
                   obtain ⟨received, isNow, -⟩ := behind.behind.reads
                   rw [isNow, H2.Reading.readAll_of_none _ nil]
                   exact isStarted
                 refine ⟨.inl ?_, body.far, ?_, ?_⟩
                 · unfold H2.ClientSide.isArriving; rw [now]
-                · rw [knows.arriving e.stream fields _ now]; exact H2.beginning_iff.2 goesOn
+                · rw [knows.arriving e.stream body.fields _ now]; exact H2.beginning_iff.2 goesOn
                 · rw [isFar]; exact begins
               · obtain ⟨isEarly, r, isArrived, more⟩ := holds.answered isWholeBody isNone
                 rw [isFar] at more
@@ -407,11 +409,11 @@ theorem uploadConn_leaves (c : Conn) (uploading : H2.Uploading hpack.Table)
             iframe Hc
             isplitl [Hkept Hwhole Harrived Hstate]
             · iapply Hkept
-              unfold ownUploadBody
+              unfold ownUploadBody uploadHalf
               iexists at', e
               rw [isWholeBody]
               iframe Hentry Harrived Hwhole Hstate
-              ipureintro; exact ⟨isTag, sameStream, sameRequest⟩
+              ipureintro; exact ⟨isTag, sameStream, sameRequest, sameFields⟩
             unfold leavesUploads
             iright; iright
             iexists _, e.far got

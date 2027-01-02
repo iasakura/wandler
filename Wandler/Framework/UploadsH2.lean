@@ -47,8 +47,9 @@ theorem locTag_inj {at' other : Loc} (same : locTag at' = locTag other) : at' = 
 structure UploadEntry where
   /-- The stream of the request. -/
   stream : Nat
-  /-- The request, when the handler was called. -/
+  /-- The request, when the handler was called, and its header section. -/
   request : Request
+  fields : List Field
   whole : GName
   arrived : GName
   got : GName
@@ -56,7 +57,7 @@ structure UploadEntry where
 
 instance uploadEntry_countable : Pos.Countable UploadEntry :=
   .ofInjective (fun e => Pos.Countable.encode
-      ((e.stream, e.request), ((e.whole, e.arrived), (e.got, e.right)))) fun e e' h => by
+      ((e.stream, (e.request, e.fields)), ((e.whole, e.arrived), (e.got, e.right)))) fun e e' h => by
     have h := Pos.encode_inj h
     cases e; cases e'; cases h; rfl
 
@@ -140,12 +141,16 @@ def uploadParts : PartsContract GF where
 
 /-! ## What the goroutine of the connection owns -/
 
+/-- One half of the ghost state that says how far the body of the entry `e` has arrived. -/
+def uploadHalf (e : UploadEntry) (whole : Bool) (arrived : Bytes) : IProp GF :=
+  iprop(ghostVar e.whole (1 : Qp).half whole ∗ monoListAuthOwn e.arrived (1 : Qp).half arrived)
+
 /-- The owner's part of the ghost state of a body. -/
 def ownUploadBody (c : Conn) (stream : Nat) (body : H2.UploadBody) : IProp GF :=
-  iprop(∃ at' e, ⌜body.tag = locTag at' ∧ e.stream = stream ∧ e.request = body.request⌝ ∗
+  iprop(∃ at' e, ⌜body.tag = locTag at' ∧ e.stream = stream ∧ e.request = body.request ∧
+      e.fields = body.fields ∧ ¬ body.request.IsStandIn⌝ ∗
     isUploadBody bodies at' e ∗
-    ghostVar e.whole (1 : Qp).half body.whole ∗
-    monoListAuthOwn e.arrived (1 : Qp).half body.arrived ∗
+    uploadHalf e body.whole body.arrived ∗
     (⌜body.whole = false⌝ ∨ isWhole C γ c e body.arrived))
 
 /-- The goroutine that serves the connection `c` of HTTP/2 owns it. The server has read what the client
