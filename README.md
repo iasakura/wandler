@@ -183,6 +183,8 @@ of these relations that Wandler supports.
 | **Every execution of the program `cmd/news`**, which calls `ServeAll`, and whose clients get messages while the response goes on (Server-Sent Events): the history is what clients see of one run of the model, also of the responses that are not complete, and it does not panic. At every moment there is one list of messages, each posted by a request of its own, and whoever reads along has a beginning of the events of this list (`one_board` in `Wandler/Examples/NewsServer.lean`). A client that asks again, after the last message that it got, misses none and gets none twice (`Explains.ask_again` in `Wandler/Examples/News.lean`) | proved |
 | **Every execution of the program `cmd/upload`**, which says how many lines and bytes a body has, and reads it while it arrives: each response with the status 200 answers a request that has arrived to its end, and has the right numbers for its whole body (`counted` in `Wandler/Examples/UploadServer.lean`). A client whose upload is cut gets no numbers: what leaves before a request is complete belongs to a 404 or a 405 (`early_refused`). It does not panic. The same for every application that is given by what it may answer to a request (`UploadRules` and `uploads_adequacy` in `Wandler/App/Uploads.lean`) | proved |
 | `cmd/upload` does not keep the body: it counts one of 256 MB with less than 32 MB of memory, those of the client included (`cmd/upload/main_test.go`) | tested |
+| **Every execution of several processes of `cmd/counts`**, which takes files of up to 1 TiB, counts their lines and bytes while they arrive, and keeps the numbers in one database, each process with any number of crashes and restarts, for a database whose table is empty at first. A client that gets a 200 for its file gets the numbers of the whole file. Whoever asks for a name gets the numbers of a whole file that was put there, and not of one that was replaced before the question came. Once a client was told the numbers, nobody who asks later gets a 404. What a client gets before its file has arrived to its end is an error, so nobody gets numbers of a part (`Wandler/Examples/CountsGuarantees.lean`). Clients see one run of the model (`Wandler/Examples/Counts.lean`), which has the files themselves as its state, and no process panics (`nodes_serve`, `nodes_safe` in `Wandler/Examples/CountsServer.lean`) | proved |
+| `cmd/counts` counts a file of 1 GB with 16 MB of memory | measured |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
 | Tokens that expire: the handlers of a second example (`examples/tickets/`) follow its model, where a ticket works until its lifetime has passed and never after (`Wandler/Examples/Tickets.lean`) | proved |
 | Sessions of the shop end with time, whatever the clocks of the nodes show. A session is used only while the clock of the node shows a time before its end, and once a token from a login has got 403, it is of no use at any node. Each answer says what the clock showed, so these theorems are about what clients see. If no clock is more than `skew` seconds wrong, no session is used `lifetime + 2 * skew` seconds after its login (`Wandler/Examples/ShopExpiry.lean`) | proved |
@@ -257,6 +259,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `cmd/herald/` | a program that says hello, and tells another server when it starts |
 | `cmd/news/` | a program where clients that speak HTTP/1.1 or HTTP/2 post messages, and read along in a browser while messages come |
 | `cmd/upload/` | a program that says how many lines and bytes a body has, which may be larger than the memory |
+| `examples/counts/`, `cmd/counts/` | an application that does this for files with names and keeps the numbers in the database, and a program that serves it: an `UploadMux` with one route that reads the body while it arrives and two that do not |
 | `clock/` | the time since a server started, and the computer's date, for handlers |
 | `examples/tickets/`, `cmd/tickets/` | an application that issues tickets which expire, and a program that serves it; the model and the proofs are `Wandler/Examples/Tickets*.lean` |
 | `Wandler/Http/` | what bytes mean: messages, histories, well-formedness. Plain Lean |
@@ -296,7 +299,7 @@ read the first section of `Wandler/Examples/News.lean`, `Explains` there, and th
 the definitions in `Wandler/Http/Uploads.lean`, `UploadContract` in `Wandler/Framework/Uploads.lean`,
 `Wandler/Spec/Uploads.lean`, `UploadRules` in `Wandler/App/Uploads.lean`, and the last section of
 `Wandler/Examples/UploadServer.lean`. For such a handler of a model, read `App.ProducesUploads` in
-`Wandler/App/UploadApp.lean`.
+`Wandler/App/UploadApp.lean`, `Wandler/Examples/Counts.lean` and `Wandler/Examples/CountsGuarantees.lean`.
 For applications, read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
 `Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`, and
 for which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
@@ -643,8 +646,8 @@ its `main.go`.
 For a program that uses the database, also: that `kv/` and the database behind it do nothing that
 `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb`, `cmd/shop` and `cmd/shopv1` the models of
 `random`, `waitForSignal`, `fail`, `halt` and `connect` in their `main.go`, for the last two that of
-`waitForBalancers`, and for `cmd/shop` that of `pause`. For `cmd/ledger` they are `configure`, which reads the
-flags and returns any string in the model, `waitForSignal`, `waitForBalancers`, `fail` and `halt`. All four built
+`waitForBalancers`, and for `cmd/shop` that of `pause`. For `cmd/ledger` and `cmd/counts` they are `configure`, which reads the
+flags and returns any string in the model, `waitForSignal`, `waitForBalancers`, `fail` and `halt`. All five built
 with the tag `pgx` also have the driver
 [pgx](https://github.com/jackc/pgx) for PostgreSQL, which is trusted as the database is; without the
 tag, nothing here needs another module. The model of `kv/` asks the database to be strict serializable
@@ -728,6 +731,10 @@ send it requests can move all the money. They are about a database in which the 
 (`Ledger.Opens`), and nothing in the program opens an account. An account has at most 10^16 entries: a transfer
 from or to one that has them gets 503.
 
+The theorems about `cmd/counts` do not say that a request is answered, and it has no authentication. That it does not keep
+the files is measured, and no theorem speaks of memory. An `UploadMux` reads bodies of the routes that do not read
+them while they arrive, up to the limit of `NewUploadMux`, which is 1024 bytes here.
+
 For a program that uses the database with snapshot isolation, instead: that `snapkv/` and the
 database behind it do nothing that `Wandler/SnapKv/Impl.lean` does not allow, and for
 `cmd/docssnap` the models of `random`, `waitForSignal`, `fail`, `halt` and `connect` in its
@@ -737,10 +744,10 @@ that was made before, and to refuse a commit when a transaction that committed s
 of the same keys. `snapkv/store` has only a database in memory: one on `database/sql` is not written.
 
 When the database fails, or refuses a transaction because another one has changed what it has read,
-`cmd/docsdb` does the transaction up to three times, and `cmd/docssnap`, `cmd/ledger` and `cmd/shop` up to four
+`cmd/docsdb` does the transaction up to three times, and `cmd/counts`, `cmd/docssnap`, `cmd/ledger` and `cmd/shop` up to four
 times. If each try fails, the first two answer 403, and the others 503. A list of orders, which others cannot make fail, is
 read once. No theorem says how often that
-is. All four stop when the database cannot say whether it committed a transaction: the models have no
+is. All five stop when the database cannot say whether it committed a transaction: the models have no
 response for a request whose action may or may not have happened.
 
 ## Building

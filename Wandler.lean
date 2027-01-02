@@ -50,6 +50,7 @@ import Wandler.App.StoredNodes
 import Wandler.App.UploadNodes
 import Wandler.Dial.Adequacy
 import Wandler.Dial.CallsAdequacy
+import Wandler.Examples.CountsGuarantees
 import Wandler.Examples.DocsDbNodes
 import Wandler.Examples.DocsDbProof
 import Wandler.Examples.DocsDbServer
