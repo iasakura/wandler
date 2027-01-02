@@ -16,7 +16,8 @@ import (
 
 // Postgres is a Store in one table of a PostgreSQL database, the table that SQL describes. It locks the
 // keys of a transaction, where SQL leaves it to the isolation level SERIALIZABLE to find conflicts. So
-// transactions on different keys do not make each other fail. Get, List and Commit take one round trip each.
+// transactions on different keys do not make each other fail. Get, List and Commit take one round trip each, and many
+// Gets that wait at the same time share one (together.go).
 //
 // Every program that changes the table must do so with Postgres, and none with SQL: a transaction that
 // takes no locks is not seen by those that do. A Postgres from OpenPostgres sees to that (kinds.go).
@@ -30,8 +31,10 @@ import (
 //	SELECT pg_advisory_xact_lock(n)          for each key that it writes, and each table that it has listed
 //	SELECT pg_advisory_xact_lock_shared(n)   for each other key that it has read, and each other table that
 //	                                         it writes to, all in the order of n
-//	one statement that looks whether every key and page is as the transaction read it, and if so writes
+//	a statement for each key that it has read, and each page: if it is not as the transaction read it, note that
+//	a statement for each write, in their order: if nothing is noted, write
 //	COMMIT
+//	a statement that returns a row if nothing is noted
 //
 // where n is the number of the key, a hash of its table and itself (lockNumber), or the number of the table
 // (tableNumber). The moment at which such
@@ -42,21 +45,25 @@ import (
 // order, and each is between the call and the return. What is left is that at its moment a Commit that
 // writes finds every key and every page as it was read:
 //
-//  1. When the statement that looks and writes starts, the transaction has all its locks: each statement
-//     starts after the one before it has ended, and a lock is taken when its statement ends.
+//  1. When the first statement that looks at a key or a page starts, the transaction has all its locks: each
+//     statement starts after the one before it has ended, and a lock is taken when its statement ends.
 //  2. Until the transaction ends nobody else changes a key that it has locked. Whoever changes a key does
 //     it in a transaction that holds the exclusive lock of its number until its end, and nobody gets that
 //     while another holds the number, shared or exclusive. Nobody changes, adds or removes any key of a
 //     table that the transaction has listed: whoever does so holds the shared lock of the table until its
 //     end, and nobody gets that while another holds the exclusive one.
-//  3. That statement sees what all earlier owners of the locks have written. At READ COMMITTED each
+//  3. Each statement that looks sees what all earlier owners of the locks have written. At READ COMMITTED each
 //     statement takes a new snapshot when it starts, and a transaction that commits lets go of its locks
 //     only after it has become visible. (At REPEATABLE READ and above, the snapshot would be that of the
 //     first statement, from before it waited for the locks: the transaction would miss what it waited
 //     for. Hence the level is part of BEGIN, whatever the default of the database is. Hence, too, the
-//     locks are not taken in the same statement that reads.)
-//  4. So it sees the present value of each key and the present rows of each page, and they stay so until the
-//     transaction has become visible.
+//     locks are not taken in a statement that reads.)
+//  4. So it sees the present value of its key or the present rows of its page, and they stay so until the
+//     transaction has become visible, but for what the transaction writes itself. That comes after all that look.
+//     So it does not matter that each of them has a snapshot of its own.
+//
+// If one of them notes a difference, no statement writes, and the transaction commits nothing: Commit returns Failed.
+// If one of the statements has an error, PostgreSQL carries out none of the others, the COMMIT included.
 //
 // So transactions that write to a table without listing it do not wait for each other because of the table. One that
 // has listed a table and writes, to whatever table, waits for all that write to it, and they wait for that one, from
@@ -73,6 +80,26 @@ import (
 // advisory locks in the same database. They make transactions wait if they use the same numbers, and
 // if they do not keep to the order there can be a deadlock: PostgreSQL then ends one of the
 // transactions, and Commit returns Failed.
+//
+// # Prepared statements
+//
+// PostgreSQL needs more time to understand the statements that look and write, and to make plans for them, than to
+// carry them out. So they are prepared once on each connection (PREPARE), and a transaction has an EXECUTE for each.
+//
+// PostgreSQL keeps the plan of a prepared statement. If the table is small then, the plan can be to read all of it, and
+// that stays so when the table grows, until it is analyzed again. So the settings of the connection rule out such plans
+// (useIndex): every statement here finds its rows with the index of the primary key.
+//
+// On a connection that does not have them, a transaction fails with error 26000 in its first statement after the BEGIN,
+// which is one of them. So it has waited for no lock and written nothing. Then start prepares them all, and sends the
+// transaction again. OpenPostgres prepares them when it makes a connection: then there is no error, which PostgreSQL
+// would write to its log. Their names have a hash of all their texts, because a pooler can have connections on which
+// another version of this program, or a Postgres for another table, has prepared its own.
+//
+// The statements of Get and List, and that of a Commit that only reads, have parameters. A driver can prepare those by
+// itself, and keep them, as their texts are always the same.
+//
+// # Errors
 //
 // Commit returns Failed if the database says so, or reports an error that it can only have found before
 // the COMMIT. If the connection is lost after the statements were sent, it returns Unknown: the database may
@@ -109,14 +136,16 @@ import (
 // it has.
 //
 // The driver must send a statement without parameters as it is, also if it is several statements with
-// semicolons, and must return the number of rows of the last one. It must return driver.ErrBadConn only if
-// it has sent nothing, as package driver asks. Its errors from the database must have a method SQLState. pgx
-// does all this.
+// semicolons, and must return the number of rows of the last one. It must send a string as a parameter of the type
+// bytea[] as it is. It must return driver.ErrBadConn only if it has sent nothing, as package driver asks. Its errors
+// from the database must have a method SQLState. pgx does all this.
 type Postgres struct {
+	// DB is the database. Set a limit for its connections (SetMaxOpenConns): PostgreSQL has room for some only.
 	DB *sql.DB
 	// Table is the name of the table. Two Postgres with different tables in one database share their locks:
 	// the numbers do not depend on the table, which may have several names ("kv", "public.kv").
 	Table string
+	turns turns // whose turn it is to get a connection
 }
 
 // lockNumber returns the number that stands for key in table among the advisory locks. All programs that use
@@ -189,68 +218,124 @@ func literals(rows []Row, column func(Row) string) string {
 	return "ARRAY[" + strings.Join(values, ", ") + "]"
 }
 
-// page returns a query for the rows of a page.
-func (s *Postgres) page(table string, after string, limit uint64) string {
-	return "SELECT k, v FROM " + s.Table + " WHERE tab = " + literal(table) + " AND k > " + literal(after) +
-		" ORDER BY k LIMIT " + strconv.FormatUint(min(limit, math.MaxInt64), 10)
+// page returns a query for the rows of a page. Its parameters are the table, the key after which the page begins, and the
+// limit, as expressions.
+func (s *Postgres) page(table string, after string, limit string) string {
+	return "SELECT k, v FROM " + s.Table + " WHERE tab = " + table + " AND k > " + after + " ORDER BY k LIMIT " + limit
 }
 
-// current returns a condition: every key in reads has the value given there, or none if Found is false, and the
-// query of each page returns the rows given there.
-func (s *Postgres) current(reads []Read, pages []Page) string {
-	conditions := []string{"true"}
-	for _, r := range reads {
-		row := "EXISTS (SELECT FROM " + s.Table + " WHERE tab = " + literal(r.Table) + " AND k = " + literal(r.Key)
-		if r.Found {
-			conditions = append(conditions, row+" AND v = "+literal(r.Value)+")")
-		} else {
-			conditions = append(conditions, "NOT "+row+")")
-		}
-	}
+// sqlLimit returns limit as a number that PostgreSQL has. No table has more rows.
+func sqlLimit(limit uint64) int64 {
+	return int64(min(limit, math.MaxInt64))
+}
+
+// hasPages returns a condition: the query of each page returns the rows given there.
+func (s *Postgres) hasPages(pages []Page) string {
+	var conditions []string
 	for _, p := range pages {
-		page := "(" + s.page(p.Table, p.After, p.Limit) + ") AS page"
+		page := "(" + s.page(literal(p.Table), literal(p.After), strconv.FormatInt(sqlLimit(p.Limit), 10)) + ") AS page"
 		if len(p.Rows) == 0 {
 			conditions = append(conditions, "NOT EXISTS (SELECT FROM "+page+")")
 		} else {
+			// IS TRUE because array_agg of no rows is NULL.
 			conditions = append(conditions, "(SELECT array_agg(k ORDER BY k) = "+
 				literals(p.Rows, func(row Row) string { return row.Key })+" AND array_agg(v ORDER BY k) = "+
-				literals(p.Rows, func(row Row) string { return row.Value })+" FROM "+page+")")
+				literals(p.Rows, func(row Row) string { return row.Value })+" FROM "+page+") IS TRUE")
 		}
 	}
 	return strings.Join(conditions, "\n AND ")
 }
 
-// write returns a statement that makes the writes if everything in reads and pages is as given there, and then sets the
-// variable wandler.committed of the session to yes. All its parts have the same snapshot, so the condition
-// is about the table before the writes. Of several writes to one key only the last counts: two parts of a
-// statement must not change the same row.
-func (s *Postgres) write(reads []Read, pages []Page, writes []Write) string {
-	type place struct{ table, key string }
-	last := map[place]int{}
-	for i, w := range writes {
-		last[place{w.Table, w.Key}] = i
+// hasReads returns a condition: each of the keys has the value that is given there, or none if Found is false.
+func (s *Postgres) hasReads(reads []Read) string {
+	conditions := []string{"true"}
+	for _, r := range reads {
+		conditions = append(conditions, s.valueOf(literal(r.Table), literal(r.Key))+" IS NOT DISTINCT FROM "+contentOf(r))
 	}
-	var removed, written []string
-	for i, w := range writes {
-		switch {
-		case last[place{w.Table, w.Key}] != i:
-		case w.Delete:
-			removed = append(removed, "(tab = "+literal(w.Table)+" AND k = "+literal(w.Key)+")")
-		default:
-			written = append(written, "("+literal(w.Table)+", "+literal(w.Key)+", "+literal(w.Value)+")")
-		}
+	return strings.Join(conditions, "\n AND ")
+}
+
+// contentOf is an expression for what a transaction has read: a value, or NULL for none.
+func contentOf(r Read) string {
+	if !r.Found {
+		return "NULL"
 	}
-	text := "WITH holds AS MATERIALIZED (SELECT 1 WHERE " + s.current(reads, pages) + ")"
-	if len(removed) > 0 {
-		text += ",\nremoved AS (DELETE FROM " + s.Table + " WHERE EXISTS (SELECT FROM holds) AND (" +
-			strings.Join(removed, " OR ") + "))"
+	return literal(r.Value)
+}
+
+// valueOf is an expression for the value of a key, or NULL if it has none.
+func (s *Postgres) valueOf(table string, key string) string {
+	return "(SELECT t.v FROM " + s.Table + " AS t WHERE t.tab = " + table + " AND t.k = " + key + ")"
+}
+
+// arrayElement returns s as an element for array.
+func arrayElement(s string) string {
+	return `"\\x` + hex.EncodeToString([]byte(s)) + `"`
+}
+
+// array returns an array of bytea in the form that it has as a parameter.
+func array(elements []string) string {
+	return "{" + strings.Join(elements, ",") + "}"
+}
+
+// The variable wandler.committed of the session is "yes" in a transaction until a key or a page is found that is not
+// as the transaction has read it, and then "no".
+const (
+	refuse   = "SELECT set_config('wandler.committed', 'no', false)"
+	isAsRead = "current_setting('wandler.committed') = 'yes'"
+)
+
+// A prepared is a statement that is prepared on a connection.
+type prepared struct {
+	verb  string
+	types string // of the parameters
+	text  string
+}
+
+// What the prepared statements do.
+const (
+	expect = "expect" // expect notes that everything is as read, until look finds something
+	look   = "look"   // look notes it if the value of a key is not the third parameter, where NULL stands for none
+	put    = "put"    // put sets the value of a key if everything is as read
+	remove = "remove" // remove removes a key if everything is as read
+)
+
+// prepared returns the statements that a transaction needs.
+func (s *Postgres) prepared() []prepared {
+	return []prepared{
+		{expect, "", "SELECT set_config('wandler.committed', 'yes', false)"},
+		{look, " (bytea, bytea, bytea)", refuse + " WHERE " + s.valueOf("$1", "$2") + " IS DISTINCT FROM $3"},
+		{put, " (bytea, bytea, bytea)", "INSERT INTO " + s.Table + " (tab, k, v) SELECT $1, $2, $3 WHERE " + isAsRead +
+			" ON CONFLICT (tab, k) DO UPDATE SET v = excluded.v"},
+		{remove, " (bytea, bytea)", "DELETE FROM " + s.Table + " WHERE tab = $1 AND k = $2 AND " + isAsRead},
 	}
-	if len(written) > 0 {
-		text += ",\nwritten AS (INSERT INTO " + s.Table + " (tab, k, v) SELECT * FROM (VALUES " +
-			strings.Join(written, ", ") + ") AS w WHERE EXISTS (SELECT FROM holds)" +
-			" ON CONFLICT (tab, k) DO UPDATE SET v = excluded.v)"
+}
+
+// name returns the name under which the statement for verb is prepared. It is another one if any of the statements has
+// another text.
+func (s *Postgres) name(verb string) string {
+	hash := sha256.New()
+	for _, p := range s.prepared() {
+		hash.Write([]byte(p.verb + p.types + p.text + ";"))
 	}
-	return text + "\nSELECT set_config('wandler.committed', 'yes', false) FROM holds;\n"
+	return "wandler_" + verb + "_" + hex.EncodeToString(hash.Sum(nil)[:8])
+}
+
+// useIndex makes PostgreSQL find rows with an index where there is one.
+const useIndex = "SET enable_seqscan = off;\nSET enable_bitmapscan = off;\n"
+
+// prepareAll returns the statements that prepare a connection for all that a transaction needs.
+func (s *Postgres) prepareAll() string {
+	text := useIndex
+	for _, p := range s.prepared() {
+		text += "PREPARE " + s.name(p.verb) + p.types + " AS " + p.text + ";\n"
+	}
+	return text
+}
+
+// execute returns the statement that carries out a prepared one.
+func execute(name string, parameters ...string) string {
+	return "EXECUTE " + name + " (" + strings.Join(parameters, ", ") + ");\n"
 }
 
 // transaction returns the statements of a transaction that writes. The last one returns one row if the
@@ -263,27 +348,59 @@ const begin = "BEGIN ISOLATION LEVEL READ COMMITTED;\n"
 
 // checkAndWrite returns the statements of transaction after the first.
 func (s *Postgres) checkAndWrite(reads []Read, pages []Page, writes []Write) string {
-	return "SELECT set_config('wandler.committed', 'no', false);\n" +
-		lockAll(reads, pages, writes) +
-		s.write(reads, pages, writes) +
-		"COMMIT;\n" +
-		"SELECT 1 WHERE current_setting('wandler.committed') = 'yes'"
+	var text strings.Builder
+	text.WriteString(s.expect() + lockAll(reads, pages, writes))
+	look, put, remove := s.name(look), s.name(put), s.name(remove)
+	for _, r := range reads {
+		text.WriteString(execute(look, literal(r.Table), literal(r.Key), contentOf(r)))
+	}
+	if len(pages) > 0 {
+		text.WriteString(refuse + " WHERE NOT (" + s.hasPages(pages) + ");\n")
+	}
+	for _, w := range writes {
+		if w.Delete {
+			text.WriteString(execute(remove, literal(w.Table), literal(w.Key)))
+		} else {
+			text.WriteString(execute(put, literal(w.Table), literal(w.Key), literal(w.Value)))
+		}
+	}
+	text.WriteString("COMMIT;\nSELECT 1 WHERE " + isAsRead)
+	return text.String()
+}
+
+// expect returns the statement with which a transaction begins, after the BEGIN. It fails if the prepared statements
+// are not on the connection: start relies on that.
+func (s *Postgres) expect() string {
+	return "EXECUTE " + s.name(expect) + ";\n"
 }
 
 // Get implements Store.
 func (s *Postgres) Get(table string, key string) (string, bool, error) {
-	return s.read(s.DB, table, key)
+	contents, err := s.contents([]place{{table, key}})
+	if err != nil {
+		return "", false, err
+	}
+	return contents[0].value, contents[0].found, nil
 }
 
 // List implements Store.
 func (s *Postgres) List(table string, after string, limit uint64) ([]Row, error) {
-	return scan(s.DB.Query(s.page(table, after, limit)))
+	return s.list(s.DB, table, after, limit)
 }
 
-// read returns the value of key in table, on a connection of its own or on the one of a transaction.
-func (s *Postgres) read(on interface {
+// A querier is the database, with any of its connections, or the one connection of a transaction.
+type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}, table string, key string) (string, bool, error) {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// list returns the rows of a page.
+func (s *Postgres) list(on querier, table string, after string, limit uint64) ([]Row, error) {
+	return scan(on.QueryContext(context.Background(), s.page("$1", "$2", "$3"), []byte(table), []byte(after), sqlLimit(limit)))
+}
+
+// read returns the value of key in table, and whether it has one.
+func (s *Postgres) read(on querier, table string, key string) (string, bool, error) {
 	var value []byte
 	err := on.QueryRowContext(context.Background(), "SELECT v FROM "+s.Table+" WHERE tab = $1 AND k = $2",
 		[]byte(table), []byte(key)).Scan(&value)
@@ -299,33 +416,73 @@ func (s *Postgres) read(on interface {
 // Commit implements Store.
 func (s *Postgres) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 	if len(writes) == 0 {
-		result, err := s.DB.Exec("SELECT 1 WHERE " + s.current(reads, pages))
+		return s.commitReads(reads, pages)
+	}
+	return s.commit(s.transaction(reads, pages, writes))
+}
+
+// commitReads is Commit for a transaction that writes nothing. One statement looks at everything, in one snapshot.
+func (s *Postgres) commitReads(reads []Read, pages []Page) uint64 {
+	if len(pages) > 0 {
+		// Without parameters, so that the driver does not prepare it: the next one has another text.
+		result, err := s.DB.Exec("SELECT 1 WHERE " + s.hasReads(reads) + "\n AND " + s.hasPages(pages))
 		if err != nil {
 			return Failed
 		}
 		return outcomeOf(result)
 	}
-	return s.commit(s.transaction(reads, pages, writes))
+	if len(reads) == 0 {
+		return Committed
+	}
+	places := make([]place, len(reads))
+	for i, r := range reads {
+		places[i] = place{r.Table, r.Key}
+	}
+	contents, err := s.contents(places)
+	if err != nil {
+		return Failed
+	}
+	for i, r := range reads {
+		if contents[i].found != r.Found || r.Found && contents[i].value != r.Value {
+			return Failed
+		}
+	}
+	return Committed
 }
 
 // commit sends the statements of a transaction that writes, and returns its outcome.
 func (s *Postgres) commit(statements string) uint64 {
-	conn, err := s.DB.Conn(context.Background())
+	conn, err := s.connect()
 	if err != nil {
 		return Failed
 	}
-	return carryOut(conn, statements)
+	result, err := s.start(conn, statements)
+	return s.finish(conn, result, err)
 }
 
-// carryOut sends statements, which end with those of checkAndWrite, returns the outcome, and gives conn back.
-func carryOut(conn *sql.Conn, statements string) uint64 {
+// start sends statements that begin with begin and expect. If the prepared statements are not on conn, the transaction
+// has done nothing but fail, before it waited for any lock. Then start prepares them, and sends statements again.
+func (s *Postgres) start(conn *sql.Conn, statements string) (sql.Result, error) {
 	result, err := conn.ExecContext(context.Background(), statements)
+	if stateOf(err) != notPrepared {
+		return result, err
+	}
+	if _, err := conn.ExecContext(context.Background(), "ROLLBACK;\n"+s.prepareAll()); err != nil {
+		drop(conn) // it may have some of them
+		return nil, driver.ErrBadConn
+	}
+	return conn.ExecContext(context.Background(), statements)
+}
+
+// finish returns the outcome of a transaction whose last statements, those of checkAndWrite, returned result and err. It
+// gives conn back.
+func (s *Postgres) finish(conn *sql.Conn, result sql.Result, err error) uint64 {
 	if err == nil {
-		conn.Close()
+		s.release(conn)
 		return outcomeOf(result)
 	}
 	// After an error the transaction is still open on the connection, without its locks.
-	abandon(conn)
+	s.abandon(conn)
 	if beforeCommit(err) {
 		return Failed
 	}
@@ -348,16 +505,25 @@ func outcomeOf(result sql.Result) uint64 {
 // beforeCommit says whether err, from the statements of transaction, shows that the database has not
 // carried out the COMMIT, and never will. That is so if nothing was sent, and for the errors of the
 // statements before it: about data (class 22), constraints (23), the state of the transaction (25), a deadlock
-// or another rollback (40), names and permissions (42), and a lock that was not to be had in time (55).
+// or another rollback (40), names and permissions (26 and 42), and a lock that was not to be had in time (55).
 // Errors that the last statement can have too, as 57014 for a statement that took too long, and all others, say
 // nothing.
 func beforeCommit(err error) bool {
 	if errors.Is(err, driver.ErrBadConn) {
 		return true
 	}
+	state := stateOf(err)
+	return len(state) == 5 && slices.Contains([]string{"22", "23", "25", "26", "40", "42", "55"}, state[:2])
+}
+
+// notPrepared is the SQLSTATE of an EXECUTE of a statement that is not prepared (invalid_sql_statement_name).
+const notPrepared = "26000"
+
+// stateOf returns the SQLSTATE of an error of the database, or "" if err is none.
+func stateOf(err error) string {
 	var state interface{ SQLState() string }
-	if !errors.As(err, &state) || len(state.SQLState()) != 5 {
-		return false
+	if !errors.As(err, &state) {
+		return ""
 	}
-	return slices.Contains([]string{"22", "23", "25", "40", "42", "55"}, state.SQLState()[:2])
+	return state.SQLState()
 }
