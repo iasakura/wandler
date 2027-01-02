@@ -38,6 +38,9 @@ structure Http2Conn (limits : Limits) (hpack : H2.Compression) (C : PartsContrac
   inv : IProp GF
   own : Conn → H2.Reading hpack.Table → Bytes → List (Nat × Except Refusal Wandler.Request) → IProp GF
   persistent : Persistent inv
+  /-- By what the server has heard, the next step may be about the request on this stream as in a server
+  whose handlers are called when the request is complete. -/
+  Clear : List (Nat × Except Refusal Wandler.Request) → Nat → Prop
   /-- `wp_http2Read` -/
   read : ∀ (c max : w64) (seen : H2.Reading hpack.Table) (octets : Bytes)
       (heard : List (Nat × Except Refusal Wandler.Request)) (Φ : val → IProp GF),
@@ -56,13 +59,17 @@ structure Http2Conn (limits : Limits) (hpack : H2.Compression) (C : PartsContrac
       ((own (tcpConn GF c) (seen.withServer server) octets heard -∗
           C.owesAfter (tcpConn GF c) parts answer -∗ Φ #true) ∧ Φ #false) -∗
       WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(out : GoString)))) {{ Φ }}
-  /-- `http2_step` -/
+  /-- `http2_step`. On a stream that the client has reset, or on which it has made an error, the server
+  has nothing to answer any more. -/
   step : ∀ (c : Conn) (seen next : H2.Reading hpack.Table) (octets rest : Bytes)
       (heard : List (Nat × Except Refusal Wandler.Request))
       (arrived : Option (Nat × Except Refusal Wandler.Request)) (maxBlock : Nat),
     seen.afterStep limits hpack octets (H2.nextStep maxBlock seen.receiving octets) =
       some (next, rest, arrived) →
-    own c seen octets heard ⊢ own c next rest (arrived.toList ++ heard) ∗
+    (∀ stream, (H2.nextStep maxBlock seen.receiving octets).fills = some stream →
+      Clear heard stream) →
+    own c seen octets heard ⊢
+      own c next rest (arrived.toList ++ (H2.nextStep maxBlock seen.receiving octets).still heard) ∗
       [∗list] _k ↦ request ∈ arrived.toList, C.arrival (H2.arrivedEvent c request)
 
 attribute [instance] Http2Conn.persistent
@@ -72,10 +79,19 @@ def Http2Conn.ofAll (unique : hpack.Unique) (γ : GName) : Http2Conn limits hpac
   inv := httpInvAllAt limits hpack γ C
   own := ownHttp2 limits hpack C γ
   persistent := inferInstance
+  Clear _ _ := True
   read := wp_http2Read limits hpack C γ
   write c seen octets heard out server parts maySend answer answers _ Φ :=
     wp_http2Write limits hpack C γ unique c seen octets heard out server parts maySend answer answers Φ
-  step := http2_step limits hpack C γ
+  step c seen next octets rest heard arrived maxBlock step _ := by
+    iintro Hc
+    icases http2_step limits hpack C γ c seen next octets rest heard arrived maxBlock step $$ Hc
+      with ⟨Hc, Hgiven⟩
+    iframe Hgiven
+    iapply ownHttp2_forget limits hpack C γ c next rest (arrived.toList ++ heard) _ (fun m mem => by
+      rcases List.mem_append.1 mem with now | old
+      · exact List.mem_append_left _ now
+      · exact List.mem_append_right _ (H2.Step.still_sub _ _ m old)) $$ Hc
 
 theorem Http2Conn.ofAll_inv (unique : hpack.Unique) (γ : GName) :
     (Http2Conn.ofAll limits hpack C unique γ).inv = httpInvAllAt limits hpack γ C := rfl
@@ -179,34 +195,42 @@ theorem http2_piece (c : Conn) {seen : H2.Reading hpack.Table} {octets rest : By
     (next : H2.nextStep maxBlock seen.receiving octets = .piece piece rest)
     {client : H2.ClientSide hpack.Table}
     {arrived : Option (Nat × Except Refusal Wandler.Request)}
-    (receives : H2.receive limits hpack seen.state piece = .next client arrived) :
+    (receives : H2.receive limits hpack seen.state piece = .next client arrived)
+    (clear : ∀ stream, (H2.Step.piece piece rest).fills = some stream → W.Clear heard stream) :
     W.own c seen octets heard ⊢
-      W.own c (seen.withClient client) rest (arrived.toList ++ heard) ∗
-        [∗list] _k ↦ request ∈ arrived.toList, C.arrival (H2.arrivedEvent c request) :=
-  W.step c seen _ octets rest heard arrived maxBlock (by
+      W.own c (seen.withClient client) rest
+          (arrived.toList ++ (H2.Step.piece piece rest).still heard) ∗
+        [∗list] _k ↦ request ∈ arrived.toList, C.arrival (H2.arrivedEvent c request) := by
+  have step := W.step c seen (seen.withClient client) octets rest heard arrived maxBlock (by
     rw [next]
     unfold H2.Reading.afterStep
     dsimp only
-    rw [receives])
+    rw [receives]) (by rw [next]; exact clear)
+  rwa [next] at step
 
 omit sem package_sem in
-/-- The server has read a frame that is an error of the stream `stream`. -/
+/-- The server has read a frame that is an error of the stream `stream`. It has nothing to answer on it
+any more. -/
 theorem http2_streamError (c : Conn) {seen : H2.Reading hpack.Table} {octets rest : Bytes}
     (heard : List (Nat × Except Refusal Wandler.Request)) {maxBlock stream : Nat}
     {code : H2.ErrorCode}
     (next : H2.nextStep maxBlock seen.receiving octets = .streamError stream code rest) :
     W.own c seen octets heard ⊢
       W.own c
-        (seen.withClient (seen.state.client.failStream stream)) rest heard := by
+        (seen.withClient (seen.state.client.failStream stream)) rest
+        (heard.filter fun message => message.1 ≠ stream) := by
   have none := H2.nextStep_streamError next
   have same : seen.withClient (seen.state.client.failStream stream) = seen.streamError stream := by
     unfold H2.Reading.streamError H2.Reading.withClient
     rw [none, ite_eq_right (by decide), ← none]
   rw [same]
+  have step := W.step c seen (seen.streamError stream) octets rest heard .none maxBlock
+    (by rw [next]; rfl) (by rw [next]; intro _ is; cases is)
+  rw [next, Option.toList_none, List.nil_append,
+    show (H2.Step.streamError stream code rest).still heard =
+      heard.filter fun message => message.1 ≠ stream from rfl] at step
   iintro Hc
-  icases W.step c seen (seen.streamError stream) octets rest heard .none
-    maxBlock (by rw [next]; rfl) $$ Hc with ⟨Hc, -⟩
-  rw [Option.toList_none, List.nil_append]
+  icases step $$ Hc with ⟨Hc, -⟩
   iexact Hc
 
 end github_com.iasakura.wandler

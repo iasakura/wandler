@@ -57,7 +57,9 @@ theorem ownServed_ignored {p : Loc} {v : h2Conn} {streams : GoSlice}
       ownServed config C W c p rest := by
   iintro ⟨Hc, Hp, Hdecoder, Hdates, Hstreams⟩
   icases ownSerial_piece config C W c next (agrees.ignored (limits := config.words) started ignored)
-    keeps agrees $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, -⟩
+    keeps agrees (fun _ is => by cases frame <;> first | (cases is; done) | exact ignored.elim)
+    (by cases frame <;> first | rfl | exact ignored.elim) $$ [$Hc $Hp $Hdecoder $Hdates]
+    with ⟨Hserial, -⟩
   rw [Option.toList_none, List.nil_append]
   unfold ownServed
   iexists streams, heard, serial.streams
@@ -71,6 +73,7 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
     {seen : H2.Reading H2.hpack.Table} {octets rest : Bytes}
     (heard : List (Nat × Except Refusal Wandler.Request))
     (next : H2.nextStep maxBlock seen.receiving octets = .piece piece rest)
+    (clear : ∀ stream, (H2.Step.piece piece rest).fills = some stream → W.Clear heard stream)
     {serial : H2.Serial H2.hpack.Table} (agrees : serial.Agrees seen.state) :
     {{ W.inv ∗ isHandle R C c h l ∗
         structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
@@ -160,7 +163,8 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
     wp_auto
     rw [← isFrame]
     wp_apply wp_h2Conn_receiveHeaders config C W c R q h p l jobs streams s stream endStream block
-      fits.2.1 heard next agrees started $$ [$Hinv $Hhandler $Hjobs $Hc $Hp $Hstreams $HR]
+      fits.2.1 heard next (clear stream rfl) agrees started
+      $$ [$Hinv $Hhandler $Hjobs $Hc $Hp $Hstreams $HR]
       as %ok Hafter
     iapply HΦ $$ Hafter
   | frame frame =>
@@ -178,7 +182,7 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
     wp_auto
     rw [← isFrame]
     wp_apply wp_h2Conn_receiveData config C W c R q h p l jobs streams s stream endStream data
-      padding ⟨fits.2.1, fits.2.2⟩ heard next agrees started
+      padding ⟨fits.2.1, fits.2.2⟩ heard next (clear stream rfl) agrees started
       $$ [$Hinv $Hhandler $Hjobs $Hc $Hp $Hstreams $HR] as %ok Hafter
     iapply HΦ $$ Hafter
   | windowUpdate stream increment =>
@@ -244,9 +248,9 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
       obtain ⟨client, receives, less, after⟩ := agrees.ping (limits := config.words) started data
       obtain ⟨server, maySend, sent⟩ := after.sendPong fits less
       ihave Hc := http2_piece config.words H2.hpack C W (tcpConn GF c) heard next receives
-        $$ Hc
+        (fun _ is => by cases is) $$ Hc
       icases Hc with ⟨Hc, -⟩
-      rw [Option.toList_none, List.nil_append]
+      rw [Option.toList_none, List.nil_append, H2.Step.still_of_none rfl]
       wp_apply wp_h2Conn_write config C W c p pv same.number (seen.withClient client) rest
         heard _ server maySend $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
       iapply HΦ
@@ -351,8 +355,8 @@ instance isReceive_persistent (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk)
   unfold isReceive; infer_instance
 
 /-- If the link has no `uploads`, `receive` of the connection does it all. -/
-theorem isReceive_whole (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInterfaceOk)
-    (p l jobs : Loc) (maxBlock : Nat) :
+theorem isReceive_whole (clear : ∀ heard stream, W.Clear heard stream) (R : Qp → IProp GF)
+    [Fractional R] (q : Qp) (h : GoInterfaceOk) (p l jobs : Loc) (maxBlock : Nat) :
     W.inv ∗ isHandle R C c h l ∗ structFieldRef h2Link go!"conn" l ↦□ p ∗
         structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
         structFieldRef h2Link go!"uploads" l ↦□ interface.nil ⊢
@@ -362,7 +366,8 @@ theorem isReceive_whole (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInt
     %heard %serial %Φ !> ⟨%facts, Hc, Hp, Hstreams, Hf, HR⟩ HΦ
   obtain ⟨fits, next, agrees⟩ := facts
   wp_method_call; wp_call; wp_auto
-  wp_apply wp_h2Conn_receive config C W c R q h p l jobs streams f piece fits heard next agrees
+  wp_apply wp_h2Conn_receive config C W c R q h p l jobs streams f piece fits heard next
+    (fun stream _ => clear heard stream) agrees
     $$ [$Hinv $Hhandle $Hjobs $Hc $Hp $Hstreams $Hf $HR] as %ok Hafter
   iapply HΦ $$ Hafter
 
@@ -481,9 +486,9 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
     subst isReceiving
     ihave Hc := W.step (tcpConn GF c) seen
       { seen with receiving := receiving' } octets rest heard none maxBlock (by rw [next]; rfl)
-      $$ Hc
+      (by rw [next]; intro _ is; cases is) $$ Hc
     icases Hc with ⟨Hc, -⟩
-    rw [Option.toList_none, List.nil_append]
+    rw [Option.toList_none, List.nil_append, H2.Step.still_of_none (by rw [next]; rfl)]
     unfold ownSerial
     iexists _, serial
     iframe
@@ -861,7 +866,7 @@ theorem wp_serveHTTP2_with (R : Qp → IProp GF) [Fractional R] (γs : ServerNam
 
 omit names in
 /-- `serveHTTP2` for a handler that is called when the whole request has arrived. -/
-theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (s conn : Loc) (q : Qp)
+theorem wp_serveHTTP2 (clear : ∀ heard stream, W.Clear heard stream) (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (s conn : Loc) (q : Qp)
     (h : GoInterfaceOk) (octets : Bytes) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
         W.inv ∗ isStreamHandler R C.pre C.toStream.mayGive h ∗
@@ -881,7 +886,7 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
   · iexact Hlink
   iunfold isLink at Hfields
   iNamed Hfields
-  iapply isReceive_whole config C W c R q h p l jobs maxBlock
+  iapply isReceive_whole config C W c clear R q h p l jobs maxBlock
   iframe Hinv conn jobs Huploads
   unfold isHandle
   iintro !> %job %rp %stream %request %share %Ψ !> ⟨#HisJob, #Hhanded, Hturn, Hr, Hpre, Hlent⟩ HΨ

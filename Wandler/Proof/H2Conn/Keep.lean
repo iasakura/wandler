@@ -329,9 +329,9 @@ theorem ownOthers_put (heard : List (Nat × Except Refusal Wandler.Request)) (st
   iapply BigSepL2.bigSepL2_cons.2
   iframe
 
-/-- The server may have heard of more requests. -/
-theorem ownKept_mono {heard more : List (Nat × Except Refusal Wandler.Request)}
-    (sub : ∀ request ∈ heard, request ∈ more) (st : Loc) (kept : H2.Kept) :
+/-- What the server has of a stream is only about the messages on it. -/
+theorem ownKept_same {heard more : List (Nat × Except Refusal Wandler.Request)} (st : Loc)
+    (kept : H2.Kept) (sub : ∀ request ∈ heard, request.1 = kept.stream → request ∈ more) :
     ownKept config C c heard st kept ⊢ ownKept config C c more st kept := by
   unfold ownKept
   iintro ⟨%v, Hst, %keeps, Hmessage⟩
@@ -346,13 +346,13 @@ theorem ownKept_mono {heard more : List (Nat × Except Refusal Wandler.Request)}
     unfold ownProgress
     icases Hmessage with ⟨%right, Hjob⟩
     isplitr
-    · ipureintro; exact ⟨right.1, right.2.1, sub _ right.2.2.1, right.2.2.2⟩
+    · ipureintro; exact ⟨right.1, right.2.1, sub _ right.2.2.1 rfl, right.2.2.2⟩
     · iexact Hjob
   | streaming request soFar rest =>
     unfold ownProgress
     icases Hmessage with ⟨%right, Hjob⟩
     isplitr
-    · ipureintro; exact ⟨right.1, right.2.1, sub _ right.2.2.1, right.2.2.2⟩
+    · ipureintro; exact ⟨right.1, right.2.1, sub _ right.2.2.1 rfl, right.2.2.2⟩
     · iexact Hjob
   | sending request response rest =>
     unfold ownProgress owesAnswer
@@ -361,7 +361,44 @@ theorem ownKept_mono {heard more : List (Nat × Except Refusal Wandler.Request)}
     · ipureintro; exact right
     iexists m
     iframe Howed
-    ipureintro; exact sub _ mem
+    ipureintro; exact sub _ mem rfl
+
+/-- The server may have heard of more requests. -/
+theorem ownKept_mono {heard more : List (Nat × Except Refusal Wandler.Request)}
+    (sub : ∀ request ∈ heard, request ∈ more) (st : Loc) (kept : H2.Kept) :
+    ownKept config C c heard st kept ⊢ ownKept config C c more st kept :=
+  ownKept_same config C c st kept fun request mem _ => sub request mem
+
+/-- The server has nothing more to answer on the stream `stream`. The streams are others. -/
+theorem ownStreams_forget {heard : List (Nat × Except Refusal Wandler.Request)} (stream : Nat)
+    (streams : GoSlice) (all : List H2.Kept) (others : ∀ kept ∈ all, kept.stream ≠ stream) :
+    ownStreams config C c heard streams all ⊢
+      ownStreams config C c (heard.filter fun message => message.1 ≠ stream) streams all := by
+  unfold ownStreams
+  iintro ⟨%pointers, Hs, Hcap, Hall⟩
+  iexists pointers
+  iframe Hs Hcap
+  iapply BigSepL2.bigSepL2_mono (fun _ isAt => ownKept_same config C c _ _ fun request mem same =>
+    List.mem_filter.2 ⟨mem, by
+      simpa [same] using others _ (List.mem_of_getElem? isAt)⟩) $$ Hall
+
+theorem ownOthers_forget {heard : List (Nat × Except Refusal Wandler.Request)} (stream : Nat)
+    (streams : GoSlice) (st : Loc) (front back : List H2.Kept)
+    (others : ∀ kept ∈ front ++ back, kept.stream ≠ stream) :
+    ownOthers config C c heard streams st front back ⊢
+      ownOthers config C c (heard.filter fun message => message.1 ≠ stream) streams st front
+        back := by
+  unfold ownOthers
+  iintro ⟨%before, %after, Hs, Hcap, Hfront, Hback⟩
+  iexists before, after
+  iframe Hs Hcap
+  isplitl [Hfront]
+  · iapply BigSepL2.bigSepL2_mono (fun _ isAt => ownKept_same config C c _ _
+      fun request mem same => List.mem_filter.2 ⟨mem, by
+        simpa [same] using others _ (List.mem_append_left _ (List.mem_of_getElem? isAt))⟩) $$ Hfront
+  · iapply BigSepL2.bigSepL2_mono (fun _ isAt => ownKept_same config C c _ _
+      fun request mem same => List.mem_filter.2 ⟨mem, by
+        simpa [same] using others _ (List.mem_append_right _ (List.mem_of_getElem? isAt))⟩) $$ Hback
 
 theorem ownStreams_mono {heard more : List (Nat × Except Refusal Wandler.Request)}
     (sub : ∀ request ∈ heard, request ∈ more) (streams : GoSlice) (all : List H2.Kept) :

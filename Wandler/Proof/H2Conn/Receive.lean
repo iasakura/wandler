@@ -83,7 +83,32 @@ theorem ownProgress_discarding (heard : List (Nat × Except Refusal Wandler.Requ
     exact absurd right.1 (by decide)
   | discarding => iintro -; ipureintro; rfl
 
-/-- The server reads the piece `piece`, and keeps `after` of the connection. -/
+/-- The server reads the piece `piece`, and keeps `after` of the connection. What it may answer after that
+is `Step.still`. -/
+theorem ownSerial_still {p : Loc} {v : h2Conn} {streams : GoSlice}
+    {seen : H2.Reading H2.hpack.Table} {octets rest : Bytes}
+    {heard : List (Nat × Except Refusal Wandler.Request)} {maxBlock : Nat} {piece : H2.Piece}
+    (next : H2.nextStep maxBlock seen.receiving octets = .piece piece rest)
+    {client : H2.ClientSide H2.hpack.Table}
+    {arrived : Option (Nat × Except Refusal Wandler.Request)}
+    (receives : H2.receive config.words H2.hpack seen.state piece = .next client arrived)
+    {after : H2.Serial H2.hpack.Table} (keeps : Keeps config c v streams after)
+    (agrees : after.Agrees { seen.state with client })
+    (clear : ∀ stream, (H2.Step.piece piece rest).fills = some stream → W.Clear heard stream) :
+    W.own (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
+        hpack.ownDecoder v.decoder' after.decoder ∗ ownNotes v.dates' v.log' v.moved' ⊢
+      ownSerial config C W c p streams none rest
+          (arrived.toList ++ (H2.Step.piece piece rest).still heard) after.streams ∗
+        [∗list] _k ↦ request ∈ arrived.toList,
+          C.arrival (H2.arrivedEvent (tcpConn GF c) request) := by
+  iintro ⟨Hc, Hp, Hdecoder, Hdates⟩
+  icases http2_piece config.words H2.hpack C W (tcpConn GF c) heard next receives clear $$ Hc
+    with ⟨Hc, Hgiven⟩
+  iframe Hgiven
+  iapply ownSerial_intro config C W c (seen := seen.withClient client) keeps agrees rfl rfl
+  iframe
+
+/-- `ownSerial_still` for a piece that cuts no stream. -/
 theorem ownSerial_piece {p : Loc} {v : h2Conn} {streams : GoSlice}
     {seen : H2.Reading H2.hpack.Table} {octets rest : Bytes}
     {heard : List (Nat × Except Refusal Wandler.Request)} {maxBlock : Nat} {piece : H2.Piece}
@@ -92,18 +117,17 @@ theorem ownSerial_piece {p : Loc} {v : h2Conn} {streams : GoSlice}
     {arrived : Option (Nat × Except Refusal Wandler.Request)}
     (receives : H2.receive config.words H2.hpack seen.state piece = .next client arrived)
     {after : H2.Serial H2.hpack.Table} (keeps : Keeps config c v streams after)
-    (agrees : after.Agrees { seen.state with client }) :
+    (agrees : after.Agrees { seen.state with client })
+    (clear : ∀ stream, (H2.Step.piece piece rest).fills = some stream → W.Clear heard stream := by
+      intro _ is; cases is)
+    (whole : (H2.Step.piece piece rest).cuts = none := by rfl) :
     W.own (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
         hpack.ownDecoder v.decoder' after.decoder ∗ ownNotes v.dates' v.log' v.moved' ⊢
       ownSerial config C W c p streams none rest (arrived.toList ++ heard) after.streams ∗
         [∗list] _k ↦ request ∈ arrived.toList,
           C.arrival (H2.arrivedEvent (tcpConn GF c) request) := by
-  iintro ⟨Hc, Hp, Hdecoder, Hdates⟩
-  icases http2_piece config.words H2.hpack C W (tcpConn GF c) heard next receives $$ Hc
-    with ⟨Hc, Hgiven⟩
-  iframe Hgiven
-  iapply ownSerial_intro config C W c (seen := seen.withClient client) keeps agrees rfl rfl
-  iframe
+  have step := ownSerial_still config C W c (p := p) next receives keeps agrees clear
+  rwa [H2.Step.still_of_none whole] at step
 
 /-! ## SETTINGS -/
 
@@ -339,9 +363,9 @@ theorem wp_h2Conn_receiveSettings (p : Loc) (streams s : GoSlice) (list : List (
     obtain ⟨client, receives, new, after⟩ := agrees.settings (limits := config.words) isNext
     obtain ⟨server, maySend, acknowledged⟩ := H2.Serial.Agrees.sendSettingsAck
       (state := { seen.state with client }) agrees.greeted new after
-    icases http2_piece config.words H2.hpack C W (tcpConn GF c) heard next receives $$ Hc
-      with ⟨Hc, -⟩
-    rw [Option.toList_none, List.nil_append, decide_true_of rfl]
+    icases http2_piece config.words H2.hpack C W (tcpConn GF c) heard next receives
+      (fun _ is => by cases is) $$ Hc with ⟨Hc, -⟩
+    rw [Option.toList_none, List.nil_append, H2.Step.still_of_none rfl, decide_true_of rfl]
     wp_auto
     wp_apply h2.wp_Encode_plain .settingsAck trivial trivial rfl
       (by unfold H2.Frame.toGo; rfl)
@@ -545,6 +569,18 @@ theorem wp_h2Conn_receiveWindowUpdate (p : Loc) (streams s : GoSlice) (stream in
 
 /-! ## RST_STREAM -/
 
+omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] go_gctx in
+/-- The program keeps a stream once. -/
+theorem others_of_nodup {front back : List H2.Kept} {kept : H2.Kept}
+    (nodup : ((front ++ kept :: back).map (·.stream)).Nodup) :
+    ∀ other ∈ front ++ back, other.stream ≠ kept.stream := by
+  intro other mem same
+  rw [List.map_append, List.map_cons, List.nodup_append] at nodup
+  obtain ⟨-, later, apart⟩ := nodup
+  rcases List.mem_append.1 mem with isFront | isBack
+  · exact apart _ (List.mem_map_of_mem isFront) _ List.mem_cons_self same
+  · exact (List.nodup_cons.1 later).1 (same ▸ List.mem_map_of_mem isBack)
+
 /-- `receiveReset` ends a stream. -/
 theorem wp_h2Conn_receiveReset (p : Loc) (streams s : GoSlice) (stream code : Nat)
     (fits : stream < 2 ^ 31)
@@ -591,14 +627,17 @@ theorem wp_h2Conn_receiveReset (p : Loc) (streams s : GoSlice) (stream code : Na
     wp_auto
     obtain ⟨client, receives, after⟩ := agrees.resetElsewhere (limits := config.words) started
       code opened absent
-    icases ownSerial_piece config C W c next receives same after $$ [$Hc $Hp $Hdecoder $Hdates]
-      with ⟨Hserial, -⟩
-    rw [Option.toList_none, List.nil_append, same.streams]
+    icases ownSerial_still config C W c next receives same after (fun _ is => by cases is)
+      $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, -⟩
+    rw [Option.toList_none, List.nil_append, same.streams,
+      show (H2.Step.piece (.frame (.rstStream stream code)) rest).still heard =
+        heard.filter fun message => message.1 ≠ stream from rfl]
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     unfold ownServed
-    iexists streams, heard, serial.streams
-    iframe
+    iexists streams, _, serial.streams
+    iframe Hserial
+    iapply ownStreams_forget config C c stream streams serial.streams absent $$ Hstreams
   obtain ⟨notNull, isAt, rfl⟩ := found
   iunfold ownKept at Hst
   icases Hst with ⟨%v, Hst, %keeps, -⟩
@@ -606,14 +645,19 @@ theorem wp_h2Conn_receiveReset (p : Loc) (streams s : GoSlice) (stream code : Na
   wp_auto
   obtain ⟨client, receives, after⟩ := agrees.resetByClient (limits := config.words) started isAt
     code
-  icases ownSerial_piece config C W c next receives (same.keep config c _) after
-    $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, -⟩
-  rw [Option.toList_none, List.nil_append, same.streams]
+  icases ownSerial_still config C W c next receives (same.keep config c _) after
+    (fun _ is => by cases is) $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, -⟩
+  rw [Option.toList_none, List.nil_append, same.streams,
+    show (H2.Step.piece (.frame (.rstStream kept.stream code)) rest).still heard =
+      heard.filter fun message => message.1 ≠ kept.stream from rfl]
   wp_apply wp_h2Conn_drop config C W c p st { v with ended' := true } kept { keeps with } streams
-    none rest heard _ $$ [$Hserial $Hst] as ⟨Hserial, Hst⟩
+    none rest (heard.filter fun message => message.1 ≠ kept.stream) _ $$ [$Hserial $Hst]
+    as ⟨Hserial, Hst⟩
   iapply HΦ $$ %true
   simp only [↓reduceIte]
-  iapply ownServed_put config C W c p st rest streams heard front back _
+  ihave Hothers := ownOthers_forget config C c kept.stream streams st front back
+    (others_of_nodup (by rw [← isAt]; exact agrees.nodup)) $$ Hothers
+  iapply ownServed_put config C W c p st rest streams _ front back _
   iframe
 
 /-! ## Errors in the frames -/
@@ -694,16 +738,20 @@ theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     unfold ownServed
-    iexists streams, heard, serial.streams
+    iexists streams, _, serial.streams
+    ihave Hstreams := ownStreams_forget config C c stream streams serial.streams absent $$ Hstreams
     iframe Hstreams
     iapply ownSerial_intro config C W c
       (seen := seen.withClient (seen.state.client.failStream stream)) same
       (agrees.failElsewhere absent) rfl rfl
     iframe
   obtain ⟨notNull, isAt, rfl⟩ := found
+  ihave Hothers := ownOthers_forget config C c kept.stream streams st front back
+    (others_of_nodup (by rw [← isAt]; exact agrees.nodup)) $$ Hothers
   iunfold ownKept at Hst
   icases Hst with ⟨%v, Hst, %keeps, Hmessage⟩
-  ihave Hserial : (ownSerial config C W c p streams none rest heard
+  generalize isLess : (heard.filter fun message => message.1 ≠ kept.stream) = less
+  ihave Hserial : (ownSerial config C W c p streams none rest less
       (front ++ { kept with progress := .discarding } :: back) : IProp GF)
     $$ [Hc Hp Hdecoder Hdates]
   · iapply ownSerial_intro config C W c
@@ -720,7 +768,7 @@ theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
       $$ Hmessage
     iapply HΦ $$ %true
     simp only [↓reduceIte]
-    iapply ownServed_put config C W c p st rest streams heard front back
+    iapply ownServed_put config C W c p st rest streams less front back
       { kept with progress := .discarding }
     iframe Hserial Hothers
     iapply ownKept_intro config C c (v := v) (kept := { kept with progress := .discarding })
@@ -732,14 +780,14 @@ theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
   rw [decide_false_of isDiscarding]
   wp_auto
   wp_apply wp_h2Conn_reset config C W c p st v { kept with progress := .discarding } { keeps with }
-    _ isCode notRefused streams none rest heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
+    _ isCode notRefused streams none rest less front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
   iapply HΦ
   cases ok with
   | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
   | true =>
     simp only [↓reduceIte]
     icases Hafter with ⟨Hserial, Hst⟩
-    iapply ownServed_put config C W c p st rest streams heard front back _
+    iapply ownServed_put config C W c p st rest streams less front back _
     iframe
 
 end github_com.iasakura.wandler

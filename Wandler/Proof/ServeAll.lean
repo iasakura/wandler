@@ -337,7 +337,8 @@ theorem wp_serveAnyConn (R : Qp → IProp GF) [Fractional R] (C : PartsContract 
     rw [ite_eq_left (by refine ⟨?_, ?_, ?_⟩ <;> word), all]
     wp_auto
     have serves := wp_serveHTTP2 config C
-      (Http2Conn.ofAll config.words H2.hpack C H2.hpack_unique γ) c R γs s conn q h
+      (Http2Conn.ofAll config.words H2.hpack C H2.hpack_unique γ) c (fun _ _ => trivial) R γs s conn
+      q h
     rw [Http2Conn.ofAll_inv, Http2Conn.ofAll_own] at serves
     wp_apply serves
       $$ [$Hinv $Hhandler $Hlog $Hserver $Hstarted $HR $Hc] as ⟨Hstarted, HR⟩
