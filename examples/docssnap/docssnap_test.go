@@ -167,6 +167,10 @@ func TestDocs(t *testing.T) {
 	check("GET", "/docs/plan", alice, "", 200, "the plan")
 	check("GET", "/docs/plan", bob, "", 403, no)
 	check("POST", "/share/plan", bob, "bob", 403, no)
+	for _, name := range []string{"", "b ob", strings.Repeat("b", 65), strings.Repeat("\xff", 4000)} {
+		check("POST", "/share/plan", alice, name, 400, "Bad user name\n")
+		check("POST", "/unshare/plan", alice, name, 200, "Unshared\n")
+	}
 	check("POST", "/share/plan", alice, "bob", 200, "Shared\n")
 	check("GET", "/docs/plan", bob, "", 200, "the plan")
 	check("POST", "/unshare/plan", alice, "bob", 200, "Unshared\n")

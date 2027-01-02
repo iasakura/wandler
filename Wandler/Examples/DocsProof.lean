@@ -6,6 +6,7 @@ module
 public import Perennial.Proof.sync.Link
 public import Wandler.App.Mux
 public import Wandler.Examples.DocsContract
+public import Wandler.Proof.Input
 public import Wandler.Proof.Request
 public import Wandler.Proof.Writer
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.docs
@@ -720,7 +721,7 @@ theorem serveShare_does (s : Loc) :
       isServer settings names s -∗
       (app settings).does names (methods (go.GoType.PointerType Server.ty) go!"serveShare" #s)
         fun request values => Docs.withToken request fun token =>
-          Docs.shareProcedure token (segmentOf values (ascii "doc")) request.body := by
+          Docs.shareNamedProcedure token (segmentOf values (ascii "doc")) request.body := by
   iintro #Hpkg #Hserver
   unfold App.does
   iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
@@ -735,14 +736,25 @@ theorem serveShare_does (s : Loc) :
     iframe
     ipureintro; decide
   · simp only [Docs.withToken, Hempty, ↓reduceIte, _root_.decide_false, Bool.not_false]
-    wp_auto
-    wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
-    rw [show (Param.values values go!"doc").headD [] = segmentOf values (ascii "doc") from rfl]
     unfold ownRequest
     icases Hr with ⟨%fields, %addr, Hr, Hfields⟩
     wp_auto
-    wp_apply wp_share $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
-    iapply HΦ $$ Hanswer
+    wp_apply input.wp_IsName
+    unfold Docs.shareNamedProcedure
+    by_cases isName : IsName request.body
+    · rw [decide_true_of isName, ite_eq_left isName]
+      wp_auto
+      wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
+      rw [show (Param.values values go!"doc").headD [] = segmentOf values (ascii "doc") from rfl]
+      wp_apply wp_share $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
+      iapply HΦ $$ Hanswer
+    · rw [decide_false_of isName, ite_eq_right isName]
+      wp_auto
+      wp_apply wandler.wp_ResponseWriter_WriteHeader w _ 400 (by omega) $$ [$Hw] as Hw
+      wp_apply wandler.wp_ResponseWriter_Write $$ [$Hw] as Hw
+      iapply HΦ $$ %Docs.badName
+      iframe
+      ipureintro; decide
 
 theorem serveUnshare_does (s : Loc) :
     ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docs -∗

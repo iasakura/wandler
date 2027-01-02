@@ -144,4 +144,10 @@ func TestPostgresLongKey(t *testing.T) {
 	if got := s.Commit([]Read{{Table: "a", Key: "x"}}, nil, writes[:1]); got != Committed {
 		t.Errorf("then Commit = %d", got)
 	}
+	// The longest that a Client lets through fits.
+	for _, table := range []string{"a", string(long[2000:3000]), string(long[:MaxKey])} {
+		if got := s.Commit(nil, nil, []Write{{Table: table, Key: string(long[:MaxKey-len(table)]), Value: "1"}}); got != Committed {
+			t.Errorf("Commit with a table of %d bytes and the longest key = %d", len(table), got)
+		}
+	}
 }
