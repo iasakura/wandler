@@ -249,9 +249,6 @@ theorem wp_entries (w : Loc) (name : GoString) (after limit : w64)
     have isListed := Ledger.page_of_entries ⟨uint.nat after, uint.nat limit⟩ done name
     generalize Ledger.Page.of ⟨uint.nat after, uint.nat limit⟩ (Ledger.entries done name) = listed
       at isListed ⊢
-    rw [show (listed.map fun entry => (Ledger.entryKey entry.number, entry.transfer.row)).map
-      KvRow.toGo = listed.map fun entry => KvRow.toGo (Ledger.entryKey entry.number,
-        entry.transfer.row) by rw [List.map_map]; rfl]
     wp_apply wp_entryValues slice listed after (fun i entry here => ?numbered) (fun entry mem => ?valid)
       ?few $$ [$Hrows] as %values %vs ⟨Hvalues, #Hvs⟩
     case numbered =>
@@ -386,11 +383,8 @@ theorem wp_total (w : Loc) :
     obtain ⟨last, isLast⟩ : ∃ last, seen[499]? = some last :=
       ⟨_, List.getElem?_eq_getElem (by omega)⟩
     rw [ite_eq_left (by word)]
-    wp_apply wp_load_slice_index slice _ _ _ last.toGo (by decide) $$ [Hrows] as Hrows
-    · iframe Hrows
-      ipureintro
-      rw [show (sint.Z (W64 500 - W64 1)).toNat = 499 by decide, List.getElem?_map, isLast]
-      rfl
+    wp_apply kv.wp_rows_key slice _ _ _ last (by decide) $$ [$Hrows] as Hrows
+    · ipureintro; exact isLast
     wp_for_post
     iframe
     iexists rows ++ seen, _, _
@@ -529,14 +523,10 @@ theorem wp_move (t : w64) (x : Ledger.Transfer) (valid : x.Valid) (small : x.amo
     wp_apply wp_transfer_row x (by omega)
     wp_if_destruct
     · rw [ite_eq_left rfl] at used
-      unfold resultDone
-      wp_auto
       iapply HΦ $$ %(W64 1)
       iframe Ht
       ipureintro; exact .inr ⟨_, codes.1, used⟩
     · rw [ite_eq_right Hif] at used
-      unfold resultConflict
-      wp_auto
       iapply HΦ $$ %(W64 2)
       iframe Ht
       ipureintro; exact .inr ⟨_, codes.2.1, used⟩
@@ -576,7 +566,6 @@ theorem wp_move (t : w64) (x : Ledger.Transfer) (valid : x.Valid) (small : x.amo
       cases balance : Ledger.balance accounts done x.source with
       | none => rfl
       | some _ => rw [balance] at source; exact absurd source.1 Bool.false_ne_true))
-    unfold resultMissing
     wp_auto
     iapply HΦ $$ %(W64 3)
     iframe Ht
@@ -589,7 +578,6 @@ theorem wp_move (t : w64) (x : Ledger.Transfer) (valid : x.Valid) (small : x.amo
       cases balance : Ledger.balance accounts done x.target with
       | none => rfl
       | some _ => rw [balance] at target; exact absurd target.1 Bool.false_ne_true))
-    unfold resultMissing
     wp_auto
     iapply HΦ $$ %(W64 3)
     iframe Ht
@@ -609,8 +597,6 @@ theorem wp_move (t : w64) (x : Ledger.Transfer) (valid : x.Valid) (small : x.amo
   wp_if_destruct
   · have insufficient := only (result := .insufficient) fun store done _ source _ =>
       .transferInsufficient (both source).1 (by word)
-    unfold resultInsufficient
-    wp_auto
     iapply HΦ $$ %(W64 4)
     iframe Ht
     ipureintro; exact .inr ⟨_, codes.2.2.2, insufficient⟩
@@ -618,24 +604,17 @@ theorem wp_move (t : w64) (x : Ledger.Transfer) (valid : x.Valid) (small : x.amo
       (10000000000000000 : Int) ≤ uint.Z count'
   · -- an account with as many entries as the keys have room for
     by_cases first : (10000000000000000 : Int) ≤ uint.Z count
-    · rw [decide_true_of (by word)]
-      unfold resultFailed
-      wp_auto
+    · wp_if
       iapply HΦ $$ %(W64 0)
       iframe Ht
       ipureintro; exact .inl rfl
-    · rw [decide_false_of (by word)]
-      wp_auto
-      rw [decide_true_of (by word)]
-      unfold resultFailed
-      wp_auto
+    · wp_if
+      wp_if
       iapply HΦ $$ %(W64 0)
       iframe Ht
       ipureintro; exact .inl rfl
-  rw [decide_false_of (by word)]
-  wp_auto
-  rw [decide_false_of (by word)]
-  wp_auto
+  wp_if
+  wp_if
   wp_apply wp_transfer_row x (by omega)
   wp_apply kv.wp_Put $$ [$Ht] as Ht
   wp_apply wp_accountRow
@@ -648,8 +627,6 @@ theorem wp_move (t : w64) (x : Ledger.Transfer) (valid : x.Valid) (small : x.amo
   wp_apply wp_entryKey _ (by unfold Ledger.maxEntries; word)
   wp_apply wp_transfer_row x (by omega)
   wp_apply kv.wp_Put $$ [$Ht] as Ht
-  unfold resultDone
-  wp_auto
   iapply HΦ $$ %(W64 1)
   iframe Ht
   ipureintro
@@ -687,7 +664,6 @@ theorem wp_transfer (s w : Loc) (x : Ledger.Transfer) (valid : x.Valid)
   unfold isServer
   iNamed Hserver
   iStructNamed Hs
-  unfold resultFailed
   wp_auto
   ipersist x
   ihave Hresult : (∃ code : w64, result_ptr ↦ code : IProp GF) $$ [result]
@@ -743,7 +719,6 @@ theorem wp_transfer (s w : Loc) (x : Ledger.Transfer) (valid : x.Valid)
       split at isResult
       · cases isResult; exact .inr (.inr (.inr ⟨‹_›, rfl⟩))
       · cases isResult
-    unfold resultConflict resultMissing
     rcases known with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · wp_auto
       wp_apply wp_transfer_value x small as %v #Hv

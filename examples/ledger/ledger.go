@@ -371,10 +371,9 @@ func entries(w *wandler.ResponseWriter, name string, after uint64, limit uint64)
 func entryValues(rows []kv.Row, after uint64) []json.Value {
 	var values []json.Value
 	for i := uint64(0); i < uint64(len(rows)); i++ {
-		row := rows[i]
 		values = append(values, json.Object([]json.Member{
 			{Name: "number", Value: json.Int(int64(after + i + 1))},
-			{Name: "transfer", Value: transferIn(row.Value).value()},
+			{Name: "transfer", Value: transferIn(rows[i].Value).value()},
 		}))
 	}
 	return values
@@ -394,8 +393,7 @@ func total(w *wandler.ResponseWriter) {
 		if uint64(len(rows)) < atOnce {
 			break
 		}
-		last := rows[atOnce-1]
-		after = last.Key
+		after = rows[atOnce-1].Key
 	}
 	if !v.End() {
 		unavailable(w)
@@ -408,8 +406,7 @@ func total(w *wandler.ResponseWriter) {
 func sumOf(rows []kv.Row) uint64 {
 	sum := uint64(0)
 	for i := uint64(0); i < uint64(len(rows)); i++ {
-		row := rows[i]
-		balance, _ := accountIn(row.Value)
+		balance, _ := accountIn(rows[i].Value)
 		sum += balance
 	}
 	return sum
