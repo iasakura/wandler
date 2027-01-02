@@ -3,7 +3,7 @@
 package store
 
 import (
-	"bufio"
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"flag"
@@ -13,8 +13,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -71,7 +73,8 @@ func (d diary) note(n noted) {
 	if err != nil {
 		panic(err)
 	}
-	// One call of write, so that a line is there as a whole or not at all.
+	// One call of write, so that at most the last line is there in part, if the process is killed: Linux can stop
+	// a write at the end of each page of the file.
 	if _, err := d.file.Write(append(line, '\n')); err != nil {
 		panic(err)
 	}
@@ -197,6 +200,42 @@ func (s wrong) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 	return s.postgres.commit(s.change(s.postgres.transaction(reads, pages, writes), pages))
 }
 
+// A sharing is a Store with an error that is easy to make where calls share an answer: a Get that comes while another
+// one asks for the same key gets the answer of that one, which may be from before its call.
+type sharing struct {
+	Store
+	mu      sync.Mutex
+	flights map[place]*flight
+}
+
+type flight struct {
+	content
+	err  error
+	done chan struct{}
+}
+
+func (s *sharing) Get(table string, key string) (string, bool, error) {
+	at := place{table, key}
+	s.mu.Lock()
+	f, isAsked := s.flights[at]
+	if !isAsked {
+		f = &flight{done: make(chan struct{})}
+		s.flights[at] = f
+	}
+	s.mu.Unlock()
+	if isAsked {
+		<-f.done
+		return f.value, f.found, f.err
+	}
+	f.value, f.found, f.err = s.Store.Get(table, key)
+	time.Sleep(time.Millisecond) // as if the answer came over a slow network
+	s.mu.Lock()
+	delete(s.flights, at)
+	s.mu.Unlock()
+	close(f.done)
+	return f.value, f.found, f.err
+}
+
 // A wrongView is a Store with an error in View.
 type wrongView struct {
 	Store
@@ -218,6 +257,11 @@ func storeNamed(name string, db *sql.DB, table string) Store {
 		return &SQL{DB: db, Table: table, Numbered: true}
 	case "Postgres":
 		return locking
+	case "Postgres, together":
+		askers = 1 // for the whole process, which has no other Store
+		return locking
+	case "answers from before the call":
+		return &sharing{Store: struct{ Store }{locking}, flights: map[place]*flight{}}
 	case "no locks":
 		return wrong{struct{ Store }{locking}, locking, func(text string, _ []Page) string {
 			return aLock.ReplaceAllString(text, "")
@@ -272,9 +316,9 @@ func TestHistoryProcess(t *testing.T) {
 	connector := stdlib.GetConnector(*config)
 	switch name {
 	case "SQL":
-		connector = guarded{connector, table, serializable, locking}
+		connector = guarded{connector, table, serializable, locking, ""}
 	case "Postgres":
-		connector = guarded{connector, table, locking, serializable}
+		connector = guarded{connector, table, locking, serializable, ""}
 	}
 	db := sql.OpenDB(connector)
 	defer db.Close()
@@ -284,6 +328,7 @@ func TestHistoryProcess(t *testing.T) {
 		os.Stdin.Read(make([]byte, 1))
 		close(ended)
 	}()
+	stores := map[string]Store{} // one for all goroutines, as in a program
 	for g := range goroutines {
 		file, err := os.Create(filepath.Join(os.Getenv("WANDLER_HISTORY_DIR"), fmt.Sprint(process, "-", g)))
 		if err != nil {
@@ -294,7 +339,10 @@ func TestHistoryProcess(t *testing.T) {
 		if name == "both" {
 			used = []string{"SQL", "Postgres"}[g%2]
 		}
-		written := diary{storeNamed(used, db, table), file, new(int)}
+		if stores[used] == nil {
+			stores[used] = storeNamed(used, db, table)
+		}
+		written := diary{stores[used], file, new(int)}
 		if _, ok := written.Store.(Locker); ok {
 			c.Use(lockingDiary{written})
 		} else {
@@ -317,6 +365,49 @@ func TestHistoryProcess(t *testing.T) {
 	os.Exit(0) // in the middle of their calls
 }
 
+// TestPostgresHistoriesOfKilled gives historiesIn the file of a process that was killed at each of its octets.
+func TestPostgresHistoriesOfKilled(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "0-0")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient()
+	c.Use(diary{NewMemory(), file, new(int)})
+	for range 2 {
+		txn := c.Begin()
+		c.Put(txn, "1-a", "k", "v")
+		if c.Commit(txn) != Committed {
+			t.Fatal("the transaction was not committed")
+		}
+	}
+	file.Close()
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.SplitAfter(text, []byte("\n"))
+	if len(lines) != 5 {
+		t.Fatalf("%d lines for two transactions", len(lines)-1)
+	}
+	for size := range len(text) + 1 {
+		if err := os.WriteFile(path, text[:size], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		whole := bytes.Count(text[:size], []byte("\n"))
+		var kinds []string
+		for _, c := range historiesIn(t, dir)["1"] {
+			kinds = append(kinds, c.kind)
+		}
+		slices.Sort(kinds)
+		want := [][]string{nil, {didNotTellIt}, {didCommit}, {didCommit, didNotTellIt}, {didCommit, didCommit}}[whole]
+		if !slices.Equal(kinds, want) {
+			t.Errorf("after %d of %d octets: %q, want %q", size, len(text), kinds, want)
+		}
+	}
+}
+
 // historiesIn reads the files of the processes. It returns the calls of each slice of time.
 func historiesIn(t *testing.T, dir string) map[string][]call {
 	files, err := filepath.Glob(filepath.Join(dir, "*-*"))
@@ -325,21 +416,21 @@ func historiesIn(t *testing.T, dir string) map[string][]call {
 	}
 	histories := map[string][]call{}
 	for _, name := range files {
-		file, err := os.Open(name)
+		text, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
+		// If the last line is there in part, the process was killed while it wrote that line. So it has not begun that
+		// Commit, or nobody knows how that call ended.
+		text = text[:bytes.LastIndexByte(text, '\n')+1]
 		last := map[int]noted{}
-		lines := bufio.NewScanner(file)
-		lines.Buffer(nil, 1<<20)
-		for lines.Scan() {
+		for line := range bytes.Lines(text) {
 			var n noted
-			if err := json.Unmarshal(lines.Bytes(), &n); err != nil {
+			if err := json.Unmarshal(line, &n); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
 			last[n.ID] = n
 		}
-		file.Close()
 		for _, n := range last {
 			c := call{start: n.Start, finish: n.Finish, kind: n.Kind, pages: n.Pages}
 			if n.Kind == "" {
@@ -433,7 +524,7 @@ func runProcesses(t *testing.T, name string, duration time.Duration, cuts bool) 
 }
 
 func TestPostgresHistories(t *testing.T) {
-	for _, name := range []string{"SQL", "Postgres"} {
+	for _, name := range []string{"SQL", "Postgres", "Postgres, together"} {
 		for _, cuts := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/cuts=%t", name, cuts), func(t *testing.T) {
 				for _, err := range unexplained(t, runProcesses(t, name, *historiesFor/2, cuts)) {
@@ -448,6 +539,7 @@ func TestPostgresHistories(t *testing.T) {
 // SQL and Postgres on one table, for which the guard is.
 func TestPostgresHistoriesFindErrors(t *testing.T) {
 	for _, name := range []string{"no locks", "no lock of a table", "old snapshot", "both",
+		"answers from before the call",
 		"view of many moments", "view that begins late", "SQL with the view of Postgres"} {
 		t.Run(name, func(t *testing.T) {
 			// Some errors are rare on a computer with few processors: then one history in a hundred has one, or none.

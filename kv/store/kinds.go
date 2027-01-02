@@ -61,7 +61,7 @@ var (
 // OpenSerializable opens table on the PostgreSQL that the database/sql driver reaches at dsn, for SQL. It returns an
 // error if the database cannot be reached, or if a server uses the table with Postgres.
 func OpenSerializable(driverName string, dsn string, table string) (*SQL, error) {
-	db, err := openKind(driverName, dsn, table, serializable, locking)
+	db, err := openKind(driverName, dsn, table, serializable, locking, "")
 	if err != nil {
 		return nil, err
 	}
@@ -71,14 +71,16 @@ func OpenSerializable(driverName string, dsn string, table string) (*SQL, error)
 // OpenPostgres opens table on the PostgreSQL that the database/sql driver reaches at dsn, for Postgres. It returns an
 // error if the database cannot be reached, or if a server uses the table with SQL.
 func OpenPostgres(driverName string, dsn string, table string) (*Postgres, error) {
-	db, err := openKind(driverName, dsn, table, locking, serializable)
+	s := &Postgres{Table: table}
+	db, err := openKind(driverName, dsn, table, locking, serializable, s.prepareAll())
 	if err != nil {
 		return nil, err
 	}
-	return &Postgres{DB: db, Table: table}, nil
+	s.DB = db
+	return s, nil
 }
 
-func openKind(driverName string, dsn string, table string, own kind, other kind) (*sql.DB, error) {
+func openKind(driverName string, dsn string, table string, own kind, other kind, prepare string) (*sql.DB, error) {
 	// This opens no connection. It is the way to get a driver by its name.
 	named, err := sql.Open(driverName, dsn)
 	if err != nil {
@@ -91,7 +93,7 @@ func openKind(driverName string, dsn string, table string, own kind, other kind)
 			return nil, err
 		}
 	}
-	db := sql.OpenDB(guarded{connector, table, own, other})
+	db := sql.OpenDB(guarded{connector, table, own, other, prepare})
 	if err := db.Ping(); err != nil {
 		db.Close()
 		return nil, err
@@ -113,6 +115,7 @@ type guarded struct {
 	driver.Connector
 	table      string
 	own, other kind
+	prepare    string // the statements that prepare others on a connection, or ""
 }
 
 // Connect implements driver.Connector.
@@ -124,6 +127,12 @@ func (g guarded) Connect(ctx context.Context) (driver.Conn, error) {
 	if err := g.enter(ctx, conn); err != nil {
 		conn.Close()
 		return nil, err
+	}
+	if g.prepare != "" {
+		if _, err := conn.(driver.ExecerContext).ExecContext(ctx, g.prepare, nil); err != nil {
+			conn.Close()
+			return nil, err
+		}
 	}
 	return conn, nil
 }
