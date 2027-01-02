@@ -341,6 +341,10 @@ WANDLER_MODEL=$PWD/.lake/build/bin/model go test -race ./examples/... ./cmd/...
 
 Then start the program and send it requests with `curl`. The theorems do not say that it answers.
 
+If it uses a database, run two processes on a real PostgreSQL too. The theorems trust the code in `kv/store`, and a test is the
+only check of it. `cmd/ledger/postgres_test.go` kills the processes and cuts their connections to the database while clients send
+requests, and checks the sentences of step 1 on the answers. `scripts/demo-ledger.sh` is a shorter version, for people to watch.
+
 In `README.md`, add the theorem to *Status*, the folders to *Layout*, and the trusted functions of `main.go` to the paragraphs under *Limits* that begin with “Trusted”. If
 the program has a build tag for a driver, add it to the line with `go vet -tags pgx` in `.github/workflows/ci.yml`. How to run
 several processes is in [operations.md](operations.md).
