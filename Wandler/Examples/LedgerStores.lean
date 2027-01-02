@@ -351,6 +351,136 @@ theorem Stores.page (stores : Stores accounts store done) {name : AccountName} {
         rw [← split] at all
         exact (List.pairwise_append.1 all).2.2 before here entry later
 
+/-- The rows of all accounts, which are those of a page that is not full, add up to `total`. -/
+theorem Stores.total_of_page (stores : Stores accounts store done) {limit : Nat}
+    {rows : List KvRow} (isPage : store.IsPage ⟨ascii "accounts", [], limit⟩ rows)
+    (short : rows.length < limit) :
+    (rows.map fun row => (balance accounts done row.1).getD 0).sum = total accounts done := by
+  have sum_perm {a b : List Int} (perm : a.Perm b) : a.sum = b.sum := by
+    induction perm with
+    | nil => rfl
+    | cons _ _ ih => rw [List.sum_cons, List.sum_cons, ih]
+    | swap _ _ _ => simp only [List.sum_cons]; omega
+    | trans _ _ ih ih' => exact ih.trans ih'
+  have nodup : (rows.map (·.1)).Nodup :=
+    List.pairwise_map.2 (isPage.inOrder.imp fun {a b} less (same : a.1 = b.1) =>
+      KvStore.bytes_lt_irrefl b.1 (same ▸ less))
+  have perm : (rows.map (·.1)).Perm (accounts.map (·.1)) := by
+    refine (List.perm_ext_iff_of_nodup nodup stores.apart).2 fun name => ?_
+    constructor
+    · intro mem
+      obtain ⟨⟨_, value⟩, isRow, rfl⟩ := List.mem_map.1 mem
+      obtain ⟨has, found, -⟩ := stores.account_some (isPage.isHere _ _ isRow).1
+      exact mem_names_of_balance (by rw [found]; rfl)
+    · intro mem
+      obtain ⟨account, isAccount, rfl⟩ := List.mem_map.1 mem
+      have nonempty := stores.named account isAccount
+      have found : (store !! (ascii "accounts", account.1)).isSome := by
+        rw [stores.account, Option.isSome_map, isSome_balance, lookup_of_mem stores.apart isAccount]
+        rfl
+      obtain ⟨row, found⟩ := Option.isSome_iff_exists.1 found
+      refine List.mem_map.2 ⟨(account.1, row), (isPage.mem_iff short _ _).2 ⟨found, ?_⟩, rfl⟩
+      cases name : account.1 with
+      | nil => exact absurd name nonempty
+      | cons _ _ => exact List.Lex.nil
+  have := sum_perm (perm.map fun name => (balance accounts done name).getD 0)
+  rw [List.map_map, List.map_map] at this
+  exact this
+
+/-! ## Results that the database says
+
+The program answers a request that only reads from what it has read. So its result is a function of the
+database: two states that one database holds give the same one (`Stores.look_unique`). -/
+
+/-- The result of an action that only reads, after the transfers `done`. -/
+def look (accounts : Accounts) (done : Done) : Action → Result
+  | .balance name => match balance accounts done name with
+    | some has => .balance has
+    | none => .missing
+  | .entries name page => match balance accounts done name with
+    | some has => .entries has (page.of (entries done name))
+    | none => .missing
+  | .total => .total (total accounts done)
+  | _ => .unavailable
+
+theorem step_look (accounts : Accounts) (done : Done) (action : Action) :
+    Step accounts done action (look accounts done action) done := by
+  cases action with
+  | balance name =>
+    cases found : balance accounts done name with
+    | none => simp only [look, found]; exact .balanceMissing found
+    | some _ => simp only [look, found]; exact .balance found
+  | entries name page =>
+    cases found : balance accounts done name with
+    | none => simp only [look, found]; exact .entriesMissing found
+    | some _ => simp only [look, found]; exact .entries found
+  | total => exact .total
+  | _ => exact .unavailable
+
+/-- Every page that a request asks for begins at a number that an entry may have. -/
+def Action.Begins : Action → Prop
+  | .entries _ page => page.after ≤ maxEntries
+  | _ => True
+
+theorem Stores.look_unique (stores : Stores accounts store done) {done' : Done}
+    (stores' : Stores accounts store done') {action : Action} (begins : action.Begins) :
+    look accounts done action = look accounts done' action := by
+  have sameBalance (name : AccountName) : balance accounts done name = balance accounts done' name := by
+    have same := (stores.account name).symm.trans (stores'.account name)
+    cases found : balance accounts done name <;> cases found' : balance accounts done' name <;>
+      rw [found, found'] at same
+    · cases same
+    · cases same
+    · have nonneg := stores.sound.nonneg _ _ found
+      have nonneg' := stores'.sound.nonneg _ _ found'
+      have cut := congrArg (cutByte Byte.space) (Option.some.inj same)
+      rw [cut_accountRow, cut_accountRow, Option.some.injEq, Prod.mk.injEq] at cut
+      have := Bytes.ofNat_injective cut.1
+      congr 1; omega
+  cases action with
+  | balance name => simp only [look, sameBalance]
+  | entries name page =>
+    simp only [look, sameBalance]
+    have isPage := store.isPage_page ⟨ascii "entries/" ++ name, entryKey page.after, page.limit⟩
+    have same := (stores.page begins isPage).symm.trans (stores'.page begins isPage)
+    have valid {done : Done} (sound : Sound accounts done) {entry : Entry}
+        (mem : entry ∈ page.of (entries done name)) : entry.transfer.Valid :=
+      sound.valid _ (mem_entries (List.mem_filter.1 (List.mem_of_mem_take mem)).1).1
+    have listed {a b : List Entry} (validA : ∀ entry ∈ a, entry.transfer.Valid)
+        (validB : ∀ entry ∈ b, entry.transfer.Valid)
+        (same : (a.map fun entry => (entryKey entry.number, entry.transfer.row)) =
+          b.map fun entry => (entryKey entry.number, entry.transfer.row)) : a = b := by
+      induction a generalizing b with
+      | nil => cases b with
+        | nil => rfl
+        | cons _ _ => cases same
+      | cons entry a ih => cases b with
+        | nil => cases same
+        | cons entry' b =>
+          rw [List.map_cons, List.map_cons, List.cons.injEq, Prod.mk.injEq] at same
+          have number := entryKey_injective same.1.1
+          have transfer := (validA entry List.mem_cons_self).row_injective
+            (validB entry' List.mem_cons_self) same.1.2
+          rw [ih (fun e mem => validA e (List.mem_cons_of_mem _ mem))
+            (fun e mem => validB e (List.mem_cons_of_mem _ mem)) same.2]
+          cases entry; cases entry'; cases number; cases transfer; rfl
+    rw [listed (fun _ => valid stores.sound) (fun _ => valid stores'.sound) same]
+  | total =>
+    show Result.total _ = Result.total _
+    rw [stores.sound.total, stores'.sound.total]
+  | _ => rfl
+
+/-- The result of an action that only reads, from the database, if it holds a state of the ledger. -/
+def lookIn (accounts : Accounts) (action : Action) (store : KvStore) : Option Result :=
+  open Classical in
+  if holds : ∃ done, Stores accounts store done then some (look accounts holds.choose action) else none
+
+theorem Stores.lookIn (stores : Stores accounts store done) {action : Action}
+    (begins : action.Begins) : lookIn accounts action store = some (look accounts done action) := by
+  have holds : ∃ done, Stores accounts store done := ⟨_, stores⟩
+  unfold Ledger.lookIn
+  rw [dite_eq_left holds, holds.choose_spec.look_unique stores begins]
+
 end stores
 
 end Wandler.Ledger

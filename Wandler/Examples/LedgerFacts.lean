@@ -65,6 +65,12 @@ theorem le_sum {list : List Int} (nonneg : ∀ a ∈ list, 0 ≤ a) {a : Int} (m
     · have := sum_nonneg rest; omega
     · have := ih rest mem; omega
 
+theorem allMoney_nonneg (accounts : Accounts) : 0 ≤ allMoney accounts := by
+  unfold allMoney
+  induction accounts with
+  | nil => exact Int.le_refl 0
+  | cons account accounts ih => rw [List.map_cons, List.sum_cons]; omega
+
 /-! ## Accounts -/
 
 /-- The accounts can be those of a ledger: no two have one name. -/
