@@ -472,6 +472,7 @@ proofs are `decide +kernel`; `Wandler/App/Example.lean` has the rest (`message`,
 ```sh
 lake build Wandler model                       # all proofs
 lake env lean Tools/Audit.lean                 # no sorry, and no axioms but those of Lean
+lake env lean Tools/Overlap.lean               # no two rules about the translated code contradict each other
 scripts/translate.sh && git status --short     # no difference after a commit
 test -z "$(gofmt -l examples cmd)"
 go vet ./examples/... ./cmd/...

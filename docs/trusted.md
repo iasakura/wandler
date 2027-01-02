@@ -24,7 +24,7 @@ Those of Go's standard library are translated too, or have a model in Perennial.
 |---|---|---|
 | Lean, and its axioms `propext`, `Classical.choice` and `Quot.sound` | Lean accepts only proofs | `Tools/Audit.lean` fails if a theorem uses another axiom or `sorry` |
 | goose, and Perennial's model of Go | They describe what the program does | The tests of Perennial. CI translates the code again and compares |
-| The hypotheses `go.Semantics` and `Assumptions` | See below | Nothing here |
+| The hypotheses `go.Semantics` and `Assumptions` | See below | `Tools/Overlap.lean`, for the simplest contradictions |
 | The Go toolchain and runtime | The compiled program does what Go's specification says, on linux/amd64 with the compiler gc, where an `int` has 64 bits | The tests of Go |
 | The operating system | A process that ends, or is killed, has done the start of what it would have done | `cmd/stop_test.go`, `TestPostgresHistoriesOfKilled` |
 
@@ -32,6 +32,11 @@ Each public theorem has hypotheses in square brackets, such as `[go.Semantics]` 
 are how Perennial gives Go its meaning: a list of equations on the constructs and functions of Go. If two of them
 contradicted each other, every theorem would hold and say nothing. Neither Perennial nor Wandler has a proof that
 they do not. `Tools/Audit.lean` cannot see this, because hypotheses are not axioms.
+
+`Tools/Overlap.lean` looks for the simplest contradiction: two rules with the same left side and different right sides,
+such as two codes for one function. It compares the rules that goose generates with each other and with those of
+`go.Semantics`. It does not compare the rules inside `go.Semantics`, which are Perennial's, nor those of how types are
+represented, and it is no proof.
 
 Perennial lists the places where its model is known to differ from Go in
 [`docs/KNOWN_LIMITATIONS.md`](https://github.com/mit-pdos/perennial/blob/1d74e75cefdbad2a78b27ebdb681194560922b06/docs/KNOWN_LIMITATIONS.md).
