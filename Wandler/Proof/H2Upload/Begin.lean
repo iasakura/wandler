@@ -37,7 +37,7 @@ has arrived (`e.right`). -/
 def isHandleArriving (h : GoInterfaceOk) (l : Loc) : IProp GF :=
   iprop(□ ∀ (job rp at' a : Loc) (stream seconds : w64) (e : UploadEntry) (share : Qp),
     {{ isJob job stream (decide (e.request.method = ascii "HEAD")) ∗
-        structFieldRef h2Job go!"body" job ↦□ at' ∗ ⌜at' ≠ null⌝ ∗
+        structFieldRef h2Job go!"body" job ↦□ at' ∗ ⌜at' ≠ null ∧ job ≠ null⌝ ∗
         isHanded job share (e.standIn at') ∗ isUploadBody bodies at' e ∗
         ⌜e.stream = uint.nat stream ∧ e.request.body = []⌝ ∗
         ownTurn job .whole ∗ ownRequest rp e.request ∗
@@ -124,7 +124,8 @@ theorem wp_h2Link_begin [Fractional R] (h : GoInterfaceOk) (mu : internal.sync.L
       (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"begin")) (Val #st))
     {{ (ok : Bool), RET #ok; ownJobs (isBodyOf bodies) R total jobs ∗
         ownBodies config.words C γ bodies (tcpConn GF c) ∗
-        if ok then ownServed config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p octets
+        if ok then ownServed config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p
+          octets
         else True }} := by
   wp_start as ⟨#Hinv, #Hlink, #Hhandle, #Huploads, Hserial, Hst, Hreceiving, Hothers, Hjobs, Hbodies⟩
   ihave #Hfields :
@@ -174,7 +175,8 @@ theorem wp_h2Link_begin [Fractional R] (h : GoInterfaceOk) (mu : internal.sync.L
       iframe
   wp_auto
   wp_apply wp_h2Head config.words v.fields' fields pv.maxBody' (DFrac.own 1) small
-    (by rw [same.maxBody]; rfl) $$ Hfields as %verdict %rp %sized %length (⟨%isVerdict, Hr⟩ | %notServed)
+    (by rw [same.maxBody]; rfl) $$ Hfields as %verdict %rp %sized %length
+      (⟨%isVerdict, Hr⟩ | %notServed)
   · subst isVerdict
     icases Hr with ⟨%request, Hr, %right⟩
     iunfold ownRequest at Hr
@@ -192,6 +194,7 @@ theorem wp_h2Link_begin [Fractional R] (h : GoInterfaceOk) (mu : internal.sync.L
       opens (by word) fits rfl $$ Hbodies Hbody Hcontent Hcap
       with ⟨%e, %is, Hbodies, #Hentry, Hhalf, Hgot, Hright⟩
     obtain ⟨sameStream, rfl, rfl⟩ := is
+    icases typedPointsto_not_null_dup _ _ _ $$ Hjob with ⟨Hjob, %isJob⟩
     iStructNamed Hjob
     ipersist body
     rw [show go!"HEAD" = ascii "HEAD" by decide]
@@ -217,7 +220,7 @@ theorem wp_h2Link_begin [Fractional R] (h : GoInterfaceOk) (mu : internal.sync.L
     · wp_apply Hhandle $$ [Hr HreqFields $Hgot $Hright $Hlent $Hturn $Harriving]
       · iframe #
         isplitr
-        · ipureintro; exact notNull
+        · ipureintro; exact ⟨notNull, isJob⟩
         isplitr
         · ipureintro; exact ⟨sameStream.trans isStream.symm, noBody⟩
         unfold ownRequest
