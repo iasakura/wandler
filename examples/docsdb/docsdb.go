@@ -28,32 +28,26 @@ import (
 	"github.com/iasakura/wandler/kv/retry"
 )
 
-// A Server is the application. It is a wandler.Handler. It keeps nothing in memory.
+// A Server is the application. It keeps nothing in memory.
 type Server struct {
-	mux      *wandler.Mux
 	newToken func() string
 	stop     func()
 }
 
-// New makes a server. newToken must return a string of letters, digits and other characters of a
+// New makes the handler of the application. newToken must return a string of letters, digits and other characters of a
 // header field's name. That nobody can guess it is up to newToken: use rand.Text of crypto/rand.
 //
 // stop is called when the database cannot say whether a transaction was committed. Then the
 // server does not know what to answer, so stop must not return: it should end the process.
-func New(newToken func() string, stop func()) *Server {
+func New(newToken func() string, stop func()) *wandler.Mux {
 	m := wandler.NewMux()
-	s := &Server{mux: m, newToken: newToken, stop: stop}
+	s := &Server{newToken: newToken, stop: stop}
 	m.Handle("POST", "/login/{user}", s.serveLogin)
 	m.Handle("POST", "/logout", s.serveLogout)
 	m.Handle("GET", "/docs/{doc}", s.serveRead)
 	m.Handle("POST", "/share/{doc}", s.serveShare)
 	m.Handle("POST", "/unshare/{doc}", s.serveUnshare)
-	return s
-}
-
-// ServeHTTP answers r.
-func (s *Server) ServeHTTP(w *wandler.ResponseWriter, r *wandler.Request) {
-	s.mux.ServeHTTP(w, r)
+	return m
 }
 
 func (s *Server) serveLogin(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {

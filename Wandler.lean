@@ -24,6 +24,7 @@ import Wandler.Http.VersionsRequest
 import Wandler.Http.VersionsTests
 import Wandler.Http.VersionsStreamTests
 import Wandler.Json.Agree
+import Wandler.Json.Automation
 import Wandler.Json.EncodeFacts
 import Wandler.Json.Http
 import Wandler.Json.Tests
@@ -40,6 +41,10 @@ import Wandler.App.Contract
 import Wandler.App.Moments
 import Wandler.App.Mux
 import Wandler.App.ServerStreams
+import Wandler.App.Pages
+import Wandler.App.RouteTable
+import Wandler.App.Stored
+import Wandler.App.StoredNodes
 import Wandler.Dial.Adequacy
 import Wandler.Dial.CallsAdequacy
 import Wandler.Examples.DocsDbNodes
@@ -93,11 +98,14 @@ import Wandler.Spec.Serve
 import Wandler.Spec.ServeAll
 import Wandler.Proof.Clock
 import Wandler.Proof.Dial
+import Wandler.Proof.Digits
 import Wandler.Proof.HttpClient
+import Wandler.Proof.AppSteps
 import Wandler.Proof.AskLine
 import Wandler.Proof.Mux
 import Wandler.Proof.Observe
 import Wandler.Proof.Number
+import Wandler.Proof.Program
 import Wandler.Proof.Serve
 import Wandler.Proof.Secret
 import Wandler.Proof.Settings

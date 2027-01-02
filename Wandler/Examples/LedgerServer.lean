@@ -1,19 +1,16 @@
 /-
 The program `cmd/ledger/main.go`, which serves the ledger with its data in a database.
 
-`wp_program` is about one process, from the initialization of its packages to the end of `main`. It uses
+`runs` is about one process, from the initialization of its packages to the end of `main`. It uses
 only what all processes share: the HTTP connections, the model and the database. So it is also the proof
-for any number of processes, in `Wandler/Examples/LedgerNodes.lean`, which has the theorems about
-executions.
+for any number of processes, which the last theorems are about.
 -/
 module
 
 public import Perennial.Proof.arbitraryString
 public import Wandler.Examples.LedgerProof
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.ledger
-public import Wandler.Proof.Init
-public import Wandler.Proof.Json.Init
-public import Wandler.Proof.Serve
+public import Wandler.App.StoredNodes
 
 @[expose] public section
 
@@ -32,11 +29,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.cmd.ledger.Assumptions]
 
-instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.cmd.ledger :=
-  define_is_pkg_init iprop(True)
-instance get_isPkgInit_wf_inst :
-    GetIsPkgInitWf (IProp GF) pkg_id.github_com.iasakura.wandler.cmd.ledger :=
-  build_get_is_pkg_init_wf
+package_initialization pkg_id.github_com.iasakura.wandler.cmd.ledger
 
 /-! ## The functions that are trusted -/
 
@@ -60,8 +53,8 @@ theorem wp_waitForBalancers :
 
 omit [HasExt tcpExt] [HasExt kvExt] in
 /-- `halt` does not return. -/
-theorem halt_isStop : ⊢ examples.ledger.isStop (GF := GF) (functions halt []) := by
-  unfold examples.ledger.isStop
+theorem halt_isStop : ⊢ isStop (GF := GF) (functions halt []) := by
+  unfold isStop
   iintro !> %Φ !> - HΦ
   wp_func_call
   iloeb as IH
@@ -80,12 +73,10 @@ theorem wp_configure :
 
 theorem wp_main (accounts : Ledger.Accounts) (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.ledger ∗
-        httpInv Limits.default (Contract.ofApp (Ledger.app accounts) names).toOrdered.onWire ∗
-        (Ledger.app accounts).isApp names ∗
-        (Ledger.app accounts).inDatabase names (Ledger.Stores accounts) }}
+        (Ledger.app accounts).httpShared names ∗ (Ledger.stored accounts).inDatabase names }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
-  wp_start as ⟨#Hhttp, #Happ, #Hdb⟩
+  wp_start as ⟨#Hhttp, #Hdb⟩
   wp_apply wp_configure as %address -
   wp_apply wandler.wp_Listen as %l %ok _
   cases ok
@@ -102,139 +93,57 @@ theorem wp_main (accounts : Ledger.Accounts) (names : AppNames) :
     wp_apply wp_waitForBalancers
     wp_apply wandler.wp_CloseListener
     ipureintro; simp
-  wp_apply examples.ledger.wp_New accounts names (functions halt []) health $$ [] as %s #Hserver
+  wp_apply examples.ledger.wp_New accounts names (functions halt []) health $$ [] as %m #Hserves
   · iframe #
     iapply halt_isStop
-  wp_apply wandler.wp_Serve (Contract.ofApp (Ledger.app accounts) names).toOrdered l
-    (interface.mk (go.PointerType examples.ledger.Server.ty) #s) _ $$ []
-  · rw [limitsOf_zero]
-    ihave #Hlog := isLog_nil
-    iframe #
-    rw [Contract.toOrdered_pre, Contract.toOrdered_post]
-    iapply examples.ledger.isServer_isHandler accounts names s $$ [] Hserver
-    iPkgInit
+  wp_apply (Ledger.app accounts).wp_Serve names l m $$ [$Hhttp $Hserves]
   iapply HΦ; itrivial
 
-/-! ## The whole program: the packages, then `main` -/
+end proof
 
-omit [HasExt tcpExt] [HasExt kvExt] in
-theorem examples_ledger_initialize' (table : GoString → IProp GF)
-    (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.examples.ledger table) :
-    {{ ownInitializing table }}
-      (App (Val examples.ledger.initialize') (Val #()))
-    {{ RET #(); ownInitializing table ∗
-        isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger }} := by
-  wp_start as Hown
-  iapply wp_package_init (heq := Hinit.1) $$ [Hown] HΦ
-  iframe Hown
-  iintro Hown
-  wp_auto
-  wp_apply kv.retry.wp_initialize' _ Hinit.2.2.2.2.1 $$ Hown as ⟨Hown, #Hretry⟩
-  wp_apply kv.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hkv⟩
-  wp_apply json.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hjson⟩
-  wp_apply wandler.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
-  iframe Hown
-  is_pkg_init_finish
+/-! ## Every execution of any number of processes that use one database
 
-omit [HasExt tcpExt] [HasExt kvExt] in
-theorem wp_initialize' (table : GoString → IProp GF)
-    (Hinit : GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.cmd.ledger table) :
-    {{ ownInitializing table }}
-      (App (Val initialize') (Val #()))
-    {{ RET #(); ownInitializing table ∗
-        isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.ledger }} := by
-  wp_start as Hown
-  iapply wp_package_init (heq := Hinit.1) $$ [Hown] HΦ
-  iframe Hown
-  iintro Hown
-  wp_auto
-  wp_apply wandler.tcp.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Htcp⟩
-  wp_apply examples_ledger_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hledger⟩
-  wp_apply wandler.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
-  iframe Hown
-  is_pkg_init_finish
-
-/-- What each package has after its initialization. -/
-def table (package : GoString) : IProp GF :=
-  if package = pkg_id.github_com.iasakura.wandler.cmd.ledger then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.ledger
-  else if package = pkg_id.github_com.iasakura.wandler.examples.ledger then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger
-  else if package = pkg_id.github_com.iasakura.wandler then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler
-  else if package = pkg_id.github_com.iasakura.wandler.tcp then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.tcp
-  else if package = pkg_id.github_com.iasakura.wandler.hpack then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.hpack
-  else if package = pkg_id.github_com.iasakura.wandler.h2 then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.h2
-  else if package = pkg_id.github_com.iasakura.wandler.json then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.json
-  else if package = pkg_id.github_com.iasakura.wandler.kv then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv
-  else if package = pkg_id.github_com.iasakura.wandler.kv.retry then
-    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv.retry
-  else if package = pkg_id.sync then isPkgInit (PROP := IProp GF) pkg_id.sync
-  else if package = pkg_id.sync.atomic then isPkgInit (PROP := IProp GF) pkg_id.sync.atomic
-  else if package = pkg_id.internal.gomodel then
-    isPkgInit (PROP := IProp GF) pkg_id.internal.gomodel
-  else if package = pkg_id.internal.race then isPkgInit (PROP := IProp GF) pkg_id.internal.race
-  else if package = pkg_id.internal.sync then isPkgInit (PROP := IProp GF) pkg_id.internal.sync
-  else if package = pkg_id.internal.synctest then
-    isPkgInit (PROP := IProp GF) pkg_id.internal.synctest
-  else if package = pkg_id.unsafe then isPkgInit (PROP := IProp GF) pkg_id.unsafe
-  else iprop(True)
-
-omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt tcpExt] [HasExt kvExt] go_gctx hG sem
-  package_sem in
-theorem table_ok :
-    GetIsPkgInitProp pkg_id.github_com.iasakura.wandler.cmd.ledger (table (GF := GF)) := by
-  have h1 : table (GF := GF) pkg_id.github_com.iasakura.wandler.cmd.ledger = isPkgInit _ := rfl
-  have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.examples.ledger = isPkgInit _ :=
-    rfl
-  have h3 : table (GF := GF) pkg_id.github_com.iasakura.wandler = isPkgInit _ := rfl
-  have h4 : table (GF := GF) pkg_id.github_com.iasakura.wandler.tcp = isPkgInit _ := rfl
-  have hpack : table (GF := GF) pkg_id.github_com.iasakura.wandler.hpack = isPkgInit _ := rfl
-  have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.h2 = isPkgInit _ := rfl
-  have h5 : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv = isPkgInit _ := rfl
-  have hretry : table (GF := GF) pkg_id.github_com.iasakura.wandler.kv.retry = isPkgInit _ := rfl
-  have hjson : table (GF := GF) pkg_id.github_com.iasakura.wandler.json = isPkgInit _ := rfl
-  have h6 : table (GF := GF) pkg_id.sync = isPkgInit _ := rfl
-  have h7 : table (GF := GF) pkg_id.sync.atomic = isPkgInit _ := rfl
-  have h8 : table (GF := GF) pkg_id.internal.gomodel = isPkgInit _ := rfl
-  have h9 : table (GF := GF) pkg_id.internal.race = isPkgInit _ := rfl
-  have h10 : table (GF := GF) pkg_id.internal.sync = isPkgInit _ := rfl
-  have h11 : table (GF := GF) pkg_id.internal.synctest = isPkgInit _ := rfl
-  have h12 : table (GF := GF) pkg_id.unsafe = isPkgInit _ := rfl
-  repeat' first | exact trivial | assumption | refine ⟨?_, ?_⟩
+`Ledger.Opens accounts store` says that the database `store` has the accounts, and no transfer, when the
+processes first start. What the theorems here mean for the money is in `Wandler/Examples/LedgerGuarantees.lean`. -/
 
 /-- What Go runs. -/
-def program : Expr :=
-  Seq (App (Val initialize') (Val #()))
-    (App (App (Val (GoInstruction (FuncResolve main []))) (Val #())) (Val #()))
+def program [GooseExts] [GoGlobalContext] : Expr := goProgram initialize' main
 
-theorem wp_program (accounts : Ledger.Accounts) (names : AppNames) :
-    ⊢@{IProp GF} httpInv Limits.default
-        (Contract.ofApp (Ledger.app accounts) names).toOrdered.onWire -∗
-      (Ledger.app accounts).isApp names -∗
-      (Ledger.app accounts).inDatabase names (Ledger.Stores accounts) -∗ ownGoState ∅ -∗
-      WP program @ Stuckness.NotStuck; ⊤ {{ v, ⌜v = #()⌝ }} := by
-  iintro #Hhttp #Happ #Hdb Hgs
-  unfold program
-  wp_apply wp_initialize' table table_ok $$ [Hgs] as ⟨_, #Hpkg⟩
-  · rw [ownInitializing_unseal]
-    unfold ownInitializingDef
-    iexists ∅
-    iframe Hgs
-    iintro !>
-    iapply BigSepM.bigSepM_empty.2
-    iempintro
-  wp_pures
-  wp_apply wp_main accounts names $$ []
-  · iframe #
-  ipureintro; rfl
+section executions
+attribute [local instance] dbExts dbExtsSemantics dbExtsInterp dbExts_hasTcp dbExts_hasKv
+  dbExtsCrashInterp
 
-end proof
+variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumptions]
+  {accounts : Ledger.Accounts} {store : KvStore} {history : List NetEvent} {system : DistCfg}
+
+theorem runs (accounts : Ledger.Accounts) : (Ledger.stored accounts).IsRunBy program := by
+  intro hG names sameContext
+  obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
+  cases sameContext
+  letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
+  exact (Ledger.stored accounts).wp_goProgram names main (by init_table) wp_initialize'
+    (wp_main accounts names)
+
+/-- Clients see one run of the model. A client cannot tell several nodes from one. -/
+theorem nodes_serves (execution : DbNodesExecution program store history system)
+    (opens : Ledger.Opens accounts store) : Ledger.Serves accounts (httpOf Limits.default history) :=
+  StoredApp.nodes_serve (runs accounts) opens.stores execution
+
+/-- Whatever a client has of a response, also of one that the crash of a node or a lost connection cut
+off, is the beginning of a response that the model could have given when the last of it left. -/
+theorem nodes_parts (execution : DbNodesExecution program store history system)
+    (opens : Ledger.Opens accounts store) :
+    PartsFit (Ledger.app accounts).ProducesOnWire (streamOf Limits.default history) :=
+  StoredApp.nodes_parts (runs accounts) opens.stores execution
+
+/-- No thread of any node has panicked, and none is stuck. -/
+theorem nodes_safe (execution : DbNodesExecution program store history system)
+    (opens : Ledger.Opens accounts store) {node : Nat} {threads : List Expr} {σ : state}
+    (at_node : system.nodes[node]? = some (threads, σ)) :
+    ∀ thread ∈ threads, RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread :=
+  StoredApp.nodes_safe (runs accounts) opens.stores execution at_node
+
+end executions
 
 end github_com.iasakura.wandler.cmd.ledger
 

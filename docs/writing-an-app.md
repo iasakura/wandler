@@ -75,8 +75,7 @@ Change the model when one half does not work out. Do not change the theorems to 
 | `Wandler/Examples/LedgerStores.lean` | how a database holds a state | 6 |
 | `Wandler/Examples/LedgerRowsProof.lean` | the Go functions that use no database | 7 |
 | `Wandler/Examples/LedgerProof.lean` | the handlers and the server | 7 |
-| `Wandler/Examples/LedgerServer.lean` | `main` and the initialization of the packages | 8 |
-| `Wandler/Examples/LedgerNodes.lean` | the executions | 9 |
+| `Wandler/Examples/LedgerServer.lean` | `main`, and every execution | 8, 9 |
 | `Wandler/Examples/LedgerGuarantees.lean` | the theorems of step 5, for every execution of the program | 9 |
 | `Wandler.lean` | imports: add the last file, so that `lake build` and the audit see all of them | 9 |
 
@@ -112,13 +111,13 @@ two things:
 Make a request that changes something repeatable. The client of the ledger chooses the ID of a transfer, so it may send a
 `PUT` again after a crash.
 
-These habits make the proof short. The first two are needed: no rule in the library fits the other form.
+These habits make the proof short. The first one is needed: no rule in the library fits the other form.
 
 | Write | Not | Why |
 |---|---|---|
-| `row := rows[i]`, then `row.Value` | `rows[i].Value` | the rule `wp_load_slice_index` reads a whole element |
 | use a value only if `ok` is true | `body, _ := json.Body(r)` | the rules say nothing about the value if `ok` is false |
 | `for i := uint64(0); i < uint64(len(s)); i++` | `for _, x := range s` | the examples to copy from have this loop |
+| `New` makes the server and returns the `*wandler.Mux` with its routes | a server with its own `ServeHTTP` | then the proof is about the functions of the routes only |
 | one function for each loop and for each text format | a long handler | each function gets one theorem |
 | a writer and a reader for each row format, side by side | formats in the handlers | they get one lemma: what is written is read |
 | numbers in keys with a fixed count of digits | `"1"`, `"10"`, `"2"` | `kv.List` is in the order of the bytes |
@@ -213,8 +212,11 @@ Then there are two kinds of proofs.
 | an entry that is in the state now | the request that put it there | `App.Run.action_follows` |
 | a part of the state | it is still there later | `App.Run.prefix_follows` |
 
-A theorem about several pages is a proof by induction over the pages (`GotAll`). The same theorem for one page is a fact about
-states.
+For a client that reads a list page by page, say what one page is (`GotPage`), and define `GotAll` with `GotPages` of
+`Wandler/App/Pages.lean`. Then theorems about one page give theorems about all pages together: `GotPages.in_order` and `GotPages.has`
+for a list with keys in an order, which may also change, and `GotPages.of_growing` for a list that only grows at its end.
+
+`json_wellFormed [totalJson]` proves that a value of yours is a JSON text (`Wandler/Json/Automation.lean`).
 
 Try the theorems early. If one is false, the model or the sentence is wrong, and you have not spent time on Go proofs yet.
 
@@ -233,8 +235,7 @@ Then prove, still without Go:
 * what a page of a table is (`Stores.page`, from `Wandler/Kv/Pages.lean`). If the keys are numbers, use `Bytes.ofNat_lt_ofNat` in
   `Wandler/Kv/NumberKeys.lean`;
 * that the writes of each transaction lead to the next state (`Stores.transfer_done`);
-* for views, that the result is a function of the database (`look`, `Stores.look_unique`, `lookIn`): two states that one database
-  holds give the same answer. For this, the rows must be readable in one way only (`Transfer.Valid.row_injective`).
+* for the actions that only read, which result the model gives in a state (`look`), and that this is a step (`step_look`).
 
 ## Step 7: prove the handlers
 
@@ -256,41 +257,59 @@ Most proofs are only this. Write them from the top, with `sorry` at the end, and
 | Go | Rule |
 |---|---|
 | a call of your own function `f` | `wp_apply wp_f` |
-| `if`, `switch` | `wp_if_destruct`, or `cases` on a `Bool` and then `wp_auto` |
+| `if`, `switch` | `wp_if_destruct` for both cases, or `cases` on a `Bool` and then `wp_auto`. If only one case is possible, `wp_if`, or `wp_if h` with a proof of the condition or of its negation |
 | a `for` loop | say what holds before each turn (`ihave HI : …`), then `wp_for HI`; at the end of a turn `wp_for_post` |
-| `rows[i]` | `wp_load_slice_index` |
+| `rows[i]`, `rows[i].Key`, `rows[i].Value` | `kv.wp_rows_index`, `kv.wp_rows_key`, `kv.wp_rows_value`; for other slices `wp_load_slice_index` |
 | `append(s, x)`, `[]T{x, y}` | `wp_slice_append`, `wp_slice_literal` |
 | `json.Int`, `json.String`, `json.Array`, `json.Object` | `json.wp_Int` and so on, with `json.areMembers_cons` for the members |
 | `json.Body(r)`, `json.Respond(w, …)` | `json.wp_Body`, `json.wp_Respond` |
 | `wandler.Lookup`, `r.Query()` | `wandler.wp_Lookup`, `wp_Request_Query` |
 | `wandler.Cut`, `FormatUint`, `ParseUint` | `wp_Cut`, `wp_FormatUint`, `wp_ParseUint` |
-| `kv.BeginView()` | `kv.wp_BeginView`: the action of the request is taken here |
+| `kv.BeginView()` | `StoredApp.wp_BeginView`: the action of the request is taken here |
 | `v.Get`, `v.List`, `v.End` | `kv.wp_View_Get`, `kv.wp_View_List`, `kv.wp_View_End` |
-| `retry.Do(tries, f)` | `kv.retry.wp_Do`: the action is taken when the transaction commits |
-| `kv.Get`, `kv.GetForUpdate`, `kv.List`, `kv.Put` | `kv.wp_Get` and so on |
-| an answer that needs no action, such as 503 | `App.refuse`, with the step `unavailable` |
-| `m.Handle(…)` | `wandler.wp_Mux_Handle` |
+| `retry.Do(tries, f)` | `StoredApp.wp_Do`: the action is taken when the transaction commits |
+| `kv.Get`, `kv.GetForUpdate` | `StoredApp.wp_Get`, `StoredApp.wp_GetForUpdate` |
+| `kv.List`, `kv.Put` | `kv.wp_List`, `kv.wp_Put` |
+| an answer that needs nothing of the database | `StoredApp.take`, with a result that fits every state |
+| all calls `m.Handle(…)` of `New` | `wp_add_routes` |
 | `health.Serving()` | `wandler.wp_Health_Serving` |
 
-Three notions connect the code with the model:
+One structure connects the code with the model. It is all that the library has to know of an application which has its state in a
+database and answers each request after one action (`StoredApp`, `Wandler/App/Stored.lean`):
 
-* `(app accounts).remaining names requestId p` is what the request still has to do. It begins with the procedure of its route, and must
-  end with `.respond response`, where `response` is what the handler wrote.
-* `(app accounts).inDatabase names (Stores accounts)` says that the database always holds the state of the model. It can be used
-  any number of times.
-* `(app accounts).Commits (Stores accounts) txn action result` is what you prove of a transaction: wherever its reads are still right, the
-  model can take `action` with `result`, and `Stores` holds after its writes. This is an ordinary proposition. Its proof uses
-  step 6, `KvTxn.current_read` for what was read, and `KvTxn.apply_put` for what is written (`wp_move`).
+```lean
+abbrev stored (accounts : Accounts) : StoredApp where
+  app := app accounts
+  Stores := Stores accounts
+  response _ result := result.response
+  response_valid _ result := by cases result <;> exact Response.json_valid (by omega) (by omega)
+  unavailable := .unavailable
+  refuses _ _ := .unavailable
+```
+
+For an application `S` of this kind:
+
+* `S.Answers names package w action call` is the specification of a function that answers a request with `w`, after the action `action`.
+* `S.inDatabase names` says that the database always holds the state of the model. It can be used any number of times.
+* `S.left names requestId action` is what the request has still to do, and `S.acted names requestId action result` what is left when it has
+  acted: the response for `result`. The rules for `BeginView` and `Do` lead from the first to the second. If the database failed, the
+  result is `unavailable`. `stored_answer S action result` ends the proof when this response is written.
+* `S.Commits txn action result` is what you prove of a transaction: wherever its reads are still right, the model can take `action`
+  with `result`, and `Stores` holds after its writes. This is an ordinary proposition. Its proof uses step 6, `KvTxn.current_read` for
+  what was read, and `KvTxn.apply_put` for what is written (`wp_move`).
+
+If a request of yours takes several actions, or has a response that needs more than the action and the result, use the rules below
+`StoredApp`: `kv.wp_BeginView`, `kv.retry.wp_Do` and `App.refuse`. `Wandler/Examples/DocsDbProof.lean` does so.
 
 The order that worked for the ledger:
 
-1. the functions without the database (`LedgerRowsProof.lean`);
-2. `isServer`, which says what the fields of the server are, and `serverRoutes`;
-3. the reading handlers, each from `wp_BeginView_look`;
+1. the functions without the database (`LedgerRowsProof.lean`), after the line `package_initialization pkg_id.….NAME`, which proves the
+   initialization of your package from its imports;
+2. `isServer`, which says what the fields of the server are;
+3. the reading handlers, each with `StoredApp.wp_BeginView`;
 4. the function that builds the transaction (`wp_move`), and then the handler around `retry.Do` (`wp_transfer`);
-5. for each route, `serveX_does`; then `serverRoutes_do`, `wp_ServeHTTP`, `wp_New` and `isServer_isHandler`.
-
-Of the last group, only `serveX_does` and the list in `wp_New` depend on the application. Copy the rest.
+5. for each route, `serveX_does`, which begins with `wp_route`;
+6. `wp_New`, with the list of these theorems: `New` returns a handler that follows the model (`App.serves`).
 
 Check one file at a time. This takes seconds, a build of everything takes much longer:
 
@@ -303,12 +322,10 @@ lake build Wandler.Examples.LedgerProof      # needed before another file can im
 
 Copy `LedgerServer.lean` and change the names. It has
 
+* `package_initialization pkg_id.….cmd.NAME`;
 * a theorem for each trusted function;
-* `wp_main`, which follows `main` and uses `wp_Listen`, `wp_New`, `wp_fork` for `go`, and `wp_Serve`;
-* the initialization of the packages: `examples_NAME_initialize'` has one line for each import of your package, the last import
-  first, and the numbers `Hinit.2.2.1` count them;
-* `table` and `table_ok`, which name every package that the program uses, also those that other packages import;
-* `program` and `wp_program`.
+* `wp_main`, which follows `main` and uses `wp_Listen`, `wp_New`, `wp_fork` for `go`, and `App.wp_Serve`;
+* `program`, which is `goProgram initialize' main`: what Go runs.
 
 ## Step 9: connect to every execution
 
@@ -318,11 +335,11 @@ The machine, which is the definition of an execution, depends on what the progra
 |---|---|---|---|
 | no database | `Execution` | `App.adequacy`, or `App.adequacy_all` with `ServeAll` | `StockServer.lean` |
 | a database, one process with crashes | `DbCrashExecution` | `App.adequacy_database_crash` | `DocsDbServer.lean` |
-| a database, several processes with crashes | `DbNodesExecution` | `App.adequacy_database_nodes` | `LedgerNodes.lean` |
+| a database, several processes with crashes | `DbNodesExecution` | `StoredApp.nodes_serve`, `nodes_parts` and `nodes_safe`, or `App.adequacy_database_nodes` | `LedgerServer.lean` |
 | also other servers, settings, secrets or dates | `ServiceExecution` | those of `Wandler/Service/` | `ShopNodes.lean` |
 
-Copy `LedgerNodes.lean` and change the names. `nodes_adequate` takes `wp_program` and `Opens.stores`, and gives the history and that no
-thread panics.
+In `LedgerServer.lean`, `runs` says that one process follows the application (`StoredApp.IsRunBy`). It follows from `wp_main`. Then
+`nodes_serves` takes `runs` and `Opens.stores`, and gives the history that clients see. `nodes_safe` says that no thread panics.
 
 Then write `LedgerGuarantees.lean`: each theorem of step 5 again, for an `execution` and a database that `Opens`. Each proof is one
 line. Explain each theorem in words, and say at the top of the file what the theorems assume and what they do not say. Add the file to
@@ -341,6 +358,10 @@ WANDLER_MODEL=$PWD/.lake/build/bin/model go test -race ./examples/... ./cmd/...
 
 Then start the program and send it requests with `curl`. The theorems do not say that it answers.
 
+If it uses a database, run two processes on a real PostgreSQL too. The theorems trust the code in `kv/store`, and a test is the
+only check of it. `cmd/ledger/postgres_test.go` kills the processes and cuts their connections to the database while clients send
+requests, and checks the sentences of step 1 on the answers. `scripts/demo-ledger.sh` is a shorter version, for people to watch.
+
 In `README.md`, add the theorem to *Status*, the folders to *Layout*, and the trusted functions of `main.go` to the paragraphs under *Limits* that begin with “Trusted”. If
 the program has a build tag for a driver, add it to the line with `go vet -tags pgx` in `.github/workflows/ci.yml`. How to run
 several processes is in [operations.md](operations.md).
@@ -350,32 +371,33 @@ several processes is in [operations.md](operations.md).
 | Message | Often the reason |
 |---|---|
 | `wp_auto: no progress` right after `wp_apply` | `wp_apply` has already run on. Remove the `wp_auto` |
-| `wp_auto: no progress` before `return c`, where `c` is a Go constant | the constant is not unfolded: `unfold c`, then `wp_auto` |
-| `unfold: failed to unfold c` | the constant was unfolded already. Remove the line |
-| `wp_auto` stops at `if: #(decide …)` | say which it is: `rw [decide_true_of h]` or `rw [decide_false_of h]` |
+| `wp_auto: no progress` before `return c`, where `c` is a Go constant | import `Wandler/Proof/AppSteps.lean`, and `wp_auto` unfolds `c` |
+| `wp_auto` stops at `if: #(decide …)` | `wp_if`, or `wp_if h`, or `wp_if_destruct` |
+| `wp_if: give a proof of the condition …` | `word` and the hypotheses do not decide it. The message shows the condition |
+| `the initialization of an imported package is not proved here` | import the module that proves the initialization of that package, such as `Wandler/Proof/Json/Init.lean` |
 | `cannot apply … to any subexpression in evaluation position` | another call comes first, or the rule has another form than the code: see the table in step 2 |
 | `cannot frame x ↦* List.map (f ∘ g) …` | the same list in another form. Give the form that is needed with `rw [show … = … by …]` |
 | `isplit: … is not a separating conjunction` | `iframe` has already proved the other parts. Go on with the last one |
 | `did not find an occurrence of the pattern (ascii "accounts", …)` | the goal has the bytes of the string. Write `show` with the string, or prove the equation in a `have` with `rfl` |
 | `failed to unify` after you stored a struct or a string | fold it back: `rw [show … = … from rfl]` |
 | `Invalid pattern: Not enough arguments` | a variable in a pattern has the name of a definition |
-| `decide` or `rfl` fails for `Bytes.ofNat 100` | use `ofNat_step` and `digit_eq` in `Wandler/Proof/Render.lean` |
+| `decide` or `rfl` fails for `Bytes.ofNat 100` | `simp only [ofNat_literal]` (`Wandler/Proof/Digits.lean`), then `decide` |
 | a goal about `w64`, `sint.Z` or `uint.nat` | `word`, with all limits as hypotheses |
 
 ## How much work it is
 
-For the ledger, counted in lines:
+For the ledger, counted in lines. The second column is the first version, which was written before the library had `StoredApp`,
+`RouteTable`, `GotPages` and the commands for the packages:
 
-| Part | Lines |
-|---|---|
-| Go: handlers, tests, program | 422, 293, 138 |
-| the model, without proofs | 271 |
-| theorems for clients, with their explanations (`LedgerGuarantees.lean`) | 168 |
-| proofs about the model (`LedgerFacts.lean`, `LedgerHistory.lean`) | 937 |
-| proofs about the database (`LedgerStores.lean`) | 486 |
-| proofs about the handlers (`LedgerRowsProof.lean`, `LedgerProof.lean`) | 1863 |
-| `main` and the executions (`LedgerServer.lean`, `LedgerNodes.lean`) | 333 |
+| Part | Lines | Before |
+|---|---|---|
+| Go: handlers, tests, program | 413, 293, 138 | 422, 293, 138 |
+| the model, without proofs | 271 | 271 |
+| theorems for clients, with their explanations (`LedgerGuarantees.lean`) | 165 | 168 |
+| proofs about the model (`LedgerFacts.lean`, `LedgerHistory.lean`) | 882 | 937 |
+| proofs about the database (`LedgerStores.lean`) | 419 | 486 |
+| proofs about the handlers (`LedgerRowsProof.lean`, `LedgerProof.lean`) | 1550 | 1864 |
+| `main` and the executions (`LedgerServer.lean`) | 150 | 333 |
+| all of Lean | 3437 | 4059 |
 
-`LedgerServer.lean`, `LedgerNodes.lean` and the end of `LedgerProof.lean`, from `serverRoutes_do` on (118 lines), are those of
-`cmd/docsdb` with few changes: in the 117 lines for the initialization of the packages and `wp_program`, 19 lines of a diff remain after
-the names are replaced.
+Of `LedgerServer.lean` and `wp_New` only the names are those of the ledger.

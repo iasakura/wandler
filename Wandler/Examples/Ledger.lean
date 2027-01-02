@@ -232,7 +232,7 @@ def pageOf (request : Request) : Option Page := do
   if 1 ≤ limit then some ⟨after, limit⟩ else none
 
 /-- Act once, and answer with the result. -/
-def act (action : Action) : Procedure Action Result :=
+abbrev act (action : Action) : Procedure Action Result :=
   .perform action fun result => .respond result.response
 
 /-- The routes of the ledger, and what each does. -/

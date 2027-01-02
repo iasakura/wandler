@@ -8,10 +8,12 @@ transaction that fails takes no action, so the handler may try again.
 -/
 module
 
-public import Wandler.App.Mux
+public import Wandler.App.Stored
 public import Wandler.Examples.DocsDb
 public import Wandler.Examples.DocsProof
+public import Wandler.Proof.Init
 public import Wandler.Proof.Kv
+public import Wandler.Proof.Program
 public import Wandler.Proof.Retry
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.docsdb
 
@@ -34,11 +36,7 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.examples.docsdb.Assumptions]
 
-instance isPkgInit_inst : IsPkgInit (IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb :=
-  define_is_pkg_init iprop(True)
-instance get_isPkgInit_wf_inst :
-    GetIsPkgInitWf (IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb :=
-  build_get_is_pkg_init_wf
+package_initialization pkg_id.github_com.iasakura.wandler.examples.docsdb
 
 /-! ## What a `Server` is -/
 
@@ -47,27 +45,11 @@ variable (settings : Docs.DocSettings) (names : AppNames)
 /-- The application that the server follows: that of examples/docs. -/
 abbrev app : Wandler.App := Docs.docApp settings Docs.docProcedure
 
-/-- `f()` does not return. -/
-def isStop (f : GoFunc) : IProp GF :=
-  iprop(□ {{ True }} (App (Val #f) (Val #())) {{ RET #(); False }})
-
-instance isStop_persistent (f : GoFunc) : Persistent (isStop (GF := GF) f) := by
-  unfold isStop; infer_instance
-
-/-- The functions of the routes that `New` adds, with what they do in the model. -/
-def serverRoutes (s : Loc) : List (Route (GoFunc × RouteProcedure Docs.DocAction Docs.DocResult)) :=
-  let method (name : GoString) : GoFunc := methods (go.GoType.PointerType Server.ty) name #s
-  List.zipWith (fun f route => route.map (f, ·))
-    [method go!"serveLogin", method go!"serveLogout", method go!"serveRead", method go!"serveShare",
-      method go!"serveUnshare"]
-    Docs.docRoutes
-
 def isServer (s : Loc) : IProp GF :=
   iprop(∃ (server : Server),
     "#Hs" ∷ s ↦□ server ∗
     "#HnewToken" ∷ examples.docs.isTokenSource server.newToken' ∗
     "#Hstop" ∷ isStop server.stop' ∗
-    "#Hmux" ∷ wandler.isMux server.mux' ((serverRoutes (GF := GF) s).map (Route.map (·.1))) ∗
     "#Happ" ∷ (app settings).isApp names ∗
     "#Hdb" ∷ (app settings).inDatabase names (Docs.Stores settings))
 
@@ -818,122 +800,41 @@ theorem serveUnshare_does (s : Loc) :
     wp_apply wp_unshare $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
     iapply HΦ $$ Hanswer
 
-/-- Each function does what the model says of its route. -/
-theorem serverRoutes_do (s : Loc) :
-    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb -∗
-      isServer settings names s -∗
-      [∗list] route ∈ serverRoutes (GF := GF) s,
-        (app settings).does names route.handler.1 route.handler.2 := by
-  iintro #Hpkg #Hserver
-  unfold serverRoutes Docs.docRoutes
-  simp only [List.zipWith, Route.map]
-  iapply BigSepL.bigSepL_cons.2
-  isplitl []
-  · iapply serveLogin_does settings names s $$ Hpkg Hserver
-  iapply BigSepL.bigSepL_cons.2
-  isplitl []
-  · iapply serveLogout_does settings names s $$ Hpkg Hserver
-  iapply BigSepL.bigSepL_cons.2
-  isplitl []
-  · iapply serveRead_does settings names s $$ Hpkg Hserver
-  iapply BigSepL.bigSepL_cons.2
-  isplitl []
-  · iapply serveShare_does settings names s $$ Hpkg Hserver
-  iapply BigSepL.bigSepL_cons.2
-  isplitl []
-  · iapply serveUnshare_does settings names s $$ Hpkg Hserver
-  iapply BigSepL.bigSepL_nil.2
-  iempintro
-
-theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) :
-    ∀ requestId : ReqId,
-    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb ∗
-        isServer settings names s ∗ ownRequest r request ∗ ownWriter w .initial ∗
-        (app settings).remaining names requestId (Docs.docProcedure request) }}
-      (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"ServeHTTP")) (Val #w)) (Val #r))
-    {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
-        (app settings).remaining names requestId (.respond response) }} := by
-  intro requestId
-  wp_start as ⟨#Hserver, Hr, Hw, Hleft⟩
-  ihave #Hroutes := serverRoutes_do settings names s $$ Hpkg Hserver
-  unfold isServer
-  iNamed Hserver
-  ihave #Hhandler := (app settings).mux_isHandler names server.mux' (serverRoutes s) rfl
-    $$ Hmux Hroutes
-  iStructNamed Hs
-  wp_auto
-  unfold isHandler
-  rw [show (Contract.ofApp (GF := GF) (app settings) names).pre = fun requestId request =>
-      (app settings).remaining names requestId (Docs.docProcedure request) from rfl,
-    show (Contract.ofApp (GF := GF) (app settings) names).post = fun requestId _ response =>
-      (app settings).remaining names requestId (.respond response) from rfl]
-  wp_apply Hhandler $$ [$Hr $Hw $Hleft] as %response Hanswer
-  iapply HΦ $$ Hanswer
-
-/-- `New` makes a server for a database that holds the state of the model. -/
+/-- `New` makes a handler that follows the model, if the database holds its state. -/
 theorem wp_New (newToken stop : GoFunc) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb ∗
         examples.docs.isTokenSource newToken ∗ isStop stop ∗ (app settings).isApp names ∗
         (app settings).inDatabase names (Docs.Stores settings) }}
       (App (App (Val (@! New)) (Val #newToken)) (Val #stop))
-    {{ (s : Loc), RET #s; isServer settings names s }} := by
+    {{ (m : Loc), RET #m; (app settings).serves names m }} := by
   wp_start as ⟨#HnewToken, #Hstop, #Happ, #Hdb⟩
   wp_auto
   iapply wp_fupd
   wp_apply wandler.wp_NewMux as %m Hmux
   irename «$r0» => Hs
-  generalize «$r0_ptr» = server at *
-  wp_apply wandler.wp_Mux_Handle m _ go!"/login/{user}"
-    ⟨go!"POST", [.constant go!"login", .named go!"user"],
-      methods (go.GoType.PointerType Server.ty) go!"serveLogin" #server⟩
-    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
-  wp_apply wandler.wp_Mux_Handle m _ go!"/logout" ⟨go!"POST", [.constant go!"logout"],
-    methods (go.GoType.PointerType Server.ty) go!"serveLogout" #server⟩
-    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
-  wp_apply wandler.wp_Mux_Handle m _ go!"/docs/{doc}"
-    ⟨go!"GET", [.constant go!"docs", .named go!"doc"],
-      methods (go.GoType.PointerType Server.ty) go!"serveRead" #server⟩
-    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
-  wp_apply wandler.wp_Mux_Handle m _ go!"/share/{doc}"
-    ⟨go!"POST", [.constant go!"share", .named go!"doc"],
-      methods (go.GoType.PointerType Server.ty) go!"serveShare" #server⟩
-    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
-  wp_apply wandler.wp_Mux_Handle m _ go!"/unshare/{doc}"
-    ⟨go!"POST", [.constant go!"unshare", .named go!"doc"],
-      methods (go.GoType.PointerType Server.ty) go!"serveUnshare" #server⟩
-    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
-  have fold {routes : List (Route GoFunc)}
-      (h : routes = (serverRoutes (GF := GF) server).map (Route.map (·.1))) :
-      wandler.ownMux (GF := GF) m routes ⊢
-        wandler.ownMux m ((serverRoutes (GF := GF) server).map (Route.map (·.1))) := h ▸ .rfl
-  ihave Hmux : wandler.ownMux m ((serverRoutes (GF := GF) server).map (Route.map (·.1))) $$ [Hmux]
-  · iapply fold ?_ $$ Hmux
-    rfl
-  imod wandler.ownMux_isMux $$ Hmux with #Hmux
+  generalize «$r0_ptr» = s at *
   ipersist Hs
+  let method (name : GoString) : GoFunc := methods (go.GoType.PointerType Server.ty) name #s
+  let functions := [method go!"serveLogin", method go!"serveLogout", method go!"serveRead",
+    method go!"serveShare", method go!"serveUnshare"]
+  wp_add_routes m functions Docs.docRoutes
+  have does {f : GoFunc} {handler : RouteProcedure Docs.DocAction Docs.DocResult}
+      (h : ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb -∗
+        isServer settings names s -∗ (app settings).does names f handler) :
+      iprop(isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb ∗
+        isServer settings names s) ⊢ (app settings).does names f handler := by
+    iintro ⟨#Hpkg, #Hserver⟩
+    iapply h $$ Hpkg Hserver
+  imod (app settings).serves_of_routes names m functions Docs.docRoutes rfl _
+    (each_does [does (serveLogin_does settings names s), does (serveLogout_does settings names s),
+      does (serveRead_does settings names s), does (serveShare_does settings names s),
+      does (serveUnshare_does settings names s)]) $$ Hmux [] with #Hserves
+  · iframe Hpkg
+    unfold isServer
+    iexists _
+    iframe #
   imodintro
-  iapply HΦ
-  unfold isServer
-  iexists _
-  iframe #
-
-/-- The server is a handler for the contract of the model. -/
-theorem isServer_isHandler (s : Loc) :
-    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docsdb -∗
-      isServer settings names s -∗
-      isHandler (Docs.docContract settings Docs.docProcedure names).pre
-        (Docs.docContract settings Docs.docProcedure names).post
-        (interface.mk (go.PointerType Server.ty) #s) := by
-  iintro #Hpkg #Hserver
-  unfold isHandler
-  rw [show (Docs.docContract settings Docs.docProcedure names).pre = fun requestId request =>
-      (app settings).remaining names requestId (Docs.docProcedure request) from rfl,
-    show (Docs.docContract settings Docs.docProcedure names).post = fun requestId _ response =>
-      (app settings).remaining names requestId (.respond response) from rfl]
-  iintro !> %w %r %requestId %request %Φ !> ⟨Hr, Hw, Hleft⟩ HΦ
-  wp_apply wp_ServeHTTP settings names s w r request requestId $$ [$Hpkg $Hserver $Hr $Hw $Hleft]
-    as %response Hanswer
-  iapply HΦ $$ Hanswer
+  iapply HΦ $$ Hserves
 
 end proof
 
