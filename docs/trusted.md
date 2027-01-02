@@ -99,16 +99,17 @@ What is believed of the first three is that they return or wait, and change noth
 
 ## The functions of each main.go
 
-`cmd/ledger`, `cmd/booking`, `cmd/booktable`, `cmd/docsdb`, `cmd/relay` and `cmd/starter` have theirs in `kv/serve/serve.go`.
+`cmd/ledger`, `cmd/board`, `cmd/booking`, `cmd/booktable`, `cmd/docsdb`, `cmd/relay` and `cmd/starter` have theirs in `kv/serve/serve.go`, and `cmd/board` has one more.
 
 | Function | In the model | Programs |
 |---|---|---|
 | `random` | Any number. That it is hard to guess is in no theorem | `docs`, `docstls`, `docssnap`, `shop`, `shopv1`, `tickets` |
 | `fail` | It returns. In fact the process ends | All |
-| `halt` | It never returns and does nothing. In fact the process ends | `docssnap`, `shop`, `shopv1`, `ledger`, `booking`, `booktable`, `docsdb`, `relay`, `starter`, `counts` |
+| `halt` | It never returns and does nothing. In fact the process ends | `docssnap`, `shop`, `shopv1`, `ledger`, `board`, `booking`, `booktable`, `docsdb`, `relay`, `starter`, `counts` |
 | `waitForSignal`, `waitForBalancers`, `waitAnHour`, `waitAWhile`, `pause` | They return at any time | Those that stop when asked to, and those with jobs |
 | `connect` | Nothing. In fact it chooses the database, before the first transaction | `docssnap`, `shop`, `shopv1` |
-| `configure` | It returns any string. In fact it reads the flags, chooses the database, and returns the address | `ledger`, `booking`, `booktable`, `docsdb`, `relay`, `starter`, `counts` |
+| `configure` | It returns any string. In fact it reads the flags, chooses the database, and returns the address | `ledger`, `board`, `booking`, `booktable`, `docsdb`, `relay`, `starter`, `counts` |
+| `styleSheet` | It returns some string, the same each time. In fact it returns the file `style.css`, which `go:embed` has put into the program: goose does not know `go:embed` | `board` |
 
 A process that ends has done the start of what the model goes on to do. The theorems hold at every moment of an
 execution, so they hold of a process that ends in `fail` or `halt`.
@@ -129,7 +130,7 @@ execution, so they hold of a process that ends in `fail` or `halt`.
   than the RFC.
 * **That executions with answers exist.** Lean proves that the programs can start, with examples in
   `Wandler/Service/Machine.lean`, `Wandler/Kv/Nodes.lean` and `Wandler/Examples/ShopNodes.lean`, and that there are databases
-  to start with (`opens_example`). For the starter, the ledger, the bookings, the counts and the shop it proves, of a
+  to start with (`opens_example`). For the starter, the ledger, the bookings, the board, the counts and the shop it proves, of a
   history with answers that a client of the program saw, that the model allows it and that the hypotheses of the theorems
   about clients hold of it (`Wandler/Examples/…Example.lean`). For the relay it proves less: that each word of its
   theorems holds of such messages, and not that the model allows them together (`Wandler/Examples/RelayExample.lean`).
