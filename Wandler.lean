@@ -24,6 +24,7 @@ import Wandler.Http.VersionsRequest
 import Wandler.Http.VersionsTests
 import Wandler.Http.VersionsStreamTests
 import Wandler.Json.Agree
+import Wandler.Json.Automation
 import Wandler.Json.EncodeFacts
 import Wandler.Json.Http
 import Wandler.Json.Tests
@@ -97,7 +98,9 @@ import Wandler.Spec.Serve
 import Wandler.Spec.ServeAll
 import Wandler.Proof.Clock
 import Wandler.Proof.Dial
+import Wandler.Proof.Digits
 import Wandler.Proof.HttpClient
+import Wandler.Proof.AppSteps
 import Wandler.Proof.AskLine
 import Wandler.Proof.Mux
 import Wandler.Proof.Observe

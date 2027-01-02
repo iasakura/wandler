@@ -36,6 +36,7 @@ module
 
 public import Wandler.Examples.LedgerHistory
 public import Wandler.Examples.LedgerServer
+public import Wandler.Proof.Digits
 
 @[expose] public section
 
@@ -59,11 +60,7 @@ theorem opens_example : Opens [(ascii "alice", 100), (ascii "bob", 50)]
   account name := by
     have apart : ascii "alice" ≠ ascii "bob" := by decide
     have rows : accountRow 100 0 = ascii "100 0" ∧ accountRow 50 0 = ascii "50 0" := by
-      unfold accountRow
-      rw [ofNat_step 100 (by decide), ofNat_step (100 / 10) (by decide), ofNat_step 50 (by decide),
-        show 100 / 10 / 10 = 1 from rfl, show 100 / 10 % 10 = 0 from rfl, show 50 / 10 = 5 from rfl,
-        ← digit_eq 0 (by decide), ← digit_eq 1 (by decide), ← digit_eq 5 (by decide)]
-      decide
+      simp only [accountRow, ofNat_literal]; decide
     simp only [GMap.lookup_insert_eq_iff, Prod.mk.injEq, _root_.true_and, GMap.lookup_empty,
       List.lookup_cons, List.lookup_nil]
     by_cases isAlice : name = ascii "alice"

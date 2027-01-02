@@ -14,6 +14,7 @@ module
 
 public import Wandler.App.Pages
 public import Wandler.Examples.LedgerFacts
+public import Wandler.Json.Automation
 
 @[expose] public section
 
@@ -88,55 +89,21 @@ theorem IsName.utf8 {name : Bytes} (isName : IsName name) : Rfc3629.IsUtf8 name 
       byte.toNat < 0x80 := by decide +kernel
   exact decide_eq_true (small byte (isName.2.2 byte mem))
 
-theorem Transfer.toJson_wellFormed {transfer : Transfer} (valid : transfer.Valid) (depth : Nat) :
-    transfer.toJson.WellFormed (depth + 1) := by
-  refine .object ?_ ?_ (show [ascii "id", ascii "from", ascii "to", ascii "amount"].Nodup by decide)
-  · intro member mem
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with rfl | rfl | rfl | rfl
-    · exact .string valid.id.utf8
-    · exact .string valid.source.utf8
-    · exact .string valid.target.utf8
-    · exact Json.int_wellFormed _ _
-  · intro member mem
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with rfl | rfl | rfl | rfl <;> exact Rfc3629.isUtf8_of_ascii (by dsimp only; decide)
-
 theorem balanceJson_wellFormed (has : Int) (depth : Nat) :
     (balanceJson has).WellFormed (depth + 1) := by
-  refine .object ?_ ?_ (show [ascii "balance"].Nodup by decide) <;>
-    intro member mem <;> cases List.mem_singleton.1 mem
-  · exact Json.int_wellFormed _ _
-  · exact Rfc3629.isUtf8_of_ascii (by dsimp only; decide)
+  json_wellFormed [balanceJson]
 
 theorem totalJson_wellFormed (sum : Int) (depth : Nat) : (totalJson sum).WellFormed (depth + 1) := by
-  refine .object ?_ ?_ (show [ascii "total"].Nodup by decide) <;>
-    intro member mem <;> cases List.mem_singleton.1 mem
-  · exact Json.int_wellFormed _ _
-  · exact Rfc3629.isUtf8_of_ascii (by dsimp only; decide)
+  json_wellFormed [totalJson]
 
 theorem entriesJson_wellFormed (has : Int) {listed : List Entry}
     (valid : ∀ entry ∈ listed, entry.transfer.Valid) (depth : Nat) :
     (entriesJson has listed).WellFormed (depth + 4) := by
-  refine .object ?_ ?_ (show [ascii "balance", ascii "entries"].Nodup by decide)
-  · intro member mem
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with rfl | rfl
-    · exact Json.int_wellFormed _ _
-    refine .array fun element isElement => ?_
-    obtain ⟨entry, isListed, rfl⟩ := List.mem_map.1 isElement
-    refine .object ?_ ?_ (show [ascii "number", ascii "transfer"].Nodup by decide)
-    · intro member mem'
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at mem'
-      rcases mem' with rfl | rfl
-      · exact Json.int_wellFormed _ _
-      · exact Transfer.toJson_wellFormed (valid entry isListed) _
-    · intro member mem'
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at mem'
-      rcases mem' with rfl | rfl <;> exact Rfc3629.isUtf8_of_ascii (by dsimp only; decide)
-  · intro member mem
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at mem
-    rcases mem with rfl | rfl <;> exact Rfc3629.isUtf8_of_ascii (by dsimp only; decide)
+  have names (entry : Entry) (mem : entry ∈ listed) := (valid entry mem).id.utf8
+  have names' (entry : Entry) (mem : entry ∈ listed) := (valid entry mem).source.utf8
+  have names'' (entry : Entry) (mem : entry ∈ listed) := (valid entry mem).target.utf8
+  json_wellFormed [entriesJson, Entry.toJson, Transfer.toJson]
+  all_goals solve_by_elim
 
 theorem int_injective {n m : Int} (same : Json.int n = Json.int m) : n = m :=
   Option.some.inj ((Json.int?_int n).symm.trans ((congrArg Json.int? same).trans (Json.int?_int m)))
