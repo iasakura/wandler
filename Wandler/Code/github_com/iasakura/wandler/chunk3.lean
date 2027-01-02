@@ -1125,15 +1125,16 @@ noncomputable def hexDigits.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "digits") (Var "$r0")))))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- Read returns the next part of the body: at least one byte, and as much as has arrived, up to 64 KiB, or over
-    HTTP/2 up to Config.MaxWindow. It waits until something arrives. After the end of the body it returns "" and true.
+/-- Read returns the next part of the body: at least one byte, and over HTTP/1.1 as much as has arrived, up to
+    64 KiB. Over HTTP/2 it is the content of one DATA frame, up to 16 KiB, or of several small ones. Read waits until
+    something arrives. After the end of the body it returns "" and true.
 
     Read returns false if the rest of the body will not come: the client is gone, or nothing has come from it
     for too long, or what it has sent is not a body (RFC 9112), or is longer than Config.MaxBody. Then the
     handler should return. The server does not send its response: it answers 400 or 413 itself if the
     client is still there.
 
-    go: upload.go:60:18 -/
+    go: upload.go:61:18 -/
 noncomputable def Upload.Read.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "u"
   (Lam BAnon
@@ -1264,7 +1265,7 @@ noncomputable def Upload.Read.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- receive waits for more of the body. Each call gives the client the time Config.RequestSeconds.
 
-    go: upload.go:91:18 -/
+    go: upload.go:92:18 -/
 noncomputable def Upload.receive.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "u"
   (Lam BAnon
@@ -1320,7 +1321,7 @@ noncomputable def Upload.receive.impl [GooseExts] [GoGlobalContext] : val :=
 /-- drop drops what has arrived of the body and the handler has not read. It returns the state, which is
     needMore if the end of the body has not arrived.
 
-    go: upload.go:104:18 -/
+    go: upload.go:105:18 -/
 noncomputable def Upload.drop.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "u"
   (Lam BAnon
@@ -1382,7 +1383,7 @@ noncomputable def Upload.drop.impl [GooseExts] [GoGlobalContext] : val :=
     ServeUploads speaks HTTP/1.1 only, as Serve does. config.Log hears nothing of a request whose body
     did not arrive, unless the handler has answered it before.
 
-    go: upload.go:128:6 -/
+    go: upload.go:129:6 -/
 noncomputable def ServeUploads.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "h"
@@ -1445,7 +1446,7 @@ noncomputable def ServeUploads.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- serveUploadConn is serveConn for an UploadHandler.
 
-    go: upload.go:143:18 -/
+    go: upload.go:144:18 -/
 noncomputable def server.serveUploadConn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -1481,7 +1482,7 @@ noncomputable def server.serveUploadConn.impl [GooseExts] [GoGlobalContext] : va
 
 /-- serveUploadRequests is serveRequests for an UploadHandler.
 
-    go: upload.go:150:18 -/
+    go: upload.go:151:18 -/
 noncomputable def server.serveUploadRequests.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -1590,7 +1591,7 @@ noncomputable def server.serveUploadRequests.impl [GooseExts] [GoGlobalContext] 
 /-- serveUpload answers the request r, of which reader has read the head. It returns false if no other
     request may follow on c.
 
-    go: upload.go:178:18 -/
+    go: upload.go:179:18 -/
 noncomputable def server.serveUpload.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -1773,7 +1774,7 @@ noncomputable def server.serveUpload.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- respond sends the whole response of w to the request of e. It returns false if the client is gone.
 
-    go: upload.go:213:6 -/
+    go: upload.go:214:6 -/
 noncomputable def respond.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "number"
   (Lam "log"
@@ -1842,7 +1843,7 @@ noncomputable def respond.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- refuse answers what is not a request, or is too long, with the status verdict.
 
-    go: upload.go:221:6 -/
+    go: upload.go:222:6 -/
 noncomputable def refuse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "number"
   (Lam "log"
@@ -1911,7 +1912,7 @@ noncomputable def refuse.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- callUpload is callHandler for an UploadHandler.
 
-    go: upload.go:230:6 -/
+    go: upload.go:231:6 -/
 noncomputable def callUpload.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "h"
   (Lam "w"
@@ -1964,7 +1965,7 @@ noncomputable def callUpload.impl [GooseExts] [GoGlobalContext] : val :=
 /-- head reads the head of the next request, as next does. If the verdict is complete, it returns the
     request without its body.
 
-    go: upload.go:247:26 -/
+    go: upload.go:248:26 -/
 noncomputable def requestReader.head.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -2016,7 +2017,7 @@ noncomputable def requestReader.head.impl [GooseExts] [GoGlobalContext] : val :=
     verdict is needMore if more data must arrive first, and complete if this is the end of the body.
     Otherwise it refuses the request.
 
-    go: upload.go:260:26 -/
+    go: upload.go:261:26 -/
 noncomputable def requestReader.part.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -2086,7 +2087,7 @@ noncomputable def requestReader.part.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- cut takes the first n bytes out of buf.
 
-    go: upload.go:276:26 -/
+    go: upload.go:277:26 -/
 noncomputable def requestReader.cut.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam "n"
@@ -2116,7 +2117,7 @@ noncomputable def requestReader.cut.impl [GooseExts] [GoGlobalContext] : val :=
 /-- passes says whether data, which has just arrived, is the next part of the body as it is. Then the
     reader does not get it, and it is not copied.
 
-    go: upload.go:284:26 -/
+    go: upload.go:285:26 -/
 noncomputable def requestReader.passes.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam "data"
@@ -2155,7 +2156,7 @@ noncomputable def requestReader.passes.impl [GooseExts] [GoGlobalContext] : val 
 /-- end is called after the end of the body, before head reads the next request. maxBody is that of
     Config.
 
-    go: upload.go:295:26 -/
+    go: upload.go:296:26 -/
 noncomputable def requestReader.«end».impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam "maxBody"
@@ -2181,7 +2182,7 @@ noncomputable def requestReader.«end».impl [GooseExts] [GoGlobalContext] : val
 
 /-- chunkPart is part for a chunked body.
 
-    go: upload.go:304:26 -/
+    go: upload.go:305:26 -/
 noncomputable def requestReader.chunkPart.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -2244,7 +2245,7 @@ noncomputable def requestReader.chunkPart.impl [GooseExts] [GoGlobalContext] : v
 /-- dataPart is part for the data of a chunk. It drops the CRLF after the chunk together with its last byte.
     So size is not 0 before the CRLF has arrived.
 
-    go: upload.go:319:26 -/
+    go: upload.go:320:26 -/
 noncomputable def requestReader.dataPart.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
@@ -2350,7 +2351,7 @@ noncomputable def requestReader.dataPart.impl [GooseExts] [GoGlobalContext] : va
 /-- readTrailers reads the trailer fields of a chunked body, and the empty line after them. It checks
     the fields and drops them.
 
-    go: upload.go:345:26 -/
+    go: upload.go:346:26 -/
 noncomputable def requestReader.readTrailers.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "in"
   (Lam BAnon
