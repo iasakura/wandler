@@ -4,8 +4,8 @@ two tables, reads a booking in a row, and writes JSON. Each theorem `wp_f` says 
 the words of the model (`Wandler/Examples/Booking.lean`) and of its tables (`Wandler/Examples/BookTableStores.lean`).
 The handlers are in `Wandler/Examples/BookTableProof.lean`.
 
-A row is a slice of `rows.Value`. `wp_row_text` and `wp_row_number` are the rules for `row[i].Text` and
-`row[i].Number`.
+A row is a slice of `rows.Value`. `kv.rows.wp_row_text` and `kv.rows.wp_row_number` (`Wandler/Proof/RowsKit.lean`) are
+the rules for `row[i].Text` and `row[i].Number`.
 -/
 module
 
@@ -21,7 +21,7 @@ public import Wandler.Proof.Number
 public import Wandler.Proof.Program
 public import Wandler.Proof.Request
 public import Wandler.Proof.Retry
-public import Wandler.Proof.RowsKnown
+public import Wandler.Proof.RowsKit
 public import Wandler.Proof.Secret
 public import Wandler.Proof.Url
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.booktable
@@ -245,59 +245,6 @@ theorem wp_booking_value (b : Rooms.Booking) (fits : b.start < 2 ^ 63) (fits' : 
 
 /-! ## Rows -/
 
-/-- `row[column].Text` -/
-theorem wp_row_text (slice : GoSlice) (column : Nat) (row : Rows.Row) (dq : DFrac) (inside : column < row.length) :
-    {{ (slice ↦*{dq} row.map goValue : IProp GF) }}
-      (App (Val (GoInstruction (GoLoad go.string)))
-        (Val #(structFieldRef kv.rows.Value go!"Text"
-          (sliceIndexRef kv.rows.Value (sint.Z (W64 (column : Int))) slice))))
-    {{ RET #(BookTable.textAt row column : GoString); slice ↦*{dq} row.map goValue }} := by
-  iintro %Φ Hrow HΦ
-  ihave %rowLen := ownSlice_len $$ Hrow
-  simp only [List.length_map] at rowLen
-  have position : (sint.Z (W64 (column : Int))).toNat = column := by word
-  obtain ⟨value, isValue⟩ : ∃ value, row[column]? = some value := ⟨_, List.getElem?_eq_getElem inside⟩
-  have here : (row.map goValue)[(sint.Z (W64 (column : Int))).toNat]? = some (goValue value) := by
-    rw [position, List.getElem?_map, isValue]; rfl
-  icases ownSlice_elem_acc _ (goValue value) slice dq (row.map goValue) (by word) here $$ Hrow with ⟨Hvalue, Hrow⟩
-  have load := (kv.rows.Value.Value_access_load_Text (GF := GF)
-    (sliceIndexRef kv.rows.Value (sint.Z (W64 (column : Int))) slice) (goValue value) dq).access_strict
-  icases load $$ Hvalue with ⟨Hfield, Hvalue⟩
-  wp_apply IntoValTyped.wp_load (t := go.string) _ _ _ $$ Hfield as Hfield
-  rw [show (goValue value).Text' = BookTable.textAt row column by
-    unfold BookTable.textAt; rw [isValue]; cases value <;> rfl]
-  ihave Hrow := Hrow $$ [Hvalue Hfield]
-  · iapply Hvalue $$ Hfield
-  rw [list_set_lookup_self _ _ (goValue value) here]
-  iapply HΦ $$ Hrow
-
-/-- `row[column].Number` -/
-theorem wp_row_number (slice : GoSlice) (column : Nat) (row : Rows.Row) (dq : DFrac)
-    (inside : column < row.length) :
-    {{ (slice ↦*{dq} row.map goValue : IProp GF) }}
-      (App (Val (GoInstruction (GoLoad go.uint64)))
-        (Val #(structFieldRef kv.rows.Value go!"Number"
-          (sliceIndexRef kv.rows.Value (sint.Z (W64 (column : Int))) slice))))
-    {{ RET #(W64 (BookTable.numberAt row column : Int)); slice ↦*{dq} row.map goValue }} := by
-  iintro %Φ Hrow HΦ
-  ihave %rowLen := ownSlice_len $$ Hrow
-  simp only [List.length_map] at rowLen
-  have position : (sint.Z (W64 (column : Int))).toNat = column := by word
-  obtain ⟨value, isValue⟩ : ∃ value, row[column]? = some value := ⟨_, List.getElem?_eq_getElem inside⟩
-  have here : (row.map goValue)[(sint.Z (W64 (column : Int))).toNat]? = some (goValue value) := by
-    rw [position, List.getElem?_map, isValue]; rfl
-  icases ownSlice_elem_acc _ (goValue value) slice dq (row.map goValue) (by word) here $$ Hrow with ⟨Hvalue, Hrow⟩
-  have load := (kv.rows.Value.Value_access_load_Number (GF := GF)
-    (sliceIndexRef kv.rows.Value (sint.Z (W64 (column : Int))) slice) (goValue value) dq).access_strict
-  icases load $$ Hvalue with ⟨Hfield, Hvalue⟩
-  wp_apply IntoValTyped.wp_load (t := go.uint64) _ _ _ $$ Hfield as Hfield
-  rw [show (goValue value).Number' = W64 (BookTable.numberAt row column : Int) by
-    unfold BookTable.numberAt; rw [isValue]; cases value <;> rfl]
-  ihave Hrow := Hrow $$ [Hvalue Hfield]
-  · iapply Hvalue $$ Hfield
-  rw [list_set_lookup_self _ _ (goValue value) here]
-  iapply HΦ $$ Hrow
-
 /-- `bookingIn` is the booking that a row of one of the two tables has in its columns. -/
 theorem wp_bookingIn (slice : GoSlice) (row : Rows.Row) (dq : DFrac) (long : 6 ≤ row.length) :
     {{ (slice ↦*{dq} row.map goValue : IProp GF) }} (App (Val (@! bookingIn)) (Val #slice))
@@ -307,15 +254,15 @@ theorem wp_bookingIn (slice : GoSlice) (row : Rows.Row) (dq : DFrac) (long : 6 �
   ihave %rowLen := ownSlice_len $$ Hrow
   simp only [List.length_map] at rowLen
   rw [ite_eq_left (by word)]
-  wp_apply wp_row_text slice 2 row dq (by omega) $$ [$Hrow] as Hrow
+  wp_apply kv.rows.wp_row_text slice 2 row dq (by omega) $$ [$Hrow] as Hrow
   rw [ite_eq_left (by word)]
-  wp_apply wp_row_number slice 3 row dq (by omega) $$ [$Hrow] as Hrow
+  wp_apply kv.rows.wp_row_number slice 3 row dq (by omega) $$ [$Hrow] as Hrow
   rw [ite_eq_left (by word)]
-  wp_apply wp_row_number slice 4 row dq (by omega) $$ [$Hrow] as Hrow
+  wp_apply kv.rows.wp_row_number slice 4 row dq (by omega) $$ [$Hrow] as Hrow
   rw [ite_eq_left (by word)]
-  wp_apply wp_row_text slice 5 row dq (by omega) $$ [$Hrow] as Hrow
-  rw [show goBooking (BookTable.bookingIn row) = booking.mk (BookTable.textAt row 2)
-    (W64 (BookTable.numberAt row 3 : Int)) (W64 (BookTable.numberAt row 4 : Int)) (BookTable.textAt row 5) from rfl]
+  wp_apply kv.rows.wp_row_text slice 5 row dq (by omega) $$ [$Hrow] as Hrow
+  rw [show goBooking (BookTable.bookingIn row) = booking.mk (Rows.textAt row 2)
+    (W64 (Rows.numberAt row 3 : Int)) (W64 (Rows.numberAt row 4 : Int)) (Rows.textAt row 5) from rfl]
   iapply HΦ $$ Hrow
 
 theorem wp_bookingKey (room id : GoString) :
@@ -420,7 +367,7 @@ theorem wp_calendarRow (room : GoString) (b : Rooms.Booking) (length : b.start <
 
 /-- `isSame` compares the row of a booking that was made with the booking that is wanted. -/
 theorem wp_isSame (slice : GoSlice) (row : Rows.Row) (dq : DFrac) (wanted : Rooms.Made) (long : 7 ≤ row.length)
-    (small : BookTable.numberAt row 3 < 2 ^ 64 ∧ BookTable.numberAt row 4 < 2 ^ 64)
+    (small : Rows.numberAt row 3 < 2 ^ 64 ∧ Rows.numberAt row 4 < 2 ^ 64)
     (small' : wanted.booking.start < 2 ^ 64 ∧ wanted.booking.stop < 2 ^ 64) :
     {{ (slice ↦*{dq} row.map goValue : IProp GF) }}
       (App (App (App (Val (@! isSame)) (Val #slice)) (Val #(goBooking wanted.booking))) (Val #wanted.digest))
@@ -428,21 +375,21 @@ theorem wp_isSame (slice : GoSlice) (row : Rows.Row) (dq : DFrac) (wanted : Room
   wp_start as Hrow
   wp_auto
   wp_apply wp_bookingIn slice row dq (by omega) $$ [$Hrow] as Hrow
-  by_cases sameStart : BookTable.numberAt row 3 = wanted.booking.start
+  by_cases sameStart : Rows.numberAt row 3 = wanted.booking.start
   case neg =>
-    wp_if (fun same : W64 (BookTable.numberAt row 3 : Int) = W64 (wanted.booking.start : Int) =>
+    wp_if (fun same : W64 (Rows.numberAt row 3 : Int) = W64 (wanted.booking.start : Int) =>
       sameStart (by word))
     rw [decide_eq_false fun same : BookTable.IsSame row wanted => sameStart same.1]
     iapply HΦ $$ Hrow
-  wp_if (show W64 (BookTable.numberAt row 3 : Int) = W64 (wanted.booking.start : Int) by rw [sameStart])
-  by_cases sameStop : BookTable.numberAt row 4 = wanted.booking.stop
+  wp_if (show W64 (Rows.numberAt row 3 : Int) = W64 (wanted.booking.start : Int) by rw [sameStart])
+  by_cases sameStop : Rows.numberAt row 4 = wanted.booking.stop
   case neg =>
-    wp_if (fun same : W64 (BookTable.numberAt row 4 : Int) = W64 (wanted.booking.stop : Int) =>
+    wp_if (fun same : W64 (Rows.numberAt row 4 : Int) = W64 (wanted.booking.stop : Int) =>
       sameStop (by word))
     rw [decide_eq_false fun same : BookTable.IsSame row wanted => sameStop same.2.1]
     iapply HΦ $$ Hrow
-  wp_if (show W64 (BookTable.numberAt row 4 : Int) = W64 (wanted.booking.stop : Int) by rw [sameStop])
-  by_cases sameName : BookTable.textAt row 5 = wanted.booking.name
+  wp_if (show W64 (Rows.numberAt row 4 : Int) = W64 (wanted.booking.stop : Int) by rw [sameStop])
+  by_cases sameName : Rows.textAt row 5 = wanted.booking.name
   case neg =>
     wp_if sameName
     rw [decide_eq_false fun same : BookTable.IsSame row wanted => sameName same.2.2.1]
@@ -451,8 +398,8 @@ theorem wp_isSame (slice : GoSlice) (row : Rows.Row) (dq : DFrac) (wanted : Room
   ihave %rowLen := ownSlice_len $$ Hrow
   simp only [List.length_map] at rowLen
   rw [ite_eq_left (by word)]
-  wp_apply wp_row_text slice 6 row dq (by omega) $$ [$Hrow] as Hrow
-  rw [show decide (BookTable.IsSame row wanted) = decide (BookTable.textAt row 6 = wanted.digest) from
+  wp_apply kv.rows.wp_row_text slice 6 row dq (by omega) $$ [$Hrow] as Hrow
+  rw [show decide (BookTable.IsSame row wanted) = decide (Rows.textAt row 6 = wanted.digest) from
     decide_eq_decide.2 ⟨fun same => same.2.2.2, fun same => ⟨sameStart, sameStop, sameName, same⟩⟩]
   iapply HΦ $$ Hrow
 
@@ -481,8 +428,8 @@ theorem wp_isFree (tl : Loc) (slice : GoSlice) (next : List KvRow) (stop : w64) 
     wp_apply kv.rows.wp_Read tl BookTable.calendarTable kept $$ [$Htable] as %row Hrow
     have long := Rows.Table.rowOf_length BookTable.calendarTable_valid kept.1 kept.2
     wp_apply wp_bookingIn row _ _ (by rw [long]; decide) $$ [$Hrow] as Hrow
-    have small := BookTable.numberAt_lt (Rows.Table.rowOf_fits BookTable.calendarTable_valid kept.1 kept.2) 3
-    rw [show decide (uint.Z stop ≤ uint.Z (W64 (BookTable.numberAt
+    have small := Rows.numberAt_lt (Rows.Table.rowOf_fits BookTable.calendarTable_valid kept.1 kept.2) 3
+    rw [show decide (uint.Z stop ≤ uint.Z (W64 (Rows.numberAt
         (BookTable.calendarTable.rowOf kept.1 kept.2) 3 : Int))) = BookTable.isFreeOf (kept :: rest) (uint.nat stop)
       from decide_eq_decide.2 (by constructor <;> intro <;> word)]
     iapply HΦ
