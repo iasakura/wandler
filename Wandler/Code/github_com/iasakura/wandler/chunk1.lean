@@ -6019,8 +6019,8 @@ noncomputable def h2Link.receive.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))))
 
-/-- begin has the handler called for the request on st. Its header section has just arrived, and none of its
-    content.
+/-- begin has the handler called for the request on st. Its header section has just arrived. Content that has
+    arrived with it goes to the body.
 
     go: h2upload.go:60:18 -/
 noncomputable def h2Link.begin.impl [GooseExts] [GoGlobalContext] : val :=
@@ -6065,9 +6065,12 @@ noncomputable def h2Link.begin.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$r0" (App (Val (GoInstruction (GoAlloc h2Job.ty))) (Let "$v0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"id"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))))
   (Let "$v1" (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r")))) (Val #(go!"HEAD"))))
   (Let "$v2" (App (Val (GoInstruction (GoLoad LogEntry.ty))) (Var "entry"))
-  (Let "$v3" (App (Val (GoInstruction (GoAlloc h2Body.ty))) (Let "$v0" (App (Val (GoInstruction (GoLoad go.bool))) (Var "sized"))
-  (Let "$v1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "length"))
-  (App (Val (GoInstruction (CompositeLiteral h2Body.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"sized")) (ElementExpression go.bool (Var "$v0"))), (KeyedElement (some (KeyField go!"length")) (ElementExpression go.uint64 (Var "$v1")))])))))
+  (Let "$v3" (App (Val (GoInstruction (GoAlloc h2Body.ty))) (Let "$v0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"content"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))))
+  (Let "$v1" (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef h2Stream.ty go!"content"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0"))))
+  (Let "$v2" (App (Val (GoInstruction (GoLoad go.bool))) (Var "sized"))
+  (Let "$v3" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "length"))
+  (App (Val (GoInstruction (CompositeLiteral h2Body.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"content")) (ElementExpression (go.GoType.SliceType go.byte) (Var "$v0"))), (KeyedElement (some (KeyField go!"total")) (ElementExpression go.uint64 (Var "$v1"))), (KeyedElement (some (KeyField go!"sized")) (ElementExpression go.bool (Var "$v2"))), (KeyedElement (some (KeyField go!"length")) (ElementExpression go.uint64 (Var "$v3")))])))))))
   (App (Val (GoInstruction (CompositeLiteral h2Job.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"stream")) (ElementExpression go.uint64 (Var "$v0"))), (KeyedElement (some (KeyField go!"headOnly")) (ElementExpression go.bool (Var "$v1"))), (KeyedElement (some (KeyField go!"entry")) (ElementExpression LogEntry.ty (Var "$v2"))), (KeyedElement (some (KeyField go!"body")) (ElementExpression (go.GoType.PointerType h2Body.ty) (Var "$v3")))])))))))
   (Let "job" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Job.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType h2Job.ty)))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -6164,7 +6167,7 @@ noncomputable def h2Link.begin.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- receiveBody reads content, or the trailers, of a request that a handler has got. They go to body.
 
-    go: h2upload.go:85:18 -/
+    go: h2upload.go:86:18 -/
 noncomputable def h2Link.receiveBody.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "f"
@@ -6375,7 +6378,7 @@ noncomputable def h2Link.receiveBody.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- trailersVerdict says whether trailers end the request of body, as in receiveHeaders.
 
-    go: h2upload.go:131:6 -/
+    go: h2upload.go:132:6 -/
 noncomputable def trailersVerdict.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "endStream"
   (Lam "fields"
@@ -6429,7 +6432,7 @@ noncomputable def trailersVerdict.impl [GooseExts] [GoGlobalContext] : val :=
 /-- verdict is complete if what has arrived may be the whole content, and malformed if the client has said that
     there is more.
 
-    go: h2upload.go:146:18 -/
+    go: h2upload.go:147:18 -/
 noncomputable def h2Body.verdict.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Lam BAnon
@@ -6457,7 +6460,7 @@ noncomputable def h2Body.verdict.impl [GooseExts] [GoGlobalContext] : val :=
 /-- endBody ends the body: the whole content has arrived if verdict is complete. Otherwise the server answers
     with this status itself, and the handler gets no more of the body.
 
-    go: h2upload.go:155:18 -/
+    go: h2upload.go:156:18 -/
 noncomputable def h2Link.endBody.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "st"
@@ -6504,7 +6507,7 @@ noncomputable def h2Link.endBody.impl [GooseExts] [GoGlobalContext] : val :=
 /-- takeBack takes the request on st from its handler, so that the server can refuse it, or reset the stream.
     Read returns false from then on, and the response of the handler is not sent.
 
-    go: h2upload.go:167:18 -/
+    go: h2upload.go:168:18 -/
 noncomputable def h2Link.takeBack.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "st"
@@ -6536,7 +6539,7 @@ noncomputable def h2Link.takeBack.impl [GooseExts] [GoGlobalContext] : val :=
 /-- giveBack lets the client send as much again on st as the handler has taken out of body, if that is enough for a
     frame.
 
-    go: h2upload.go:177:18 -/
+    go: h2upload.go:178:18 -/
 noncomputable def h2Link.giveBack.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "st"
@@ -6581,7 +6584,7 @@ noncomputable def h2Link.giveBack.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readHTTP2 is Read for a request that came over HTTP/2.
 
-    go: h2upload.go:188:18 -/
+    go: h2upload.go:189:18 -/
 noncomputable def Upload.readHTTP2.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "u"
   (Lam BAnon
@@ -6664,7 +6667,7 @@ noncomputable def Upload.readHTTP2.impl [GooseExts] [GoGlobalContext] : val :=
     needMore. Otherwise it returns the state at the end of the content: complete, or cutOff if the rest will not
     come, or does not come within seconds.
 
-    go: h2upload.go:207:18 -/
+    go: h2upload.go:208:18 -/
 noncomputable def h2Link.takeBody.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "job"

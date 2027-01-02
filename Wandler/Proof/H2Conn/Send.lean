@@ -1108,10 +1108,10 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) [Fractional R] (total : Qp) (h : 
         ownSerial config C W c p streams receiving octets heard (front ++ kept :: back) ∗
         st ↦ v ∗ v.fields' ↦* fields.map Wandler.Field.toHpack ∗ v.content' ↦* content ∗
         C.arrival (H2.arrivedEvent (tcpConn GF c)
-          (kept.stream, H2.readRequest config.words fields content)) ∗ ownJobs R total jobs }}
+          (kept.stream, H2.readRequest config.words fields content)) ∗ ownJobs W.body R total jobs }}
       (App (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"answer")) (Val #st))
         (Val #l)) (Val #(interface.ok h)))
-    {{ (ok : Bool), RET #ok; ownJobs R total jobs ∗
+    {{ (ok : Bool), RET #ok; ownJobs W.body R total jobs ∗
         if ok then ∃ kept,
           ownSerial config C W c p streams receiving octets heard (front ++ kept :: back) ∗
           ownKept config C c heard st kept
@@ -1161,10 +1161,14 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) [Fractional R] (total : Qp) (h : 
     generalize «$r0_ptr» = job at *
     iStructNamed Hjob
     rw [show go!"HEAD" = ascii "HEAD" by decide]
-    imod ownJobs_hand R total jobs job v.id' (decide (r.method = ascii "HEAD")) r
-      $$ Hrunning stream headOnly [entry]
+    rw [show C.arrival (H2.arrivedEvent (tcpConn GF c) (kept.stream, .ok r)) =
+      C.pre ⟨tcpConn GF c, kept.stream⟩ r from rfl]
+    icases W.whole ⟨tcpConn GF c, kept.stream⟩ r $$ Hgiven with ⟨Hgiven, #Hbody⟩
+    imod ownJobs_hand W.body R total jobs job v.id' (decide (r.method = ascii "HEAD")) r
+      $$ Hrunning stream headOnly [entry] [body]
       with ⟨%share, %running, #HisJob, #Hhanded, Hturn, Hturn', Hlent, Hrunning, Hclose⟩
     · iexists _; iexact entry
+    · iexists _; iframe body Hbody
     wp_apply wp_mapInsert $$ Hrunning with Hrunning
     ihave Hrunning := Hclose $$ Hrunning
     have isStream : uint.nat v.id' = kept.stream := by
@@ -1176,8 +1180,7 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) [Fractional R] (total : Qp) (h : 
         · unfold ownRequest
           iexists reqFields, _
           iframe
-        · rw [isStream, show C.pre ⟨tcpConn GF c, kept.stream⟩ r =
-            C.arrival (H2.arrivedEvent (tcpConn GF c) (kept.stream, .ok r)) from rfl]
+        · rw [isStream]
           iexact Hgiven
       itrivial
     iapply HΦ $$ %true

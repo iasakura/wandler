@@ -70,21 +70,22 @@ variable (R : Qp → IProp GF) (total : Qp)
 
 /-- What the handlers in `Flush` need beside the connection: whether the server still reads, and the
 count of the time. The proofs do not need their values: they are about what `Flush` does when it
-returns, and not about when it does. -/
-def ownWaits (l : Loc) : IProp GF :=
+returns, and not about when it does. `held` is what the lock protects beside that (`Http2Conn.held`). -/
+def ownWaits (held : IProp GF) (l : Loc) : IProp GF :=
   iprop(∃ (deaf ticking : Bool) (waiting ticks : w64),
     "Hdeaf" ∷ structFieldRef h2Link go!"deaf" l ↦ deaf ∗
     "Hwaiting" ∷ structFieldRef h2Link go!"waiting" l ↦ waiting ∗
     "Hticking" ∷ structFieldRef h2Link go!"ticking" l ↦ ticking ∗
-    "Hticks" ∷ structFieldRef h2Link go!"ticks" l ↦ ticks)
+    "Hticks" ∷ structFieldRef h2Link go!"ticks" l ↦ ticks ∗
+    "Hheld" ∷ held)
 
 /-- What `mu` protects: whether the connection is dead, the jobs, and the connection if it is not
 dead. When the goroutine that reads has ended, it has left `ownReading`, and no job. -/
 def linkInv (l p reader jobs : Loc) (maxBlock : Nat) : IProp GF :=
   iprop(∃ dead : Bool,
     "Hdead" ∷ structFieldRef h2Link go!"dead" l ↦ dead ∗
-    "Hwaits" ∷ ownWaits l ∗
-    "Hstate" ∷ ((ownJobs R total jobs ∗
+    "Hwaits" ∷ ownWaits W.held l ∗
+    "Hstate" ∷ ((ownJobs W.body R total jobs ∗
         if dead then True else ownAlive config C W c p reader maxBlock) ∨
       (⌜dead = true⌝ ∗ jobs ↦$ (∅ : GMap Loc Bool) ∗ ownReading)))
 

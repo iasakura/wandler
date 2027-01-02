@@ -503,7 +503,8 @@ theorem wp_h2Link_tick (mu : internal.sync.LockNames) (l s conn p reader jobs en
   by_cases some : uint.Z (W64 0) < uint.Z waiting
   · rw [decide_true_of some, loop_true]
     wp_auto
-    wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked Hdead Hstate Hdeaf Hwaiting Hticking Hticks]
+    wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked Hdead Hstate Hdeaf Hwaiting Hticking Hticks
+      Hheld]
     · inext
       unfold linkInv
       iexists dead
@@ -517,7 +518,8 @@ theorem wp_h2Link_tick (mu : internal.sync.LockNames) (l s conn p reader jobs en
     iunfold linkInv at Hinside
     icases Hinside with ⟨%dead', Hdead, Hwaits, Hstate⟩
     iunfold ownWaits at Hwaits
-    icases Hwaits with ⟨%deaf', %ticking', %waiting', %ticks', Hdeaf, Hwaiting, Hticking, Hticks⟩
+    icases Hwaits with
+      ⟨%deaf', %ticking', %waiting', %ticks', Hdeaf, Hwaiting, Hticking, Hticks, Hheld⟩
     wp_auto
     wp_apply sync.Cond.wp_Broadcast $$ HisMoved
     wp_for_post
@@ -532,7 +534,8 @@ theorem wp_h2Link_tick (mu : internal.sync.LockNames) (l s conn p reader jobs en
     iframe
   · rw [decide_false_of some, loop_false]
     wp_auto
-    wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked Hdead Hstate Hdeaf Hwaiting Hticking Hticks]
+    wp_apply sync.Mutex.wp_Unlock $$ [$Hmu $Hlocked Hdead Hstate Hdeaf Hwaiting Hticking Hticks
+      Hheld]
     · inext
       unfold linkInv
       iexists dead
@@ -584,7 +587,7 @@ theorem wp_h2Link_wait (mu : internal.sync.LockNames) (l s conn p reader jobs en
   · iPkgInit
   wp_apply sync.Cond.wp_Wait moved _
     iprop(sync.ownMutex mu _ ∗ linkInv config C W c R total l p reader jobs maxBlock)
-    $$ [$HisMoved $Hlocker $Hlocked Hdead Hstate Hdeaf Hwaiting Hticking Hticks]
+    $$ [$HisMoved $Hlocker $Hlocked Hdead Hstate Hdeaf Hwaiting Hticking Hticks Hheld]
     as ⟨Hlocked, Hinside⟩
   · unfold linkInv
     iexists dead
@@ -595,7 +598,8 @@ theorem wp_h2Link_wait (mu : internal.sync.LockNames) (l s conn p reader jobs en
   iunfold linkInv at Hinside
   icases Hinside with ⟨%dead', Hdead, Hwaits, Hstate⟩
   iunfold ownWaits at Hwaits
-  icases Hwaits with ⟨%deaf', %ticking', %waiting', %ticks', Hdeaf, Hwaiting, Hticking, Hticks⟩
+  icases Hwaits with
+    ⟨%deaf', %ticking', %waiting', %ticks', Hdeaf, Hwaiting, Hticking, Hticks, Hheld⟩
   wp_auto
   iapply HΦ
   iframe Hlocked
@@ -891,12 +895,12 @@ theorem wp_h2Link_drain (mu : internal.sync.LockNames) (l s conn p reader jobs e
   iunfold linkInv at Hinside
   icases Hinside with ⟨%dead₀, Hdead, Hwaits, Hstate⟩
   iunfold ownWaits at Hwaits
-  icases Hwaits with ⟨%deaf, %ticking, %waiting, %ticks, Hdeaf, Hwaiting, Hticking, Hticks⟩
+  icases Hwaits with ⟨%deaf, %ticking, %waiting, %ticks, Hdeaf, Hwaiting, Hticking, Hticks, Hheld⟩
   wp_auto
   ihave HI : (∃ left since : w64, "left" ∷ left_ptr ↦ left ∗ "since" ∷ since_ptr ↦ since ∗
       "Hlocked" ∷ sync.ownMutex mu (structFieldRef h2Link go!"mu" l) ∗
       "Hinside" ∷ linkInv config C W c R total l p reader jobs maxBlock : IProp GF)
-      $$ [left since Hlocked Hdead Hstate Hdeaf Hwaiting Hticking Hticks]
+      $$ [left since Hlocked Hdead Hstate Hdeaf Hwaiting Hticking Hticks Hheld]
   · iexists _, _
     iframe left since Hlocked
     unfold linkInv
@@ -1036,7 +1040,7 @@ theorem wp_h2Link_drain (mu : internal.sync.LockNames) (l s conn p reader jobs e
   rw [decide_false_of gone]
   wp_auto
   iunfold ownWaits at Hwaits
-  icases Hwaits with ⟨%deaf, %ticking, %waiting, %ticks, Hdeaf, Hwaiting, Hticking, Hticks⟩
+  icases Hwaits with ⟨%deaf, %ticking, %waiting, %ticks, Hdeaf, Hwaiting, Hticking, Hticks, Hheld⟩
   wp_apply wp_string_len as -
   generalize isNew : (!decide (W64 (v.rest'.length : Int) = left)) = new
   wp_join iprop(∃ left since : w64, "left" ∷ left_ptr ↦ left ∗ "since" ∷ since_ptr ↦ since ∗
@@ -1082,7 +1086,7 @@ theorem wp_h2Link_drain (mu : internal.sync.LockNames) (l s conn p reader jobs e
     · unfold linkInv
       iexists dead
       iframe Hdead
-      isplitl [Hdeaf Hwaiting Hticking Hticks]
+      isplitl [Hdeaf Hwaiting Hticking Hticks Hheld]
       · unfold ownWaits
         iexists deaf, ticking, waiting, ticks
         iframe
@@ -1093,11 +1097,11 @@ theorem wp_h2Link_drain (mu : internal.sync.LockNames) (l s conn p reader jobs e
     wp_auto
     wp_apply wp_h2Link_wait config C W c R total mu l s conn p reader jobs ended maxBlock
       $$ [$Hlink $Hlocked Hdead Hjobs Hserial Hst Hmessage Hothers Hreader Hdeaf Hwaiting Hticking
-        Hticks] as ⟨Hlocked, Hinside⟩
+        Hticks Hheld] as ⟨Hlocked, Hinside⟩
     · unfold linkInv
       iexists false
       iframe Hdead
-      isplitl [Hdeaf Hwaiting Hticking Hticks]
+      isplitl [Hdeaf Hwaiting Hticking Hticks Hheld]
       · unfold ownWaits
         iexists deaf, ticking, waiting, ticks
         iframe
@@ -1151,7 +1155,7 @@ theorem wp_h2Link_flush (mu : internal.sync.LockNames) (l s conn p reader jobs e
   ihave Hstate : ((if dead then True else ownAlive config C W c p reader maxBlock) ∗
       (∀ dead' : Bool, ⌜dead = true → dead' = true⌝ -∗
         (if dead' then True else ownAlive config C W c p reader maxBlock) -∗
-        ((ownJobs R total jobs ∗
+        ((ownJobs W.body R total jobs ∗
             if dead' then True else ownAlive config C W c p reader maxBlock) ∨
           (⌜dead' = true⌝ ∗ jobs ↦$ (∅ : GMap Loc Bool) ∗ ownReading))) : IProp GF) $$ [Hstate]
   · icases Hstate with (⟨Hjobs, Halive⟩ | ⟨%isDead, Hjobs, Hreading⟩)

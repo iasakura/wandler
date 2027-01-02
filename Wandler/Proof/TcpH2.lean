@@ -38,9 +38,21 @@ structure Http2Conn (limits : Limits) (hpack : H2.Compression) (C : PartsContrac
   inv : IProp GF
   own : Conn → H2.Reading hpack.Table → Bytes → List (Nat × Except Refusal Wandler.Request) → IProp GF
   persistent : Persistent inv
-  /-- By what the server has heard, the next step may be about the request on this stream as in a server
-  whose handlers are called when the request is complete. -/
-  Clear : List (Nat × Except Refusal Wandler.Request) → Nat → Prop
+  /-- By what the server has read and heard, the next step may be about the request on this stream as in a
+  server whose handlers are called when the request is complete. -/
+  Clear : H2.Reading hpack.Table → List (Nat × Except Refusal Wandler.Request) → Nat → Prop
+  /-- A write that shows nothing of a response does not change that. -/
+  clearServer : ∀ {seen : H2.Reading hpack.Table} {out : Bytes} {server : H2.ServerSide hpack.Table}
+    {heard : List (Nat × Except Refusal Wandler.Request)} {stream : Nat},
+    H2.MaySendAll hpack seen.state out server [] → Clear seen heard stream →
+      Clear (seen.withServer server) heard stream
+  /-- What the lock of the connection protects beside the connection, also when the connection is dead. -/
+  held : IProp GF
+  /-- What is known of the field `body` of an `h2Job`, by the request that its handler answers. -/
+  body : Wandler.Request → Loc → IProp GF
+  bodyPersistent : ∀ request at', Persistent (body request at')
+  /-- A request that has arrived is whole, and its handler does not wait for its body. -/
+  whole : ∀ i request, C.pre i request ⊢ C.pre i request ∗ body request null
   /-- `wp_http2Read` -/
   read : ∀ (c max : w64) (seen : H2.Reading hpack.Table) (octets : Bytes)
       (heard : List (Nat × Except Refusal Wandler.Request)) (Φ : val → IProp GF),
@@ -55,7 +67,7 @@ structure Http2Conn (limits : Limits) (hpack : H2.Compression) (C : PartsContrac
     H2.MaySendAll hpack seen.state out server parts → ∀ answer : Option H2.Answer,
     H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer →
     H2.Late octets heard seen.state.server.responses answer → ∀ Φ : val → IProp GF,
-    ⊢ inv -∗ own (tcpConn GF c) seen octets heard -∗ C.owes (tcpConn GF c) answer -∗
+    ⊢ inv -∗ own (tcpConn GF c) seen octets heard -∗ C.owes (tcpConn GF c) answer -∗ £ 2 -∗
       ((own (tcpConn GF c) (seen.withServer server) octets heard -∗
           C.owesAfter (tcpConn GF c) parts answer -∗ Φ #true) ∧ Φ #false) -∗
       WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(out : GoString)))) {{ Φ }}
@@ -67,22 +79,32 @@ structure Http2Conn (limits : Limits) (hpack : H2.Compression) (C : PartsContrac
     seen.afterStep limits hpack octets (H2.nextStep maxBlock seen.receiving octets) =
       some (next, rest, arrived) →
     (∀ stream, (H2.nextStep maxBlock seen.receiving octets).fills = some stream →
-      Clear heard stream) →
+      Clear seen heard stream) →
     own c seen octets heard ⊢
       own c next rest (arrived.toList ++ (H2.nextStep maxBlock seen.receiving octets).still heard) ∗
       [∗list] _k ↦ request ∈ arrived.toList, C.arrival (H2.arrivedEvent c request)
 
-attribute [instance] Http2Conn.persistent
+attribute [instance] Http2Conn.persistent Http2Conn.bodyPersistent
 
 /-- For `Serve` and `ServeAll`. -/
 def Http2Conn.ofAll (unique : hpack.Unique) (γ : GName) : Http2Conn limits hpack C where
   inv := httpInvAllAt limits hpack γ C
   own := ownHttp2 limits hpack C γ
   persistent := inferInstance
-  Clear _ _ := True
+  Clear _ _ _ := True
+  clearServer _ _ := trivial
+  held := iprop(True)
+  body _ at' := iprop(⌜at' = null⌝)
+  bodyPersistent _ _ := inferInstance
+  whole _ _ := by
+    iintro Hpre
+    iframe Hpre
+    ipureintro; rfl
   read := wp_http2Read limits hpack C γ
-  write c seen octets heard out server parts maySend answer answers _ Φ :=
-    wp_http2Write limits hpack C γ unique c seen octets heard out server parts maySend answer answers Φ
+  write c seen octets heard out server parts maySend answer answers _ Φ := by
+    iintro #Hinv Hc Howed - HΦ
+    iapply wp_http2Write limits hpack C γ unique c seen octets heard out server parts maySend answer
+      answers Φ $$ Hinv Hc Howed HΦ
   step c seen next octets rest heard arrived maxBlock step _ := by
     iintro Hc
     icases http2_step limits hpack C γ c seen next octets rest heard arrived maxBlock step $$ Hc
@@ -98,6 +120,9 @@ theorem Http2Conn.ofAll_inv (unique : hpack.Unique) (γ : GName) :
 
 theorem Http2Conn.ofAll_own (unique : hpack.Unique) (γ : GName) :
     (Http2Conn.ofAll limits hpack C unique γ).own = ownHttp2 limits hpack C γ := rfl
+
+theorem Http2Conn.ofAll_held (unique : hpack.Unique) (γ : GName) :
+    (Http2Conn.ofAll limits hpack C unique γ).held = iprop(True) := rfl
 
 variable (W : Http2Conn limits hpack C)
 
@@ -139,9 +164,16 @@ theorem wp_Write_http2 (c : w64) (seen : H2.Reading hpack.Table)
           W.own (tcpConn GF c) (seen.withServer server) octets heard ∗
             C.owesAfter (tcpConn GF c) parts answer
         else True }} := by
-  wp_start as ⟨#Hinv, Hc, Howed⟩
+  wp_start_folded as ⟨#Hinv, Hc, Howed⟩
+  wp_func_call
+  wp_call_core
+  wp_pure_lc Hlc1
+  wp_pure_lc Hlc2
+  wp_pures
+  ihave Hlc : (£ 2 : IProp GF) $$ [Hlc1 Hlc2]
+  · iapply lc_succ.2; iframe
   iapply W.write c seen octets heard out server parts maySend answer
-    answers late Φ $$ Hinv Hc Howed
+    answers late Φ $$ Hinv Hc Howed Hlc
   isplit
   · iintro Hc Howed
     iapply HΦ $$ %true
@@ -169,9 +201,16 @@ theorem wp_WriteParts_http2 (c : w64) (seen : H2.Reading hpack.Table)
           W.own (tcpConn GF c) (seen.withServer server) octets heard ∗
             C.owesAfter (tcpConn GF c) parts answer
         else True }} := by
-  wp_start as ⟨#Hinv, Hc, Howed⟩
+  wp_start_folded as ⟨#Hinv, Hc, Howed⟩
+  wp_func_call
+  wp_call_core
+  wp_pure_lc Hlc1
+  wp_pure_lc Hlc2
+  wp_pures
+  ihave Hlc : (£ 2 : IProp GF) $$ [Hlc1 Hlc2]
+  · iapply lc_succ.2; iframe
   iapply W.write c seen octets heard (head ++ body ++ tail) server parts
-    maySend answer answers late Φ $$ Hinv Hc Howed
+    maySend answer answers late Φ $$ Hinv Hc Howed Hlc
   isplit
   · iintro Hc Howed
     iapply HΦ $$ %true
@@ -196,7 +235,7 @@ theorem http2_piece (c : Conn) {seen : H2.Reading hpack.Table} {octets rest : By
     {client : H2.ClientSide hpack.Table}
     {arrived : Option (Nat × Except Refusal Wandler.Request)}
     (receives : H2.receive limits hpack seen.state piece = .next client arrived)
-    (clear : ∀ stream, (H2.Step.piece piece rest).fills = some stream → W.Clear heard stream) :
+    (clear : ∀ stream, (H2.Step.piece piece rest).fills = some stream → W.Clear seen heard stream) :
     W.own c seen octets heard ⊢
       W.own c (seen.withClient client) rest
           (arrived.toList ++ (H2.Step.piece piece rest).still heard) ∗

@@ -55,8 +55,8 @@ func (l *h2Link) receive(f h2.Frame, h Handler) bool {
 	return true
 }
 
-// begin has the handler called for the request on st. Its header section has just arrived, and none of its
-// content.
+// begin has the handler called for the request on st. Its header section has just arrived. Content that has
+// arrived with it goes to the body.
 func (l *h2Link) begin(st *h2Stream) bool {
 	p := l.conn
 	verdict, r, sized, length := h2Head(st.fields, p.maxBody)
@@ -70,7 +70,8 @@ func (l *h2Link) begin(st *h2Stream) bool {
 	}
 	r.RemoteAddr = p.addr
 	entry := startEntry(p.log.log, r.Method, r.Target, r.Proto)
-	job := &h2Job{stream: st.id, headOnly: r.Method == "HEAD", entry: entry, body: &h2Body{sized: sized, length: length}}
+	job := &h2Job{stream: st.id, headOnly: r.Method == "HEAD", entry: entry,
+		body: &h2Body{content: st.content, total: uint64(len(st.content)), sized: sized, length: length}}
 	st.progress = handling
 	st.fields = nil
 	st.content = nil

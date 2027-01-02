@@ -94,7 +94,7 @@ theorem ownSerial_still {p : Loc} {v : h2Conn} {streams : GoSlice}
     (receives : H2.receive config.words H2.hpack seen.state piece = .next client arrived)
     {after : H2.Serial H2.hpack.Table} (keeps : Keeps config c v streams after)
     (agrees : after.Agrees { seen.state with client })
-    (clear : ∀ stream, (H2.Step.piece piece rest).fills = some stream → W.Clear heard stream) :
+    (clear : ∀ stream, (H2.Step.piece piece rest).fills = some stream → W.Clear seen heard stream) :
     W.own (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
         hpack.ownDecoder v.decoder' after.decoder ∗ ownNotes v.dates' v.log' v.moved' ⊢
       ownSerial config C W c p streams none rest
@@ -118,7 +118,7 @@ theorem ownSerial_piece {p : Loc} {v : h2Conn} {streams : GoSlice}
     (receives : H2.receive config.words H2.hpack seen.state piece = .next client arrived)
     {after : H2.Serial H2.hpack.Table} (keeps : Keeps config c v streams after)
     (agrees : after.Agrees { seen.state with client })
-    (clear : ∀ stream, (H2.Step.piece piece rest).fills = some stream → W.Clear heard stream := by
+    (clear : ∀ stream, (H2.Step.piece piece rest).fills = some stream → W.Clear seen heard stream := by
       intro _ is; cases is)
     (whole : (H2.Step.piece piece rest).cuts = none := by rfl) :
     W.own (tcpConn GF c) seen octets heard ∗ p ↦ v ∗

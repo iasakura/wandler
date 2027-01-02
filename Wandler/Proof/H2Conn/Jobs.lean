@@ -108,6 +108,18 @@ instance isJob_persistent (job : Loc) (stream : w64) (headOnly : Bool) :
     Persistent (isJob (GF := GF) job stream headOnly) := by
   unfold isJob; infer_instance
 
+-- What is known of the field `body` of an `h2Job`, by the request that its handler answers.
+variable (body : Wandler.Request → Loc → IProp GF) [∀ request at', Persistent (body request at')]
+
+/-- `job` is an `h2Job` for the request `request`. -/
+def isJobOf (job : Loc) (request : Wandler.Request) : IProp GF :=
+  iprop((∃ stream headOnly, isJob job stream headOnly) ∗
+    ∃ at' : Loc, structFieldRef h2Job go!"body" job ↦□ at' ∗ body request at')
+
+instance isJobOf_persistent (job : Loc) (request : Wandler.Request) :
+    Persistent (isJobOf body job request) := by
+  unfold isJobOf; infer_instance
+
 variable (R : Qp → IProp GF) (total : Qp)
 
 /-- The jobs whose handlers have not returned are the keys of the map `jobs`. Their handlers have
@@ -118,7 +130,7 @@ def ownJobs (jobs : Loc) : IProp GF :=
       (handed : GMap Loc (Qp × Wandler.Request × GName)),
     "Hrunning" ∷ jobs ↦$ running ∗
     "Hhanded" ∷ ghostMapAuth names.jobs 1 handed ∗
-    "#Hknown" ∷ □ ([∗map] job ↦ _x ∈ handed, ∃ stream headOnly, isJob job stream headOnly) ∗
+    "#Hknown" ∷ □ ([∗map] job ↦ x ∈ handed, isJobOf body job x.2.1) ∗
     "HR" ∷ lentRest R total shares ∗
     "%Hsame" ∷ ⌜(∀ job, (running !! job).isSome = (shares !! job).isSome) ∧
       ∀ job share, shares !! job = some share → ∃ rest, handed !! job = some (share, rest)⌝)
@@ -127,7 +139,7 @@ def ownJobs (jobs : Loc) : IProp GF :=
 theorem ownJobs_start (jobs : Loc) :
     jobs ↦$ (∅ : GMap Loc Bool) ∗
         ghostMapAuth names.jobs 1 (∅ : GMap Loc (Qp × Wandler.Request × GName)) ∗ R total ⊢
-      ownJobs R total jobs := by
+      ownJobs body R total jobs := by
   unfold ownJobs
   iintro ⟨Hrunning, Hhanded, HR⟩
   iexists ∅, ∅, ∅
@@ -141,8 +153,8 @@ theorem ownJobs_start (jobs : Loc) :
 
 /-- The map of the jobs, to look at. -/
 theorem ownJobs_running (jobs : Loc) :
-    ownJobs R total jobs ⊢ ∃ running : GMap Loc Bool, jobs ↦$ running ∗
-      (jobs ↦$ running -∗ ownJobs R total jobs) := by
+    ownJobs body R total jobs ⊢ ∃ running : GMap Loc Bool, jobs ↦$ running ∗
+      (jobs ↦$ running -∗ ownJobs body R total jobs) := by
   unfold ownJobs
   iintro H
   iNamed H
@@ -155,7 +167,7 @@ theorem ownJobs_running (jobs : Loc) :
 
 /-- When no handler is left, the connection has all of its share again. -/
 theorem ownJobs_done (jobs : Loc) :
-    ownJobs R total jobs ⊢ ∃ running : GMap Loc Bool, jobs ↦$ running ∗
+    ownJobs body R total jobs ⊢ ∃ running : GMap Loc Bool, jobs ↦$ running ∗
       (⌜running = ∅⌝ -∗ R total) := by
   unfold ownJobs
   iintro H
@@ -170,23 +182,27 @@ theorem ownJobs_done (jobs : Loc) :
   iapply lentRest_empty R total $$ HR
 
 theorem known_insert (handed : GMap Loc (Qp × Wandler.Request × GName)) (job : Loc)
-    (entry : Qp × Wandler.Request × GName) (stream : w64) (headOnly : Bool) :
-    □ (isJob (GF := GF) job stream headOnly ∗
-        [∗map] job ↦ _x ∈ handed, ∃ stream headOnly, isJob job stream headOnly) ⊢
-      [∗map] job ↦ _x ∈ (<[job := entry]> handed : GMap Loc (Qp × Wandler.Request × GName)),
-        ∃ stream headOnly, isJob (GF := GF) job stream headOnly := by
+    (entry : Qp × Wandler.Request × GName) :
+    □ (isJobOf body job entry.2.1 ∗ [∗map] job ↦ x ∈ handed, isJobOf body job x.2.1) ⊢
+      [∗map] job ↦ x ∈ (<[job := entry]> handed : GMap Loc (Qp × Wandler.Request × GName)),
+        isJobOf body job x.2.1 := by
   refine BigSepM.bigSepM_intro fun {job' x} isNew => ?_
   iintro #⟨Hnew, Hold⟩
   by_cases same : job = job'
-  · subst same; iexists stream, headOnly; iexact Hnew
+  · subst same
+    obtain rfl : entry = x := by
+      have isNew : (<[job := entry]> handed : GMap Loc _) !! job = some x := isNew
+      rw [GMap.lookup_insert_eq_iff, ite_eq_left rfl] at isNew
+      exact Option.some.inj isNew
+    iexact Hnew
   · iapply BigSepM.bigSepM_lookup ((GMap.lookup_insert_ne handed entry same).symm.trans isNew)
       $$ Hold
 
 /-- The map of the jobs. The caller gives it back, or, when no handler is left, takes the share of the
 connection instead. -/
 theorem ownJobs_wait (jobs : Loc) :
-    ownJobs R total jobs ⊢ ∃ running : GMap Loc Bool, jobs ↦$ running ∗
-      ((jobs ↦$ running -∗ ownJobs R total jobs) ∧ (⌜running = ∅⌝ -∗ R total)) := by
+    ownJobs body R total jobs ⊢ ∃ running : GMap Loc Bool, jobs ↦$ running ∗
+      ((jobs ↦$ running -∗ ownJobs body R total jobs) ∧ (⌜running = ∅⌝ -∗ R total)) := by
   unfold ownJobs
   iintro H
   iNamed H
@@ -209,22 +225,25 @@ puts the job into the map. The handler has not given anything of the response: i
 `Turn`, and the stream the other. -/
 theorem ownJobs_hand [Fractional R] (jobs job : Loc) (stream : w64) (headOnly : Bool)
     (request : Wandler.Request) :
-    ⊢ ownJobs R total jobs -∗ structFieldRef h2Job go!"stream" job ↦ stream -∗
+    ⊢ ownJobs body R total jobs -∗ structFieldRef h2Job go!"stream" job ↦ stream -∗
       structFieldRef h2Job go!"headOnly" job ↦ headOnly -∗
-      (∃ entry : LogEntry, structFieldRef h2Job go!"entry" job ↦ entry) ={⊤}=∗
+      (∃ entry : LogEntry, structFieldRef h2Job go!"entry" job ↦ entry) -∗
+      (∃ at' : Loc, structFieldRef h2Job go!"body" job ↦ at' ∗ body request at') ={⊤}=∗
       ∃ (share : Qp) (running : GMap Loc Bool), isJob job stream headOnly ∗
         isHanded job share request ∗ ownTurn job .whole ∗ ownTurn job .whole ∗ R share ∗
         jobs ↦$ running ∗
-        (jobs ↦$ (<[job := true]> running) -∗ ownJobs R total jobs) := by
+        (jobs ↦$ (<[job := true]> running) -∗ ownJobs body R total jobs) := by
   unfold ownJobs
-  iintro H Hstream HheadOnly ⟨%entry, Hentry⟩
+  iintro H Hstream HheadOnly ⟨%entry, Hentry⟩ ⟨%at', Hat, #Hbody⟩
   iNamed H
   -- `job` is new memory, so it is not one of the jobs in `handed`
   ihave %new : ⌜handed !! job = none⌝ $$ [Hstream]
   · cases found : handed !! job with
     | none => ipureintro; rfl
     | some x =>
-      icases BigSepM.bigSepM_lookup found $$ Hknown with ⟨%other, %otherHead, Hother⟩
+      ihave Hother := BigSepM.bigSepM_lookup found $$ Hknown
+      iunfold isJobOf at Hother
+      icases Hother with ⟨⟨%other, %otherHead, Hother⟩, -⟩
       iunfold isJob at Hother
       icases Hother with ⟨#Hother, -⟩
       iexfalso
@@ -241,6 +260,7 @@ theorem ownJobs_hand [Fractional R] (jobs job : Loc) (stream : w64) (headOnly : 
   ipersist Hstream
   ipersist HheadOnly
   ipersist Hentry
+  ipersist Hat
   imod ghostVar_alloc (GF := GF) Turn.whole with ⟨%turns, Hturn⟩
   icases (ghostVar_split_half turns 1 Turn.whole).1 $$ Hturn with ⟨Hhandler, Hstream⟩
   imod ghost_map_insert_persist job (share, request, turns) new $$ Hhanded with ⟨Hhanded, #Hjob⟩
@@ -265,8 +285,13 @@ theorem ownJobs_hand [Fractional R] (jobs job : Loc) (stream : w64) (headOnly : 
   iframe Hrunning Hhanded HR
   isplitr
   · iintro !>
-    iapply known_insert handed job (share, request, turns) stream headOnly
-    iframe #
+    iapply known_insert body handed job (share, request, turns)
+    iintro !>
+    iframe Hknown
+    unfold isJobOf
+    isplitl
+    · iexists stream, headOnly; iexact HisJob
+    · iexists at'; iframe #
   ipureintro
   refine ⟨fun job' => ?_, fun job' share' lent => ?_⟩
   · simp only [GMap.lookup_insert_eq_iff]
@@ -286,9 +311,9 @@ theorem ownJobs_hand [Fractional R] (jobs job : Loc) (stream : w64) (headOnly : 
 /-- The handler of `job` has returned, and gives its part back. The caller deletes the job from the
 map. -/
 theorem ownJobs_return (jobs job : Loc) (share : Qp) (request : Wandler.Request) :
-    ⊢ ownJobs R total jobs -∗ isHanded job share request -∗ R share -∗
+    ⊢ ownJobs body R total jobs -∗ isHanded job share request -∗ R share -∗
       ∃ running : GMap Loc Bool, jobs ↦$ running ∗
-        (jobs ↦$ (GMap.delete job running) -∗ ownJobs R total jobs) := by
+        (jobs ↦$ (GMap.delete job running) -∗ ownJobs body R total jobs) := by
   unfold ownJobs isHanded
   iintro H ⟨%turns, #Hjob⟩ Hlent
   iNamed H
