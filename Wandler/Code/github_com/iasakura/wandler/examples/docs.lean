@@ -3,6 +3,7 @@ module
 
 public import Perennial.Code.sync
 public import Wandler.Code.github_com.iasakura.wandler
+public import Wandler.Code.github_com.iasakura.wandler.input
 public import Perennial.Golang.Defn
 
 @[expose] public section
@@ -50,7 +51,7 @@ noncomputable def forbid [GooseExts] [GoGlobalContext] : GoString :=
     other characters of a header field's name. That nobody can guess it is up to newToken: use
     rand.Text of crypto/rand.
 
-    go: docs.go:46:6 -/
+    go: docs.go:48:6 -/
 noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "newToken"
   (Lam "passwords"
@@ -119,7 +120,7 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- ServeHTTP answers r.
 
-    go: docs.go:67:18 -/
+    go: docs.go:69:18 -/
 noncomputable def Server.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -134,7 +135,7 @@ noncomputable def Server.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty) go!"ServeHTTP"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (App (Val (GoInstruction (StructFieldRef Server.ty go!"mux"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))))) (Var "$a0")) (Var "$a1")))))))))
   (Val #())))))
 
-/-- go: docs.go:71:18 -/
+/-- go: docs.go:73:18 -/
 noncomputable def Server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -166,7 +167,7 @@ noncomputable def Server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "user") (Var "$r0"))))))))))))))))
   (Val #()))))))
 
-/-- go: docs.go:76:18 -/
+/-- go: docs.go:78:18 -/
 noncomputable def Server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -201,7 +202,7 @@ noncomputable def Server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: docs.go:83:18 -/
+/-- go: docs.go:85:18 -/
 noncomputable def Server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -251,7 +252,7 @@ noncomputable def Server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: docs.go:91:18 -/
+/-- go: docs.go:93:18 -/
 noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -274,6 +275,7 @@ noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)))) (Var "values"))
   (Let "$a1" (Val #(go!"doc"))
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Lookup []))) (Val #())) (Var "$a0")) (Var "$a1"))))
@@ -293,7 +295,21 @@ noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Var "$r1")))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "doc") (Var "$r0")))))))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "doc") (Var "$r0")))))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.input.IsName []))) (Val #())) (Var "$a0"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"Bad user name\n"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"Write"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(W64 400))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))
+  (App (Val doExecute)
+  (Val #()))))
   (App (Val doExecute)
   (Val #())))))
   (App (Val doExecute)
@@ -302,7 +318,7 @@ noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: docs.go:99:18 -/
+/-- go: docs.go:107:18 -/
 noncomputable def Server.serveUnshare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -355,7 +371,7 @@ noncomputable def Server.serveUnshare.impl [GooseExts] [GoGlobalContext] : val :
 
 /-- requireToken returns the token of r. A request without one gets a 403.
 
-    go: docs.go:108:6 -/
+    go: docs.go:116:6 -/
 noncomputable def requireToken.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "r"
@@ -400,7 +416,7 @@ noncomputable def requireToken.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0"))))))))))
   (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))))))))
 
-/-- go: docs.go:117:6 -/
+/-- go: docs.go:125:6 -/
 noncomputable def forbid.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -414,7 +430,7 @@ noncomputable def forbid.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))))
   (Val #())))
 
-/-- go: docs.go:122:18 -/
+/-- go: docs.go:130:18 -/
 noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -480,7 +496,7 @@ noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- unusedToken returns a token that was never issued. The caller holds s.mu.
 
-    go: docs.go:138:18 -/
+    go: docs.go:146:18 -/
 noncomputable def Server.unusedToken.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam BAnon
@@ -519,7 +535,7 @@ noncomputable def Server.unusedToken.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0"))))))
 
-/-- go: docs.go:148:18 -/
+/-- go: docs.go:156:18 -/
 noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -565,7 +581,7 @@ noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- mayRead says whether the user of token may read doc. The caller holds s.mu.
 
-    go: docs.go:162:18 -/
+    go: docs.go:170:18 -/
 noncomputable def Server.mayRead.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "token"
@@ -590,7 +606,7 @@ noncomputable def Server.mayRead.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore session.ty))) (Pair (Var "current") (Var "$r0")))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))))
 
-/-- go: docs.go:167:18 -/
+/-- go: docs.go:175:18 -/
 noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -634,7 +650,7 @@ noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Lock"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty)))) (App (Val (GoInstruction (StructFieldRef Server.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))))) (Val #())))))))))
   (Val #()))))))
 
-/-- go: docs.go:179:18 -/
+/-- go: docs.go:187:18 -/
 noncomputable def Server.share.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -684,7 +700,7 @@ noncomputable def Server.share.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Lock"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty)))) (App (Val (GoInstruction (StructFieldRef Server.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))))) (Val #()))))))))))
   (Val #())))))))
 
-/-- go: docs.go:193:18 -/
+/-- go: docs.go:201:18 -/
 noncomputable def Server.unshare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -736,17 +752,20 @@ noncomputable def Server.unshare.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))))
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.examples.docs where
-  pkgImportedPkgs := [pkg_id.sync, pkg_id.github_com.iasakura.wandler]
+  pkgImportedPkgs := [pkg_id.sync, pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.input]
 
 noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (App (Val (package.init pkg_id.github_com.iasakura.wandler.examples.docs)) (Lam BAnon
   (App (Val exceptionDo)
   (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (App (Val _root_.Perennial.sync.initialize') (Val #())))))
   (App (Val doExecute)
-  (App (Val _root_.Perennial.github_com.iasakura.wandler.initialize') (Val #()))))))))
+  (App (Val _root_.Perennial.github_com.iasakura.wandler.initialize') (Val #()))))))
+  (App (Val doExecute)
+  (App (Val _root_.Perennial.github_com.iasakura.wandler.input.initialize') (Val #()))))))))
 
 structure Access [GooseExts] where
   mk ::
@@ -936,6 +955,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   forbid_unfold : FuncUnfold forbid [] forbid.impl
   import_sync_Assumption : _root_.Perennial.sync.Assumptions
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
+  import_input_Assumption : _root_.Perennial.github_com.iasakura.wandler.input.Assumptions
 
 attribute [instance] Assumptions.Access_instance
   Assumptions.session_instance
@@ -945,6 +965,7 @@ attribute [instance] Assumptions.Access_instance
   Assumptions.forbid_unfold
   Assumptions.import_sync_Assumption
   Assumptions.import_wandler_Assumption
+  Assumptions.import_input_Assumption
 
 end github_com.iasakura.wandler.examples.docs
 

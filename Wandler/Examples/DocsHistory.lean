@@ -23,7 +23,8 @@ variable {possible : DocAction → DocResult → Prop} {request : Request} {resp
 /-- The bodies that do not come from a document. -/
 def fixedBodies : List Bytes :=
   [ascii "Forbidden\n", ascii "Logged in\n", ascii "Logged out\n", ascii "Shared\n",
-    ascii "Unshared\n", ascii "Bad Request\n", ascii "Not Found\n", ascii "Method Not Allowed\n"]
+    ascii "Unshared\n", ascii "Bad user name\n", ascii "Bad Request\n", ascii "Not Found\n",
+    ascii "Method Not Allowed\n"]
 
 theorem muxResponse_fixed (own : IsMuxResponse response) :
     response.status ≠ 200 ∧ response.body ∈ fixedBodies := by
@@ -77,6 +78,15 @@ theorem body_explained (reaches : (docProcedure request).Reaches possible respon
     rcases readProcedure_reaches reaches with h | ⟨bytes, hp, rfl⟩
     · exact .inl (refused h)
     · exact .inr ⟨_, _, hp, rfl⟩
+  | share _ _ =>
+    unfold withToken shareNamedProcedure at reaches
+    split at reaches
+    · cases Procedure.Follows.of_respond reaches; exact .inl (refused rfl)
+    split at reaches
+    · refine .inl (fixed reaches fun result => ?_)
+      cases result <;> exact ⟨_, rfl, by simp [fixedBodies, forbidden]⟩
+    · cases Procedure.Follows.of_respond reaches
+      exact .inl (by simp [fixedBodies, badName])
   | _ =>
     unfold withToken at reaches
     split at reaches
