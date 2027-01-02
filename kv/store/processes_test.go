@@ -3,7 +3,7 @@
 package store
 
 import (
-	"bufio"
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"flag"
@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,7 +73,8 @@ func (d diary) note(n noted) {
 	if err != nil {
 		panic(err)
 	}
-	// One call of write, so that a line is there as a whole or not at all.
+	// One call of write, so that at most the last line is there in part, if the process is killed: Linux can stop
+	// a write at the end of each page of the file.
 	if _, err := d.file.Write(append(line, '\n')); err != nil {
 		panic(err)
 	}
@@ -363,6 +365,49 @@ func TestHistoryProcess(t *testing.T) {
 	os.Exit(0) // in the middle of their calls
 }
 
+// TestPostgresHistoriesOfKilled gives historiesIn the file of a process that was killed at each of its octets.
+func TestPostgresHistoriesOfKilled(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "0-0")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient()
+	c.Use(diary{NewMemory(), file, new(int)})
+	for range 2 {
+		txn := c.Begin()
+		c.Put(txn, "1-a", "k", "v")
+		if c.Commit(txn) != Committed {
+			t.Fatal("the transaction was not committed")
+		}
+	}
+	file.Close()
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.SplitAfter(text, []byte("\n"))
+	if len(lines) != 5 {
+		t.Fatalf("%d lines for two transactions", len(lines)-1)
+	}
+	for size := range len(text) + 1 {
+		if err := os.WriteFile(path, text[:size], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		whole := bytes.Count(text[:size], []byte("\n"))
+		var kinds []string
+		for _, c := range historiesIn(t, dir)["1"] {
+			kinds = append(kinds, c.kind)
+		}
+		slices.Sort(kinds)
+		want := [][]string{nil, {didNotTellIt}, {didCommit}, {didCommit, didNotTellIt}, {didCommit, didCommit}}[whole]
+		if !slices.Equal(kinds, want) {
+			t.Errorf("after %d of %d octets: %q, want %q", size, len(text), kinds, want)
+		}
+	}
+}
+
 // historiesIn reads the files of the processes. It returns the calls of each slice of time.
 func historiesIn(t *testing.T, dir string) map[string][]call {
 	files, err := filepath.Glob(filepath.Join(dir, "*-*"))
@@ -371,21 +416,21 @@ func historiesIn(t *testing.T, dir string) map[string][]call {
 	}
 	histories := map[string][]call{}
 	for _, name := range files {
-		file, err := os.Open(name)
+		text, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
+		// If the last line is there in part, the process was killed while it wrote that line. So it has not begun that
+		// Commit, or nobody knows how that call ended.
+		text = text[:bytes.LastIndexByte(text, '\n')+1]
 		last := map[int]noted{}
-		lines := bufio.NewScanner(file)
-		lines.Buffer(nil, 1<<20)
-		for lines.Scan() {
+		for line := range bytes.Lines(text) {
 			var n noted
-			if err := json.Unmarshal(lines.Bytes(), &n); err != nil {
+			if err := json.Unmarshal(line, &n); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
 			last[n.ID] = n
 		}
-		file.Close()
 		for _, n := range last {
 			c := call{start: n.Start, finish: n.Finish, kind: n.Kind, pages: n.Pages}
 			if n.Kind == "" {
