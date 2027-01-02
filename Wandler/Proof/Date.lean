@@ -306,6 +306,21 @@ theorem wp_httpDate (now : w64) (clock : uint.nat now < Wandler.endOfDates) :
   rw [← same]
   iapply HΦ; ipureintro; trivial
 
+theorem wp_FormatDate (seconds : w64) :
+    {{ (True : IProp GF) }} (App (Val (@! FormatDate)) (Val #seconds))
+    {{ RET #(Wandler.dateText (uint.nat seconds)); (True : IProp GF) }} := by
+  wp_start
+  wp_auto
+  unfold Wandler.dateText
+  by_cases isDate : uint.nat seconds < Wandler.endOfDates
+  · rw [decide_false_of (by unfold Wandler.endOfDates at isDate; word), ite_eq_left isDate]
+    wp_auto
+    wp_apply wp_httpDate _ isDate
+    iapply HΦ; ipureintro; trivial
+  · rw [decide_true_of (by unfold Wandler.endOfDates at isDate; word), ite_eq_right isDate]
+    wp_auto
+    iapply HΦ; ipureintro; trivial
+
 theorem wp_dateLine (now : w64) :
     {{ (True : IProp GF) }} (App (Val (@! dateLine)) (Val #now))
     {{ RET #(Wandler.dateLine (uint.nat now)); (True : IProp GF) }} := by

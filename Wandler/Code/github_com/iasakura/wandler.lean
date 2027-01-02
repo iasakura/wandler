@@ -1266,6 +1266,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Cut_unfold : FuncUnfold Cut [] Cut.impl
   unixTime_unfold : FuncUnfold unixTime [] unixTime.impl
   dateLine_unfold : FuncUnfold dateLine [] dateLine.impl
+  FormatDate_unfold : FuncUnfold FormatDate [] FormatDate.impl
   httpDate_unfold : FuncUnfold httpDate [] httpDate.impl
   dayName_unfold : FuncUnfold dayName [] dayName.impl
   monthName_unfold : FuncUnfold monthName [] monthName.impl
@@ -1459,6 +1460,7 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.Cut_unfold
   Assumptions.unixTime_unfold
   Assumptions.dateLine_unfold
+  Assumptions.FormatDate_unfold
   Assumptions.httpDate_unfold
   Assumptions.dayName_unfold
   Assumptions.monthName_unfold

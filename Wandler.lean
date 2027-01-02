@@ -25,6 +25,7 @@ import Wandler.Http.H2.HpackTests
 import Wandler.Http.VersionsRequest
 import Wandler.Http.VersionsTests
 import Wandler.Http.VersionsStreamTests
+import Wandler.Html.Http
 import Wandler.Json.Agree
 import Wandler.Json.Automation
 import Wandler.Json.EncodeFacts
@@ -126,6 +127,10 @@ import Wandler.Spec.Serve
 import Wandler.Spec.ServeAll
 import Wandler.Spec.Uploads
 import Wandler.Proof.Account
+import Wandler.Proof.Browser
+import Wandler.Proof.Html
+import Wandler.Proof.HtmlSteps
+import Wandler.Proof.Static
 import Wandler.Proof.Clock
 import Wandler.Proof.Dial
 import Wandler.Proof.Digits

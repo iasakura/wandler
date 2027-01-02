@@ -35,6 +35,7 @@ these processes may use one PostgreSQL. Read the files named here beside this te
 * [Add a login](#add-a-login)
 * [Ask other servers, and work without a request](#ask-other-servers-and-work-without-a-request)
 * [Rows with columns](#rows-with-columns)
+* [Answer with pages](#answer-with-pages)
 * [Errors and what they mean](#errors-and-what-they-mean)
 * [How much work it is](#how-much-work-it-is)
 
@@ -964,6 +965,132 @@ Small things that cost time:
 
 A key of several columns, a key that is a number, a range of values of an index, and an index of two columns are not
 there. `ListBy` is for one value, in the order of the keys. A table that another program writes to cannot be used.
+
+## Answer with pages
+
+An application for a browser answers with HTML. Three packages help, and all are verified:
+
+| Package | For |
+|---|---|
+| `html` | pages. What a user has sent goes into them as text, and stays text |
+| `browser` | the answer to a form (`SeeOther`), cookies, and `Guard` against forms that a page of another site sends |
+| `static` | a style sheet, or another file that is a part of the program |
+
+### In Go
+
+A function for each page returns an `html.Document`, and `html.Respond` sends it. Write one for each part that you need more than once:
+
+```go
+func notesPage(user string, notes []string) html.Document {
+	return html.Document{
+		Language: "en",
+		Title:    "Notes",
+		Head:     html.Void("link", html.Attr("rel", "stylesheet"), html.Attr("href", "/style.css")),
+		Body: html.Group(
+			html.Element("h1", nil, html.Text("Notes of "+user)),
+			html.Each(uint64(len(notes)), func(i uint64) html.Content {
+				return html.Element("p", nil, html.Text(notes[i]))
+			}),
+		),
+	}
+}
+```
+
+There is no function that takes text for HTML, so there is nothing to escape and nothing to forget. An unknown element or attribute
+makes the program panic, and the proof of your function has to show that it uses none. `Html.normalElements`, `Html.voidElements`,
+`Html.plainAttributes` and `Html.urlAttributes` in `Wandler/Html/Whatwg.lean` list those that are known.
+
+Each route that changes something is behind `browser.Guard`, and sends the browser to another page when it is done. So loading that
+page again does not send the form again:
+
+```go
+	m.Handle("POST", "/notes", browser.Guard(s.serveAdd))
+```
+
+```go
+func (s *server) serveAdd(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
+	params, isForm := r.Form()
+	...
+	browser.SeeOther(w, "/")
+}
+```
+
+A `GET` must not change anything. `Guard` lets a request pass that has neither the field `Sec-Fetch-Site` nor `Origin`, and a browser
+sends such a `GET` to a server without TLS, also if a page of another site has a link to it.
+
+With package `account`, a form sends the name and the password to a handler of yours. It calls `accounts.Login`, `accounts.SetCookie`
+and `browser.SeeOther`, and answers itself with a page if the password is wrong. `Register`, `Logout`, `LogoutAll` and `IsAccount` are
+for the other forms.
+
+`static.New` takes the content of a file as a string. The translation to Lean does not know `go:embed`. So in a program that is
+proved, a function returns the content, and the `.toml` file of the package names it as trusted (`docs/trusted.md` says what this
+means).
+
+### In the model
+
+The model has its pages too, with the functions of the same names in `Wandler/Html/Encode.lean`:
+
+```lean
+def notesPage (user : Bytes) (notes : List Bytes) : Html.Document where
+  language := ascii "en"
+  title := ascii "Notes"
+  head := void (ascii "link") [attr (ascii "rel") (ascii "stylesheet"), attr (ascii "href") (ascii "/style.css")]
+  body := element (ascii "h1") [] (text (ascii "Notes of " ++ user)) ++
+    notes.flatMap fun note => element (ascii "p") [] (text note)
+```
+
+The response to a result of an action is `.html 200 (notesPage user notes)`, or `.seeOther (ascii "/")`. A route behind `Guard` has
+`guarded` in front of what it does, and one of `static` has `.respond (file.response request)`.
+
+These theorems say what a browser makes of it:
+
+| Theorem | It says |
+|---|---|
+| `Response.html_reads` | the body of the response is a document by the grammar of the HTML Standard, and its elements are those of the page |
+| `Html.IsDocument.unique` | no other document has these bytes. So each text that a user has written is there as this text |
+| `Request.isFromOtherSite_of_page` | if a page of another site has made a browser send a `POST`, and the browser adds the fields of the Fetch Standard (`Request.IsFromPage`), `guarded` refuses it |
+| `StaticFile.not_modified_digest` | a client that gets a 304 has named the tag of the file that it would have got |
+
+### In the proofs
+
+| Go | Lean |
+|---|---|
+| a function that returns an `html.Content` or an `html.Document` | `wp_html` and `html_done` in `Wandler/Proof/HtmlSteps.lean` |
+| `html.Each(n, f)` | `html.wp_Each`, with the contents that `f` returns |
+| `html.Respond(w, status, page)` | `html.wp_Respond` |
+| `browser.Guard(f)` | `browser.wp_Guard`: if `f` does `procedure`, this does `guarded procedure` |
+| `browser.SeeOther(w, path)` | `browser.wp_SeeOther` |
+| `accounts.Login(name, password)` | `account.wp_Login`, and `wp_Register`, `wp_Logout`, `wp_LogoutAll`, `wp_SetCookie`, `wp_IsAccount` |
+| `file.ServeRoute` | `static.ServeRoute_does` |
+
+A function that makes a part of a page has a proof of four lines. `wp_html` runs the calls of package `html`. Name the
+theorems about the other functions that yours calls, and for `html_done` the definition in your model:
+
+```lean
+theorem wp_note (note : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! note)) (Val #note))
+    {{ RET #(goContent (Notes.note note)); True }} := by
+  wp_start
+  wp_auto
+  wp_html [wp_link]
+  html_done [Notes.note]
+```
+
+For these functions the application needs `StoredApp.KeepsAccounts`, which is `StoredApp.HasAccounts` without what it says of the
+responses: they are yours.
+
+That a response is allowed follows from `Response.html_valid`. The tactic `html_valid [definition, …]` shows its two hypotheses.
+
+### What you do not get
+
+* No theorem is about a browser. `IsDocument` says what the HTML Standard makes of bytes that are written as in its section on
+  writing documents. A browser also repairs pages that are not, and moves elements that are in a wrong place, such as a `div` in a
+  `p`. Nothing checks that, and it cannot make an element out of a text.
+* `Guard` believes `Sec-Fetch-Site`. A browser without it, or a server without TLS, leaves `Origin`. `Guard` compares its host with the
+  field `Host`, and not the scheme, so a proxy has to send `Host` on as it came. A page with `Referrer-Policy: no-referrer` sends
+  `Origin: null` then, and `Guard` refuses its forms.
+* `html.Respond` also sends a `Content-Security-Policy`, which forbids scripts and the content of other sites. That is a second line
+  of defence, and no theorem says what it does.
 
 ## Errors and what they mean
 

@@ -40,6 +40,15 @@ func dateLine(now uint64) string {
 	return "\r\nDate: " + httpDate(now)
 }
 
+// FormatDate returns a time, in seconds since the start of 1970, as text: for example
+// "Sun, 06 Nov 1994 08:49:37 GMT". From the year 10000 on it returns "".
+func FormatDate(seconds uint64) string {
+	if seconds >= endOfDates {
+		return ""
+	}
+	return httpDate(seconds)
+}
+
 // httpDate writes the time now as, for example, "Sun, 06 Nov 1994 08:49:37 GMT" (IMF-fixdate in
 // RFC 9110, section 5.6.7).
 func httpDate(now uint64) string {

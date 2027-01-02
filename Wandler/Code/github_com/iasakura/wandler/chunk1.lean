@@ -1099,10 +1099,38 @@ noncomputable def dateLine.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
+/-- FormatDate returns a time, in seconds since the start of 1970, as text: for example
+    "Sun, 06 Nov 1994 08:49:37 GMT". From the year 10000 on it returns "".
+
+    go: date.go:45:6 -/
+noncomputable def FormatDate.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "seconds"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "seconds" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "seconds"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "seconds"))
+  (App (App (Val (GoInstruction (FuncResolve httpDate []))) (Val #())) (Var "$a0")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoGe go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "seconds")) (Val endOfDates))))
+  (Let "$r0" (Val #(go!""))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
+
 /-- httpDate writes the time now as, for example, "Sun, 06 Nov 1994 08:49:37 GMT" (IMF-fixdate in
     RFC 9110, section 5.6.7).
 
-    go: date.go:45:6 -/
+    go: date.go:54:6 -/
 noncomputable def httpDate.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "now"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1171,7 +1199,7 @@ noncomputable def httpDate.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- dayName is the name of the day that is n days after 1 January 1970, a Thursday. n is at most 6.
 
-    go: date.go:64:6 -/
+    go: date.go:73:6 -/
 noncomputable def dayName.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1193,7 +1221,7 @@ noncomputable def dayName.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- monthName is the name of a month from 1 to 12.
 
-    go: date.go:70:6 -/
+    go: date.go:79:6 -/
 noncomputable def monthName.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "month"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1213,7 +1241,7 @@ noncomputable def monthName.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "names") (Var "$r0")))))))))
   (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")))))
 
-/-- go: date.go:75:6 -/
+/-- go: date.go:84:6 -/
 noncomputable def isLeap.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "year"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
@@ -1227,7 +1255,7 @@ noncomputable def isLeap.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res0") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
 
-/-- go: date.go:79:6 -/
+/-- go: date.go:88:6 -/
 noncomputable def daysInYear.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "year"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -1252,7 +1280,7 @@ noncomputable def daysInYear.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))))
   (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")))))
 
-/-- go: date.go:86:6 -/
+/-- go: date.go:95:6 -/
 noncomputable def daysInMonth.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "year"
   (Lam "month"
@@ -1301,7 +1329,7 @@ noncomputable def daysInMonth.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- twoDigits writes n, which is less than 100, with two digits.
 
-    go: date.go:100:6 -/
+    go: date.go:109:6 -/
 noncomputable def twoDigits.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "n"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
