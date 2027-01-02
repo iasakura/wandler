@@ -67,7 +67,7 @@ func (v *postgresView) Get(table string, key string) (string, bool, error) {
 }
 
 func (v *postgresView) List(table string, after string, limit uint64) ([]Row, error) {
-	return scan(v.conn.QueryContext(context.Background(), v.store.page(table, after, limit)))
+	return v.store.list(v.conn, table, after, limit)
 }
 
 func (v *postgresView) End() error {

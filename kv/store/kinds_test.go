@@ -110,7 +110,7 @@ func TestPostgresKindsConcurrent(t *testing.T) {
 			me := g % 2
 			kinds := [2]kind{serializable, locking}
 			for time.Now().Before(end) {
-				conn, err := guarded{stdlib.GetConnector(*config), table, kinds[me], kinds[1-me]}.Connect(t.Context())
+				conn, err := guarded{stdlib.GetConnector(*config), table, kinds[me], kinds[1-me], ""}.Connect(t.Context())
 				if err != nil {
 					time.Sleep(time.Duration(g) * time.Millisecond)
 					continue

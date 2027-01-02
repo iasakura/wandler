@@ -272,9 +272,9 @@ func TestHistoryProcess(t *testing.T) {
 	connector := stdlib.GetConnector(*config)
 	switch name {
 	case "SQL":
-		connector = guarded{connector, table, serializable, locking}
+		connector = guarded{connector, table, serializable, locking, ""}
 	case "Postgres":
-		connector = guarded{connector, table, locking, serializable}
+		connector = guarded{connector, table, locking, serializable, ""}
 	}
 	db := sql.OpenDB(connector)
 	defer db.Close()

@@ -43,12 +43,17 @@ func (s *Postgres) Hold() (Holder, error) {
 
 // GetForUpdate implements Holder.
 func (h *holding) GetForUpdate(table string, key string) (string, bool, error) {
-	statements := lockOne(lockNumber(table, key), true)
-	if !h.begun {
-		statements = begin + "SET LOCAL idle_in_transaction_session_timeout = '" + idleLimit + "';\n" + statements
+	lock := lockOne(lockNumber(table, key), true)
+	var err error
+	if h.begun {
+		_, err = h.conn.ExecContext(context.Background(), lock)
+	} else {
 		h.begun = true
+		// With expect, so that Commit does not find that the prepared statements are missing, when it is too late.
+		_, err = h.store.start(h.conn, begin+h.store.expect()+
+			"SET LOCAL idle_in_transaction_session_timeout = '"+idleLimit+"';\n"+lock)
 	}
-	if _, err := h.conn.ExecContext(context.Background(), statements); err != nil {
+	if err != nil {
 		return "", false, err
 	}
 	return h.Get(table, key)
@@ -61,12 +66,13 @@ func (h *holding) Get(table string, key string) (string, bool, error) {
 
 // List implements Holder.
 func (h *holding) List(table string, after string, limit uint64) ([]Row, error) {
-	return scan(h.conn.QueryContext(context.Background(), h.store.page(table, after, limit)))
+	return h.store.list(h.conn, table, after, limit)
 }
 
 // Commit implements Holder.
 func (h *holding) Commit(reads []Read, pages []Page, writes []Write) uint64 {
-	return carryOut(h.conn, h.store.checkAndWrite(reads, pages, writes))
+	result, err := h.conn.ExecContext(context.Background(), h.store.checkAndWrite(reads, pages, writes))
+	return finish(h.conn, result, err)
 }
 
 // Abort implements Holder.
@@ -77,7 +83,12 @@ func (h *holding) Abort() {
 // abandon gives conn back to the pool, without a transaction on it.
 func abandon(conn *sql.Conn) {
 	if _, err := conn.ExecContext(context.Background(), "ROLLBACK"); err != nil {
-		conn.Raw(func(any) error { return driver.ErrBadConn }) // closes the connection
+		drop(conn)
 	}
 	conn.Close()
+}
+
+// drop closes the connection to the database, and does not give it back to the pool.
+func drop(conn *sql.Conn) {
+	conn.Raw(func(any) error { return driver.ErrBadConn })
 }
