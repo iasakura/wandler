@@ -1,6 +1,6 @@
 /-
-The functions of package tcp for a connection of HTTP/2: what they do with `ownHttp2`
-(`Wandler/Framework/StepsH2.lean`).
+The functions of package tcp for a connection of HTTP/2: what they do with the resource of its owner
+(`Http2Conn.own`), which is `ownHttp2` of `Wandler/Framework/StepsH2.lean` for `ServeAll`.
 
 `http2_piece` and `http2_streamError` are the two steps that the server makes between them, when it
 has read a frame, in the terms of what it keeps of the connection (`Wandler/Http/H2/Serial.lean`).
@@ -25,21 +25,71 @@ variable [go_gctx : GoGlobalContext]
 variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
-variable (limits : Limits) (hpack : H2.Compression) (C : PartsContract GF) (γ : GName)
+variable (limits : Limits) (hpack : H2.Compression) (C : PartsContract GF)
 
 namespace github_com.iasakura.wandler
+
+/-- A server whose invariant is `inv` serves connections of HTTP/2 for the contract `C`, with the limits
+`limits`. `own c seen octets heard` says what the server has read of the connection `c`, which octets
+have arrived after that, and of which requests it has heard. Only its owner can change that. Each field
+is a theorem of `Wandler/Framework/StepsH2.lean`, with `inv` for `httpInvAllAt` and `own` for
+`ownHttp2`. -/
+structure Http2Conn (limits : Limits) (hpack : H2.Compression) (C : PartsContract GF) where
+  inv : IProp GF
+  own : Conn → H2.Reading hpack.Table → Bytes → List (Nat × Except Refusal Wandler.Request) → IProp GF
+  persistent : Persistent inv
+  /-- `wp_http2Read` -/
+  read : ∀ (c max : w64) (seen : H2.Reading hpack.Table) (octets : Bytes)
+      (heard : List (Nat × Except Refusal Wandler.Request)) (Φ : val → IProp GF),
+    ⊢ inv -∗ own (tcpConn GF c) seen octets heard -∗
+      ((own (tcpConn GF c) seen octets heard -∗ Φ (PairV #(go!"") #false)) ∧
+       (∀ d : GoString, own (tcpConn GF c) seen (octets ++ d) heard -∗ Φ (PairV #d #true))) -∗
+      WP (ExternalOp tcpExt.name "Read" (Val (PairV #c #max))) {{ Φ }}
+  /-- `wp_http2Write` -/
+  write : ∀ (c : w64) (seen : H2.Reading hpack.Table) (octets : Bytes)
+      (heard : List (Nat × Except Refusal Wandler.Request)) (out : Bytes)
+      (server : H2.ServerSide hpack.Table) (parts : List (Nat × H2.Part)),
+    H2.MaySendAll hpack seen.state out server parts → ∀ answer : Option H2.Answer,
+    H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer →
+    H2.Late octets heard seen.state.server.responses answer → ∀ Φ : val → IProp GF,
+    ⊢ inv -∗ own (tcpConn GF c) seen octets heard -∗ C.owes (tcpConn GF c) answer -∗
+      ((own (tcpConn GF c) (seen.withServer server) octets heard -∗
+          C.owesAfter (tcpConn GF c) parts answer -∗ Φ #true) ∧ Φ #false) -∗
+      WP (ExternalOp tcpExt.name "Write" (Val (PairV #c #(out : GoString)))) {{ Φ }}
+  /-- `http2_step` -/
+  step : ∀ (c : Conn) (seen next : H2.Reading hpack.Table) (octets rest : Bytes)
+      (heard : List (Nat × Except Refusal Wandler.Request))
+      (arrived : Option (Nat × Except Refusal Wandler.Request)) (maxBlock : Nat),
+    seen.afterStep limits hpack octets (H2.nextStep maxBlock seen.receiving octets) =
+      some (next, rest, arrived) →
+    own c seen octets heard ⊢ own c next rest (arrived.toList ++ heard) ∗
+      [∗list] _k ↦ request ∈ arrived.toList, C.arrival (H2.arrivedEvent c request)
+
+attribute [instance] Http2Conn.persistent
+
+/-- For `Serve` and `ServeAll`. -/
+def Http2Conn.ofAll (unique : hpack.Unique) (γ : GName) : Http2Conn limits hpack C where
+  inv := httpInvAllAt limits hpack γ C
+  own := ownHttp2 limits hpack C γ
+  persistent := inferInstance
+  read := wp_http2Read limits hpack C γ
+  write c seen octets heard out server parts maySend answer answers _ Φ :=
+    wp_http2Write limits hpack C γ unique c seen octets heard out server parts maySend answer answers Φ
+  step := http2_step limits hpack C γ
+
+variable (W : Http2Conn limits hpack C)
 
 /-- Octets arrive after those that the server has not read. -/
 theorem wp_Read_http2 (c max : w64) (seen : H2.Reading hpack.Table) (octets : Bytes)
     (heard : List (Nat × Except Refusal Wandler.Request)) :
-    {{ httpInvAllAt limits hpack γ C ∗
-        ownHttp2 limits hpack C γ (tcpConn GF c) seen octets heard }}
+    {{ W.inv ∗
+        W.own (tcpConn GF c) seen octets heard }}
       (App (App (Val (@! tcp.Read)) (Val #c)) (Val #max))
     {{ (d : GoString) (ok : Bool), RET (PairV #d #ok);
-        ownHttp2 limits hpack C γ (tcpConn GF c) seen (if ok then octets ++ d else octets)
+        W.own (tcpConn GF c) seen (if ok then octets ++ d else octets)
           heard }} := by
   wp_start as ⟨#Hinv, Hc⟩
-  iapply wp_http2Read limits hpack C γ c max seen octets heard Φ $$ Hinv Hc
+  iapply W.read c max seen octets heard Φ $$ Hinv Hc
   isplit
   · iintro Hc
     iapply HΦ $$ %(go!"") %false
@@ -52,23 +102,24 @@ theorem wp_Read_http2 (c max : w64) (seen : H2.Reading hpack.Table) (octets : By
 
 /-- The server sends octets that it may send by what it has read. They show the next parts of
 `answer`. The server keeps what it needs for the answer until the response is complete. -/
-theorem wp_Write_http2 (unique : hpack.Unique) (c : w64) (seen : H2.Reading hpack.Table)
+theorem wp_Write_http2 (c : w64) (seen : H2.Reading hpack.Table)
     (octets : Bytes) (heard : List (Nat × Except Refusal Wandler.Request)) (out : Bytes)
     (server : H2.ServerSide hpack.Table) (parts : List (Nat × H2.Part))
     (maySend : H2.MaySendAll hpack seen.state out server parts) (answer : Option H2.Answer)
-    (answers : H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer) :
-    {{ httpInvAllAt limits hpack γ C ∗
-        ownHttp2 limits hpack C γ (tcpConn GF c) seen octets heard ∗
+    (answers : H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer)
+    (late : H2.Late octets heard seen.state.server.responses answer) :
+    {{ W.inv ∗
+        W.own (tcpConn GF c) seen octets heard ∗
         C.owes (tcpConn GF c) answer }}
       (App (App (Val (@! tcp.Write)) (Val #c)) (Val #(out : GoString)))
     {{ (ok : Bool), RET #ok;
         if ok then
-          ownHttp2 limits hpack C γ (tcpConn GF c) (seen.withServer server) octets heard ∗
+          W.own (tcpConn GF c) (seen.withServer server) octets heard ∗
             C.owesAfter (tcpConn GF c) parts answer
         else True }} := by
   wp_start as ⟨#Hinv, Hc, Howed⟩
-  iapply wp_http2Write limits hpack C γ unique c seen octets heard out server parts maySend answer
-    answers Φ $$ Hinv Hc Howed
+  iapply W.write c seen octets heard out server parts maySend answer
+    answers late Φ $$ Hinv Hc Howed
   isplit
   · iintro Hc Howed
     iapply HΦ $$ %true
@@ -79,25 +130,26 @@ theorem wp_Write_http2 (unique : hpack.Unique) (c : w64) (seen : H2.Reading hpac
     itrivial
 
 /-- `wp_Write_http2` for octets in three strings. -/
-theorem wp_WriteParts_http2 (unique : hpack.Unique) (c : w64) (seen : H2.Reading hpack.Table)
+theorem wp_WriteParts_http2 (c : w64) (seen : H2.Reading hpack.Table)
     (octets : Bytes) (heard : List (Nat × Except Refusal Wandler.Request))
     (head body tail : GoString)
     (server : H2.ServerSide hpack.Table) (parts : List (Nat × H2.Part))
     (maySend : H2.MaySendAll hpack seen.state (head ++ body ++ tail) server parts)
     (answer : Option H2.Answer)
-    (answers : H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer) :
-    {{ httpInvAllAt limits hpack γ C ∗
-        ownHttp2 limits hpack C γ (tcpConn GF c) seen octets heard ∗
+    (answers : H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer)
+    (late : H2.Late octets heard seen.state.server.responses answer) :
+    {{ W.inv ∗
+        W.own (tcpConn GF c) seen octets heard ∗
         C.owes (tcpConn GF c) answer }}
       (App (App (App (App (Val (@! tcp.WriteParts)) (Val #c)) (Val #head)) (Val #body)) (Val #tail))
     {{ (ok : Bool), RET #ok;
         if ok then
-          ownHttp2 limits hpack C γ (tcpConn GF c) (seen.withServer server) octets heard ∗
+          W.own (tcpConn GF c) (seen.withServer server) octets heard ∗
             C.owesAfter (tcpConn GF c) parts answer
         else True }} := by
   wp_start as ⟨#Hinv, Hc, Howed⟩
-  iapply wp_http2Write limits hpack C γ unique c seen octets heard (head ++ body ++ tail) server parts
-    maySend answer answers Φ $$ Hinv Hc Howed
+  iapply W.write c seen octets heard (head ++ body ++ tail) server parts
+    maySend answer answers late Φ $$ Hinv Hc Howed
   isplit
   · iintro Hc Howed
     iapply HΦ $$ %true
@@ -122,10 +174,10 @@ theorem http2_piece (c : Conn) {seen : H2.Reading hpack.Table} {octets rest : By
     {client : H2.ClientSide hpack.Table}
     {arrived : Option (Nat × Except Refusal Wandler.Request)}
     (receives : H2.receive limits hpack seen.state piece = .next client arrived) :
-    ownHttp2 limits hpack C γ c seen octets heard ⊢
-      ownHttp2 limits hpack C γ c (seen.withClient client) rest (arrived.toList ++ heard) ∗
+    W.own c seen octets heard ⊢
+      W.own c (seen.withClient client) rest (arrived.toList ++ heard) ∗
         [∗list] _k ↦ request ∈ arrived.toList, C.arrival (H2.arrivedEvent c request) :=
-  http2_step limits hpack C γ c seen _ octets rest heard arrived maxBlock (by
+  W.step c seen _ octets rest heard arrived maxBlock (by
     rw [next]
     unfold H2.Reading.afterStep
     dsimp only
@@ -137,8 +189,8 @@ theorem http2_streamError (c : Conn) {seen : H2.Reading hpack.Table} {octets res
     (heard : List (Nat × Except Refusal Wandler.Request)) {maxBlock stream : Nat}
     {code : H2.ErrorCode}
     (next : H2.nextStep maxBlock seen.receiving octets = .streamError stream code rest) :
-    ownHttp2 limits hpack C γ c seen octets heard ⊢
-      ownHttp2 limits hpack C γ c
+    W.own c seen octets heard ⊢
+      W.own c
         (seen.withClient (seen.state.client.failStream stream)) rest heard := by
   have none := H2.nextStep_streamError next
   have same : seen.withClient (seen.state.client.failStream stream) = seen.streamError stream := by
@@ -146,7 +198,7 @@ theorem http2_streamError (c : Conn) {seen : H2.Reading hpack.Table} {octets res
     rw [none, ite_eq_right (by decide), ← none]
   rw [same]
   iintro Hc
-  icases http2_step limits hpack C γ c seen (seen.streamError stream) octets rest heard .none
+  icases W.step c seen (seen.streamError stream) octets rest heard .none
     maxBlock (by rw [next]; rfl) $$ Hc with ⟨Hc, -⟩
   rw [Option.toList_none, List.nil_append]
   iexact Hc

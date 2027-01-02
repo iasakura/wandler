@@ -25,9 +25,11 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
 variable [names : LinkNames]
-variable (config : Config) (C : PartsContract GF) (γ : GName) (c : w64)
+variable (config : Config) (C : PartsContract GF)
 
 namespace github_com.iasakura.wandler
+
+variable (W : Http2Conn config.words H2.hpack C) (c : w64)
 
 /-! ## What the lock protects -/
 
@@ -42,10 +44,27 @@ theorem ownReading_exclusive : ⊢ ownReading (GF := GF) -∗ ownReading -∗ Fa
   grind
 
 /-- What the program keeps of a connection on which it may still send: the connection, and the
-reader of its frames at `reader`, which has the octets that the program has not read yet. -/
+reader of its frames at `reader`, which has the octets that the program has not read yet. This is for
+the goroutine that reads the connection, between two frames. -/
+def ownFrames (p reader : Loc) (maxBlock : Nat) : IProp GF :=
+  iprop(∃ (receiving : Option H2.Unfinished) (octets : Bytes),
+    ownKeeping config C W c receiving p octets ∗ h2.ownReader reader maxBlock receiving octets)
+
+/-- `ownFrames` when the program has read all whole frames that have arrived. -/
 def ownAlive (p reader : Loc) (maxBlock : Nat) : IProp GF :=
   iprop(∃ (receiving : Option H2.Unfinished) (octets : Bytes),
-    ownKeeping config C γ c receiving p octets ∗ h2.ownReader reader maxBlock receiving octets)
+    ownKeeping config C W c receiving p octets ∗ h2.ownReader reader maxBlock receiving octets ∗
+    ⌜(H2.rawFrames octets).1 = []⌝)
+
+theorem ownAlive_intro {p reader : Loc} {maxBlock : Nat} {octets : Bytes}
+    (calm : (H2.rawFrames octets).1 = []) (receiving : Option H2.Unfinished) :
+    ownKeeping config C W c receiving p octets ∗ h2.ownReader reader maxBlock receiving octets ⊢
+      ownAlive config C W c p reader maxBlock := by
+  unfold ownAlive
+  iintro ⟨Hkeeping, Hreader⟩
+  iexists receiving, octets
+  iframe
+  ipureintro; exact calm
 
 variable (R : Qp → IProp GF) (total : Qp)
 
@@ -66,7 +85,7 @@ def linkInv (l p reader jobs : Loc) (maxBlock : Nat) : IProp GF :=
     "Hdead" ∷ structFieldRef h2Link go!"dead" l ↦ dead ∗
     "Hwaits" ∷ ownWaits l ∗
     "Hstate" ∷ ((ownJobs R total jobs ∗
-        if dead then True else ownAlive config C γ c p reader maxBlock) ∨
+        if dead then True else ownAlive config C W c p reader maxBlock) ∨
       (⌜dead = true⌝ ∗ jobs ↦$ (∅ : GMap Loc Bool) ∗ ownReading)))
 
 /-- `l` is the link of the connection `c`, which the server at `s` knows as `conn`. -/
@@ -80,7 +99,7 @@ def isLink (mu : internal.sync.LockNames) (l s conn p reader jobs ended : Loc) (
     "#jobs" ∷ structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
     "#ended" ∷ structFieldRef h2Link go!"ended" l ↦□ ended ∗
     "#Hmu" ∷ sync.isMutex mu (structFieldRef h2Link go!"mu" l)
-      (linkInv config C γ c R total l p reader jobs maxBlock) ∗
+      (linkInv config C W c R total l p reader jobs maxBlock) ∗
     "#Hended" ∷ sync.isCond ended
       (interface.mk (go.GoType.PointerType sync.Mutex.ty) #(structFieldRef h2Link go!"mu" l)) ∗
     "#HisMoved" ∷ ∃ moved : Loc, structFieldRef h2Link go!"moved" l ↦□ moved ∗ sync.isCond moved
@@ -88,7 +107,7 @@ def isLink (mu : internal.sync.LockNames) (l s conn p reader jobs ended : Loc) (
 
 instance isLink_persistent (mu : internal.sync.LockNames) (l s conn p reader jobs ended : Loc)
     (maxBlock : Nat) :
-    Persistent (isLink config C γ c R total mu l s conn p reader jobs ended maxBlock) := by
+    Persistent (isLink config C W c R total mu l s conn p reader jobs ended maxBlock) := by
   unfold isLink named; infer_instance
 
 end github_com.iasakura.wandler

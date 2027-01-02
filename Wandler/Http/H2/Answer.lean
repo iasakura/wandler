@@ -34,6 +34,18 @@ def Answers (connection : Conn) (heard : List (Nat × Except Refusal Request))
       MayLeaveAfter connection answer.stream (responses answer.stream) answer.response parts ∧
       ((answer.stream, .ended answer.response) ∈ parts → answer.ended = true)
 
+/-- The server may begin to answer the message on the stream `stream`: it has read all whole frames
+that have arrived, or it refuses the message. `octets` have arrived after what it has read. This is
+for a server that answers before the request is complete: then it knows whether the request is
+complete. -/
+def MayBegin (octets : Bytes) (heard : List (Nat × Except Refusal Request)) (stream : Nat) : Prop :=
+  (rawFrames octets).1 = [] ∨ ∃ why, (stream, .error why) ∈ heard
+
+/-- If the response of `answer` begins, it may (`MayBegin`). -/
+def Late (octets : Bytes) (heard : List (Nat × Except Refusal Request))
+    (responses : Nat → ResponseState) (answer : Option Answer) : Prop :=
+  ∀ one, answer = some one → responses one.stream = .none → MayBegin octets heard one.stream
+
 variable {limits : Limits} {hpack : Compression}
 
 /-- At the start of a write, all events that it adds may leave next of the answer. `own` are the

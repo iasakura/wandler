@@ -74,11 +74,13 @@ def madeRequest (p : Loc) (ok : Bool) : Option Wandler.Request → IProp GF
   | some request => iprop(⌜ok = true⌝ ∗ ownRequest p request)
   | none => iprop(⌜ok = false⌝)
 
-theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoString) (dq : DFrac) :
+/-- `whole` is the whole content, and `content` is what the request is given of it. -/
+theorem wp_h2RequestOf (s : GoSlice) (fields : List Wandler.Field) (content : GoString)
+    (length : w64) (whole : Bytes) (isLength : whole.length = uint.nat length) (dq : DFrac) :
     {{ (s ↦*{dq} fields.map Wandler.Field.toHpack : IProp GF) }}
-      (App (App (Val (@! h2Request)) (Val #s)) (Val #content))
+      (App (App (App (Val (@! h2RequestOf)) (Val #s)) (Val #content)) (Val #length))
     {{ (p : Loc) (ok : Bool), RET (PairV #p #ok);
-        madeRequest p ok (H2.readMessage fields content) }} := by
+        madeRequest p ok ((H2.readMessage fields whole).map fun r => { r with body := content }) }} := by
   wp_start as Hs
   wp_auto
   wp_apply wp_cutPseudo $$ Hs as %ps %rs %ok Hcut
@@ -91,7 +93,7 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
     rw [H2.readMessage_irregular mem irregular]
     wp_auto
     iapply HΦ
-    unfold madeRequest; ipureintro; rfl
+    dsimp only [Option.map, madeRequest]; ipureintro; rfl
   | true =>
   rw [ite_eq_left rfl]
   icases Hcut with ⟨%pseudo, %regular, Hps, Hrs, %Hcut⟩
@@ -107,19 +109,19 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
   | none =>
     simp only [Option.isSome_none]
     wp_auto; iapply HΦ
-    unfold madeRequest; ipureintro; rfl
+    dsimp only [Option.map, madeRequest]; ipureintro; rfl
   | some method =>
   cases H2.pseudoValue go!":scheme" pseudo with
   | none =>
     simp only [Option.isSome_none, Option.isSome_some]
     wp_auto; iapply HΦ
-    unfold madeRequest; ipureintro; rfl
+    dsimp only [Option.map, madeRequest]; ipureintro; rfl
   | some scheme =>
   cases H2.pseudoValue go!":path" pseudo with
   | none =>
     simp only [Option.isSome_none, Option.isSome_some]
     wp_auto; iapply HΦ
-    unfold madeRequest; ipureintro; rfl
+    dsimp only [Option.map, madeRequest]; ipureintro; rfl
   | some path =>
   simp only [Option.getD_some, Option.isSome_some]
   wp_auto
@@ -134,9 +136,9 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
   case neg =>
     rw [decide_false_of (by cases authority <;> simp at Hcount ⊢ <;> word)]
     wp_auto; iapply HΦ
-    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority content.length =>
+    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority whole.length =>
       Hcount h.1]
-    unfold madeRequest; ipureintro; rfl
+    dsimp only [Option.map, madeRequest]; ipureintro; rfl
   rw [decide_true_of (by cases authority <;> simp at Hcount ⊢ <;> word)]
   wp_auto
   wp_apply wp_isToken
@@ -145,27 +147,27 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
     rw [show (!decide (method = []) && method.all Byte.isToken) = false by
       rw [Bool.eq_false_iff]; simpa using Htoken]
     wp_auto; iapply HΦ
-    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority content.length =>
+    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority whole.length =>
       Htoken h.2.1]
-    unfold madeRequest; ipureintro; rfl
+    dsimp only [Option.map, madeRequest]; ipureintro; rfl
   rw [show (!decide (method = []) && method.all Byte.isToken) = true by simpa using Htoken]
   wp_auto
   wp_apply wp_isHTTPScheme
   cases Hscheme : Wandler.isHttpScheme scheme with
   | false =>
     wp_auto; iapply HΦ
-    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority content.length =>
+    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority whole.length =>
       absurd (Hscheme.symm.trans h.2.2.1) (by decide)]
-    unfold madeRequest; ipureintro; rfl
+    dsimp only [Option.map, madeRequest]; ipureintro; rfl
   | true =>
   wp_auto
   wp_apply wp_isH2Path
   cases Hpath : H2.isPath method path with
   | false =>
     wp_auto; iapply HΦ
-    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority content.length =>
+    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority whole.length =>
       absurd (Hpath.symm.trans h.2.2.2.1) (by decide)]
-    unfold madeRequest; ipureintro; rfl
+    dsimp only [Option.map, madeRequest]; ipureintro; rfl
   | true =>
   wp_auto
   wp_apply wp_lookup $$ Hrs as ⟨Hrs, %Hfew⟩
@@ -175,22 +177,21 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
     rw [show ascii "content-length" = go!"content-length" by decide] at Hsingle
     rw [decide_true_of (by word)]
     wp_auto; iapply HΦ
-    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority content.length =>
+    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority whole.length =>
       absurd h.2.2.2.2.1.1 (by rwa [show ascii "content-length" = go!"content-length" by decide])]
-    unfold madeRequest; ipureintro; rfl
+    dsimp only [Option.map, madeRequest]; ipureintro; rfl
   rw [decide_false_of (by
     rw [show ascii "content-length" = go!"content-length" by decide] at Hsingle; word)]
   wp_auto
-  wp_apply wp_string_len as %Hcontent
   wp_apply wp_agreesWithLength $$ Hrs as Hrs
-  rw [show uint.nat (W64 (content.length : Int)) = content.length by word]
-  by_cases Hlength : H2.ContentLengthIs regular content.length
+  rw [← isLength]
+  by_cases Hlength : H2.ContentLengthIs regular whole.length
   case neg =>
     rw [decide_false_of Hlength]
     wp_auto; iapply HΦ
-    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority content.length =>
+    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority whole.length =>
       Hlength h.2.2.2.2.1.2]
-    unfold madeRequest; ipureintro; rfl
+    dsimp only [Option.map, madeRequest]; ipureintro; rfl
   rw [decide_true_of Hlength]
   wp_auto
   by_cases Hagrees : H2.HostAgrees authority regular
@@ -204,8 +205,8 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
     rw [decide_false_of Hagrees]
     wp_auto; iapply HΦ
     rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path (some authority)
-      content.length => Hagrees h.2.2.2.2.2.1]
-    unfold madeRequest; ipureintro; rfl
+      whole.length => Hagrees h.2.2.2.2.2.1]
+    dsimp only [Option.map, madeRequest]; ipureintro; rfl
   generalize Hhas : authority.isSome = has
   wp_join iprop(∃ rs' : GoSlice, "regular" ∷ regular_ptr ↦ rs' ∗
       "Hrs" ∷ rs' ↦* (H2.withHost authority regular).map Wandler.Field.toGo)
@@ -244,31 +245,54 @@ theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoSt
   case neg =>
     rw [decide_false_of (by word)]
     wp_auto; iapply HΦ
-    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority content.length =>
+    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority whole.length =>
       Hone (Hhost.1 h.2.2.2.2.2.2).1]
-    unfold madeRequest; ipureintro; rfl
+    dsimp only [Option.map, madeRequest]; ipureintro; rfl
   rw [decide_true_of (by word)]
   wp_auto
   wp_apply wp_hasHost
   cases Hport : Wandler.hasHost (hosts.headD []) with
   | false =>
     wp_auto; iapply HΦ
-    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority content.length =>
+    rw [ite_eq_right fun h : H2.Checks pseudo regular method scheme path authority whole.length =>
       absurd (Hport.symm.trans (Hhost.1 h.2.2.2.2.2.2).2) (by decide)]
-    unfold madeRequest; ipureintro; rfl
+    dsimp only [Option.map, madeRequest]; ipureintro; rfl
   | true =>
   wp_auto
   wp_apply wp_joinCookies $$ Hrs as %out Hout
   rw [← H2.joinCookies_eq (H2.lower_withHost Hregular)]
-  have Hchecks : H2.Checks pseudo regular method scheme path authority content.length :=
+  have Hchecks : H2.Checks pseudo regular method scheme path authority whole.length :=
     ⟨Hcount, Htoken, Hscheme, Hpath, ⟨Hsingle, Hlength⟩, Hagrees, Hhost.2 ⟨Hone, Hport⟩⟩
   iapply HΦ
   rw [ite_eq_left Hchecks, show ascii "HTTP/2.0" = go!"HTTP/2.0" by decide]
-  unfold madeRequest ownRequest
+  dsimp only [Option.map, madeRequest]
+  unfold ownRequest
   isplitr
   · ipureintro; rfl
   iexists out, []
   iframe
+
+theorem readMessage_body {fields : List Wandler.Field} {content : Bytes} {r : Wandler.Request}
+    (made : H2.readMessage fields content = some r) : r.body = content := by
+  unfold H2.readMessage at made
+  grind
+
+theorem wp_h2Request (s : GoSlice) (fields : List Wandler.Field) (content : GoString) (dq : DFrac) :
+    {{ (s ↦*{dq} fields.map Wandler.Field.toHpack : IProp GF) }}
+      (App (App (Val (@! h2Request)) (Val #s)) (Val #content))
+    {{ (p : Loc) (ok : Bool), RET (PairV #p #ok);
+        madeRequest p ok (H2.readMessage fields content) }} := by
+  wp_start as Hs
+  wp_auto
+  wp_apply wp_string_len as %Hcontent
+  wp_apply wp_h2RequestOf s fields content _ content (by word) $$ Hs as %p %ok Hmade
+  have same : (H2.readMessage fields content).map (fun r => { r with body := content }) =
+      H2.readMessage fields content := by
+    cases made : H2.readMessage fields content with
+    | none => rfl
+    | some r => rw [Option.map_some, ← readMessage_body made]
+  rw [same]
+  iapply HΦ $$ Hmade
 
 /-- What `readH2Request` returns: the verdict, and the request if there is one. -/
 def arrived (verdict : w64) (p : Loc) : Except Refusal Wandler.Request → IProp GF

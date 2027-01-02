@@ -34,9 +34,11 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
 variable [names : LinkNames]
-variable (config : Config) (C : PartsContract GF) (γ : GName) (c : w64)
+variable (config : Config) (C : PartsContract GF)
 
 namespace github_com.iasakura.wandler
+
+variable (W : Http2Conn config.words H2.hpack C) (c : w64)
 
 /-! ## The state of the program -/
 
@@ -154,7 +156,7 @@ that. -/
 def ownSerial (p : Loc) (streams : GoSlice) (receiving : Option H2.Unfinished) (octets : Bytes)
     (heard : List (Nat × Except Refusal Wandler.Request)) (all : List H2.Kept) : IProp GF :=
   iprop(∃ (seen : H2.Reading H2.hpack.Table) (serial : H2.Serial H2.hpack.Table),
-    ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗
+    W.own (tcpConn GF c) seen octets heard ∗
     ownConn config c p streams serial ∗
     ⌜serial.Agrees seen.state ∧ seen.receiving = receiving ∧ serial.streams = all⌝)
 
@@ -164,9 +166,9 @@ theorem ownSerial_intro {p : Loc} {streams : GoSlice} {receiving : Option H2.Unf
     {v : h2Conn} {seen : H2.Reading H2.hpack.Table} {serial : H2.Serial H2.hpack.Table}
     (keeps : Keeps config c v streams serial) (agrees : serial.Agrees seen.state)
     (isReceiving : seen.receiving = receiving) (isAll : serial.streams = all) :
-    ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
+    W.own (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
         hpack.ownDecoder v.decoder' serial.decoder ∗ ownNotes v.dates' v.log' v.moved' ⊢
-      ownSerial config C γ c p streams receiving octets heard all := by
+      ownSerial config C W c p streams receiving octets heard all := by
   unfold ownSerial ownConn
   iintro ⟨Hc, Hp, Hdecoder, Hdates⟩
   iexists seen, serial
@@ -201,21 +203,22 @@ theorem wp_h2Conn_write_parts (p : Loc) (v : h2Conn) (number : v.number' = c)
     (heard : List (Nat × Except Refusal Wandler.Request)) (out : Bytes)
     (server : H2.ServerSide H2.hpack.Table) (parts : List (Nat × H2.Part))
     (maySend : H2.MaySendAll H2.hpack seen.state out server parts) (answer : Option H2.Answer)
-    (answers : H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer) :
-    {{ httpInvAllAt config.words H2.hpack γ C ∗
-        ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
+    (answers : H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer)
+    (late : H2.Late octets heard seen.state.server.responses answer) :
+    {{ W.inv ∗
+        W.own (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
         C.owes (tcpConn GF c) answer }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"write")) (Val #(out : GoString)))
     {{ (ok : Bool), RET #ok; p ↦ v ∗
         if ok then
-          ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (seen.withServer server) octets heard ∗
+          W.own (tcpConn GF c) (seen.withServer server) octets heard ∗
             C.owesAfter (tcpConn GF c) parts answer
         else True }} := by
   wp_start as ⟨#Hinv, Hc, Hp, Howed⟩
   wp_auto
   rw [number]
-  wp_apply wp_Write_http2 config.words H2.hpack C γ H2.hpack_unique c seen octets heard out server
-    parts maySend answer answers $$ [$Hinv $Hc $Howed] as %ok Hc
+  wp_apply wp_Write_http2 config.words H2.hpack C W c seen octets heard out server
+    parts maySend answer answers late $$ [$Hinv $Hc $Howed] as %ok Hc
   iapply HΦ
   iframe
 
@@ -227,23 +230,24 @@ theorem wp_h2Conn_writeData (p : Loc) (v : h2Conn) (number : v.number' = c)
     (server : H2.ServerSide H2.hpack.Table) (parts : List (Nat × H2.Part))
     (maySend : H2.MaySendAll H2.hpack seen.state (out ++ data) server parts)
     (answer : Option H2.Answer)
-    (answers : H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer) :
-    {{ httpInvAllAt config.words H2.hpack γ C ∗
-        ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
+    (answers : H2.Answers (tcpConn GF c) heard seen.state.server.responses parts answer)
+    (late : H2.Late octets heard seen.state.server.responses answer) :
+    {{ W.inv ∗
+        W.own (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
         C.owes (tcpConn GF c) answer }}
       (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"writeData")) (Val #out))
         (Val #data))
     {{ (ok : Bool), RET #ok; p ↦ v ∗
         if ok then
-          ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (seen.withServer server) octets heard ∗
+          W.own (tcpConn GF c) (seen.withServer server) octets heard ∗
             C.owesAfter (tcpConn GF c) parts answer
         else True }} := by
   wp_start as ⟨#Hinv, Hc, Hp, Howed⟩
   wp_auto
   rw [number]
-  wp_apply wp_WriteParts_http2 config.words H2.hpack C γ H2.hpack_unique c seen octets heard out data
+  wp_apply wp_WriteParts_http2 config.words H2.hpack C W c seen octets heard out data
     go!"" server parts (by rw [show (go!"" : GoString) = [] from rfl, List.append_nil]; exact maySend)
-    answer answers $$ [$Hinv $Hc $Howed] as %ok Hc
+    answer answers late $$ [$Hinv $Hc $Howed] as %ok Hc
   iapply HΦ
   iframe
 
@@ -254,16 +258,16 @@ theorem wp_h2Conn_write (p : Loc) (v : h2Conn) (number : v.number' = c)
     (heard : List (Nat × Except Refusal Wandler.Request)) (out : Bytes)
     (server : H2.ServerSide H2.hpack.Table)
     (maySend : H2.MaySendAll H2.hpack seen.state out server []) :
-    {{ httpInvAllAt config.words H2.hpack γ C ∗
-        ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v }}
+    {{ W.inv ∗
+        W.own (tcpConn GF c) seen octets heard ∗ p ↦ v }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"write")) (Val #(out : GoString)))
     {{ (ok : Bool), RET #ok; p ↦ v ∗
         if ok then
-          ownHttp2 config.words H2.hpack C γ (tcpConn GF c) (seen.withServer server) octets heard
+          W.own (tcpConn GF c) (seen.withServer server) octets heard
         else True }} := by
   iintro %Φ ⟨#Hinv, Hc, Hp⟩ HΦ
-  wp_apply wp_h2Conn_write_parts config C γ c p v number seen octets heard out server [] maySend none
-    rfl $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
+  wp_apply wp_h2Conn_write_parts config C W c p v number seen octets heard out server [] maySend none
+    rfl nofun $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
   · unfold PartsContract.owes; itrivial
   iapply HΦ
   iframe Hp
@@ -282,8 +286,8 @@ theorem wp_h2Conn_goaway (p : Loc) (v : h2Conn) (number : v.number' = c)
     (seen : H2.Reading H2.hpack.Table) (octets : Bytes)
     (heard : List (Nat × Except Refusal Wandler.Request)) (serial : H2.Serial H2.hpack.Table)
     (agrees : serial.Agrees seen.state) (last : v.last' = W64 (serial.last : Int)) :
-    {{ httpInvAllAt config.words H2.hpack γ C ∗
-        ownHttp2 config.words H2.hpack C γ (tcpConn GF c) seen octets heard ∗ p ↦ v }}
+    {{ W.inv ∗
+        W.own (tcpConn GF c) seen octets heard ∗ p ↦ v }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"goaway")) (Val #code))
     {{ RET #false; (True : IProp GF) }} := by
   wp_start as ⟨#Hinv, Hc, Hp⟩
@@ -296,7 +300,7 @@ theorem wp_h2Conn_goaway (p : Loc) (v : h2Conn) (number : v.number' = c)
       dsimp only
       rw [word_nat, last]
       rfl)
-  wp_apply wp_h2Conn_write config C γ c p v number seen octets heard _ server maySend
+  wp_apply wp_h2Conn_write config C W c p v number seen octets heard _ server maySend
     $$ [$Hinv $Hc $Hp] as %ok -
   iapply HΦ
   itrivial
@@ -593,11 +597,11 @@ theorem wp_h2Conn_active (p : Loc) (v : h2Conn) (all : List H2.Kept)
 /-- `forget` removes some of the streams. -/
 theorem wp_h2Conn_forget (p : Loc) (streams : GoSlice) (receiving : Option H2.Unfinished)
     (octets : Bytes) (heard : List (Nat × Except Refusal Wandler.Request)) (all : List H2.Kept) :
-    {{ ownSerial config C γ c p streams receiving octets heard all ∗
+    {{ ownSerial config C W c p streams receiving octets heard all ∗
         ownStreams config C c heard streams all }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"forget")) (Val #()))
     {{ (streams : GoSlice) (all : List H2.Kept), RET #();
-        ownSerial config C γ c p streams receiving octets heard all ∗
+        ownSerial config C W c p streams receiving octets heard all ∗
         ownStreams config C c heard streams all }} := by
   wp_start as ⟨Hserial, Hstreams⟩
   unfold maxDiscarding closed discarding
@@ -800,9 +804,9 @@ theorem wp_h2Conn_forget (p : Loc) (streams : GoSlice) (receiving : Option H2.Un
 theorem wp_h2Conn_drop (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : KeepsStream v kept)
     (streams : GoSlice) (receiving : Option H2.Unfinished) (octets : Bytes)
     (heard : List (Nat × Except Refusal Wandler.Request)) (all : List H2.Kept) :
-    {{ ownSerial config C γ c p streams receiving octets heard all ∗ st ↦ v }}
+    {{ ownSerial config C W c p streams receiving octets heard all ∗ st ↦ v }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"drop")) (Val #st))
-    {{ RET #(); ownSerial config C γ c p streams receiving octets heard all ∗
+    {{ RET #(); ownSerial config C W c p streams receiving octets heard all ∗
         ownKept config C c heard st { kept with progress := .discarding } }} := by
   wp_start as ⟨Hserial, Hst⟩
   unfold closed discarding
@@ -823,9 +827,9 @@ theorem wp_h2Conn_drop (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Kee
     ipureintro; rfl
   iNamed Hnext
   wp_auto
-  ihave Hserial : (ownSerial config C γ c p streams receiving octets heard all : IProp GF)
+  ihave Hserial : (ownSerial config C W c p streams receiving octets heard all : IProp GF)
     $$ [Hc Hp Hdecoder Hdates]
-  · iapply ownSerial_intro config C γ c same agrees isReceiving isAll
+  · iapply ownSerial_intro config C W c same agrees isReceiving isAll
     iframe
   cases isEnded : v.ended' with
   | true =>
