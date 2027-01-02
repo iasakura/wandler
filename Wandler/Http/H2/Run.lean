@@ -53,7 +53,9 @@ def receiveBlock (limits : Limits) (state : State hpack.Table) (stream : Nat) (e
           (state.server.hears stream (readRequest limits fields []))
       else if limits.head < Hpack.listSize fields then
         .next
-          ({ state.client with decoder, lastStream := stream }.setRequest stream .refused)
+          ({ state.client with
+              decoder, lastStream := stream, early := stream :: state.client.early }.setRequest
+            stream .refused)
           (state.server.hears stream (.error .headTooLong))
       else
         .next
@@ -93,7 +95,9 @@ def receiveData (limits : Limits) (state : State Table) (stream : Nat) (endStrea
             (.arrived (readRequest limits fields (content ++ data))))
           (state.server.hears stream (readRequest limits fields (content ++ data)))
       else if limits.body < (content ++ data).length then
-        .next ((state.client.takes stream length).setRequest stream .refused)
+        .next
+          ({ state.client.takes stream length with
+              early := stream :: state.client.early }.setRequest stream .refused)
           (state.server.hears stream (.error .bodyTooLong))
       else
         .next

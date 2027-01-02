@@ -477,12 +477,13 @@ func TestHTTP2Stop(t *testing.T) {
 	<-returned
 }
 
-// The client can send more of the oldest request only. When that is over, the next one gets what the
-// client has used of its window meanwhile.
+// With Config.MaxLarge 1, the client can send more of one request only: the first of which the server
+// has read half a window. When that is over, the next one gets what the client has used of its window
+// meanwhile.
 func TestHTTP2Windows(t *testing.T) {
 	addr := serveAllWith(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
 		w.Write(fmt.Sprint(r.Target, len(r.Body)))
-	}, wandler.Config{MaxBody: 200000})
+	}, wandler.Config{MaxBody: 200000, MaxLarge: 1})
 	part := strings.Repeat("x", 16384)
 	half := func(stream uint64) string { return data(stream, false, part) + data(stream, false, part) }
 
@@ -490,16 +491,16 @@ func TestHTTP2Windows(t *testing.T) {
 		headers(5, false, "POST", "/c"), headers(7, false, "POST", "/d"))
 	p.expect(hello, "settings ack")
 	p.send(half(3))
-	p.expect("window 0 32768")
+	p.expect("window 0 32768", "window 3 32768") // the request of stream 3 is the large one
 	p.send(half(5))
 	p.expect("window 0 32768")
 	p.send(data(3, false, part))
 	p.send(half(1))
-	p.expect("window 0 32768", "window 1 32768")
-	p.send(data(1, true, "x"))
-	p.expect("head 1 200", `data 1 "/a32769" end`, "window 3 49152")
+	p.expect("window 0 32768")
+	p.send(data(1, true, "x")) // it fits in the first window of stream 1
+	p.expect("head 1 200", `data 1 "/a32769" end`)
 	p.send(rst(3))
-	p.expect("window 5 32768")
+	p.expect("window 5 32768") // now the request of stream 5 is the large one
 	p.send(half(5))
 	p.expect("window 0 32769", "window 5 32768")
 	p.send(data(5, true, ""))
@@ -508,12 +509,44 @@ func TestHTTP2Windows(t *testing.T) {
 	p.expect("head 7 200", `data 7 "/d0" end`)
 
 	// A client that sends more than it may ends its request, and not the others.
-	p.send(headers(9, false, "POST", "/e"), headers(11, false, "POST", "/f"), half(11))
+	p.send(headers(9, false, "POST", "/e"), headers(11, false, "POST", "/f"), half(9))
+	p.expect("window 0 32768", "window 9 32768")
+	p.send(half(11))
 	p.expect("window 0 32768")
 	p.send(half(11))
 	p.expect("window 0 32768", "reset 11 3")
 	p.send(data(9, true, "x"))
-	p.expect("head 9 200", `data 9 "/e1" end`)
+	p.expect("head 9 200", `data 9 "/e32769" end`)
+}
+
+// With Config.MaxLarge 2, the client can send more of two requests at the same time. The third one
+// waits until one of them is answered.
+func TestHTTP2LargeTogether(t *testing.T) {
+	addr := serveAllWith(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+		w.Write(fmt.Sprint(r.Target, len(r.Body)))
+	}, wandler.Config{MaxBody: 200000, MaxLarge: 2})
+	part := strings.Repeat("x", 16384)
+	half := func(stream uint64) string { return data(stream, false, part) + data(stream, false, part) }
+
+	p := dialH2(t, addr, settings, headers(1, false, "POST", "/a"), headers(3, false, "POST", "/b"),
+		headers(5, false, "POST", "/c"))
+	p.expect(hello, "settings ack")
+	p.send(half(1))
+	p.expect("window 0 32768", "window 1 32768")
+	p.send(half(3))
+	p.expect("window 0 32768", "window 3 32768")
+	p.send(half(5))
+	p.expect("window 0 32768") // two requests are large
+	p.send(half(3), half(1))
+	p.expect("window 0 32768", "window 3 32768", "window 0 32768", "window 1 32768")
+	p.send(data(1, true, ""))
+	p.expect("head 1 200", `data 1 "/a65536" end`, "window 5 32768") // now those of the streams 3 and 5
+	p.send(half(5), half(3))
+	p.expect("window 0 32768", "window 5 32768", "window 0 32768", "window 3 32768")
+	p.send(data(3, true, ""))
+	p.expect("head 3 200", `data 3 "/b98304" end`)
+	p.send(data(5, true, ""))
+	p.expect("head 5 200", `data 5 "/c65536" end`)
 }
 
 // until sends what frames returns again and again, until the server ends the connection. It returns

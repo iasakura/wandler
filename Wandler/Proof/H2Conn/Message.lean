@@ -53,6 +53,7 @@ theorem ownProgress_past (heard : List (Nat × Except Refusal Wandler.Request)) 
     iintro ⟨%right, -⟩
     ipureintro
     rw [right.1]; decide
+  | answered => iintro H; iexfalso; iexact H
   | discarding =>
     iintro %right
     ipureintro
@@ -71,6 +72,7 @@ theorem ownProgress_ended (heard : List (Nat × Except Refusal Wandler.Request))
   | handling request => exact BIBase.Entails.rfl
   | streaming request soFar rest => exact BIBase.Entails.rfl
   | sending request response rest => exact BIBase.Entails.rfl
+  | answered => exact BIBase.Entails.rfl
   | discarding =>
     iintro %right
     rw [opened] at right
@@ -87,6 +89,7 @@ theorem progress_cases (progress : H2.Progress) :
   | handling => exact .inr (.inr trivial)
   | streaming => exact .inr (.inr trivial)
   | sending => exact .inr (.inr trivial)
+  | answered => exact .inr (.inr trivial)
   | discarding => exact .inr (.inr trivial)
 
 /-- `ignore` reads a header section or content on a stream whose request the server does not wait
@@ -109,8 +112,8 @@ theorem wp_h2Conn_ignore (p st : Loc) (streams : GoSlice) (endStream : Bool) (oc
   | true =>
     wp_auto
     wp_apply wp_h2Conn_reset config C γ c p st v kept keeps _ (by decide)
-      (fun refused => absurd refused (by decide)) streams none octets heard front back
-      $$ [$Hinv $Hserial $Hst] as %ok Hafter
+      (fun refused => absurd refused (by decide)) (fun none => absurd none (by decide)) streams
+      none octets heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
     iapply HΦ
     cases ok with
     | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
@@ -126,7 +129,8 @@ theorem wp_h2Conn_ignore (p st : Loc) (streams : GoSlice) (endStream : Bool) (oc
       ihave %same := ownProgress_discarding config C c heard v kept kept.progress isDiscarding
         $$ Hmessage
       wp_auto
-      wp_apply wp_h2Conn_drop config C γ c p st { v with ended' := endStream } kept { keeps with }
+      wp_apply wp_h2Conn_drop config C γ c p st { v with ended' := endStream } kept
+        { keeps with early := fun answers _ => keeps.early answers isEnded }
         streams none octets heard _ $$ [$Hserial $Hst] as ⟨Hserial, Hst⟩
       rw [show ({ kept with progress := .discarding } : H2.Kept) = kept by rw [← same]]
       iapply HΦ $$ %true
@@ -139,7 +143,8 @@ theorem wp_h2Conn_ignore (p st : Loc) (streams : GoSlice) (endStream : Bool) (oc
       simp only [↓reduceIte]
       iapply ownServed_put config C γ c p st octets streams heard front back kept
       iframe Hserial Hothers
-      iapply ownKept_intro config C c (v := { v with ended' := endStream }) { keeps with }
+      iapply ownKept_intro config C c (v := { v with ended' := endStream })
+        { keeps with early := fun answers _ => keeps.early answers isEnded }
       iframe Hst
       iapply ownProgress_ended config C c heard v kept kept.progress endStream past isEnded
         isDiscarding $$ Hmessage
@@ -157,7 +162,8 @@ theorem readRequest_bodyTooLong {limits : Limits} {fields : List Wandler.Field} 
 theorem wp_h2Conn_refuse_arrived (p st : Loc) (v : h2Stream) (kept : H2.Kept)
     (keeps : KeepsStream v kept) (streams : GoSlice) (octets : Bytes)
     (heard : List (Nat × Except Refusal Wandler.Request)) (front back : List H2.Kept)
-    (why : Refusal) (isArrived : kept.progress = .arrived (.error why)) (unsent : kept.sent = 0) :
+    (why : Refusal) (isArrived : kept.progress = .arrived (.error why)) (unsent : kept.sent = 0)
+    (flags : v.ended' = false → why ≠ .malformed → kept.early = true) :
     {{ httpInvAllAt config.words H2.hpack γ C ∗
         ownSerial config C γ c p streams none octets ((kept.stream, .error why) :: heard)
           (front ++ kept :: back) ∗
@@ -167,7 +173,7 @@ theorem wp_h2Conn_refuse_arrived (p st : Loc) (v : h2Stream) (kept : H2.Kept)
     {{ (ok : Bool), RET #ok; if ok then ownServed config C γ c p octets else True }} := by
   iintro %Φ ⟨#Hinv, Hserial, Hst, Hothers⟩ HΦ
   wp_apply wp_h2Conn_refuse config C γ c p st v kept keeps streams none octets
-    ((kept.stream, .error why) :: heard) front back why isArrived unsent (by simp)
+    ((kept.stream, .error why) :: heard) front back why isArrived unsent (by simp) flags
     $$ [$Hinv $Hserial $Hst] as %ok Hafter
   iapply HΦ
   cases ok with
@@ -187,7 +193,8 @@ theorem wp_h2Conn_answer_arrived (R : Qp → IProp GF) [Fractional R] (q : Qp) (
     (octets : Bytes) (heard : List (Nat × Except Refusal Wandler.Request))
     (front back : List H2.Kept) (fields : List Wandler.Field) (content : Bytes)
     (isArrived : kept.progress = .arrived (H2.readRequest config.words fields content))
-    (unsent : kept.sent = 0) (notLong : Hpack.listSize fields ≤ config.words.head) :
+    (unsent : kept.sent = 0) (notLong : Hpack.listSize fields ≤ config.words.head)
+    (ended : v.ended' = true) :
     {{ httpInvAllAt config.words H2.hpack γ C ∗ isHandle R C c h l ∗
         structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
         ownSerial config C γ c p streams none octets
@@ -204,7 +211,7 @@ theorem wp_h2Conn_answer_arrived (R : Qp → IProp GF) [Fractional R] (q : Qp) (
   iintro %Φ ⟨#Hinv, #Hhandler, #Hjobs, Hserial, Hst, Hfields, Hcontent, Hgiven, HR, Hothers⟩ HΦ
   wp_apply wp_h2Conn_answer config C γ c R q h p st l jobs v kept keeps streams none octets
     ((kept.stream, H2.readRequest config.words fields content) :: heard) front back fields content
-    isArrived unsent notLong (by simp)
+    isArrived unsent notLong (by simp) ended
     $$ [$Hinv $Hhandler $Hjobs $Hserial $Hst $Hfields $Hcontent $Hgiven $HR] as %ok ⟨HR, Hafter⟩
   iapply HΦ
   iframe HR
@@ -366,7 +373,7 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
     obtain ⟨client, arrived, receives, after⟩ := agrees.contentElsewhere (limits := config.words)
       (by exact started) opened absent endStream data padding
     obtain ⟨server', maySend, reset⟩ := after.sendResetElsewhere (code := 5) (by decide)
-      (by decide) opened absent
+      (by decide) (by decide) opened absent
     icases http2_piece config.words H2.hpack C γ (tcpConn GF c) heard next receives $$ Hc
       with ⟨Hc, -⟩
     have sub : ∀ request ∈ heard, request ∈ arrived.toList ++ heard :=
@@ -441,10 +448,16 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
     isReceiving endStream data padding
   have streamRead := keeps.consumed
   have keeps' (progress : H2.Progress) (content' : GoSlice) (consumed' : w64) (read : Nat)
-      (isRead : uint.nat consumed' ≤ read) :
+      (isRead : uint.nat consumed' ≤ read) (notAnswering : ¬ answering progress) :
       KeepsStream { v with ended' := endStream, content', consumed' }
-        { kept with consumed := read, progress } :=
-    { keeps with consumed := isRead }
+        { kept with
+          consumed := read, progress
+          early := H2.dataEarly config.words content endStream data } :=
+    { keeps with consumed := isRead, early := fun answers => absurd answers notAnswering }
+  have notAnswering : ¬ answering (H2.withData config.words fields content endStream data) := by
+    unfold H2.withData
+    repeat' split
+    all_goals exact id
   have isRead : uint.nat (v.consumed' + length) ≤ kept.consumed + H2.dataLength data padding := by
     word
   by_cases over : 65535 < uint.nat (v.consumed' + length)
@@ -458,7 +471,9 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
       fun _ mem => List.mem_append_right _ mem
     wp_apply wp_h2Conn_reset config C γ c p st _ _
       (keeps' (H2.withData config.words fields content endStream data) v.content'
-        (v.consumed' + length) _ isRead) _ (by decide) (fun refused => absurd refused (by decide)) pv.streams' none rest _ front back
+        (v.consumed' + length) _ isRead notAnswering) _ (by decide)
+      (fun refused => absurd refused (by decide)) (fun none => absurd none (by decide))
+      pv.streams' none rest _ front back
       $$ [$Hinv Hserial Hst] as %ok Hafter
     · isplitl [Hserial]
       · iexact Hserial
@@ -487,6 +502,11 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
     icases ownSerial_piece config C γ c
       (arrived := some (kept.stream, .error .bodyTooLong)) next receives
       (same'.keep config c _) after $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, -⟩
+    have isEarly : endStream = false →
+        H2.dataEarly config.words content endStream data = true := fun notEnded => by
+      unfold H2.dataEarly
+      rw [notEnded, decide_eq_true long]
+      rfl
     rw [List.length_append] at long
     rw [decide_true_of (by word)]
     unfold bodyTooLong
@@ -494,8 +514,8 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
     rw [show W64 413 = refusedWith .bodyTooLong by decide, Option.toList_some,
       List.singleton_append]
     wp_apply wp_h2Conn_refuse_arrived config C γ c p st _ _
-      (keeps' (.arrived (.error .bodyTooLong)) v.content' (v.consumed' + length) _ isRead)
-      pv.streams' rest heard front back .bodyTooLong rfl unsent
+      (keeps' (.arrived (.error .bodyTooLong)) v.content' (v.consumed' + length) _ isRead id)
+      pv.streams' rest heard front back .bodyTooLong rfl unsent (fun notEnded _ => isEarly notEnded)
       $$ [$Hinv Hserial Hst Hothers] as %ok Hafter
     · isplitl [Hserial]
       · iexact Hserial
@@ -522,8 +542,8 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
     wp_auto
     wp_apply wp_h2Conn_answer_arrived config C γ c R q h p st l jobs _ _
       (keeps' (.arrived (H2.readRequest config.words fields (content ++ data)))
-        content' (v.consumed' + length) _ isRead)
-      pv.streams' rest heard front back fields (content ++ data) rfl unsent headFits
+        content' (v.consumed' + length) _ isRead id)
+      pv.streams' rest heard front back fields (content ++ data) rfl unsent headFits rfl
       $$ [$Hinv $Hhandler $Hjobs Hserial Hst Hfields Hcontent Hgiven $HR Hothers] as %ok Hafter
     · isplitl [Hserial]
       · iexact Hserial
@@ -545,14 +565,15 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
     iapply ownServed_put config C γ c p st rest pv.streams' heard front back
       { kept with
         consumed := kept.consumed + H2.dataLength data padding
-        progress := .receiving fields (content ++ data) }
+        progress := .receiving fields (content ++ data)
+        early := H2.dataEarly config.words content false data }
     iframe Hothers
     isplitl [Hc Hp Hdecoder Hdates]
     · iapply ownSerial_intro config C γ c
         (seen := (seen.withServer server).withClient client)
         (receiving := none) (same'.keep config c _) after rfl rfl
       iframe
-    iapply ownKept_intro config C c (keeps' _ content' (v.consumed' + length) _ isRead)
+    iapply ownKept_intro config C c (keeps' _ content' (v.consumed' + length) _ isRead id)
     unfold ownProgress
     dsimp only
     iframe
@@ -641,13 +662,20 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInte
       { serial with
         decoder, last := stream
         streams := serial.streams ++
-          [H2.Kept.new stream (H2.opening config.words endStream fields)] } :=
+          [H2.Kept.new stream (H2.opening config.words endStream fields)
+            (H2.opensEarly config.words endStream fields)] } :=
     { same with last := rfl, streams := rfl }
-  have keeps (progress : H2.Progress) : KeepsStream
+  have keeps (progress : H2.Progress) (notAnswering : ¬ answering progress) : KeepsStream
       (⟨W64 (stream : Int), W64 0, endStream, W64 0, W64 0, W64 0, section', slice.nil, [], null,
         false, false⟩ :
-        h2Stream) (H2.Kept.new stream progress) :=
-    ⟨rfl, small, rfl, rfl, Nat.le_refl _, Nat.zero_le _, by show 0 < 2 ^ 63; decide⟩
+        h2Stream)
+      (H2.Kept.new stream progress (H2.opensEarly config.words endStream fields)) :=
+    ⟨rfl, small, rfl, rfl, Nat.le_refl _, Nat.zero_le _, by show 0 < 2 ^ 63; decide,
+      fun answers => absurd answers notAnswering⟩
+  have notAnswering : ¬ answering (H2.opening config.words endStream fields) := by
+    unfold H2.opening
+    repeat' split
+    all_goals exact id
   ihave Hst : («$r0_ptr» ↦ (⟨W64 (stream : Int), W64 0, endStream, W64 0, W64 0, W64 0, section',
     slice.nil, [], null, false, false⟩ : h2Stream) : IProp GF) $$ [«$r0»]
   · rw [show (0 : w64) = W64 0 by decide]
@@ -682,9 +710,9 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInte
         ((H2.opening config.words endStream fields).request.map (stream, ·)).toList ++ heard :=
       fun _ mem => List.mem_append_right _ mem
     wp_apply wp_h2Conn_reset config C γ c p «$r0_ptr» _ _
-      (keeps (H2.opening config.words endStream fields)) _ (by decide)
-      (fun _ => opening_notPast _ _ _) streams none rest _ serial.streams []
-      $$ [$Hinv $Hserial $Hst] as %ok Hafter
+      (keeps (H2.opening config.words endStream fields) notAnswering) _ (by decide)
+      (fun _ => opening_notPast _ _ _) (fun none => absurd none (by decide)) streams none rest _
+      serial.streams [] $$ [$Hinv $Hserial $Hst] as %ok Hafter
     iapply HΦ
     iframe HR
     cases ok with
@@ -713,8 +741,14 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInte
     · iapply ownOthers_add config C c heard streams «$r0_ptr» pointers serial.streams
       iframe
     wp_apply wp_h2Conn_refuse_arrived config C γ c p «$r0_ptr» _ _
-      (keeps (.arrived (.error .headTooLong))) streams rest heard serial.streams [] .headTooLong rfl
-      rfl $$ [$Hinv Hserial $Hst $Hothers] as %ok Hafter
+      (keeps (.arrived (.error .headTooLong)) id) streams rest heard serial.streams []
+      .headTooLong rfl rfl
+      (fun notEnded _ => by
+        show H2.opensEarly config.words endStream fields = true
+        unfold H2.opensEarly
+        rw [show endStream = false from notEnded, decide_eq_true tooLong]
+        rfl)
+      $$ [$Hinv Hserial $Hst $Hothers] as %ok Hafter
     · unfold H2.Kept.new
       iexact Hserial
     iapply HΦ
@@ -737,9 +771,9 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInte
     · iapply ownOthers_add config C c heard streams «$r0_ptr» pointers serial.streams
       iframe
     wp_apply wp_h2Conn_answer_arrived config C γ c R q h p «$r0_ptr» l jobs _ _
-      (keeps (.arrived (H2.readRequest config.words fields []))) streams rest heard
+      (keeps (.arrived (H2.readRequest config.words fields [])) id) streams rest heard
       serial.streams []
-      fields [] rfl rfl (Nat.not_lt.1 tooLong)
+      fields [] rfl rfl (Nat.not_lt.1 tooLong) rfl
       $$ [$Hinv $Hhandler $Hjobs Hserial $Hst $Hsection Hgiven $HR $Hothers] as %ok Hafter
     · unfold H2.Kept.new
       isplitl [Hserial]
@@ -752,7 +786,12 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInte
   have isOpening : H2.opening config.words false fields = .receiving fields [] := by
     unfold H2.opening
     rw [ite_eq_right (by decide), ite_eq_right tooLong]
+  have notEarly : H2.opensEarly config.words false fields = false := by
+    unfold H2.opensEarly
+    rw [decide_eq_false tooLong]
+    rfl
   rw [isOpening] at receives after same' mayContinue
+  rw [notEarly] at after same' keeps
   icases http2_piece config.words H2.hpack C γ (tcpConn GF c) heard (arrived := none) next
     receives $$ Hc with ⟨Hc, -⟩
   rw [Option.toList_none, List.nil_append]
@@ -760,7 +799,7 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInte
   wp_apply wp_h2ExpectsContinue section' fields _ $$ Hsection as Hsection
   ihave Hkept : (ownKept config C c heard «$r0_ptr»
       (H2.Kept.new stream (.receiving fields [])) : IProp GF) $$ [Hst Hsection]
-  · iapply ownKept_intro config C c (keeps (.receiving fields []))
+  · iapply ownKept_intro config C c (keeps (.receiving fields []) id)
     unfold ownProgress H2.Kept.new
     dsimp only
     iframe Hst Hsection
@@ -946,8 +985,9 @@ theorem wp_h2Conn_receiveHeaders (R : Qp → IProp GF) [Fractional R] (q : Qp) (
   wp_auto
   obtain ⟨client, receives, after⟩ := agrees.section (limits := config.words) H2.hpack_unique
     started isAt isReceiving endStream isBlock
-  have keeps' (progress : H2.Progress) :
-      KeepsStream { v with ended' := endStream } { kept with progress } := { keeps with }
+  have keeps' (progress : H2.Progress) (notAnswering : ¬ answering progress) :
+      KeepsStream { v with ended' := endStream } { kept with progress } :=
+    { keeps with early := fun answers => absurd answers notAnswering }
   cases endStream with
   | false =>
     rw [show H2.withSection config.words request content false fields =
@@ -959,8 +999,8 @@ theorem wp_h2Conn_receiveHeaders (R : Qp → IProp GF) [Fractional R] (q : Qp) (
     wp_auto
     rw [show W64 400 = refusedWith .malformed by decide]
     wp_apply wp_h2Conn_refuse_arrived config C γ c p st _ _
-      (keeps' (.arrived (.error .malformed))) pv.streams' rest heard front back .malformed rfl
-      unsent $$ [$Hinv Hserial Hst Hothers]
+      (keeps' (.arrived (.error .malformed)) id) pv.streams' rest heard front back .malformed rfl
+      unsent (fun _ isError => absurd rfl isError) $$ [$Hinv Hserial Hst Hothers]
       as %ok Hafter
     · isplitl [Hserial]
       · iexact Hserial
@@ -985,8 +1025,9 @@ theorem wp_h2Conn_receiveHeaders (R : Qp → IProp GF) [Fractional R] (q : Qp) (
     wp_auto
     rw [show W64 431 = refusedWith .headTooLong by decide]
     wp_apply wp_h2Conn_refuse_arrived config C γ c p st _ _
-      (keeps' (.arrived (.error .headTooLong))) pv.streams' rest heard front back .headTooLong rfl
-      unsent $$ [$Hinv Hserial Hst Hothers] as %ok Hafter
+      (keeps' (.arrived (.error .headTooLong)) id) pv.streams' rest heard front back .headTooLong
+      rfl unsent (fun notEnded _ => Bool.noConfusion notEnded)
+      $$ [$Hinv Hserial Hst Hothers] as %ok Hafter
     · isplitl [Hserial]
       · iexact Hserial
       iframe
@@ -1011,8 +1052,8 @@ theorem wp_h2Conn_receiveHeaders (R : Qp → IProp GF) [Fractional R] (q : Qp) (
     wp_auto
     rw [show W64 400 = refusedWith .malformed by decide]
     wp_apply wp_h2Conn_refuse_arrived config C γ c p st _ _
-      (keeps' (.arrived (.error .malformed))) pv.streams' rest heard front back .malformed rfl
-      unsent $$ [$Hinv Hserial Hst Hothers]
+      (keeps' (.arrived (.error .malformed)) id) pv.streams' rest heard front back .malformed rfl
+      unsent (fun _ isError => absurd rfl isError) $$ [$Hinv Hserial Hst Hothers]
       as %ok Hafter
     · isplitl [Hserial]
       · iexact Hserial
@@ -1032,8 +1073,8 @@ theorem wp_h2Conn_receiveHeaders (R : Qp → IProp GF) [Fractional R] (q : Qp) (
   icases BigSepL.bigSepL_singleton.1 $$ Hgiven with Hgiven
   wp_auto
   wp_apply wp_h2Conn_answer_arrived config C γ c R q h p st l jobs _ _
-    (keeps' (.arrived (H2.readRequest config.words request content))) pv.streams' rest heard front
-    back request content rfl unsent headFits
+    (keeps' (.arrived (H2.readRequest config.words request content)) id) pv.streams' rest heard
+    front back request content rfl unsent headFits rfl
     $$ [$Hinv $Hhandler $Hjobs Hserial Hst Hfields Hcontent Hgiven $HR Hothers] as %ok Hafter
   · isplitl [Hserial]
     · iexact Hserial

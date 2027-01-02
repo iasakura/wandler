@@ -117,7 +117,7 @@ theorem Serial.Agrees.setResponse {state : State hpack.Table} {serial : Serial h
     (elsewhere_server (fun other ne => by simp [ServerSide.setResponse, ne]) (fun _ _ => rfl)
       fun _ _ => id)
     ⟨right.opened, right.credit, right.sent, right.granted,
-      isRight _ rfl (by simp [ServerSide.setResponse]) id⟩
+      isRight _ rfl (by simp [ServerSide.setResponse]) id, right.early⟩
   exact
     { agrees.toAgreesWithout with
       unopened := fun other (above : serial.last < other) => by
@@ -148,7 +148,7 @@ theorem Serial.Agrees.sentContent {state : State hpack.Table} {serial : Serial h
     (elsewhere_server (fun other ne => by simp [ServerSide.setResponse, ne])
       (fun other ne => by simp [ServerSide.setResponse, ne]) fun _ _ => id)
     ⟨right.opened, right.credit, by simp [ServerSide.setResponse, right.sent],
-      right.granted, isRight _ rfl (by simp [ServerSide.setResponse]) id⟩
+      right.granted, isRight _ rfl (by simp [ServerSide.setResponse]) id, right.early⟩
   exact
     { agrees.toAgreesWithout with
       unopened := fun other (above : serial.last < other) => by
@@ -212,9 +212,11 @@ theorem Serial.Agrees.give {state : State Table} {serial : Serial Table}
   rw [List.append_nil] at whole
   exact agrees.update isAt rfl { agrees.toAgreesWithout with } rfl
     ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _,
-      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id⟩
+      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id,
+      fun _ isEarly => isEarly⟩
     ⟨right.opened, right.credit, right.sent, right.granted,
-      isRequest, heard, fields, content, started, by dsimp only; rw [whole], grows.more data⟩
+      ⟨isRequest, heard, fields, content, started, by dsimp only; rw [whole], grows.more data⟩,
+      right.early⟩
 
 /-- The handler returns when all that it has given before has left, and gives the end `data` of the
 response. Now the whole response is known. -/
@@ -232,9 +234,11 @@ theorem Serial.Agrees.giveLast {state : State Table} {serial : Serial Table}
   rw [List.append_nil] at whole
   exact agrees.update isAt rfl { agrees.toAgreesWithout with } rfl
     ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _,
-      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id⟩
+      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id,
+      fun _ isEarly => isEarly⟩
     ⟨right.opened, right.credit, right.sent, right.granted,
-      isRequest, heard, some, fields, content, started, by rw [← whole]; exact grows data⟩
+      ⟨isRequest, heard, some, fields, content, started, by rw [← whole]; exact grows data⟩,
+      right.early⟩
 
 /-- 6.1, 6.9.1: the server sends `size` octets of what the handler has given, which both windows
 allow. The response goes on, also if these are the last octets that the handler has given. -/
@@ -300,7 +304,7 @@ theorem Serial.Agrees.sendEnd {state : State hpack.Table} {serial : Serial hpack
       IsResponse request.method fields soFar.body soFar) ∧
     ∃ server, MaySendAll hpack state (Frame.data kept.stream true [] none).encode server
         [(kept.stream, .ended soFar)] ∧
-      (serial.keep (front ++ { kept with progress := .discarding } :: back)).Agrees
+      (serial.keep (front ++ { kept with progress := .answered } :: back)).Agrees
         { state with server } := by
   have mem : kept ∈ serial.streams := by rw [isAt]; simp
   have right := agrees.streams kept mem
@@ -317,8 +321,8 @@ theorem Serial.Agrees.sendEnd {state : State hpack.Table} {serial : Serial hpack
     (answers_of_arrived right.opened isRequest heard) started (.inr rfl)
     (by rw [List.append_nil]; exact grows.isResponse)
   refine ⟨⟨fields, started, grows.isResponse⟩, _, .one encodes sends, ?_⟩
-  exact agrees.sentContent (size := 0) isAt (Nat.zero_le _) .ended .discarding
-    fun state' client _ _ => ⟨_, by rw [client]; exact isRequest⟩
+  exact agrees.sentContent (size := 0) isAt (Nat.zero_le _) .ended .answered
+    fun state' client isAnswer _ => ⟨⟨_, by rw [client]; exact isRequest⟩, isAnswer⟩
 
 end H2
 

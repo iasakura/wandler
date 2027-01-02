@@ -21,6 +21,80 @@ open Iris Iris.BI
 noncomputable section
 namespace github_com.iasakura.wandler
 
+namespace uploadRoute
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.Assumptions]
+
+noncomputable instance uploadRoute_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.uploadRoute where
+  typedPointstoDef l v dq := iprop(
+    "method" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"method" l) v.method' dq ∗
+    "pattern" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"pattern" l) v.pattern' dq ∗
+    "handler" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"handler" l) v.handler' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance uploadRoute_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.uploadRoute github_com.iasakura.wandler.uploadRoute.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance uploadRoute_access_load_method (l : Loc) (v : github_com.iasakura.wandler.uploadRoute) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"method" l) v.method' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"method" l) v.method' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance uploadRoute_access_store_method (l : Loc) (v : github_com.iasakura.wandler.uploadRoute) (method' : GoString) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"method" l) v.method' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"method" l) method' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with method' := method' } : github_com.iasakura.wandler.uploadRoute) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance uploadRoute_access_load_pattern (l : Loc) (v : github_com.iasakura.wandler.uploadRoute) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"pattern" l) v.pattern' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"pattern" l) v.pattern' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance uploadRoute_access_store_pattern (l : Loc) (v : github_com.iasakura.wandler.uploadRoute) (pattern' : GoSlice) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"pattern" l) v.pattern' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"pattern" l) pattern' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with pattern' := pattern' } : github_com.iasakura.wandler.uploadRoute) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance uploadRoute_access_load_handler (l : Loc) (v : github_com.iasakura.wandler.uploadRoute) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"handler" l) v.handler' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"handler" l) v.handler' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance uploadRoute_access_store_handler (l : Loc) (v : github_com.iasakura.wandler.uploadRoute) (handler' : GoFunc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"handler" l) v.handler' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.uploadRoute go!"handler" l) handler' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with handler' := handler' } : github_com.iasakura.wandler.uploadRoute) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end uploadRoute
+
 namespace Param
 section def_
 
