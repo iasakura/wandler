@@ -598,16 +598,19 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
       obtain ⟨notNull, rfl, isStream, keeps, isActive, mine⟩ := found
       rw [decide_false_of notNull]
       wp_auto
+      ihave %isHandling := ownProgress_hasHandler config (uploadParts C γ bodies)
+        (uploadsConn config C γ bodies c) c heard v kept kept.progress $$ Hprogress
       wp_apply wp_h2Link_giveBack config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c
         R total mu l s
-        conn p reader jobs ended st at' maxBlock v { b with content' := slice.nil } [] kept keeps
-          isActive
-        pv.streams' receiving octets heard front back
-        $$ [$Hinv $Hlink $Hserial $Hst $Hprogress $Hbody $Hempty] as %ok ⟨Hbody, Hempty, Hafter⟩
+        conn p reader jobs ended st at' maxBlock { b with content' := slice.nil } [] kept
+        (isHandling.1 isActive) pv.streams' receiving octets heard front back
+        $$ [$Hinv $Hlink $Hserial Hst Hprogress $Hothers $Hbody $Hempty] as %ok ⟨Hbody, Hempty, Hafter⟩
+      · iapply ownKept_intro config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c keeps
+        iframe
       cases ok with
       | true =>
         simp only [↓reduceIte]
-        icases Hafter with ⟨%kept', Hserial, Hst⟩
+        icases Hafter with ⟨%kept', Hserial, Hst, Hothers⟩
         wp_auto
         isplitr
         · ipureintro; rfl

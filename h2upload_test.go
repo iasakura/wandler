@@ -118,7 +118,7 @@ func TestHTTP2UploadParts(t *testing.T) {
 	t.Parallel()
 	s := newSteps()
 	p := dialH2(t, serveAllUploads(t, s.serve, wandler.Config{}), setting(4, 65535), headers(1, false, "POST", "/steps"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	s.read <- true
 	p.send(data(1, false, "ab"))
 	s.expect(t, "ab")
@@ -137,44 +137,95 @@ func TestHTTP2UploadParts(t *testing.T) {
 	p.expect("head 1 200", `data 1 "read abcde" end`)
 }
 
-// A handler that does not read makes the server keep the first window of the body, and no more. The other
-// streams go on. When it reads, the client may send more.
+// A handler that does not read makes the server keep the window of the body, and no more: 65535 octets, or 1 MiB
+// when the handler has read so much that the request is large. The other streams go on. When it reads, the client
+// may send more.
 func TestHTTP2UploadWindow(t *testing.T) {
 	t.Parallel()
 	s := newSteps()
-	p := dialH2(t, serveAllUploads(t, s.serve, wandler.Config{}), setting(4, 65535), headers(1, false, "POST", "/steps"))
-	p.expect(hello, "settings ack")
+	p := dialH2(t, serveAllUploads(t, s.serve, wandler.Config{MaxBody: 1 << 22}), setting(4, 65535), headers(1, false, "POST", "/steps"))
+	p.expect(hello, grown, "settings ack")
 	part := strings.Repeat("x", 16000)
 	p.send(data(1, false, part), data(1, false, part), data(1, false, part))
-	p.expect("window 0 48000") // the other streams may go on
 	p.send(data(1, false, part), data(1, false, strings.Repeat("x", 1535)))
 	p.send(window(0, 1<<20))
-	for stream := uint64(3); stream < 9; stream += 2 {
-		p.send(headers(stream, false, "POST", "/other"), data(stream, false, part), data(stream, true, part))
-		for got := p.next(); !strings.HasPrefix(got, fmt.Sprintf("data %d ", stream)) || !strings.HasSuffix(got, " end"); got = p.next() {
-			if strings.HasPrefix(got, "window 1 ") || got == "closed" || got == "timeout" {
-				t.Fatal(got)
+	stream := uint64(3)
+	others := func() {
+		t.Helper()
+		for range 3 {
+			p.send(headers(stream, false, "POST", "/other"), data(stream, false, part), data(stream, true, part))
+			for got := p.next(); !strings.HasPrefix(got, fmt.Sprintf("data %d ", stream)) || !strings.HasSuffix(got, " end"); got = p.next() {
+				if strings.HasPrefix(got, "window 1 ") || got == "closed" || got == "timeout" {
+					t.Fatal(got)
+				}
 			}
+			stream += 2
 		}
 	}
+	others()
 	p.send(pingFrame())
-	for got := p.next(); got != ping8; got = p.next() {
-		if !strings.HasPrefix(got, "window 0 ") {
+	p.expect(ping8)
+	s.read <- true
+	s.expect(t, strings.Repeat("x", 65535))
+	p.expect("window 1 1048576") // the request is large
+	for range 1 << 20 / 16384 {
+		p.send(data(1, false, strings.Repeat("y", 16384)))
+	}
+	for {
+		got := p.next()
+		if strings.HasPrefix(got, "window 0 ") {
+			break // the server has read it all
+		}
+		if got == "closed" || got == "timeout" {
 			t.Fatal(got)
 		}
 	}
+	others()
 	s.read <- true
-	s.expect(t, strings.Repeat("x", 65535))
-	p.expect("window 1 65535")
+	s.expect(t, strings.Repeat("y", 1<<20))
+	p.expect("window 1 1048576")
 	p.send(data(1, true, part))
 	s.read <- true
 	s.expect(t, part)
 	s.read <- false
-	for got := p.next(); got != "head 1 200"; got = p.next() {
-		if !strings.HasPrefix(got, "window 0 ") {
-			t.Fatal(got)
-		}
+	p.expect("head 1 200")
+}
+
+// At most Config.MaxLarge requests have a large window. The others go on with the window of the beginning.
+func TestHTTP2UploadLarge(t *testing.T) {
+	t.Parallel()
+	p := dialH2(t, serveAllUploads(t, gather, wandler.Config{MaxLarge: 1, MaxWindow: 100000}), setting(4, 1<<20),
+		headers(1, false, "POST", "/a"), headers(3, false, "POST", "/b"))
+	p.expect(hello, grown, "settings ack")
+	part := strings.Repeat("x", 16384)
+	p.send(data(1, false, part), data(1, false, part))
+	p.expect("window 1 67233")
+	for range 3 {
+		p.send(data(3, false, part), data(3, false, part))
+		p.expect("window 3 32768")
 	}
+	p.send(data(1, true, ""))
+	p.expect("head 1 200")
+}
+
+// A client that sends more than a large window breaks the rules too.
+func TestHTTP2UploadOverLargeWindow(t *testing.T) {
+	t.Parallel()
+	s := newSteps()
+	p := dialH2(t, serveAllUploads(t, s.serve, wandler.Config{MaxWindow: 80000}), setting(4, 65535), headers(1, false, "POST", "/steps"))
+	p.expect(hello, grown, "settings ack")
+	part := strings.Repeat("x", 16000)
+	p.send(data(1, false, part), data(1, false, part), data(1, false, part), pingFrame())
+	p.expect(ping8)
+	s.read <- true
+	s.expect(t, part+part+part)
+	p.expect("window 1 62465")
+	p.send(data(1, false, part), data(1, false, part), data(1, false, part), data(1, false, part), data(1, false, part), pingFrame())
+	p.expect(ping8)
+	p.send(data(1, false, "x"))
+	p.expect("reset 1 3")
+	s.read <- true
+	s.expect(t, "cut")
 }
 
 // A client that sends more than the window breaks the rules.
@@ -182,10 +233,10 @@ func TestHTTP2UploadOverWindow(t *testing.T) {
 	t.Parallel()
 	s := newSteps()
 	p := dialH2(t, serveAllUploads(t, s.serve, wandler.Config{}), setting(4, 65535), headers(1, false, "POST", "/steps"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	part := strings.Repeat("x", 16384)
 	p.send(data(1, false, part), data(1, false, part), data(1, false, part), data(1, false, part))
-	p.expect("window 0 32768", "window 0 32768", "reset 1 3")
+	p.expect("reset 1 3")
 	s.read <- true
 	s.expect(t, "cut")
 	p.send(data(1, true, part), headers(3, true, "GET", "/"))
@@ -197,12 +248,12 @@ func TestHTTP2UploadPadding(t *testing.T) {
 	t.Parallel()
 	s := newSteps()
 	p := dialH2(t, serveAllUploads(t, s.serve, wandler.Config{}), setting(4, 65535), headers(1, false, "POST", "/steps"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	s.read <- true
 	for range 128 {
 		p.send(padded(1, false, "", 256))
 	}
-	p.expect("window 0 32768", "window 1 32768")
+	p.expect("window 1 1015809")
 	p.send(padded(1, true, "a", 100))
 	s.expect(t, "a")
 	s.read <- false
@@ -215,7 +266,7 @@ func TestHTTP2UploadRefusedByHandler(t *testing.T) {
 	t.Parallel()
 	s := newSteps()
 	p := dialH2(t, serveAllUploads(t, s.serve, wandler.Config{}), setting(4, 65535), headers(1, false, "POST", "/steps"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	s.read <- false
 	p.expect("head 1 200", `data 1 "read " end`, "reset 1 0")
 	p.send(data(1, false, "late"), headers(3, false, "POST", "/steps"), data(3, false, "abc"))
@@ -232,7 +283,7 @@ func TestHTTP2UploadRefusals(t *testing.T) {
 	t.Parallel()
 	addr := serveAllUploads(t, gather, wandler.Config{MaxBody: 10})
 	p := dialH2(t, addr, setting(4, 65535))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	stream := uint64(1)
 	answer := func(status string, code string, frames ...string) {
 		t.Helper()
@@ -271,7 +322,7 @@ func TestHTTP2UploadCut(t *testing.T) {
 	t.Parallel()
 	s := newSteps()
 	p := dialH2(t, serveAllUploads(t, s.serve, wandler.Config{}), setting(4, 65535), headers(1, false, "POST", "/steps"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	s.read <- true
 	p.send(rst(1))
 	s.expect(t, "cut")
@@ -288,7 +339,7 @@ func TestHTTP2UploadTimeout(t *testing.T) {
 	t.Parallel()
 	s := newSteps()
 	p := dialH2(t, serveAllUploads(t, s.serve, wandler.Config{RequestSeconds: 5}), setting(4, 65535), headers(1, false, "POST", "/steps"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	for range 3 {
 		s.read <- true
 		time.Sleep(300 * time.Millisecond)
@@ -321,7 +372,7 @@ func TestHTTP2UploadFlush(t *testing.T) {
 		w.Write("z")
 	}, wandler.Config{})
 	p := dialH2(t, addr, setting(4, 65535), headers(1, false, "POST", "/"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	p.send(data(1, true, "b"))
 	p.expect("head 1 200", `data 1 "ab"`, `data 1 "z" end`)
 	p.send(headers(3, true, "GET", "/"))

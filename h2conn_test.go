@@ -300,6 +300,9 @@ func rst(stream uint64) string {
 
 const hello = "settings [{3 100}]"
 
+// grown is what the server adds to the window of the connection: it has 1 GiB then.
+const grown = "window 0 1073676289"
+
 // turn is a step of a test with an h2Peer: the client sends frames, and waits for those of the server.
 type turn struct {
 	sent     []string
@@ -318,82 +321,82 @@ func TestHTTP2Frames(t *testing.T) {
 	ping := h2.Encode(h2.Frame{Type: h2.PingFrame, Data: "12345678"})
 	for name, test := range map[string][]turn{
 		"a request": {{[]string{settings, headers(1, true, "GET", "/a")},
-			[]string{hello, ack, "head 1 200", `data 1 "GET /a " end`}}},
-		"ping": {{[]string{settings, ping}, []string{hello, ack, "ping true 12345678"}}},
+			[]string{hello, grown, ack, "head 1 200", `data 1 "GET /a " end`}}},
+		"ping": {{[]string{settings, ping}, []string{hello, grown, ack, "ping true 12345678"}}},
 		"interleaved streams": {
 			{[]string{settings, headers(1, false, "POST", "/a"), headers(3, false, "POST", "/b"),
 				data(1, false, "1"), data(3, true, "3")},
-				[]string{hello, ack, "head 3 200", `data 3 "POST /b 3" end`}},
+				[]string{hello, grown, ack, "head 3 200", `data 3 "POST /b 3" end`}},
 			{[]string{data(1, true, "2")}, []string{"head 1 200", `data 1 "POST /a 12" end`}}},
 		"trailers": {{[]string{settings, headers(1, false, "POST", "/a"), data(1, false, "1"),
 			section(1, true, hpack.Field{Name: "x", Value: "y"})},
-			[]string{hello, ack, "head 1 200", `data 1 "POST /a 1" end`}}},
+			[]string{hello, grown, ack, "head 1 200", `data 1 "POST /a 1" end`}}},
 		"a client that waits for 100 Continue": {{[]string{settings, headers(1, false, "POST", "/a",
 			hpack.Field{Name: "expect", Value: "100-continue"}), data(1, true, "1")},
-			[]string{hello, ack, "head 1 100", "head 1 200", `data 1 "POST /a 1" end`}}},
+			[]string{hello, grown, ack, "head 1 100", "head 1 200", `data 1 "POST /a 1" end`}}},
 		"small windows": {
 			{[]string{setting(4, 3), headers(1, true, "GET", "/a")},
-				[]string{hello, ack, "head 1 200", `data 1 "GET"`}},
+				[]string{hello, grown, ack, "head 1 200", `data 1 "GET"`}},
 			{[]string{window(1, 2), window(1, 1), window(1, 100)},
 				[]string{`data 1 " /"`, `data 1 "a"`, `data 1 " " end`}}},
 		"a window that SETTINGS opens": {
-			{[]string{setting(4, 0), headers(1, true, "GET", "/a")}, []string{hello, ack, "head 1 200"}},
+			{[]string{setting(4, 0), headers(1, true, "GET", "/a")}, []string{hello, grown, ack, "head 1 200"}},
 			{[]string{headers(3, true, "GET", "/b")}, []string{"head 3 200"}},
 			{[]string{setting(4, 4)}, []string{ack, `data 1 "GET "`, `data 3 "GET "`}}},
 		"a reset while sending": {
 			{[]string{setting(4, 1), headers(1, true, "GET", "/a")},
-				[]string{hello, ack, "head 1 200", `data 1 "G"`}},
+				[]string{hello, grown, ack, "head 1 200", `data 1 "G"`}},
 			{[]string{rst(1), window(1, 9), ping}, []string{"ping true 12345678"}}},
 		"malformed": {{[]string{settings, headers(1, true, "GET", "a"), headers(3, true, "GET", "/b")},
-			[]string{hello, ack, "head 1 400", `data 1 "Bad Request\n" end`, "head 3 200",
+			[]string{hello, grown, ack, "head 1 400", `data 1 "Bad Request\n" end`, "head 3 200",
 				`data 3 "GET /b " end`}}},
 		"refused before the end": {{[]string{settings, headers(1, false, "POST", "/"),
 			section(1, false, hpack.Field{Name: "x", Value: "y"}), data(1, false, "later"), data(1, true, ""), ping},
-			[]string{hello, ack, "head 1 400", `data 1 "Bad Request\n" end`, "reset 1 1", "ping true 12345678"}}},
+			[]string{hello, grown, ack, "head 1 400", `data 1 "Bad Request\n" end`, "reset 1 1", "ping true 12345678"}}},
 		"wrong trailers before the end": {{[]string{settings, headers(1, false, "POST", "/"),
 			section(1, false, hpack.Field{Name: ":path", Value: "/a"}), ping},
-			[]string{hello, ack, "head 1 400", `data 1 "Bad Request\n" end`, "reset 1 1", "ping true 12345678"}}},
+			[]string{hello, grown, ack, "head 1 400", `data 1 "Bad Request\n" end`, "reset 1 1", "ping true 12345678"}}},
 		"wrong trailers at the end": {{[]string{settings, headers(1, false, "POST", "/"),
 			section(1, true, hpack.Field{Name: ":path", Value: "/a"}), ping},
-			[]string{hello, ack, "head 1 400", `data 1 "Bad Request\n" end`, "ping true 12345678"}}},
+			[]string{hello, grown, ack, "head 1 400", `data 1 "Bad Request\n" end`, "ping true 12345678"}}},
 		"a short PRIORITY": {
 			{[]string{settings, headers(1, false, "POST", "/a"), shortPriority, ping},
-				[]string{hello, ack, "reset 1 6", "ping true 12345678"}},
+				[]string{hello, grown, ack, "reset 1 6", "ping true 12345678"}},
 			{[]string{headers(3, true, "GET", "/b")}, []string{"head 3 200", `data 3 "GET /b " end`}},
 			// Nothing may be sent on a stream that is closed (section 5.1).
 			{[]string{strings.Replace(shortPriority, "\x01", "\x03", 1), ping}, []string{"ping true 12345678"}}},
 		"a long upload": {{[]string{settings, headers(1, false, "POST", "/"), data(1, false, strings.Repeat("x", 16384)),
 			data(1, false, strings.Repeat("x", 16384)), data(1, false, strings.Repeat("x", 16384)),
 			data(1, false, strings.Repeat("x", 16384))},
-			[]string{hello, ack, "window 0 32768", "window 1 32768", "window 0 32768", "head 1 413",
+			[]string{hello, grown, ack, "window 1 1015809", "head 1 413",
 				`data 1 "Content Too Large\n" end`, "reset 1 0"}}},
 		"data after the end": {
 			{[]string{settings, headers(1, true, "GET", "/a")},
-				[]string{hello, ack, "head 1 200", `data 1 "GET /a " end`}},
+				[]string{hello, grown, ack, "head 1 200", `data 1 "GET /a " end`}},
 			{[]string{data(1, true, "x"), ping}, []string{"reset 1 5", "ping true 12345678"}}},
 		"a window that is too large": {{[]string{settings, headers(1, false, "POST", "/a"),
-			window(1, 1<<31-1), ping}, []string{hello, ack, "reset 1 3", "ping true 12345678"}}},
+			window(1, 1<<31-1), ping}, []string{hello, grown, ack, "reset 1 3", "ping true 12345678"}}},
 		"an unknown frame": {{[]string{settings, "\x00\x00\x01\x40\x00\x00\x00\x00\x00x", ping},
-			[]string{hello, ack, "ping true 12345678"}}},
+			[]string{hello, grown, ack, "ping true 12345678"}}},
 
-		"no settings":            {{[]string{ping}, []string{hello, "goaway 0 1", "closed"}}},
-		"wrong settings":         {{[]string{setting(5, 1)}, []string{hello, "goaway 0 1", "closed"}}},
-		"a wrong window setting": {{[]string{setting(4, 1<<31)}, []string{hello, "goaway 0 3", "closed"}}},
+		"no settings":            {{[]string{ping}, []string{hello, grown, "goaway 0 1", "closed"}}},
+		"wrong settings":         {{[]string{setting(5, 1)}, []string{hello, grown, "goaway 0 1", "closed"}}},
+		"a wrong window setting": {{[]string{setting(4, 1<<31)}, []string{hello, grown, "goaway 0 3", "closed"}}},
 		"a connection window that is too large": {{[]string{settings, window(0, 1<<31-1)},
-			[]string{hello, ack, "goaway 0 3", "closed"}}},
+			[]string{hello, grown, ack, "goaway 0 3", "closed"}}},
 		"a wrong block": {{[]string{settings, h2.EncodeBlock(1, true, "\xff\xff\xff\xff\xff\xff", 16384)},
-			[]string{hello, ack, "goaway 0 9", "closed"}}},
+			[]string{hello, grown, ack, "goaway 0 9", "closed"}}},
 		"an even stream": {{[]string{settings, headers(2, true, "GET", "/")},
-			[]string{hello, ack, "goaway 0 1", "closed"}}},
+			[]string{hello, grown, ack, "goaway 0 1", "closed"}}},
 		"a stream that was skipped": {
 			{[]string{settings, headers(3, true, "GET", "/")},
-				[]string{hello, ack, "head 3 200", `data 3 "GET / " end`}},
+				[]string{hello, grown, ack, "head 3 200", `data 3 "GET / " end`}},
 			{[]string{headers(1, true, "GET", "/")}, []string{"goaway 3 5", "closed"}}},
 		"data on an idle stream": {{[]string{settings, data(1, true, "x")},
-			[]string{hello, ack, "goaway 0 1", "closed"}}},
-		"a reset of an idle stream": {{[]string{settings, rst(1)}, []string{hello, ack, "goaway 0 1", "closed"}}},
+			[]string{hello, grown, ack, "goaway 0 1", "closed"}}},
+		"a reset of an idle stream": {{[]string{settings, rst(1)}, []string{hello, grown, ack, "goaway 0 1", "closed"}}},
 		"push": {{[]string{settings, "\x00\x00\x04\x05\x04\x00\x00\x00\x01\x00\x00\x00\x02"},
-			[]string{hello, ack, "goaway 0 1", "closed"}}},
+			[]string{hello, grown, ack, "goaway 0 1", "closed"}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -425,14 +428,14 @@ func TestHTTP2Octets(t *testing.T) {
 		p.send(string([]byte{octet}))
 		time.Sleep(100 * time.Microsecond)
 	}
-	p.expect(hello, "settings ack", "head 1 200", `data 1 "GET /a " end`)
+	p.expect(hello, grown, "settings ack", "head 1 200", `data 1 "GET /a " end`)
 }
 
 // The server resets the streams that are more than it has announced, and serves the others.
 func TestHTTP2ManyStreams(t *testing.T) {
 	addr := serveAllWith(t, echo, wandler.Config{})
 	p := dialH2(t, addr, settings)
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	for i := range uint64(400) {
 		p.send(headers(2*i+1, false, "POST", fmt.Sprint("/", i)))
 	}
@@ -461,9 +464,9 @@ func TestHTTP2Stop(t *testing.T) {
 		close(returned)
 	}()
 	idle := dialH2(t, l.Addr().String(), settings)
-	idle.expect(hello, "settings ack")
+	idle.expect(hello, grown, "settings ack")
 	busy := dialH2(t, l.Addr().String(), settings, headers(1, false, "POST", "/a"))
-	busy.expect(hello, "settings ack")
+	busy.expect(hello, grown, "settings ack")
 	time.Sleep(50 * time.Millisecond)
 	tcp.CloseListener(number)
 	idle.expect("goaway 0 0", "closed")
@@ -479,30 +482,28 @@ func TestHTTP2Stop(t *testing.T) {
 
 // With Config.MaxLarge 1, the client can send more of one request only: the first of which the server
 // has read half a window. When that is over, the next one gets what the client has used of its window
-// meanwhile.
+// meanwhile. With Config.MaxWindow 1, the windows have the size that they have at first.
 func TestHTTP2Windows(t *testing.T) {
 	addr := serveAllWith(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
 		w.Write(fmt.Sprint(r.Target, len(r.Body)))
-	}, wandler.Config{MaxBody: 200000, MaxLarge: 1})
+	}, wandler.Config{MaxBody: 200000, MaxLarge: 1, MaxWindow: 1})
 	part := strings.Repeat("x", 16384)
 	half := func(stream uint64) string { return data(stream, false, part) + data(stream, false, part) }
 
 	p := dialH2(t, addr, settings, headers(1, false, "POST", "/a"), headers(3, false, "POST", "/b"),
 		headers(5, false, "POST", "/c"), headers(7, false, "POST", "/d"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	p.send(half(3))
-	p.expect("window 0 32768", "window 3 32768") // the request of stream 3 is the large one
+	p.expect("window 3 32768") // the request of stream 3 is the large one
 	p.send(half(5))
-	p.expect("window 0 32768")
 	p.send(data(3, false, part))
 	p.send(half(1))
-	p.expect("window 0 32768")
 	p.send(data(1, true, "x")) // it fits in the first window of stream 1
 	p.expect("head 1 200", `data 1 "/a32769" end`)
 	p.send(rst(3))
 	p.expect("window 5 32768") // now the request of stream 5 is the large one
 	p.send(half(5))
-	p.expect("window 0 32769", "window 5 32768")
+	p.expect("window 5 32768")
 	p.send(data(5, true, ""))
 	p.expect("head 5 200", `data 5 "/c65536" end`)
 	p.send(data(7, true, ""))
@@ -510,11 +511,10 @@ func TestHTTP2Windows(t *testing.T) {
 
 	// A client that sends more than it may ends its request, and not the others.
 	p.send(headers(9, false, "POST", "/e"), headers(11, false, "POST", "/f"), half(9))
-	p.expect("window 0 32768", "window 9 32768")
+	p.expect("window 9 32768")
 	p.send(half(11))
-	p.expect("window 0 32768")
 	p.send(half(11))
-	p.expect("window 0 32768", "reset 11 3")
+	p.expect("reset 11 3")
 	p.send(data(9, true, "x"))
 	p.expect("head 9 200", `data 9 "/e32769" end`)
 }
@@ -524,25 +524,24 @@ func TestHTTP2Windows(t *testing.T) {
 func TestHTTP2LargeTogether(t *testing.T) {
 	addr := serveAllWith(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
 		w.Write(fmt.Sprint(r.Target, len(r.Body)))
-	}, wandler.Config{MaxBody: 200000, MaxLarge: 2})
+	}, wandler.Config{MaxBody: 200000, MaxLarge: 2, MaxWindow: 1})
 	part := strings.Repeat("x", 16384)
 	half := func(stream uint64) string { return data(stream, false, part) + data(stream, false, part) }
 
 	p := dialH2(t, addr, settings, headers(1, false, "POST", "/a"), headers(3, false, "POST", "/b"),
 		headers(5, false, "POST", "/c"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	p.send(half(1))
-	p.expect("window 0 32768", "window 1 32768")
+	p.expect("window 1 32768")
 	p.send(half(3))
-	p.expect("window 0 32768", "window 3 32768")
+	p.expect("window 3 32768")
 	p.send(half(5))
-	p.expect("window 0 32768") // two requests are large
 	p.send(half(3), half(1))
-	p.expect("window 0 32768", "window 3 32768", "window 0 32768", "window 1 32768")
+	p.expect("window 3 32768", "window 1 32768")
 	p.send(data(1, true, ""))
 	p.expect("head 1 200", `data 1 "/a65536" end`, "window 5 32768") // now those of the streams 3 and 5
 	p.send(half(5), half(3))
-	p.expect("window 0 32768", "window 5 32768", "window 0 32768", "window 3 32768")
+	p.expect("window 5 32768", "window 3 32768")
 	p.send(data(3, true, ""))
 	p.expect("head 3 200", `data 3 "/b98304" end`)
 	p.send(data(5, true, ""))
@@ -551,6 +550,25 @@ func TestHTTP2LargeTogether(t *testing.T) {
 
 // until sends what frames returns again and again, until the server ends the connection. It returns
 // the last frame.
+// A large request has a window of Config.MaxWindow octets. The others have the window of the beginning.
+func TestHTTP2LargeWindow(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ chosen, window int }{{0, 1 << 20}, {1, 1<<16 - 1}, {300000, 300000}, {1 << 40, 1<<31 - 1}} {
+		addr := serveAllWith(t, func(w *wandler.ResponseWriter, r *wandler.Request) {
+			w.Write(fmt.Sprint(r.Target, len(r.Body)))
+		}, wandler.Config{MaxBody: 1 << 22, MaxLarge: 1, MaxWindow: uint64(c.chosen)})
+		p := dialH2(t, addr, settings, headers(1, false, "POST", "/a"), headers(3, false, "POST", "/b"))
+		p.expect(hello, grown, "settings ack")
+		part := strings.Repeat("x", 16384)
+		p.send(data(1, false, part), data(1, false, part))
+		p.expect(fmt.Sprintf("window 1 %d", 32768+c.window-65535))
+		p.send(data(3, false, part), data(3, false, part), data(3, false, part), data(3, false, part))
+		p.expect("reset 3 3") // it is not large, and the client has sent one octet too many
+		p.send(data(1, true, "x"))
+		p.expect("head 1 200", `data 1 "/a32769" end`)
+	}
+}
+
 func (p *h2Peer) until(frames func() string) string {
 	p.t.Helper()
 	done := make(chan struct{})
@@ -600,7 +618,7 @@ func TestHTTP2Slow(t *testing.T) {
 	t.Parallel()
 	addr := serveAllWith(t, echo, wandler.Config{RequestSeconds: 1})
 	p := dialH2(t, addr, setting(4, 3), headers(1, true, "GET", "/a"))
-	p.expect(hello, "settings ack", "head 1 200", `data 1 "GET"`)
+	p.expect(hello, grown, "settings ack", "head 1 200", `data 1 "GET"`)
 	time.Sleep(1500 * time.Millisecond)
 	p.send(window(1, 100))
 	p.expect(`data 1 " /a " end`)
@@ -625,7 +643,7 @@ func TestHTTP2StopLimit(t *testing.T) {
 		close(returned)
 	}()
 	p := dialH2(t, l.Addr().String(), setting(4, 3), headers(1, true, "GET", "/a"))
-	p.expect(hello, "settings ack", "head 1 200", `data 1 "GET"`)
+	p.expect(hello, grown, "settings ack", "head 1 200", `data 1 "GET"`)
 	tcp.CloseListener(number)
 	if last := p.until(func() string {
 		return h2.Encode(h2.Frame{Type: h2.PingFrame, Data: "12345678"})

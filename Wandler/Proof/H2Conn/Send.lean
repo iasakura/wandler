@@ -89,6 +89,7 @@ theorem wp_h2Conn_reset (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Ke
     · iapply ownKept_intro config C W c right
       iframe
 
+omit names in
 /-- `grant` lets the client send more content. -/
 theorem wp_h2Conn_grant (p : Loc) (id octets' : w64) (isStream : uint.nat id < 2 ^ 31)
     (isIncrement : uint.nat octets' ≠ 0 ∧ uint.nat octets' < 2 ^ 31) (pv : h2Conn)
@@ -1139,7 +1140,7 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) [Fractional R] (total : Qp) (h : 
     (heard : List (Nat × Except Refusal Wandler.Request)) (front back : List H2.Kept)
     (fields : List Wandler.Field) (content : Bytes)
     (isArrived : kept.progress = .arrived (H2.readRequest config.words fields content))
-    (unsent : kept.sent = 0) (few : uint.nat v.consumed' ≤ 65535)
+    (unsent : kept.sent = 0) (few : uint.nat v.consumed' ≤ 65535 + widened v.large')
     (notLong : Hpack.listSize fields ≤ config.words.head)
     (mem : (kept.stream, H2.readRequest config.words fields content) ∈ heard)
     (ended : v.ended' = true) :
