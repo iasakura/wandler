@@ -620,10 +620,7 @@ var notAllowedCases = []struct {
 		"GOAWAY with the flags 0x0 on the stream 0", "GOAWAY"},
 	{"REFUSED_STREAM for a request that has an answer", "GET", head(1, ok()) + some(1, "ab") + resetStream(1, 7),
 		"RST_STREAM with the flags 0x0 on the stream 1", "REFUSED_STREAM"},
-	// 8.1: the server says NO_ERROR only after a complete response to a message that it has refused before
-	// the message ended. These requests have arrived as a whole, and the server has not refused them.
-	{"NO_ERROR after the response to a request that has arrived", "GET", bare(1, ok()) + resetStream(1, 0),
-		"RST_STREAM with the flags 0x0 on the stream 1", ""},
+	// 8.1: the server says NO_ERROR only after a complete response.
 	{"NO_ERROR before the end of a response", "GET", head(1, ok()) + some(1, "ab") + resetStream(1, 0),
 		"RST_STREAM with the flags 0x0 on the stream 1", "NO_ERROR"},
 	{"NO_ERROR in place of a response", "GET", resetStream(1, 0),
@@ -667,6 +664,9 @@ var lenientCases = []struct {
 	{"GOAWAY without a request that has arrived", "POST", goaway(0, 0, ""), 2},
 	// 5.1: "An endpoint MUST NOT send frames other than PRIORITY on a closed stream." net/http discards them.
 	{"RST_STREAM on a closed stream", "GET", bare(1, ok()) + resetStream(1, 8) + resetStream(1, 8), 1},
+	// 8.1: a server may say NO_ERROR if it has sent the response "prior to the client sending an entire request". A
+	// server that answers before it has read the end does not know whether the end has arrived.
+	{"NO_ERROR after the response to a request that has arrived", "GET", bare(1, ok()) + resetStream(1, 0), 1},
 	{"WINDOW_UPDATE on a closed stream", "GET", bare(1, ok()) + windowUpdate(1, 1), 1},
 }
 

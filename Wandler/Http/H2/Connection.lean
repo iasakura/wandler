@@ -945,7 +945,7 @@ def MaySend (state : State Table) (frame : Frame) : Prop :=
 
 A server learns of a frame of the client some time after its octets have arrived. These rules
 are about the octets, so they cannot ask of the server what it can only do once it has read the
-frame. In four places they allow more than the RFC:
+frame. In five places they allow more than the RFC:
 
 * 6.4: "After receiving a RST_STREAM on a stream, the receiver MUST NOT send additional frames for
   that stream". Here a request that has arrived may be answered, whatever arrives after it
@@ -966,6 +966,10 @@ frame. In four places they allow more than the RFC:
   have arrived while the server refused the stream. So these rules also let a server give a request to
   a handler and then say that it has not processed it. A client sends such a request again, whatever
   its method is, and it may be processed twice. The octets do not show whether a handler was called.
+* 8.1: "A server can send a complete response prior to the client sending an entire request", and may
+  then send RST_STREAM with NO_ERROR. Here it may do so also if the entire request has arrived
+  (`Sends.reset`, `State.Blameless`): the server may not have read the end when it answers. The client
+  then has the whole response, and has nothing left to send.
 
 A server can still do what the RFC says, once it has read the frame: it may always stop sending on
 a stream, reset it, or send GOAWAY and close the connection.
