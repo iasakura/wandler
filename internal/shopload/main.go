@@ -14,7 +14,8 @@
 // database, with the orders o0 to o999 of each user's tenant.
 //
 // With -proxy=ADDRESS -to=ADDRESS it stands between servers and PostgreSQL instead, and counts the round trips: how
-// many times PostgreSQL says that it is ready for more. Each connection to the address -count gets the number.
+// many times PostgreSQL says that it is ready for more. Each connection to the address -count gets the number. With
+// -delay each round trip takes longer, as over a network.
 package main
 
 import (
@@ -48,9 +49,10 @@ func main() {
 	proxy := flag.String("proxy", "", "stand between servers and PostgreSQL: the address to listen on")
 	to := flag.String("to", "", "with -proxy, the address of PostgreSQL")
 	count := flag.String("count", "", "with -proxy, the address that tells the count")
+	delay := flag.Duration("delay", 0, "with -proxy, how much longer a round trip takes")
 	flag.Parse()
 	if *proxy != "" {
-		log.Fatal(between(*proxy, *to, *count))
+		log.Fatal(between(*proxy, *to, *count, *delay))
 	}
 	makeRequest, known := kinds[*what]
 	if !known {
@@ -233,7 +235,7 @@ func stat(id string) (string, []string) {
 }
 
 // between passes everything on between servers and PostgreSQL, and counts the round trips.
-func between(address, to, count string) error {
+func between(address, to, count string, delay time.Duration) error {
 	l, err := net.Listen("tcp", address)
 	if err != nil {
 		return err
@@ -282,7 +284,13 @@ func between(address, to, count string) error {
 				if _, err := io.CopyN(out, in, int64(binary.BigEndian.Uint32(head[1:]))-4); err != nil {
 					return
 				}
-				if in.Buffered() == 0 && out.Flush() != nil {
+				if in.Buffered() > 0 {
+					continue
+				}
+				if head[0] == 'Z' {
+					time.Sleep(delay)
+				}
+				if out.Flush() != nil {
 					return
 				}
 			}

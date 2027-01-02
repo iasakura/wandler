@@ -16,7 +16,8 @@ import (
 
 // Postgres is a Store in one table of a PostgreSQL database, the table that SQL describes. It locks the
 // keys of a transaction, where SQL leaves it to the isolation level SERIALIZABLE to find conflicts. So
-// transactions on different keys do not make each other fail. Get, List and Commit take one round trip each.
+// transactions on different keys do not make each other fail. Get, List and Commit take one round trip each, and many
+// Gets that wait at the same time share one (together.go).
 //
 // Every program that changes the table must do so with Postgres, and none with SQL: a transaction that
 // takes no locks is not seen by those that do. A Postgres from OpenPostgres sees to that (kinds.go).
@@ -140,6 +141,7 @@ type Postgres struct {
 	// Table is the name of the table. Two Postgres with different tables in one database share their locks:
 	// the numbers do not depend on the table, which may have several names ("kv", "public.kv").
 	Table string
+	queue queue // of the calls that only read, for together.go
 }
 
 // lockNumber returns the number that stands for key in table among the advisory locks. All programs that use
@@ -209,12 +211,7 @@ func literals(rows []Row, column func(Row) string) string {
 	for _, row := range rows {
 		values = append(values, literal(column(row)))
 	}
-	return arrayOf(values)
-}
-
-// arrayOf returns an array of bytea whose elements are the values of expressions.
-func arrayOf(expressions []string) string {
-	return "ARRAY[" + strings.Join(expressions, ", ") + "]::bytea[]"
+	return "ARRAY[" + strings.Join(values, ", ") + "]"
 }
 
 // page returns a query for the rows of a page. Its parameters are the table, the key after which the page begins, and the
@@ -245,12 +242,21 @@ func (s *Postgres) hasPages(pages []Page) string {
 	return strings.Join(conditions, "\n AND ")
 }
 
-// hasReads returns a condition: each of some keys has the value that a transaction has read. The parameters are
-// expressions for three arrays: the tables, the keys, and the values, which are NULL for a key that had none. No row of
-// the table has the value NULL.
-func (s *Postgres) hasReads(tables string, keys string, values string) string {
-	return "NOT EXISTS (SELECT FROM unnest(" + tables + ", " + keys + ", " + values + ") AS r (tab, k, v) WHERE " +
-		s.valueOf("r.tab", "r.k") + " IS DISTINCT FROM r.v)"
+// hasReads returns a condition: each of the keys has the value that is given there, or none if Found is false.
+func (s *Postgres) hasReads(reads []Read) string {
+	conditions := []string{"true"}
+	for _, r := range reads {
+		conditions = append(conditions, s.valueOf(literal(r.Table), literal(r.Key))+" IS NOT DISTINCT FROM "+contentOf(r))
+	}
+	return strings.Join(conditions, "\n AND ")
+}
+
+// contentOf is an expression for what a transaction has read: a value, or NULL for none.
+func contentOf(r Read) string {
+	if !r.Found {
+		return "NULL"
+	}
+	return literal(r.Value)
 }
 
 // valueOf is an expression for the value of a key, or NULL if it has none.
@@ -258,28 +264,13 @@ func (s *Postgres) valueOf(table string, key string) string {
 	return "(SELECT t.v FROM " + s.Table + " AS t WHERE t.tab = " + table + " AND t.k = " + key + ")"
 }
 
-// columnsOf returns the elements of the arrays of hasReads, as write gives them.
-func columnsOf(reads []Read, write func(string) string) (tables []string, keys []string, values []string) {
-	for _, r := range reads {
-		tables = append(tables, write(r.Table))
-		keys = append(keys, write(r.Key))
-		if r.Found {
-			values = append(values, write(r.Value))
-		} else {
-			values = append(values, "NULL")
-		}
-	}
-	return tables, keys, values
-}
-
-// inArray returns s as an element of an array in the form that PostgreSQL has for a parameter of the type bytea[]:
-// \x and hexadecimal digits, with the backslash quoted.
-func inArray(s string) string {
+// arrayElement returns s as an element for array.
+func arrayElement(s string) string {
 	return `"\\x` + hex.EncodeToString([]byte(s)) + `"`
 }
 
-// parameter returns an array with elements from inArray as a parameter.
-func parameter(elements []string) string {
+// array returns an array of bytea in the form that it has as a parameter.
+func array(elements []string) string {
 	return "{" + strings.Join(elements, ",") + "}"
 }
 
@@ -354,11 +345,7 @@ func (s *Postgres) checkAndWrite(reads []Read, pages []Page, writes []Write) str
 	text.WriteString(s.expect() + lockAll(reads, pages, writes))
 	look, put, remove := s.name(look), s.name(put), s.name(remove)
 	for _, r := range reads {
-		value := "NULL"
-		if r.Found {
-			value = literal(r.Value)
-		}
-		text.WriteString(execute(look, literal(r.Table), literal(r.Key), value))
+		text.WriteString(execute(look, literal(r.Table), literal(r.Key), contentOf(r)))
 	}
 	if len(pages) > 0 {
 		text.WriteString(refuse + " WHERE NOT (" + s.hasPages(pages) + ");\n")
@@ -382,7 +369,11 @@ func (s *Postgres) expect() string {
 
 // Get implements Store.
 func (s *Postgres) Get(table string, key string) (string, bool, error) {
-	return s.read(s.DB, table, key)
+	contents, err := s.contents([]place{{table, key}})
+	if err != nil {
+		return "", false, err
+	}
+	return contents[0].value, contents[0].found, nil
 }
 
 // List implements Store.
@@ -423,24 +414,33 @@ func (s *Postgres) Commit(reads []Read, pages []Page, writes []Write) uint64 {
 	return s.commit(s.transaction(reads, pages, writes))
 }
 
-// commitReads is Commit for a transaction that writes nothing: one statement, which looks at everything in one snapshot.
+// commitReads is Commit for a transaction that writes nothing. One statement looks at everything, in one snapshot.
 func (s *Postgres) commitReads(reads []Read, pages []Page) uint64 {
-	var result sql.Result
-	var err error
-	if len(pages) == 0 {
-		tables, keys, values := columnsOf(reads, inArray)
-		result, err = s.DB.Exec("SELECT 1 WHERE "+s.hasReads("$1::bytea[]", "$2::bytea[]", "$3::bytea[]"),
-			parameter(tables), parameter(keys), parameter(values))
-	} else {
+	if len(pages) > 0 {
 		// Without parameters, so that the driver does not prepare it: the next one has another text.
-		tables, keys, values := columnsOf(reads, literal)
-		result, err = s.DB.Exec("SELECT 1 WHERE " + s.hasReads(arrayOf(tables), arrayOf(keys), arrayOf(values)) +
-			"\n AND " + s.hasPages(pages))
+		result, err := s.DB.Exec("SELECT 1 WHERE " + s.hasReads(reads) + "\n AND " + s.hasPages(pages))
+		if err != nil {
+			return Failed
+		}
+		return outcomeOf(result)
 	}
+	if len(reads) == 0 {
+		return Committed
+	}
+	places := make([]place, len(reads))
+	for i, r := range reads {
+		places[i] = place{r.Table, r.Key}
+	}
+	contents, err := s.contents(places)
 	if err != nil {
 		return Failed
 	}
-	return outcomeOf(result)
+	for i, r := range reads {
+		if contents[i].found != r.Found || r.Found && contents[i].value != r.Value {
+			return Failed
+		}
+	}
+	return Committed
 }
 
 // commit sends the statements of a transaction that writes, and returns its outcome.
