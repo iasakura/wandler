@@ -170,15 +170,15 @@ theorem wp_h2Link_await (mu : internal.sync.LockNames) (l s conn p reader jobs e
     rw [isHeld]
     iexists deaf, ticking, waiting, ticks
     iframe
-  have whole' : at' ↦ b ∗ b.content' ↦* content ∗ ownSliceCap w8 b.content' (DFrac.own 1) ∗
+  have whole' : at' ↦ b ∗ ownContent b.parts' b.held' content ∗
       uploadHalf e whole arrived ∗ ghostVar e.got (1 : Qp).half got ∗
       (⌜b.state' ≠ W64 2⌝ ∨ isWhole C γ (tcpConn GF c) e arrived) ∗
       (⌜b.state' ≠ W64 1⌝ ∨ uploadHalf e whole arrived) ⊢
       ownBody config.words C γ (tcpConn GF c) at' e := by
-    iintro ⟨Hbody, Hcontent, Hcap, Hhalf, Hgot, #Hwhole, Htaken⟩
+    iintro ⟨Hbody, Hcontent, Hhalf, Hgot, #Hwhole, Htaken⟩
     unfold ownBody
     iexists b, whole, arrived, got, content
-    iframe Hbody Hcontent Hcap Hhalf Hgot Hwhole Htaken
+    iframe Hbody Hcontent Hhalf Hgot Hwhole Htaken
     ipureintro; exact Hright
   cases goesOn with
   | false =>
@@ -190,7 +190,7 @@ theorem wp_h2Link_await (mu : internal.sync.LockNames) (l s conn p reader jobs e
     iframe Hdead Hdeaf Hwaiting Hticking Hticks Hstate
     iapply Hclose
     iapply whole'
-    iframe Hbody Hcontent Hcap Hhalf Hgot Hwhole Htaken
+    iframe Hbody Hcontent Hhalf Hgot Hwhole Htaken
   | true =>
   replace isOpen := isOpen rfl
   obtain rfl := Hright.arriving isOpen
@@ -206,7 +206,7 @@ theorem wp_h2Link_await (mu : internal.sync.LockNames) (l s conn p reader jobs e
     iframe Hdead Hdeaf Hwaiting Hticking Hticks Hstate
     iapply Hclose
     iapply whole'
-    iframe Hbody Hcontent Hcap Hhalf Hgot Hwhole Htaken
+    iframe Hbody Hcontent Hhalf Hgot Hwhole Htaken
   | false =>
   icases Hstate with (⟨Hjobs, Halive⟩ | ⟨%no, -⟩)
   rotate_left
@@ -233,10 +233,10 @@ theorem wp_h2Link_await (mu : internal.sync.LockNames) (l s conn p reader jobs e
     iframe Hlocked
     iapply back' false
     iframe Hdead Hdeaf Hwaiting Hticking Hticks
-    isplitl [Hclose Hbody Hcontent Hcap Hhalf Hgot Htaken]
+    isplitl [Hclose Hbody Hcontent Hhalf Hgot Htaken]
     · iapply Hclose
       iapply whole'
-      iframe Hbody Hcontent Hcap Hhalf Hgot Hwhole Htaken
+      iframe Hbody Hcontent Hhalf Hgot Hwhole Htaken
     ileft
     iframe Hjobs
     simp only [Bool.false_eq_true, ↓reduceIte]
@@ -275,13 +275,13 @@ theorem wp_h2Link_await (mu : internal.sync.LockNames) (l s conn p reader jobs e
     wp_apply wp_h2Link_wait config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c R total
       mu l s conn p reader jobs ended maxBlock
       $$ [$Hlink $Hlocked Hdead Hjobs Hc Hp Hdecoder Hdates Hst Hprogress Hothers Hreader Hdeaf
-        Hwaiting Hticking Hticks Hclose Hbody Hcontent Hcap Hhalf Hgot Htaken] as ⟨Hlocked, Hinside⟩
+        Hwaiting Hticking Hticks Hclose Hbody Hcontent Hhalf Hgot Htaken] as ⟨Hlocked, Hinside⟩
     · iapply back' false
       iframe Hdead Hdeaf Hwaiting Hticking Hticks
-      isplitl [Hclose Hbody Hcontent Hcap Hhalf Hgot Htaken]
+      isplitl [Hclose Hbody Hcontent Hhalf Hgot Htaken]
       · iapply Hclose
         iapply whole'
-        iframe Hbody Hcontent Hcap Hhalf Hgot Hwhole Htaken
+        iframe Hbody Hcontent Hhalf Hgot Hwhole Htaken
       ileft
       iframe Hjobs
       simp only [Bool.false_eq_true, ↓reduceIte]
@@ -394,8 +394,7 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
   iNamed Hbody
   icases ghostVar_agree $$ Hmine Hgot with %same
   subst same
-  ihave %isLen := ownSlice_len $$ Hcontent
-  have isLen' : content.length = sint.nat b.content'.len := isLen.1
+  ihave %isLen := ownContent_held $$ Hcontent
   have small : arrived.length < 2 ^ 64 := Nat.lt_of_le_of_lt Hright.fits (by
     show uint.nat _ < _; word)
   -- The lock protects again what it did, if the connection is right.
@@ -407,7 +406,7 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
         structFieldRef h2Link go!"ticks" l ↦ ticks ∗
         (ownBody config.words C γ (tcpConn GF c) at' e -∗
           ownBodies config.words C γ bodies (tcpConn GF c)) ∗
-        at' ↦ b' ∗ b'.content' ↦* content' ∗ ownSliceCap w8 b'.content' (DFrac.own 1) ∗
+        at' ↦ b' ∗ ownContent b'.parts' b'.held' content' ∗
         uploadHalf e whole arrived ∗ ghostVar e.got (1 : Qp).half got' ∗
         (⌜b'.state' ≠ W64 2⌝ ∨ isWhole C γ (tcpConn GF c) e arrived) ∗
         (⌜b'.state' ≠ W64 1⌝ ∨ uploadHalf e whole arrived) ∗
@@ -417,7 +416,7 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
           (⌜dead = true⌝ ∗ jobs ↦$ (∅ : GMap Loc Bool) ∗ ownReading)) ⊢
       linkInv config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c R total l p reader
         jobs maxBlock := by
-    iintro ⟨Hdead, Hdeaf, Hwaiting, Hticking, Hticks, Hclose, Hbody, Hcontent, Hcap, Hhalf, Hgot,
+    iintro ⟨Hdead, Hdeaf, Hwaiting, Hticking, Hticks, Hclose, Hbody, Hcontent, Hhalf, Hgot,
       #Hwhole,
       Htaken, Hstate⟩
     unfold linkInv
@@ -430,7 +429,7 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
     iapply Hclose
     unfold ownBody
     iexists b', whole, arrived, got', content'
-    iframe Hbody Hcontent Hcap Hhalf Hgot Hwhole Htaken
+    iframe Hbody Hcontent Hhalf Hgot Hwhole Htaken
     ipureintro; exact right
   wp_auto
   wp_join iprop(∃ (state : w64) (part : GoString), "state" ∷ state_ptr ↦ state ∗
@@ -442,7 +441,7 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
   · by_cases none : content = []
     · -- There is nothing to take.
       subst none
-      rw [decide_true_of (by have := isLen'; simp only [List.length_nil] at this; word)]
+      rw [decide_true_of (by simp only [List.length_nil] at isLen; word)]
       wp_auto
       have same (isCut : b.state' ≠ W64 1) : arrived = got := by
         rw [Hright.taken isCut, List.append_nil]
@@ -456,7 +455,7 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
         iframe state content l
         isplitr [Hmine]
         · iapply back' dead b got [] Hright
-          iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hcontent Hcap Hhalf Hgot Hwhole
+          iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hcontent Hhalf Hgot Hwhole
             Htaken Hstate
         unfold bodyTaken
         iright; iright
@@ -470,7 +469,7 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
       iframe state content l
       isplitr [Hmine]
       · iapply back' dead b got [] Hright
-        iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hcontent Hcap Hhalf Hgot Hwhole
+        iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hcontent Hhalf Hgot Hwhole
           Htaken Hstate
       unfold bodyTaken
       iright
@@ -493,44 +492,45 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
       rw [decide_false_of (by word)]
       unfold needMore
       wp_auto
-      wp_apply wp_bytes_to_string $$ Hcontent as Hcontent
-      imod ghostVar_update_halves (got ++ content) e.got got got $$ Hmine Hgot with ⟨Hmine, Hgot⟩
-      have known : uploadHalf (GF := GF) e whole arrived ⊢ monoListLbOwn e.arrived (got ++ content)
+      wp_apply wp_h2Body_take at' b content none $$ [$Hbody $Hcontent]
+        as %next %rest %parts' %held' ⟨%isNext, Hbody, Hcontent⟩
+      obtain ⟨rfl, notEmpty⟩ := isNext
+      rw [← List.append_assoc] at isArrived
+      have small' : (got ++ next).length < 2 ^ 64 := by
+        rw [isArrived, List.length_append] at small; omega
+      imod ghostVar_update_halves (got ++ next) e.got got got $$ Hmine Hgot with ⟨Hmine, Hgot⟩
+      have known : uploadHalf (GF := GF) e whole arrived ⊢ monoListLbOwn e.arrived (got ++ next)
         := by
         unfold uploadHalf
-        rw [← isArrived]
         iintro ⟨-, Harrived⟩
-        iapply monoListLbOwn_get e.arrived _ arrived $$ Harrived
+        ihave #Hall := monoListLbOwn_get e.arrived _ arrived $$ Harrived
+        iapply monoListLbOwn_le _ (by rw [isArrived]; exact List.prefix_append _ _) $$ Hall
       ihave #Hknown := known $$ Hhalf
       -- The body after the handler has taken what was there.
-      have after : BodyIs config.words e { b with content' := slice.nil } whole arrived
-        (got ++ content) [] :=
+      have after : BodyIs config.words e { b with parts', held' } whole arrived (got ++ next) rest :=
         { Hright with
-          taken := fun _ => by rw [List.append_nil]; exact isArrived
-          cut := fun _ => rfl
-          prefix' := by rw [isArrived]; exact List.prefix_refl _ }
-      have part : ghostVar (GF := GF) e.got (1 : Qp).half (got ++ content) ∗
-            monoListLbOwn e.arrived (got ++ content) ⊢
-          bodyTaken C γ c e got (W64 0) content := by
+          taken := fun _ => isArrived
+          cut := fun isCut => absurd isCut notCut
+          prefix' := by rw [isArrived]; exact List.prefix_append _ _ }
+      have part : ghostVar (GF := GF) e.got (1 : Qp).half (got ++ next) ∗
+            monoListLbOwn e.arrived (got ++ next) ⊢
+          bodyTaken C γ c e got (W64 0) next := by
         iintro ⟨Hmine, #Hknown⟩
         unfold bodyTaken
         ileft
         iframe Hmine Hknown
-        ipureintro; exact ⟨rfl, none, by rw [← isArrived]; exact small⟩
-      ihave Hempty := ownSlice_nil (GF := GF) (V := w8) (DFrac.own 1)
-      ihave HemptyCap : ownSliceCap (GF := GF) w8 slice.nil (DFrac.own 1) $$ []
-      · iapply ownSliceCap_nil
+        ipureintro; exact ⟨rfl, notEmpty, small'⟩
       by_cases isOpen : b.state' = W64 0
       rotate_left
       · rw [decide_false_of isOpen]
         wp_auto
         isplitr
         · ipureintro; rfl
-        iexists W64 0, content
+        iexists W64 0, next
         iframe state content l
         isplitr [Hmine]
         · iapply back' dead _ _ _ after
-          iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hempty HemptyCap Hhalf Hgot Hwhole
+          iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hcontent Hhalf Hgot Hwhole
             Htaken Hstate
         iapply part
         iframe Hmine Hknown
@@ -541,11 +541,11 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
         wp_auto
         isplitr
         · ipureintro; rfl
-        iexists W64 0, content
+        iexists W64 0, next
         iframe state content l
         isplitr [Hmine]
         · iapply back' true _ _ _ after
-          iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hempty HemptyCap Hhalf Hgot Hwhole
+          iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hcontent Hhalf Hgot Hwhole
             Htaken Hstate
         iapply part
         iframe Hmine Hknown
@@ -578,11 +578,11 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
         wp_auto
         isplitr
         · ipureintro; rfl
-        iexists W64 0, content
+        iexists W64 0, next
         iframe state content l
         isplitr [Hmine]
         · iapply back' false _ _ _ after
-          iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hempty HemptyCap Hhalf Hgot Hwhole
+          iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hcontent Hhalf Hgot Hwhole
             Htaken
           ileft
           iframe Hjobs
@@ -602,9 +602,9 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
         (uploadsConn config C γ bodies c) c heard v kept kept.progress $$ Hprogress
       wp_apply wp_h2Link_giveBack config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c
         R total mu l s
-        conn p reader jobs ended st at' maxBlock { b with content' := slice.nil } [] kept
+        conn p reader jobs ended st at' maxBlock { b with parts', held' } rest kept
         (isHandling.1 isActive) pv.streams' receiving octets heard front back
-        $$ [$Hinv $Hlink $Hserial Hst Hprogress $Hothers $Hbody $Hempty] as %ok ⟨Hbody, Hempty, Hafter⟩
+        $$ [$Hinv $Hlink $Hserial Hst Hprogress $Hothers $Hbody $Hcontent] as %ok ⟨Hbody, Hcontent, Hafter⟩
       · iapply ownKept_intro config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c keeps
         iframe
       cases ok with
@@ -614,11 +614,11 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
         wp_auto
         isplitr
         · ipureintro; rfl
-        iexists W64 0, content
+        iexists W64 0, next
         iframe state content l
         isplitr [Hmine]
         · iapply back' false _ _ _ after
-          iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hempty HemptyCap Hhalf Hgot Hwhole
+          iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hcontent Hhalf Hgot Hwhole
             Htaken
           ileft
           iframe Hjobs
@@ -638,11 +638,11 @@ theorem wp_h2Link_takeBody (mu : internal.sync.LockNames) (l s conn p reader job
           conn p reader jobs ended maxBlock false $$ [$Hlink $Hdead] as Hdead
         isplitr
         · ipureintro; rfl
-        iexists W64 0, content
+        iexists W64 0, next
         iframe state content l
         isplitr [Hmine]
         · iapply back' true _ _ _ after
-          iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hempty HemptyCap Hhalf Hgot Hwhole
+          iframe Hdead Hdeaf Hwaiting Hticking Hticks Hclose Hbody Hcontent Hhalf Hgot Hwhole
             Htaken
           ileft
           iframe Hjobs

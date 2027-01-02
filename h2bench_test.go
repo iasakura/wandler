@@ -1,6 +1,7 @@
 package wandler_test
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net"
@@ -129,5 +130,98 @@ func BenchmarkHTTP2LargeBodies(b *testing.B) {
 		})
 		transport.CloseIdleConnections()
 		tcp.CloseListener(number)
+	}
+}
+
+// countUpload counts the lines of a body while it arrives.
+type countUpload struct{}
+
+func (countUpload) ServeUpload(w *wandler.ResponseWriter, r *wandler.Request, body *wandler.Upload) {
+	lines := 0
+	for {
+		part, ok := body.Read()
+		if !ok {
+			return
+		}
+		if part == "" {
+			break
+		}
+		lines += strings.Count(part, "\n")
+	}
+	w.Write(fmt.Sprint(lines))
+}
+
+// countBody is countUpload for net/http.
+func countBody(w http.ResponseWriter, r *http.Request) {
+	lines := 0
+	buffer := make([]byte, 65536)
+	for {
+		n, err := r.Body.Read(buffer)
+		lines += bytes.Count(buffer[:n], []byte("\n"))
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return
+		}
+	}
+	fmt.Fprint(w, lines)
+}
+
+// A lineReader is a body of lines with 100 bytes.
+type lineReader struct{ at int }
+
+func (r *lineReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'a'
+		if r.at%100 == 99 {
+			p[i] = '\n'
+		}
+		r.at++
+	}
+	return len(p), nil
+}
+
+// BenchmarkHTTP2Upload measures a request with a body of 100 MB over HTTP/2, whose handler counts the lines while
+// it arrives: with ServeAllUploads, and with the server of net/http. The time of the client is part of it, which
+// is that of net/http both times.
+//
+//	go test -run '^$' -bench HTTP2Upload .
+func BenchmarkHTTP2Upload(b *testing.B) {
+	const size = 100_000_000
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	for _, server := range []string{"wandler", "nethttp"} {
+		b.Run(server, func(b *testing.B) {
+			l, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				b.Fatal(err)
+			}
+			if server == "wandler" {
+				number := tcp.AddListener(l)
+				defer tcp.CloseListener(number)
+				go wandler.ServeAllUploads(number, countUpload{}, wandler.Config{MaxBody: size})
+			} else {
+				other := &http.Server{Handler: http.HandlerFunc(countBody), Protocols: &protocols}
+				defer other.Close()
+				go other.Serve(l)
+			}
+			transport := &http.Transport{Protocols: &protocols}
+			defer transport.CloseIdleConnections()
+			client := &http.Client{Transport: transport}
+			b.SetBytes(size)
+			for b.Loop() {
+				response, err := client.Post("http://"+l.Addr().String()+"/", "text/plain",
+					io.LimitReader(&lineReader{}, size))
+				if err != nil {
+					b.Fatal(err)
+				}
+				got, err := io.ReadAll(response.Body)
+				response.Body.Close()
+				if err != nil || string(got) != fmt.Sprint(size/100) {
+					b.Fatalf("%q, %v", got, err)
+				}
+			}
+		})
 	}
 }

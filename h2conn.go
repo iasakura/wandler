@@ -53,6 +53,10 @@ const grantAfter uint64 = 32768
 // connWindow is how large the server makes the window of the connection, as soon as it has sent its settings.
 const connWindow uint64 = 1 << 30
 
+// h2ReadSize is the most that the server reads at once. It is more than a few DATA frames, which have up to 16393
+// octets each, since every read is a call of the operating system.
+const h2ReadSize uint64 = 65536
+
 // refillAfter is how many octets of content the server reads before it lets the client send as many more on the
 // connection.
 const refillAfter uint64 = 1 << 20
@@ -281,7 +285,7 @@ func (l *h2Link) read(reader *h2.Reader) bool {
 	over := l.log.take()
 	l.mu.Unlock()
 	l.log.tell(over)
-	tcp.Wait(l.number, readSize)
+	tcp.Wait(l.number, h2ReadSize)
 	l.mu.Lock()
 	running := l.server.setIdle(l.c, false)
 	if l.dead {
@@ -300,7 +304,7 @@ func (l *h2Link) read(reader *h2.Reader) bool {
 
 // take gives reader the octets that have arrived. tcp.Wait has returned, so tcp.Read does not wait.
 func (l *h2Link) take(reader *h2.Reader) bool {
-	data, ok := tcp.Read(l.number, readSize)
+	data, ok := tcp.Read(l.number, h2ReadSize)
 	if !ok {
 		return false
 	}

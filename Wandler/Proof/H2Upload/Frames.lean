@@ -305,7 +305,7 @@ def ownArriving (seen : H2.Reading H2.hpack.Table) (octets : Bytes) (streams : G
     ownTurn v.job' .whole ∗ (uploadsConn config C γ bodies c).own (tcpConn GF c) seen octets heard ∗
     st ↦ v ∗ ownOthers config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c heard
       streams st front back ∗
-    at' ↦ b ∗ b.content' ↦* content ∗ ownSliceCap w8 b.content' (DFrac.own 1) ∗
+    at' ↦ b ∗ ownContent b.parts' b.held' content ∗
     uploadHalf e false arrived ∗ ghostVar e.got (1 : Qp).half got ∗
     (ownBody config.words C γ (tcpConn GF c) at' e -∗
       ownBodies config.words C γ bodies (tcpConn GF c)))
@@ -479,7 +479,7 @@ theorem isReceive_uploads [Fractional R] (h whole : GoInterfaceOk) (mu : interna
         icases Hprogress with ⟨%known, -, Hturn⟩
         unfold ownArriving
         iexists heard, v, kept, front, back, e, at', b, arrived, got, content, share
-        iframe Hentry Hhanded Hat Hturn Hc Hst Hothers Hbody Hcontent Hcap Hhalf Hgot Hclose
+        iframe Hentry Hhanded Hat Hturn Hc Hst Hothers Hbody Hcontent Hhalf Hgot Hclose
         ipureintro
         exact ⟨⟨keeps, isActive, isHandling.1, known.2.1, known.2.2.1, known.2.2.2, isOpen, Hright⟩,
           isAt, rfl⟩
@@ -516,9 +516,9 @@ theorem isReceive_uploads [Fractional R] (h whole : GoInterfaceOk) (mu : interna
           octets heard at' e arrived mem $$ [$Hc $Hentry $Hhalf]
         icases Hafter with ⟨Hc, Hhalf, %isReal⟩
         rw [← uploadsConn_own]
-        ihave Hbodies := Hclose $$ [Hbody Hcontent Hcap Hhalf Hgot]
+        ihave Hbodies := Hclose $$ [Hbody Hcontent Hhalf Hgot]
         · iapply ownBody_whole config.words C γ (tcpConn GF c) Hright isOver
-          iframe Hbody Hcontent Hcap Hhalf Hgot
+          iframe Hbody Hcontent Hhalf Hgot
           icases Hwhole with (%other | #Hwhole)
           · exact absurd isOver other
           · iexact Hwhole
@@ -537,10 +537,10 @@ theorem isReceive_uploads [Fractional R] (h whole : GoInterfaceOk) (mu : interna
           (fun _ old _ => List.mem_cons_of_mem _ old)
         iapply ownKept_intro config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c keeps
         iframe Hst Hprogress
-    · ihave Hbodies := Hclose $$ [Hbody Hcontent Hcap Hhalf Hgot Htaken]
+    · ihave Hbodies := Hclose $$ [Hbody Hcontent Hhalf Hgot Htaken]
       · unfold ownBody
         iexists b, whole, arrived, got, content
-        iframe Hbody Hcontent Hcap Hhalf Hgot Hwhole Htaken
+        iframe Hbody Hcontent Hhalf Hgot Hwhole Htaken
         ipureintro; exact Hright
       iframe Hbodies
       iapply ownClear_found config C γ bodies c agrees isAt keeps notHandling
@@ -553,7 +553,7 @@ theorem isReceive_uploads [Fractional R] (h whole : GoInterfaceOk) (mu : interna
     simp only [↓reduceIte]
     iunfold ownArriving at Hafter
     icases Hafter with ⟨%heard', %v, %kept, %front, %back, %e, %at', %b, %arrived, %got, %content,
-      %share, %known, #Hentry, #Hhanded, #Hat, Hturn, Hc, Hst, Hothers, Hbody, Hcontent, Hcap, Hhalf,
+      %share, %known, #Hentry, #Hhanded, #Hat, Hturn, Hc, Hst, Hothers, Hbody, Hcontent, Hhalf,
       Hgot, Hclose⟩
     obtain ⟨arrives, isAt, rfl⟩ := known
     have started : serial.started = true := agrees.isStarted (kept := kept) (by rw [isAt]; simp)
@@ -565,7 +565,7 @@ theorem isReceive_uploads [Fractional R] (h whole : GoInterfaceOk) (mu : interna
       wp_apply wp_h2Link_receiveTrailers config C γ bodies c R total mu l s conn p reader jobs ended st
         at' longest maxBlock v b kept e arrived got content share pv.streams' settings endStream block
         heard' arrives next agrees started isAt
-        $$ [$Hinv $Hlink $Hentry $Hhanded $Hturn $Hc $Hp $Hst $Hothers $Hbody $Hcontent $Hcap $Hhalf
+        $$ [$Hinv $Hlink $Hentry $Hhanded $Hturn $Hc $Hp $Hst $Hothers $Hbody $Hcontent $Hhalf
           $Hgot] as %ok ⟨Hbody, Hafter⟩
       iapply HΦ
       iframe Hjobs Hafter
@@ -579,7 +579,7 @@ theorem isReceive_uploads [Fractional R] (h whole : GoInterfaceOk) (mu : interna
         wp_apply wp_h2Link_receiveContent config C γ bodies c R total mu l s conn p reader jobs ended st
           at' longest maxBlock v b kept e arrived got content share pv.streams' settings endStream data
           padding ⟨fits.2.1, fits.2.2⟩ heard' arrives next agrees started isAt
-          $$ [$Hinv $Hlink $Hentry $Hhanded $Hturn $Hc $Hp $Hst $Hothers $Hbody $Hcontent $Hcap $Hhalf
+          $$ [$Hinv $Hlink $Hentry $Hhanded $Hturn $Hc $Hp $Hst $Hothers $Hbody $Hcontent $Hhalf
             $Hgot] as %ok ⟨Hbody, Hafter⟩
         iapply HΦ
         iframe Hjobs Hafter
