@@ -93,6 +93,7 @@ does not hold of programs that run in this way: the models have one database, an
 | `Count`, `Event`, `Print` and `Serve` in `observe/` | They only return. In fact they write to standard error, count, and answer on another port. The connections of that port are in no history |
 | `ticks` in `log.go`, `unixTime` in `date.go` | Any number. So no theorem says that the times in the log or the header field `Date` are right |
 | `pause` in `pause.go` | It returns at any time |
+| `isLimited` and `withFailure` in `account/account.go`, which count wrong passwords | Nothing is trusted: the proofs show that they return. The model lets the server answer `limited` at any time, and never says that it has to. `TestLimit` and `TestLimitAtOnce` in `account/account_test.go` look at when it does |
 | `logPanic` in `wandler.go` | It has none, and nothing is trusted: the proofs show that it is not called |
 
 What is believed of the first three is that they return or wait, and change nothing that the program or its clients see.
