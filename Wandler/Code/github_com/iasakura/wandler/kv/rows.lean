@@ -98,6 +98,12 @@ noncomputable def Put [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def Delete [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv/rows.Delete"
 
+noncomputable def Insert [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv/rows.Insert"
+
+noncomputable def Remove [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv/rows.Remove"
+
 noncomputable def forget [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv/rows.forget"
 
@@ -740,10 +746,134 @@ noncomputable def Delete.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (App (Val (GoInstruction (FuncResolve forget []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))))))
   (Val #())))))
 
+/-- Insert is Put for a row whose key has no row in the table. It does not read, so it saves the round trip of Put
+    for a table with an index.
+
+    That the key has no row when the transaction commits is not looked at: the caller has to know it from what the
+    transaction has read, and its proof has to show it (Table.Inserts in Wandler/Kv/RowsKnown.lean). If there is a row,
+    the indexes keep it. Use Put where there is no such proof.
+
+    go: rows.go:230:6 -/
+noncomputable def Insert.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "t"
+  (Lam "table"
+  (Lam "row"
+  (Seq (App (Val exceptionDo)
+  (Let "row" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Value.ty)))) (Var "row"))
+  (Let "table" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Table.ty)))) (Var "table"))
+  (Let "t" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "t"))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad Value.ty))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType Value.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Value.ty)))) (Var "row")) (Val #(W64 0)))))
+  (Let "first" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Value.ty go!"Text"))) (Var "first")))
+  (Let "key" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Table.ty)))) (Var "table"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Value.ty)))) (Var "row"))
+  (App (App (App (Val (GoInstruction (FuncResolve fields []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "text" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Table.ty go!"Name"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Table.ty)))) (Var "table"))))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "key"))
+  (Let "$a3" (App (Val (GoInstruction (GoLoad go.string))) (Var "text"))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.Put []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")))))))))
+  (Let "$r0" (Val #(W64 0))
+  (Let "i" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (App (Val doFor) (Lam BAnon
+  (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.uint64)))) (App (Val (GoInstruction (StructFieldRef Table.ty go!"Indexes"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Table.ty)))) (Var "table"))))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.uint64)]))) (Val #())) (Var "$a0")))))))) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType go.uint64)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.uint64)))) (App (Val (GoInstruction (StructFieldRef Table.ty go!"Indexes"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Table.ty)))) (Var "table")))) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i"))))))
+  (Let "column" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
+  (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Table.ty)))) (Var "table"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "column"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad Value.ty))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType Value.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Value.ty)))) (Var "row")) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "column"))))))
+  (App (App (App (App (Val (GoInstruction (FuncResolve indexOf []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "key"))
+  (Let "$a3" (App (Val (GoInstruction (GoLoad go.string))) (Var "text"))
+  (App (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.Put []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "column") (Var "$r0")))))))))
+  (Lam BAnon
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (Val #(W64 1)))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "text") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "key") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore Value.ty))) (Pair (Var "first") (Var "$r0")))))))))))
+  (Val #())))))
+
+/-- Remove is Delete for a row that the caller has: old must be the row that the table has under its key, as Get has
+    returned it in this transaction, or as the caller knows it otherwise. It does not read.
+
+    As for Insert, the proof of the caller has to show that old is that row (Table.Removes). Use Delete where there is
+    no such proof. To change a row that the transaction has read, Remove the old one and Insert the new one.
+
+    go: rows.go:246:6 -/
+noncomputable def Remove.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "t"
+  (Lam "table"
+  (Lam "old"
+  (Seq (App (Val exceptionDo)
+  (Let "old" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Value.ty)))) (Var "old"))
+  (Let "table" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Table.ty)))) (Var "table"))
+  (Let "t" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "t"))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad Value.ty))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType Value.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Value.ty)))) (Var "old")) (Val #(W64 0)))))
+  (Let "first" (App (Val (GoInstruction (GoAlloc Value.ty))) (App (Val (GoInstruction (GoZeroVal Value.ty))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Value.ty go!"Text"))) (Var "first")))
+  (Let "key" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Table.ty go!"Name"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Table.ty)))) (Var "table"))))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "key"))
+  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.Delete []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
+  (Let "$r0" (Val #(W64 0))
+  (Let "i" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (App (Val doFor) (Lam BAnon
+  (App (Val (GoInstruction (GoOp GoLt go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.uint64)))) (App (Val (GoInstruction (StructFieldRef Table.ty go!"Indexes"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Table.ty)))) (Var "table"))))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.uint64)]))) (Val #())) (Var "$a0")))))))) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType go.uint64)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.uint64)))) (App (Val (GoInstruction (StructFieldRef Table.ty go!"Indexes"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Table.ty)))) (Var "table")))) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i"))))))
+  (Let "column" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "t"))
+  (Let "$a1" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Table.ty)))) (Var "table"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "column"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad Value.ty))) (App (Val (GoInstruction (IndexRef (go.GoType.SliceType Value.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Value.ty)))) (Var "old")) (App (Val (GoInstruction (Convert go.uint64 go.int))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "column"))))))
+  (App (App (App (App (Val (GoInstruction (FuncResolve indexOf []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad go.string))) (Var "key"))
+  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.Delete []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "column") (Var "$r0")))))))))
+  (Lam BAnon
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "i")) (Val #(W64 1)))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "i") (Var "$r0"))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "key") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore Value.ty))) (Pair (Var "first") (Var "$r0")))))))))))
+  (Val #())))))
+
 /-- forget makes the transaction t remove the row with the key key from the indexes of the table, if there is such a
     row. It reads the row for that, so t will commit only if the row has not changed by then.
 
-    go: rows.go:226:6 -/
+    go: rows.go:258:6 -/
 noncomputable def forget.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "table"
@@ -819,7 +949,7 @@ noncomputable def forget.impl [GooseExts] [GoGlobalContext] : val :=
     the bytes of the keys, the first limit of them. Read makes a row of each. The transaction will commit only if the
     page has not changed by then: see kv.List.
 
-    go: rows.go:244:6 -/
+    go: rows.go:276:6 -/
 noncomputable def List.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "table"
@@ -848,7 +978,7 @@ noncomputable def List.impl [GooseExts] [GoGlobalContext] : val :=
     The transaction will commit only if this page has not changed by then, so also only if nobody has put a row with
     this value that would be in it.
 
-    go: rows.go:252:6 -/
+    go: rows.go:284:6 -/
 noncomputable def ListBy.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "table"
@@ -881,7 +1011,7 @@ noncomputable def ListBy.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- GetIn is Get in a View.
 
-    go: rows.go:257:6 -/
+    go: rows.go:289:6 -/
 noncomputable def GetIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam "table"
@@ -924,7 +1054,7 @@ noncomputable def GetIn.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- ListIn is List in a View.
 
-    go: rows.go:263:6 -/
+    go: rows.go:295:6 -/
 noncomputable def ListIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam "table"
@@ -949,7 +1079,7 @@ noncomputable def ListIn.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- ListByIn is ListBy in a View.
 
-    go: rows.go:268:6 -/
+    go: rows.go:300:6 -/
 noncomputable def ListByIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam "table"
@@ -1141,6 +1271,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   GetForUpdate_unfold : FuncUnfold GetForUpdate [] GetForUpdate.impl
   Put_unfold : FuncUnfold Put [] Put.impl
   Delete_unfold : FuncUnfold Delete [] Delete.impl
+  Insert_unfold : FuncUnfold Insert [] Insert.impl
+  Remove_unfold : FuncUnfold Remove [] Remove.impl
   forget_unfold : FuncUnfold forget [] forget.impl
   List_unfold : FuncUnfold List' [] List.impl
   ListBy_unfold : FuncUnfold ListBy [] ListBy.impl
@@ -1169,6 +1301,8 @@ attribute [instance] Assumptions.Column_instance
   Assumptions.GetForUpdate_unfold
   Assumptions.Put_unfold
   Assumptions.Delete_unfold
+  Assumptions.Insert_unfold
+  Assumptions.Remove_unfold
   Assumptions.forget_unfold
   Assumptions.List_unfold
   Assumptions.ListBy_unfold

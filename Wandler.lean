@@ -129,6 +129,7 @@ import Wandler.Proof.Observe
 import Wandler.Proof.Number
 import Wandler.Proof.Program
 import Wandler.Proof.Rows
+import Wandler.Proof.RowsKnown
 import Wandler.Proof.Serve
 import Wandler.Proof.UploadConn
 import Wandler.Proof.Secret

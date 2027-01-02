@@ -39,7 +39,7 @@
 // # What to keep in mind
 //
 //   - Put and Delete read the row that is there, if the table has an index, to take it out of the indexes. That is one
-//     round trip.
+//     round trip. Insert and Remove do not read: they are for a transaction that knows what is there, and can prove it.
 //   - A transaction must not Put or Delete a key that it has already Put or Delete in the same table: what it reads is
 //     the row as it was before the transaction.
 //   - The names of the table and its columns are a lower-case letter and then lower-case letters, digits and "_". An
@@ -218,6 +218,38 @@ func Put(t uint64, table *Table, row []Value) {
 // Delete makes the transaction t remove the row with the key key when it commits, from the table and from its indexes.
 func Delete(t uint64, table *Table, key string) {
 	forget(t, table, key)
+	kv.Delete(t, table.Name, key)
+}
+
+// Insert is Put for a row whose key has no row in the table. It does not read, so it saves the round trip of Put
+// for a table with an index.
+//
+// That the key has no row when the transaction commits is not looked at: the caller has to know it from what the
+// transaction has read, and its proof has to show it (Table.Inserts in Wandler/Kv/RowsKnown.lean). If there is a row,
+// the indexes keep it. Use Put where there is no such proof.
+func Insert(t uint64, table *Table, row []Value) {
+	first := row[0]
+	key := first.Text
+	text := fields(table, row)
+	for i := uint64(0); i < uint64(len(table.Indexes)); i++ {
+		column := table.Indexes[i]
+		kv.Put(t, indexOf(table, column, row[column]), key, text)
+	}
+	kv.Put(t, table.Name, key, text)
+}
+
+// Remove is Delete for a row that the caller has: old must be the row that the table has under its key, as Get has
+// returned it in this transaction, or as the caller knows it otherwise. It does not read.
+//
+// As for Insert, the proof of the caller has to show that old is that row (Table.Removes). Use Delete where there is
+// no such proof. To change a row that the transaction has read, Remove the old one and Insert the new one.
+func Remove(t uint64, table *Table, old []Value) {
+	first := old[0]
+	key := first.Text
+	for i := uint64(0); i < uint64(len(table.Indexes)); i++ {
+		column := table.Indexes[i]
+		kv.Delete(t, indexOf(table, column, old[column]), key)
+	}
 	kv.Delete(t, table.Name, key)
 }
 

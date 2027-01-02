@@ -129,6 +129,44 @@ func TestRows(t *testing.T) {
 	}
 }
 
+// TestRowsKnown is about Insert and Remove, which do not read the row that is there.
+func TestRowsKnown(t *testing.T) {
+	kv.Use(store.NewMemory())
+	notes := newNotes("known")
+	first := note("n1", "anna", "one", 1, false)
+	commit(t, func(tx uint64) { rows.Insert(tx, notes, first) })
+	commit(t, func(tx uint64) {
+		old, found := rows.Get(tx, notes, "n1")
+		if !found || !slices.Equal(old, first) {
+			t.Fatalf("Get = %v, %v", old, found)
+		}
+		// A changed row: out with the old one, in with the new one.
+		rows.Remove(tx, notes, old)
+		rows.Insert(tx, notes, note("n1", "ben", "one", 1, true))
+	})
+	commit(t, func(tx uint64) {
+		if got := keysOf(rows.ListBy(tx, notes, owner, rows.Text("anna"), "", 10)); len(got) != 0 {
+			t.Errorf("the index of anna has %q after the row has moved", got)
+		}
+		if got := keysOf(rows.ListBy(tx, notes, owner, rows.Text("ben"), "", 10)); !slices.Equal(got, []string{"n1"}) {
+			t.Errorf("the index of ben has %q", got)
+		}
+		if got := keysOf(rows.ListBy(tx, notes, done, rows.Bool(true), "", 10)); !slices.Equal(got, []string{"n1"}) {
+			t.Errorf("the index of done has %q", got)
+		}
+		old, _ := rows.Get(tx, notes, "n1")
+		rows.Remove(tx, notes, old)
+	})
+	commit(t, func(tx uint64) {
+		if got := rows.List(tx, notes, "", 10); len(got) != 0 {
+			t.Errorf("the table has %d rows after Remove", len(got))
+		}
+		if got := rows.ListBy(tx, notes, owner, rows.Text("ben"), "", 10); len(got) != 0 {
+			t.Errorf("the index of ben has %d rows after Remove", len(got))
+		}
+	})
+}
+
 // TestRowsIndexes puts and deletes rows at random, and compares the table and its indexes with a map.
 func TestRowsIndexes(t *testing.T) {
 	kv.Use(store.NewMemory())
