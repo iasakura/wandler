@@ -53,7 +53,7 @@ theorem ownServed_ignored {p : Loc} {v : h2Conn} {streams : GoSlice}
     (started : serial.started = true) :
     W.own (tcpConn GF c) seen octets heard ∗ p ↦ v ∗
         hpack.ownDecoder v.decoder' serial.decoder ∗ ownNotes v.dates' v.log' v.moved' ∗
-        ownStreams config C c heard streams serial.streams ⊢
+        ownStreams config C W c heard streams serial.streams ⊢
       ownServed config C W c p rest := by
   iintro ⟨Hc, Hp, Hdecoder, Hdates, Hstreams⟩
   icases ownSerial_piece config C W c next (agrees.ignored (limits := config.words) started ignored)
@@ -75,11 +75,11 @@ theorem wp_h2Conn_receive (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoI
     (next : H2.nextStep maxBlock seen.receiving octets = .piece piece rest)
     (clear : ∀ stream, (H2.Step.piece piece rest).fills = some stream → W.Clear seen heard stream)
     {serial : H2.Serial H2.hpack.Table} (agrees : serial.Agrees seen.state) :
-    {{ W.inv ∗ isHandle R C c h l ∗
+    {{ W.inv ∗ isHandle R C W.parts c h l ∗
         structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
         W.own (tcpConn GF c) seen octets heard ∗
         ownConn config c p streams serial ∗
-        ownStreams config C c heard streams serial.streams ∗
+        ownStreams config C W c heard streams serial.streams ∗
         h2.ownFrame (DFrac.own 1) f (h2.pieceFrame piece) ∗ ownJobs W.body R q jobs }}
       (App (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"receive")) (Val #f))
         (Val #l)) (Val #(interface.ok h)))
@@ -343,7 +343,7 @@ def isReceive (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk) (p l jobs : Loc
           serial.Agrees seen.state⌝ ∗
         W.own (tcpConn GF c) seen octets heard ∗
         ownConn config c p streams serial ∗
-        ownStreams config C c heard streams serial.streams ∗
+        ownStreams config C W c heard streams serial.streams ∗
         h2.ownFrame (DFrac.own 1) f (h2.pieceFrame piece) ∗ ownJobs W.body R q jobs }}
       (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"receive")) (Val #f))
         (Val #(interface.ok h)))
@@ -357,7 +357,7 @@ instance isReceive_persistent (R : Qp → IProp GF) (q : Qp) (h : GoInterfaceOk)
 /-- If the link has no `uploads`, `receive` of the connection does it all. -/
 theorem isReceive_whole (clear : ∀ seen heard stream, W.Clear seen heard stream) (R : Qp → IProp GF)
     [Fractional R] (q : Qp) (h : GoInterfaceOk) (p l jobs : Loc) (maxBlock : Nat) :
-    W.inv ∗ isHandle R C c h l ∗ structFieldRef h2Link go!"conn" l ↦□ p ∗
+    W.inv ∗ isHandle R C W.parts c h l ∗ structFieldRef h2Link go!"conn" l ↦□ p ∗
         structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
         structFieldRef h2Link go!"uploads" l ↦□ interface.nil ⊢
       isReceive config C W c R q h p l jobs maxBlock := by
@@ -892,10 +892,12 @@ theorem wp_serveHTTP2 (clear : ∀ seen heard stream, W.Clear seen heard stream)
   iapply isReceive_whole config C W c clear R q h p l jobs maxBlock
   iframe Hinv conn jobs Huploads
   unfold isHandle
-  iintro !> %job %rp %stream %request %share %Ψ !> ⟨#HisJob, #Hhanded, Hturn, Hr, Hpre, Hlent⟩ HΨ
+  iintro !> %job %rp %stream %request %share %Ψ !> ⟨#HisJob, #Hbody, #Hhanded, #Hparts, Hturn, Hr, Hpre,
+    Hlent⟩ HΨ
   wp_apply wp_h2Link_handle config C W c R q C.pre C.toStream.mayGive request γs h mu l s
     conn p reader jobs ended maxBlock job rp stream request share notNull rfl
-    $$ [$Hpkg $Hinv $Hhandler $Hserver $Hlink $HisJob $Hhanded $Hturn $Hr $Hpre $Hlent]
+    $$ [$Hpkg $Hinv $Hhandler $Hserver $Hlink $HisJob $Hbody $Hhanded $Hparts $Hturn $Hr $Hpre
+      $Hlent]
   iapply HΨ
   itrivial
 

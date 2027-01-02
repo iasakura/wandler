@@ -71,6 +71,14 @@ def isBodyOf (request : Wandler.Request) (at' : Loc) : IProp GF :=
 instance isBodyOf_persistent (request : Wandler.Request) (at' : Loc) :
     Persistent (isBodyOf (GF := GF) bodies request at') := by unfold isBodyOf; infer_instance
 
+/-- The handler of the request `request` may send parts of its response: it has read the whole body. -/
+def maySendParts (request : Wandler.Request) : IProp GF :=
+  iprop(⌜¬ request.IsStandIn⌝ ∨
+    ∃ (at' : Loc) (e : UploadEntry), ⌜request = e.standIn at'⌝ ∗ isUploadBody bodies at' e ∗ isEnded e)
+
+instance maySendParts_persistent (request : Wandler.Request) :
+    Persistent (maySendParts (GF := GF) bodies request) := by unfold maySendParts; infer_instance
+
 theorem ownBodies_start : ghostMapAuth bodies 1 (∅ : GMap Loc UploadEntry) ⊢
     ownBodies limits C γ bodies c := by
   unfold ownBodies
@@ -136,16 +144,20 @@ def Http2Conn.ofUploads (hpack : H2.Compression) (unique : hpack.Unique) :
   held := ownBodies limits C γ bodies c
   body := isBodyOf bodies
   bodyPersistent := inferInstance
+  parts _ := maySendParts bodies
+  partsPersistent := inferInstance
   whole i request := by
     show iprop(⌜¬ request.IsStandIn⌝ ∗ C.queued i request ∗ isComplete γ i request) ⊢
       iprop((⌜¬ request.IsStandIn⌝ ∗ C.queued i request ∗ isComplete γ i request) ∗
-        isBodyOf bodies request null)
-    unfold isBodyOf
+        isBodyOf bodies request null ∗ maySendParts bodies request)
+    unfold isBodyOf maySendParts
     iintro ⟨%isReal, Hq, Hi⟩
     iframe Hq Hi
     isplitr
     · ipureintro; exact isReal
+    isplitr
     · ileft; ipureintro; exact ⟨rfl, isReal⟩
+    · ileft; ipureintro; exact isReal
   read := wp_uploadConnRead limits hpack C γ bodies unique
   write := wp_uploadConnWrite limits hpack C γ bodies unique
   step := uploadConn_step limits hpack C γ bodies

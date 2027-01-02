@@ -49,7 +49,7 @@ theorem wp_h2Conn_reset (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Ke
         if ok then
           ownSerial config C W c p streams receiving octets heard
             (front ++ { kept with progress := .discarding } :: back) ∗
-          ownKept config C c heard st { kept with progress := .discarding }
+          ownKept config C W c heard st { kept with progress := .discarding }
         else True }} := by
   wp_start as ⟨#Hinv, Hserial, Hst⟩
   wp_auto
@@ -81,7 +81,7 @@ theorem wp_h2Conn_reset (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Ke
     · iapply ownSerial_intro config C W c (seen := seen.withServer server)
         (same.keep config c _) next isReceiving rfl
       iframe
-    · iapply ownKept_intro config C c right
+    · iapply ownKept_intro config C W c right
       iframe
 
 /-- `grant` lets the client send more content. -/
@@ -124,7 +124,7 @@ theorem wp_h2Conn_finish (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
         if ok then
           ownSerial config C W c p streams receiving octets heard
             (front ++ { kept with progress := .discarding } :: back) ∗
-          ownKept config C c heard st { kept with progress := .discarding }
+          ownKept config C W c heard st { kept with progress := .discarding }
         else True }} := by
   wp_start as ⟨#Hinv, Hserial, Hst⟩
   iunfold ownSerial at Hserial
@@ -277,7 +277,7 @@ theorem ownProgress_send (heard : List (Nat × Except Refusal Wandler.Request)) 
     (streamWindow : kept.sent + size ≤ serial.initial + kept.credit) {last : Bool}
     (isLast : last = (decide (v.rest'.drop size = []) && decide (v.progress' = W64 1)))
     {sent' : w64} {octets : Bytes} (begins : head ≠ [] → H2.MayBegin octets heard kept.stream) :
-    ownProgress config C c heard v kept kept.progress ⊢
+    ownProgress config C W c heard v kept kept.progress ⊢
       ∃ (parts : List (Nat × H2.Part)) (answer : H2.Answer) (after : H2.Progress)
         (server : H2.ServerSide H2.hpack.Table),
         ⌜kept.sent + v.rest'.length < 2 ^ 63 ∧
@@ -293,7 +293,7 @@ theorem ownProgress_send (heard : List (Nat × Except Refusal Wandler.Request)) 
         C.owes (tcpConn GF c) (some answer) ∗
         (C.owesAfter (tcpConn GF c) parts (some answer) -∗
           ⌜last = true⌝ ∨
-            ownProgress config C c heard { v with sent', rest' := v.rest'.drop size }
+            ownProgress config C W c heard { v with sent', rest' := v.rest'.drop size }
               { kept with sent := kept.sent + size, progress := after } after) := by
   obtain ⟨stream, credit, sent, consumed, progress⟩ := kept
   have right := (agrees.streams ⟨stream, credit, sent, consumed, progress⟩
@@ -322,7 +322,7 @@ theorem ownProgress_send (heard : List (Nat × Except Refusal Wandler.Request)) 
       · cases no
     iintro H
     iunfold ownProgress at H
-    icases H with ⟨⟨%isHandling, %inMemory, %mem, %isRest⟩, Hjob, Hturn⟩
+    icases H with ⟨⟨%isHandling, %inMemory, %mem, %isRest⟩, Hjob, #Hparts, Hturn⟩
     subst isRest
     dsimp only at inMemory
     obtain ⟨server, maySend, next⟩ := agrees.sendGiven isAll rfl isPart fits window streamWindow
@@ -354,7 +354,7 @@ theorem ownProgress_send (heard : List (Nat × Except Refusal Wandler.Request)) 
     iright
     unfold ownProgress
     dsimp only
-    iframe Hjob
+    iframe Hjob Hparts
     isplitr
     · ipureintro
       exact ⟨isHandling, by rw [List.length_drop]; omega, mem, rfl⟩
@@ -423,14 +423,14 @@ theorem ownProgress_head (heard : List (Nat × Except Refusal Wandler.Request)) 
     {made : H2.ServerSide H2.hpack.Table}
     (ahead : H2.Ahead (hpack := H2.hpack) state kept head made) (isLeft : head ≠ [])
     {octets : Bytes} (begins : H2.MayBegin octets heard kept.stream) :
-    ownProgress config C c heard v kept kept.progress ⊢
+    ownProgress config C W c heard v kept kept.progress ⊢
       ∃ (parts : List (Nat × H2.Part)) (answer : H2.Answer),
         ⌜H2.MaySendAll H2.hpack state head made parts ∧
           H2.Answers (tcpConn GF c) heard state.server.responses parts (some answer) ∧
           H2.Late octets heard state.server.responses (some answer)⌝ ∗
         C.owes (tcpConn GF c) (some answer) ∗
         (C.owesAfter (tcpConn GF c) parts (some answer) -∗
-          ownProgress config C c heard v kept kept.progress) := by
+          ownProgress config C W c heard v kept kept.progress) := by
   rcases ahead with ⟨none, -⟩ | ⟨request, response, rest, -, sending, none, sends, -⟩
   · exact absurd none isLeft
   rw [sending]
@@ -495,13 +495,13 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
     (begins : head ≠ [] → H2.MayBegin octets heard kept.stream) :
     {{ W.inv ∗
         ownAhead config C W c p streams receiving octets heard (front ++ kept :: back) kept head ∗
-        ownKept config C c heard st kept }}
+        ownKept config C W c heard st kept }}
       (App (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"send")) (Val #st))
         (Val #head))
     {{ (ok : Bool), RET #ok;
         if ok then ∃ kept,
           ownSerial config C W c p streams receiving octets heard (front ++ kept :: back) ∗
-          ownKept config C c heard st kept
+          ownKept config C W c heard st kept
         else True }} := by
   wp_start as ⟨#Hinv, Hserial, Hst⟩
   unfold sending handling
@@ -509,7 +509,7 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
   ihave HI : (∃ (kept : H2.Kept) (head : GoString), "head" ∷ head_ptr ↦ head ∗
       "Hserial" ∷ ownAhead config C W c p streams receiving octets heard (front ++ kept :: back) kept
         head ∗
-      "Hst" ∷ ownKept config C c heard st kept ∗
+      "Hst" ∷ ownKept config C W c heard st kept ∗
       "%Hbegins" ∷ ⌜head ≠ [] → H2.MayBegin octets heard kept.stream⌝ : IProp GF)
     $$ [head Hserial Hst]
   · iexists kept, head; iframe; ipureintro; exact begins
@@ -543,7 +543,7 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
       isplitl [Hserial]
       · iapply (ownAhead_nothing config C W c p streams receiving octets heard _ kept).2
         iexact Hserial
-      iapply ownKept_intro config C c keeps
+      iapply ownKept_intro config C W c keeps
       iframe
     -- The header section of a response without content does not wait.
     iunfold ownAhead at Hserial
@@ -589,11 +589,11 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
           iframe
           ipureintro; exact same
         ipureintro; exact ⟨ahead, agrees, isReceiving, isAll⟩
-      · iapply ownKept_intro config C c keeps
+      · iapply ownKept_intro config C W c keeps
         iframe
     rw [decide_false_of nothing]
     wp_auto
-    icases ownProgress_head config C c heard v kept ahead nothing (Hbegins nothing) $$ Hmessage
+    icases ownProgress_head config C W c heard v kept ahead nothing (Hbegins nothing) $$ Hmessage
       with ⟨%parts, %answer, %sends, Howed, Hmessage⟩
     wp_apply wp_h2Conn_write_parts config C W c p _ (by exact same.number) seen octets heard head made
       parts sends.1 (some answer) sends.2.1 sends.2.2 $$ [$Hinv $Hc $Hp $Howed] as %ok ⟨Hp, Hc⟩
@@ -609,7 +609,7 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
       · iapply ownSerial_intro config C W c (seen := seen.withServer made) same agrees isReceiving
           isAll
         iframe
-      · iapply ownKept_intro config C c keeps
+      · iapply ownKept_intro config C W c keeps
         iframe
   rw [decide_false_of blocked]
   have positive : uint.nat size ≠ 0 := fun h => blocked (by word)
@@ -631,7 +631,7 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
   wp_apply wp_string_len as -
   rw [slice_from_word (k := uint.nat size) Hl (by word) (by omega) rfl]
   wp_auto
-  icases ownProgress_send config C c heard v kept ahead agrees isAll isActive positive isPart fits window
+  icases ownProgress_send config C W c heard v kept ahead agrees isAll isActive positive isPart fits window
     (streamWindow positive) (last := last) (by rw [isAllLeft, isLast]) (sent' := v.sent' + size)
     Hbegins $$ Hmessage with ⟨%parts, %answer, %after, %server, %sends, Howed, Hprogress⟩
   obtain ⟨inMemory, maySend, answers, late, next, ends⟩ := sends
@@ -664,7 +664,7 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
     have sentSmall := keeps.sentSmall
     have creditSmall := keeps.creditSmall
     exact ⟨keeps.id, keeps.stream, keeps.credit, by dsimp only; word, keeps.consumed,
-      by dsimp only; omega, by dsimp only; omega⟩
+      keeps.consumedSmall, by dsimp only; omega, by dsimp only; omega⟩
   have keeps' : Keeps config c { pv with window' := pv.window' - size } streams
       { serial with
         window := serial.window - uint.nat size
@@ -706,10 +706,10 @@ theorem wp_h2Conn_send (p st : Loc) (streams : GoSlice)
     icases Hprogress with (%no | Hprogress)
     · cases no
     wp_auto
-    ihave Hst : (ownKept config C c heard st
+    ihave Hst : (ownKept config C W c heard st
         { kept with sent := kept.sent + uint.nat size, progress := after } : IProp GF)
       $$ [Hst Hprogress]
-    · iapply ownKept_intro config C c right
+    · iapply ownKept_intro config C W c right
       iframe
     cases all with
     | true =>
@@ -742,12 +742,12 @@ theorem wp_h2Conn_sendAll (p : Loc) (streams : GoSlice)
     (heard : List (Nat × Except Refusal Wandler.Request)) (all : List H2.Kept) :
     {{ W.inv ∗
         ownSerial config C W c p streams receiving octets heard all ∗
-        ownStreams config C c heard streams all }}
+        ownStreams config C W c heard streams all }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"sendAll")) (Val #()))
     {{ (ok : Bool), RET #ok;
         if ok then ∃ all,
           ownSerial config C W c p streams receiving octets heard all ∗
-          ownStreams config C c heard streams all
+          ownStreams config C W c heard streams all
         else True }} := by
   wp_start as ⟨#Hinv, Hserial, Hstreams⟩
   iunfold ownStreams at Hstreams
@@ -768,8 +768,8 @@ theorem wp_h2Conn_sendAll (p : Loc) (streams : GoSlice)
   ihave HI : (∃ (before after : List Loc) (front back : List H2.Kept) (st : Loc),
       "i" ∷ i_ptr ↦ W64 (before.length : Int) ∗ "st" ∷ st_ptr ↦ st ∗
       "Hserial" ∷ ownSerial config C W c p streams receiving octets heard (front ++ back) ∗
-      "Hfront" ∷ ([∗list] st;kept ∈ before;front, ownKept config C c heard st kept) ∗
-      "Hback" ∷ ([∗list] st;kept ∈ after;back, ownKept config C c heard st kept) ∗
+      "Hfront" ∷ ([∗list] st;kept ∈ before;front, ownKept config C W c heard st kept) ∗
+      "Hback" ∷ ([∗list] st;kept ∈ after;back, ownKept config C W c heard st kept) ∗
       "%Hsplit" ∷ ⌜pointers = before ++ after ∧ before.length = front.length ∧
         after.length = back.length⌝ : IProp GF)
     $$ [i st Hserial Hall]
@@ -864,7 +864,7 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
     {{ (ok : Bool), RET #ok;
         if ok then ∃ kept,
           ownSerial config C W c p streams receiving octets heard (front ++ kept :: back) ∗
-          ownKept config C c heard st kept
+          ownKept config C W c heard st kept
         else True }} := by
   wp_start as ⟨#Hinv, Hserial, Hst, Hfields, Hdone⟩
   unfold sending
@@ -962,7 +962,8 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
     exact progress.2.1
   have right : KeepsStream (⟨W64 (kept.stream : Int), W64 1, v.ended', v.credit', v.sent',
       v.consumed', slice.nil, slice.nil, answer.body, null, v.large', v.malformed'⟩ : h2Stream)
-      { kept with progress := H2.leftover request answer answer.body } := { keeps with id := rfl }
+      { kept with progress := H2.leftover request answer answer.body } :=
+    { keeps with id := rfl, consumedSmall := fun is => absurd (show W64 1 = W64 4 from is) (by decide) }
   by_cases isEmpty : answer.body = []
   · rw [decide_true_of isEmpty]
     wp_auto
@@ -1025,7 +1026,7 @@ theorem wp_h2Conn_respond (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : 
         ipureintro
         exact ⟨.inr ⟨request, answer, answer.body, H2.encodeBlock_some _ _ _ _, rfl, isNone, maySend, _, _, _,
           started isEmpty, isResponse⟩, next, isReceiving, rfl⟩
-      iapply ownKept_intro config C c right
+      iapply ownKept_intro config C W c right
       unfold ownProgress
       dsimp only
       iframe
@@ -1053,7 +1054,7 @@ theorem wp_h2Conn_refuse (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
     {{ (ok : Bool), RET #ok;
         if ok then ∃ kept,
           ownSerial config C W c p streams receiving octets heard (front ++ kept :: back) ∗
-          ownKept config C c heard st kept
+          ownKept config C W c heard st kept
         else True }} := by
   wp_start as ⟨#Hinv, Hserial, Hst⟩
   iunfold ownSerial at Hserial
@@ -1101,9 +1102,10 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) [Fractional R] (total : Qp) (h : 
     (heard : List (Nat × Except Refusal Wandler.Request)) (front back : List H2.Kept)
     (fields : List Wandler.Field) (content : Bytes)
     (isArrived : kept.progress = .arrived (H2.readRequest config.words fields content))
-    (unsent : kept.sent = 0) (notLong : Hpack.listSize fields ≤ config.words.head)
+    (unsent : kept.sent = 0) (few : uint.nat v.consumed' ≤ 65535)
+    (notLong : Hpack.listSize fields ≤ config.words.head)
     (mem : (kept.stream, H2.readRequest config.words fields content) ∈ heard) :
-    {{ W.inv ∗ isHandle R C c h l ∗
+    {{ W.inv ∗ isHandle R C W.parts c h l ∗
         structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
         ownSerial config C W c p streams receiving octets heard (front ++ kept :: back) ∗
         st ↦ v ∗ v.fields' ↦* fields.map Wandler.Field.toHpack ∗ v.content' ↦* content ∗
@@ -1114,7 +1116,7 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) [Fractional R] (total : Qp) (h : 
     {{ (ok : Bool), RET #ok; ownJobs W.body R total jobs ∗
         if ok then ∃ kept,
           ownSerial config C W c p streams receiving octets heard (front ++ kept :: back) ∗
-          ownKept config C c heard st kept
+          ownKept config C W c heard st kept
         else True }} := by
   wp_start as ⟨#Hinv, #Hhandle, #Hjobs, Hserial, Hst, Hfields, Hcontent, Hgiven, Hrunning⟩
   iunfold isHandle at Hhandle
@@ -1163,7 +1165,8 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) [Fractional R] (total : Qp) (h : 
     rw [show go!"HEAD" = ascii "HEAD" by decide]
     rw [show C.arrival (H2.arrivedEvent (tcpConn GF c) (kept.stream, .ok r)) =
       C.pre ⟨tcpConn GF c, kept.stream⟩ r from rfl]
-    icases W.whole ⟨tcpConn GF c, kept.stream⟩ r $$ Hgiven with ⟨Hgiven, #Hbody⟩
+    icases W.whole ⟨tcpConn GF c, kept.stream⟩ r $$ Hgiven with ⟨Hgiven, #Hbody, #Hparts⟩
+    ipersist body
     imod ownJobs_hand W.body R total jobs job v.id' (decide (r.method = ascii "HEAD")) r
       $$ Hrunning stream headOnly [entry] [body]
       with ⟨%share, %running, #HisJob, #Hhanded, Hturn, Hturn', Hlent, Hrunning, Hclose⟩
@@ -1176,25 +1179,24 @@ theorem wp_h2Conn_answer (R : Qp → IProp GF) [Fractional R] (total : Qp) (h : 
     wp_apply wp_fork $$ [Hr HreqFields Hgiven Hlent Hturn]
     · wp_apply Hhandle $$ [Hr HreqFields Hgiven $Hlent $Hturn]
       · iframe #
-        isplitl [Hr HreqFields]
-        · unfold ownRequest
-          iexists reqFields, _
-          iframe
-        · rw [isStream]
-          iexact Hgiven
+        rw [isStream]
+        iframe Hparts Hgiven
+        unfold ownRequest
+        iexists reqFields, _
+        iframe
       itrivial
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     iframe Hrunning
     have right : KeepsStream (⟨v.id', W64 4, v.ended', v.credit', v.sent', v.consumed', slice.nil,
         slice.nil, [], job, v.large', v.malformed'⟩ : h2Stream) { kept with progress := .handling r } :=
-      { keeps with }
+      { keeps with consumedSmall := fun _ => few }
     iexists { kept with progress := .handling r }
     isplitl [Hc Hp Hdecoder Hdates]
     · iapply ownSerial_intro config C W c (same.keep config c _) (agrees.hand isAll isArrived)
         isReceiving rfl
       iframe
-    · iapply ownKept_intro config C c right
+    · iapply ownKept_intro config C W c right
       iframe Hst
       unfold ownProgress
       dsimp only

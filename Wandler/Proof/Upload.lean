@@ -108,7 +108,7 @@ theorem canFlush_some {X : Type} (known : X → Prop) (rest : X → IProp GF)
 /-- The `Upload` of a request over HTTP/1.1. -/
 abbrev uploadAt (c : w64) (reader : Loc) (seconds maxBody : w64) (waits : Bool) (state : w64)
     (writer stream : Loc) : Upload :=
-  Upload.mk c reader seconds maxBody waits state writer stream false go!"" null null null
+  Upload.mk c reader seconds maxBody waits state writer stream false go!"" null null
 
 section upload
 variable (config : Config) (C : UploadContract GF) (V : Http1Uploads config.words C)

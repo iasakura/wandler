@@ -228,13 +228,13 @@ theorem ownJobs_hand [Fractional R] (jobs job : Loc) (stream : w64) (headOnly : 
     ⊢ ownJobs body R total jobs -∗ structFieldRef h2Job go!"stream" job ↦ stream -∗
       structFieldRef h2Job go!"headOnly" job ↦ headOnly -∗
       (∃ entry : LogEntry, structFieldRef h2Job go!"entry" job ↦ entry) -∗
-      (∃ at' : Loc, structFieldRef h2Job go!"body" job ↦ at' ∗ body request at') ={⊤}=∗
+      (∃ at' : Loc, structFieldRef h2Job go!"body" job ↦□ at' ∗ body request at') ={⊤}=∗
       ∃ (share : Qp) (running : GMap Loc Bool), isJob job stream headOnly ∗
         isHanded job share request ∗ ownTurn job .whole ∗ ownTurn job .whole ∗ R share ∗
         jobs ↦$ running ∗
         (jobs ↦$ (<[job := true]> running) -∗ ownJobs body R total jobs) := by
   unfold ownJobs
-  iintro H Hstream HheadOnly ⟨%entry, Hentry⟩ ⟨%at', Hat, #Hbody⟩
+  iintro H Hstream HheadOnly ⟨%entry, Hentry⟩ ⟨%at', #Hat, #Hbody⟩
   iNamed H
   -- `job` is new memory, so it is not one of the jobs in `handed`
   ihave %new : ⌜handed !! job = none⌝ $$ [Hstream]
@@ -260,7 +260,6 @@ theorem ownJobs_hand [Fractional R] (jobs job : Loc) (stream : w64) (headOnly : 
   ipersist Hstream
   ipersist HheadOnly
   ipersist Hentry
-  ipersist Hat
   imod ghostVar_alloc (GF := GF) Turn.whole with ⟨%turns, Hturn⟩
   icases (ghostVar_split_half turns 1 Turn.whole).1 $$ Hturn with ⟨Hhandler, Hstream⟩
   imod ghost_map_insert_persist job (share, request, turns) new $$ Hhanded with ⟨Hhanded, #Hjob⟩
@@ -357,14 +356,18 @@ theorem ownJobs_return (jobs job : Loc) (share : Qp) (request : Wandler.Request)
 
 /-! ## The goroutine of a handler -/
 
-variable (C : PartsContract GF) (c : w64)
+variable (C : PartsContract GF)
 
 /-- What `handle` is given: the job, which has given nothing of its response, the request of the job,
-what the application gives the handler of that request, and a part of what the handlers use. `handle`
-is called on the link `l` with the handler `h`. -/
-def isHandle (h : GoInterfaceOk) (l : Loc) : IProp GF :=
+what the application gives the handler of that request, and a part of what the handlers use. `parts`
+says that the handler may send parts of its response. `handle` is called on the link `l` with the
+handler `h`. -/
+def isHandle (parts : ReqId → Wandler.Request → IProp GF) (c : w64) (h : GoInterfaceOk) (l : Loc) :
+    IProp GF :=
   iprop(□ ∀ (job rp : Loc) (stream : w64) (request : Wandler.Request) (share : Qp),
-    {{ isJob job stream (decide (request.method = ascii "HEAD")) ∗ isHanded job share request ∗
+    {{ isJob job stream (decide (request.method = ascii "HEAD")) ∗
+        structFieldRef h2Job go!"body" job ↦□ null ∗ isHanded job share request ∗
+        parts ⟨tcpConn GF c, uint.nat stream⟩ request ∗
         ownTurn job .whole ∗ ownRequest rp request ∗
         C.pre ⟨tcpConn GF c, uint.nat stream⟩ request ∗ R share }}
       (App (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"handle")) (Val #job))
@@ -372,7 +375,7 @@ def isHandle (h : GoInterfaceOk) (l : Loc) : IProp GF :=
     {{ RET #(); (True : IProp GF) }})
 
 instance isHandle_persistent (h : GoInterfaceOk) (l : Loc) :
-    Persistent (isHandle R C c h l) := by
+    Persistent (isHandle R C parts c h l) := by
   unfold isHandle; infer_instance
 
 end github_com.iasakura.wandler

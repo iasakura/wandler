@@ -36,32 +36,32 @@ def ownServed (p : Loc) (octets : Bytes) : IProp GF :=
   iprop(∃ (streams : GoSlice) (heard : List (Nat × Except Refusal Wandler.Request))
       (all : List H2.Kept),
     ownSerial config C W c p streams none octets heard all ∗
-    ownStreams config C c heard streams all)
+    ownStreams config C W c heard streams all)
 
 theorem ownServed_put (p st : Loc) (octets : Bytes) (streams : GoSlice)
     (heard : List (Nat × Except Refusal Wandler.Request)) (front back : List H2.Kept)
     (kept : H2.Kept) :
     ownSerial config C W c p streams none octets heard (front ++ kept :: back) ∗
-        ownKept config C c heard st kept ∗ ownOthers config C c heard streams st front back ⊢
+        ownKept config C W c heard st kept ∗ ownOthers config C W c heard streams st front back ⊢
       ownServed config C W c p octets := by
   iintro ⟨Hserial, Hst, Hothers⟩
   unfold ownServed
   iexists streams, heard, front ++ kept :: back
   iframe Hserial
-  iapply ownOthers_put config C c heard streams st front back kept
+  iapply ownOthers_put config C W c heard streams st front back kept
   iframe
 
 /-- What the client allows to send changes no message. -/
 theorem ownProgress_credit (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2Stream)
     (kept : H2.Kept) (credit' : w64) (credit : Nat) (progress : H2.Progress) :
-    ownProgress config C c heard v kept progress ⊢
-      ownProgress config C c heard { v with credit' } { kept with credit } progress := by
+    ownProgress config C W c heard v kept progress ⊢
+      ownProgress config C W c heard { v with credit' } { kept with credit } progress := by
   cases progress <;> exact BIBase.Entails.rfl
 
 /-- The program has nothing more to do with a stream whose `progress` is `discarding`. -/
 theorem ownProgress_discarding (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2Stream)
     (kept : H2.Kept) (progress : H2.Progress) (isDiscarding : v.progress' = W64 2) :
-    ownProgress config C c heard v kept progress ⊢ ⌜progress = .discarding⌝ := by
+    ownProgress config C W c heard v kept progress ⊢ ⌜progress = .discarding⌝ := by
   unfold ownProgress
   cases progress with
   | receiving fields content =>
@@ -330,7 +330,7 @@ theorem wp_h2Conn_receiveSettings (p : Loc) (streams s : GoSlice) (list : List (
     {serial : H2.Serial H2.hpack.Table} (agrees : serial.Agrees seen.state) :
     {{ W.inv ∗
         W.own (tcpConn GF c) seen octets heard ∗
-        ownConn config c p streams serial ∗ ownStreams config C c heard streams serial.streams ∗
+        ownConn config c p streams serial ∗ ownStreams config C W c heard streams serial.streams ∗
         s ↦* list.map H2.settingToGo }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"receiveSettings")) (Val #s))
     {{ (ok : Bool), RET #ok; if ok then ownServed config C W c p rest else True }} := by
@@ -416,7 +416,7 @@ theorem wp_h2Conn_receiveWindowUpdate (p : Loc) (streams s : GoSlice) (stream in
     (started : serial.started = true) :
     {{ W.inv ∗
         W.own (tcpConn GF c) seen octets heard ∗
-        ownConn config c p streams serial ∗ ownStreams config C c heard streams serial.streams }}
+        ownConn config c p streams serial ∗ ownStreams config C W c heard streams serial.streams }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"receiveWindowUpdate"))
         (Val #((H2.Frame.windowUpdate stream increment).toGo s)))
     {{ (ok : Bool), RET #ok; if ok then ownServed config C W c p rest else True }} := by
@@ -482,7 +482,7 @@ theorem wp_h2Conn_receiveWindowUpdate (p : Loc) (streams s : GoSlice) (stream in
   rw [decide_true_of opened]
   wp_auto
   rw [← same.streams]
-  wp_apply wp_h2Conn_find config C c p pv _ serial.streams heard $$ [$Hp $Hstreams]
+  wp_apply wp_h2Conn_find config C W c p pv _ serial.streams heard $$ [$Hp $Hstreams]
     as %st ⟨Hp, Hfound⟩
   rw [show uint.nat (W64 (stream : Int)) = stream by word]
   icases Hfound with (⟨⟨%isNull, %absent⟩, Hstreams⟩ | ⟨%front, %kept, %back, %found, Hst, Hothers⟩)
@@ -520,7 +520,7 @@ theorem wp_h2Conn_receiveWindowUpdate (p : Loc) (streams s : GoSlice) (stream in
     simp only [↓reduceIte]
     iapply ownServed_put config C W c p st rest streams heard front back kept
     iframe Hserial Hothers
-    iapply ownKept_intro config C c keeps
+    iapply ownKept_intro config C W c keeps
     iframe
   rw [decide_false_of isDiscarding]
   wp_auto
@@ -555,9 +555,9 @@ theorem wp_h2Conn_receiveWindowUpdate (p : Loc) (streams s : GoSlice) (stream in
     { kept with credit := kept.credit + increment }).1 $$ Hserial
   wp_apply wp_h2Conn_send config C W c p st streams none rest heard front back _ _ (fun no => absurd rfl no)
     $$ [$Hinv $Hserial Hst Hmessage] as %ok Hafter
-  · iapply ownKept_intro config C c right
+  · iapply ownKept_intro config C W c right
     iframe Hst
-    iapply ownProgress_credit config C c heard v kept _ _ kept.progress $$ Hmessage
+    iapply ownProgress_credit config C W c heard v kept _ _ kept.progress $$ Hmessage
   iapply HΦ
   cases ok with
   | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
@@ -592,7 +592,7 @@ theorem wp_h2Conn_receiveReset (p : Loc) (streams s : GoSlice) (stream code : Na
     (started : serial.started = true) :
     {{ W.inv ∗
         W.own (tcpConn GF c) seen octets heard ∗
-        ownConn config c p streams serial ∗ ownStreams config C c heard streams serial.streams }}
+        ownConn config c p streams serial ∗ ownStreams config C W c heard streams serial.streams }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"receiveReset"))
         (Val #((H2.Frame.rstStream stream code).toGo s)))
     {{ (ok : Bool), RET #ok; if ok then ownServed config C W c p rest else True }} := by
@@ -619,7 +619,7 @@ theorem wp_h2Conn_receiveReset (p : Loc) (streams s : GoSlice) (stream code : Na
   rw [decide_true_of opened]
   wp_auto
   rw [← same.streams]
-  wp_apply wp_h2Conn_find config C c p pv _ serial.streams heard $$ [$Hp $Hstreams]
+  wp_apply wp_h2Conn_find config C W c p pv _ serial.streams heard $$ [$Hp $Hstreams]
     as %st ⟨Hp, Hfound⟩
   rw [show uint.nat (W64 (stream : Int)) = stream by word]
   icases Hfound with (⟨⟨%isNull, %absent⟩, Hstreams⟩ | ⟨%front, %kept, %back, %found, Hst, Hothers⟩)
@@ -637,7 +637,7 @@ theorem wp_h2Conn_receiveReset (p : Loc) (streams s : GoSlice) (stream code : Na
     unfold ownServed
     iexists streams, _, serial.streams
     iframe Hserial
-    iapply ownStreams_forget config C c stream streams serial.streams absent $$ Hstreams
+    iapply ownStreams_forget config C W c stream streams serial.streams absent $$ Hstreams
   obtain ⟨notNull, isAt, rfl⟩ := found
   iunfold ownKept at Hst
   icases Hst with ⟨%v, Hst, %keeps, -⟩
@@ -655,7 +655,7 @@ theorem wp_h2Conn_receiveReset (p : Loc) (streams s : GoSlice) (stream code : Na
     as ⟨Hserial, Hst⟩
   iapply HΦ $$ %true
   simp only [↓reduceIte]
-  ihave Hothers := ownOthers_forget config C c kept.stream streams st front back
+  ihave Hothers := ownOthers_forget config C W c kept.stream streams st front back
     (others_of_nodup (by rw [← isAt]; exact agrees.nodup)) $$ Hothers
   iapply ownServed_put config C W c p st rest streams _ front back _
   iframe
@@ -695,7 +695,7 @@ theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
     {serial : H2.Serial H2.hpack.Table} (agrees : serial.Agrees seen.state) :
     {{ W.inv ∗
         W.own (tcpConn GF c) seen octets heard ∗
-        ownConn config c p streams serial ∗ ownStreams config C c heard streams serial.streams }}
+        ownConn config c p streams serial ∗ ownStreams config C W c heard streams serial.streams }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"fail"))
         (Val #(H2.Error.stream stream code).toGo))
     {{ (ok : Bool), RET #ok; if ok then ownServed config C W c p rest else True }} := by
@@ -729,7 +729,7 @@ theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
   wp_auto
   icases http2_streamError config.words H2.hpack C W (tcpConn GF c) heard next $$ Hc with Hc
   rw [← same.streams]
-  wp_apply wp_h2Conn_find config C c p pv _ serial.streams heard $$ [$Hp $Hstreams]
+  wp_apply wp_h2Conn_find config C W c p pv _ serial.streams heard $$ [$Hp $Hstreams]
     as %st ⟨Hp, Hfound⟩
   rw [show uint.nat (W64 (stream : Int)) = stream by word, same.streams]
   icases Hfound with (⟨⟨%isNull, %absent⟩, Hstreams⟩ | ⟨%front, %kept, %back, %found, Hst, Hothers⟩)
@@ -739,14 +739,14 @@ theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
     simp only [↓reduceIte]
     unfold ownServed
     iexists streams, _, serial.streams
-    ihave Hstreams := ownStreams_forget config C c stream streams serial.streams absent $$ Hstreams
+    ihave Hstreams := ownStreams_forget config C W c stream streams serial.streams absent $$ Hstreams
     iframe Hstreams
     iapply ownSerial_intro config C W c
       (seen := seen.withClient (seen.state.client.failStream stream)) same
       (agrees.failElsewhere absent) rfl rfl
     iframe
   obtain ⟨notNull, isAt, rfl⟩ := found
-  ihave Hothers := ownOthers_forget config C c kept.stream streams st front back
+  ihave Hothers := ownOthers_forget config C W c kept.stream streams st front back
     (others_of_nodup (by rw [← isAt]; exact agrees.nodup)) $$ Hothers
   iunfold ownKept at Hst
   icases Hst with ⟨%v, Hst, %keeps, Hmessage⟩
@@ -764,14 +764,14 @@ theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
   by_cases isDiscarding : v.progress' = W64 2
   · rw [decide_true_of isDiscarding]
     wp_auto
-    ihave %same := ownProgress_discarding config C c heard v kept kept.progress isDiscarding
+    ihave %same := ownProgress_discarding config C W c heard v kept kept.progress isDiscarding
       $$ Hmessage
     iapply HΦ $$ %true
     simp only [↓reduceIte]
     iapply ownServed_put config C W c p st rest streams less front back
       { kept with progress := .discarding }
     iframe Hserial Hothers
-    iapply ownKept_intro config C c (v := v) (kept := { kept with progress := .discarding })
+    iapply ownKept_intro config C W c (v := v) (kept := { kept with progress := .discarding })
       { keeps with }
     rw [same]
     iframe Hst

@@ -51,8 +51,11 @@ structure Http2Conn (limits : Limits) (hpack : H2.Compression) (C : PartsContrac
   /-- What is known of the field `body` of an `h2Job`, by the request that its handler answers. -/
   body : Wandler.Request → Loc → IProp GF
   bodyPersistent : ∀ request at', Persistent (body request at')
-  /-- A request that has arrived is whole, and its handler does not wait for its body. -/
-  whole : ∀ i request, C.pre i request ⊢ C.pre i request ∗ body request null
+  /-- The handler of this request may send parts of its response. -/
+  parts : ReqId → Wandler.Request → IProp GF
+  partsPersistent : ∀ i request, Persistent (parts i request)
+  /-- A request that has arrived is whole. Its handler does not wait for its body, and may send parts. -/
+  whole : ∀ i request, C.pre i request ⊢ C.pre i request ∗ body request null ∗ parts i request
   /-- `wp_http2Read` -/
   read : ∀ (c max : w64) (seen : H2.Reading hpack.Table) (octets : Bytes)
       (heard : List (Nat × Except Refusal Wandler.Request)) (Φ : val → IProp GF),
@@ -84,7 +87,7 @@ structure Http2Conn (limits : Limits) (hpack : H2.Compression) (C : PartsContrac
       own c next rest (arrived.toList ++ (H2.nextStep maxBlock seen.receiving octets).still heard) ∗
       [∗list] _k ↦ request ∈ arrived.toList, C.arrival (H2.arrivedEvent c request)
 
-attribute [instance] Http2Conn.persistent Http2Conn.bodyPersistent
+attribute [instance] Http2Conn.persistent Http2Conn.bodyPersistent Http2Conn.partsPersistent
 
 /-- For `Serve` and `ServeAll`. -/
 def Http2Conn.ofAll (unique : hpack.Unique) (γ : GName) : Http2Conn limits hpack C where
@@ -96,10 +99,12 @@ def Http2Conn.ofAll (unique : hpack.Unique) (γ : GName) : Http2Conn limits hpac
   held := iprop(True)
   body _ at' := iprop(⌜at' = null⌝)
   bodyPersistent _ _ := inferInstance
+  parts _ _ := iprop(True)
+  partsPersistent _ _ := inferInstance
   whole _ _ := by
     iintro Hpre
     iframe Hpre
-    ipureintro; rfl
+    ipureintro; exact ⟨rfl, trivial⟩
   read := wp_http2Read limits hpack C γ
   write c seen octets heard out server parts maySend answer answers _ Φ := by
     iintro #Hinv Hc Howed - HΦ
