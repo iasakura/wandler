@@ -1,0 +1,4 @@
+# What go:embed puts into the program is trusted (Wandler/TrustedCode/github_com/iasakura/wandler/cmd/board.lean).
+translate = ["!*", "main", "newMux", "lifetime", "isSecure"]
+trusted = ["styleSheet"]
+imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/account", "github.com/iasakura/wandler/examples/board", "github.com/iasakura/wandler/kv/serve", "github.com/iasakura/wandler/static"]

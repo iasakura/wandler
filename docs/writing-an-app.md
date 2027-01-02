@@ -10,6 +10,8 @@ these processes may use one PostgreSQL. Read the files named here beside this te
 * keeps its state in memory and runs as one process, read `examples/stock` and `Wandler/Examples/Stock*.lean` too;
 * has users who log in, read [Add a login](#add-a-login), and `examples/docsdb` and `Wandler/Examples/DocsDb*.lean`. If its
   users belong to tenants, read `examples/shop` and `Wandler/Examples/Shop*.lean`;
+* answers a browser with pages and forms, read [Answer with pages](#answer-with-pages), and `examples/board` and
+  `Wandler/Examples/Board*.lean`;
 * asks whether there is *no* row in some range, or gives each client a secret, read `examples/booking` and
   `Wandler/Examples/Booking*.lean`. It is the second application that was made in the way of this document;
 * has rows with several columns, or finds rows by something else than their key, read [Rows with columns](#rows-with-columns),
@@ -976,6 +978,8 @@ An application for a browser answers with HTML. Three packages help, and all are
 | `browser` | the answer to a form (`SeeOther`), cookies, and `Guard` against forms that a page of another site sends |
 | `static` | a style sheet, or another file that is a part of the program |
 
+`examples/board` uses all three. Its pages are in `pages.go`, and those of its model in `Wandler/Examples/BoardPages.lean`.
+
 ### In Go
 
 A function for each page returns an `html.Document`, and `html.Respond` sends it. Write one for each part that you need more than once:
@@ -1050,6 +1054,11 @@ These theorems say what a browser makes of it:
 | `Html.IsDocument.unique` | no other document has these bytes. So each text that a user has written is there as this text |
 | `Request.isFromOtherSite_of_page` | if a page of another site has made a browser send a `POST`, and the browser adds the fields of the Fetch Standard (`Request.IsFromPage`), `guarded` refuses it |
 | `StaticFile.not_modified_digest` | a client that gets a 304 has named the tag of the file that it would have got |
+| `App.ProducesOnWire.without` (`Wandler/App/Without.lean`) | if a request takes no action, clients can see the same without it. So a form that `guarded` refuses has changed nothing |
+
+`Wandler/Examples/BoardHistory.lean` uses them for theorems about what people see. `Shows` has the articles that a browser shows of an
+answer, and `listPage_injective` says that a page shows only one list. Theorems about lists can then speak of articles, and
+not of bytes.
 
 ### In the proofs
 
@@ -1064,7 +1073,8 @@ These theorems say what a browser makes of it:
 | `file.ServeRoute` | `static.ServeRoute_does` |
 
 A function that makes a part of a page has a proof of four lines. `wp_html` runs the calls of package `html`. Name the
-theorems about the other functions that yours calls, and for `html_done` the definition in your model:
+theorems about the other functions that yours calls, and for `html_done` the definition in your model
+(`Wandler/Examples/BoardPagesProof.lean` has the pages of the board):
 
 ```lean
 theorem wp_note (note : GoString) :
