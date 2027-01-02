@@ -453,6 +453,7 @@ The machine, which is the definition of an execution, depends on what the progra
 | no database | `Execution` | `App.adequacy`, or `App.adequacy_all` with `ServeAll` | `StockServer.lean` |
 | a database, one process with crashes | `DbCrashExecution` | `App.adequacy_database_crash` | `DocsDbServer.lean` |
 | a database, several processes with crashes | `DbNodesExecution` | `StoredApp.nodes_serve`, `nodes_parts` and `nodes_safe`, or `App.adequacy_database_nodes` | `LedgerServer.lean` |
+| the same, and `ServeUploads` or `ServeAllUploads` for bodies that are read while they arrive | `DbNodesExecution` | `StoredApp.uploads_serve` and `uploads_safe`, or `StoredApp.uploadsAll_serve` and `uploadsAll_safe` with `ServeAllUploads` | `CountsServer.lean` |
 | also other servers, settings or dates | `ServiceExecution` | those of `Wandler/Service/` | `ShopNodes.lean` |
 
 The machines with a database also have the functions of package `secret` and the clocks. A program that uses package `secret` needs
