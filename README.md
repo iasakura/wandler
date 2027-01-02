@@ -188,6 +188,7 @@ of these relations that Wandler supports.
 | **Every execution of several processes of `cmd/ledger`**, which move money between accounts in one database, each with any number of crashes and restarts, for a database that has the accounts and no transfer at first. The sum of all balances never changes, and no balance is negative. Once a client is told that a transfer is done, every list of the entries of its two accounts that is begun later has it. A listed transfer is one that a client asked for, and no list has one transfer ID twice. The first balance and the entries of a list add up to the balance on its last page, also if transfers happen while a client reads page by page (`Wandler/Examples/LedgerGuarantees.lean`, from `StoredApp.nodes_serve`; the model is `Wandler/Examples/Ledger.lean`). There is no authentication | proved |
 | **Every execution of several processes of `cmd/starter`**, which keep a value for each name in one database, each with any number of crashes and restarts, for a database that is empty at first. A value that a client was told is kept is what every later `GET` answers, if it is not a 503, until another `PUT` for the name (`kept_values_are_read` in `Wandler/Examples/StarterGuarantees.lean`) | proved |
 | **Every execution of several processes of `cmd/booking`**, which book rooms in one database, each with any number of crashes and restarts, for a database that has no booking at first. If clients are told that they have two bookings of one room which overlap, one of the two was cancelled before the client of the other was told. The bookings on a page of a list do not overlap. A booking that a client is told it has is in every list that is begun later, until it is cancelled, and then in none. Only who sends the secret with which a booking was made cancels it, where two secrets count as the same if they have the same SHA-256. No answer has a secret (`Wandler/Examples/BookingGuarantees.lean`, from `StoredApp.nodes_serve`; the model is `Wandler/Examples/Booking.lean`). That no row of a table is in the way of a booking is a part of what its transaction has read (`StoredApp.wp_List`) | proved |
+| **Every execution of several processes of `cmd/board`**, a board for browsers on which users write posts, in one database, each with any number of crashes and restarts, for a database that has no user and no post at first. Who reads the HTML of a list finds the page of some posts, and nothing else: what users have written is in it only as text (`posts_are_text`). Each post on a page was sent in a form with the token of a login as its author, and not on a page of another site (`posts_were_asked`). Once a client is told that a post is written, every list that is begun later has it under the name of the user who sent it, unless a request to delete it has arrived that has the token of a login as its author and was not made on a page of another site (`posted_posts_stay`, and `only_authors_delete` for every post that was on a page). If a page of another site makes a browser send a form, also with the cookie of a user, then clients see nothing else than what they could see without this request (`other_sites_change_nothing`, in `Wandler/Examples/BoardGuarantees.lean`, from `StoredApp.nodes_serve`; the model is `Wandler/Examples/Board.lean`, and its pages are in `BoardPages.lean`) | proved |
 | The tables of an application with a database, whose rows are a function of the state of its model: what a put and a delete change, and what a page of a table is (`KvStore.Holds` in `Wandler/Kv/Tables.lean`) | proved |
 | From an answer in a history of a model to the state in which its request acted, and the order of these states (`App.Explains`, `App.Run.prefix_follows` in `Wandler/App/Moments.lean`), and what a client has that read a list page by page (`GotPages` in `Wandler/App/Pages.lean`), for theorems about what clients see. Which requests had arrived when an answer left (`App.Explains.before_answer` in `Wandler/App/Before.lean`) | proved |
 | What an application with its state in a database needs beside its model, if it answers each request after one action (`StoredApp` in `Wandler/App/Stored.lean`): the rules for its requests that read and that write, its `Mux` from the functions of its routes (`App.serves_of_routes` in `Wandler/App/RouteTable.lean`), and every execution of any number of its processes (`StoredApp.nodes_serve`, `nodes_parts` and `nodes_safe` in `Wandler/App/StoredNodes.lean`) | proved |
@@ -264,6 +265,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `examples/starter/`, `cmd/starter/` | the smallest application with its data in a database, which keeps a value for each name. `scripts/new-app.sh NAME` makes a copy of it with its proofs, to begin a new application: see [docs/writing-an-app.md](docs/writing-an-app.md) |
 | `kv/serve/` | the main function of programs with their data in a database: flags, the choice of the database, signals and the server. The first three are trusted |
 | `examples/booking/`, `cmd/booking/` | an application that books rooms, so that no two bookings of one room overlap, whose requests and responses are JSON, with all its data in the database, and a program that serves it. It was made by following `docs/writing-an-app.md` |
+| `examples/board/`, `cmd/board/` | an application for a browser: a board on which users who log in write posts that everybody can read, with pages and forms and without a script, with all its data in the database, and a program that serves it |
 | `cmd/shopv1/` | the first version of `cmd/shop`, kept as an example of an update: both versions may run together |
 | `docs/writing-an-app.md` | how to write and prove a new application, step by step |
 | `docs/operations.md` | how to run a service so that the assumptions of its theorems hold |
@@ -657,7 +659,7 @@ For a program that reads its settings, also: that `settings/` does nothing that
 every time. What the settings of a process are is not in the model: a theorem holds for the processes
 whose settings are as it says.
 
-For a program that checks passwords or compares digests with `secret/`, as `cmd/shop`, `cmd/shopv1`, `cmd/booking` and `cmd/docsdb` do, also:
+For a program that checks passwords or compares digests with `secret/`, as `cmd/shop`, `cmd/shopv1`, `cmd/booking`, `cmd/board` and `cmd/docsdb` do, also:
 that `secret/` does nothing that `Wandler/Secret/Impl.lean` does not allow, which is that `Fits` returns the same
 answer for the same two strings every time, `Digest` the same digest for the same token, `Hash` a text that the
 password fits, and `NewToken` 26 letters and digits. That `Fits` returns
@@ -671,15 +673,17 @@ read it, and that the other side is the one that its certificate names.
 
 For a program that uses the clock, also: Perennial's models of the computer's clocks and of the
 reflection that Go's package `time` uses, and for `cmd/tickets` the models of `random` and `fail` in
-its `main.go`. `cmd/docsdb` uses the clock for the end of its sessions.
+its `main.go`. `cmd/docsdb` and `cmd/board` use the clock for the end of their sessions, and `cmd/board` for the times
+of its posts.
 
 For a program that uses the database, also: that `kv/` and the database behind it do nothing that
 `Wandler/Kv/Impl.lean` does not allow, and for `cmd/shop` and `cmd/shopv1` the models of
 `random`, `waitForSignal`, `fail`, `halt`, `connect` and `waitForBalancers` in their `main.go`, and for `cmd/shop`
-that of `pause`. For `cmd/ledger`, `cmd/booking`, `cmd/docsdb`
+that of `pause`. For `cmd/ledger`, `cmd/board`, `cmd/booking`, `cmd/docsdb`
 and `cmd/starter` they are in `kv/serve/serve.go`: `configure`, which reads the flags and returns any string in the
-model, `waitForSignal`, `waitForBalancers`, `fail` and `halt`. `cmd/counts` has the same five in its `main.go`. All
-seven programs built with the tag `pgx` also have the driver
+model, `waitForSignal`, `waitForBalancers`, `fail` and `halt`. `cmd/counts` has the same five in its `main.go`, and `cmd/board` has
+`styleSheet`, which returns some string, the same each time: the file that `go:embed` has put into the program. All
+eight programs built with the tag `pgx` also have the driver
 [pgx](https://github.com/jackc/pgx) for PostgreSQL, which is trusted as the database is; without the
 tag, nothing here needs another module. The model of `kv/` asks the database to be strict serializable
 and to keep what it has committed. The model has no crash of the database, no other program that writes
@@ -767,6 +771,12 @@ has the secret of a booking can cancel it, and the theorems do not say that nobo
 database has only this digest, without a salt: a secret must be made at random, and one that a person has thought of
 can be found from it. That `secret.Digest` is a function of its argument is trusted, as for the shop.
 
+The theorems about `cmd/board` do not say that a request is answered. They are about a database that has no user and no post at
+first (`Board.Opens`). Who has the token of a user can write and delete as this user. The server speaks HTTP, so it belongs
+behind a proxy that speaks HTTPS, and the cookie is then better for HTTPS only (`isSecure` in `cmd/board/main.go`). That a form of
+another site is found out is proved for browsers that do what `Request.IsFromPage` says. Nothing limits how many posts a user writes,
+or how often somebody tries a password.
+
 The theorems about `cmd/counts` do not say that a request is answered, and it has no authentication. That it does not keep
 the files is measured, and no theorem speaks of memory. An `UploadMux` reads bodies of the routes that do not read
 them while they arrive, up to the limit of `NewUploadMux`, which is 1024 bytes here.
@@ -780,10 +790,10 @@ that was made before, and to refuse a commit when a transaction that committed s
 of the same keys. `snapkv/store` has only a database in memory: one on `database/sql` is not written.
 
 When the database fails, or refuses a transaction because another one has changed what it has read,
-`cmd/booking`, `cmd/counts`, `cmd/docsdb`, `cmd/docssnap`, `cmd/ledger`, `cmd/shop` and `cmd/starter` do the transaction up to
-four times. If each try fails, `cmd/docssnap` answers 403, and the others 503. A list of orders, which others cannot make fail, is
+`cmd/board`, `cmd/booking`, `cmd/counts`, `cmd/docsdb`, `cmd/docssnap`, `cmd/ledger`, `cmd/shop` and `cmd/starter` do the transaction up to
+four times. If each try fails, `cmd/docssnap` answers 403, and the others 503. A list of orders or of posts, which others cannot make fail, is
 read once. No theorem says how often that
-is. All seven stop when the database cannot say whether it committed a transaction: the models have no
+is. All eight stop when the database cannot say whether it committed a transaction: the models have no
 response for a request whose action may or may not have happened.
 
 ## Building
