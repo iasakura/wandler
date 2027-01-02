@@ -28,8 +28,8 @@ type Config struct {
 	MaxConns uint64
 	// MaxLarge is how many requests on one connection of HTTP/2 may have more than 65535 bytes of body
 	// in the server's memory at the same time, from when they arrive until their handlers return. The
-	// bodies of other requests on the connection wait at the client after their first 65535 bytes. The
-	// default is 4.
+	// bodies of other requests on the connection wait at the client after their first 65535 bytes, or go
+	// on with at most 65535 bytes that the handler has not read (ServeAllUploads). The default is 4.
 	MaxLarge uint64
 	// MaxWindow is how many bytes of the body of such a request the client can send before the server, or the
 	// handler that reads the body while it arrives (ServeAllUploads), has read any of them. The default is 1048576
