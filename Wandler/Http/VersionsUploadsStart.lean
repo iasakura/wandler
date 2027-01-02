@@ -4,8 +4,7 @@ bodies while they arrive.
 
 The server reads, and sends nothing, until the octets say the version (`versionOf`). Until then the
 history has nothing of the connection (`uploadsAllOf_filter_undecided`). Whatever octets arrive then,
-  what they
-add may arrive (`mayArriveAll_undecided`).
+what they add may arrive (`mayArriveAll_undecided`).
 
 * They say HTTP/1.1: they add what `uploadsOf` has of them.
 * They say HTTP/2: they add what the octets after the preface bring (`uploading_start`). The server has
@@ -63,8 +62,7 @@ theorem mayArriveAll_silent {own : List NetEvent} {c : Conn} (single : ∀ e ∈
       simp
 
 /-- On a connection on which the server has sent nothing, the octets that arrive add nothing that may
-  not
-arrive. -/
+not arrive. -/
 theorem mayArriveAll_undecided (unique : hpack.Unique) {h own : List NetEvent} {c : Conn}
     (isOwn : octetsOn c h = own)
     (wf : Wf (wholeOf (streamIn (uploadsAllOf limits hpack h))))
@@ -98,10 +96,9 @@ theorem mayArriveAll_undecided (unique : hpack.Unique) {h own : List NetEvent} {
       exact ⟨⟨tracks.begun, tracks.hides⟩, arriving, fresh, parts, early⟩
     exact (known.receive c data).2
 
-/-- The octets `data` complete the preface of the client. The octets after the preface have arrived,
-  and the
-server has not read them (`behind_start`). It has handed nothing to handlers, and has heard of
-  nothing. -/
+/-- The octets `data` complete the preface of the client. The octets after the preface have arrived, and
+the server has not read them (`behind_start`). It has handed nothing to handlers, and has heard of
+nothing. -/
 theorem uploading_start (unique : hpack.Unique) {c : Conn} {own : List NetEvent} {data : Bytes}
     (single : ∀ e ∈ own, e.carries c = true) (silent : ∀ sent, .send c sent ∉ own)
     (before : versionOf (received c own) = .undecided)

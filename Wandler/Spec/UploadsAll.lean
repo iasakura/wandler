@@ -1,12 +1,11 @@
 /-
-The specification of `wandler.ServeAllUploads`, which is `ServeUploads` for clients that speak
-  HTTP/1.1 or
-HTTP/2. It is proved in `Wandler/Proof/ServeAllUploads.lean`.
+The specification of `wandler.ServeAllUploads`, which is `ServeUploads` for clients that speak HTTP/1.1
+or HTTP/2. It is proved in `Wandler/Proof/ServeAllUploads.lean`.
 
 It is the specification of `ServeUploads` (`Wandler/Spec/Uploads.lean`) with two differences: the
-  application
-picks an `UploadAllContract`, which does not rely on the order of HTTP/1.1, and the invariant is
-`uploadInvAll`, which is about `uploadsAllOf`. The handlers are the same (`isUploadHandler`).
+application picks an `UploadAllContract`, which does not rely on the order of HTTP/1.1, and the
+invariant is `uploadInvAll`, which is about `uploadsAllOf`. The handlers are the same
+(`isUploadHandler`).
 -/
 module
 
@@ -28,16 +27,14 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.Assumptions]
 
-/-- `ServeAllUploads(l, h, config)`, for any application `C` that `h` implements, keeps
-`uploadInvAll (limitsOf config) C`: at every step while it runs, and also after it has returned. So by
+/-- `ServeAllUploads(l, h, config)`, for any application `C` that `h` implements, keeps `uploadInvAll
+(limitsOf config) C`: at every step while it runs, and also after it has returned. So by
 `uploadInvAll_good`, at any moment of any run, `C.inv` accepts the history with arriving requests, in
-  which
-each connection is read in the version that its client speaks (`uploadsAllOf`), and the history of the
-complete requests is well-formed. `R` and `isLog` are as in `Serve.returns_spec`.
+which each connection is read in the version that its client speaks (`uploadsAllOf`), and the history of
+the complete requests is well-formed. `R` and `isLog` are as in `Serve.returns_spec`.
 
-`C` is an `UploadAllContract`: on a connection of HTTP/2 the requests are read and answered at the
-  same time,
-so an application may not rely on the order of HTTP/1.1.
+`C` is an `UploadAllContract`: on a connection of HTTP/2 the requests are read and answered at the same
+time, so an application may not rely on the order of HTTP/1.1.
 
 It is a safety property, as `Serve.spec`. It does not say how much memory the server needs. -/
 abbrev github_com.iasakura.wandler.ServeAllUploads.spec : Prop :=

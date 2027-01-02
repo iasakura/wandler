@@ -1,9 +1,8 @@
 /-
 `ServeAllUploads` meets its specification (`Wandler/Spec/UploadsAll.lean`).
 
-It is as the proof of `ServeAll` (`Wandler/Proof/ServeAll.lean`): `readVersion` reads until the bytes
-  of the
-client say the version. Then `serveUploadRequests` goes on, as for `ServeUploads`
+It is as the proof of `ServeAll` (`Wandler/Proof/ServeAll.lean`): `readVersion` reads until the bytes of
+the client say the version. Then `serveUploadRequests` goes on, as for `ServeUploads`
 (`Wandler/Proof/Uploads.lean`), or `serveHTTP2` does (`Wandler/Proof/H2Upload/Server.lean`).
 -/
 module

@@ -2,8 +2,8 @@
 A connection of HTTP/2 whose handlers read bodies while they arrive: `serveHTTP2` with `uploads`.
 
 `wp_serveHTTP2_uploads` puts together `wp_serveHTTP2_with` (`Wandler/Proof/H2Conn.lean`), what `receive`
-does (`isReceive_uploads`), and the two kinds of handlers
-  (`isHandleArriving_uploads`, `isHandle_uploads`).
+does (`isReceive_uploads`), and the two kinds of handlers (`isHandleArriving_uploads`,
+`isHandle_uploads`).
 -/
 module
 
@@ -28,9 +28,8 @@ variable (config : Config) (C : UploadAllContract GF) (γ : UploadNames) (bodies
 
 namespace github_com.iasakura.wandler
 
-/-- `serveHTTP2` for an `UploadHandler`, on a connection on which the preface of the client has
-  arrived, and
-after it `octets`, and on which nothing was sent. No handler has a body yet. -/
+/-- `serveHTTP2` for an `UploadHandler`, on a connection on which the preface of the client has arrived,
+and after it `octets`, and on which nothing was sent. No handler has a body yet. -/
 theorem wp_serveHTTP2_uploads (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (s conn : Loc)
     (q : Qp) (h : GoInterfaceOk) (a : Loc) (octets : Bytes) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗

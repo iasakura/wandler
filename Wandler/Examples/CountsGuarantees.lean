@@ -13,7 +13,8 @@ What the theorems assume:
 * `opens`: when the program first starts, the table `files` of the database is empty.
 
 `seen history` is what clients see, in terms of HTTP: requests that have arrived to their end, and responses
-to them that left whole, at all nodes together. A request of which only a part has arrived is not in it.
+to them that left whole, at all nodes together. Each connection is read in the version of HTTP that its client
+speaks, HTTP/1.1 or HTTP/2 (`uploadsAllOf`). A request of which only a part has arrived is not in it.
 
 What the theorems say:
 
@@ -45,7 +46,7 @@ open Perennial.github_com.iasakura.wandler.cmd.counts
   (program Assumptions limits nodes_serve nodes_serve_whole)
 
 /-- What clients see of the events `history` of the network: requests and responses, all of them whole. -/
-def seen (history : List NetEvent) : List Event := wholeOf (streamIn (uploadsOf limits history))
+def seen (history : List NetEvent) : List Event := wholeOf (streamIn (uploadsAllOf limits H2.hpack history))
 
 /-- A database without any table is such a database. -/
 theorem opens_example : Opens ∅ := fun _ => GMap.lookup_empty _
@@ -91,7 +92,7 @@ theorem counted_files_stay (execution : DbNodesExecution program store history s
 not arrived to its end. -/
 theorem cut_files_get_errors (execution : DbNodesExecution program store history system)
     (opens : Opens store) {requestId : ReqId} {left : Seen}
-    (sent : .early requestId left ∈ uploadsOf limits history) :
+    (sent : .early requestId left ∈ uploadsAllOf limits H2.hpack history) :
     left.head.status = 400 ∨ left.head.status = 404 ∨ left.head.status = 405 ∨
       left.head.status = 413 :=
   early_refused (nodes_serve execution opens).2 sent

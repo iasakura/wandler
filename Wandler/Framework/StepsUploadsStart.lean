@@ -1,15 +1,12 @@
 /-
 The ghost steps of a connection whose client chooses the version, until it has chosen, for a server
-  whose
-handlers read bodies while they arrive.
+whose handlers read bodies while they arrive.
 
 * `uploads_undecided`: what the owner gets when octets arrive, as long as they do not say the version.
 * `upload1_start`: they say HTTP/1.1. The owner goes on with `ownUpload1`, and has `queued` for the
-  requests
-  that have arrived.
-* `uploadConn_start`: they say HTTP/2. The owner goes on with `ownUploadConn`. It has read nothing
-  after the
-  preface.
+  requests that have arrived.
+* `uploadConn_start`: they say HTTP/2. The owner goes on with `ownUploadConn`. It has read nothing after
+  the preface.
 -/
 module
 
@@ -45,8 +42,7 @@ theorem uploads_undecided (unique : hpack.Unique) (c : Conn) (own : List NetEven
 
 omit [HasExt tcpExt] in
 /-- On a connection of HTTP/1.1 on which the server has sent nothing, what has arrived gives `queued`
-  for each
-request. -/
+for each request. -/
 theorem uploads_given_all (c : Conn) (own : List NetEvent) (single : ∀ e ∈ own, e.carries c = true)
     (silent : ∀ data, .send c data ∉ own) :
     ([∗list] _k ↦ e ∈ uploadsOf limits own, C.brings γ e) ⊢

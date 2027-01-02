@@ -9,6 +9,7 @@ module
 
 public import Wandler.App.Example
 public import Wandler.Examples.CountsGuarantees
+public import Wandler.Http.VersionsUploadsRun
 
 @[expose] public section
 
@@ -52,11 +53,16 @@ def putPoem : Request where
 def getPoem : Request := getFrom "counts.test" "/files/poem"
 def saysNumbers : Response := jsonAnswer r#"{"lines":1,"bytes":30}"#
 
+/-- `seen`, as a program. -/
+theorem seen_eq (history : List NetEvent) :
+    seen history = wholeOf (streamIn (uploadsAllRun limits history)) := by
+  unfold seen; rw [uploadsAllRun_eq]
+
 /-- The same as requests and responses. The request that has not arrived to its end is not there. -/
 theorem example_seen : seen exampleNetwork =
     [ .req (nthRequest 0) putPoem, .resp (nthRequest 0) saysNumbers,
       .req (nthRequest 1) getPoem, .resp (nthRequest 1) saysNumbers ] := by
-  decide +kernel
+  rw [seen_eq]; decide +kernel
 
 theorem putPoem_isPut : IsPut putPoem (ascii "poem") := by
   refine ⟨rfl, ?_, ?_⟩ <;> decide +kernel
@@ -89,8 +95,8 @@ theorem example_serves : Wf (seen exampleNetwork) ∧ app.ProducesOnWire (seen e
   have answers := put_then_get puts gets
   rw [example_response] at answers
   have same : wire (inTurn 0 [(putPoem, saysNumbers), (getPoem, saysNumbers)]) = seen exampleNetwork := by
-    decide +kernel
-  exact ⟨by decide +kernel, same ▸ answers.producesOnWire⟩
+    rw [example_seen]; decide +kernel
+  exact ⟨by rw [example_seen]; decide +kernel, same ▸ answers.producesOnWire⟩
 
 /-- A client was told that its file is counted, and asked for it later, or another client did. -/
 theorem example_counted :
@@ -104,8 +110,9 @@ theorem example_counted :
 
 /-- The answer to the file that has not arrived to its end. -/
 theorem example_cut : ∃ left : Seen,
-    .early ⟨otherConn, 0⟩ left ∈ uploadsOf limits exampleNetwork ∧ left.head.status = 404 := by
-  have found : ((uploadsOf limits exampleNetwork).findSome? fun
+    .early ⟨otherConn, 0⟩ left ∈ uploadsAllOf limits H2.hpack exampleNetwork ∧ left.head.status = 404 := by
+  rw [← uploadsAllRun_eq]
+  have found : ((uploadsAllRun limits exampleNetwork).findSome? fun
       | .early requestId left => if requestId = ⟨otherConn, 0⟩ ∧ left.head.status = 404 then some left else none
       | _ => none).isSome := by decide +kernel
   obtain ⟨left, found⟩ := Option.isSome_iff_exists.1 found

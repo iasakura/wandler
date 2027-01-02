@@ -8,8 +8,8 @@ Each route is proved on its own, as for a `Mux` (`Wandler/App/Mux.lean`):
 * a function that was added with `HandleUpload` reads the body while it arrives. `App.doesUpload` says what it
   has to do.
 
-`App.servesUploads_of_routes` puts them together, and `App.wp_ServeUploads` is the rule for the call of
-`ServeUploads`.
+`App.servesUploads_of_routes` puts them together. `App.wp_ServeUploads` is the rule for the call of
+`ServeUploads`, and `App.wp_ServeAllUploads` that for the call of `ServeAllUploads`.
 -/
 module
 
@@ -17,6 +17,7 @@ public import Wandler.App.Mux
 public import Wandler.App.RouteTable
 public import Wandler.App.UploadApp
 public import Wandler.Proof.StreamApp
+public import Wandler.Proof.ServeAllUploads
 public import Wandler.Proof.UploadMux
 public import Wandler.Proof.Uploads
 
@@ -428,6 +429,22 @@ theorem App.wp_ServeUploads (l : w64) (m : Loc) (config : Config) :
   unfold App.servesUploads
   wp_apply github_com.iasakura.wandler.wp_ServeUploads (fun _ => iprop(True)) (UploadContract.ofApp A names) l
     (interface.mk (go.PointerType UploadMux.ty) #m) config $$ []
+  · iframe #
+  iapply HΦ; itrivial
+
+/-- `ServeAllUploads(l, m, config)`, with an `UploadMux` that follows the model. What `m` does is the same as for
+`ServeUploads`. -/
+theorem App.wp_ServeAllUploads (l : w64) (m : Loc) (config : Config) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗
+        uploadInvAll (limitsOf config) (UploadAllContract.ofApp A names) ∗ isLog config.Log' ∗
+        A.servesUploads names m }}
+      (Expr.App (Expr.App (Expr.App (Val (@! ServeAllUploads)) (Val #l))
+        (Val #(interface.ok (interface.mk (go.PointerType UploadMux.ty) #m)))) (Val #config))
+    {{ RET #(); True }} := by
+  iintro %Φ ⟨#Hpkg, #Hhttp, #Hlog, #Hserves⟩ HΦ
+  unfold App.servesUploads UploadContract.ofApp
+  wp_apply github_com.iasakura.wandler.wp_ServeAllUploads (fun _ => iprop(True))
+    (UploadAllContract.ofApp A names) l (interface.mk (go.PointerType UploadMux.ty) #m) config $$ []
   · iframe #
   iapply HΦ; itrivial
 

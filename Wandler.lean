@@ -65,6 +65,7 @@ import Wandler.App.RouteTable
 import Wandler.App.Stored
 import Wandler.App.StoredNodes
 import Wandler.App.UploadNodes
+import Wandler.App.UploadNodesAll
 import Wandler.Dial.Adequacy
 import Wandler.Dial.CallsAdequacy
 import Wandler.Examples.CountsGuarantees

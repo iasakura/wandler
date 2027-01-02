@@ -1,8 +1,7 @@
 /-
 The functions of package tcp for a server whose connections speak HTTP/1.1 or HTTP/2, and whose handlers
 read bodies while they arrive: what they do with `uploadInvAllAt`. `Wandler/Proof/TcpAll.lean` is the
-  same for
-`httpInvAllAt`.
+same for `httpInvAllAt`.
 
 They are for a connection of any version. `Wandler/Proof/UploadConn.lean` has those for a connection of
 HTTP/1.1, and `Wandler/Proof/H2Upload/Conn.lean` those for a connection of HTTP/2.

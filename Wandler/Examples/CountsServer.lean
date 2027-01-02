@@ -10,7 +10,7 @@ module
 public import Perennial.Proof.arbitraryString
 public import Wandler.Examples.CountsProof
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.counts
-public import Wandler.App.UploadNodes
+public import Wandler.App.UploadNodesAll
 
 @[expose] public section
 
@@ -76,7 +76,7 @@ def limits : Limits := { Limits.default with body := Counts.maxFile }
 
 theorem wp_main (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.counts ∗
-        Counts.app.uploadsShared names limits ∗ Counts.stored.inDatabase names }}
+        Counts.app.uploadsAllShared names limits ∗ Counts.stored.inDatabase names }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
   wp_start as ⟨#Hhttp, #Hdb⟩
@@ -100,7 +100,7 @@ theorem wp_main (names : AppNames) :
   · iframe #
     iapply halt_isStop
   ihave #Hlog := isLog_nil
-  wp_apply Counts.app.wp_ServeUploads names l m _ $$ []
+  wp_apply Counts.app.wp_ServeAllUploads names l m _ $$ []
   · rw [show limitsOf _ = limits from rfl]
     iframe #
   iapply HΦ; itrivial
@@ -122,33 +122,33 @@ attribute [local instance] dbExts dbExtsSemantics dbExtsInterp dbExts_hasTcp dbE
 variable [GoGlobalContext] [lctx : GoLocalContext] [sem : go.Semantics] [Assumptions]
   {store : KvStore} {history : List NetEvent} {system : DistCfg}
 
-theorem runs : Counts.stored.IsUploadRunBy limits program := by
+theorem runs : Counts.stored.IsUploadAllRunBy limits program := by
   intro hG names sameContext
   obtain ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩ := hG
   cases sameContext
   letI hG : HeapGS .hasLC serverGF := ⟨G, ⟨Lexts, Llctx, Lheap, Lgs, Lthr, Lcr⟩⟩
-  exact Counts.stored.wp_uploadProgram names limits main (by init_table) wp_initialize'
+  exact Counts.stored.wp_uploadAllProgram names limits main (by init_table) wp_initialize'
     (wp_main names)
 
 /-- Clients see one run of the model. What a client gets before its request has arrived to its end is what the
 model answers to every request that begins so. -/
 theorem nodes_serve (execution : DbNodesExecution program store history system)
-    (opens : Counts.Opens store) : Counts.app.ProducesUploads (uploadsOf limits history) :=
-  StoredApp.uploads_serve runs opens.stores execution
+    (opens : Counts.Opens store) : Counts.app.ProducesUploads (uploadsAllOf limits H2.hpack history) :=
+  StoredApp.uploadsAll_serve runs opens.stores execution
 
 /-- The same for the requests that have arrived to their end, and the whole responses to them. -/
 theorem nodes_serve_whole (execution : DbNodesExecution program store history system)
     (opens : Counts.Opens store) :
-    Wf (wholeOf (streamIn (uploadsOf limits history))) ∧
-      Counts.app.ProducesOnWire (wholeOf (streamIn (uploadsOf limits history))) :=
-  StoredApp.uploads_serve_whole runs opens.stores execution
+    Wf (wholeOf (streamIn (uploadsAllOf limits H2.hpack history))) ∧
+      Counts.app.ProducesOnWire (wholeOf (streamIn (uploadsAllOf limits H2.hpack history))) :=
+  StoredApp.uploadsAll_serve_whole runs opens.stores execution
 
 /-- No thread of any node has panicked, and none is stuck. -/
 theorem nodes_safe (execution : DbNodesExecution program store history system)
     (opens : Counts.Opens store) {node : Nat} {threads : List Expr} {σ : state}
     (at_node : system.nodes[node]? = some (threads, σ)) :
     ∀ thread ∈ threads, RealNotStuck thread (σ, system.global) ∧ ¬ UnrecoveredPanic thread :=
-  StoredApp.uploads_safe runs opens.stores execution at_node
+  StoredApp.uploadsAll_safe runs opens.stores execution at_node
 
 end executions
 

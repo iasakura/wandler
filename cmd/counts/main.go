@@ -7,6 +7,8 @@
 //	curl -T access.log localhost:8080/files/monday
 //	curl localhost:8080/files/monday
 //
+// Clients may speak HTTP/1.1 or HTTP/2, as curl does with --http2-prior-knowledge.
+//
 // With -driver and -dsn the numbers are in a table of a database/sql database, which must exist (kv/store says how,
 // and what the database has to be). The driver has to be linked in: for PostgreSQL build with the tag pgx (pgx.go).
 // Any number of these servers can use one database:
@@ -51,7 +53,7 @@ func main() {
 		waitForBalancers()
 		tcp.CloseListener(l)
 	}()
-	wandler.ServeUploads(l, counts.New(halt, health), wandler.Config{MaxBody: 1 << 40})
+	wandler.ServeAllUploads(l, counts.New(halt, health), wandler.Config{MaxBody: 1 << 40})
 }
 
 // The rest is trusted: its model is in Wandler/TrustedCode.
