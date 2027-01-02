@@ -356,6 +356,17 @@ func Encode(f Frame) string {
 	return string(header) + octets4(f.Stream) + payload
 }
 
+// DataHeader is the octets of a DATA frame without padding before its payload, which has size octets. A
+// server that sends the payload after them, and not Encode of the whole frame, need not copy it.
+func DataHeader(stream uint64, endStream bool, size uint64) string {
+	flags := byte(0)
+	if endStream {
+		flags = flagEndStream
+	}
+	return string([]byte{byte(size >> 16), byte(size >> 8), byte(size), byte(DataFrame), flags,
+		byte(stream >> 24), byte(stream >> 16), byte(stream >> 8), byte(stream)})
+}
+
 func encodeSettings(settings []Setting) string {
 	var payload []byte
 	for _, setting := range settings {

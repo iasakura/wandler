@@ -170,6 +170,20 @@ func TestReadsWhatEncodeWrites(t *testing.T) {
 }
 
 // TestEncodeBlock writes field blocks for clients with frames of several sizes.
+func TestDataHeader(t *testing.T) {
+	for _, size := range []int{0, 1, 255, 256, 16384, 100000} {
+		for _, stream := range []uint64{1, 259, 1<<31 - 1} {
+			for _, last := range []bool{false, true} {
+				data := strings.Repeat("x", size)
+				want := Encode(Frame{Type: DataFrame, Stream: stream, EndStream: last, Data: data})
+				if got := DataHeader(stream, last, uint64(size)) + data; got != want {
+					t.Errorf("%d octets on stream %d: header %x, want %x", size, stream, got[:9], want[:9])
+				}
+			}
+		}
+	}
+}
+
 func TestEncodeBlock(t *testing.T) {
 	for _, c := range []struct{ length, size, frames int }{
 		{0, 5, 1}, {4, 5, 1}, {5, 5, 1}, {6, 5, 2}, {10, 5, 2}, {11, 5, 3}, {7, 1, 7},

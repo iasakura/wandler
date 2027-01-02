@@ -459,6 +459,35 @@ theorem wp_Encode_plain {v : Frame} (frame : H2.Frame) (plain : frame.Plain)
   iapply HΦ
   itrivial
 
+/-- `DataHeader` is what a DATA frame has before its payload `content`. -/
+theorem wp_DataHeader (id : Nat) (isStream : id < 2 ^ 31) (endStream : Bool) (size : w64)
+    (content : GoString) (isSize : uint.nat size = content.length)
+    (small : content.length < 2 ^ 63) :
+    {{ (True : IProp GF) }}
+      (App (App (App (Val (@! DataHeader)) (Val #(W64 (id : Int)))) (Val #endStream)) (Val #size))
+    {{ (header : GoString), RET #header;
+        ⌜header ++ content = (H2.Frame.data id endStream content none).encode⌝ }} := by
+  wp_start
+  unfold DataFrame flagEndStream
+  wp_auto
+  wp_join iprop("stream" ∷ stream_ptr ↦ W64 (id : Int) ∗ "size" ∷ size_ptr ↦ size ∗
+      "flags" ∷ flags_ptr ↦ (if endStream then W8 1 else W8 0)) with [stream size flags] as Hnext
+  iNamed Hnext
+  wp_auto
+  wp_apply wp_slice_literal
+  isplitr
+  · ipureintro; rfl
+  iintro %sl ⟨Hs, -⟩
+  wp_apply wp_bytes_to_string $$ Hs as -
+  iapply HΦ
+  ipureintro
+  have same : size = W64 (content.length : Int) := by word
+  show _ = H2.toUint 3 content.length ++ BitVec.ofNat 8 0 ::
+    H2.flagsOctet [(H2.Flag.endStream, endStream), (H2.Flag.padded, false)] ::
+      H2.toUint 4 id ++ content
+  rw [toUint_three small, ← word_nat (n := id) (by omega), toUint_four, word_nat (by omega), ← same]
+  cases endStream <;> rfl
+
 /-! ## Field blocks -/
 
 /-- `EncodeBlock` writes the frames of `H2.blockFrames`. -/
