@@ -244,6 +244,30 @@ type wrongView struct {
 
 func (s wrongView) View() (View, error) { return s.view() }
 
+// A slowView is a View of a program that does something else before it reads. So others can commit between the call of
+// View and the first read, and a View that takes its snapshot only then is seen to do so.
+type slowView struct {
+	View
+	hasRead bool
+}
+
+func (v *slowView) wait() {
+	if !v.hasRead {
+		time.Sleep(time.Millisecond)
+	}
+	v.hasRead = true
+}
+
+func (v *slowView) Get(table string, key string) (string, bool, error) {
+	v.wait()
+	return v.View.Get(table, key)
+}
+
+func (v *slowView) List(table string, after string, limit uint64) ([]Row, error) {
+	v.wait()
+	return v.View.List(table, after, limit)
+}
+
 var (
 	aLock = regexp.MustCompile(`SELECT pg_advisory_xact_lock.*\n`)
 	level = "ISOLATION LEVEL READ COMMITTED"
@@ -284,7 +308,8 @@ func storeNamed(name string, db *sql.DB, table string) Store {
 		}}
 	case "view that begins late":
 		return wrongView{struct{ Store }{locking}, func() (View, error) {
-			return locking.viewAfter(strings.TrimSuffix(beginView, ";\nSELECT 1"))
+			view, err := locking.viewAfter(strings.TrimSuffix(beginView, ";\nSELECT 1"))
+			return &slowView{View: view}, err
 		}}
 	case "SQL with the view of Postgres":
 		return wrongView{&SQL{DB: db, Table: table, Numbered: true}, locking.View}

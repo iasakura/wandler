@@ -36,6 +36,7 @@ noncomputable instance Config_typed_pointsto :
     "MaxBody" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxBody" l) v.MaxBody' dq ∗
     "MaxOverhead" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxOverhead" l) v.MaxOverhead' dq ∗
     "MaxConns" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxConns" l) v.MaxConns' dq ∗
+    "MaxLarge" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxLarge" l) v.MaxLarge' dq ∗
     "RequestSeconds" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"RequestSeconds" l) v.RequestSeconds' dq ∗
     "Log" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"Log" l) v.Log' dq ∗
     "_" ∷ True)
@@ -108,6 +109,22 @@ noncomputable instance Config_access_store_MaxConns (l : Loc) (v : github_com.ia
       (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxConns" l) v.MaxConns' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxConns" l) MaxConns' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with MaxConns' := MaxConns' } : github_com.iasakura.wandler.Config) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Config_access_load_MaxLarge (l : Loc) (v : github_com.iasakura.wandler.Config) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxLarge" l) v.MaxLarge' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxLarge" l) v.MaxLarge' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance Config_access_store_MaxLarge (l : Loc) (v : github_com.iasakura.wandler.Config) (MaxLarge' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxLarge" l) v.MaxLarge' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Config go!"MaxLarge" l) MaxLarge' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with MaxLarge' := MaxLarge' } : github_com.iasakura.wandler.Config) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 
@@ -604,6 +621,7 @@ noncomputable instance h2Conn_typed_pointsto :
     "addr" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"addr" l) v.addr' dq ∗
     "maxHead" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"maxHead" l) v.maxHead' dq ∗
     "maxBody" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"maxBody" l) v.maxBody' dq ∗
+    "maxLarge" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"maxLarge" l) v.maxLarge' dq ∗
     "requestSeconds" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"requestSeconds" l) v.requestSeconds' dq ∗
     "decoder" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"decoder" l) v.decoder' dq ∗
     "dates" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"dates" l) v.dates' dq ∗
@@ -689,6 +707,22 @@ noncomputable instance h2Conn_access_store_maxBody (l : Loc) (v : github_com.ias
       (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"maxBody" l) v.maxBody' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"maxBody" l) maxBody' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with maxBody' := maxBody' } : github_com.iasakura.wandler.h2Conn) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance h2Conn_access_load_maxLarge (l : Loc) (v : github_com.iasakura.wandler.h2Conn) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"maxLarge" l) v.maxLarge' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"maxLarge" l) v.maxLarge' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance h2Conn_access_store_maxLarge (l : Loc) (v : github_com.iasakura.wandler.h2Conn) (maxLarge' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"maxLarge" l) v.maxLarge' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Conn go!"maxLarge" l) maxLarge' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with maxLarge' := maxLarge' } : github_com.iasakura.wandler.h2Conn) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

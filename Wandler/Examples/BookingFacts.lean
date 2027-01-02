@@ -105,6 +105,18 @@ theorem Sound.standing_valid (sound : Sound state) {room : RoomName} {booking : 
   have valid := sound.valid _ stands.1
   exact ⟨valid.length, valid.most, valid.id, valid.name⟩
 
+/-- Two bookings that stand in one room do not end at the same time. -/
+theorem Sound.standing_unique (sound : Sound state) {room : RoomName} {booking other : Booking}
+    (mem : booking ∈ state.standing room) (mem' : other ∈ state.standing room) (same : booking.stop = other.stop) :
+    booking = other := by
+  by_cases equal : booking = other
+  · exact equal
+  have apart := sound.standing_apart mem mem' equal
+  have length := (sound.standing_valid mem).1
+  have length' := (sound.standing_valid mem').1
+  rw [overlaps_iff length length'] at apart
+  omega
+
 theorem Sound.standing_nodup (sound : Sound state) (room : RoomName) : (state.standing room).Nodup := by
   unfold State.standing
   refine List.pairwise_map.2 ((sound.once.sublist List.filter_sublist).imp_of_mem
@@ -138,11 +150,6 @@ theorem Sound.calendar_stops (sound : Sound state) (room : RoomName) :
     (state.calendar room).Pairwise fun booking later => booking.stop < later.stop :=
   (sound.calendar_inOrder room).imp_of_mem fun _ mem' order => by
     have := (sound.standing_valid (mem_calendar.1 mem')).1; omega
-
-theorem mem_page {page : Page} {all : List Booking} {booking : Booking} (mem : booking ∈ page.of all) :
-    booking ∈ all ∧ page.after < booking.stop := by
-  have := List.mem_filter.1 (List.mem_of_mem_take mem)
-  exact ⟨this.1, by simpa using this.2⟩
 
 /-! ## The steps keep a state sound -/
 
@@ -192,30 +199,6 @@ theorem stands_of_booked {wanted : Made} {told : Booking} {after : State} (sound
     simp only [Prod.mk.injEq] at same
     exact new made isMade same.1 same.2
   | bookAgain mem stands => exact ⟨mem, stands⟩
-
-/-- Of the bookings on a page, and a booking in the calendar that ends after the page begins: it is on the page
-too, if the page is not full or reaches it. -/
-theorem Sound.mem_page_of (sound : Sound state) {room : RoomName} {page : Page} {booking : Booking}
-    (mem : booking ∈ state.standing room) (begins : page.after < booking.stop)
-    (reaches : (page.of (state.calendar room)).length < page.limit ∨
-      ∃ last ∈ page.of (state.calendar room), ¬ last.stop < booking.stop) :
-    booking ∈ page.of (state.calendar room) := by
-  have mem' : booking ∈ (state.calendar room).filter fun booking => page.after < booking.stop :=
-    List.mem_filter.2 ⟨mem_calendar.2 mem, by simpa using begins⟩
-  have inOrder := (sound.calendar_stops room).sublist
-    (List.filter_sublist (p := fun booking => decide (page.after < booking.stop)))
-  unfold Page.of at reaches ⊢
-  rw [← List.take_append_drop page.limit
-    ((state.calendar room).filter fun booking => page.after < booking.stop)] at mem' inOrder
-  rcases List.mem_append.1 mem' with here | rest
-  · exact here
-  exfalso
-  rcases reaches with short | ⟨last, isLast, notLess⟩
-  · have := List.length_pos_of_mem rest
-    rw [List.length_drop] at this
-    rw [List.length_take] at short
-    omega
-  · exact notLess ((List.pairwise_append.1 inOrder).2.2 last isLast booking rest)
 
 end sound
 

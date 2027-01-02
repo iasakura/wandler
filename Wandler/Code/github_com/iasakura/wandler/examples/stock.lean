@@ -34,9 +34,6 @@ noncomputable def New [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def readItem [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/examples/stock.readItem"
 
-noncomputable def respondError [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler/examples/stock.respondError"
-
 /-- New makes a store that has no items.
 
     go: stock.go:24:6 -/
@@ -92,7 +89,7 @@ noncomputable def Store.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
   (Let "$a1" (Val #(W64 404))
   (Let "$a2" (Val #(go!"not found"))
-  (App (App (App (App (Val (GoInstruction (FuncResolve respondError []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
+  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.RespondError []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
   (If (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "isList")) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "afterList")) (Val #(go!"")))) (Val #false))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
@@ -168,7 +165,7 @@ noncomputable def Store.add.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
   (Let "$a1" (Val #(W64 400))
   (Let "$a2" (Val #(go!"the body must be a JSON object with a name and a quantity"))
-  (App (App (App (App (Val (GoInstruction (FuncResolve respondError []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))
+  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.RespondError []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
@@ -304,28 +301,6 @@ noncomputable def Store.list.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Lock"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty)))) (App (Val (GoInstruction (StructFieldRef Store.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Store.ty)))) (Var "s"))))) (Val #())))))))
   (Val #()))))
 
-/-- respondError answers with the status and {"error": message}.
-
-    go: stock.go:81:6 -/
-noncomputable def respondError.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "w"
-  (Lam "status"
-  (Lam "message"
-  (Seq (App (Val exceptionDo)
-  (Let "message" (App (Val (GoInstruction (GoAlloc go.string))) (Var "message"))
-  (Let "status" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "status"))
-  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (Let "$a1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "status"))
-  (Let "$a2" (Let "$a0" (Let "$v0" (Val #(go!"error"))
-  (Let "$v1" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "message"))
-  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.String []))) (Val #())) (Var "$a0")))
-  (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.json.Member.ty)))) (LiteralValue [(KeyedElement none (ElementLiteralValue [(KeyedElement (some (KeyField go!"Name")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"Value")) (ElementExpression _root_.Perennial.github_com.iasakura.wandler.json.Value.ty (Var "$v1")))]))]))))
-  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.Object []))) (Val #())) (Var "$a0")))
-  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.Respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))))
-  (Val #())))))
-
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.examples.stock where
   pkgImportedPkgs := [pkg_id.sync, pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.json]
 
@@ -393,7 +368,6 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Store_instance : Store.TypeAssumptions
   New_unfold : FuncUnfold New [] New.impl
   readItem_unfold : FuncUnfold readItem [] readItem.impl
-  respondError_unfold : FuncUnfold respondError [] respondError.impl
   import_sync_Assumption : _root_.Perennial.sync.Assumptions
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
   import_json_Assumption : _root_.Perennial.github_com.iasakura.wandler.json.Assumptions
@@ -401,7 +375,6 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
 attribute [instance] Assumptions.Store_instance
   Assumptions.New_unfold
   Assumptions.readItem_unfold
-  Assumptions.respondError_unfold
   Assumptions.import_sync_Assumption
   Assumptions.import_wandler_Assumption
   Assumptions.import_json_Assumption

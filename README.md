@@ -86,7 +86,7 @@ of these relations that Wandler supports.
 | The Go package `hpack` does the same: its decoder accepts a block exactly if the specification does, and returns what the block says. If that is larger than the limit of the caller, it says so instead, and its table is still right for the next block, so that a server can refuse the request and keep the connection. Its encoder writes the block of the Lean one (`Wandler/Proof/Hpack.lean`) | proved |
 | HTTP/2 frames, as relations that follow RFC 9113 rule by rule (`Wandler/Http/H2/Frame.lean`): bytes are at most one frame, a frame has a layout or one of the errors of layout that the RFC names, and what a sender writes is read back (`Wandler/Http/H2/FrameFacts.lean`) | proved |
 | The Go package `h2` reads and writes these frames. Its reader gets octets in any pieces, and each call of `Next` does one step of the specification: the frame, or the error of its layout, or the field block that HEADERS and CONTINUATION frames make (`wp_Reader_Next` in `Wandler/Proof/H2.lean`). A frame that is too long and a field block over the limit of the server end the connection. The steps together are what `receive` reads (`Reading.readAll_step` in `Wandler/Http/H2/Step.lean`), and a field block that the package writes is read as one block (`wp_EncodeBlock`, `Reading.send_block` in `Wandler/Http/H2/Block.lean`) | proved |
-| HTTP/2 messages and connections: which fields are a request or a response, the state of a connection, what each frame of the client does to it, and which frames a server may send (`Wandler/Http/H2/Message.lean`, `Connection.lean`). A server may send 100 Continue to a client that may wait for it, also after the content has arrived, which it may not know yet. The state has a side that only the client's frames change and a side that only the server's frames change, so that a server that has not yet read what has arrived can still tell what it may send. For that, the rules are more lenient than RFC 9113 in four places, which `Connection.lean` lists | defined, for review |
+| HTTP/2 messages and connections: which fields are a request or a response, the state of a connection, what each frame of the client does to it, and which frames a server may send (`Wandler/Http/H2/Message.lean`, `Connection.lean`). A server may send 100 Continue to a client that may wait for it, also after the content has arrived, which it may not know yet. The state has a side that only the client's frames change and a side that only the server's frames change, so that a server that has not yet read what has arrived can still tell what it may send. For that, the rules are more lenient than RFC 9113 in four places, which `Connection.lean` lists. Of the error codes they check those on which a client acts: REFUSED_STREAM and the last stream of GOAWAY, after which it sends a request again, and NO_ERROR in RST_STREAM, by which the server stops a request that it has answered before the request ended. They do not check which code names an error of the client | defined, for review |
 | In every state of an HTTP/2 connection, exactly one thing happens for each frame of the client: some rule applies, and all rules that apply agree (`receive_receives`, `Receives.unique` in `Wandler/Http/H2/ConnectionFacts.lean`). What the server may send is determined too (`Sends.unique`) | proved |
 | The rules of an HTTP/2 connection are made for a server that has not yet read what has arrived: what it may send does not become less when a frame of the client arrives (`Sends.stable`), whether a frame of the client is a connection error does not depend on what the server has sent, and a frame that the server reads after it has sent something completes the request that arrived, or none (`Receives.after_send` in `Wandler/Http/H2/Stable.lean`) | proved |
 | The HTTP history of connections that speak HTTP/2, read off the bytes received and sent, for a server with given limits (`h2Of` in `Wandler/Http/H2/History.lean`). A message that is too long is refused with the reason as soon as that is clear, as in HTTP/1.1. HTTP/2 has no bytes of a head, so the limit is on the size of the header fields as RFC 9113, 6.5.2 counts it, with 32 bytes for each field. A trailer section has the same limit, by itself | defined, for review |
@@ -124,7 +124,8 @@ of these relations that Wandler supports.
 | A JSON text has one syntax tree and stands for one value (`isText_unique`, `Json.IsText.unique` in `Wandler/Json/Agree.lean`) | proved |
 | The Go package `json` reads exactly these texts, up to 128 arrays and objects deep, and returns the value (`wp_Parse` in `Wandler/Proof/Json/Parse.lean`, with `Json.parse_eq_some` in `Wandler/Json/Agree.lean`) | proved |
 | What `Encode` writes for a value is a function in Lean (`wp_Value_Encode` in `Wandler/Proof/Json/Encode.lean`). It follows the grammar of RFC 8259 if the numbers in the value do (`Json.encode_grammar`), and is read as the same value if any text stands for that value (`Json.parse_encode` in `Wandler/Json/EncodeFacts.lean`) | proved |
-| `json.Body` and `json.Respond`, for handlers that speak JSON, compute `Request.json` and `Response.json`, for models that do (`wp_Body`, `wp_Respond` in `Wandler/Proof/Json/Http.lean`) | proved |
+| `json.Body` and `json.Respond`, for handlers that speak JSON, compute `Request.json` and `Response.json`, for models that do (`wp_Body`, `wp_Respond` in `Wandler/Proof/Json/Http.lean`). `json.RespondError` gives `errorResponse`, and `json.ArrayOf` the array whose elements a function gives (`wp_RespondError`, `wp_ArrayOf`) | proved |
+| Names, numbers in queries, and pages of lists (package `input`) are what `Wandler/Http/Input.lean` defines: `IsName`, `numberOf`, `textOf`, `Request.page` and `Request.textPage` (`Wandler/Proof/Input.lean`) | proved |
 | Where two routes of a `Mux` match a request, the more specific one gets it, and the order of the routes does not matter (`chosenRoute_eq_some`, `routing_perm` in `Wandler/Http/RoutesFacts.lean`) | proved |
 | **A `Mux` is a handler if the function of each route handles the requests that go to it** (`isMux_isHandler` in `Wandler/Proof/Mux.lean`). With a model, each route is proved on its own, without mention of the others (`App.mux_isHandler` in `Wandler/App/Mux.lean`) | proved |
 | **An `UploadMux` is a handler for `ServeUploads`** if the function of each route handles the requests that go to it, those of `HandleUpload` while the body arrives and those of `Handle` when it is complete (`isUploadMux_isUploadHandler` in `Wandler/Proof/UploadMux.lean`). With a model, each route is proved on its own (`App.servesUploads_of_routes` in `Wandler/App/UploadMux.lean`), and the theorem for a function of `Handle` is the same as with a `Mux` | proved |
@@ -137,7 +138,9 @@ of these relations that Wandler supports.
 | Authentication, authorization and revocation in the model of an example application (`Wandler/Examples/Docs.lean`) | proved |
 | What clients of a shop with several tenants can rely on, in the model of the example `shop`, which uses a database and asks a payment provider (`Wandler/Examples/Shop.lean`): orders only after a login and not after a logout, one amount and one outcome for each order, `paid` only if the provider said so, and no call of the provider that is not for an order (`Wandler/Examples/ShopHistory.lean`); and that a tenant cannot tell from the answers that there are others (`Wandler/Examples/ShopTenants.lean`) | proved, for the model |
 | The handlers of the example (`examples/docs/`) follow its model, for any passwords, documents and source of tokens (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsProof.lean`) | proved |
-| The handlers of the same application with all its data in a database (`examples/docsdb/`) follow the same model, for any database and source of tokens (`wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
+| Users, passwords and sessions for any application with its state in a database (`account/`). The model is `Wandler/Account/Model.lean`. In every run of an application that has it in its own model (`App.HasAccounts`), whoever is taken for a user has the token of a login as this user with a password that fits the text in the database, a name is registered once, and after a logout the token is that of no user | proved, for the model |
+| The handlers of package `account` follow that model in every such application (`ServeLogin_does` and the three others in `Wandler/Proof/Account.lean`), and `account.UserOf` finds the user of a token, inside a transaction of the application (`wp_UserOf`) | proved |
+| The handlers of an application with the same documents, all its data in a database, and the logins of package `account` (`examples/docsdb/`) follow its model (`Wandler/Examples/DocsDbModel.lean`), for any database (`wp_New` in `Wandler/Examples/DocsDbProof.lean`) | proved |
 | The handlers of an application that uses a database and asks another server (`examples/shop/`) follow its model (`Wandler/Examples/Shop.lean`), for any database that holds a state of the model and any source of tokens: a shop where users of several tenants place orders, which a payment provider is asked to charge over its HTTP API. Each transaction is one action of the model, however often it is tried, and each request to the provider one call (`isServer_isHandler`, `wp_New` in `Wandler/Examples/ShopOrderProof.lean`). The goroutines that go on with the orders that wait are jobs of the model (`wp_ResumeAll` in `Wandler/Examples/ShopJobsProof.lean`). The list of the orders is one transaction, whose two pages of the tables are a page of the model (`wp_list` in `Wandler/Examples/ShopListProof.lean`) | proved |
 | A program that is proved in Iris to serve a model behaves, in every execution, as the model, with a `Content-Type` where its responses have none, and the responses to `HEAD` requests sent without their bodies (`App.adequacy` in `Wandler/App/Adequacy.lean`; `App.adequacy_database` in `Wandler/Kv/Adequacy.lean` and `App.adequacy_snapshot` in `Wandler/SnapKv/Adequacy.lean` for a program that also uses a database, and `App.adequacy_clock` in `Wandler/App/ClockAdequacy.lean` for one that uses the clock) | proved |
 | The same for a server that crashes and starts again, if the state of its model is in the database: the history of all its runs together is what clients see of one of the model (`App.adequacy_database_crash`, from `goose_crash_invariance` in `Wandler/App/CrashInvariance.lean`) | proved |
@@ -147,11 +150,11 @@ of these relations that Wandler supports.
 | A program whose handlers send their response in parts is specified by a model as any other (`App`). One run of the model explains all that clients have, also of the responses that are not complete: a part leaves only if the model could give, at once, a response that begins with what the client then has (`App.Shows` and `App.ProducesStream` in `Wandler/App/Parts.lean`; `App.adequacy_stream` in `Wandler/App/ServerStreams.lean`, and `App.adequacy_stream_all` there for a program that calls `ServeAll`) | proved |
 | A model with smaller actions has only histories of a model whose actions they carry out (`produces_of_implements` in `Wandler/App/Layers.lean`) | proved |
 | A database with snapshot isolation as a model: transactions that write every key they read, tried again a limited number of times, are single actions that may fail (`Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`). Others need not be (write skew, `Wandler/Examples/WriteSkew.lean`). A commit whose outcome the database does not tell, and a read that fails, are in the model | proved |
-| The example application over such a database has only histories of its model, so the theorems about authentication, authorization and revocation hold for it (`Wandler/Examples/DocsSnapshot.lean`, and with the tables of `examples/docsdb` `Wandler/Examples/DocsSnap.lean`). A transaction that reads the token and does not write it back gives a history that the model does not have (`Wandler/Examples/DocsWriteSkew.lean`) | proved |
+| The example application over such a database has only histories of its model, so the theorems about authentication, authorization and revocation hold for it (`Wandler/Examples/DocsSnapshot.lean`, and with its tables `Wandler/Examples/DocsSnap.lean`). A transaction that reads the token and does not write it back gives a history that the model does not have (`Wandler/Examples/DocsWriteSkew.lean`) | proved |
 | Specifications of the operations of a database with snapshot isolation against the model (`Wandler/SnapKv/Specs.lean`), and `Begin` and `Commit` as the actions of `Snapshot.Step` (`Snapshot.wp_begin`, `Snapshot.wp_commit` in `Wandler/SnapKv/App.lean`) | proved |
 | The handlers of the same application on that database (`examples/docssnap/`) run the transactions of the model, each tried up to four times (`isServer_isHandler`, `wp_New` in `Wandler/Examples/DocsSnapProof.lean`) | proved |
 | **Every execution of the program `cmd/docs`**: each request gets at most one response, the history is what clients see of a history of the model, it does not panic, the document is shown only after a login with the right password, and a token is of no use for reading after a logout (`Wandler/Examples/DocsServer.lean`) | proved |
-| **Every execution of the program `cmd/docsdb`, with any number of crashes and restarts**, whatever its database holds when it first starts: the same, for the model with the passwords, documents, readers and sessions that the database holds then (`Wandler/Examples/DocsDbServer.lean`) | proved |
+| **Every execution of the program `cmd/docsdb`, with any number of crashes and restarts**, whatever its database holds when it first starts: the same, for the model with the accounts, documents, readers and sessions that the database holds then. A right password is there one that fits the text which the database has for the user (`Wandler/Examples/DocsDbServer.lean`) | proved |
 | **Every execution of several processes of `cmd/docsdb` that use one database**, each with any number of crashes and restarts: the same, for the history of all of them together. So a login at one of them counts at the others, and so does a logout (`Wandler/Examples/DocsDbNodes.lean`) | proved |
 | **Every execution of the program `cmd/docssnap`**, whose database has snapshot isolation: the same, without crashes (`Wandler/Examples/DocsSnapServer.lean`) | proved |
 | What the theorems about that model need when other things change its state too, such as an administrator (`Wandler/Examples/Docs.lean`, `Wandler/Examples/DocsEnvironment.lean`) | proved, for the model |
@@ -178,7 +181,9 @@ of these relations that Wandler supports.
 | **Every execution of the program `cmd/herald`**, which starts a thread that tells another server that it is up, on several nodes, each with any number of crashes and restarts: the history of all of them together is what clients see of a history of the model, no thread panics, also not that of the job, and on every connection that a node opened it has sent the line "up", or the start of it, to `localhost:8081` (`Wandler/Examples/HeraldServer.lean`) | proved |
 | **Every execution of several processes of `cmd/shop`**, which use one database and ask a payment provider, each with any number of crashes and restarts. The HTTP history of all of them together and the connections that they opened come from one run of the model of the shop, and no thread panics (`nodes_correct`, `nodes_safe` in `Wandler/Examples/ShopNodes.lean`, from `App.adequacy_service_jobs_database_of`). The processes also go on by themselves with orders that the provider has not answered, and all this holds whichever of these orders they ask about, and whenever. For a shop without sessions and orders at first: nobody is told of an order without a login with the right password, or with a token after its logout; users are shown only the orders of their own tenant, and cannot tell that there are others; who reads the list of the orders page by page misses none that was there before, and sees none twice; an order has one amount, is not both `paid` and `declined`, and once a user is told of it, it is not lost in a crash; the shop says `paid` only if the provider has said so, in the JSON of a whole HTTP response with the status 200 or 201 to the request for this order; and the provider is asked only to charge orders that users have sent, with one HTTP request for each order, the same bytes each time (`Wandler/Examples/ShopGuarantees.lean`). All this also holds while the service is updated one process at a time, when some processes run `cmd/shop` and others its first version `cmd/shopv1`, and whatever address each process listens on, if all ask the same payment provider and let a session last as long (`ShopExecution`) | proved |
 | **Every execution of several processes of `cmd/ledger`**, which move money between accounts in one database, each with any number of crashes and restarts, for a database that has the accounts and no transfer at first. The sum of all balances never changes, and no balance is negative. Once a client is told that a transfer is done, every list of the entries of its two accounts that is begun later has it. A listed transfer is one that a client asked for, and no list has one transfer ID twice. The first balance and the entries of a list add up to the balance on its last page, also if transfers happen while a client reads page by page (`Wandler/Examples/LedgerGuarantees.lean`, from `StoredApp.nodes_serve`; the model is `Wandler/Examples/Ledger.lean`). There is no authentication | proved |
+| **Every execution of several processes of `cmd/starter`**, which keep a value for each name in one database, each with any number of crashes and restarts, for a database that is empty at first. A value that a client was told is kept is what every later `GET` answers, if it is not a 503, until another `PUT` for the name (`kept_values_are_read` in `Wandler/Examples/StarterGuarantees.lean`) | proved |
 | **Every execution of several processes of `cmd/booking`**, which book rooms in one database, each with any number of crashes and restarts, for a database that has no booking at first. If clients are told that they have two bookings of one room which overlap, one of the two was cancelled before the client of the other was told. The bookings on a page of a list do not overlap. A booking that a client is told it has is in every list that is begun later, until it is cancelled, and then in none. Only who sends the secret with which a booking was made cancels it, where two secrets count as the same if they have the same SHA-256. No answer has a secret (`Wandler/Examples/BookingGuarantees.lean`, from `StoredApp.nodes_serve`; the model is `Wandler/Examples/Booking.lean`). That no row of a table is in the way of a booking is a part of what its transaction has read (`StoredApp.wp_List`) | proved |
+| The tables of an application with a database, whose rows are a function of the state of its model: what a put and a delete change, and what a page of a table is (`KvStore.Holds` in `Wandler/Kv/Tables.lean`) | proved |
 | From an answer in a history of a model to the state in which its request acted, and the order of these states (`App.Explains`, `App.Run.prefix_follows` in `Wandler/App/Moments.lean`), and what a client has that read a list page by page (`GotPages` in `Wandler/App/Pages.lean`), for theorems about what clients see. Which requests had arrived when an answer left (`App.Explains.before_answer` in `Wandler/App/Before.lean`) | proved |
 | What an application with its state in a database needs beside its model, if it answers each request after one action (`StoredApp` in `Wandler/App/Stored.lean`): the rules for its requests that read and that write, its `Mux` from the functions of its routes (`App.serves_of_routes` in `Wandler/App/RouteTable.lean`), and every execution of any number of its processes (`StoredApp.nodes_serve`, `nodes_parts` and `nodes_safe` in `Wandler/App/StoredNodes.lean`) | proved |
 | **Every execution of the program `cmd/news`**, which calls `ServeAll`, and whose clients get messages while the response goes on (Server-Sent Events): the history is what clients see of one run of the model, also of the responses that are not complete, and it does not panic. At every moment there is one list of messages, each posted by a request of its own, and whoever reads along has a beginning of the events of this list (`one_board` in `Wandler/Examples/NewsServer.lean`). A client that asks again, after the last message that it got, misses none and gets none twice (`Explains.ask_again` in `Wandler/Examples/News.lean`) | proved |
@@ -234,22 +239,27 @@ token tells nothing about the document (`login_may_return_content`).
 | `tcp/` | the network, trusted |
 | `hpack/` | the compression of header fields for HTTP/2 |
 | `h2/` | the frames of HTTP/2 |
+| `input/` | what clients write into paths and queries: names, numbers, and which page of a list they ask for |
 | `json/` | reading and writing JSON, and helpers for handlers that speak it |
 | `settings/` | the settings that a process was started with, from its arguments and its environment, trusted |
 | `secret/`, `cmd/password/` | whether a password is right, without the password itself, and the digests of tokens, trusted, and a program that makes the text which is kept instead of a password |
+| `account/` | users who register and log in with a password, and their sessions, in the database of `kv/`: [docs/writing-an-app.md](docs/writing-an-app.md#add-a-login) says how an application has them |
 | `kv/` | a database of keys and values with transactions, and with views, which only read, trusted. `kv/store` has the interface to a database, and implementations in memory, on PostgreSQL and on `database/sql` |
 | `kv/retry/` | transactions that are done again if they fail |
 | `snapkv/` | the same for a database with snapshot isolation, trusted. `snapkv/store` has the interface to a database, and an implementation in memory |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `cmd/docstls/` | a program that serves the same application to clients that speak HTTP/1.1 or HTTP/2 inside TLS |
-| `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database, and a program that serves it |
+| `examples/docsdb/`, `cmd/docsdb/` | the same application with all its data in the database and the logins of `account/`, and a program that serves it |
 | `examples/docssnap/`, `cmd/docssnap/` | the same application on a database with snapshot isolation, and a program that serves it |
 | `examples/shop/`, `cmd/shop/` | an application where users of several tenants place orders that another server charges, asked over HTTP or HTTPS and with JSON, and read them page by page, with all its data in the database, and a program that serves it. The model and the proofs are `Wandler/Examples/Shop*.lean`; what users and the payment provider can rely on is in `Wandler/Examples/ShopGuarantees.lean`. `scripts/demo-shop.sh` runs two of these servers on one PostgreSQL, kills one, and updates one, and shows that an order whose server was killed is paid without another request. `scripts/update-shop.sh` replaces them one after the other under load |
 | `examples/ledger/`, `cmd/ledger/` | an application that moves money between accounts, whose requests and responses are JSON, with all its data in the database, and a program that serves it. `scripts/demo-ledger.sh` runs two of these servers on one PostgreSQL, kills them again and again while clients move money, and shows that the sum of all balances stays the same. `docs/writing-an-app.md` shows how it was made |
+| `examples/starter/`, `cmd/starter/` | the smallest application with its data in a database, which keeps a value for each name. `scripts/new-app.sh NAME` makes a copy of it with its proofs, to begin a new application: see [docs/writing-an-app.md](docs/writing-an-app.md) |
+| `kv/serve/` | the main function of programs with their data in a database: flags, the choice of the database, signals and the server. The first three are trusted |
 | `examples/booking/`, `cmd/booking/` | an application that books rooms, so that no two bookings of one room overlap, whose requests and responses are JSON, with all its data in the database, and a program that serves it. It was made by following `docs/writing-an-app.md` |
 | `cmd/shopv1/` | the first version of `cmd/shop`, kept as an example of an update: both versions may run together |
 | `docs/writing-an-app.md` | how to write and prove a new application, step by step |
 | `docs/operations.md` | how to run a service so that the assumptions of its theorems hold |
+| `docs/trusted.md` | what the theorems trust, and which tests look for errors in it |
 | `cmd/provider/` | a stand-in for the payment provider of `cmd/shop`, for tests and demonstrations: a server with the HTTP API that `Provider` in `examples/shop/provider.go` describes |
 | `internal/shopload/`, `internal/plainshop/` | a program that measures how fast `cmd/shop` answers, and the same shop with `net/http` and pgx, to compare with |
 | `cmd/balance/` | sends orders to several servers of `cmd/shop` as a load balancer does, and counts those without a response |
@@ -307,8 +317,9 @@ For applications, read `Wandler/App/Model.lean`, the statement of `ofApp_good` i
 for which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
 `Wandler/App/Adequacy.lean` and the last section of `Wandler/Examples/DocsServer.lean`. For the
 database, read `Wandler/Kv/Impl.lean`, the statements of `wp_kvCommit` in `Wandler/Kv/Specs.lean`
-and `App.wp_commitTxn` in `Wandler/Kv/App.lean`, `Stores` in `Wandler/Examples/DocsDb.lean`, and the
-last section of `Wandler/Examples/DocsDbServer.lean`. For several servers with one database, read
+and `App.wp_commitTxn` in `Wandler/Kv/App.lean`, `Stores` in `Wandler/Examples/DocsDbStores.lean`, and the
+last section of `Wandler/Examples/DocsDbServer.lean`. For logins, read `Wandler/Account/Model.lean`, and
+`Wandler/Examples/DocsDbModel.lean` for an application that has them. For several servers with one database, read
 `DbNodesExecution` in `Wandler/Kv/Nodes.lean` and `Wandler/Examples/DocsDbNodes.lean`. For the
 database with snapshot isolation, read
 `Snapshot.Step` and the statement of `Snapshot.produces_atomic` in `Wandler/App/Snapshot.lean`,
@@ -437,14 +448,15 @@ such a connection on a goroutine of its own, and goes on reading the connection 
 handler that takes long does not keep the other requests of its connection waiting. So a handler is
 called for several requests at the same time, also for those of one client, as with `net/http`. A
 client may have 100 requests open at a time, and a request that it has reset counts until its handler
-has returned. Of the body of each request, it can send 65535 bytes, and more only of one of them: the
-oldest that is arriving, which is then the large one until its handler has returned. So a connection
-keeps at most 65535 bytes of each body, and one body of the size of the limit. In return, a client
-that sends several large bodies at a time sends them one after the other, and each waits for the
-handler of the one before. A request whose body has at most 65535 bytes keeps nobody waiting once it
-has arrived, however long its handler takes. A client that holds the oldest one back, and waits for
-the response to a later one first, can wait in vain, until the limit of time below ends the
-connection. That the server keeps to this is tested, not proved.
+has returned. Of the body of each request, it can send 65535 bytes, and more only of
+`Config.MaxLarge` of them at the same time, four by default: the first of which the server has read
+32768 bytes, which are then the large ones until their handlers have returned. So a connection keeps
+at most 65535 bytes of each body, and `MaxLarge` bodies of the size of the limit. A client that sends
+more large bodies at a time than that sends the rest of the others later, and each of those waits for
+the handler of one before. A request whose body has at most 65535 bytes keeps nobody waiting once it
+has arrived, however long its handler takes. A client that holds back the oldest request that it may
+send more of, and waits for the response to a later one first, can wait in vain, until the limit of
+time below ends the connection. That the server keeps to this is tested, not proved.
 
 The goroutines of a connection of HTTP/2 share it under a lock. The one that reads waits for data
 without the lock (`tcp.Wait`), and takes the data with it (`tcp.Read`), so that all that happens on the
@@ -474,10 +486,11 @@ default.
 
 The server disconnects a client that sends nothing for a minute, or takes no data of a response for
 a minute, or has not sent a whole request five minutes after it connected or after the response
-before. On a connection of HTTP/2, the five minutes are for the request that the client may send more
-of, from when it is that one. There is no such limit while no request arrives, so a client that sends
+before. On a connection of HTTP/2, the five minutes are for the oldest request that the client may
+send more of, from when it is that one. There is no such limit while no request arrives, so a client that sends
 a ping each minute keeps its connection. While a client waits for a handler, and no request arrives or
-the handler has the large one, it may also send nothing, for as long as the handler takes. But if a
+handlers have as many large ones as there may be, it may also send nothing, for as long as the
+handler takes. But if a
 handler waits in `Flush` over HTTP/2, and the client lets nothing of that response leave for more than a
 minute, the server resets the stream and `Flush` returns false: a client that sends only pings cannot
 keep the handler. The server serves 1000
@@ -589,6 +602,13 @@ of `cmd/shop`, and says what it assumes of the clocks (`no_order_after_lifetime`
 model of the operating system's monotonic clock says that it never goes back while the program runs,
 not that it advances. Linux's stops while the computer sleeps, so what expires then lives longer.
 
+[docs/trusted.md](docs/trusted.md) has a table of all that is trusted, with the tests that look for errors in
+it. The theorems also have hypotheses about the meaning of Go, such as `[go.Semantics]`. No proof shows that these do
+not contradict each other, and `Tools/Audit.lean`, which looks at axioms, does not see them. `Tools/Overlap.lean`
+looks for the simplest contradictions in the rules that goose generates. The model of Go
+is for linux/amd64. Programs with the database in memory, which is what they have without `-driver`,
+lose it when they end, so the theorems about crashes and about several nodes are not about them.
+
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
 nothing that `Wandler/Net/Impl.lean` does not allow, where what `tcp.Wait` has read ahead counts as
 received when `tcp.Read` returns it (in the model `tcp.Wait` does nothing), what `tcp.ReadFull` waits for
@@ -630,12 +650,13 @@ For a program that reads its settings, also: that `settings/` does nothing that
 every time. What the settings of a process are is not in the model: a theorem holds for the processes
 whose settings are as it says.
 
-For a program that checks passwords or compares digests with `secret/`, as `cmd/shop`, `cmd/shopv1` and `cmd/booking` do, also:
+For a program that checks passwords or compares digests with `secret/`, as `cmd/shop`, `cmd/shopv1`, `cmd/booking` and `cmd/docsdb` do, also:
 that `secret/` does nothing that `Wandler/Secret/Impl.lean` does not allow, which is that `Fits` returns the same
-answer for the same two strings every time, and `Digest` the same digest for the same token. That `Fits` returns
-true for the right password only is in no theorem, nor that two tokens have two digests. The two
-functions are not computed in Lean, and they are no axioms: they are declared with `opaque`, so a theorem holds
-whatever they are. `examples/docs/` and the two examples like it keep passwords and tokens as they are.
+answer for the same two strings every time, `Digest` the same digest for the same token, `Hash` a text that the
+password fits, and `NewToken` 26 letters and digits. That `Fits` returns
+true for the right password only is in no theorem, nor that two tokens have two digests, nor that nobody guesses a
+token. `Fits` and `Digest` are not computed in Lean, and they are no axioms: they are declared with `opaque`, so a theorem holds
+whatever they are. `examples/docs/` and `examples/docssnap/` keep passwords and tokens as they are.
 
 For a program that uses TLS, with `tcp.ListenTLS` or `tcp.DialTLS`, also: that Go's `crypto/tls` gives
 the program the data that the other side sent, and what the model does not say, that nobody else can
@@ -643,14 +664,15 @@ read it, and that the other side is the one that its certificate names.
 
 For a program that uses the clock, also: Perennial's models of the computer's clocks and of the
 reflection that Go's package `time` uses, and for `cmd/tickets` the models of `random` and `fail` in
-its `main.go`.
+its `main.go`. `cmd/docsdb` uses the clock for the end of its sessions.
 
 For a program that uses the database, also: that `kv/` and the database behind it do nothing that
-`Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb`, `cmd/shop` and `cmd/shopv1` the models of
-`random`, `waitForSignal`, `fail`, `halt` and `connect` in their `main.go`, for the last two that of
-`waitForBalancers`, and for `cmd/shop` that of `pause`. For `cmd/ledger` they are `configure`, which reads the
-flags and returns any string in the model, `waitForSignal`, `waitForBalancers`, `fail` and `halt`. For `cmd/booking`
-and `cmd/counts` they are the same five. All six programs built with the tag `pgx` also have the driver
+`Wandler/Kv/Impl.lean` does not allow, and for `cmd/shop` and `cmd/shopv1` the models of
+`random`, `waitForSignal`, `fail`, `halt`, `connect` and `waitForBalancers` in their `main.go`, and for `cmd/shop`
+that of `pause`. For `cmd/ledger`, `cmd/booking`, `cmd/docsdb`
+and `cmd/starter` they are in `kv/serve/serve.go`: `configure`, which reads the flags and returns any string in the
+model, `waitForSignal`, `waitForBalancers`, `fail` and `halt`. `cmd/counts` has the same five in its `main.go`. All
+seven programs built with the tag `pgx` also have the driver
 [pgx](https://github.com/jackc/pgx) for PostgreSQL, which is trusted as the database is; without the
 tag, nothing here needs another module. The model of `kv/` asks the database to be strict serializable
 and to keep what it has committed. The model has no crash of the database, no other program that writes
@@ -702,8 +724,7 @@ database must then be strict serializable across the connections of all the serv
 processes of `cmd/docsdb` without `-driver` are not this: each has its own database in memory.
 What sends the clients to the servers is not in the model. A load balancer that sends a request
 again to another server, when the first did not answer, sends another request: the model may act
-on both. `cmd/docsdb` listens on one fixed address, so two of them need two machines, or two
-network namespaces.
+on both.
 
 A service uses the database and calls other servers, on several nodes (`Wandler/Service/`). Its
 machine is made of the models above, of the network, of `kv/`, of `tcp/dial.go`, of `settings/`, of
@@ -752,10 +773,10 @@ that was made before, and to refuse a commit when a transaction that committed s
 of the same keys. `snapkv/store` has only a database in memory: one on `database/sql` is not written.
 
 When the database fails, or refuses a transaction because another one has changed what it has read,
-`cmd/docsdb` does the transaction up to three times, and `cmd/booking`, `cmd/counts`, `cmd/docssnap`, `cmd/ledger` and
-`cmd/shop` up to four times. If each try fails, `cmd/docsdb` and `cmd/docssnap` answer 403, and the others 503. A list of orders, which others cannot make fail, is
+`cmd/booking`, `cmd/counts`, `cmd/docsdb`, `cmd/docssnap`, `cmd/ledger`, `cmd/shop` and `cmd/starter` do the transaction up to
+four times. If each try fails, `cmd/docssnap` answers 403, and the others 503. A list of orders, which others cannot make fail, is
 read once. No theorem says how often that
-is. All six stop when the database cannot say whether it committed a transaction: the models have no
+is. All seven stop when the database cannot say whether it committed a transaction: the models have no
 response for a request whose action may or may not have happened.
 
 ## Building

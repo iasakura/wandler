@@ -40,6 +40,11 @@ type Page struct {
 	Rows  []Row
 }
 
+// MaxKey is how many bytes the name of a table and a key in it may have together. A Client refuses a transaction that
+// sets a longer one. Databases have such limits, as both are in an index: that of PostgreSQL is about 2,700 bytes. This
+// one is the same for every Store, so that a test with Memory finds what would fail on another.
+const MaxKey = 2000
+
 // A Write sets the value of a key, or with Delete removes it.
 type Write struct {
 	Table  string
@@ -110,7 +115,7 @@ type Holder interface {
 // A txn is a transaction that is being built.
 type txn struct {
 	mu     sync.Mutex // one call at a time, even if a caller shares a transaction
-	failed bool       // a Get or List failed, or the transaction has ended: Commit will not try
+	failed bool       // a Get or List failed, a key is too long, or the transaction has ended: Commit will not try
 	holder Holder     // what it has locked, or nil if nothing
 	reads  []Read
 	pages  []Page
@@ -251,7 +256,7 @@ func (c *Client) Row(t uint64, i uint64) (string, string) {
 	return x.rows[i].Key, x.rows[i].Value
 }
 
-// Write notes w for the transaction t.
+// Write notes w for the transaction t. If w sets a key that is too long, the transaction fails (MaxKey).
 func (c *Client) Write(t uint64, w Write) {
 	x, _ := c.find(t, false)
 	if x == nil {
@@ -259,6 +264,10 @@ func (c *Client) Write(t uint64, w Write) {
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if !w.Delete && len(w.Table)+len(w.Key) > MaxKey {
+		x.failed = true
+		return
+	}
 	x.writes = append(x.writes, w)
 }
 

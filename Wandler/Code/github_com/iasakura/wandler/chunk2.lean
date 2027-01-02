@@ -16,6 +16,106 @@ noncomputable section
 
 namespace github_com.iasakura.wandler
 
+/-- takeBody waits until content of the request of job arrives, and takes it out of the h2Body. Then the state is
+    needMore. Otherwise it returns the state at the end of the content: complete, or cutOff if the rest will not
+    come, or does not come within seconds.
+
+    go: h2upload.go:203:18 -/
+noncomputable def h2Link.takeBody.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "l"
+  (Lam "job"
+  (Lam "seconds"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "l" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Link.ty)))) (Var "l"))
+  (Let "seconds" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "seconds"))
+  (Let "job" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Job.ty)))) (Var "job"))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Body.ty)))) (App (Val (GoInstruction (StructFieldRef h2Job.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Job.ty)))) (Var "job"))))
+  (Let "body" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Body.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType h2Body.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Body.ty go!"state"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Body.ty)))) (Var "body"))))
+  (Let "state" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #(go!""))
+  (Let "content" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"take"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Val #()))
+  (Let "over" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType LogEntry.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType LogEntry.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "state"))
+  (Let "$r1" (App (Val (GoInstruction (GoLoad go.string))) (Var "content"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType LogEntry.ty)))) (Var "over"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Log.ty) go!"tell"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Log.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"log"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Var "$a0")))))))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Unlock"))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l")))) (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType LogEntry.ty)))) (Pair (Var "over") (Var "$r0")))))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef h2Body.ty go!"content"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Body.ty)))) (Var "body"))))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0"))) (Val #(W64 0))))))
+  (Let "$r0" (Val needMore)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (Convert (go.GoType.SliceType go.byte) go.string))) (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (StructFieldRef h2Body.ty go!"content"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Body.ty)))) (Var "body")))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType go.byte)))) (Val UntypedNil))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (If (If (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef h2Body.ty go!"state"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Body.ty)))) (Var "body")))) (Val needMore))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"dead"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Val #false))
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Job.ty)))) (Var "job"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Conn.ty) go!"answering"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Conn.ty)))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"conn"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))))) (Var "$a0")))
+  (Let "st" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType h2Stream.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType h2Stream.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (If (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals (go.GoType.PointerType h2Stream.ty)))) (Pair (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st")) (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType h2Stream.ty)))) (Val UntypedNil))))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Stream.ty)))) (Var "st"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Body.ty)))) (Var "body"))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Link.ty) go!"giveBack"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))) (Var "$a0")) (Var "$a1"))))) (Val #false))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Link.ty) go!"fail"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))) (Val #())))
+  (App (Val doExecute)
+  (Val #())))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Stream.ty)))) (Pair (Var "st") (Var "$r0")))))))
+  (App (Val doExecute)
+  (Val #())))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (App (Val (GoInstruction (StructFieldRef h2Body.ty go!"content"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Body.ty)))) (Var "body"))) (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "content") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "state") (Var "$r0"))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "state")) (Val needMore))))
+  (Let "$r0" (Val cutOff)
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "state") (Var "$r0")))))
+  (App (Val doExecute)
+  (Val #())))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "content") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "state") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Job.ty)))) (Var "job"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Body.ty)))) (Var "body"))
+  (Let "$a2" (App (Val (GoInstruction (GoOp GoPlus go.uint64))) (Pair (App (Val (GoInstruction (GoOp GoDiv go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "seconds")) (Val tickSeconds))) (Val #(W64 1))))
+  (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType h2Link.ty) go!"await"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l"))) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))))
+  (App (Val doExecute)
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.sync.Mutex.ty) go!"Lock"))) (App (Val (GoInstruction (StructFieldRef h2Link.ty go!"mu"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType h2Link.ty)))) (Var "l")))) (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType h2Body.ty)))) (Pair (Var "body") (Var "$r0")))))))))))
+  (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.string))) (Var "$res1")))))))))
+
 /-- await waits until body has content, or is at its end. If that takes more than patience ticks, or cannot be any
     more, the server resets the stream, unless it is over. Its caller holds l.mu, and await gives it up while it
     waits.
@@ -7517,55 +7617,6 @@ noncomputable def requestReader.readLine.impl [GooseExts] [GoGlobalContext] : va
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "n") (Var "$r0")))))))))
   (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.string))) (Var "$res1"))))))))
-
-/-- finish returns request with this body. The bytes after the request are rest.
-
-    go: reader.go:234:26 -/
-noncomputable def requestReader.finish.impl [GooseExts] [GoGlobalContext] : val :=
-  (LamV "in"
-  (Lam "body"
-  (Lam "rest"
-  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Request.ty)))) (Val #())))
-  (Seq (App (Val exceptionDo)
-  (Let "in" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType requestReader.ty)))) (Var "in"))
-  (Let "rest" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType go.byte)))) (Var "rest"))
-  (Let "body" (App (Val (GoInstruction (GoAlloc go.string))) (Var "body"))
-  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"request"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))))
-  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType Request.ty)))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "body"))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.PointerType Request.ty)))) (Val UntypedNil))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType go.byte)))) (Val UntypedNil))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "rest"))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (Let "$r0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "rest"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0"))) (Val #(W64 0)))))
-  (Let "$r0" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.SliceType go.byte)))) (Val UntypedNil))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"buf"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0")))))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"buf"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (App (Val (GoInstruction (StructFieldRef requestReader.ty go!"request"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType requestReader.ty)))) (Var "in"))) (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (App (Val (GoInstruction (StructFieldRef Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))) (Var "$r0"))))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore (go.GoType.PointerType Request.ty)))) (Pair (Var "r") (Var "$r0")))))))))))
-  (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "$res0")))))))
 
 end github_com.iasakura.wandler
 

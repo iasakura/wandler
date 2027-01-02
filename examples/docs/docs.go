@@ -3,7 +3,8 @@
 //	POST /login/NAME      the body is the password; the response sets the cookie "token"
 //	POST /logout          revokes the token
 //	GET  /docs/DOC        the document, if the user may read it
-//	POST /share/DOC       lets the user named in the body read DOC, if the sender may read it
+//	POST /share/DOC       lets the user named in the body read DOC, if the sender may read it. The name
+//	                      has to be 1 to 64 letters, digits, "-" and "_"
 //	POST /unshare/DOC     the reverse
 //
 // Its handlers are proved to follow the model in Wandler/Examples/Docs.lean, for any passwords,
@@ -14,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/iasakura/wandler"
+	"github.com/iasakura/wandler/input"
 )
 
 // An Access is the permission of User to read Doc.
@@ -91,6 +93,12 @@ func (s *Server) serveRead(w *wandler.ResponseWriter, r *wandler.Request, values
 func (s *Server) serveShare(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
 	token, ok := requireToken(w, r)
 	if ok {
+		// Only here does a text of a client become a key.
+		if !input.IsName(r.Body) {
+			w.WriteHeader(400)
+			w.Write("Bad user name\n")
+			return
+		}
 		doc, _ := wandler.Lookup(values, "doc")
 		s.share(w, token, doc, r.Body)
 	}

@@ -83,12 +83,6 @@ def GotAll (history : List Event) (name : AccountName) (firstId : ReqId) (after 
 
 /-! ## JSON -/
 
-theorem IsName.utf8 {name : Bytes} (isName : IsName name) : Rfc3629.IsUtf8 name := by
-  refine Rfc3629.isUtf8_of_ascii (List.all_eq_true.2 fun byte mem => ?_)
-  have small : ∀ byte : Byte, Byte.isAlpha byte ∨ Byte.isDigit byte ∨ byte ∈ ascii "-_" →
-      byte.toNat < 0x80 := by decide +kernel
-  exact decide_eq_true (small byte (isName.2.2 byte mem))
-
 theorem balanceJson_wellFormed (has : Int) (depth : Nat) :
     (balanceJson has).WellFormed (depth + 1) := by
   json_wellFormed [balanceJson]
@@ -371,7 +365,7 @@ theorem acted_page (apart : accounts.Apart) (explains : (app accounts).Explains 
     (not_head isEntries.1 (by decide)) succeeded
   cases step with
   | entries found =>
-    have valid : ∀ entry ∈ page.of (entries done name), entry.transfer.Valid := fun entry mem =>
+    have valid : ∀ entry ∈ page.of Entry.number (entries done name), entry.transfer.Valid := fun entry mem =>
       sound.valid _ (mem_entries (List.mem_filter.1 (List.mem_of_mem_take mem)).1).1
     have same := says.unique (says_json body (entriesJson_wellFormed _ valid 124) rfl)
     obtain ⟨rfl, rfl⟩ := entriesJson_injective same

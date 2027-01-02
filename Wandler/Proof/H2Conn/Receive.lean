@@ -69,6 +69,7 @@ theorem ownProgress_discarding (heard : List (Nat × Except Refusal Wandler.Requ
     rw [isDiscarding] at right
     exact absurd right.1 (by decide)
   | arrived request => iintro H; iexfalso; iexact H
+  | answered => iintro H; iexfalso; iexact H
   | handling request =>
     iintro ⟨%right, -⟩
     rw [isDiscarding] at right
@@ -531,7 +532,8 @@ theorem wp_h2Conn_receiveWindowUpdate (p : Loc) (streams s : GoSlice) (stream in
       $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, -⟩
     rw [Option.toList_none, List.nil_append, same.streams]
     wp_apply wp_h2Conn_reset config C W c p st v kept keeps _ (by decide)
-      (fun refused => absurd refused (by decide)) streams none rest heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
+      (fun refused => absurd refused (by decide)) (fun none => absurd none (by decide)) streams none
+      rest heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
     iapply HΦ
     cases ok with
     | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
@@ -650,7 +652,8 @@ theorem wp_h2Conn_receiveReset (p : Loc) (streams s : GoSlice) (stream code : Na
   rw [Option.toList_none, List.nil_append, same.streams,
     show (H2.Step.piece (.frame (.rstStream kept.stream code)) rest).still heard =
       heard.filter fun message => message.1 ≠ kept.stream from rfl]
-  wp_apply wp_h2Conn_drop config C W c p st { v with ended' := true } kept { keeps with } streams
+  wp_apply wp_h2Conn_drop config C W c p st { v with ended' := true } kept
+    { keeps with early := fun _ no => Bool.noConfusion no } streams
     none rest (heard.filter fun message => message.1 ≠ kept.stream) _ $$ [$Hserial $Hst]
     as ⟨Hserial, Hst⟩
   iapply HΦ $$ %true
@@ -708,6 +711,9 @@ theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
   have notRefused {P : Prop} : uint.nat (W64 (code.toNat : Int)) = 7 → P := fun refused =>
     absurd (show code = .refusedStream by revert refused; cases code <;> decide)
       (H2.nextStep_notRefused next)
+  have isError {P : Prop} : uint.nat (W64 (code.toNat : Int)) = 0 → P := fun none =>
+    absurd (show code = .noError by revert none; cases code <;> decide)
+      (H2.nextStep_notNoError next)
   unfold H2.Error.toGo H2.ErrorCode.toGo
   dsimp only
   wp_auto
@@ -772,15 +778,16 @@ theorem wp_h2Conn_fail_stream (p : Loc) (streams : GoSlice) (stream : Nat)
       { kept with progress := .discarding }
     iframe Hserial Hothers
     iapply ownKept_intro config C W c (v := v) (kept := { kept with progress := .discarding })
-      { keeps with }
+      { keeps with early := nofun }
     rw [same]
     iframe Hst
     unfold ownProgress
     iexact Hmessage
   rw [decide_false_of isDiscarding]
   wp_auto
-  wp_apply wp_h2Conn_reset config C W c p st v { kept with progress := .discarding } { keeps with }
-    _ isCode notRefused streams none rest less front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
+  wp_apply wp_h2Conn_reset config C W c p st v { kept with progress := .discarding }
+    { keeps with early := nofun } _ isCode notRefused isError streams none rest less front back
+    $$ [$Hinv $Hserial $Hst] as %ok Hafter
   iapply HΦ
   cases ok with
   | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial

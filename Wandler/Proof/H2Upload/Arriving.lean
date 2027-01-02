@@ -81,7 +81,7 @@ theorem arriving_takeBack {seen : H2.Reading H2.hpack.Table} {octets : Bytes}
       uploadHalf e false arrived ∗ uploadHalf e false arrived := by
   iintro ⟨Hc, #Hentry, Hhalf⟩
   ihave %same := uploadConn_stream config C γ bodies c seen octets heard kept.stream at' e mem $$ Hc
-  obtain ⟨stream, credit, sent, consumed, progress⟩ := kept
+  obtain ⟨stream, credit, sent, consumed, progress, early⟩ := kept
   dsimp only at same isHandling mem ⊢
   subst same
   have progress := (agrees.at isAt).progress
@@ -108,7 +108,7 @@ theorem arriving_hand {p : Loc} {streams : GoSlice} {receiving : Option H2.Unfin
       ownSerial config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p streams receiving
         octets ((kept.stream, .ok (e.standIn at')) :: H2.without heard kept.stream)
         (front ++ { kept with progress := .handling (e.standIn at') } :: back) := by
-  obtain ⟨stream, credit, sent, consumed, progress⟩ := kept
+  obtain ⟨stream, credit, sent, consumed, progress, early⟩ := kept
   dsimp only at isReceiving isStream ⊢
   subst isStream
   iintro ⟨Hserial, #Hentry, Hhalf⟩
@@ -128,7 +128,7 @@ theorem arriving_hand {p : Loc} {streams : GoSlice} {receiving : Option H2.Unfin
   rw [← uploadsConn_own]
   iapply ownSerial_intro config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c
     (seen := withRequest seen e.stream (.ended e.request.method)) (receiving := receiving)
-    (all := front ++ ⟨e.stream, credit, sent, consumed, .handling (e.standIn at')⟩ :: back)
+    (all := front ++ ⟨e.stream, credit, sent, consumed, .handling (e.standIn at'), early⟩ :: back)
     (same.keep config c _) after isNext rfl
   iframe
 
@@ -146,7 +146,7 @@ theorem arriving_end {p : Loc} {streams : GoSlice} {receiving : Option H2.Unfini
       ownSerial config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p streams receiving
         octets ((kept.stream, .ok (e.standIn at')) :: heard)
         (front ++ { kept with progress := .handling (e.standIn at') } :: back) := by
-  obtain ⟨stream, credit, sent, consumed, progress⟩ := kept
+  obtain ⟨stream, credit, sent, consumed, progress, early⟩ := kept
   dsimp only at isArrived isStream isHeard absent ⊢
   subst isStream
   iintro ⟨Hserial, #Hentry, Hhalf, #Hwhole⟩
@@ -158,20 +158,20 @@ theorem arriving_end {p : Loc} {streams : GoSlice} {receiving : Option H2.Unfini
   dsimp only at progress
   rw [isArrived] at progress
   have after : (serial.keep
-      (front ++ ⟨e.stream, credit, sent, consumed, .handling (e.standIn at')⟩ :: back)).Agrees
+      (front ++ ⟨e.stream, credit, sent, consumed, .handling (e.standIn at'), early⟩ :: back)).Agrees
         seen.state := by
     have right := agrees.at isAll
     exact agrees.update isAll rfl { agrees.toAgreesWithout with } rfl
       ⟨Nat.le_refl _, fun _ _ => rfl, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _,
-        fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id⟩
-      ⟨right.opened, right.credit, right.sent, right.granted, progress⟩
+        fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id, fun _ isEarly => isEarly⟩
+      ⟨right.opened, right.credit, right.sent, right.granted, progress, right.early⟩
   rw [uploadsConn_own]
   ihave Hc := uploadConn_end config.words H2.hpack C γ bodies (tcpConn GF c) seen octets heard at' e
     arrived isHeard absent $$ [$Hc $Hhalf $Hentry $Hwhole]
   rw [← uploadsConn_own]
   iapply ownSerial_intro config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c
     (seen := seen) (receiving := receiving)
-    (all := front ++ ⟨e.stream, credit, sent, consumed, .handling (e.standIn at')⟩ :: back)
+    (all := front ++ ⟨e.stream, credit, sent, consumed, .handling (e.standIn at'), early⟩ :: back)
     (same.keep config c _) after isNext rfl
   iframe
 

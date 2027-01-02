@@ -90,6 +90,12 @@ def ownConn (p : Loc) (streams : GoSlice) (serial : H2.Serial H2.hpack.Table) : 
   iprop(∃ v : h2Conn, p ↦ v ∗ ⌜Keeps config c v streams serial⌝ ∗
     hpack.ownDecoder v.decoder' serial.decoder ∗ ownNotes v.dates' v.log' v.moved')
 
+/-- The server answers a message that it refuses: the response is leaving or has left. -/
+def refusing : H2.Progress → Prop
+  | .sending (.error _) .. | .answered (.error _) => True
+  | .receiving .. | .arrived .. | .handling .. | .streaming .. | .sending (.ok _) .. | .answered (.ok _) |
+    .discarding => False
+
 omit [GooseSemantics] [GooseInterp] in
 /-- `v` has what the program keeps of a stream, but for the progress. The windows have at most 31
 bits (6.9.1), and the server sends no content that does not fit in the memory. -/
@@ -103,6 +109,10 @@ structure KeepsStream (v : h2Stream) (kept : H2.Kept) : Prop where
   consumedSmall : v.progress' = W64 4 → uint.nat v.consumed' ≤ 65535
   creditSmall : kept.credit ≤ 2 ^ 31 + kept.sent
   sentSmall : kept.sent < 2 ^ 63
+  /-- 8.1: if the server refuses a message that the client has not ended, the message is malformed, or it
+  is too long (`H2.Kept.early`). So `finish` resets the stream with NO_ERROR only in the last case,
+  or if the server has answered a request. -/
+  early : refusing kept.progress → v.ended' = false → v.malformed' = false → kept.early = true
 
 /-- The server can give the response `response` on the stream `stream`: it has heard of a message on
 it, and has what it owes the application for the whole response. -/
@@ -139,6 +149,7 @@ def ownProgress (heard : List (Nat × Except Refusal Wandler.Request)) (v : h2St
   | .sending _ response rest =>
     iprop(⌜v.progress' = W64 1 ∧ v.rest' = rest ∧ kept.sent + rest.length < 2 ^ 63⌝ ∗
       owesAnswer C c heard kept.stream response)
+  | .answered _ => iprop(False)
   | .discarding => iprop(⌜v.progress' = if v.ended' then W64 3 else W64 2⌝)
 
 /-- The `h2Stream` at `st`, between two frames of the client. -/
@@ -344,7 +355,7 @@ theorem ownKept_same {heard more : List (Nat × Except Refusal Wandler.Request)}
   · ipureintro; exact keeps
   generalize kept.progress = progress
   cases progress with
-  | receiving | arrived | discarding => unfold ownProgress; iexact Hmessage
+  | receiving | arrived | answered | discarding => unfold ownProgress; iexact Hmessage
   | handling request =>
     unfold ownProgress
     icases Hmessage with ⟨%right, Hjob⟩
@@ -881,7 +892,7 @@ theorem wp_h2Conn_drop (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Kee
     iframe Hst
     ipureintro
     exact ⟨⟨keeps.id, keeps.stream, keeps.credit, keeps.sent, keeps.consumed,
-      fun is => absurd (show W64 3 = W64 4 from is) (by decide), keeps.creditSmall, keeps.sentSmall⟩, rfl⟩
+      fun is => absurd (show W64 3 = W64 4 from is) (by decide), keeps.creditSmall, keeps.sentSmall, nofun⟩, rfl⟩
   | false =>
     wp_auto
     iapply HΦ
@@ -891,7 +902,7 @@ theorem wp_h2Conn_drop (p st : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Kee
     iframe Hst
     ipureintro
     exact ⟨⟨keeps.id, keeps.stream, keeps.credit, keeps.sent, keeps.consumed,
-      fun is => absurd (show W64 2 = W64 4 from is) (by decide), keeps.creditSmall, keeps.sentSmall⟩, rfl⟩
+      fun is => absurd (show W64 2 = W64 4 from is) (by decide), keeps.creditSmall, keeps.sentSmall, nofun⟩, rfl⟩
 
 end github_com.iasakura.wandler
 

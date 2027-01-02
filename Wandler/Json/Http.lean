@@ -36,6 +36,15 @@ def Response.json (status : Nat) (value : Json) : Response where
   fields := [⟨ascii "content-type", Json.mediaType⟩]
   body := value.encode
 
+/-- `{"error": message}` -/
+def errorResponse (status : Nat) (message : Bytes) : Response :=
+  .json status (.object [(ascii "error", .string message)])
+
+/-- The answer to `GET /health`: whether a load balancer should send requests here. -/
+def healthResponse (serving : Bool) : Response :=
+  if serving then .json 200 (.object [(ascii "healthy", .bool true)])
+  else errorResponse 503 (ascii "try again")
+
 /-- A handler may give it, if the status is one that has a body. -/
 theorem Response.json_valid {status : Nat} {value : Json}
     (h : 200 ≤ status ∧ status ≤ 599) (hbody : status ≠ 204 ∧ status ≠ 304) :

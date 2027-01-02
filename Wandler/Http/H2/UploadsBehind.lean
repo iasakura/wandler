@@ -205,7 +205,7 @@ theorem Uploading.Behind.takeBack (h : uploading.Behind limits hpack handed befo
   behind := h.behind
   isHanded := by
     have client := h.isHanded.client
-    refine ⟨?_, ?_, fun other isNone => ?_, fun other method isSome => ?_,
+    refine ⟨?_, ?_, client.early, fun other isNone => ?_, fun other method isSome => ?_,
       fun other method isSome => ?_, fun other method isSome => ?_⟩
     · conv => lhs; rw [h.isHanded.same]
     · unfold ClientSide.setRequest

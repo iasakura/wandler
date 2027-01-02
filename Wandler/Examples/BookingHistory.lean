@@ -108,7 +108,7 @@ def fixedTexts : List Bytes :=
     ascii "Bad Request\n", ascii "Not Found\n", ascii "Method Not Allowed\n"]
 
 /-- A client got a page of the bookings of the room, as the answer to the request `requestId`. -/
-def GotPage (history : List Event) (room : RoomName) (requestId : ReqId) (page : Page)
+def GotPage (history : List Event) (room : RoomName) (requestId : ReqId) (page : Page Nat)
     (listed : List Booking) : Prop :=
   ∃ (request : Request) (response : Response),
     Succeeded history requestId request response ∧ IsList request room ∧
@@ -124,12 +124,6 @@ def GotAll (history : List Event) (room : RoomName) (firstId : ReqId) (after : N
     GotPage history room requestId ⟨after, limit⟩ listed) Booking.stop firstId after () listed
 
 /-! ## JSON -/
-
-theorem IsName.utf8 {name : Bytes} (isName : IsName name) : Rfc3629.IsUtf8 name := by
-  refine Rfc3629.isUtf8_of_ascii (List.all_eq_true.2 fun byte mem => ?_)
-  have small : ∀ byte : Byte, Byte.isAlpha byte ∨ Byte.isDigit byte ∨ byte ∈ ascii "-_" →
-      byte.toNat < 0x80 := by decide +kernel
-  exact decide_eq_true (small byte (isName.2.2 byte mem))
 
 theorem listJson_wellFormed {listed : List Booking}
     (ids : ∀ booking ∈ listed, Rfc3629.IsUtf8 booking.id)
@@ -189,15 +183,12 @@ theorem valid_of_bookingOf (h : bookingOf? room id request = some (booking, secr
       Request.utf8_of_get isJson isName⟩, rfl⟩
   · cases h
 
-theorem ne_nil_of_isName {name : Bytes} (isName : IsName name) : name ≠ [] := fun empty => by
-  have := isName.1; rw [empty] at this; cases this
-
 theorem procedure_put (isPut : IsPut request room booking secret) :
     routedProcedure routes request = act (.book ⟨room, booking, Secret.digest secret⟩) := by
   obtain ⟨method, path, described⟩ := isPut
   have valid := (valid_of_bookingOf described).1
-  have roomNonempty : room ≠ [] := ne_nil_of_isName valid.room
-  have nonempty : booking.id ≠ [] := ne_nil_of_isName valid.id
+  have roomNonempty : room ≠ [] := valid.room.ne_nil
+  have nonempty : booking.id ≠ [] := valid.id.ne_nil
   refine (routedProcedure_only (route := routes[0]'(by simp [routes])) routes_unambiguous path
     (by simp) ?_ ?_).trans ?_
   · simp [routes, Route.matches, Pattern.matches, PatternSegment.matches, method, nonempty, roomNonempty]
@@ -478,9 +469,9 @@ theorem acted_cancel (explains : app.Explains trace history) {cancelId : ReqId} 
 
 /-- Behind a page: the calendar in the state `state`. -/
 theorem acted_page (explains : app.Explains trace history) {room : RoomName} {requestId : ReqId}
-    {page : Page} {listed : List Booking} (got : GotPage history room requestId page listed) :
+    {page : Page Nat} {listed : List Booking} (got : GotPage history room requestId page listed) :
     ∃ state : State, .action requestId (.list room page) (.listed listed) state ∈ trace ∧
-      KnownBefore history requestId state ∧ listed = page.of (state.calendar room) := by
+      KnownBefore history requestId state ∧ listed = page.of Booking.stop (state.calendar room) := by
   obtain ⟨request, response, succeeded, isList, isPage, says⟩ := got
   have does := procedure_list isList
   rw [isPage] at does
@@ -489,8 +480,8 @@ theorem acted_page (explains : app.Explains trace history) {room : RoomName} {re
   have status := status.symm.trans succeeded.ok
   cases step with
   | list =>
-    have valid {booking : Booking} (mem : booking ∈ page.of (state.calendar room)) :=
-      known.sound.standing_valid (mem_calendar.1 (mem_page mem).1)
+    have valid {booking : Booking} (mem : booking ∈ page.of Booking.stop (state.calendar room)) :=
+      known.sound.standing_valid (mem_calendar.1 (Page.mem_of mem).1)
     have same := says.unique (says_json body (listJson_wellFormed
       (fun booking mem => (valid mem).2.2.1.utf8) (fun booking mem => (valid mem).2.2.2) 125) rfl)
     cases listJson_injective same
@@ -503,7 +494,7 @@ end runs
 
 section histories
 variable {history : List Event} {requestId putId otherId firstId cancelId : ReqId} {room : RoomName}
-  {booking other : Booking} {secret secret' sent : Bytes} {after : Nat} {page : Page}
+  {booking other : Booking} {secret secret' sent : Bytes} {after : Nat} {page : Page Nat}
   {listed : List Booking}
 
 /-- A client was told that it has `made`, and then another that it has `made'`, which overlaps it. Then the first
@@ -547,7 +538,7 @@ theorem page_apart (serves : Serves history) (got : GotPage history room request
   obtain ⟨state, -, known, rfl⟩ := acted_page explains got
   refine ⟨(known.sound.calendar_inOrder room).sublist
     ((List.take_sublist _ _).trans List.filter_sublist), fun booking mem => ?_⟩
-  obtain ⟨mem, begins⟩ := mem_page mem
+  obtain ⟨mem, begins⟩ := Page.mem_of mem
   exact ⟨(known.sound.standing_valid (mem_calendar.1 mem)).1, begins⟩
 
 /-- On a page that begins before the end of a booking that stands then, and that is not full or reaches it, the
@@ -564,7 +555,8 @@ theorem page_has (serves : Serves history) (told : ToldBooked history putId room
   obtain ⟨left, step, before⟩ := in_order explains isLater
     (by rw [split]; exact List.mem_append_right _ List.mem_cons_self) here'
   have mem := before.made (stands_of_booked known.sound step).1
-  refine known'.sound.mem_page_of (mem_standing.2 ⟨_, ⟨mem, fun isCancelled => notCancelled ?_⟩, rfl, rfl⟩)
+  refine Page.reached (known'.sound.calendar_stops _)
+    (mem_calendar.2 (mem_standing.2 ⟨_, ⟨mem, fun isCancelled => notCancelled ?_⟩, rfl, rfl⟩))
     begins reaches
   obtain ⟨cancelId, cancel, arrived, h⟩ := known'.cancelled _ mem isCancelled secret rfl
   exact ⟨cancelId, cancel, arrived.arrived, h⟩
@@ -583,7 +575,7 @@ theorem page_was_asked (serves : Serves history) (got : GotPage history room req
     (mem : booking ∈ listed) : ∃ secret, BookingAsked history room booking secret := by
   obtain ⟨trace, explains⟩ := serves.2.explained serves.1
   obtain ⟨state, -, known, rfl⟩ := acted_page explains got
-  obtain ⟨made, stands, rfl, rfl⟩ := mem_standing.1 (mem_calendar.1 (mem_page mem).1)
+  obtain ⟨made, stands, rfl, rfl⟩ := mem_standing.1 (mem_calendar.1 (Page.mem_of mem).1)
   obtain ⟨secret, asked, -⟩ := known.made made stands.1
   exact ⟨secret, asked⟩
 
@@ -611,7 +603,7 @@ theorem all_was_asked (serves : Serves history) (got : GotAll history room first
   exact page_was_asked serves got mem
 
 /-- A booking on a page, and one on the same or a later page that ends later. -/
-theorem later_page {items items' : List Booking} {page' : Page} (serves : Serves history)
+theorem later_page {items items' : List Booking} {page' : Page Nat} (serves : Serves history)
     (got : GotPage history room requestId page items) (mem : booking ∈ items)
     (got' : GotPage history room otherId page' items') (mem' : other ∈ items')
     (isLater : ArrivesAfter history otherId requestId) (order : booking.stop < other.stop) :
@@ -621,7 +613,7 @@ theorem later_page {items items' : List Booking} {page' : Page} (serves : Serves
   obtain ⟨state, here, known, rfl⟩ := acted_page explains got
   obtain ⟨state', here', known', rfl⟩ := acted_page explains got'
   obtain ⟨left, step, before⟩ := in_order explains isLater here here'
-  obtain ⟨made, stands, rfl, rfl⟩ := mem_standing.1 (mem_calendar.1 (mem_page mem).1)
+  obtain ⟨made, stands, rfl, rfl⟩ := mem_standing.1 (mem_calendar.1 (Page.mem_of mem).1)
   have isMade := ((step_before step).trans before).made stands.1
   by_cases isCancelled : (made.room, made.booking.id) ∈ state'.cancelled
   · right
@@ -630,7 +622,7 @@ theorem later_page {items items' : List Booking} {page' : Page} (serves : Serves
     exact ⟨secret, asked, cancelId, cancel, arrived.arrived, h⟩
   · left
     have standing := mem_standing.2 ⟨made, ⟨isMade, isCancelled⟩, rfl, rfl⟩
-    have standing' := mem_calendar.1 (mem_page mem').1
+    have standing' := mem_calendar.1 (Page.mem_of mem').1
     have apart := known'.sound.standing_apart standing standing' fun same => by
       rw [same] at order; omega
     have length := (known'.sound.standing_valid standing).1
@@ -674,7 +666,7 @@ theorem cancelled_not_listed (serves : Serves history) (told : ToldCancelled his
   obtain ⟨state, here, isCancelled⟩ := acted_cancel explains told
   obtain ⟨state', here', -, rfl⟩ := acted_page explains got
   obtain ⟨left, step, before⟩ := in_order explains isLater here here'
-  obtain ⟨made, stands, rfl, rfl⟩ := mem_standing.1 (mem_calendar.1 (mem_page mem).1)
+  obtain ⟨made, stands, rfl, rfl⟩ := mem_standing.1 (mem_calendar.1 (Page.mem_of mem).1)
   exact stands.2 (before.cancelled (isCancelled _ step).1)
 
 theorem one_booking (serves : Serves history) (told : ToldBooked history putId room booking secret)
@@ -740,11 +732,11 @@ theorem answer_is_public (serves : Serves history) {request : Request} {response
     | book => exact .inr (.inl (booked rfl rfl))
     | bookAgain => exact .inr (.inl (booked rfl rfl))
     | @list room page =>
-      have valid {booking : Booking} (mem : booking ∈ page.of (state.calendar room)) :=
-        known.sound.standing_valid (mem_calendar.1 (mem_page mem).1)
+      have valid {booking : Booking} (mem : booking ∈ page.of Booking.stop (state.calendar room)) :=
+        known.sound.standing_valid (mem_calendar.1 (Page.mem_of mem).1)
       refine .inr (.inr ⟨room, _, fun booking mem => ?_, says_json body (listJson_wellFormed
         (fun booking mem => (valid mem).2.2.1.utf8) (fun booking mem => (valid mem).2.2.2) 125) rfl⟩)
-      obtain ⟨made, stands, rfl, rfl⟩ := mem_standing.1 (mem_calendar.1 (mem_page mem).1)
+      obtain ⟨made, stands, rfl, rfl⟩ := mem_standing.1 (mem_calendar.1 (Page.mem_of mem).1)
       obtain ⟨secret, asked, -⟩ := known.made made stands.1
       exact ⟨secret, asked⟩
     | _ => rw [body]; exact .inl (texts _ trivial)

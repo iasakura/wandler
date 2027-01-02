@@ -152,7 +152,7 @@ theorem wp_h2Link_endBody_refuse (mu : internal.sync.LockNames)
     (kept : H2.Kept) (keeps : KeepsStream { v with progress' := W64 0, job' := null } kept)
     (streams : GoSlice) (octets : Bytes) (heard : List (Nat × Except Refusal Wandler.Request))
     (front back : List H2.Kept) (why : Refusal) (isArrived : kept.progress = .arrived (.error why))
-    (unsent : kept.sent = 0) :
+    (unsent : kept.sent = 0) (flags : v.ended' = false → why ≠ .malformed → kept.early = true) :
     {{ W.inv ∗ isLink config C W c R total mu l s conn p reader jobs ended maxBlock ∗
         ownSerial config C W c p streams none octets ((kept.stream, .error why) :: heard)
           (front ++ kept :: back) ∗
@@ -175,7 +175,7 @@ theorem wp_h2Link_endBody_refuse (mu : internal.sync.LockNames)
   wp_apply wp_h2Link_takeBack config C W c R total mu l s conn p reader jobs ended st at' maxBlock v b
     $$ [$Hlink $Hst $Hbody] as ⟨Hst, Hbody⟩
   wp_apply wp_h2Conn_refuse_arrived config C W c p st _ kept keeps streams octets heard front back why
-    isArrived unsent $$ [$Hinv $Hserial $Hst $Hothers] as %ok Hafter
+    isArrived unsent flags $$ [$Hinv $Hserial $Hst $Hothers] as %ok Hafter
   iapply HΦ
   iframe
 
@@ -191,7 +191,7 @@ theorem ownProgress_consumed (heard : List (Nat × Except Refusal Wandler.Reques
     unfold ownProgress
     iintro ⟨%right, -⟩
     exact absurd (isActive.symm.trans right.1) (by decide)
-  | arrived | handling | streaming | sending | discarding => exact BIBase.Entails.rfl
+  | arrived | handling | streaming | sending | answered | discarding => exact BIBase.Entails.rfl
 
 /-- `giveBack` lets the client send as much again as the handler has taken out of the body, if that is
 enough for a frame. -/

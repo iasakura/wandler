@@ -491,13 +491,19 @@ theorem MaySendAll.handed {handed : Nat → Option Bytes} {now seen : ClientSide
     intro isSeen able
     subst isSeen
     have isCompleted : now.completed limits =
-        { state.client with requests := (now.completed limits).requests } := by
+        { state.client with
+          requests := (now.completed limits).requests, early := (now.completed limits).early } := by
       rw [h.same]; rfl
     have peer : State.peer { state with client := now.completed limits } = state.peer := by
       rw [isCompleted]; rfl
     refine .piece (peer ▸ encodes) ?_ (ih rfl fun stream method isHanded shows => ?_)
     · rw [isCompleted]
-      refine sends.with_requests fun stream method responds shows answers => ?_
+      refine sends.with_requests (fun stream method responds shows answers => ?_)
+        fun stream isEnded blameless => by
+          dsimp only
+          rw [← isCompleted]
+          exact h.blameless blameless fun its isIts => able stream its isIts
+            (.inl (by rw [isEnded]; exact nofun))
       dsimp only
       rw [← isCompleted]
       refine h.answers answers fun its isIts => able stream its isIts ?_

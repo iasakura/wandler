@@ -2,6 +2,7 @@
 module
 
 public import Wandler.Code.github_com.iasakura.wandler
+public import Wandler.Code.github_com.iasakura.wandler.input
 public import Wandler.Code.github_com.iasakura.wandler.snapkv
 public import Perennial.Golang.Defn
 
@@ -66,7 +67,7 @@ noncomputable def unshareIn [GooseExts] [GoGlobalContext] : GoString :=
     stop is called when the database cannot say whether a transaction was committed. Then the
     server does not know what to answer, so stop must not return: it should end the process.
 
-    go: docssnap.go:50:6 -/
+    go: docssnap.go:52:6 -/
 noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "newToken"
   (Lam "stop"
@@ -127,7 +128,7 @@ noncomputable def New.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- ServeHTTP answers r.
 
-    go: docssnap.go:62:18 -/
+    go: docssnap.go:64:18 -/
 noncomputable def Server.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -142,7 +143,7 @@ noncomputable def Server.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty) go!"ServeHTTP"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Mux.ty)))) (App (Val (GoInstruction (StructFieldRef Server.ty go!"mux"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Server.ty)))) (Var "s"))))) (Var "$a0")) (Var "$a1")))))))))
   (Val #())))))
 
-/-- go: docssnap.go:66:18 -/
+/-- go: docssnap.go:68:18 -/
 noncomputable def Server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -174,7 +175,7 @@ noncomputable def Server.serveLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "user") (Var "$r0"))))))))))))))))
   (Val #()))))))
 
-/-- go: docssnap.go:71:18 -/
+/-- go: docssnap.go:73:18 -/
 noncomputable def Server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -209,7 +210,7 @@ noncomputable def Server.serveLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: docssnap.go:78:18 -/
+/-- go: docssnap.go:80:18 -/
 noncomputable def Server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -259,7 +260,7 @@ noncomputable def Server.serveRead.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: docssnap.go:86:18 -/
+/-- go: docssnap.go:88:18 -/
 noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -282,6 +283,7 @@ noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok"))
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)))) (Var "values"))
   (Let "$a1" (Val #(go!"doc"))
   (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Lookup []))) (Val #())) (Var "$a0")) (Var "$a1"))))
@@ -301,7 +303,21 @@ noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Var "$r1")))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "doc") (Var "$r0")))))))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "doc") (Var "$r0")))))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef _root_.Perennial.github_com.iasakura.wandler.Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))))
+  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.input.IsName []))) (Val #())) (Var "$a0"))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"Bad user name\n"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"Write"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(W64 400))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))
+  (App (Val doExecute)
+  (Val #()))))
   (App (Val doExecute)
   (Val #())))))
   (App (Val doExecute)
@@ -310,7 +326,7 @@ noncomputable def Server.serveShare.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0")))))))))))))))))
   (Val #()))))))
 
-/-- go: docssnap.go:94:18 -/
+/-- go: docssnap.go:102:18 -/
 noncomputable def Server.serveUnshare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -363,7 +379,7 @@ noncomputable def Server.serveUnshare.impl [GooseExts] [GoGlobalContext] : val :
 
 /-- requireToken returns the token of r. A request without one gets a 403.
 
-    go: docssnap.go:103:6 -/
+    go: docssnap.go:111:6 -/
 noncomputable def requireToken.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "r"
@@ -408,7 +424,7 @@ noncomputable def requireToken.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r0"))))))))))
   (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))))))))
 
-/-- go: docssnap.go:112:6 -/
+/-- go: docssnap.go:120:6 -/
 noncomputable def forbid.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -426,7 +442,7 @@ noncomputable def forbid.impl [GooseExts] [GoGlobalContext] : val :=
     says whether the transaction is committed, and if it is not, whether to try again. If the
     database cannot say whether it committed, finish does not return.
 
-    go: docssnap.go:120:18 -/
+    go: docssnap.go:128:18 -/
 noncomputable def Server.finish.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "t"
@@ -464,7 +480,7 @@ noncomputable def Server.finish.impl [GooseExts] [GoGlobalContext] : val :=
 /-- loginIn notes, in the transaction t, the session of user with token, if password is right and
     token is not in use. It says whether it did.
 
-    go: docssnap.go:134:6 -/
+    go: docssnap.go:142:6 -/
 noncomputable def loginIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "user"
@@ -539,7 +555,7 @@ noncomputable def loginIn.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "expected") (Var "$r0")))))))))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))))
 
-/-- go: docssnap.go:145:18 -/
+/-- go: docssnap.go:153:18 -/
 noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -627,7 +643,7 @@ noncomputable def Server.login.impl [GooseExts] [GoGlobalContext] : val :=
 /-- logoutIn notes, in the transaction t, the end of the session of token, if it has one. It says
     whether it did.
 
-    go: docssnap.go:169:6 -/
+    go: docssnap.go:177:6 -/
 noncomputable def logoutIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -676,7 +692,7 @@ noncomputable def logoutIn.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "session") (Var "$r0")))))))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))
 
-/-- go: docssnap.go:178:18 -/
+/-- go: docssnap.go:186:18 -/
 noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -750,7 +766,7 @@ noncomputable def Server.logout.impl [GooseExts] [GoGlobalContext] : val :=
 /-- reader reads, in the transaction t, the session of token and what the table of doc has for
     its user. It returns both, and whether the user may read doc.
 
-    go: docssnap.go:200:6 -/
+    go: docssnap.go:208:6 -/
 noncomputable def reader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -833,7 +849,7 @@ noncomputable def reader.impl [GooseExts] [GoGlobalContext] : val :=
     fails if another one writes one of them before it commits: a logout with token, or the
     removal of its user from the readers of doc. session is not empty.
 
-    go: docssnap.go:212:6 -/
+    go: docssnap.go:220:6 -/
 noncomputable def keep.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -865,7 +881,7 @@ noncomputable def keep.impl [GooseExts] [GoGlobalContext] : val :=
 /-- readIn reads, in the transaction t, the content of doc, and whether the user of token may
     read it.
 
-    go: docssnap.go:219:6 -/
+    go: docssnap.go:227:6 -/
 noncomputable def readIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -923,7 +939,7 @@ noncomputable def readIn.impl [GooseExts] [GoGlobalContext] : val :=
   (Var "$r0")))))))))))))))
   (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1")))))))))
 
-/-- go: docssnap.go:225:18 -/
+/-- go: docssnap.go:233:18 -/
 noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1008,7 +1024,7 @@ noncomputable def Server.read.impl [GooseExts] [GoGlobalContext] : val :=
 /-- shareIn notes, in the transaction t, that user may read doc, if the user of token may. It
     says whether it did.
 
-    go: docssnap.go:247:6 -/
+    go: docssnap.go:255:6 -/
 noncomputable def shareIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -1075,7 +1091,7 @@ noncomputable def shareIn.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "session") (Var "$r0"))))))))))))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))))
 
-/-- go: docssnap.go:257:18 -/
+/-- go: docssnap.go:265:18 -/
 noncomputable def Server.share.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1155,7 +1171,7 @@ noncomputable def Server.share.impl [GooseExts] [GoGlobalContext] : val :=
 /-- unshareIn notes, in the transaction t, that user may not read doc, if the user of token may.
     It says whether it did.
 
-    go: docssnap.go:279:6 -/
+    go: docssnap.go:287:6 -/
 noncomputable def unshareIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -1221,7 +1237,7 @@ noncomputable def unshareIn.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "session") (Var "$r0"))))))))))))))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0"))))))))
 
-/-- go: docssnap.go:289:18 -/
+/-- go: docssnap.go:297:18 -/
 noncomputable def Server.unshare.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1299,15 +1315,18 @@ noncomputable def Server.unshare.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #())))))))
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.examples.docssnap where
-  pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.snapkv]
+  pkgImportedPkgs := [pkg_id.github_com.iasakura.wandler, pkg_id.github_com.iasakura.wandler.input, pkg_id.github_com.iasakura.wandler.snapkv]
 
 noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
   (LamV BAnon
   (App (Val (package.init pkg_id.github_com.iasakura.wandler.examples.docssnap)) (Lam BAnon
   (App (Val exceptionDo)
   (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.initialize') (Val #())))))
+  (App (Val doExecute)
+  (App (Val _root_.Perennial.github_com.iasakura.wandler.input.initialize') (Val #()))))))
   (App (Val doExecute)
   (App (Val _root_.Perennial.github_com.iasakura.wandler.snapkv.initialize') (Val #()))))))))
 
@@ -1395,6 +1414,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   shareIn_unfold : FuncUnfold shareIn [] shareIn.impl
   unshareIn_unfold : FuncUnfold unshareIn [] unshareIn.impl
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
+  import_input_Assumption : _root_.Perennial.github_com.iasakura.wandler.input.Assumptions
   import_snapkv_Assumption : _root_.Perennial.github_com.iasakura.wandler.snapkv.Assumptions
 
 attribute [instance] Assumptions.Server_instance
@@ -1409,6 +1429,7 @@ attribute [instance] Assumptions.Server_instance
   Assumptions.shareIn_unfold
   Assumptions.unshareIn_unfold
   Assumptions.import_wandler_Assumption
+  Assumptions.import_input_Assumption
   Assumptions.import_snapkv_Assumption
 
 end github_com.iasakura.wandler.examples.docssnap

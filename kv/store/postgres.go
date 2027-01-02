@@ -101,10 +101,11 @@ import (
 //
 // # Errors
 //
-// Commit returns Failed if the database says so, or reports an error that it can only have found before
-// the COMMIT. If the connection is lost after the statements were sent, it returns Unknown: the database may
-// carry them out to the end without anybody there. This is so for the whole Commit, where SQL returns
-// Unknown only if the connection is lost in the last round trip.
+// Commit returns Failed if the database says so, or reports an error that it can only have found before the
+// COMMIT, or if the transaction is still open after the error (isOpen). If the connection is lost after the
+// statements were sent, it returns Unknown: the database may carry them out to the end without anybody
+// there. This is so for the whole Commit, where SQL returns Unknown only if the connection is lost in the
+// last round trip.
 //
 // Commit does not ask the database afterwards what became of the transaction, for these reasons:
 //
@@ -129,8 +130,7 @@ import (
 //     promises needs session.
 //   - The table has no triggers and rules that change other rows, and nothing else writes to it.
 //   - Each lock needs room in a table of the server, for max_locks_per_transaction × (max_connections +
-//     max_prepared_transactions) locks in all. A transaction that finds no room is not carried out, but
-//     Commit returns Unknown.
+//     max_prepared_transactions) locks in all. A transaction that finds no room fails.
 //
 // Settings of the planner do not matter: a plan changes how a statement finds its rows, not which snapshot
 // it has.
@@ -481,12 +481,21 @@ func (s *Postgres) finish(conn *sql.Conn, result sql.Result, err error) uint64 {
 		s.release(conn)
 		return outcomeOf(result)
 	}
-	// After an error the transaction is still open on the connection, without its locks.
+	wroteNothing := beforeCommit(err) || stateOf(err) != "" && isOpen(conn)
+	// After an error before the COMMIT the transaction is still open on the connection, without its locks.
 	s.abandon(conn)
-	if beforeCommit(err) {
+	if wroteNothing {
 		return Failed
 	}
 	return Unknown
+}
+
+// isOpen says whether conn is in a transaction that has failed and waits for its ROLLBACK. Then PostgreSQL refuses each
+// statement with the error 25P02, and it has not carried out the COMMIT: after that, and after an error in it, the
+// connection is in no transaction.
+func isOpen(conn *sql.Conn) bool {
+	_, err := conn.ExecContext(context.Background(), "SELECT 1")
+	return stateOf(err) == "25P02"
 }
 
 // outcomeOf returns the outcome of a transaction that ended without an error. Its last statement returned a row if
@@ -502,19 +511,28 @@ func outcomeOf(result sql.Result) uint64 {
 	return Committed
 }
 
-// beforeCommit says whether err, from the statements of transaction, shows that the database has not
+// beforeCommit says whether err, from the statements of transaction, shows by itself that the database has not
 // carried out the COMMIT, and never will. That is so if nothing was sent, and for the errors of the
 // statements before it: about data (class 22), constraints (23), the state of the transaction (25), a deadlock
-// or another rollback (40), names and permissions (26 and 42), and a lock that was not to be had in time (55).
-// Errors that the last statement can have too, as 57014 for a statement that took too long, and all others, say
-// nothing.
+// or another rollback (40), and names and permissions (26 and 42). Two of the classes have errors that can come after
+// the COMMIT: see mayFollowCommit.
+//
+// Errors that the last statement can have too, and all others, say nothing. Examples are 57014 for a statement that took
+// too long, and 55P03 for a lock that was not to be had in time: the last statement looks for current_setting in the
+// catalog, and may wait there while somebody does a VACUUM FULL. For these, isOpen asks the database.
 func beforeCommit(err error) bool {
 	if errors.Is(err, driver.ErrBadConn) {
 		return true
 	}
 	state := stateOf(err)
-	return len(state) == 5 && slices.Contains([]string{"22", "23", "25", "26", "40", "42", "55"}, state[:2])
+	return len(state) == 5 && slices.Contains([]string{"22", "23", "25", "26", "40", "42"}, state[:2]) &&
+		!slices.Contains(mayFollowCommit, state)
 }
+
+// mayFollowCommit has the errors of the classes of beforeCommit that can come after the COMMIT: 25P04, as the last
+// statement is a transaction too, which can take longer than the setting transaction_timeout of PostgreSQL 17 (we saw
+// that with 17.12), and 40003, which says that it is not known whether a statement was completed.
+var mayFollowCommit = []string{"25P04", "40003"}
 
 // notPrepared is the SQLSTATE of an EXECUTE of a statement that is not prepared (invalid_sql_statement_name).
 const notPrepared = "26000"

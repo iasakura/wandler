@@ -3,8 +3,9 @@ From proofs in Iris to runs of a program that uses the network and the database.
 
 `DbExecution program store history threads machine` says that `program` can run, from a fresh start
 with the database holding `store`, so that the network's record is `history` and the threads are in
-the state `threads`. It is `Execution` of `Wandler/App/Adequacy.lean` for a machine with two
-extensions. `DbCrashExecution` is the same for a server that crashes and starts again, any number
+the state `threads`. It is `Execution` of `Wandler/App/Adequacy.lean` for a machine with more
+extensions: also the database, the computer's clocks, which may show anything at any time
+(`Wandler/App/ClockAdequacy.lean`), and two without a state. `DbCrashExecution` is the same for a server that crashes and starts again, any number
 of times: a crash ends every thread, and `program` runs again. The record of the network and the
 database stay.
 
@@ -20,6 +21,8 @@ has not answered yet.
 -/
 module
 
+public import Perennial.GooseLang.Ext.Clock.CrashInterp
+public import Perennial.GooseLang.Ext.Reflect.CrashInterp
 public import Wandler.App.Adequacy
 public import Wandler.App.CrashInvariance
 public import Wandler.Kv.App
@@ -33,16 +36,18 @@ namespace Wandler
 
 open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
 
-/-! ## The machine: a computer with the network, the database, and the functions of package `secret`, which
-have no state -/
+/-! ## The machine: a computer with the network, the database and the clock, and the functions of package `secret` and
+the reflection that Go's package time uses through package errors, which have no state -/
 
-@[reducible] def dbExts : GooseExts := ⟨[tcpExt, kvExt, secretExt]⟩
+@[reducible] def dbExts : GooseExts := ⟨[tcpExt, kvExt, secretExt, clockExt, reflectExt]⟩
 
 attribute [local instance] dbExts
 
-@[reducible] def dbExtsSemantics : GooseSemantics := ⟨(tcp_semantics, (kv_semantics, (secret_semantics, ⟨⟩)))⟩
+@[reducible] def dbExtsSemantics : GooseSemantics :=
+  ⟨(tcp_semantics, (kv_semantics, (secret_semantics, (clock_semantics, (reflect_semantics, ⟨⟩)))))⟩
 
-@[reducible] def dbExtsInterp : GooseInterp := ⟨(tcp_interp, (kv_interp, (secret_interp, ⟨⟩)))⟩
+@[reducible] def dbExtsInterp : GooseInterp :=
+  ⟨(tcp_interp, (kv_interp, (secret_interp, (clock_interp, (reflect_interp, ⟨⟩)))))⟩
 
 attribute [local instance] dbExtsSemantics dbExtsInterp
 
@@ -61,15 +66,25 @@ theorem dbExts_hasSecret : HasExt secretExt where
   sem_eq := rfl
   interp_eq := rfl
 
-attribute [local instance] dbExts_hasTcp dbExts_hasKv dbExts_hasSecret
+theorem dbExts_hasClock : HasExt clockExt where
+  registered := rfl
+  sem_eq := rfl
+  interp_eq := rfl
+
+theorem dbExts_hasReflect : HasExt reflectExt where
+  registered := rfl
+  sem_eq := rfl
+  interp_eq := rfl
+
+attribute [local instance] dbExts_hasTcp dbExts_hasKv dbExts_hasSecret dbExts_hasClock dbExts_hasReflect
 
 @[reducible] def dbExtsCrashInterp : GooseCrashInterp :=
-  ⟨(tcp_crash_interp, (kv_crash_interp, (secret_crash_interp, ⟨⟩)))⟩
+  ⟨(tcp_crash_interp, (kv_crash_interp, (secret_crash_interp, (clock_crash_interp, (reflect_crash_interp, ⟨⟩)))))⟩
 
 attribute [local instance] dbExtsCrashInterp
 
 /-- A fresh start with the database holding `store`: one thread, no package initialized, nothing
-received or sent, and no transaction in doubt. The heap may hold anything. -/
+received or sent, and no transaction in doubt. The heap may hold anything, and the clocks may show anything. -/
 structure DbFreshStart [lctx : GoLocalContext] (store : KvStore) (σ : state) (g : GlobalState) :
     Prop where
   goLctx : σ.goState.goLctx = lctx
@@ -114,7 +129,7 @@ instance serverDbGpreS : GooseGpreS serverGF where
   goose_preG_iris := ⟨⟨⟨1, rfl⟩, ⟨2, rfl⟩, ⟨3, rfl⟩⟩, ⟨⟨4, rfl⟩⟩⟩
   goose_preG_heap := ⟨⟨5, rfl⟩⟩
   goose_preG_proph := ⟨⟨⟨6, rfl⟩⟩⟩
-  goosePreGExts := (allGOfSlot 0 rfl, (allGOfSlot 0 rfl, ((), PUnit.unit)))
+  goosePreGExts := (allGOfSlot 0 rfl, (allGOfSlot 0 rfl, ((), (allGOfSlot 0 rfl, ((), PUnit.unit)))))
   goose_preG_go_state := ⟨@GhostVarG.mk _ _ ⟨7, rfl⟩⟩
   goosePreGAllG := allGOfSlot 0 rfl
 
@@ -129,7 +144,7 @@ theorem dbStart {GF : BundledGFunctors} [G : GooseGlobalGS .hasLC GF]
       tcpHalf (extGlobalGS tcpExt) (extGlobal tcpExt g) ∗
       kvHalf (extGlobalGS kvExt) (extGlobal kvExt g) := by
   show iprop(tcpHalf (extGlobalGS tcpExt) (extGlobal tcpExt g) ∗
-    (kvHalf (extGlobalGS kvExt) (extGlobal kvExt g) ∗ (True ∗ emp))) ⊢ _
+    (kvHalf (extGlobalGS kvExt) (extGlobal kvExt g) ∗ (True ∗ (True ∗ (True ∗ emp))))) ⊢ _
   iintro ⟨Hh, Hs, -⟩
   iframe Hh Hs
 
@@ -148,8 +163,8 @@ theorem HttpServer.adequacy_database {A : App} [Pos.Countable A.State] [Pos.Coun
         server.Parts history) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, start, steps, rfl⟩ := execution
-  refine server.adequacy_on program σ g ⟨trivial, trivial, trivial, trivial⟩
-    ⟨trivial, trivial, trivial, trivial⟩ start.goLctx start.threads start.packageState
+  refine server.adequacy_on program σ g ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩
+    ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩ start.goLctx start.threads start.packageState
     (fun {_} => kvDb { store := store }) ?_ (fun {hG} names sameContext => ?_) steps
   · intro hG
     iintro ⟨Hg, -⟩
@@ -317,7 +332,7 @@ theorem HttpServer.adequacy_database_crash {A : App} [Pos.Countable A.State]
       (fun w => (Wf (server.history (extGlobal tcpExt w)) ∧
         A.ProducesOnWire (server.history (extGlobal tcpExt w))) ∧
         server.Parts (extGlobal tcpExt w))
-      ⟨trivial, trivial, trivial, trivial⟩ ⟨trivial, trivial, trivial, trivial⟩ (server.restart Stores) ?_ ?_ steps
+      ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩ ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩ (server.restart Stores) ?_ ?_ steps
       (by omega) start.threads below
     · intro hG _ _ _
       iintro Hg - Hgs
@@ -331,7 +346,7 @@ theorem HttpServer.adequacy_database_crash {A : App} [Pos.Countable A.State]
       iintro %v _; itrivial
   · have := goose_crash_adequacy (GF := serverGF) (n + 1) (n + 2) program σ g (fun v => v = #())
       (fun p h => intoVal_ne_PanicV () p h.symm)
-      ⟨trivial, trivial, trivial, trivial⟩ ⟨trivial, trivial, trivial, trivial⟩ (server.restart Stores) ?_ ?_ n κs
+      ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩ ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩ (server.restart Stores) ?_ ?_ n κs
       threads machine didCrash steps (by omega) start.threads below
     · exact fun thread h => ⟨this.2.1 thread h, this.2.2 thread h⟩
     · intro hG _ _ _

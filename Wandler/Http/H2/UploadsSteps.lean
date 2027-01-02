@@ -8,8 +8,8 @@ the client still sends on the stream is discarded, as after END_STREAM.
 
 * `receiveRaw_handed`, `receiveFrames_handed`, `Reading.receive_handed`: what the client sends does
   the same to both. Only the messages of the handed streams are missing in the view of the server.
-* `Uploading.sendRaw_handed`: what the server may send by its view, it may send. It shows the same
-  parts, as the events that `partEvents` says.
+* `ClientSide.Handed.answers`, `ClientSide.Handed.blameless`: what the server may send by its view, it
+  may send.
 -/
 module
 
@@ -35,7 +35,8 @@ def RequestState.Goes (limits : Limits) (method : Bytes) : RequestState → Prop
 handler before it was complete. `seen` is the client's side `now` with these requests complete. -/
 structure ClientSide.Handed (limits : Limits) (handed : Nat → Option Bytes)
     (now seen : ClientSide Table) : Prop where
-  same : seen = { now with requests := seen.requests }
+  same : seen = { now with requests := seen.requests, early := seen.early }
+  early : ∀ stream ∈ seen.early, stream ∈ now.early
   others : ∀ stream, handed stream = none → seen.requests stream = now.requests stream
   opened : ∀ stream method, handed stream = some method → ¬ now.Idle stream
   ended : ∀ stream method, handed stream = some method →
@@ -49,6 +50,7 @@ variable {handed : Nat → Option Bytes}
 theorem ClientSide.Handed.refl (client : ClientSide Table) :
     client.Handed limits (fun _ => none) client where
   same := rfl
+  early _ mem := mem
   others _ _ := rfl
   opened _ _ h := by cases h
   ended _ _ h := by cases h
@@ -64,6 +66,7 @@ theorem ClientSide.Handed.hand {now seen : ClientSide Table} (h : now.Handed lim
   same := by
     unfold ClientSide.setRequest
     conv => lhs; rw [h.same]
+  early := h.early
   others other isNone := by
     by_cases is : other = stream
     · simp [is] at isNone
@@ -85,18 +88,28 @@ theorem ClientSide.Handed.hand {now seen : ClientSide Table} (h : now.Handed lim
       rw [is]; exact ⟨_, isStarted, r, begins, rfl⟩
     · rw [ite_eq_right is] at isSome; exact h.goes other method isSome
 
+/-- The server refuses a message before it has ended. -/
+theorem early_marked {seen now : List Nat} (least : ∀ other ∈ seen, other ∈ now) (stream : Nat) :
+    ∀ other ∈ stream :: seen, other ∈ stream :: now :=
+  fun _ mem => (List.mem_cons.1 mem).elim (fun is => is ▸ List.mem_cons_self)
+    fun rest => List.mem_cons_of_mem _ (least _ rest)
+
 /-- Both sides change in the same way, and the change is about a stream that is not handed, or
 about none. -/
 theorem ClientSide.Handed.both {now seen now' seen' : ClientSide Table}
     (h : now.Handed limits handed seen) {stream : Nat} {request : RequestState}
-    (notHanded : handed stream = none) (same : seen' = { now' with requests := seen'.requests })
+    (notHanded : handed stream = none) (same : seen' = { now' with requests := seen'.requests, early := seen'.early })
     (last : now.lastStream ≤ now'.lastStream)
     (isNow : now'.requests = fun other =>
       if other = stream then some request else now.requests other)
     (isSeen : seen'.requests = fun other =>
-      if other = stream then some request else seen.requests other) :
+      if other = stream then some request else seen.requests other)
+    (early : ∀ other ∈ seen'.early, other ∈ now'.early := by
+      first | assumption | exact early_marked (by assumption) _ |
+        exact fun _ mem => List.mem_cons_of_mem _ (by solve_by_elim)) :
     now'.Handed limits handed seen' where
   same := same
+  early := early
   others other isNone := by
     rw [isNow, isSeen]
     dsimp only
@@ -119,13 +132,17 @@ theorem ClientSide.Handed.both {now seen now' seen' : ClientSide Table}
 theorem ClientSide.Handed.one {now seen now' seen' : ClientSide Table}
     (h : now.Handed limits handed seen) {stream : Nat} {method : Bytes} {request : RequestState}
     (isHanded : handed stream = some method) (goes : request.Goes limits method)
-    (same : seen' = { now' with requests := seen'.requests })
+    (same : seen' = { now' with requests := seen'.requests, early := seen'.early })
     (last : now'.lastStream = now.lastStream)
     (isNow : now'.requests = fun other =>
       if other = stream then some request else now.requests other)
-    (isSeen : seen'.requests = seen.requests) :
+    (isSeen : seen'.requests = seen.requests)
+    (early : ∀ other ∈ seen'.early, other ∈ now'.early := by
+      first | assumption | exact early_marked (by assumption) _ |
+        exact fun _ mem => List.mem_cons_of_mem _ (by solve_by_elim)) :
     now'.Handed limits handed seen' where
   same := same
+  early := early
   others other isNone := by
     have ne : other ≠ stream := fun is => by rw [is, isHanded] at isNone; cases isNone
     rw [isNow, isSeen]
@@ -145,10 +162,15 @@ theorem ClientSide.Handed.one {now seen now' seen' : ClientSide Table}
 
 /-- Both sides change in the same way, and no request changes. -/
 theorem ClientSide.Handed.none {now seen now' seen' : ClientSide Table}
-    (h : now.Handed limits handed seen) (same : seen' = { now' with requests := seen'.requests })
+    (h : now.Handed limits handed seen) (same : seen' = { now' with requests := seen'.requests, early := seen'.early })
     (last : now'.lastStream = now.lastStream) (isNow : now'.requests = now.requests)
-    (isSeen : seen'.requests = seen.requests) : now'.Handed limits handed seen' where
+    (isSeen : seen'.requests = seen.requests)
+    (early : ∀ other ∈ seen'.early, other ∈ now'.early := by
+      first | assumption | exact early_marked (by assumption) _ |
+        exact fun _ mem => List.mem_cons_of_mem _ (by solve_by_elim)) :
+    now'.Handed limits handed seen' where
   same := same
+  early := early
   others other isNone := by rw [isNow, isSeen]; exact h.others other isNone
   opened other method isSome := by
     obtain ⟨client, below⟩ := not_idle_iff.1 (h.opened other method isSome)
@@ -203,10 +225,12 @@ theorem receive_handed {now seen : ClientSide hpack.Table} (h : now.Handed limit
     SameOutcome limits handed (receive limits hpack { client := now, server } piece)
       (receive limits hpack { client := seen, server } piece) := by
   obtain ⟨requests, isRequests⟩ : ∃ requests, seen.requests = requests := ⟨_, rfl⟩
+  obtain ⟨early, isEarly⟩ : ∃ early, seen.early = early := ⟨_, rfl⟩
   have same := h.same
-  rw [isRequests] at same
+  rw [isRequests, isEarly] at same
   subst same
-  have idle : ∀ stream, ClientSide.Idle { now with requests } stream ↔ now.Idle stream :=
+  have least : ∀ other ∈ early, other ∈ now.early := h.early
+  have idle : ∀ stream, ClientSide.Idle { now with requests, early } stream ↔ now.Idle stream :=
     fun _ => Iff.rfl
   unfold receive
   dsimp only
@@ -378,9 +402,11 @@ theorem ClientSide.Handed.failStream {now seen : ClientSide Table}
     (h : now.Handed limits handed seen) (stream : Nat) :
     (now.failStream stream).Handed limits handed (seen.failStream stream) := by
   obtain ⟨requests, isRequests⟩ : ∃ requests, seen.requests = requests := ⟨_, rfl⟩
+  obtain ⟨early, isEarly⟩ : ∃ early, seen.early = early := ⟨_, rfl⟩
   have same := h.same
-  rw [isRequests] at same
+  rw [isRequests, isEarly] at same
   subst same
+  have least : ∀ other ∈ early, other ∈ now.early := h.early
   unfold ClientSide.failStream
   dsimp only
   cases isHanded : handed stream with
@@ -526,14 +552,18 @@ def Piece.responds : Piece → Option Nat
   | _ => none
 
 /-- Of the requests, `Sends` asks only whether the server may answer the stream of the piece, and that
-only if the piece shows a part of the response, or if the response has begun. -/
+only if the piece shows a part of the response, or if the response has begun, and after the response
+whether the client has made no error with its message. -/
 theorem Sends.with_requests {state : State hpack.Table} {requests : Nat → Option RequestState}
+    {early : List Nat}
     {piece : Piece} {server : ServerSide hpack.Table} {parts : List (Nat × Part)}
     (able : ∀ stream method, piece.responds = some stream →
       parts ≠ [] ∨ state.server.responses stream ≠ .none → state.Answers stream method →
-      State.Answers { state with client := { state.client with requests } } stream method)
+      State.Answers { state with client := { state.client with requests, early } } stream method)
+    (blameless : ∀ stream, state.server.responses stream = .ended → state.Blameless stream →
+      State.Blameless { state with client := { state.client with requests, early } } stream)
     (sends : Sends hpack state piece server parts) :
-    Sends hpack { state with client := { state.client with requests } } piece server parts := by
+    Sends hpack { state with client := { state.client with requests, early } } piece server parts := by
   cases sends with
   | settings allowed => exact .settings allowed
   | settingsAck started pending => exact .settingsAck started pending
@@ -549,7 +579,9 @@ theorem Sends.with_requests {state : State hpack.Table} {requests : Nat → Opti
   | lastContent started answers isStarted windows isResponse =>
     exact .lastContent started (able _ _ rfl (.inr (by rw [isStarted]; exact nofun)) answers)
       isStarted windows isResponse
-  | reset started opened code => exact .reset started opened code
+  | reset started opened notRefused noError =>
+    exact .reset started opened notRefused fun isNoError =>
+      ⟨blameless _ (noError isNoError).2 (noError isNoError).1, (noError isNoError).2⟩
   | pingAck started fewer => exact .pingAck started fewer
   | goaway started lower last => exact .goaway started lower last
   | windowUpdate started opened small => exact .windowUpdate started opened small
@@ -595,86 +627,38 @@ theorem ClientSide.Handed.answers {now seen : ClientSide Table}
     | refused => exact absurd may id
     | failed => exact absurd may id
 
-/-- The requests of the server's view that the piece of a frame of the server may be about can
-still be answered. -/
-def Uploading.Able (handed : Nat → Option Bytes) (uploading : Uploading Table) (raw : RawFrame) :
-    Prop :=
-  ∀ frame sending piece stream method, readFrame raw = .ok frame →
-    assemble uploading.reading.sending frame = .ok (sending, some piece) →
-    piece.responds = some stream → handed stream = some method →
-    ∀ request, uploading.reading.state.client.requests stream = some request → request.Answerable
-
-/-- A frame that the server may send by its view does the same if the requests that are arriving are
-taken for complete ones. -/
-theorem ClientSide.Handed.sendRaw_completed (unique : hpack.Unique) {reading : Reading hpack.Table}
-    {seen : ClientSide hpack.Table} (h : reading.state.client.Handed limits handed seen)
-    {raw : RawFrame} {octets : Bytes} {early : Nat → Option Seen}
-    (able : ({ reading, early } : Uploading hpack.Table).Able handed raw)
-    (clean : (H2.sendRaw hpack { reading with state := { reading.state with client := seen } } raw
-      octets).1.junk = false) :
-    H2.sendRaw hpack
-        { reading with
-          state := { reading.state with client := reading.state.client.completed limits } }
-        raw octets =
-      ({ (H2.sendRaw hpack { reading with state := { reading.state with client := seen } } raw
-            octets).1 with
-          state :=
-            { (H2.sendRaw hpack { reading with state := { reading.state with client := seen } } raw
-                octets).1.state with
-              client := reading.state.client.completed limits } },
-        (H2.sendRaw hpack { reading with state := { reading.state with client := seen } } raw
-          octets).2) ∧
-      (H2.sendRaw hpack { reading with state := { reading.state with client := seen } } raw
-        octets).1.state.client = seen ∧
-      ∀ stream part, (stream, part) ∈ (H2.sendRaw hpack
-          { reading with state := { reading.state with client := seen } } raw octets).2 →
-        ∃ method, State.Answers { reading.state with client := seen } stream method := by
-  have peer : State.peer { client := seen, server := reading.state.server } =
-      State.peer (State.mk (reading.state.client.completed limits) reading.state.server) := by
-    rw [h.same]; rfl
-  unfold H2.sendRaw at clean ⊢
-  dsimp only at clean ⊢
-  cases isFrame : readFrame raw with
-  | error code => rw [isFrame] at clean; cases clean
-  | ok frame =>
-    rw [isFrame] at clean
-    dsimp only at clean ⊢
-    have may : MaySend (State.mk (reading.state.client.completed limits) reading.state.server)
-        frame ↔
-        MaySend { client := seen, server := reading.state.server } frame := by
-      unfold MaySend; rw [peer]
-    split at clean
-    · next ok =>
-      rw [ite_eq_left ok, ite_eq_left ⟨ok.1, may.2 ok.2⟩]
-      cases isPiece : assemble reading.sending frame with
-      | error code => rw [isPiece] at clean; cases clean
-      | ok result =>
-        obtain ⟨sending, piece⟩ := result
-        rw [isPiece] at clean
-        cases piece with
-        | none => exact ⟨rfl, rfl, fun _ _ mem => by cases mem⟩
-        | some piece =>
-          dsimp only at clean ⊢
-          cases isSend : send hpack { client := seen, server := reading.state.server } piece with
-          | none => rw [isSend] at clean; cases clean
-          | some result =>
-            obtain ⟨server, parts⟩ := result
-            have sends := sends_of_send isSend
-            have onCompleted : Sends hpack
-                (State.mk (reading.state.client.completed limits) reading.state.server) piece server
-                parts := by
-              have isCompleted : reading.state.client.completed limits =
-                  { seen with requests := (reading.state.client.completed limits).requests } := by
-                rw [h.same]; rfl
-              rw [isCompleted]
-              refine sends.with_requests fun stream method responds _ answers => ?_
-              dsimp only
-              rw [← isCompleted]
-              exact h.answers answers fun its isIts request isRequest =>
-                able frame sending piece stream its isFrame isPiece responds isIts request isRequest
-            rw [send_of_sends unique onCompleted]
-            exact ⟨rfl, rfl, fun _ _ mem => sends.answers mem⟩
-    · cases clean
+/-- If the client has made no error with its message by the view of the server, it has made none if the
+requests that are arriving are taken for complete ones. -/
+theorem ClientSide.Handed.blameless {now seen : ClientSide Table}
+    (h : now.Handed limits handed seen) {server : ServerSide Table} {stream : Nat}
+    (blameless : State.Blameless { client := seen, server } stream)
+    (able : ∀ method, handed stream = some method →
+      ∀ request, now.requests stream = some request → request.Answerable) :
+    State.Blameless { client := now.completed limits, server } stream := by
+  rcases blameless with isEarly | ⟨request, isRequest, served⟩
+  · exact .inl (h.early _ isEarly)
+  refine .inr ?_
+  unfold ClientSide.completed
+  dsimp only at isRequest ⊢
+  cases isHanded : handed stream with
+  | none =>
+    rw [← h.others stream isHanded, isRequest]
+    cases request with
+    | started | refused | failed => exact absurd served id
+    | ended => exact ⟨_, rfl, trivial⟩
+  | some its =>
+    obtain ⟨now, isNow, goes⟩ := h.goes stream its isHanded
+    have may := able its isHanded now isNow
+    rw [isNow]
+    cases now with
+    | started fields content =>
+      obtain ⟨r, begins, -⟩ := goes
+      dsimp only
+      rw [beginning_iff.2 begins]
+      exact ⟨_, rfl, trivial⟩
+    | ended => exact ⟨_, rfl, trivial⟩
+    | refused => exact absurd may id
+    | failed => exact absurd may id
 
 /-- A handed request that the server has begun to answer is complete by both. -/
 theorem ClientSide.Handed.answered {now seen : ClientSide Table}
@@ -687,6 +671,7 @@ theorem ClientSide.Handed.answered {now seen : ClientSide Table}
           if stream ∈ streams then (now.completed limits).requests stream
           else now.requests stream } seen where
   same := h.same
+  early := h.early
   others stream isNone := by
     dsimp only
     split
@@ -717,44 +702,5 @@ theorem ClientSide.Handed.answered {now seen : ClientSide Table}
         exact ⟨_, rfl, isMethod⟩
       | _ => exact ⟨_, rfl, goes⟩
     · exact ⟨_, isRequest, goes⟩
-
-/-- What a frame of the server does by the view of the server, it does to the history. The parts
-that it shows become the events that `partEvents` says: a part is early if the request of its stream
-was not complete when the response began. -/
-theorem Uploading.sendRaw_handed (unique : hpack.Unique) {uploading : Uploading hpack.Table}
-    {seen : Reading hpack.Table} (h : uploading.reading.Handed limits handed seen)
-    (connection : Conn) {raw : RawFrame} {octets : Bytes} (able : uploading.Able handed raw)
-    (clean : (H2.sendRaw hpack seen raw octets).1.junk = false) :
-    (uploading.sendRaw limits hpack connection raw octets).1.reading.Handed limits handed
-        (H2.sendRaw hpack seen raw octets).1 ∧
-      (uploading.sendRaw limits hpack connection raw octets).1.early =
-        (partEvents connection uploading.reading.state.client uploading.early
-          (H2.sendRaw hpack seen raw octets).2).1 ∧
-      (uploading.sendRaw limits hpack connection raw octets).2 =
-        (partEvents connection uploading.reading.state.client uploading.early
-          (H2.sendRaw hpack seen raw octets).2).2 := by
-  obtain ⟨now, early⟩ := uploading
-  obtain ⟨client, isClient⟩ : ∃ client, seen.state.client = client := ⟨_, rfl⟩
-  obtain ⟨same, isHanded⟩ := h
-  rw [isClient] at same isHanded
-  dsimp only at same isHanded ⊢
-  have sends := isHanded.sendRaw_completed (reading := now) unique able (by rw [← same]; exact clean)
-  rw [← same] at sends
-  obtain ⟨completed, sameClient, answers⟩ := sends
-  unfold Uploading.sendRaw
-  dsimp only
-  rw [completed]
-  dsimp only
-  refine ⟨⟨?_, ?_⟩, rfl, by rw [clean]; exact List.append_nil _⟩
-  · rw [sameClient]
-    generalize H2.sendRaw hpack seen raw octets = result at sameClient
-    rw [← sameClient]
-  · rw [sameClient]
-    refine isHanded.answered _ fun stream isPart => ?_
-    obtain ⟨⟨other, part⟩, mem, isStream⟩ := List.mem_map.1 isPart
-    cases isStream
-    obtain ⟨_, answers⟩ := answers _ part mem
-    obtain ⟨request, isRequest, arrived, -⟩ := answers.arrived
-    exact ⟨request, isRequest, arrived⟩
 
 end Wandler.H2

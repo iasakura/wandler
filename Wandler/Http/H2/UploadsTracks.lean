@@ -436,26 +436,29 @@ theorem Uploading.Begun.answered {uploading : Uploading hpack.Table} (old : uplo
       { uploading.reading.state with
         client := uploading.reading.state.client.answering limits (parts.map (·.1)) }
       piece server parts := by
-  refine sends.with_requests
-    (requests := (uploading.reading.state.client.answering limits (parts.map (·.1))).requests)
-    fun stream method responds shows answers => ⟨answers.opened, ?_, answers.heard⟩
-  have same : (uploading.reading.state.client.answering limits (parts.map (·.1))).requests
-      stream = (uploading.reading.state.client.completed limits).requests stream := by
+  have same : ∀ stream, (stream ∈ parts.map (·.1) ∨
+        uploading.reading.state.server.responses stream ≠ .none) →
+      (uploading.reading.state.client.answering limits (parts.map (·.1))).requests stream =
+        (uploading.reading.state.client.completed limits).requests stream := by
+    intro stream over
     unfold ClientSide.answering
     dsimp only
     split
     · rfl
     · next notMem =>
-      have begun : uploading.reading.state.server.responses stream ≠ .none := by
-        refine shows.resolve_left fun one => ?_
-        obtain ⟨its, _, isIts, _, all, -⟩ := sends.parts_of one
-        cases isIts.symm.trans responds
-        obtain ⟨part, more, rfl⟩ := List.exists_cons_of_ne_nil one
-        exact notMem (List.mem_map.2 ⟨part, List.mem_cons_self, all part List.mem_cons_self⟩)
-      obtain ⟨request, isRequest, arrived⟩ := old stream begun
+      obtain ⟨request, isRequest, arrived⟩ := old stream (over.resolve_left notMem)
       rw [isRequest, ClientSide.completed_arrived isRequest arrived]
+  refine sends.with_requests
+    (requests := (uploading.reading.state.client.answering limits (parts.map (·.1))).requests)
+    (fun stream method responds shows answers => ⟨answers.opened, ?_, answers.heard⟩)
+    fun stream isEnded blameless => blameless.imp id fun ⟨request, isRequest, served⟩ =>
+      ⟨request, (same stream (.inr (by rw [isEnded]; exact nofun))).trans isRequest, served⟩
   obtain ⟨request, isRequest, rest⟩ := answers.arrived
-  exact ⟨request, same.trans isRequest, rest⟩
+  refine ⟨request, (same stream (shows.imp (fun one => ?_) id)).trans isRequest, rest⟩
+  obtain ⟨its, _, isIts, _, all, -⟩ := sends.parts_of one
+  cases isIts.symm.trans responds
+  obtain ⟨part, more, rfl⟩ := List.exists_cons_of_ne_nil one
+  exact List.mem_map.2 ⟨part, List.mem_cons_self, all part List.mem_cons_self⟩
 
 /-- What a piece of the server does, if it may send the piece by the requests that are arriving, taken
 for complete. The responses to complete requests keep the history well-formed. -/

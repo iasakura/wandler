@@ -206,7 +206,8 @@ theorem examples_docssnap_initialize' (table : GoString → IProp GF)
   iframe Hown
   iintro Hown
   wp_auto
-  wp_apply snapkv.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hsnapkv⟩
+  wp_apply snapkv.wp_initialize' _ Hinit.2.2.2.1 $$ Hown as ⟨Hown, #Hsnapkv⟩
+  wp_apply input.wp_initialize' _ Hinit.2.2.1 $$ Hown as ⟨Hown, #Hinput⟩
   wp_apply wandler.wp_initialize' _ Hinit.2.1 $$ Hown as ⟨Hown, #Hwandler⟩
   iframe Hown
   is_pkg_init_finish
@@ -237,6 +238,8 @@ def table (package : GoString) : IProp GF :=
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.docssnap
   else if package = pkg_id.github_com.iasakura.wandler then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler
+  else if package = pkg_id.github_com.iasakura.wandler.input then
+    isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.input
   else if package = pkg_id.github_com.iasakura.wandler.tcp then
     isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.tcp
   else if package = pkg_id.github_com.iasakura.wandler.hpack then
@@ -264,6 +267,7 @@ theorem table_ok :
   have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.examples.docssnap = isPkgInit _ :=
     rfl
   have h3 : table (GF := GF) pkg_id.github_com.iasakura.wandler = isPkgInit _ := rfl
+  have hinput : table (GF := GF) pkg_id.github_com.iasakura.wandler.input = isPkgInit _ := rfl
   have h4 : table (GF := GF) pkg_id.github_com.iasakura.wandler.tcp = isPkgInit _ := rfl
   have hpack : table (GF := GF) pkg_id.github_com.iasakura.wandler.hpack = isPkgInit _ := rfl
   have h2 : table (GF := GF) pkg_id.github_com.iasakura.wandler.h2 = isPkgInit _ := rfl

@@ -29,8 +29,8 @@ theorem Serial.Agrees.setRequest {state : State Table} {serial : Serial Table}
   have was := agrees.at isAt
   exact agrees.update isAt rfl { agrees.toAgreesWithout with } rfl
     ⟨Nat.le_refl _, fun other ne => ite_eq_right ne, fun _ _ => Nat.le_refl _, fun _ => Nat.le_refl _,
-      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id⟩
-    ⟨was.opened, was.credit, was.sent, was.granted, right⟩
+      fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => id, fun _ isEarly => isEarly⟩
+    ⟨was.opened, was.credit, was.sent, was.granted, right, was.early⟩
 
 /-- A handler gets a request whose body arrives. -/
 theorem Serial.Agrees.handArriving {state : State Table} {serial : Serial Table}
@@ -76,7 +76,8 @@ theorem Serial.Agrees.sendStreamWindowPart {hpack : Compression} {state : State 
   · refine agrees.update isAt rfl ?_ rfl
       (elsewhere_server (fun _ _ => rfl) (fun _ _ => rfl) (fun _ _ => id)
         fun other ne => by simp [ne])
-      ⟨right.opened, right.credit, right.sent, by simp only [↓reduceIte]; omega, right.progress⟩
+      ⟨right.opened, right.credit, right.sent, by simp only [↓reduceIte]; omega, right.progress,
+        right.early⟩
     exact
       { agrees.toAgreesWithout with
         ungranted := fun other (above : serial.last < other) => by

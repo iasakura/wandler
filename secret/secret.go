@@ -9,12 +9,17 @@
 //
 // A try costs CPU time on purpose, some tens of milliseconds to a few hundred. So many logins at once would
 // keep a server from doing anything else. At most half of the CPUs that the program may use (GOMAXPROCS), and one
-// at least, work in Fits at a time. Other calls wait.
+// at least, work in Fits and Hash at a time. Other calls wait.
 //
 // It is trusted. Proofs use the model in Wandler/Secret/Impl.lean instead of this code, so this code must do nothing
-// the model does not allow: Fits is a function of its two arguments, and Digest one of its argument. Nothing more is known
-// of them. So no theorem says that Fits is true for the right password and false for the others, nor that two tokens
-// have two digests.
+// the model does not allow:
+//
+//   - Fits is a function of its two arguments, and Digest one of its argument.
+//   - Hash returns a text that its argument fits. It may be another one each time.
+//   - NewToken returns 26 letters and digits. They may be the same as another time.
+//
+// Nothing more is known of them. So no theorem says that Fits is false for the wrong passwords, that two tokens have two
+// digests, or that nobody guesses a token.
 package secret
 
 import (
@@ -37,7 +42,7 @@ const (
 	sumSize   = 32
 )
 
-// slots has one element for each call of Fits that is at work.
+// slots has one element for each call of Fits or Hash that is at work.
 var slots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
 
 // Digest returns the SHA-256 of token in hexadecimal. A program keeps it instead of a token that it has made at random.
@@ -48,10 +53,18 @@ func Digest(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// NewToken returns a text that nobody can guess, for a session or something else that whoever has the text may use. It
+// has 26 characters, A to Z and 2 to 7, and 130 random bits.
+func NewToken() string {
+	return rand.Text()
+}
+
 // Hash returns a text for password, which Fits accepts with password. It is another one each time.
 func Hash(password string) string {
 	salt := make([]byte, saltSize)
 	rand.Read(salt)
+	slots <- struct{}{}
+	defer func() { <-slots }()
 	return hashWith(password, salt, rounds)
 }
 
