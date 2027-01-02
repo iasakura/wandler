@@ -256,6 +256,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `cmd/shopv1/` | the first version of `cmd/shop`, kept as an example of an update: both versions may run together |
 | `docs/writing-an-app.md` | how to write and prove a new application, step by step |
 | `docs/operations.md` | how to run a service so that the assumptions of its theorems hold |
+| `docs/trusted.md` | what the theorems trust, and which tests look for errors in it |
 | `cmd/provider/` | a stand-in for the payment provider of `cmd/shop`, for tests and demonstrations: a server with the HTTP API that `Provider` in `examples/shop/provider.go` describes |
 | `internal/shopload/`, `internal/plainshop/` | a program that measures how fast `cmd/shop` answers, and the same shop with `net/http` and pgx, to compare with |
 | `cmd/balance/` | sends orders to several servers of `cmd/shop` as a load balancer does, and counts those without a response |
@@ -594,6 +595,12 @@ Times are those of the server's clock (`clock/`). One theorem relates them to re
 of `cmd/shop`, and says what it assumes of the clocks (`no_order_after_lifetime`). The
 model of the operating system's monotonic clock says that it never goes back while the program runs,
 not that it advances. Linux's stops while the computer sleeps, so what expires then lives longer.
+
+[docs/trusted.md](docs/trusted.md) has a table of all that is trusted, with the tests that look for errors in
+it. The theorems also have hypotheses about the meaning of Go, such as `[go.Semantics]`. No proof shows that these do
+not contradict each other, and `Tools/Audit.lean`, which looks at axioms, does not see them. The model of Go
+is for linux/amd64. Programs with the database in memory, which is what they have without `-driver`,
+lose it when they end, so the theorems about crashes and about several nodes are not about them.
 
 Trusted: Lean, goose and Perennial's model of Go, the Go toolchain, that the Go code in `tcp/` does
 nothing that `Wandler/Net/Impl.lean` does not allow, where what `tcp.Wait` has read ahead counts as

@@ -79,14 +79,15 @@ func (e withState) Error() string    { return "SQLSTATE " + string(e) }
 func (e withState) SQLState() string { return string(e) }
 
 func TestBeforeCommit(t *testing.T) {
-	for _, err := range []error{driver.ErrBadConn, withState("40P01"), withState("42P01"), withState("55P03"),
+	for _, err := range []error{driver.ErrBadConn, withState("40P01"), withState("42P01"),
 		withState("25006"), fmt.Errorf("wrapped: %w", withState("23505"))} {
 		if !beforeCommit(err) {
 			t.Errorf("%v may be after the COMMIT", err)
 		}
 	}
 	for _, err := range []error{errors.New("connection reset"), withState("57014"), withState("57P01"),
-		withState("53200"), withState("08006"), withState("XX000"), withState("")} {
+		withState("53200"), withState("08006"), withState("XX000"), withState("25P04"), withState("40003"),
+		withState("55P03"), withState("")} {
 		if beforeCommit(err) {
 			t.Errorf("%v is before the COMMIT", err)
 		}
