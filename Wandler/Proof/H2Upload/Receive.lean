@@ -112,7 +112,7 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
   have isMaxBody : config.words.body = uint.nat pv.maxBody' := by rw [same.maxBody]; rfl
   have arrivedFits := right.fits
   have dataFits : data.length ≤ H2.dataLength data padding := Nat.le_add_right _ _
-  unfold H2.Frame.toGo firstWindow
+  unfold H2.Frame.toGo
   dsimp only
   wp_auto
   wp_apply wp_string_len as -
@@ -143,10 +143,12 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
   obtain ⟨client, receives, after⟩ := granted.content (limits := config.words)
     (serial := { serial.keep (front ++
         { kept with progress := .receiving e.fields arrived } :: back) with
-      consumed := (uint.nat consumed : Int) - H2.dataLength data padding })
+      consumed := (uint.nat consumed : Int) - (2 ^ 30 - 65535) - H2.dataLength data padding })
     (by exact started) rfl rfl endStream data padding
   have streamRead := keeps.consumed
-  have isRead : uint.nat (v.consumed' + length) ≤ kept.consumed + H2.dataLength data padding := by
+  have atMost := widened_le v.large'
+  have isRead : (uint.nat (v.consumed' + length) : Int) ≤
+      kept.consumed + H2.dataLength data padding + widened v.large' := by
     word
   have keeps' (progress : H2.Progress) (notRefusing : ¬ refusing progress) :
       KeepsStream { v with
@@ -186,7 +188,9 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
       ∀ request ∈ H2.without heard kept.stream,
         request ∈ arrival.toList ++ H2.without heard kept.stream :=
     fun _ _ mem => List.mem_append_right _ mem
-  by_cases over : 65535 < uint.nat (v.consumed' + length)
+  wp_apply wp_h2Conn_windowOf $$ [$Hp $Hst] as %window ⟨%isWindow, Hp, Hst⟩
+  replace isWindow := isWindow same'.largeWindow
+  by_cases over : uint.nat window < uint.nat (v.consumed' + length)
   · rw [decide_true_of (by word)]
     wp_auto
     icases reads _ _ rfl rfl $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, -⟩
@@ -336,7 +340,10 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
         consumed := kept.consumed + H2.dataLength data padding
         progress := .handling (e.standIn at')
         early := H2.dataEarly config.words arrived endStream data } :=
-    { keeps with consumed := isRead, consumedSmall := fun _ => Nat.not_lt.1 over, early := nofun }
+    { keeps with
+      consumed := isRead
+      consumedSmall := fun _ => Nat.le_trans (Nat.not_lt.1 over) isWindow
+      early := nofun }
   cases endStream with
   | true =>
     wp_auto
@@ -440,20 +447,26 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
         early := H2.dataEarly config.words arrived false data }) rfl isStream
       (right.opens.begins (arrived ++ data)) $$ [$Hserial $Hentry $Hhalf']
     wp_apply wp_h2Link_giveBack config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c R
-      total mu l s conn p reader jobs ended st at' longest
-      { v with ended' := false, consumed' := v.consumed' + length } _ (content ++ data)
+      total mu l s conn p reader jobs ended st at' longest _ (content ++ data)
       { kept with
         consumed := kept.consumed + H2.dataLength data padding
         progress := .handling (e.standIn at')
-        early := H2.dataEarly config.words arrived false data } active isActive pv.streams' none rest
+        early := H2.dataEarly config.words arrived false data } trivial pv.streams' none rest
           _ front back
-      $$ [$Hinv $Hlink $Hserial $Hst Hturn $Hbody $Hcontent] as %ok ⟨Hbody, Hcontent, Hafter⟩
-    · unfold ownProgress
-      dsimp only
-      iframe Hturn
-      isplitr
-      · ipureintro; exact ⟨isActive, unsent, by simp, noRest⟩
-      · iexists share; iexact Hhanded
+      $$ [$Hinv $Hlink $Hserial Hst Hturn Hothers $Hbody $Hcontent] as %ok ⟨Hbody, Hcontent, Hafter⟩
+    · isplitl [Hst Hturn]
+      · iapply ownKept_intro config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c active
+        iframe Hst
+        unfold ownProgress
+        dsimp only
+        iframe Hturn
+        isplitr
+        · ipureintro; exact ⟨isActive, unsent, by simp, noRest⟩
+        · iexists share; iexact Hhanded
+      · iapply ownOthers_mono config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c
+          (fun message mem =>
+            List.mem_cons_of_mem _ (H2.mem_without.2 ⟨mem, (H2.mem_without.1 mem).2⟩))
+        iexact Hothers
     iapply HΦ $$ %ok
     isplitl [Hbody Hcontent Hcap Hhalf Hgot]
     · iapply ownBody_arriving config.words C γ (tcpConn GF c) (at' := at') (e := e)
@@ -470,13 +483,10 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
     | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
     | true =>
       simp only [↓reduceIte]
-      icases Hafter with ⟨%after, Hserial, Hst⟩
+      icases Hafter with ⟨%after, Hserial, Hst, Hothers⟩
       iapply ownServed_put config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p st
         rest pv.streams' _ front back after
-      iframe Hserial Hst
-      iapply ownOthers_mono config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c (fun message mem =>
-        List.mem_cons_of_mem _ (H2.mem_without.2 ⟨mem, (H2.mem_without.1 mem).2⟩))
-      iexact Hothers
+      iframe Hserial Hst Hothers
 
 /-- What the trailers `trailer` make of a request of which `arrived` has arrived: the server refuses
   it, or

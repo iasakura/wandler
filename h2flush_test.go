@@ -71,7 +71,7 @@ func pingFrame() string { return h2.Encode(h2.Frame{Type: h2.PingFrame, Data: "1
 func TestHTTP2Flush(t *testing.T) {
 	h := newParts()
 	p := dialH2(t, serveAllWith(t, h.handle, wandler.Config{}), settings, headers(1, true, "GET", "/parts"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	h.next <- "" // the head alone
 	h.expect(t, true)
 	p.expect("head 1 200")
@@ -101,7 +101,7 @@ func TestHTTP2FlushRest(t *testing.T) {
 		w.Write("two")
 	}, wandler.Config{})
 	p := dialH2(t, addr, settings, headers(1, true, "GET", "/"), headers(3, true, "HEAD", "/"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	got := []string{p.next(), p.next(), p.next(), p.next()}
 	all := strings.Join(got, ", ")
 	// a HEAD request is answered when the handler returns
@@ -116,7 +116,7 @@ func TestHTTP2FlushWindow(t *testing.T) {
 	h := newParts()
 	p := dialH2(t, serveAllWith(t, h.handle, wandler.Config{}), setting(4, 3),
 		headers(1, true, "GET", "/parts"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	h.next <- "abcdefgh"
 	p.expect("head 1 200", `data 1 "abc"`)
 	h.waits(t)
@@ -143,7 +143,7 @@ func TestHTTP2FlushReset(t *testing.T) {
 	h := newParts()
 	p := dialH2(t, serveAllWith(t, h.handle, wandler.Config{}), setting(4, 3),
 		headers(1, true, "GET", "/parts"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	h.next <- "abcd"
 	p.expect("head 1 200", `data 1 "abc"`)
 	h.waits(t)
@@ -161,7 +161,7 @@ func TestHTTP2FlushGone(t *testing.T) {
 	h := newParts()
 	p := dialH2(t, serveAllWith(t, h.handle, wandler.Config{}), setting(4, 3),
 		headers(1, true, "GET", "/parts"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	h.next <- "abcd"
 	p.expect("head 1 200", `data 1 "abc"`)
 	h.waits(t)
@@ -187,7 +187,7 @@ func TestHTTP2FlushStop(t *testing.T) {
 		close(returned)
 	}()
 	p := dialH2(t, l.Addr().String(), setting(4, 3), headers(1, true, "GET", "/parts"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	h.next <- "abcd"
 	p.expect("head 1 200", `data 1 "abc"`)
 	tcp.CloseListener(number)
@@ -208,7 +208,7 @@ func TestHTTP2FlushStalled(t *testing.T) {
 	h := newParts()
 	p := dialH2(t, serveAllWith(t, h.handle, wandler.Config{}), setting(4, 0),
 		headers(1, true, "GET", "/parts"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	h.next <- "abcdef"
 	p.expect("head 1 200")
 	for _, part := range []string{"a", "b", "c", "d", "e"} {
@@ -244,7 +244,7 @@ func TestHTTP2FlushThenPanic(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	h := newParts()
 	p := dialH2(t, serveAllWith(t, h.handle, wandler.Config{}), settings, headers(1, true, "GET", "/parts"))
-	p.expect(hello, "settings ack")
+	p.expect(hello, grown, "settings ack")
 	h.next <- "part"
 	h.expect(t, true)
 	p.expect("head 1 200", `data 1 "part"`)

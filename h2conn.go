@@ -25,6 +25,11 @@ import (
 // (advance), and another one is large only when the handler of one of them has returned. So a
 // connection keeps at most maxBody octets for each of these requests, and firstWindow for each of the
 // others.
+//
+// The windows of the streams limit what the server keeps, and the window of the connection does not: the server
+// reads all that arrives, and gives the client its octets back at once (consume), whatever the handlers do.
+// So the connection begins with a window of connWindow octets, and a request does not wait for another one
+// because of it. The window of a large request has largeWindow octets.
 
 // maxStreams is how many streams a client may have open at a time. The server announces it as
 // SETTINGS_MAX_CONCURRENT_STREAMS, and resets a stream that is one too many.
@@ -36,12 +41,21 @@ const maxDiscarding uint64 = 100
 // maxWindow is the largest size of a flow-control window (section 6.9.1).
 const maxWindow uint64 = 1<<31 - 1
 
-// firstWindow is the size of the windows of a new connection and of a new stream (section 6.9.2).
+// firstWindow is the size of the windows of a new connection and of a new stream (section 6.9.2). The server
+// does not announce another one with SETTINGS_INITIAL_WINDOW_SIZE, which the client would hear of only after it
+// may have sent content. It makes windows larger with WINDOW_UPDATE.
 const firstWindow uint64 = 65535
 
 // grantAfter is how many octets of content the server reads before it lets the client send as many
-// more, on the connection and on the stream of a large request.
+// more on the stream of a large request.
 const grantAfter uint64 = 32768
+
+// connWindow is how large the server makes the window of the connection, as soon as it has sent its settings.
+const connWindow uint64 = 1 << 30
+
+// refillAfter is how many octets of content the server reads before it lets the client send as many more on the
+// connection.
+const refillAfter uint64 = 1 << 20
 
 // noDeadline stands for no limit: package tcp makes over a century of it.
 const noDeadline uint64 = 1 << 32
@@ -82,7 +96,7 @@ type h2Stream struct {
 	// The request that a handler is answering, while progress is handling.
 	job *h2Job
 	// large says that the server has let the client send more of the content of the request than
-	// firstWindow octets.
+	// firstWindow octets. The window of the stream has largeWindow octets then.
 	large bool
 	// malformed says that the request is malformed, and the response a 400.
 	malformed bool
@@ -134,6 +148,7 @@ type h2Conn struct {
 	maxHead        uint64
 	maxBody        uint64
 	maxLarge       uint64 // how many requests may be large at the same time (advance)
+	largeWindow    uint64 // the window of a large request, from firstWindow to maxWindow
 	requestSeconds uint64
 	decoder        *hpack.Decoder
 	dates          *dateCache
@@ -174,6 +189,7 @@ func (s *server) serveHTTP2(c *conn, h Handler, uploads UploadHandler, config Co
 		maxHead:        config.MaxHead,
 		maxBody:        config.MaxBody,
 		maxLarge:       config.MaxLarge,
+		largeWindow:    windowWithin(config.MaxWindow),
 		requestSeconds: config.RequestSeconds,
 		decoder:        hpack.NewDecoder(),
 		dates:          &dateCache{},
@@ -187,6 +203,9 @@ func (s *server) serveHTTP2(c *conn, h Handler, uploads UploadHandler, config Co
 		Type:     h2.SettingsFrame,
 		Settings: []h2.Setting{{ID: 0x03, Value: maxStreams}},
 	})) {
+		return
+	}
+	if !p.grant(0, connWindow-firstWindow) {
 		return
 	}
 	reader := h2.NewReader(config.MaxHead)
@@ -212,6 +231,17 @@ func (s *server) serveHTTP2(c *conn, h Handler, uploads UploadHandler, config Co
 	}
 	l.mu.Unlock()
 	log.endAll()
+}
+
+// windowWithin returns size, or the size next to it that a window of a stream may have.
+func windowWithin(size uint64) uint64 {
+	if size < firstWindow {
+		return firstWindow
+	}
+	if size > maxWindow {
+		return maxWindow
+	}
+	return size
 }
 
 // frames reads the frames of the client and does what they demand, until the server reads no more of
@@ -497,10 +527,26 @@ func (p *h2Conn) due() *h2Stream {
 // more lets the client send as many octets more of the request of st as the server has read since it
 // last did. The request is large from here on.
 func (p *h2Conn) more(st *h2Stream) bool {
-	octets := st.consumed
+	octets := st.consumed + p.enlarge(st)
 	st.consumed = 0
-	st.large = true
 	return p.grant(st.id, octets)
+}
+
+// enlarge makes the request of st large, and returns by how many octets its window has to grow for that.
+func (p *h2Conn) enlarge(st *h2Stream) uint64 {
+	if st.large {
+		return 0
+	}
+	st.large = true
+	return p.largeWindow - firstWindow
+}
+
+// windowOf returns the size of the window of st.
+func (p *h2Conn) windowOf(st *h2Stream) uint64 {
+	if st.large {
+		return p.largeWindow
+	}
+	return firstWindow
 }
 
 // goOn is advance when st has the oldest request that the client can send more of: that request has
@@ -768,9 +814,8 @@ func (p *h2Conn) receiveData(f h2.Frame, l *h2Link, h Handler) bool {
 		return p.ignore(st, f.EndStream)
 	}
 	st.ended = f.EndStream
-	// advance has not let the client send more on this stream, unless it is the large one.
 	st.consumed = st.consumed + length
-	if st.consumed > firstWindow {
+	if st.consumed > p.windowOf(st) {
 		return p.reset(st, h2.FlowControlError)
 	}
 	if uint64(len(f.Data)) > p.maxBody-uint64(len(st.content)) {
@@ -787,7 +832,7 @@ func (p *h2Conn) receiveData(f h2.Frame, l *h2Link, h Handler) bool {
 // lets the client send as many again.
 func (p *h2Conn) consume(length uint64) bool {
 	p.consumed = p.consumed + length
-	if p.consumed < grantAfter {
+	if p.consumed < refillAfter {
 		return true
 	}
 	octets := p.consumed

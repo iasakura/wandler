@@ -195,7 +195,7 @@ theorem wp_h2Conn_answer_arrived (R : Qp → IProp GF) [Fractional R] (q : Qp) (
     (octets : Bytes) (heard : List (Nat × Except Refusal Wandler.Request))
     (front back : List H2.Kept) (fields : List Wandler.Field) (content : Bytes)
     (isArrived : kept.progress = .arrived (H2.readRequest config.words fields content))
-    (unsent : kept.sent = 0) (few : uint.nat v.consumed' ≤ 65535)
+    (unsent : kept.sent = 0) (few : uint.nat v.consumed' ≤ 65535 + widened v.large')
     (notLong : Hpack.listSize fields ≤ config.words.head) (ended : v.ended' = true) :
     {{ W.inv ∗ isHandle R C W.parts c h l ∗
         structFieldRef h2Link go!"jobs" l ↦□ jobs ∗
@@ -241,11 +241,11 @@ theorem wp_h2Conn_consume (p : Loc) (pv : h2Conn) (streams : GoSlice) (length : 
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"consume")) (Val #length))
     {{ (ok : Bool), RET #ok;
         if ok then ∃ (consumed : w64) (server : H2.ServerSide H2.hpack.Table),
-          ⌜{ serial with consumed := (uint.nat consumed : Int) - read }.Agrees
+          ⌜{ serial with consumed := (uint.nat consumed : Int) - (2 ^ 30 - 65535) - read }.Agrees
               { seen.state with server } ∧ W.Clear (seen.withServer server) heard stream ∧
             Keeps config c { pv with consumed' := consumed } streams
               (H2.Serial.reads
-                { serial with consumed := (uint.nat consumed : Int) - read }
+                { serial with consumed := (uint.nat consumed : Int) - (2 ^ 30 - 65535) - read }
                 read)⌝ ∗
           p ↦ { pv with consumed' := consumed } ∗
           W.own (tcpConn GF c) (seen.withServer server) octets heard
@@ -253,21 +253,21 @@ theorem wp_h2Conn_consume (p : Loc) (pv : h2Conn) (streams : GoSlice) (length : 
   wp_start as ⟨#Hinv, Hc, Hp⟩
   have isConsumed := same.consumed
   have consumedSmall := same.consumedSmall
-  unfold grantAfter
+  unfold refillAfter
   wp_auto
-  have keeps (consumed : w64) (small : uint.nat consumed < 32768) :
+  have keeps (consumed : w64) (small : uint.nat consumed < 2 ^ 20) :
       Keeps config c { pv with consumed' := consumed } streams
-        (H2.Serial.reads { serial with consumed := (uint.nat consumed : Int) - read }
+        (H2.Serial.reads { serial with consumed := (uint.nat consumed : Int) - (2 ^ 30 - 65535) - read }
           read) :=
     { same with
       consumed := by dsimp only [H2.Serial.reads]; omega
       consumedSmall := small }
-  by_cases more : 32768 ≤ uint.nat (pv.consumed' + length)
+  by_cases more : 2 ^ 20 ≤ uint.nat (pv.consumed' + length)
   · rw [decide_false_of (by word)]
     wp_auto
     obtain ⟨server, maySend, granted⟩ := agrees.sendWindow
-      (increment := uint.nat (pv.consumed' + length)) (ahead := read)
-      ⟨by omega, by word⟩ (by word) few
+      (increment := uint.nat (pv.consumed' + length)) (rest := 0 - (2 ^ 30 - 65535) - read)
+      ⟨by omega, by word⟩ (by word) (by omega)
     wp_apply wp_h2Conn_grant config C W c p (W64 0) _ (by decide) ⟨by omega, by word⟩ _
       (by exact same.number) seen octets heard server maySend $$ [$Hinv $Hc $Hp]
       as %ok ⟨Hp, Hc⟩
@@ -280,8 +280,6 @@ theorem wp_h2Conn_consume (p : Loc) (pv : h2Conn) (streams : GoSlice) (length : 
       iframe
       ipureintro
       refine ⟨?_, W.clearServer maySend clear, keeps _ (by decide)⟩
-      rw [show ((uint.nat (W64 0) : Nat) : Int) - read = -(read : Int) by
-        rw [show uint.nat (W64 0) = 0 by decide]; omega]
       exact granted
   · rw [decide_true_of (by word)]
     wp_auto
@@ -386,7 +384,7 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
     wp_auto
     obtain ⟨client, arrived, receives, after⟩ := agrees.contentElsewhere (limits := config.words)
       (serial := { serial with
-        consumed := (uint.nat consumed : Int) - H2.dataLength data padding })
+        consumed := (uint.nat consumed : Int) - (2 ^ 30 - 65535) - H2.dataLength data padding })
       (by exact started) opened absent endStream data padding
     obtain ⟨server', maySend, reset⟩ := after.sendResetElsewhere (code := 5) (by decide)
       (by decide) (by decide) opened absent
@@ -435,7 +433,7 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
     wp_auto
     obtain ⟨client, arrived, receives, after⟩ := agrees.pastContent (limits := config.words)
       (serial := { serial with
-        consumed := (uint.nat consumed : Int) - H2.dataLength data padding })
+        consumed := (uint.nat consumed : Int) - (2 ^ 30 - 65535) - H2.dataLength data padding })
       (by exact started) isAt past endStream data padding
     icases ownSerial_piece config C W c next receives same' after
       (fun _ is => by cases is; exact clear) rfl $$ [$Hc $Hp $Hdecoder $Hdates] with ⟨Hserial, -⟩
@@ -458,18 +456,17 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
   icases Hmessage with ⟨%right, Hfields, Hcontent, Hcap⟩
   obtain ⟨isProgress, isOpen, streamConsumed, unsent, headFits, bodyFits⟩ := right
   rw [decide_true_of isProgress]
-  unfold firstWindow
   wp_auto
   ihave %contentLength := ownSlice_len $$ Hcontent
   have isMaxBody : config.words.body = uint.nat pv.maxBody' := by rw [same.maxBody]; rfl
   obtain ⟨client, receives, after⟩ := agrees.content (limits := config.words)
       (serial := { serial with
-        consumed := (uint.nat consumed : Int) - H2.dataLength data padding })
+        consumed := (uint.nat consumed : Int) - (2 ^ 30 - 65535) - H2.dataLength data padding })
     (by exact started) isAt
     isReceiving endStream data padding
   have streamRead := keeps.consumed
-  have keeps' (progress : H2.Progress) (content' : GoSlice) (consumed' : w64) (read : Nat)
-      (isRead : uint.nat consumed' ≤ read) (notRefusing : ¬ refusing progress) :
+  have keeps' (progress : H2.Progress) (content' : GoSlice) (consumed' : w64) (read : Int)
+      (isRead : (uint.nat consumed' : Int) ≤ read + widened v.large') (notRefusing : ¬ refusing progress) :
       KeepsStream { v with ended' := endStream, content', consumed' }
         { kept with
           consumed := read, progress
@@ -482,9 +479,13 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
     unfold H2.withData
     repeat' split
     all_goals exact id
-  have isRead : uint.nat (v.consumed' + length) ≤ kept.consumed + H2.dataLength data padding := by
+  have small := widened_le v.large'
+  have isRead : (uint.nat (v.consumed' + length) : Int) ≤
+      kept.consumed + H2.dataLength data padding + widened v.large' := by
     word
-  by_cases over : 65535 < uint.nat (v.consumed' + length)
+  wp_apply wp_h2Conn_windowOf $$ [$Hp $Hst] as %window ⟨%isWindow, Hp, Hst⟩
+  replace isWindow := isWindow same'.largeWindow
+  by_cases over : uint.nat window < uint.nat (v.consumed' + length)
   · rw [decide_true_of (by word)]
     wp_auto
     icases ownSerial_piece config C W c next receives (same'.keep config c _) after
@@ -570,7 +571,7 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
       (keeps' (.arrived (H2.readRequest config.words fields (content ++ data)))
         content' (v.consumed' + length) _ isRead id)
       pv.streams' rest heard front back fields (content ++ data) rfl unsent
-      (Nat.not_lt.1 over) headFits rfl
+      (Nat.le_trans (Nat.not_lt.1 over) isWindow) headFits rfl
       $$ [$Hinv $Hhandler $Hjobs Hserial Hst Hfields Hcontent Hgiven $HR Hothers] as %ok Hafter
     · isplitl [Hserial]
       · iexact Hserial
@@ -606,7 +607,7 @@ theorem wp_h2Conn_receiveData (R : Qp → IProp GF) [Fractional R] (q : Qp) (h :
     dsimp only
     iframe
     ipureintro
-    exact ⟨isProgress, rfl, Nat.not_lt.1 over, unsent, headFits, Nat.not_lt.1 long⟩
+    exact ⟨isProgress, rfl, Nat.le_trans (Nat.not_lt.1 over) isWindow, unsent, headFits, Nat.not_lt.1 long⟩
 
 /-! ## HEADERS -/
 
@@ -699,7 +700,7 @@ theorem wp_h2Conn_open (R : Qp → IProp GF) [Fractional R] (q : Qp) (h : GoInte
         false, false⟩ :
         h2Stream)
       (H2.Kept.new stream progress (H2.opensEarly config.words endStream fields)) :=
-    ⟨rfl, small, rfl, rfl, Nat.le_refl _, fun _ => Nat.zero_le _, Nat.zero_le _, by show 0 < 2 ^ 63; decide,
+    ⟨rfl, small, rfl, rfl, (by decide : ((uint.nat (W64 0) : Nat) : Int) ≤ 0 + (widened false : Nat)), fun _ => Nat.zero_le _, Nat.zero_le _, by show 0 < 2 ^ 63; decide,
       fun answers => absurd answers notRefusing⟩
   have notRefusing : ¬ refusing (H2.opening config.words endStream fields) := by
     unfold H2.opening

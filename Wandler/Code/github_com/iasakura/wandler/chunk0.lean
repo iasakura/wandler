@@ -200,6 +200,9 @@ attribute [irreducible] ResponseWriter.ty
 @[reducible] noncomputable def defaultMaxLarge [GooseExts] [GoGlobalContext] : val :=
   #(W64 4)
 
+@[reducible] noncomputable def defaultMaxWindow [GooseExts] [GoGlobalContext] : val :=
+  #(W64 1048576)
+
 @[reducible] noncomputable def defaultRequestSeconds [GooseExts] [GoGlobalContext] : val :=
   #(W64 300)
 
@@ -220,6 +223,12 @@ attribute [irreducible] ResponseWriter.ty
 
 @[reducible] noncomputable def grantAfter [GooseExts] [GoGlobalContext] : val :=
   #(W64 32768)
+
+@[reducible] noncomputable def connWindow [GooseExts] [GoGlobalContext] : val :=
+  #(W64 1073741824)
+
+@[reducible] noncomputable def refillAfter [GooseExts] [GoGlobalContext] : val :=
+  #(W64 1048576)
 
 @[reducible] noncomputable def noDeadline [GooseExts] [GoGlobalContext] : val :=
   #(W64 4294967296)
@@ -386,6 +395,9 @@ noncomputable def daysInMonth [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def twoDigits [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.twoDigits"
+
+noncomputable def windowWithin [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.windowWithin"
 
 noncomputable def applySettings [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.applySettings"
@@ -841,11 +853,12 @@ structure Config [GooseExts] where
   MaxOverhead' : w64
   MaxConns' : w64
   MaxLarge' : w64
+  MaxWindow' : w64
   RequestSeconds' : w64
   Log' : GoFunc
 
 noncomputable instance Config.zero_val [GooseExts] : ZeroVal Config :=
-  ⟨Config.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨Config.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def Config.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"MaxHead" go.uint64),
@@ -853,6 +866,7 @@ noncomputable instance Config.zero_val [GooseExts] : ZeroVal Config :=
 (go.field_decl.FieldDecl go!"MaxOverhead" go.uint64),
 (go.field_decl.FieldDecl go!"MaxConns" go.uint64),
 (go.field_decl.FieldDecl go!"MaxLarge" go.uint64),
+(go.field_decl.FieldDecl go!"MaxWindow" go.uint64),
 (go.field_decl.FieldDecl go!"RequestSeconds" go.uint64),
 (go.field_decl.FieldDecl go!"Log" (go.GoType.FunctionType (go.signature.Signature [LogEntry.ty] false [])))]
 
@@ -1050,6 +1064,7 @@ structure h2Conn [GooseExts] where
   maxHead' : w64
   maxBody' : w64
   maxLarge' : w64
+  largeWindow' : w64
   requestSeconds' : w64
   decoder' : Loc
   dates' : Loc
@@ -1067,7 +1082,7 @@ structure h2Conn [GooseExts] where
   moved' : Loc
 
 noncomputable instance h2Conn.zero_val [GooseExts] : ZeroVal h2Conn :=
-  ⟨h2Conn.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨h2Conn.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def h2Conn.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"number" go.uint64),
@@ -1075,6 +1090,7 @@ noncomputable instance h2Conn.zero_val [GooseExts] : ZeroVal h2Conn :=
 (go.field_decl.FieldDecl go!"maxHead" go.uint64),
 (go.field_decl.FieldDecl go!"maxBody" go.uint64),
 (go.field_decl.FieldDecl go!"maxLarge" go.uint64),
+(go.field_decl.FieldDecl go!"largeWindow" go.uint64),
 (go.field_decl.FieldDecl go!"requestSeconds" go.uint64),
 (go.field_decl.FieldDecl go!"decoder" (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.hpack.Decoder.ty)),
 (go.field_decl.FieldDecl go!"dates" (go.GoType.PointerType dateCache.ty)),

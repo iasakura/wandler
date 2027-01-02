@@ -333,15 +333,15 @@ theorem wp_h2Conn_goOn (p st : Loc) (pv : h2Conn) (v : h2Stream) :
 
 /-- `larges` changes nothing. Which number it returns, the proofs do not need: it decides which
 requests the client may send more of, and the server may let the client send more of any. -/
-theorem wp_h2Conn_larges (p : Loc) (v : h2Conn) (all : List H2.Kept)
+theorem wp_h2Conn_larges_at (p : Loc) (v : h2Conn) (pointers : List Loc) (all : List H2.Kept)
     (heard : List (Nat × Except Refusal Wandler.Request)) :
-    {{ p ↦ v ∗ ownStreams config C W c heard v.streams' all }}
+    {{ p ↦ v ∗ v.streams' ↦* pointers ∗
+        [∗list] st;kept ∈ pointers;all, ownKept config C W c heard st kept }}
       (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"larges")) (Val #()))
-    {{ (n : w64), RET #n; p ↦ v ∗ ownStreams config C W c heard v.streams' all }} := by
-  wp_start as ⟨Hp, Hstreams⟩
+    {{ (n : w64), RET #n; p ↦ v ∗ v.streams' ↦* pointers ∗
+        [∗list] st;kept ∈ pointers;all, ownKept config C W c heard st kept }} := by
+  wp_start as ⟨Hp, Hs, Hall⟩
   unfold receiving handling
-  iunfold ownStreams at Hstreams
-  icases Hstreams with ⟨%pointers, Hs, Hcap, Hall⟩
   wp_auto
   ihave %Hlen := ownSlice_len $$ Hs
   ihave %Hsame := BigSepL2.bigSepL2_length $$ Hall
@@ -356,9 +356,6 @@ theorem wp_h2Conn_larges (p : Loc) (v : h2Conn) (all : List H2.Kept)
   · rw [loop_off (by word)]
     wp_auto
     iapply HΦ
-    iframe Hp
-    unfold ownStreams
-    iexists pointers
     iframe
   have below : i < pointers.length := by omega
   rw [loop_on (by word)]
@@ -403,7 +400,7 @@ theorem wp_h2Conn_larges (p : Loc) (v : h2Conn) (all : List H2.Kept)
   iintro %answer ⟨%isAnswer, %next, st, n, Hst⟩
   subst isAnswer
   wp_for_post
-  iframe Hp Hcap Hs HΦ
+  iframe Hp Hs HΦ
   isplitl [Hall Hst Hmessage]
   · iapply Hall
     unfold ownKept
@@ -415,6 +412,46 @@ theorem wp_h2Conn_larges (p : Loc) (v : h2Conn) (all : List H2.Kept)
   rw [show W64 (i : Int) + W64 1 = W64 ((i + 1 : Nat) : Int) by word]
   iframe
   ipureintro; omega
+
+theorem wp_h2Conn_larges (p : Loc) (v : h2Conn) (all : List H2.Kept)
+    (heard : List (Nat × Except Refusal Wandler.Request)) :
+    {{ p ↦ v ∗ ownStreams config C W c heard v.streams' all }}
+      (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"larges")) (Val #()))
+    {{ (n : w64), RET #n; p ↦ v ∗ ownStreams config C W c heard v.streams' all }} := by
+  iintro %Φ ⟨Hp, Hstreams⟩ HΦ
+  iunfold ownStreams at Hstreams
+  icases Hstreams with ⟨%pointers, Hs, Hcap, Hall⟩
+  wp_apply wp_h2Conn_larges_at config C W c p v pointers all heard $$ [$Hp $Hs $Hall] as %n ⟨Hp, Hs, Hall⟩
+  iapply HΦ
+  iframe Hp
+  unfold ownStreams
+  iexists pointers
+  iframe
+
+/-- `larges`, when the program is at the stream at `st`. -/
+theorem wp_h2Conn_larges_others (p st : Loc) (v : h2Conn) (front back : List H2.Kept) (kept : H2.Kept)
+    (heard : List (Nat × Except Refusal Wandler.Request)) :
+    {{ p ↦ v ∗ ownOthers config C W c heard v.streams' st front back ∗ ownKept config C W c heard st kept }}
+      (App (Val (p @!! go.GoType.PointerType h2Conn.ty @!! go!"larges")) (Val #()))
+    {{ (n : w64), RET #n; p ↦ v ∗ ownOthers config C W c heard v.streams' st front back ∗
+        ownKept config C W c heard st kept }} := by
+  iintro %Φ ⟨Hp, Hothers, Hst⟩ HΦ
+  iunfold ownOthers at Hothers
+  icases Hothers with ⟨%before, %after, Hs, Hcap, Hfront, Hback⟩
+  ihave %sameFront := BigSepL2.bigSepL2_length $$ Hfront
+  wp_apply wp_h2Conn_larges_at config C W c p v (before ++ st :: after) (front ++ kept :: back) heard
+    $$ [$Hp $Hs Hfront Hst Hback] as %n ⟨Hp, Hs, Hall⟩
+  · iapply (BigSepL2.bigSepL2_append (.inl sameFront)).2
+    iframe Hfront
+    iapply BigSepL2.bigSepL2_cons.2
+    iframe
+  icases (BigSepL2.bigSepL2_append (.inl sameFront)).1 $$ Hall with ⟨Hfront, Hall⟩
+  icases BigSepL2.bigSepL2_cons.1 $$ Hall with ⟨Hst, Hback⟩
+  iapply HΦ
+  iframe Hp Hst
+  unfold ownOthers
+  iexists before, after
+  iframe
 
 /-- `due` returns a stream whose request is arriving and of which the server has read at least
 `grantAfter` octets since it last let the client send more, if it returns one. Which of them, the
@@ -584,8 +621,12 @@ theorem wp_h2Conn_more (p st : Loc) (receiving : Option H2.Unfinished) (octets :
   have isId : uint.nat v.id' = kept.stream := by rw [keeps.id]; word
   have isConsumed := right.2.2.1
   have isStream := agrees.isStream (kept := kept) (by rw [isAll]; simp)
+  wp_apply wp_h2Conn_enlarge $$ [$Hp $Hst] as %more ⟨%isMore, Hp, Hst⟩
+  replace isMore := isMore same.largeWindow
+  have read := keeps.consumed
+  have isSum : uint.nat (v.consumed' + more) = uint.nat v.consumed' + uint.nat more := by word
   obtain ⟨server, maySend, granted⟩ := agrees.sendStreamWindow isAll
-    (increment := uint.nat v.consumed') ⟨by omega, by omega⟩ keeps.consumed
+    (increment := uint.nat (v.consumed' + more)) ⟨by omega, by omega⟩ (by omega)
   wp_apply wp_h2Conn_grant config C W c p _ _ (by rw [isId]; exact isStream.2)
     ⟨by omega, by omega⟩ _ (by exact same.number) seen octets heard server
     (by rw [isId]; exact maySend) $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
@@ -595,24 +636,30 @@ theorem wp_h2Conn_more (p st : Loc) (receiving : Option H2.Unfinished) (octets :
   | true =>
     simp only [↓reduceIte]
     iapply ownKeeping_put config C W c receiving p st octets pv.streams' heard front back
-      { kept with consumed := 0 }
+      { kept with consumed := kept.consumed - uint.nat (v.consumed' + more) }
     iframe Hothers
     isplitl [Hc Hp Hdecoder Hdates]
     · iapply ownSerial_intro config C W c (seen := seen.withServer server)
         (same.keep config c _) granted isReceiving rfl
       iframe
     iapply ownKept_intro config C W c (v := { v with consumed' := W64 0, large' := true })
-      (kept := { kept with consumed := 0 })
+      (kept := { kept with consumed := kept.consumed - uint.nat (v.consumed' + more) })
       { keeps with
-        consumed := (show uint.nat (W64 0) ≤ 0 by decide)
-        consumedSmall := fun _ => show uint.nat (W64 0) ≤ 65535 by decide }
+        consumed := by
+          dsimp only
+          rw [widened_true, show uint.nat (W64 0) = 0 by decide]
+          omega
+        consumedSmall := fun _ => by
+          dsimp only
+          rw [show uint.nat (W64 0) = 0 by decide]
+          omega }
     dsimp only
     rw [isArriving]
     unfold ownProgress
     dsimp only
     iframe
     ipureintro
-    exact ⟨right.1, right.2.1, by decide, right.2.2.2⟩
+    exact ⟨right.1, right.2.1, by rw [show uint.nat (W64 0) = 0 by decide]; omega, right.2.2.2⟩
 
 /-- `advance` keeps what the program has of the connection right. It is called between two frames of
 the client, and after a response, which may be in the middle of a field block of the client. -/

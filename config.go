@@ -31,6 +31,13 @@ type Config struct {
 	// bodies of other requests on the connection wait at the client after their first 65535 bytes. The
 	// default is 4.
 	MaxLarge uint64
+	// MaxWindow is how many bytes of the body of such a request the client can send before the server, or the
+	// handler that reads the body while it arrives (ServeAllUploads), has read any of them. The default is 1048576
+	// (1 MiB). A client sends at most this much while a packet goes to the server and back, so more is faster
+	// for clients that are far away. A handler that does not read makes the server keep as much. Less than
+	// 65535 stands for 65535, which is what the client can send of every request, and more than 2147483647 for
+	// that.
+	MaxWindow uint64
 	// RequestSeconds is how many seconds the server waits for a whole request, from the start of the
 	// connection or the end of the response before it. The default is 300. On a connection of HTTP/2,
 	// it is for the oldest request that is arriving, from when its header fields have arrived and it is
@@ -58,6 +65,7 @@ const (
 	defaultMaxOverhead    uint64 = 1048576
 	defaultMaxConns       uint64 = 1000
 	defaultMaxLarge       uint64 = 4
+	defaultMaxWindow      uint64 = 1048576
 	defaultRequestSeconds uint64 = 300
 )
 
@@ -69,6 +77,7 @@ func (config Config) withDefaults() Config {
 		MaxOverhead:    orDefault(config.MaxOverhead, defaultMaxOverhead),
 		MaxConns:       orDefault(config.MaxConns, defaultMaxConns),
 		MaxLarge:       orDefault(config.MaxLarge, defaultMaxLarge),
+		MaxWindow:      orDefault(config.MaxWindow, defaultMaxWindow),
 		RequestSeconds: orDefault(config.RequestSeconds, defaultRequestSeconds),
 		Log:            config.Log,
 	}

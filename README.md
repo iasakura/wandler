@@ -117,7 +117,7 @@ of these relations that Wandler supports.
 | `Flush` over HTTP/2: each part arrives while the handler runs, and other responses on the connection go on. A handler in `Flush` goes on with false if the client resets the stream, goes away, or lets nothing leave for more than a minute, and if the server stops (`h2flush_test.go`) | tested |
 | **A handler may read the body of a request while it arrives**, if the program calls `ServeUploads` (`upload.go`). It gets the request when the head has arrived, reads the body with `Upload.Read`, and may answer before it has read all. `ServeUploads` meets its specification (`ServeUploads.spec` in `Wandler/Spec/Uploads.lean`, `wp_ServeUploads`): for every application, it keeps an invariant about the history with the requests that are arriving (`UploadContract` and `uploadInv_good` in `Wandler/Framework/Uploads.lean`) and does not panic. What the handler has read when `Read` says that nothing more follows is the whole body of the request in the history; before, it is the beginning of what has arrived. `ServeUploads` is for HTTP/1.1, and nothing changes for programs that call `Serve` or `ServeAll` | proved |
 | **The same for clients that speak HTTP/1.1 or HTTP/2**, if the program calls `ServeAllUploads` (`versions.go`, `h2upload.go`). The handlers are the same, and are proved as for `ServeUploads`. `ServeAllUploads` meets its specification (`ServeAllUploads.spec` in `Wandler/Spec/UploadsAll.lean`, `wp_ServeAllUploads`): for every application whose contract does not use the order of HTTP/1.1, it keeps the invariant about the history of both versions with the requests that are arriving (`UploadAllContract` and `uploadInvAll_good` in `Wandler/Framework/UploadsAll.lean`) and does not panic, and when it returns, no handler is running | proved |
-| Over HTTP/2, a client can send 65,535 octets of a body before the handler reads, and then as much again as the handler has read. A handler that does not read makes only its own client wait, and only for this request (`h2upload_test.go`) | tested |
+| Over HTTP/2, a client can send 65,535 octets of a body before the handler reads. After that it can send `Config.MaxWindow` octets more than the handler has read, for `Config.MaxLarge` requests of a connection at the same time, and 65,535 more for the others. A handler that does not read makes only its own client wait, and only for this request (`h2upload_test.go`) | tested |
 | **`ServeAll` meets its specification** (`Wandler/Spec/ServeAll.lean`). It is `Serve` for clients that speak HTTP/1.1 or HTTP/2: for every application whose contract does not use the order of HTTP/1.1, it keeps the invariant about the history of both versions (`httpInvAll` in `Wandler/Framework/All.lean`) and does not panic (`wp_ServeAll`), and when it returns, no handler is running (`wp_ServeAll_returns`). On a connection of HTTP/2 it reads the frames, and starts a goroutine for each request, which calls the handler and sends the response: the handlers of a connection run at the same time, and share it under a lock (`h2conn.go`, `wp_serveHTTP2` in `Wandler/Proof/H2Conn.lean`, `linkInv` in `Wandler/Proof/H2Conn/Link.lean`) | proved |
 | Specifications of `WriteHeader`, `AddHeader`, `ValidHeader`, `Write` and `HandlerFunc`, and of `Match` and `Cookie`, for the proofs of handlers (`Wandler/Proof/Writer.lean`, `Wandler/Proof/Request.lean`) | proved |
 | Every target and every form has one reading or none (`Wandler/Http/Url.lean`), and whatever segments and parameters a client encodes, these are read (`read_encoded_target`, `read_encoded_form` in `Wandler/Http/UrlFacts.lean`) | proved |
@@ -471,13 +471,22 @@ each part that the handler waits for. `ServeUploads` is for clients that speak H
 `ServeAllUploads` is the same for clients that speak HTTP/1.1 or HTTP/2. Over HTTP/2 the server calls the
 handler on a goroutine of its own when the head of a request has arrived. The client can send 65,535 octets of a
 body before the handler has read any of it, and then as much again as the handler has read: a handler that does
-not read makes no other request of the connection wait, and the server keeps at most that much of each body. If
+not read makes no other request of the connection wait, and the server keeps at most that much of each body. When
+the handler has read 32,768 octets, the request is a large one, and the client can send `Config.MaxWindow` octets
+before the handler reads more, 1 MiB by default. At most `Config.MaxLarge` requests of a connection are large at
+the same time, until their handlers have returned, and the others go on with 65,535 octets. So with the defaults
+a connection keeps at most 4 bodies of 1 MiB and 96 of 64 KiB, about 10 MiB. If
 the handler answers before all of the body has arrived, the server sends the response, tells the client not to
 send the rest (`RST_STREAM` with `NO_ERROR`), and the connection goes on. If `Upload.Read` has returned false,
 nothing of what the handler has written is sent or given to `Config.Log`. A request that `Config.MaxBody` does
 not allow by its `Content-Length` gets no response over HTTP/2, but the server resets its stream; if it turns out
-later that the body is too long, the response is a 413. A client that is far away sends at most 65,535 octets for
-each round trip, so a large body takes longer than over HTTP/1.1.
+later that the body is too long, the response is a 413.
+
+A client sends at most one window for each round trip. With 1 MiB and a round trip of 10 ms, that is about 100 MB
+per second for a request. A larger `Config.MaxWindow` is faster for clients that are far away, and lets
+`MaxLarge` handlers that do not read make the server keep as much more. The window of the whole connection has
+1 GiB. It limits nothing: the server reads what arrives at once, whatever the handlers do, and lets the client
+send as much again. What the server keeps, the windows of the requests limit.
 
 An `UploadMux` (`uploadmux.go`) is a `Mux` for `ServeUploads`. A program says for each route whether its
 function reads the body while it arrives (`HandleUpload`) or gets the complete request, as with a `Mux`
@@ -493,7 +502,8 @@ called for several requests at the same time, also for those of one client, as w
 client may have 100 requests open at a time, and a request that it has reset counts until its handler
 has returned. Of the body of each request, it can send 65535 bytes, and more only of
 `Config.MaxLarge` of them at the same time, four by default: the first of which the server has read
-32768 bytes, which are then the large ones until their handlers have returned. So a connection keeps
+32768 bytes, which are then the large ones until their handlers have returned. Of these it can send
+`Config.MaxWindow` bytes before the server has read any of them. So a connection keeps
 at most 65535 bytes of each body, and `MaxLarge` bodies of the size of the limit. A client that sends
 more large bodies at a time than that sends the rest of the others later, and each of those waits for
 the handler of one before. A request whose body has at most 65535 bytes keeps nobody waiting once it

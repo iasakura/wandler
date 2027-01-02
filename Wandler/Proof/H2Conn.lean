@@ -611,6 +611,34 @@ theorem wp_h2Link_frames (R : Qp → IProp GF) [Fractional R] (total : Qp) (γs 
 
 /-! ## The connection -/
 
+omit names [HasExt tcpExt] in
+/-- `windowWithin` returns the size of a window that a stream may have. -/
+theorem wp_windowWithin (size : w64) :
+    {{ (True : IProp GF) }} (App (Val (@! windowWithin)) (Val #size))
+    {{ (window : w64), RET #window; ⌜65535 ≤ uint.nat window ∧ uint.nat window < 2 ^ 31⌝ }} := by
+  wp_start
+  unfold firstWindow maxWindow
+  wp_auto
+  by_cases less : uint.nat size < 65535
+  · rw [decide_true_of (by word)]
+    wp_auto
+    iapply HΦ
+    ipureintro
+    decide
+  rw [decide_false_of (by word)]
+  wp_auto
+  by_cases more : 2147483647 < uint.nat size
+  · rw [decide_true_of (by word)]
+    wp_auto
+    iapply HΦ
+    ipureintro
+    decide
+  rw [decide_false_of (by word)]
+  wp_auto
+  iapply HΦ
+  ipureintro
+  omega
+
 omit names in
 /-- `serveHTTP2` serves a connection on which the preface of the client has arrived, and after it
 `octets`, and on which nothing was sent. Each handler gets a part of the share `R q` while it runs,
@@ -639,6 +667,7 @@ theorem wp_serveHTTP2_with (R : Qp → IProp GF) [Fractional R] (γs : ServerNam
   wp_auto
   wp_apply wp_newH2Log $$ [$Hlog] as %log #Hrecord
   wp_apply wp_RemoteAddr as %addr -
+  wp_apply wp_windowWithin as %largeWindow %isLargeWindow
   wp_apply hpack.wp_NewDecoder as %decoder Hdecoder
   unfold noDeadline
   wp_apply wp_SetReadDeadline
@@ -661,28 +690,45 @@ theorem wp_serveHTTP2_with (R : Qp → IProp GF) [Fractional R] (γs : ServerNam
     H2.Serial.Agrees.start H2.hpack (streams := 100) (by decide)
   irename «$r0» => Hp
   generalize «$r0_ptr» = p at *
-  ihave Hdates : (ownDateCache «$v7_ptr» : IProp GF) $$ [«$v7»]
+  ihave Hdates : (ownDateCache «$v8_ptr» : IProp GF) $$ [«$v8»]
   · unfold ownDateCache
     iexists _, _
     iframe
     ipureintro; exact .inl rfl
-  have keeps (moved : Loc) : Keeps config c
+  have keeps (moved : Loc) (rest : Int) (wider : 0 ≤ rest + (2 ^ 30 - 65535)) : Keeps config c
       { number' := c, addr' := addr, maxHead' := config.MaxHead', maxBody' := config.MaxBody',
-        maxLarge' := config.MaxLarge',
-        requestSeconds' := config.RequestSeconds', decoder' := decoder, dates' := «$v7_ptr»,
+        maxLarge' := config.MaxLarge', largeWindow' := largeWindow,
+        requestSeconds' := config.RequestSeconds', decoder' := decoder, dates' := «$v8_ptr»,
         log' := log,
         stopping' := false, patient' := false, oldest' := 0, started' := false, last' := 0,
         window' := W64 65535, consumed' := 0, initial' := W64 65535, maxFrame' := W64 16384,
         streams' := slice.nil, moved' := moved }
-      slice.nil (H2.Serial.new H2.hpack) :=
+      slice.nil { H2.Serial.new H2.hpack with consumed := rest } :=
     { number := rfl, maxHead := rfl, maxBody := rfl, started := rfl, last := rfl, window := rfl
-      windowSmall := by decide
-      consumed := (by decide : (uint.nat (W64 0) : Int) ≤ 0)
-      consumedSmall := (by decide : uint.nat (W64 0) < 32768)
+      windowSmall := (by decide : 65535 < 2 ^ 31)
+      consumed := wider
+      consumedSmall := (by decide : uint.nat (W64 0) < 2 ^ 20)
+      largeWindow := isLargeWindow
       initial := rfl, maxFrame := rfl
       streams := rfl }
-  wp_apply wp_h2Conn_write config C W c _ _ (keeps null).number (H2.Reading.start H2.hpack) octets
+  wp_apply wp_h2Conn_write config C W c _ _ (keeps null 0 (by decide)).number (H2.Reading.start H2.hpack) octets
     [] _ server maySend $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
+  cases ok with
+  | false =>
+    wp_auto
+    iapply HΦ
+    iframe
+  | true =>
+  simp only [↓reduceIte]
+  wp_auto
+  -- The window of the connection.
+  have isMore : uint.nat (W64 1073676289) = 1073676289 := by decide
+  obtain ⟨server', maySend', agrees'⟩ := agrees.sendWindow (increment := uint.nat (W64 1073676289))
+    (rest := -1073676289) (by rw [isMore]; decide) (by rw [isMore]; decide) (by decide)
+  rw [show W64 1073741824 - W64 65535 = W64 1073676289 by decide]
+  wp_apply wp_h2Conn_grant config C W c p (W64 0) (W64 1073676289) (by decide) (by rw [isMore]; decide) _
+    (keeps null 0 (by decide)).number ((H2.Reading.start H2.hpack).withServer server) octets [] server'
+    maySend' $$ [$Hinv $Hc $Hp] as %ok ⟨Hp, Hc⟩
   cases ok with
   | false =>
     wp_auto
@@ -719,7 +765,7 @@ theorem wp_serveHTTP2_with (R : Qp → IProp GF) [Fractional R] (γs : ServerNam
   ipersist jobs
   ipersist ended
   ipersist moved
-  ihave Hdates : (ownNotes «$v7_ptr» log moved : IProp GF) $$ [Hdates]
+  ihave Hdates : (ownNotes «$v8_ptr» log moved : IProp GF) $$ [Hdates]
   · unfold ownNotes
     iframe Hdates Hrecord
     iexists _
@@ -750,8 +796,8 @@ theorem wp_serveHTTP2_with (R : Qp → IProp GF) [Fractional R] (γs : ServerNam
     iexists slice.nil, [], []
     isplitl
     · iapply ownSerial_intro config C W c
-        (seen := (H2.Reading.start H2.hpack).withServer server) (receiving := none) (all := [])
-        (keeps moved) agrees rfl rfl
+        (seen := ((H2.Reading.start H2.hpack).withServer server).withServer server')
+        (receiving := none) (all := []) (keeps moved _ (by decide)) agrees' rfl rfl
       rw [← isHead]
       iframe
     · unfold ownStreams
