@@ -23,6 +23,7 @@ module
 public import Wandler.App.Adequacy
 public import Wandler.App.CrashInvariance
 public import Wandler.Kv.App
+public import Wandler.Secret.Specs
 
 @[expose] public section
 
@@ -32,15 +33,16 @@ namespace Wandler
 
 open Perennial Iris Iris.BI Iris.ProgramLogic Iris.Std ProofMode
 
-/-! ## The machine: a computer with the network and the database -/
+/-! ## The machine: a computer with the network, the database, and the functions of package `secret`, which
+have no state -/
 
-@[reducible] def dbExts : GooseExts := ⟨[tcpExt, kvExt]⟩
+@[reducible] def dbExts : GooseExts := ⟨[tcpExt, kvExt, secretExt]⟩
 
 attribute [local instance] dbExts
 
-@[reducible] def dbExtsSemantics : GooseSemantics := ⟨(tcp_semantics, (kv_semantics, ⟨⟩))⟩
+@[reducible] def dbExtsSemantics : GooseSemantics := ⟨(tcp_semantics, (kv_semantics, (secret_semantics, ⟨⟩)))⟩
 
-@[reducible] def dbExtsInterp : GooseInterp := ⟨(tcp_interp, (kv_interp, ⟨⟩))⟩
+@[reducible] def dbExtsInterp : GooseInterp := ⟨(tcp_interp, (kv_interp, (secret_interp, ⟨⟩)))⟩
 
 attribute [local instance] dbExtsSemantics dbExtsInterp
 
@@ -54,10 +56,15 @@ theorem dbExts_hasKv : HasExt kvExt where
   sem_eq := rfl
   interp_eq := rfl
 
-attribute [local instance] dbExts_hasTcp dbExts_hasKv
+theorem dbExts_hasSecret : HasExt secretExt where
+  registered := rfl
+  sem_eq := rfl
+  interp_eq := rfl
+
+attribute [local instance] dbExts_hasTcp dbExts_hasKv dbExts_hasSecret
 
 @[reducible] def dbExtsCrashInterp : GooseCrashInterp :=
-  ⟨(tcp_crash_interp, (kv_crash_interp, ⟨⟩))⟩
+  ⟨(tcp_crash_interp, (kv_crash_interp, (secret_crash_interp, ⟨⟩)))⟩
 
 attribute [local instance] dbExtsCrashInterp
 
@@ -107,7 +114,7 @@ instance serverDbGpreS : GooseGpreS serverGF where
   goose_preG_iris := ⟨⟨⟨1, rfl⟩, ⟨2, rfl⟩, ⟨3, rfl⟩⟩, ⟨⟨4, rfl⟩⟩⟩
   goose_preG_heap := ⟨⟨5, rfl⟩⟩
   goose_preG_proph := ⟨⟨⟨6, rfl⟩⟩⟩
-  goosePreGExts := (allGOfSlot 0 rfl, (allGOfSlot 0 rfl, PUnit.unit))
+  goosePreGExts := (allGOfSlot 0 rfl, (allGOfSlot 0 rfl, ((), PUnit.unit)))
   goose_preG_go_state := ⟨@GhostVarG.mk _ _ ⟨7, rfl⟩⟩
   goosePreGAllG := allGOfSlot 0 rfl
 
@@ -122,7 +129,7 @@ theorem dbStart {GF : BundledGFunctors} [G : GooseGlobalGS .hasLC GF]
       tcpHalf (extGlobalGS tcpExt) (extGlobal tcpExt g) ∗
       kvHalf (extGlobalGS kvExt) (extGlobal kvExt g) := by
   show iprop(tcpHalf (extGlobalGS tcpExt) (extGlobal tcpExt g) ∗
-    (kvHalf (extGlobalGS kvExt) (extGlobal kvExt g) ∗ emp)) ⊢ _
+    (kvHalf (extGlobalGS kvExt) (extGlobal kvExt g) ∗ (True ∗ emp))) ⊢ _
   iintro ⟨Hh, Hs, -⟩
   iframe Hh Hs
 
@@ -141,8 +148,8 @@ theorem HttpServer.adequacy_database {A : App} [Pos.Countable A.State] [Pos.Coun
         server.Parts history) ∧
       ∀ thread ∈ threads, RealNotStuck thread machine ∧ ¬ UnrecoveredPanic thread := by
   obtain ⟨σ, g, n, κs, start, steps, rfl⟩ := execution
-  refine server.adequacy_on program σ g ⟨trivial, trivial, trivial⟩
-    ⟨trivial, trivial, trivial⟩ start.goLctx start.threads start.packageState
+  refine server.adequacy_on program σ g ⟨trivial, trivial, trivial, trivial⟩
+    ⟨trivial, trivial, trivial, trivial⟩ start.goLctx start.threads start.packageState
     (fun {_} => kvDb { store := store }) ?_ (fun {hG} names sameContext => ?_) steps
   · intro hG
     iintro ⟨Hg, -⟩
@@ -310,7 +317,7 @@ theorem HttpServer.adequacy_database_crash {A : App} [Pos.Countable A.State]
       (fun w => (Wf (server.history (extGlobal tcpExt w)) ∧
         A.ProducesOnWire (server.history (extGlobal tcpExt w))) ∧
         server.Parts (extGlobal tcpExt w))
-      ⟨trivial, trivial, trivial⟩ ⟨trivial, trivial, trivial⟩ (server.restart Stores) ?_ ?_ steps
+      ⟨trivial, trivial, trivial, trivial⟩ ⟨trivial, trivial, trivial, trivial⟩ (server.restart Stores) ?_ ?_ steps
       (by omega) start.threads below
     · intro hG _ _ _
       iintro Hg - Hgs
@@ -324,7 +331,7 @@ theorem HttpServer.adequacy_database_crash {A : App} [Pos.Countable A.State]
       iintro %v _; itrivial
   · have := goose_crash_adequacy (GF := serverGF) (n + 1) (n + 2) program σ g (fun v => v = #())
       (fun p h => intoVal_ne_PanicV () p h.symm)
-      ⟨trivial, trivial, trivial⟩ ⟨trivial, trivial, trivial⟩ (server.restart Stores) ?_ ?_ n κs
+      ⟨trivial, trivial, trivial, trivial⟩ ⟨trivial, trivial, trivial, trivial⟩ (server.restart Stores) ?_ ?_ n κs
       threads machine didCrash steps (by omega) start.threads below
     · exact fun thread h => ⟨this.2.1 thread h, this.2.2 thread h⟩
     · intro hG _ _ _
