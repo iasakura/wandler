@@ -238,6 +238,11 @@ structure ClientSide (Table : Type) where
   received : Nat → Nat := fun _ => 0
   /-- 6.7: the opaque data of the PING frames of the client, the oldest first. -/
   pings : List Bytes := []
+  /-- 8.1: the streams whose message the server refuses before it has ended, because it is too long
+  (`Receives.opensTooLong`, `Receives.contentTooLong`). The client has made no error and may still be
+  sending, so the server may ask it to stop without an error (`Sends.reset`). A stream stays here
+  whatever follows on it. -/
+  early : List Nat := []
 
 /-- What the frames of the server have made of a connection. No frame of the client changes it. -/
 structure ServerSide (Table : Type) where
@@ -485,7 +490,9 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       limits.head < Hpack.listSize fields →
       Receives state (.block stream false block)
         (.next
-          ({ state.client with decoder, lastStream := stream }.setRequest stream .refused)
+          ({ state.client with
+              decoder, lastStream := stream, early := stream :: state.client.early }.setRequest
+            stream .refused)
           (state.server.hears stream (.error .headTooLong)))
   /-- 5.1, 8.1: the same with END_STREAM: "The same HEADERS frame can also cause a stream to
   immediately become "half-closed"." The request has no content. If the fields are no request
@@ -584,7 +591,8 @@ inductive Receives : State hpack.Table → Piece → Outcome hpack.Table → Pro
       limits.body < (content ++ data).length →
       Receives state (.frame (.data stream false data padding))
         (.next
-          ((state.client.takes stream (dataLength data padding)).setRequest stream .refused)
+          ({ state.client.takes stream (dataLength data padding) with
+              early := stream :: state.client.early }.setRequest stream .refused)
           (state.server.hears stream (.error .bodyTooLong)))
   /-- 8.1: "The request ends with a frame with the END_STREAM flag set". If the fields and the
   content are no request that Wandler serves, the message is refused. -/
@@ -852,11 +860,26 @@ inductive Sends : State hpack.Table → Piece → ServerSide hpack.Table → Lis
         (dataPart stream data ++ [(stream, .ended response)])
   /-- 6.4: "RST_STREAM frames MUST NOT be sent for a stream in the "idle" state." The server does
   not answer the stream any more, and a request that arrives on it later does not arrive
-  (`ServerSide.hears`). 8.7: REFUSED_STREAM means "that the stream is being closed prior to any
-  processing having occurred", so the server does not say it of a stream whose response has begun. -/
+  (`ServerSide.hears`).
+
+  The error code says why, and two codes say that the client has made no error:
+  * 8.7: REFUSED_STREAM means "that the stream is being closed prior to any processing having
+    occurred", so the server does not say it of a stream whose response has begun.
+  * 8.1: "A server can send a complete response prior to the client sending an entire request if the
+    response does not depend on any portion of the request that has not been sent and received. When
+    this is true, a server MAY request that the client abort transmission of a request without error
+    by sending a RST_STREAM with an error code of NO_ERROR after sending a complete response". So the
+    server says NO_ERROR only after a complete response to a message that it has refused before it
+    ended (`ClientSide.early`). A message that is malformed is an error of its stream, also if it got
+    a response (8.1.1): after that response NO_ERROR is not allowed.
+
+  Which of the other codes the server sends is not checked: see "Error codes" at the end of this
+  file. -/
   | reset {state : State hpack.Table} {stream code : Nat} :
       state.server.started = true → ¬ state.client.Idle stream →
       (code = ErrorCode.refusedStream.toNat → state.server.responses stream = .none) →
+      (code = ErrorCode.noError.toNat →
+        stream ∈ state.client.early ∧ state.server.responses stream = .ended) →
       Sends state (.frame (.rstStream stream code))
         { state.server with reset := stream :: state.server.reset } []
   /-- 6.7: "An endpoint MUST set this flag in PING responses", which have "an identical frame
@@ -922,6 +945,39 @@ frame. In four places they allow more than the RFC:
 
 A server can still do what the RFC says, once it has read the frame: it may always stop sending on
 a stream, reset it, or send GOAWAY and close the connection.
+
+## Error codes
+
+An error code is checked where a client acts on it:
+
+* REFUSED_STREAM in RST_STREAM, and the last stream of GOAWAY: the client may send the request
+  again (8.7), so the server has not begun to answer it (`Sends.reset`, `Sends.goaway`).
+* NO_ERROR in RST_STREAM: the client stops sending a request, and takes the response for the answer
+  (8.1). So the server has refused the message before it ended, and has sent the whole response
+  (`Sends.reset`).
+
+The other codes name an error of the client, and a client does not act on which one it is. The
+rules do not check them: neither that the client has made the error that a RST_STREAM or GOAWAY
+frame names, nor that the code is the one that the section of the RFC names (5.4.1, 5.4.2). So they
+also allow a server that answers an error with another code than the RFC's, as long as that code is
+not NO_ERROR or REFUSED_STREAM in RST_STREAM. Two things are in the way of checking them:
+
+* The rules do not record the errors of a stream, and after an error of the connection there is no
+  state (`Outcome.error`). The two places above where they do not see an error at all (5.1, 6.9.1)
+  are errors by which Wandler's server ends a stream or the connection.
+* A rule of the form "after this error of the client, the server sends this code" is none that a
+  server can keep: it may send a frame before it has read the frame with the error
+  (`Wandler/Http/H2/Stable.lean`). What can be asked is that a code that names an error names one
+  that the client has made.
+
+5.4.1 does not ask for a GOAWAY frame either: an endpoint "SHOULD first send a GOAWAY frame".
+
+The codes that Wandler's server sends in RST_STREAM are PROTOCOL_ERROR after the response to a
+message that it refuses as malformed (8.1.1), STREAM_CLOSED for a frame on a stream that the client
+has ended (5.1), FLOW_CONTROL_ERROR for a window that is too large or that the client has not kept
+(6.9.1), INTERNAL_ERROR for a response that it cannot send, and for an error of the layout of a
+frame the code that `LayoutError` names. `TestHTTP2Frames` in `h2conn_test.go` and h2spec
+(`scripts/h2spec.sh`) check them on the wire.
 
 ## What is not here yet
 

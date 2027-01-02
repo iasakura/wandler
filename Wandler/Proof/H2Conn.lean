@@ -595,14 +595,15 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
     H2.Serial.Agrees.start H2.hpack (streams := 100) (by decide)
   irename «$r0» => Hp
   generalize «$r0_ptr» = p at *
-  ihave Hdates : (ownDateCache «$v6_ptr» : IProp GF) $$ [«$v6»]
+  ihave Hdates : (ownDateCache «$v7_ptr» : IProp GF) $$ [«$v7»]
   · unfold ownDateCache
     iexists _, _
     iframe
     ipureintro; exact .inl rfl
   have keeps (moved : Loc) : Keeps config c
       { number' := c, addr' := addr, maxHead' := config.MaxHead', maxBody' := config.MaxBody',
-        requestSeconds' := config.RequestSeconds', decoder' := decoder, dates' := «$v6_ptr»,
+        maxLarge' := config.MaxLarge',
+        requestSeconds' := config.RequestSeconds', decoder' := decoder, dates' := «$v7_ptr»,
         log' := log,
         stopping' := false, patient' := false, oldest' := 0, started' := false, last' := 0,
         window' := W64 65535, consumed' := 0, initial' := W64 65535, maxFrame' := W64 16384,
@@ -651,7 +652,7 @@ theorem wp_serveHTTP2 (R : Qp → IProp GF) [Fractional R] (γs : ServerNames) (
   ipersist jobs
   ipersist ended
   ipersist moved
-  ihave Hdates : (ownNotes «$v6_ptr» log moved : IProp GF) $$ [Hdates]
+  ihave Hdates : (ownNotes «$v7_ptr» log moved : IProp GF) $$ [Hdates]
   · unfold ownNotes
     iframe Hdates Hrecord
     iexists _

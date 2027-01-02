@@ -125,7 +125,9 @@ def sendPiece (state : State hpack.Table) :
     else none
   | .frame (.rstStream stream code) =>
     if state.server.started = true ∧ ¬ state.client.Idle stream ∧
-        (code = ErrorCode.refusedStream.toNat → state.server.responses stream = .none) then
+        (code = ErrorCode.refusedStream.toNat → state.server.responses stream = .none) ∧
+        (code = ErrorCode.noError.toNat →
+          stream ∈ state.client.early ∧ state.server.responses stream = .ended) then
       some ({ state.server with reset := stream :: state.server.reset }, [])
     else none
   | .frame (.ping ack data) =>
@@ -348,7 +350,7 @@ theorem sendPiece_iff {state : State hpack.Table} {piece : Piece}
       | rstStream stream code =>
         simp only [sendPiece] at h
         split at h
-        · next ok => cases h; exact .reset ok.1 ok.2.1 ok.2.2
+        · next ok => cases h; exact .reset ok.1 ok.2.1 ok.2.2.1 ok.2.2.2
         · cases h
       | ping ack data =>
         simp only [sendPiece] at h
@@ -410,9 +412,9 @@ theorem sendPiece_iff {state : State hpack.Table} {piece : Piece}
     | lastContent started answers isOpen fits isResponse =>
       simp [sendPiece, started, answerable_iff.2 answers, isOpen, fits,
         readResponse_iff.2 isResponse]
-    | reset started notIdle notRefused =>
+    | reset started notIdle notRefused noError =>
       simp only [sendPiece]
-      rw [ite_eq_left ⟨started, notIdle, notRefused⟩]
+      rw [ite_eq_left ⟨started, notIdle, notRefused, noError⟩]
     | pingAck started owed =>
       simp only [sendPiece]
       rw [ite_eq_left ⟨trivial, started, owed⟩]

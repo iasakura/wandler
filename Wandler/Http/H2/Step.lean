@@ -82,13 +82,14 @@ def nextStep (maxBlock : Nat) (receiving : Option Unfinished) (octets : Bytes) :
       | none => .more
       | some (raw, rest) => frameStep maxBlock receiving raw rest
 
-/-- 8.7: no error of a stream that the reader finds says that the server has refused the stream. -/
-theorem nextStep_notRefused {maxBlock stream : Nat} {code : ErrorCode}
+/-- An error of a stream that the reader finds names an error, and does not say that the server has
+refused the stream. -/
+theorem nextStep_code {maxBlock stream : Nat} {code : ErrorCode}
     {receiving : Option Unfinished} {octets rest : Bytes}
     (step : nextStep maxBlock receiving octets = .streamError stream code rest) :
-    code ≠ .refusedStream := by
+    code ≠ .refusedStream ∧ code ≠ .noError := by
   have reads : ∀ {raw : RawFrame}, readFrame raw = .error (.stream stream code) →
-      code ≠ .refusedStream := by
+      code ≠ .refusedStream ∧ code ≠ .noError := by
     intro raw reads
     unfold readFrame at reads
     repeat' split at reads
@@ -109,6 +110,20 @@ theorem nextStep_notRefused {maxBlock stream : Nat} {code : ErrorCode}
   repeat' split at step
   all_goals cases step
   next isError _ => exact reads isError
+
+/-- 8.7: no error of a stream that the reader finds says that the server has refused the stream. -/
+theorem nextStep_notRefused {maxBlock stream : Nat} {code : ErrorCode}
+    {receiving : Option Unfinished} {octets rest : Bytes}
+    (step : nextStep maxBlock receiving octets = .streamError stream code rest) :
+    code ≠ .refusedStream :=
+  (nextStep_code step).1
+
+/-- 8.1: no error of a stream that the reader finds is NO_ERROR. -/
+theorem nextStep_notNoError {maxBlock stream : Nat} {code : ErrorCode}
+    {receiving : Option Unfinished} {octets rest : Bytes}
+    (step : nextStep maxBlock receiving octets = .streamError stream code rest) :
+    code ≠ .noError :=
+  (nextStep_code step).2
 
 /-! ## What is read fits the words of a program -/
 

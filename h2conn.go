@@ -21,9 +21,10 @@ import (
 // What the server keeps of a connection is Serial in Wandler/Http/H2/Serial.lean.
 //
 // Requests may arrive at the same time, each on its stream. The client can send the first firstWindow
-// octets of the content of each. It can send more of one of them only, the large one (advance), and
-// the next one is large only when the handler of the one before has returned. So a connection keeps at
-// most maxBody octets for that request, and firstWindow for each of the others.
+// octets of the content of each. It can send more of config.MaxLarge of them only, the large ones
+// (advance), and another one is large only when the handler of one of them has returned. So a
+// connection keeps at most maxBody octets for each of these requests, and firstWindow for each of the
+// others.
 
 // maxStreams is how many streams a client may have open at a time. The server announces it as
 // SETTINGS_MAX_CONCURRENT_STREAMS, and resets a stream that is one too many.
@@ -39,7 +40,7 @@ const maxWindow uint64 = 1<<31 - 1
 const firstWindow uint64 = 65535
 
 // grantAfter is how many octets of content the server reads before it lets the client send as many
-// more, on the connection and on the stream of the oldest request.
+// more, on the connection and on the stream of a large request.
 const grantAfter uint64 = 32768
 
 // noDeadline stands for no limit: package tcp makes over a century of it.
@@ -128,6 +129,7 @@ type h2Conn struct {
 	addr           string // of the client
 	maxHead        uint64
 	maxBody        uint64
+	maxLarge       uint64 // how many requests may be large at the same time (advance)
 	requestSeconds uint64
 	decoder        *hpack.Decoder
 	dates          *dateCache
@@ -164,6 +166,7 @@ func (s *server) serveHTTP2(c *conn, h Handler, config Config, received string) 
 		addr:           tcp.RemoteAddr(c.number),
 		maxHead:        config.MaxHead,
 		maxBody:        config.MaxBody,
+		maxLarge:       config.MaxLarge,
 		requestSeconds: config.RequestSeconds,
 		decoder:        hpack.NewDecoder(),
 		dates:          &dateCache{},
@@ -430,46 +433,76 @@ func (p *h2Conn) active() uint64 {
 }
 
 // advance does what is due after a frame of the client, and after a response. It forgets the streams
-// that are over, and lets the client send more of one request than its first window: the large one.
-// A request is large from when the server first lets the client send more of it, until it is answered.
-// While there is none, the oldest request that is arriving may become it. While a handler has it, the
+// that are over, and lets the client send more of some requests than their first windows: the large
+// ones. A request is large from when the server first lets the client send more of it, until it is
+// answered. At most maxLarge requests are large at the same time. While fewer are, each request that is
+// arriving may become one, when the server has read grantAfter octets of it. While maxLarge are, the
 // client has to wait with what is left of the others, and all that fit in their first windows arrive
 // and are answered meanwhile.
 //
-// A client could hold back that request for ever, and have small ones answered all the time. So it has
-// requestSeconds from when it is the one that advance lets the client go on with, and if it has not
-// arrived by then, the server ends the connection.
+// A client could hold back a request for ever, and have others answered all the time. So the oldest
+// request that is arriving and that the client can send more of has requestSeconds from when it is
+// that one, and if it has not arrived by then, the server ends the connection.
 func (p *h2Conn) advance() bool {
 	p.forget()
-	st := p.oldestOf(receiving, true)
-	if st != nil {
-		return p.goOn(st)
+	for {
+		st := p.due()
+		if st == nil {
+			break
+		}
+		if !p.more(st) {
+			return false
+		}
 	}
-	if p.oldestOf(handling, true) != nil {
-		return p.rest(true)
-	}
-	st = p.oldestOf(receiving, false)
+	st := p.oldestOf(receiving, p.larges() >= p.maxLarge)
 	if st != nil {
-		return p.goOn(st)
+		p.goOn(st)
+		return true
 	}
 	return p.rest(p.oldestOf(handling, false) != nil)
 }
 
-// goOn is advance when the client has to go on with the request of st, which is arriving. If the
-// server has read enough of it, it lets the client send as much again, and the request is large.
-func (p *h2Conn) goOn(st *h2Stream) bool {
+// larges is how many requests are large: they are arriving, or a handler has them.
+func (p *h2Conn) larges() uint64 {
+	n := uint64(0)
+	for _, st := range p.streams {
+		if st.large && (st.progress == receiving || st.progress == handling) {
+			n++
+		}
+	}
+	return n
+}
+
+// due returns the oldest request that is arriving, of which the server has read grantAfter octets
+// since it last let the client send more, and that is large or may become large. It returns nil if
+// there is none.
+func (p *h2Conn) due() *h2Stream {
+	room := p.larges() < p.maxLarge
+	for _, st := range p.streams {
+		if st.progress == receiving && st.consumed >= grantAfter && (st.large || room) {
+			return st
+		}
+	}
+	return nil
+}
+
+// more lets the client send as many octets more of the request of st as the server has read since it
+// last did. The request is large from here on.
+func (p *h2Conn) more(st *h2Stream) bool {
+	octets := st.consumed
+	st.consumed = 0
+	st.large = true
+	return p.grant(st.id, octets)
+}
+
+// goOn is advance when st has the oldest request that the client can send more of: that request has
+// to arrive in time.
+func (p *h2Conn) goOn(st *h2Stream) {
 	p.allowSilence(false)
 	if st.id != p.oldest {
 		p.oldest = st.id
 		p.limit(p.requestSeconds)
 	}
-	if st.consumed < grantAfter {
-		return true
-	}
-	octets := st.consumed
-	st.consumed = 0
-	st.large = true
-	return p.grant(st.id, octets)
 }
 
 // rest is advance when there is no request that the client has to go on with. Then no request has a

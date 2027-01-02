@@ -274,6 +274,10 @@ theorem wp_h2Conn_part (p st w : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
           structFieldRef ResponseWriter go!"status" w ↦ status ∗
           structFieldRef ResponseWriter go!"begun" w ↦ begun }} := by
   wp_start as ⟨#Hinv, Hserial, Hst, Hw, Hbegun, #Hhanded, Hturn, Howed⟩
+  have isAnswering : answering kept.progress := by
+    cases begun with
+    | true => rw [show kept.progress = _ from isProgress]; trivial
+    | false => rw [(show _ ∧ _ from isProgress).1]; trivial
   unfold ownWriterAfter
   iNamed Hw
   wp_auto
@@ -362,7 +366,7 @@ theorem wp_h2Conn_part (p st w : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : K
     $$ [$Hinv $Hserial Hst Hturn Howed] as %ok Hafter
   · iapply ownKept_intro config C c (kept := { kept with
       progress := .streaming request (response.onWire request.method) rest })
-      (v := { v with rest' := rest }) { keeps with }
+      (v := { v with rest' := rest }) { keeps with early := fun _ => keeps.early isAnswering }
     iframe Hst
     unfold ownProgress
     dsimp only
@@ -433,8 +437,8 @@ theorem wp_h2Link_giveUp (mu : internal.sync.LockNames) (l s conn p reader jobs 
   iNamed Hfields
   wp_auto
   wp_apply wp_h2Conn_reset config C γ c p st v kept keeps (W64 2) (by decide)
-    (fun refused => absurd refused (by decide)) streams receiving octets heard front back
-    $$ [$Hinv $Hserial $Hst] as %ok Hafter
+    (fun refused => absurd refused (by decide)) (fun none => absurd none (by decide)) streams
+    receiving octets heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
   cases ok with
   | false =>
     wp_auto
@@ -1372,8 +1376,8 @@ theorem wp_h2Conn_end (p st w : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Ke
   · rw [decide_true_of tooMuch]
     wp_auto
     wp_apply wp_h2Conn_reset config C γ c p st v kept keeps (W64 2) (by decide)
-      (fun refused => absurd refused (by decide)) streams receiving octets heard front back
-      $$ [$Hinv $Hserial $Hst] as %ok Hafter
+      (fun refused => absurd refused (by decide)) (fun none => absurd none (by decide)) streams
+      receiving octets heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
     iapply HΦ $$ %ok
     cases ok with
     | false => simp only [Bool.false_eq_true, ↓reduceIte]; itrivial
@@ -1411,7 +1415,8 @@ theorem wp_h2Conn_end (p st w : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Ke
       $$ [$Hinv $Hserial Hst Howed] as %ok Hafter
     · iapply ownKept_intro config C c (kept := { kept with
         progress := .sending (.ok request) (response.onWire request.method) rest })
-        (v := { v with progress' := W64 1, rest' := rest, job' := null }) { keeps with }
+        (v := { v with progress' := W64 1, rest' := rest, job' := null })
+        { keeps with early := fun _ => keeps.early (by rw [isProgress]; trivial) }
       iframe Hst
       unfold ownProgress owesAnswer
       dsimp only
@@ -1458,13 +1463,14 @@ theorem wp_h2Conn_end (p st w : Loc) (v : h2Stream) (kept : H2.Kept) (keeps : Ke
   icases Hc with ⟨Hc, -⟩
   wp_auto
   ihave Hserial : (ownSerial config C γ c p streams receiving octets heard
-      (front ++ { kept with progress := .discarding } :: back) : IProp GF)
+      (front ++ { kept with progress := .answered } :: back) : IProp GF)
     $$ [Hc Hp Hdecoder Hdates]
   · iapply ownSerial_intro config C γ c (seen := seen.withServer server) (same.keep config c _) next
       isReceiving rfl
     iframe
   wp_apply wp_h2Conn_finish config C γ c p st
-    { v with progress' := W64 1, rest' := [], job' := null } kept { keeps with } streams receiving
+    { v with progress' := W64 1, rest' := [], job' := null } { kept with progress := .answered }
+    { keeps with early := fun _ => keeps.early (by rw [isProgress]; trivial) } rfl streams receiving
     octets heard front back $$ [$Hinv $Hserial $Hst] as %ok Hafter
   iapply HΦ $$ %ok
   cases ok with

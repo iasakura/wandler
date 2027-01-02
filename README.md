@@ -86,7 +86,7 @@ of these relations that Wandler supports.
 | The Go package `hpack` does the same: its decoder accepts a block exactly if the specification does, and returns what the block says. If that is larger than the limit of the caller, it says so instead, and its table is still right for the next block, so that a server can refuse the request and keep the connection. Its encoder writes the block of the Lean one (`Wandler/Proof/Hpack.lean`) | proved |
 | HTTP/2 frames, as relations that follow RFC 9113 rule by rule (`Wandler/Http/H2/Frame.lean`): bytes are at most one frame, a frame has a layout or one of the errors of layout that the RFC names, and what a sender writes is read back (`Wandler/Http/H2/FrameFacts.lean`) | proved |
 | The Go package `h2` reads and writes these frames. Its reader gets octets in any pieces, and each call of `Next` does one step of the specification: the frame, or the error of its layout, or the field block that HEADERS and CONTINUATION frames make (`wp_Reader_Next` in `Wandler/Proof/H2.lean`). A frame that is too long and a field block over the limit of the server end the connection. The steps together are what `receive` reads (`Reading.readAll_step` in `Wandler/Http/H2/Step.lean`), and a field block that the package writes is read as one block (`wp_EncodeBlock`, `Reading.send_block` in `Wandler/Http/H2/Block.lean`) | proved |
-| HTTP/2 messages and connections: which fields are a request or a response, the state of a connection, what each frame of the client does to it, and which frames a server may send (`Wandler/Http/H2/Message.lean`, `Connection.lean`). A server may send 100 Continue to a client that may wait for it, also after the content has arrived, which it may not know yet. The state has a side that only the client's frames change and a side that only the server's frames change, so that a server that has not yet read what has arrived can still tell what it may send. For that, the rules are more lenient than RFC 9113 in four places, which `Connection.lean` lists | defined, for review |
+| HTTP/2 messages and connections: which fields are a request or a response, the state of a connection, what each frame of the client does to it, and which frames a server may send (`Wandler/Http/H2/Message.lean`, `Connection.lean`). A server may send 100 Continue to a client that may wait for it, also after the content has arrived, which it may not know yet. The state has a side that only the client's frames change and a side that only the server's frames change, so that a server that has not yet read what has arrived can still tell what it may send. For that, the rules are more lenient than RFC 9113 in four places, which `Connection.lean` lists. Of the error codes they check those on which a client acts: REFUSED_STREAM and the last stream of GOAWAY, after which it sends a request again, and NO_ERROR in RST_STREAM, by which the server stops a request that it has answered before the request ended. They do not check which code names an error of the client | defined, for review |
 | In every state of an HTTP/2 connection, exactly one thing happens for each frame of the client: some rule applies, and all rules that apply agree (`receive_receives`, `Receives.unique` in `Wandler/Http/H2/ConnectionFacts.lean`). What the server may send is determined too (`Sends.unique`) | proved |
 | The rules of an HTTP/2 connection are made for a server that has not yet read what has arrived: what it may send does not become less when a frame of the client arrives (`Sends.stable`), whether a frame of the client is a connection error does not depend on what the server has sent, and a frame that the server reads after it has sent something completes the request that arrived, or none (`Receives.after_send` in `Wandler/Http/H2/Stable.lean`) | proved |
 | The HTTP history of connections that speak HTTP/2, read off the bytes received and sent, for a server with given limits (`h2Of` in `Wandler/Http/H2/History.lean`). A message that is too long is refused with the reason as soon as that is clear, as in HTTP/1.1. HTTP/2 has no bytes of a head, so the limit is on the size of the header fields as RFC 9113, 6.5.2 counts it, with 32 bytes for each field. A trailer section has the same limit, by itself | defined, for review |
@@ -451,14 +451,15 @@ such a connection on a goroutine of its own, and goes on reading the connection 
 handler that takes long does not keep the other requests of its connection waiting. So a handler is
 called for several requests at the same time, also for those of one client, as with `net/http`. A
 client may have 100 requests open at a time, and a request that it has reset counts until its handler
-has returned. Of the body of each request, it can send 65535 bytes, and more only of one of them: the
-oldest that is arriving, which is then the large one until its handler has returned. So a connection
-keeps at most 65535 bytes of each body, and one body of the size of the limit. In return, a client
-that sends several large bodies at a time sends them one after the other, and each waits for the
-handler of the one before. A request whose body has at most 65535 bytes keeps nobody waiting once it
-has arrived, however long its handler takes. A client that holds the oldest one back, and waits for
-the response to a later one first, can wait in vain, until the limit of time below ends the
-connection. That the server keeps to this is tested, not proved.
+has returned. Of the body of each request, it can send 65535 bytes, and more only of
+`Config.MaxLarge` of them at the same time, four by default: the first of which the server has read
+32768 bytes, which are then the large ones until their handlers have returned. So a connection keeps
+at most 65535 bytes of each body, and `MaxLarge` bodies of the size of the limit. A client that sends
+more large bodies at a time than that sends the rest of the others later, and each of those waits for
+the handler of one before. A request whose body has at most 65535 bytes keeps nobody waiting once it
+has arrived, however long its handler takes. A client that holds back the oldest request that it may
+send more of, and waits for the response to a later one first, can wait in vain, until the limit of
+time below ends the connection. That the server keeps to this is tested, not proved.
 
 The goroutines of a connection of HTTP/2 share it under a lock. The one that reads waits for data
 without the lock (`tcp.Wait`), and takes the data with it (`tcp.Read`), so that all that happens on the
@@ -488,10 +489,11 @@ default.
 
 The server disconnects a client that sends nothing for a minute, or takes no data of a response for
 a minute, or has not sent a whole request five minutes after it connected or after the response
-before. On a connection of HTTP/2, the five minutes are for the request that the client may send more
-of, from when it is that one. There is no such limit while no request arrives, so a client that sends
+before. On a connection of HTTP/2, the five minutes are for the oldest request that the client may
+send more of, from when it is that one. There is no such limit while no request arrives, so a client that sends
 a ping each minute keeps its connection. While a client waits for a handler, and no request arrives or
-the handler has the large one, it may also send nothing, for as long as the handler takes. But if a
+handlers have as many large ones as there may be, it may also send nothing, for as long as the
+handler takes. But if a
 handler waits in `Flush` over HTTP/2, and the client lets nothing of that response leave for more than a
 minute, the server resets the stream and `Flush` returns false: a client that sends only pings cannot
 keep the handler. The server serves 1000
