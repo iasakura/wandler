@@ -49,7 +49,7 @@ jobs:
         env:
           WANDLER_MODEL: ${{ github.workspace }}/.lake/build/bin/model
       # The database on a real PostgreSQL, whose histories the Lean model has to explain, and two processes
-      # of cmd/booking, of cmd/counts, of cmd/docsdb, of cmd/ledger, of cmd/shop and of cmd/starter that use it.
+      # of cmd/booking, of cmd/counts, of cmd/docsdb, of cmd/ledger, of cmd/shop, of cmd/relay and of cmd/starter that use it.
       - name: Go tests with PostgreSQL
         run: |
           go vet -tags pgx ./internal/nodes ./kv/store ./kv/retry ./kv/serve ./cmd/booking ./cmd/counts ./cmd/docsdb ./cmd/ledger ./cmd/shop ./cmd/shopv1 ./cmd/relay ./cmd/starter ./internal/plainshop
