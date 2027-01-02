@@ -12,8 +12,9 @@ these processes may use one PostgreSQL. Read the files named here beside this te
   users belong to tenants, read `examples/shop` and `Wandler/Examples/Shop*.lean`;
 * asks whether there is *no* row in some range, or gives each client a secret, read `examples/booking` and
   `Wandler/Examples/Booking*.lean`. It is the second application that was made in the way of this document;
-* asks other servers, or needs settings or the computer's date in its model, also read the shop: its machine is the
-  one of `Wandler/Service/`, and steps 8 and 9 are different.
+* asks other servers, starts work by itself, or needs settings, read
+  [Ask other servers, and work without a request](#ask-other-servers-and-work-without-a-request), and `examples/relay` and
+  `Wandler/Examples/Relay*.lean`. The shop does all of this too, with parts that are older and longer.
 
 * [Begin with a copy](#begin-with-a-copy)
 * [The result](#the-result)
@@ -29,6 +30,7 @@ these processes may use one PostgreSQL. Read the files named here beside this te
 * [Step 9: connect to every execution](#step-9-connect-to-every-execution)
 * [Step 10: check everything](#step-10-check-everything)
 * [Add a login](#add-a-login)
+* [Ask other servers, and work without a request](#ask-other-servers-and-work-without-a-request)
 * [Errors and what they mean](#errors-and-what-they-mean)
 * [How much work it is](#how-much-work-it-is)
 
@@ -48,6 +50,11 @@ It is a copy of `examples/starter`, which keeps one value for each name: `PUT /i
 the name. This holds for any number of processes on one database. The script also adds the application to
 `scripts/translate.sh`, `Wandler.lean` and the tests with PostgreSQL in CI, so nothing has to be done for step 3. CI builds
 `examples/starter` every time, and makes a copy and builds that too.
+
+For an application that asks another server, works without a request, or reads settings, begin with a copy of `examples/relay`:
+`scripts/new-app.sh --service orders`. It is written with `ServiceApp`, and has four theorems about what the other server gets
+and what clients are told. [Ask other servers, and work without a request](#ask-other-servers-and-work-without-a-request) says what
+is different in it.
 
 Write the sentences of step 1 for your application. Then change the copy in small steps, and prove everything again after each. Read the
 steps below when you come to them: they have the reasons, and the rules. The ledger has an example for each:
@@ -604,6 +611,198 @@ The proofs need `[HasExt secretExt]`, `[ExtSemantics clockExt]`, `[ClockSemOk]` 
 No theorem says that nobody can guess a token, or that only the right password fits the text in the database: `secret/` is trusted for
 that (`docs/trusted.md`). Nothing limits how often somebody may try a password, and there is no function to change one.
 
+## Ask other servers, and work without a request
+
+`StoredApp` is for an application that answers each request after one action on its database. `ServiceApp`
+(`Wandler/App/Service.lean`) is for one that also
+
+* asks other servers over HTTP (`wandler.Ask`), in a request or in a job;
+* does work that no request waits for, in threads of its own (jobs);
+* reads settings that its model depends on (`settings.Get`);
+* reads the computer's date (`clock.Unix`), writes to the log (`observe`), or makes tokens (`secret`).
+
+It is one set of rules for all of these, and one theorem about every execution. The example is the relay: `examples/relay` takes
+items (`PUT /items/NAME`), keeps them in the database, delivers each to another server (`POST /items/NAME` there), and notes which
+ones that server took. Read `examples/relay/relay.go` and `Wandler/Examples/Relay*.lean` beside this section.
+`scripts/new-app.sh --service NAME` makes a copy of it to begin with. The steps are those of this document. What is different in
+each:
+
+### In Go
+
+```go
+// in the handler of PUT, after the transaction that takes the item:
+go func() {
+	s.deliver(name)
+}()
+
+// deliver sends the item with the name to the other server, and notes it as delivered if that server answers 200.
+func (s *server) deliver(name string) {
+	value := ""
+	found := retry.DoOrStop(tries, s.stop, func(t uint64) bool { … kv.Get(t, "items", name) … })
+	if !found {
+		return
+	}
+	answer, ok := wandler.Ask(s.target, question(name, value), wandler.AskConfig{Seconds: seconds})
+	if !ok {
+		return
+	}
+	if answer.Status != 200 {
+		return
+	}
+	retry.DoOrStop(tries, s.stop, func(t uint64) bool { kv.Put(t, "delivered", name, ""); return true })
+}
+```
+
+* A job is a function that is started with `go`. It uses the database only in transactions, as a handler does.
+* `New` starts `s.resume()` in a thread: it lists the items, page by page, and calls `deliver` for each. So a process that starts
+  again goes on with the deliveries that were not finished. It reads with `kv.Begin`, `kv.List` and `kv.Abort`: what it reads is
+  only a hint, because `deliver` reads the item again in its own transaction.
+* `wandler.Ask` returns `false` if there is no answer: no connection, no response in `Seconds` seconds, or one that is too long.
+  The code has to go on without an answer, and the model has to allow that.
+* `main` reads the settings before it makes the handler: `target := settings.Get("target")`. `kv/serve.Run` reads the flags of the
+  command line itself, so give such a setting in the environment (`TARGET=other:8081 relay`), not as a flag.
+* Nothing starts a job again by itself after the process has stopped: the program has to do it when it starts, as `resume` does.
+  In the relay, a client that sends its `PUT` again starts another delivery too.
+
+### In the model (step 4)
+
+The model is `App.withJobs initial step procedure work` (`Wandler/App/Jobs.lean`). `procedure request` is what a request does, as
+before. `work job` is what a job does. Both are of the type `Procedure (CallAction Action) (CallResult Result)`, and are written
+with three parts:
+
+| Part | What it does |
+|---|---|
+| `.act action fun result => …` | one action of the application itself: one transaction. `step` says which results it may have |
+| `.askHttp address question fun answer => …` | asks the server at `address`. `answer` is `some response`, or `none`. The procedure has to say what comes after `none` |
+| `.respond response`, `.done` | the end: of a request, with its response, and of a job |
+
+```lean
+def deliver (target : Bytes) (name : Bytes) : Steps :=
+  .act (.pick name) fun
+    | .picked value =>
+      .askHttp target (question ⟨name, value⟩) fun
+        | some response => if response.status = 200 then .act (.mark name) fun _ => .done else .done
+        | none => .done
+    | _ => .done
+```
+
+A job has no answer to give, so what it learns is in the state, or in what it does next. The type `Job` is what a job is started
+with: in the relay the name of the item.
+
+**The date.** The model has no time. Read the date in Go (`clock.Unix()`), give it to the action as an argument, such as
+`.act (.pick name now)`, and let `step` compare it with what the state holds. `clock.wp_Unix` says that the date may be any number,
+so theorems can only say what the server did with the number that it read. Package `account` has the date that a node read in
+its model in this way, for sessions that end (`Wandler/Account/Model.lean`). The time that a call may take is `AskConfig.Seconds`: it needs nothing in the model, because a
+call may always go on with `none`.
+
+### Theorems about the model (step 5)
+
+Between two actions of a job, requests and other jobs act. So a fact such as "every call delivers an item that is there" needs what
+each procedure knows at each moment. `App.Run.sound_trace` (`Wandler/App/JobsSound.lean`) does this part. You give
+
+* `inv`: what holds of the trace, the state and the calls, at every moment (`Good` in `Wandler/Examples/RelayFacts.lean`);
+* `Ok`: what is to hold of each step where it is taken, such as "a call delivers an item that is there", and "an item is noted as
+  delivered when its call has an answer with the status 200";
+* `Later`: how the state and the calls only ever change, such as "items stay", so that what a procedure has read stays true.
+
+and you show that a step that is `Ok` keeps `inv`, and that each procedure takes only steps that are `Ok` (`Procedure.Sound`): follow
+the procedure with `intro` for each result, as `deliver_sound` does. `Procedure.sound_askHttp` is the rule for `.askHttp`: after it
+you know that the call has the answer that the procedure got.
+
+A theorem about what the network carried is then read off `inv`: `App.ProducesWithCalls` says that the connections that the
+processes opened carry the calls of the state, one `Exchange` for each (`sends_handed_in`, `told_delivered_was_taken`).
+
+### What you have to prove about Go (step 7)
+
+Make the `ServiceApp`: the model, what the database holds (`Stores`, step 6), the result for "the database has failed", and which
+settings the model is for.
+
+```lean
+abbrev stored (target : Bytes) : ServiceApp where
+  State := State
+  Action := Action
+  Result := Result
+  Job := Bytes
+  initial := ⟨[], []⟩
+  step := Step
+  procedure := routedProcedure routes
+  work := deliver target
+  Stores := Stores
+  unavailable := .unavailable
+  refuses _ _ := .unavailable
+  configured settings := targetOf settings = target
+```
+
+Then there are three kinds of things to show, and no other:
+
+| For each | Show | It says |
+|---|---|---|
+| route | `S.Answers names package w procedure call` | the function writes one valid response, and does what `procedure` says |
+| transaction | `S.Commits txn action result` | for every state that the database holds: the action may have this result, and the database holds the state after it |
+| job | `S.Works names Needs job call` | the function does what `work job` says. `Needs` is what it needs of the server, such as `isServer` |
+
+`S.left names actor steps` is what a thread has while it works: `actor` is the request or the job, and `steps` is what is left of
+its procedure. Every rule takes it with the next step at the front and gives it back without that step. The rules, each for a
+request and for a job:
+
+| Go | Rule | Left before | Left after |
+|---|---|---|---|
+| `kv.BeginView()` … `v.End()` | `S.wp_BeginView`, then `kv.wp_View_Get`, `kv.wp_View_List` | `.act action next` | `next result`, where the result is a function of what the view sees |
+| `retry.DoOrStop(tries, stop, f)` | `S.wp_DoOrStop`, and in `f`: `S.wp_Get`, `S.wp_List`, `kv.wp_Put`, `kv.wp_Delete` | `.act action next` | `next result` with the result that `f` has shown `S.Commits` for, or `next S.unavailable` |
+| `wandler.Ask(address, request, config)` | `S.wp_Ask` | `.askHttp address question next` | `next (some response)` with the response, or `next none` |
+| an action that changes nothing, such as the answer to `GET /health` | `S.take` | `.act action next` | `next result` |
+| `go func() { job }()` | `wp_fork`, then `S.works_any` with the `S.Works` of the job | | |
+| `kv.Begin()`, `kv.List(t, …)`, `kv.Abort(t)`: reading without an action, for hints | `kv.wp_Begin`, `S.wp_List`, `kv.wp_Abort` | | |
+| the end of a handler | `service_answer S valid` | `.respond response` | |
+| `clock.Unix()`, `observe.Event(name)`, `secret.NewToken()` | `clock.wp_Unix`, `observe.wp_Event`, `secret.wp_NewToken` | the same | the same |
+
+The proof of `deliver` in `Wandler/Examples/RelayProof.lean` (`wp_deliver`) has these in the order of the Go code: `S.wp_DoOrStop`,
+`S.wp_Ask`, `S.wp_DoOrStop`. The handler of `PUT` (`wp_put`) ends with `wp_fork` and `S.works_any`. `wp_resume` has the loop over
+the rows of a page, with `S.works_any` for each.
+
+The proofs need `[HasExt dialExt]` beside `[HasExt tcpExt]` and `[HasExt kvExt]`, and the proof of `main` needs
+`[HasExt settingsExt]` if it reads settings.
+
+### main and the executions (steps 8 and 9)
+
+`main` is proved with `App.wp_Run` (`Wandler/App/ServiceNodes.lean`) for `serve.Run`. If `main` reads a setting that the model
+depends on, its theorem has the hypothesis that the settings of the process are those of the model:
+
+```lean
+theorem wp_main (names : JobNames) (target : Bytes) (configured : Relay.targetOf (nodeSettings GF) = target) :
+    {{ isPkgInit pkg_id.….cmd.relay ∗ (Relay.app target).httpShared names.calls.app ∗ (Relay.stored target).shared names }}
+      main #()
+    {{ RET #(); True }}
+```
+
+`ServiceApp.wp_goProgram` makes `runs : (Relay.stored target).IsRunBy program` of it. Then every theorem about the executions
+begins with one line:
+
+```lean
+have ⟨wf, produces⟩ := (stored target).nodes_serve (runs target) opens.stores execution
+```
+
+where `execution : ServiceExecution program (targetOf · = target) store history dialed system` is an execution of any number of
+processes, each started with settings that name `target`, with crashes and restarts (`Wandler/Service/Machine.lean`). `produces`
+says that `seen history` and `exchanges dialed` are of one run of the model. `ServiceApp.nodes_safe` says that no thread has
+panicked or is stuck, those of the jobs too. Both files need the instances of this machine:
+
+```lean
+attribute [local instance] serviceExts serviceExtsSemantics serviceExtsInterp serviceExts_hasTcp
+  serviceExts_hasKv serviceExts_hasDial serviceExts_hasClock serviceExts_hasReflect
+  serviceExts_hasSettings serviceExts_hasSecret serviceExtsCrashInterp
+```
+
+### What you do not get
+
+* No theorem says that a job ends, or that it is started again after the process has stopped. "At least once" is no theorem:
+  `resume` is proved to do nothing wrong, and not to deliver everything.
+* A job that has asked another server and then stops leaves a call without an answer in the model. So what was sent may be sent
+  again by another job: the other server has to take the same request twice.
+* The model has no time: no theorem compares two dates, or says that `Seconds` is kept.
+* `ServiceApp` is not `StoredApp` with more fields. An application that needs none of this section is shorter with `StoredApp`,
+  and its theorems are about a machine with fewer parts.
+
 ## Errors and what they mean
 
 | Message | Often the reason |
@@ -651,3 +850,36 @@ The bookings needed 364 more lines that were not there, and that are now in the 
 
 What is still the same in all of them, with other names, is `isServer`, `wp_New`, and the proofs for the JSON of one object, which
 have about 20 lines each. The script writes the first copy of these.
+
+The relay was made with `scripts/new-app.sh relay` and then changed to use `ServiceApp`, when `Wandler/App/Service.lean`,
+`ServiceNodes.lean` and `JobsSound.lean` were new (839 lines, now in the library). It has two tables, a job that asks another
+server, a thread that starts this job for the items that are left, and a setting:
+
+| Part | Relay | Starter |
+|---|---|---|
+| Go: handlers, tests, program | 197, 123, 42 | 113, 59, 29 |
+| the model, without proofs | 160 | 114 |
+| theorems for clients and about the other server, with their explanations (`…Guarantees.lean`) | 107 | 56 |
+| proofs about the model (`…Facts.lean`, `…History.lean`) | 483 | 168 |
+| proofs about the database (`…Stores.lean`) | 119 | 66 |
+| proofs about the handlers and the jobs (`…Proof.lean`) | 716 | 380 |
+| `main` and the executions (`…Server.lean`) | 93 | 66 |
+| all of Lean | 1678 | 850 |
+
+Of the 1493 lines of Lean that are not empty, 413 are the same as in the starter after the names are changed. What the job, the
+question to the other server and the setting took:
+
+| For | Lines |
+|---|---|
+| the job in the model (`deliver`) | 8 |
+| the job in Go, with its two transactions and the question (`wp_deliver`, `wp_question`) | 126, of which one `wp_apply` for `wandler.Ask` |
+| the start of the job in the handler (`wp_fork`, `works_any`) | 9 |
+| the thread that goes through the items when a process starts (`wp_resume`, and its start in `wp_New`) | 96 |
+| the setting: `targetOf`, `configured`, and the lines of `wp_main` that read it | 13 |
+| every execution: `runs`, and one line in each theorem | 7, and 1 each |
+| what holds at every moment of a model with a job (`Good`, `Ok`, `Later`, and their proofs up to `App.Run.good`) | 230 |
+
+The largest part that is new is the last one. For a model without jobs it is short, because a request that acts once knows
+nothing that another request can make false. Before `ServiceApp`, the shop needed `Wandler/Examples/ShopNodes.lean` (267 lines) for
+`runs` and the executions, and `cmd/herald`, whose job sends one line and uses no database, needed 347 lines for its job, `main` and
+the executions.
