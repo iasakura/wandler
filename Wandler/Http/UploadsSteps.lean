@@ -23,20 +23,21 @@ namespace Wandler
 variable {limits : Limits}
 
 /-- `h₀` is `h` without the early answers. It is well-formed, and has the events of `uploadsOf` that
-are not about requests that are not complete. Where the server has answered only complete requests,
-`h₀` has the same bytes. -/
+are not about requests that are not complete. The same bytes were received, and where the server has
+answered only complete requests, the same bytes were sent. -/
 structure Settled (limits : Limits) (h h₀ : List NetEvent) : Prop where
   wf : Wf (httpOf limits h₀)
   stream : streamIn (uploadsOf limits h) = streamOf limits h₀
-  same : ∀ c, none ∉ responsesOn limits c h →
-    received c h₀ = received c h ∧ sent c h₀ = sent c h ∧ ¬ SentJunk limits c h
+  arrived : ∀ c, received c h₀ = received c h
+  same : ∀ c, none ∉ responsesOn limits c h → sent c h₀ = sent c h ∧ ¬ SentJunk limits c h
   /-- On a connection on which the last thing that the server sent is right, all was. -/
   right : ∀ c, none ∉ answersOn limits c h → ¬ SentWrong limits c h
 
 theorem settled_nil : Settled limits [] [] where
   wf := wf_nil
   stream := rfl
-  same c _ := ⟨rfl, rfl, by
+  arrived _ := rfl
+  same c _ := ⟨rfl, by
     rintro ⟨n, _, junk⟩
     rw [List.take_nil, responsesOn_nil] at junk
     cases junk⟩
@@ -85,11 +86,12 @@ theorem quiet (settled : Settled limits h h₀) {e : NetEvent}
     (none : uploadsAt limits h e = []) : Settled limits (h ++ [e]) h₀ where
   wf := settled.wf
   stream := by rw [uploadsOf_snoc, none, List.append_nil]; exact settled.stream
+  arrived c := (settled.arrived c).trans (hr c).symm
   same c all := by
     obtain ⟨same, -, junk, -⟩ := other_conn (limits := limits) h (hr c) (hs c)
     have all := fun found => all (same.2 found)
-    obtain ⟨r, s, _⟩ := settled.same c all
-    exact ⟨r.trans (hr c).symm, s.trans (hs c).symm, junk (fun all => (settled.same c all).2.2) all⟩
+    exact ⟨(settled.same c all).1.trans (hs c).symm,
+      junk (fun all => (settled.same c all).2) all⟩
   right c all := by
     obtain ⟨-, same, -, wrong⟩ := other_conn (limits := limits) h (hr c) (hs c)
     exact wrong (settled.right c) fun found => all (same.2 found)
@@ -97,16 +99,18 @@ theorem quiet (settled : Settled limits h h₀) {e : NetEvent}
 /-- Bytes are received on a connection on which the server has answered only complete requests. -/
 theorem recv (settled : Settled limits h h₀) {c : Conn} (all : none ∉ responsesOn limits c h)
     (d : Bytes) : Settled limits (h ++ [.recv c d]) (h₀ ++ [.recv c d]) := by
-  obtain ⟨hr, hs, junk⟩ := settled.same c all
+  have hr := settled.arrived c
+  obtain ⟨hs, junk⟩ := settled.same c all
   have junk₀ := not_sentJunk_of_wf c h₀ settled.wf
-  have sameResponses := responsesOn_recv c d all (limits := limits)
-  refine ⟨wf_recv c d settled.wf, ?_, fun c' all' => ?_, fun c' all' => ?_⟩
+  refine ⟨wf_recv c d settled.wf, ?_,
+    fun c' => by rw [received_append, received_append, settled.arrived],
+    fun c' all' => ?_, fun c' all' => ?_⟩
   · rw [uploadsOf_snoc, streamOf_snoc, streamIn_append, settled.stream, uploadsAt_recv,
       streamIn_append, streamIn_stream, (streamAt_congr hr hs junk₀ junk d).2]
     cases arrivingOn limits c (h ++ [.recv c d]) <;> simp [streamIn]
   · by_cases here : c = c'
     · subst here
-      refine ⟨by simp [received_append, received, hr], by simp [sent_append, sent, hs], ?_⟩
+      refine ⟨by simp [sent_append, sent, hs], ?_⟩
       rw [sentJunk_snoc]
       exact not_or.2 ⟨junk, all'⟩
     · have hr' : received c' (h ++ [.recv c d]) = received c' h := by
@@ -114,10 +118,8 @@ theorem recv (settled : Settled limits h h₀) {c : Conn} (all : none ∉ respon
       have hs' : sent c' (h ++ [.recv c d]) = sent c' h := by simp [sent_append, sent]
       obtain ⟨same, -, junk', -⟩ := other_conn (limits := limits) h hr' hs'
       have all' := fun found => all' (same.2 found)
-      obtain ⟨r, s, _⟩ := settled.same c' all'
-      refine ⟨?_, ?_, junk' (fun all => (settled.same c' all).2.2) all'⟩
-      · rw [hr', ← r]; simp [received_append, received, here]
-      · rw [hs', ← s]; simp [sent_append, sent]
+      refine ⟨?_, junk' (fun all => (settled.same c' all).2) all'⟩
+      rw [hs', ← (settled.same c' all').1]; simp [sent_append, sent]
   · by_cases here : c = c'
     · subst here
       rw [sentWrong_snoc]
@@ -130,8 +132,7 @@ theorem recv (settled : Settled limits h h₀) {c : Conn} (all : none ∉ respon
 theorem send_others (settled : Settled limits h h₀) (c : Conn) (d : Bytes) {h₁ : List NetEvent}
     (isNext : h₁ = h₀ ∨ h₁ = h₀ ++ [.send c d]) {c' : Conn} (ne : c ≠ c') :
     (none ∉ responsesOn limits c' (h ++ [.send c d]) →
-      received c' h₁ = received c' (h ++ [.send c d]) ∧ sent c' h₁ = sent c' (h ++ [.send c d]) ∧
-        ¬ SentJunk limits c' (h ++ [.send c d])) ∧
+      sent c' h₁ = sent c' (h ++ [.send c d]) ∧ ¬ SentJunk limits c' (h ++ [.send c d])) ∧
       (none ∉ answersOn limits c' (h ++ [.send c d]) →
         ¬ SentWrong limits c' (h ++ [.send c d])) := by
   have hr (h : List NetEvent) : received c' (h ++ [.send c d]) = received c' h := by
@@ -141,14 +142,11 @@ theorem send_others (settled : Settled limits h h₀) (c : Conn) (d : Bytes) {h�
   obtain ⟨same, same', junk, wrong⟩ := other_conn (limits := limits) h (hr h) (hs h)
   refine ⟨fun all => ?_, fun all => wrong (settled.right c') fun found => all (same'.2 found)⟩
   have all := fun found => all (same.2 found)
-  obtain ⟨r, s, _⟩ := settled.same c' all
-  refine ⟨?_, ?_, junk (fun all => (settled.same c' all).2.2) all⟩
-  · rcases isNext with rfl | rfl
-    · rw [hr, r]
-    · rw [hr, hr, r]
-  · rcases isNext with rfl | rfl
-    · rw [hs, s]
-    · rw [hs, hs, s]
+  have s := (settled.same c' all).1
+  refine ⟨?_, junk (fun all => (settled.same c' all).2) all⟩
+  rcases isNext with rfl | rfl
+  · rw [hs, s]
+  · rw [hs, hs, s]
 
 /-- Bytes that answer complete requests, or say `100 Continue`, are in `h₀` too. -/
 theorem send (settled : Settled limits h h₀) {c : Conn} {d : Bytes}
@@ -159,17 +157,19 @@ theorem send (settled : Settled limits h h₀) {c : Conn} {d : Bytes}
   obtain ⟨more, hmore⟩ := responsesOn_send limits c h d
   have before : none ∉ responsesOn limits c h := fun found =>
     all (by rw [hmore]; exact List.mem_append_left _ found)
-  obtain ⟨hr, hs, junk⟩ := settled.same c before
+  have hr := settled.arrived c
+  obtain ⟨hs, junk⟩ := settled.same c before
   have junk₀ := not_sentJunk_of_wf c h₀ settled.wf
   have junk' : ¬ SentJunk limits c (h ++ [.send c d]) := by
     rw [sentJunk_snoc]; exact not_or.2 ⟨junk, all⟩
   have added : uploadsAt limits h (.send c d) = (streamAt limits h₀ (.send c d)).map .stream := by
     rw [uploadsAt_send junk', (streamAt_congr hr hs junk₀ junk d).1]
-  refine ⟨⟨wf, ?_, fun c' all' => ?_, fun c' all' => ?_⟩, added⟩
+  refine ⟨⟨wf, ?_, fun c' => by rw [received_append, received_append, settled.arrived],
+    fun c' all' => ?_, fun c' all' => ?_⟩, added⟩
   · rw [uploadsOf_snoc, streamOf_snoc, streamIn_append, settled.stream, added, streamIn_stream]
   · by_cases here : c = c'
     · subst here
-      exact ⟨by simp [received_append, received, hr], by simp [sent_append, sent, hs], junk'⟩
+      exact ⟨by simp [sent_append, sent, hs], junk'⟩
     · exact (settled.send_others c d (.inr rfl) here).1 all'
   · by_cases here : c = c'
     · subst here; exact not_sentWrong junk'
@@ -194,7 +194,9 @@ theorem send_early (settled : Settled limits h h₀) {c : Conn} {d : Bytes}
   have wrong : ¬ SentWrong limits c (h ++ [.send c d]) := by
     rw [sentWrong_snoc]; exact not_or.2 ⟨settled.right c before, known⟩
   by_cases all : Option.none ∈ responsesOn limits c (h ++ [.send c d])
-  · refine ⟨h₀, settled.wf, ?_, fun c' all' => ?_, fun c' all' => ?_⟩
+  · refine ⟨h₀, settled.wf, ?_, fun c' => by
+      rw [settled.arrived]; simp [received_append, received],
+      fun c' all' => ?_, fun c' all' => ?_⟩
     · rw [uploadsOf_snoc, streamIn_append, none, List.append_nil]; exact settled.stream
     · by_cases here : c = c'
       · subst here; exact absurd all all'
@@ -207,7 +209,8 @@ theorem send_early (settled : Settled limits h h₀) {c : Conn} {d : Bytes}
     obtain ⟨more, hmore⟩ := responsesOn_send limits c h d
     have all' : Option.none ∉ responsesOn limits c h := fun found =>
       all (by rw [hmore]; exact List.mem_append_left _ found)
-    obtain ⟨hr, hs, -⟩ := settled.same c all'
+    have hr := settled.arrived c
+    have hs := (settled.same c all').1
     have le : (responsesOn limits c (h ++ [.send c d])).length ≤ (requestsOn limits c h).length := by
       rw [← requestsOn_send c c h d]; exact responses_length_le all
     rw [(answersOn_eq all').1] at count
@@ -226,6 +229,39 @@ theorem send_early (settled : Settled limits h h₀) {c : Conn} {d : Bytes}
     exact settled.wf
 
 end Settled
+
+/-! ## What has arrived -/
+
+/-- The request that is arriving has the next number. So it is not in the history of the complete
+ones. -/
+theorem not_arrived (h : List NetEvent) (c : Conn) :
+    ¬ Arrived (httpOf limits h) ⟨c, (requestsOn limits c h).length⟩ := by
+  rw [arrived_iff (inOrder_httpOf limits h), (asked_httpOf limits c h).1]
+  exact Nat.lt_irrefl _
+
+/-- When more arrives of a request, what had arrived before is the beginning of it. -/
+theorem arrivedIn_grows {h : List NetEvent} {c : Conn} {d : Bytes} {i : ReqId} {r : Request}
+    (found : arrivingOn limits c (h ++ [.recv c d]) = some (i, r)) :
+    ∀ before, arrivedIn (uploadsOf limits h) i = some before → before.Begins r := by
+  intro before had
+  unfold arrivingOn at found
+  obtain ⟨r', now, same⟩ := Option.map_eq_some_iff.1 found
+  cases same
+  have bytes : received c (h ++ [.recv c d]) = received c h ++ d := by
+    simp [received_append, received]
+  obtain ⟨more, hmore, -⟩ := requestsOn_append limits c h [.recv c d]
+  have le : (requestsOn limits c h).length ≤ (requestsOn limits c (h ++ [.recv c d])).length := by
+    rw [hmore]; simp
+  obtain ⟨here, later⟩ := arrivedIn_uploadsOf limits h c
+  rcases Nat.lt_or_eq_of_le le with lt | same
+  · rw [later _ lt] at had; cases had
+  rw [← same, here] at had
+  have joined := afterMessages_append (limits := limits) (received c h) d (by
+    rw [← bytes]; exact same.symm)
+  rw [bytes, joined] at now
+  obtain ⟨_, now', begins⟩ := arriving_append had d (arriving_some now).1
+  cases now.symm.trans now'
+  exact begins
 
 /-! ## What has been sent -/
 
