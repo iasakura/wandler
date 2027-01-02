@@ -9,7 +9,7 @@ its action left (`StoredApp.left`), and then has taken it, with some result (`St
 
 * `StoredApp.wp_BeginView`: a request that only reads takes its action when its view begins. The result is a
   function of the state;
-* `StoredApp.wp_Do`: a request that writes takes its action when a transaction commits;
+* `StoredApp.wp_DoOrStop`: a request that writes takes its action when a transaction commits;
 * `StoredApp.take`: a request takes its action at any time, with a result that fits every state, such as
   `unavailable`.
 
@@ -253,6 +253,55 @@ theorem _root_.Wandler.StoredApp.wp_Do (requestId : ReqId) (action : S.app.Actio
     iapply HΦ
     iright; iright
     ipureintro; exact unknown
+
+/-- `DoOrStop(tries, stop, f)` is `Do(tries, f)`, and the program stops if nobody knows what has become of the
+transaction. So the handler goes on with its answer to what was done: with `result`, or `unavailable`. -/
+theorem _root_.Wandler.StoredApp.wp_DoOrStop (requestId : ReqId) (action : S.app.Action) (tries : w64)
+    (stop f : GoFunc) (before : IProp GF) (after : S.app.Result → IProp GF)
+    (again : ∀ result, after result ⊢ before) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv.retry ∗
+        S.inDatabase names ∗ isStop stop ∗ S.left names requestId action ∗ before ∗
+        □ (∀ t : w64, {{ before ∗ kvTxn t {} }} (App (Val #f) (Val #t))
+          {{ (ok : Bool) (txn : KvTxn), RET #ok; kvTxn t txn ∗
+            if ok then ∃ result, ⌜S.Commits txn action result⌝ ∗ after result
+            else before }}) }}
+      (App (App (App (Val (@! kv.retry.DoOrStop)) (Val #tries)) (Val #stop)) (Val #f))
+    {{ (committed : Bool), RET #committed;
+        if committed then ∃ result, S.acted names requestId action result ∗ after result
+        else S.acted names requestId action S.unavailable ∗ before }} := by
+  iintro %Φ ⟨#Hpkg, #Hdb, #Hstop, Hleft, Hbefore, #Hf⟩ HΦ
+  wp_func_call
+  wp_call
+  wp_auto
+  wp_apply S.wp_Do names requestId action tries f before after again
+    $$ [$Hpkg $Hdb $Hleft $Hbefore $Hf] as %outcome Hout
+  have codes : decide (kvCommitted = W64 2) = false ∧ decide (kvFailed = W64 2) = false ∧
+      decide (retryRefused = W64 2) = false ∧ decide (kvUnknown = W64 2) = true ∧
+      decide (kvCommitted = W64 1) = true ∧ decide (kvFailed = W64 1) = false ∧
+      decide (retryRefused = W64 1) = false := by decide
+  icases Hout with (⟨%committed, Hout⟩ | ⟨%failed, Hout⟩ | %unknown)
+  · subst committed
+    rw [codes.1]
+    wp_auto
+    iapply HΦ $$ %true
+    simp only [↓reduceIte]
+    iexact Hout
+  · have other : decide (outcome = W64 2) = false ∧ decide (outcome = W64 1) = false := by
+      rcases failed with rfl | rfl
+      · exact ⟨codes.2.1, codes.2.2.2.2.2.1⟩
+      · exact ⟨codes.2.2.1, codes.2.2.2.2.2.2⟩
+    rw [other.1]
+    wp_auto
+    rw [other.2]
+    iapply HΦ $$ %false
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    iexact Hout
+  · subst unknown
+    rw [codes.2.2.2.1]
+    wp_auto
+    unfold isStop
+    wp_apply Hstop as %Hfalse
+    exact Hfalse.elim
 
 end rules
 

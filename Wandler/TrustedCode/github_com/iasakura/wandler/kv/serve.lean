@@ -1,5 +1,5 @@
 /-
-Trusted Go model of the five functions of `cmd/ledger/main.go` that use the standard library or
+Trusted Go model of the five functions of `kv/serve/serve.go` that use the standard library or
 choose the database.
 -/
 module
@@ -13,8 +13,8 @@ set_option linter.iris.style.nameCheck false
 
 namespace Perennial
 
-namespace github_com.iasakura.wandler.cmd.ledger
-section ledger
+namespace github_com.iasakura.wandler.kv.serve
+section serve
 variable [GooseExts] [GoGlobalContext]
 
 /-- It may return at any time. Type: func() -/
@@ -33,10 +33,10 @@ def halt.impl : val := rec: "halt" <> := "halt" #()
 
 /-- In Go it reads the flags, tells package kv which database to use, before any transaction, and
 returns the address to listen on. In the model it returns any string, and does nothing else: the model
-has one database, which holds anything when the program starts. Type: func() string -/
-noncomputable def configure.impl : val := λ: <>, (App (Val fmt.arbitraryString) (Val #()))
+has one database, which holds anything when the program starts. Type: func([]Row) string -/
+noncomputable def configure.impl : val := λ: "first", (App (Val fmt.arbitraryString) (Val #()))
 
-end ledger
-end github_com.iasakura.wandler.cmd.ledger
+end serve
+end github_com.iasakura.wandler.kv.serve
 
 end Perennial

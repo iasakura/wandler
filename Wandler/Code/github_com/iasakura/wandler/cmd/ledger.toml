@@ -1,7 +1,0 @@
-# Signals, the two ends of the program, and the flags with the choice of the database are trusted
-# (Wandler/TrustedCode/github_com/iasakura/wandler/cmd/ledger.lean). They are all that uses the
-# standard library and the database behind package kv.
-translate = ["!*", "main"]
-trusted = ["waitForSignal", "waitForBalancers", "fail", "halt", "configure"]
-imports = ["!*", "github.com/iasakura/wandler", "github.com/iasakura/wandler/examples/ledger",
-  "github.com/iasakura/wandler/tcp"]

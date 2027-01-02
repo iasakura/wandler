@@ -1,11 +1,12 @@
 /-
 The Go functions that handlers use for JSON: `json.Body` is `Request.json`, `json.Respond` gives `Response.json`, and
-`json.RespondError` gives `errorResponse` (`Wandler/Json/Http.lean`). `json.ArrayOf` makes an array from a function
+`json.RespondError` gives `errorResponse` and `json.RespondHealth` gives `healthResponse` (`Wandler/Json/Http.lean`). `json.ArrayOf` makes an array from a function
 that gives its elements.
 -/
 module
 
 public import Wandler.Json.Http
+public import Wandler.Proof.Health
 public import Wandler.Proof.MediaType
 public import Wandler.Proof.Json.Access
 public import Wandler.Proof.Json.Encode
@@ -113,6 +114,41 @@ theorem wp_RespondError (w : Loc) (status : Nat) (message : GoString)
   iapply HΦ
   rw [errorResponse, show ascii "error" = go!"error" from rfl]
   iframe Hw
+
+/-- `json.RespondHealth(w, health)` gives one of the two responses `healthResponse`. -/
+theorem wp_RespondHealth [HasExt tcpExt] (w health : Loc) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler ∗ wandler.isHealth health ∗
+        ownWriter w .initial }}
+      (App (App (Val (@! RespondHealth)) (Val #w)) (Val #health))
+    {{ (serving : Bool), RET #(); ownWriter w (healthResponse serving) }} := by
+  iintro %Φ ⟨#Hpkg, #Hhealth, Hw⟩ HΦ
+  wp_func_call
+  wp_call
+  wp_auto
+  wp_apply wandler.wp_Health_Serving $$ [$Hhealth] as %serving _
+  cases serving with
+  | false =>
+    wp_auto
+    wp_apply wp_RespondError w 503 _ (by omega) $$ [$Hw] as Hw
+    iapply HΦ $$ %false
+    rw [show healthResponse false = errorResponse 503 go!"try again" from rfl]
+    iexact Hw
+  | true =>
+    wp_auto
+    wp_apply wp_Bool as %yes #Hyes
+    wp_apply wp_slice_literal
+    isplitr
+    · ipureintro; rfl
+    iintro %sl ⟨Hsl, -⟩
+    wp_auto
+    wp_apply wp_Object _ _ _ [(go!"healthy", .bool true)] $$ [$Hsl] as %object #Hobject
+    · iapply areMembers_cons
+      iframe Hyes
+      iapply areMembers_nil
+    wp_apply wp_Respond w 200 object _ (by omega) $$ [$Hw $Hobject] as Hw
+    iapply HΦ $$ %true
+    rw [show healthResponse true = .json 200 (.object [(go!"healthy", .bool true)]) from rfl]
+    iexact Hw
 
 /-- `json.ArrayOf(length, element)` is the array `elements`, if `element(i)` is the element `i`. What `element` needs
 is `R`, such as the slice that it reads. -/

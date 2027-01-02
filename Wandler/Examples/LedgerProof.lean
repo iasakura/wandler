@@ -678,11 +678,11 @@ theorem wp_transfer (s w : Loc) (x : Ledger.Transfer) (valid : x.Valid)
   ihave Hresult : (∃ code : w64, result_ptr ↦ code : IProp GF) $$ [result]
   · iexists _
     iframe
-  wp_apply (Ledger.stored accounts).wp_Do names requestId (.transfer x) _ _
+  wp_apply (Ledger.stored accounts).wp_DoOrStop names requestId (.transfer x) _ _ _
     iprop(∃ code : w64, result_ptr ↦ code)
     (fun result => iprop(∃ code : w64, result_ptr ↦ code ∗ ⌜resultOf x code = some result⌝))
     (fun result => by iintro ⟨%code, result, -⟩; iexists code; iframe)
-    $$ [$Hdb $Hleft $Hresult] as %outcome Hout
+    $$ [$Hdb $Hstop $Hleft $Hresult] as %committed Hout
   · iintro !> %t %Ψ !> ⟨⟨%before, result⟩, Ht⟩ HΨ
     rw [← recv_eq_func_mk BAnon (BNamed "t")]
     wp_call
@@ -707,14 +707,10 @@ theorem wp_transfer (s w : Loc) (x : Ledger.Transfer) (valid : x.Valid)
       iexists code
       iframe
       ipureintro; exact isResult
-  have notUnknown : decide (kvCommitted = W64 2) = false ∧ decide (kvFailed = W64 2) = false ∧
-      decide (retryRefused = W64 2) = false ∧ decide (kvUnknown = W64 2) = true := by decide
-  have notCommitted : decide (kvFailed = W64 1) = false ∧
-      decide (retryRefused = W64 1) = false := by decide
-  icases Hout with (⟨%committed, %result, Hleft, %code, result, %isResult⟩ |
-    ⟨%failed, Hleft, %code, result⟩ | %unknown)
-  · subst committed
-    rw [notUnknown.1]
+  cases committed with
+  | true =>
+    simp only [↓reduceIte]
+    icases Hout with ⟨%result, Hleft, %code, result, %isResult⟩
     wp_auto
     have known : code = W64 1 ∧ result = .done x ∨ code = W64 2 ∧ result = .conflict ∨
         code = W64 3 ∧ result = .missing ∨ code = W64 4 ∧ result = .insufficient := by
@@ -742,22 +738,12 @@ theorem wp_transfer (s w : Loc) (x : Ledger.Transfer) (valid : x.Valid)
     · wp_auto
       wp_apply json.wp_RespondError w 402 _ (by omega) $$ [$Hw] as Hw
       stored_answer (Ledger.stored accounts) (.transfer x) .insufficient
-  · have other : decide (outcome = W64 2) = false ∧ decide (outcome = W64 1) = false := by
-      rcases failed with rfl | rfl
-      · exact ⟨notUnknown.2.1, notCommitted.1⟩
-      · exact ⟨notUnknown.2.2.1, notCommitted.2⟩
-    rw [other.1]
-    wp_auto
-    rw [other.2]
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    icases Hout with ⟨Hleft, %code, result⟩
     wp_auto
     wp_apply wp_unavailable $$ [$Hw] as Hw
     stored_answer (Ledger.stored accounts) (.transfer x) .unavailable
-  · subst unknown
-    rw [notUnknown.2.2.2]
-    wp_auto
-    unfold isStop
-    wp_apply Hstop as %Hfalse
-    exact Hfalse.elim
 
 /-! ## The functions of the routes -/
 
@@ -854,34 +840,14 @@ theorem serveHealth_does (s : Loc) :
   iNamed Hserver
   iStructNamed Hs
   wp_route
-  wp_apply wandler.wp_Health_Serving $$ [$Hhealth] as %serving _
-  cases serving with
-  | false =>
-    wp_auto
-    iapply wp_fupd
-    wp_apply wp_unavailable $$ [$Hw] as Hw
-    imod (Ledger.stored accounts).take names requestId .health .unavailable (fun _ => .unavailable)
-      $$ Hdb Hleft with Hleft
-    imodintro
-    stored_answer (Ledger.stored accounts) .health .unavailable
-  | true =>
-    wp_auto
-    wp_apply json.wp_Bool as %yes #Hyes
-    wp_apply wp_slice_literal
-    isplitr
-    · ipureintro; rfl
-    iintro %sl ⟨Hsl, -⟩
-    wp_auto
-    wp_apply json.wp_Object _ _ _ [(go!"healthy", .bool true)] $$ [$Hsl] as %object #Hobject
-    · iapply json.areMembers_cons
-      iframe Hyes
-      iapply json.areMembers_nil
-    iapply wp_fupd
-    wp_apply json.wp_Respond w 200 object _ (by omega) $$ [$Hw $Hobject] as Hw
-    imod (Ledger.stored accounts).take names requestId .health .healthy (fun _ => .health)
-      $$ Hdb Hleft with Hleft
-    imodintro
-    stored_answer (Ledger.stored accounts) .health .healthy
+  iapply wp_fupd
+  wp_apply json.wp_RespondHealth $$ [$Hhealth $Hw] as %serving Hw
+  let result : Ledger.Result := if serving then .healthy else .unavailable
+  imod (Ledger.stored accounts).take names requestId .health result (fun _ => by cases serving <;> constructor)
+    $$ Hdb Hleft with Hleft
+  imodintro
+  rw [show healthResponse serving = result.response by cases serving <;> rfl]
+  stored_answer (Ledger.stored accounts) .health result
 
 /-! ## The handler -/
 

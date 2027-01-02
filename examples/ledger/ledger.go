@@ -107,11 +107,7 @@ func (s *server) serveTotal(w *wandler.ResponseWriter, r *wandler.Request, value
 }
 
 func (s *server) serveHealth(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
-	if !s.health.Serving() {
-		unavailable(w)
-		return
-	}
-	json.Respond(w, 200, json.Object([]json.Member{{Name: "healthy", Value: json.Bool(true)}}))
+	json.RespondHealth(w, s.health)
 }
 
 func unavailable(w *wandler.ResponseWriter) {
@@ -185,14 +181,11 @@ const tries uint64 = 4
 // transfer does x unless it is done, in one transaction.
 func (s *server) transfer(w *wandler.ResponseWriter, x transfer) {
 	result := resultFailed
-	outcome := retry.Do(tries, func(t uint64) bool {
+	committed := retry.DoOrStop(tries, s.stop, func(t uint64) bool {
 		result = move(t, x)
 		return result != resultFailed
 	})
-	if outcome == kv.Unknown {
-		s.stop()
-	}
-	if outcome != kv.Committed {
+	if !committed {
 		unavailable(w)
 		return
 	}

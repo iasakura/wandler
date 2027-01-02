@@ -122,11 +122,7 @@ func (s *server) serveList(w *wandler.ResponseWriter, r *wandler.Request, values
 }
 
 func (s *server) serveHealth(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
-	if !s.health.Serving() {
-		unavailable(w)
-		return
-	}
-	json.Respond(w, 200, json.Object([]json.Member{{Name: "healthy", Value: json.Bool(true)}}))
+	json.RespondHealth(w, s.health)
 }
 
 func unavailable(w *wandler.ResponseWriter) {
@@ -224,14 +220,11 @@ const tries uint64 = 4
 // book makes the booking b unless it is made, in one transaction. digest is that of its secret.
 func (s *server) book(w *wandler.ResponseWriter, room string, b booking, digest string) {
 	result := uint64(0)
-	outcome := retry.Do(tries, func(t uint64) bool {
+	committed := retry.DoOrStop(tries, s.stop, func(t uint64) bool {
 		result = enter(t, room, b, digest)
 		return true
 	})
-	if outcome == kv.Unknown {
-		s.stop()
-	}
-	if outcome != kv.Committed {
+	if !committed {
 		unavailable(w)
 		return
 	}
@@ -286,14 +279,11 @@ func isFree(next []kv.Row, stop uint64) bool {
 // cancel cancels the booking id if digest is that of its secret, in one transaction.
 func (s *server) cancel(w *wandler.ResponseWriter, room string, id string, digest string) {
 	result := uint64(0)
-	outcome := retry.Do(tries, func(t uint64) bool {
+	committed := retry.DoOrStop(tries, s.stop, func(t uint64) bool {
 		result = remove(t, room, id, digest)
 		return true
 	})
-	if outcome == kv.Unknown {
-		s.stop()
-	}
-	if outcome != kv.Committed {
+	if !committed {
 		unavailable(w)
 		return
 	}
