@@ -12,6 +12,7 @@ public import Wandler.Code.github_com.iasakura.wandler
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.chunk1
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.chunk2
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.chunk3
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.chunk4
 
 @[expose] public section
 

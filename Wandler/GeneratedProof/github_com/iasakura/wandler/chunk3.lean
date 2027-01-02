@@ -9,7 +9,6 @@ public import Wandler.GeneratedProof.github_com.iasakura.wandler.tcp
 public import Perennial.GeneratedProof.sync
 public import Perennial.Golang.Theory
 public import Wandler.Code.github_com.iasakura.wandler
-public import Wandler.GeneratedProof.github_com.iasakura.wandler.chunk1
 
 @[expose] public section
 
@@ -22,7 +21,7 @@ open Iris Iris.BI
 noncomputable section
 namespace github_com.iasakura.wandler
 
-namespace h2Job
+namespace Param
 section def_
 
 variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
@@ -30,71 +29,247 @@ variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
 variable [sem : go.Semantics]
 variable [package_sem' : github_com.iasakura.wandler.Assumptions]
 
-noncomputable instance h2Job_typed_pointsto :
-    TypedPointsto (GF := GF) github_com.iasakura.wandler.h2Job where
+noncomputable instance Param_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.Param where
   typedPointstoDef l v dq := iprop(
-    "stream" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"stream" l) v.stream' dq ∗
-    "headOnly" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"headOnly" l) v.headOnly' dq ∗
-    "entry" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"entry" l) v.entry' dq ∗
+    "Name" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Name" l) v.Name' dq ∗
+    "Value" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Value" l) v.Value' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
   typedPointstoDef_timeless := by solve_typed_pointsto_timeless
   typedPointsto_agree := by solve_typed_pointsto_agree
 
-noncomputable instance h2Job_into_val_typed :
-    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.h2Job github_com.iasakura.wandler.h2Job.underlying := by
+noncomputable instance Param_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.Param github_com.iasakura.wandler.Param.underlying := by
   solve_into_val_typed_struct
 
-noncomputable instance h2Job_access_load_stream (l : Loc) (v : github_com.iasakura.wandler.h2Job) (dq : DFrac) :
+noncomputable instance Param_access_load_Name (l : Loc) (v : github_com.iasakura.wandler.Param) (dq : DFrac) :
     AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"stream" l) v.stream' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"stream" l) v.stream' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Name" l) v.Name' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Name" l) v.Name' dq)
       (typedPointsto l v dq) (typedPointsto l v dq) :=
  by
   solve_pointsto_access_struct
 
-noncomputable instance h2Job_access_store_stream (l : Loc) (v : github_com.iasakura.wandler.h2Job) (stream' : w64) :
+noncomputable instance Param_access_store_Name (l : Loc) (v : github_com.iasakura.wandler.Param) (Name' : GoString) :
     AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"stream" l) v.stream' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"stream" l) stream' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with stream' := stream' } : github_com.iasakura.wandler.h2Job) (DFrac.own 1)) :=
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Name" l) v.Name' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Name" l) Name' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with Name' := Name' } : github_com.iasakura.wandler.Param) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 
-noncomputable instance h2Job_access_load_headOnly (l : Loc) (v : github_com.iasakura.wandler.h2Job) (dq : DFrac) :
+noncomputable instance Param_access_load_Value (l : Loc) (v : github_com.iasakura.wandler.Param) (dq : DFrac) :
     AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"headOnly" l) v.headOnly' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"headOnly" l) v.headOnly' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Value" l) v.Value' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Value" l) v.Value' dq)
       (typedPointsto l v dq) (typedPointsto l v dq) :=
  by
   solve_pointsto_access_struct
 
-noncomputable instance h2Job_access_store_headOnly (l : Loc) (v : github_com.iasakura.wandler.h2Job) (headOnly' : Bool) :
+noncomputable instance Param_access_store_Value (l : Loc) (v : github_com.iasakura.wandler.Param) (Value' : GoString) :
     AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"headOnly" l) v.headOnly' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"headOnly" l) headOnly' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with headOnly' := headOnly' } : github_com.iasakura.wandler.h2Job) (DFrac.own 1)) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance h2Job_access_load_entry (l : Loc) (v : github_com.iasakura.wandler.h2Job) (dq : DFrac) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"entry" l) v.entry' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"entry" l) v.entry' dq)
-      (typedPointsto l v dq) (typedPointsto l v dq) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance h2Job_access_store_entry (l : Loc) (v : github_com.iasakura.wandler.h2Job) (entry' : github_com.iasakura.wandler.LogEntry) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"entry" l) v.entry' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Job go!"entry" l) entry' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with entry' := entry' } : github_com.iasakura.wandler.h2Job) (DFrac.own 1)) :=
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Value" l) v.Value' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.Param go!"Value" l) Value' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with Value' := Value' } : github_com.iasakura.wandler.Param) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 
 end def_
-end h2Job
+end Param
+
+namespace ResponseWriter
+section def_
+
+variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
+variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
+variable [sem : go.Semantics]
+variable [package_sem' : github_com.iasakura.wandler.Assumptions]
+
+noncomputable instance ResponseWriter_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.ResponseWriter where
+  typedPointstoDef l v dq := iprop(
+    "status" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"status" l) v.status' dq ∗
+    "fields" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"fields" l) v.fields' dq ∗
+    "first" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"first" l) v.first' dq ∗
+    "body" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"body" l) v.body' dq ∗
+    "flushed" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"flushed" l) v.flushed' dq ∗
+    "stream" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"stream" l) v.stream' dq ∗
+    "link" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"link" l) v.link' dq ∗
+    "job" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"job" l) v.job' dq ∗
+    "begun" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"begun" l) v.begun' dq ∗
+    "lost" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"lost" l) v.lost' dq ∗
+    "_" ∷ True)
+  typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
+  typedPointstoDef_timeless := by solve_typed_pointsto_timeless
+  typedPointsto_agree := by solve_typed_pointsto_agree
+
+noncomputable instance ResponseWriter_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.ResponseWriter github_com.iasakura.wandler.ResponseWriter.underlying := by
+  solve_into_val_typed_struct
+
+noncomputable instance ResponseWriter_access_load_status (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"status" l) v.status' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"status" l) v.status' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_store_status (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (status' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"status" l) v.status' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"status" l) status' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with status' := status' } : github_com.iasakura.wandler.ResponseWriter) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_load_fields (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"fields" l) v.fields' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"fields" l) v.fields' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_store_fields (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (fields' : GoSlice) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"fields" l) v.fields' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"fields" l) fields' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with fields' := fields' } : github_com.iasakura.wandler.ResponseWriter) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_load_first (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"first" l) v.first' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"first" l) v.first' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_store_first (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (first' : GoString) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"first" l) v.first' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"first" l) first' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with first' := first' } : github_com.iasakura.wandler.ResponseWriter) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_load_body (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"body" l) v.body' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"body" l) v.body' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_store_body (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (body' : GoSlice) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"body" l) v.body' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"body" l) body' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with body' := body' } : github_com.iasakura.wandler.ResponseWriter) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_load_flushed (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"flushed" l) v.flushed' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"flushed" l) v.flushed' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_store_flushed (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (flushed' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"flushed" l) v.flushed' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"flushed" l) flushed' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with flushed' := flushed' } : github_com.iasakura.wandler.ResponseWriter) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_load_stream (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"stream" l) v.stream' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"stream" l) v.stream' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_store_stream (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (stream' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"stream" l) v.stream' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"stream" l) stream' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with stream' := stream' } : github_com.iasakura.wandler.ResponseWriter) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_load_link (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"link" l) v.link' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"link" l) v.link' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_store_link (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (link' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"link" l) v.link' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"link" l) link' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with link' := link' } : github_com.iasakura.wandler.ResponseWriter) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_load_job (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"job" l) v.job' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"job" l) v.job' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_store_job (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (job' : Loc) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"job" l) v.job' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"job" l) job' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with job' := job' } : github_com.iasakura.wandler.ResponseWriter) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_load_begun (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"begun" l) v.begun' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"begun" l) v.begun' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_store_begun (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (begun' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"begun" l) v.begun' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"begun" l) begun' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with begun' := begun' } : github_com.iasakura.wandler.ResponseWriter) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_load_lost (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"lost" l) v.lost' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"lost" l) v.lost' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance ResponseWriter_access_store_lost (l : Loc) (v : github_com.iasakura.wandler.ResponseWriter) (lost' : Bool) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"lost" l) v.lost' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.ResponseWriter go!"lost" l) lost' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with lost' := lost' } : github_com.iasakura.wandler.ResponseWriter) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+end def_
+end ResponseWriter
 
 end github_com.iasakura.wandler
 end
