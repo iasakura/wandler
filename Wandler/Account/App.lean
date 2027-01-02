@@ -54,6 +54,21 @@ def Result.response (isSecure : Bool) (lifetime : Nat) : Result → Response
   | .refused => { status := 403, body := ascii "Forbidden\n" }
   | .unavailable => { status := 503, body := ascii "Service Unavailable\n" }
 
+/-- The status that says so, which is also what `Register`, `Login` and `Logout` of package account return. -/
+def Result.status : Result → Nat
+  | .registered => 201
+  | .taken => 409
+  | .issued _ _ _ => 200
+  | .loggedOut => 200
+  | .refused => 403
+  | .unavailable => 503
+
+/-- Somebody may register with this name and this password. -/
+def IsAccount (user : UserName) (password : Password) : Prop := IsName user ∧ minPassword ≤ password.length
+
+instance (user : UserName) (password : Password) : Decidable (IsAccount user password) := by
+  unfold IsAccount; infer_instance
+
 def badAccount : Response := { status := 400, body := ascii "Bad name or password\n" }
 
 theorem trim_ends {first last : Byte} {middle : Bytes} (isFirst : Byte.isBlank first = false)
@@ -111,20 +126,25 @@ end Wandler.Account
 namespace Wandler
 open Account Perennial
 
-/-- The application `S`, with its state in a database, has accounts. The sessions last `lifetime` seconds.
+/-- The application `S`, with its state in a database, keeps accounts. The sessions last `lifetime` seconds.
 
 To have them, an application takes `Account.State` into its state, `Account.Action` and `Account.Result` into its
 actions and results, and a case for `Account.Step` and one for `Account.Expires` into its steps. Then
 `App.HasAccounts` is a matter of looking at each case, and `commits` is so if the application keeps its own rows in
 other tables (`Account.Stores.congr`, `Account.Commits.others`). -/
-structure StoredApp.HasAccounts (S : StoredApp) (isSecure : Bool) (lifetime : Nat) where
+structure StoredApp.KeepsAccounts (S : StoredApp) (lifetime : Nat) where
   app : S.app.HasAccounts lifetime
   /-- If a transaction does an action on accounts, the application takes it. -/
   commits : ∀ {txn : KvTxn} {did : Account.Action} {got : Account.Result}, Account.Commits lifetime txn did got →
     S.app.Commits S.Stores txn (app.action did) (app.result got)
+  unavailable : app.result .unavailable = S.unavailable
+
+/-- The application keeps accounts, and answers the requests about them as the handlers of package account do. One with
+pages answers itself, and needs only `StoredApp.KeepsAccounts`. -/
+structure StoredApp.HasAccounts (S : StoredApp) (isSecure : Bool) (lifetime : Nat) extends
+    S.KeepsAccounts lifetime where
   response : ∀ (did : Account.Action) (got : Account.Result),
     S.response (app.action did) (app.result got) = got.response isSecure lifetime
-  unavailable : app.result .unavailable = S.unavailable
 
 section requests
 variable {S : StoredApp} {isSecure : Bool} {lifetime : Nat} (has : S.HasAccounts isSecure lifetime)
@@ -133,7 +153,7 @@ variable {S : StoredApp} {isSecure : Bool} {lifetime : Nat} (has : S.HasAccounts
 def StoredApp.HasAccounts.registers (request : Request) (values : List Param) :
     Procedure S.app.Action S.app.Result :=
   let user := segmentOf values (ascii "user")
-  if IsName user ∧ minPassword ≤ request.body.length then S.act (has.app.action (.register user request.body))
+  if IsAccount user request.body then S.act (has.app.action (.register user request.body))
   else .respond badAccount
 
 def StoredApp.HasAccounts.logsIn (request : Request) (values : List Param) : Procedure S.app.Action S.app.Result :=

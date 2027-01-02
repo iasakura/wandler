@@ -14,6 +14,10 @@
 //		user, isUser := account.UserOf(t, token, now)
 //		...
 //
+// An application with pages (package html) answers itself. It calls Register, Login and Logout, which say with a status what
+// has come of it, and SetCookie. Only one of these may be called for a request, and the request may not do another
+// transaction.
+//
 // The client shows the token that the login has given it, in the cookie "token" as a browser does, or in the field
 // "Authorization: Bearer TOKEN". A session ends with a logout, or with time.
 //
@@ -85,11 +89,11 @@ func Token(r *wandler.Request) string {
 // somebody has the name, and 400 if it is no name (input.IsName) or the password is shorter than MinPassword.
 func (a *Accounts) ServeRegister(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
 	user, _ := wandler.Lookup(values, "user")
-	if !input.IsName(user) || uint64(len(r.Body)) < MinPassword {
+	if !IsAccount(user, r.Body) {
 		respond(w, 400, "Bad name or password\n")
 		return
 	}
-	a.register(w, user, r.Body)
+	answer(w, a.Register(user, r.Body))
 }
 
 // ServeLogin makes a session for the user {user} of the path, if the body is the password. It answers 200 with the token
@@ -97,21 +101,49 @@ func (a *Accounts) ServeRegister(w *wandler.ResponseWriter, r *wandler.Request, 
 // password is not right, or nobody has the name, it answers 403.
 func (a *Accounts) ServeLogin(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
 	user, _ := wandler.Lookup(values, "user")
-	a.login(w, user, r.Body)
+	token, ends, status := a.Login(user, r.Body)
+	if status != LoggedIn {
+		answer(w, status)
+		return
+	}
+	a.SetCookie(w, token)
+	w.AddHeader("Session-Ends", wandler.FormatUint(ends))
+	w.Write("Logged in\n")
 }
 
 // ServeLogout ends the session of the request. It answers 200, and 403 if there is none.
 func (a *Accounts) ServeLogout(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
-	a.logout(w, Token(r), false)
+	answer(w, a.Logout(Token(r)))
 }
 
 // ServeLogoutAll ends all sessions of the user who has sent the request. It answers 200, and 403 if it comes without a
 // session.
 func (a *Accounts) ServeLogoutAll(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
-	a.logout(w, Token(r), true)
+	answer(w, a.LogoutAll(Token(r)))
 }
 
-func (a *Accounts) register(w *wandler.ResponseWriter, user string, password string) {
+// IsAccount says whether somebody may register with this name and this password: the name must be one (input.IsName),
+// and the password have at least MinPassword bytes.
+func IsAccount(user string, password string) bool {
+	return input.IsName(user) && MinPassword <= uint64(len(password))
+}
+
+// What Register, Login and Logout return. Each is the HTTP status that says so.
+const (
+	LoggedIn   uint64 = 200
+	LoggedOut  uint64 = 200
+	Registered uint64 = 201
+	// Refused: the password is not right or nobody has the name, or the request has no session.
+	Refused uint64 = 403
+	// Taken: somebody has the name.
+	Taken uint64 = 409
+	// Unavailable: the database has failed, or others have changed the same rows again and again. Nothing has changed.
+	Unavailable uint64 = 503
+)
+
+// Register makes an account. IsAccount must be true of the name and the password. It returns Registered, Taken or
+// Unavailable.
+func (a *Accounts) Register(user string, password string) uint64 {
 	// Before the transaction, as it takes long.
 	text := secret.Hash(password)
 	isTaken := false
@@ -123,22 +155,21 @@ func (a *Accounts) register(w *wandler.ResponseWriter, user string, password str
 		return true
 	})
 	if !committed {
-		unavailable(w)
-		return
+		return Unavailable
 	}
 	if isTaken {
-		respond(w, 409, "Taken\n")
-		return
+		return Taken
 	}
-	respond(w, 201, "Registered\n")
+	return Registered
 }
 
-func (a *Accounts) login(w *wandler.ResponseWriter, user string, password string) {
+// Login makes a session for the user, if the password is right. It returns the token of the session, when the session
+// will be over, and LoggedIn, or else Refused or Unavailable.
+func (a *Accounts) Login(user string, password string) (string, uint64, uint64) {
 	v := kv.BeginView()
 	text, _ := v.Get("passwords", user)
 	if !v.End() {
-		unavailable(w)
-		return
+		return "", 0, Unavailable
 	}
 	// No transaction is open meanwhile, as it takes long. It is done also for a name that nobody has, so that the time
 	// does not tell who is a user.
@@ -164,19 +195,31 @@ func (a *Accounts) login(w *wandler.ResponseWriter, user string, password string
 		return true
 	})
 	if !committed {
-		unavailable(w)
-		return
+		return "", 0, Unavailable
 	}
 	if !isIssued {
-		refuse(w)
-		return
+		return "", 0, Refused
 	}
-	w.AddHeader("Set-Cookie", "token="+token+a.attributes)
-	w.AddHeader("Session-Ends", wandler.FormatUint(ends))
-	w.Write("Logged in\n")
+	return token, ends, LoggedIn
 }
 
-func (a *Accounts) logout(w *wandler.ResponseWriter, token string, isAll bool) {
+// SetCookie gives the client the token of a session, which Login has returned.
+func (a *Accounts) SetCookie(w *wandler.ResponseWriter, token string) {
+	w.AddHeader("Set-Cookie", "token="+token+a.attributes)
+}
+
+// Logout ends the session with this token. It returns LoggedOut, Refused or Unavailable.
+func (a *Accounts) Logout(token string) uint64 {
+	return a.logout(token, false)
+}
+
+// LogoutAll ends all sessions of the user who has the session with this token. It returns LoggedOut, Refused or
+// Unavailable.
+func (a *Accounts) LogoutAll(token string) uint64 {
+	return a.logout(token, true)
+}
+
+func (a *Accounts) logout(token string, isAll bool) uint64 {
 	now := clock.Unix()
 	found := false
 	committed := retry.DoOrStop(tries, a.stop, func(t uint64) bool {
@@ -197,14 +240,12 @@ func (a *Accounts) logout(w *wandler.ResponseWriter, token string, isAll bool) {
 		return true
 	})
 	if !committed {
-		unavailable(w)
-		return
+		return Unavailable
 	}
 	if !found {
-		refuse(w)
-		return
+		return Refused
 	}
-	w.Write("Logged out\n")
+	return LoggedOut
 }
 
 // UserOf returns, in the transaction t, the user who has the session token at the time now, which should be from
@@ -281,10 +322,23 @@ func respond(w *wandler.ResponseWriter, status uint64, body string) {
 	w.Write(body)
 }
 
-func refuse(w *wandler.ResponseWriter) {
-	respond(w, 403, "Forbidden\n")
-}
-
-func unavailable(w *wandler.ResponseWriter) {
-	respond(w, 503, "Service Unavailable\n")
+// answer says what a status of Register, Login or Logout means.
+func answer(w *wandler.ResponseWriter, status uint64) {
+	if status == LoggedOut {
+		respond(w, status, "Logged out\n")
+		return
+	}
+	if status == Registered {
+		respond(w, status, "Registered\n")
+		return
+	}
+	if status == Refused {
+		respond(w, status, "Forbidden\n")
+		return
+	}
+	if status == Taken {
+		respond(w, status, "Taken\n")
+		return
+	}
+	respond(w, status, "Service Unavailable\n")
 }
