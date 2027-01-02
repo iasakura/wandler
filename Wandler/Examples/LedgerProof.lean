@@ -16,6 +16,7 @@ that `New` makes such a server.
 module
 
 public import Wandler.App.Mux
+public import Wandler.Examples.LedgerHistory
 public import Wandler.Examples.LedgerRowsProof
 public import Wandler.Proof.Health
 public import Wandler.Proof.KvView
@@ -805,6 +806,393 @@ theorem wp_move (t : w64) (x : Ledger.Transfer) (valid : x.Valid) (small : x.amo
     show uint.nat (count + W64 1) = uint.nat count + 1 by word,
     show uint.nat (count' + W64 1) = uint.nat count' + 1 by word]
   exact after
+
+/-- `PUT /transfers/ID`, with a transfer that the body says. -/
+theorem wp_transfer (s w : Loc) (x : Ledger.Transfer) (valid : x.Valid)
+    (small : x.amount < 2 ^ 63) (requestId : ReqId) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger ∗
+        isServer accounts names s ∗ ownWriter w .initial ∗
+        (app accounts).remaining names requestId (Ledger.act (.transfer x)) }}
+      (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"transfer")) (Val #w))
+        (Val #(goTransfer x)))
+    {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
+        (app accounts).remaining names requestId (.respond response) }} := by
+  wp_start as ⟨#Hserver, Hw, Hleft⟩
+  icases isServer_db accounts names s $$ Hserver with ⟨#Happ, #Hdb⟩
+  icases isServer_stop accounts names s $$ Hserver with ⟨%server, #Hs, #Hstop⟩
+  ihave #Hfields := Hs
+  iStructNamed Hfields
+  unfold Ledger.act
+  unfold resultFailed
+  wp_auto
+  ipersist x
+  ihave Hresult : (∃ code : w64, result_ptr ↦ code : IProp GF) $$ [result]
+  · iexists _
+    iframe
+  wp_apply kv.retry.wp_Do (app accounts) names (Ledger.Stores accounts) requestId (.transfer x) _ _ _
+    iprop(∃ code : w64, result_ptr ↦ code)
+    (fun result => iprop(∃ code : w64, result_ptr ↦ code ∗ ⌜resultOf x code = some result⌝))
+    (fun result => by iintro ⟨%code, result, -⟩; iexists code; iframe)
+    $$ [$Hdb $Happ $Hleft $Hresult] as %outcome Hout
+  · iintro !> %t %Ψ !> ⟨⟨%before, result⟩, Ht⟩ HΨ
+    rw [← recv_eq_func_mk BAnon (BNamed "t")]
+    wp_call
+    wp_auto
+    wp_apply wp_move accounts names t x valid small $$ [$Hdb $Happ $Ht]
+      as %code %txn ⟨Ht, %isResult⟩
+    rcases isResult with rfl | ⟨result, isResult, commits⟩
+    · rw [decide_true_of rfl, Bool.not_true]
+      iapply HΨ $$ %false %txn
+      iframe Ht
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      iexists _
+      iframe
+    · have some' : code ≠ W64 0 := by rintro rfl; cases isResult
+      rw [decide_false_of some', Bool.not_false]
+      iapply HΨ $$ %true %txn
+      iframe Ht
+      simp only [↓reduceIte]
+      iexists result
+      isplitr
+      · ipureintro; exact commits
+      iexists code
+      iframe
+      ipureintro; exact isResult
+  have notUnknown : decide (kvCommitted = W64 2) = false ∧ decide (kvFailed = W64 2) = false ∧
+      decide (retryRefused = W64 2) = false ∧ decide (kvUnknown = W64 2) = true := by decide
+  have notCommitted : decide (kvFailed = W64 1) = false ∧
+      decide (retryRefused = W64 1) = false := by decide
+  icases Hout with (⟨%committed, %result, Hleft, %code, result, %isResult⟩ |
+    ⟨%failed, Hleft, %code, result⟩ | %unknown)
+  · subst committed
+    rw [notUnknown.1]
+    wp_auto
+    have known : code = W64 1 ∧ result = .done x ∨ code = W64 2 ∧ result = .conflict ∨
+        code = W64 3 ∧ result = .missing ∨ code = W64 4 ∧ result = .insufficient := by
+      unfold resultOf at isResult
+      split at isResult
+      · cases isResult; exact .inl ⟨‹_›, rfl⟩
+      split at isResult
+      · cases isResult; exact .inr (.inl ⟨‹_›, rfl⟩)
+      split at isResult
+      · cases isResult; exact .inr (.inr (.inl ⟨‹_›, rfl⟩))
+      split at isResult
+      · cases isResult; exact .inr (.inr (.inr ⟨‹_›, rfl⟩))
+      · cases isResult
+    unfold resultConflict resultMissing
+    rcases known with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · wp_auto
+      wp_apply wp_transfer_value x small as %v #Hv
+      wp_apply json.wp_Respond w 200 v _ (by omega) $$ [$Hw $Hv] as Hw
+      iapply HΦ $$ %(Ledger.Result.done x).response
+      iframe
+      ipureintro; exact Ledger.response_valid _
+    · wp_auto
+      wp_apply wp_respondError w 409 _ (by omega) $$ [$Hw] as Hw
+      iapply HΦ $$ %Ledger.Result.conflict.response
+      iframe
+      ipureintro; exact Ledger.response_valid _
+    · wp_auto
+      wp_apply wp_respondError w 404 _ (by omega) $$ [$Hw] as Hw
+      iapply HΦ $$ %Ledger.Result.missing.response
+      iframe
+      ipureintro; exact Ledger.response_valid _
+    · wp_auto
+      wp_apply wp_respondError w 402 _ (by omega) $$ [$Hw] as Hw
+      iapply HΦ $$ %Ledger.Result.insufficient.response
+      iframe
+      ipureintro; exact Ledger.response_valid _
+  · have other : decide (outcome = W64 2) = false ∧ decide (outcome = W64 1) = false := by
+      rcases failed with rfl | rfl
+      · exact ⟨notUnknown.2.1, notCommitted.1⟩
+      · exact ⟨notUnknown.2.2.1, notCommitted.2⟩
+    rw [other.1]
+    wp_auto
+    rw [other.2]
+    wp_auto
+    wp_apply wp_unavailable_after accounts names w requestId (.transfer x)
+      $$ [$Happ $Hdb $Hw Hleft] as ⟨Hw, Hleft⟩
+    · unfold Ledger.act; iexact Hleft
+    iapply HΦ $$ %Ledger.Result.unavailable.response
+    iframe
+    ipureintro; exact Ledger.response_valid _
+  · subst unknown
+    rw [notUnknown.2.2.2]
+    wp_auto
+    unfold isStop
+    wp_apply Hstop as %Hfalse
+    exact Hfalse.elim
+
+/-! ## The functions of the routes -/
+
+theorem serveTransfer_does (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger -∗
+      isServer accounts names s -∗
+      (app accounts).does names (methods (go.GoType.PointerType Server.ty) go!"serveTransfer" #s)
+        fun request values => match Ledger.transferOf? (segmentOf values (ascii "id")) request with
+          | some transfer => Ledger.act (.transfer transfer)
+          | none => .respond Ledger.badTransfer := by
+  iintro #Hpkg #Hserver
+  unfold App.does
+  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
+  wp_method_call
+  wp_call
+  wp_auto
+  wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
+  rw [show (Param.values values go!"id").headD [] = segmentOf values (ascii "id") from rfl]
+  wp_apply wp_readTransfer $$ [$Hr] as %x %ok %isRead
+  cases described : Ledger.transferOf? (segmentOf values (ascii "id")) request with
+  | none =>
+    rw [described] at isRead
+    subst isRead
+    dsimp only
+    rw [described]
+    dsimp only
+    wp_auto
+    wp_apply wp_respondError w 400 _ (by omega) $$ [$Hw] as Hw
+    iapply HΦ $$ %Ledger.badTransfer
+    iframe
+    ipureintro; exact Response.json_valid (by omega) (by omega)
+  | some transfer =>
+    rw [described] at isRead
+    obtain ⟨rfl, rfl⟩ := isRead
+    obtain ⟨valid, -, small⟩ := Ledger.valid_of_transferOf described
+    dsimp only
+    rw [described]
+    dsimp only
+    wp_auto
+    wp_apply wp_transfer accounts names s w transfer valid small requestId
+      $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
+    iapply HΦ $$ Hanswer
+
+theorem serveBalance_does (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger -∗
+      isServer accounts names s -∗
+      (app accounts).does names (methods (go.GoType.PointerType Server.ty) go!"serveBalance" #s)
+        fun _ values => Ledger.act (.balance (segmentOf values (ascii "name"))) := by
+  iintro #Hpkg #Hserver
+  icases isServer_db accounts names s $$ Hserver with ⟨#Happ, #Hdb⟩
+  unfold App.does
+  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
+  wp_method_call
+  wp_call
+  wp_auto
+  wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
+  rw [show (Param.values values go!"name").headD [] = segmentOf values (ascii "name") from rfl]
+  wp_apply wp_balance $$ [$Hpkg $Happ $Hdb $Hw $Hleft] as %response Hanswer
+  iapply HΦ $$ Hanswer
+
+theorem serveEntries_does (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger -∗
+      isServer accounts names s -∗
+      (app accounts).does names (methods (go.GoType.PointerType Server.ty) go!"serveEntries" #s)
+        fun request values => match Ledger.pageOf request with
+          | some page => Ledger.act (.entries (segmentOf values (ascii "name")) page)
+          | none => .respond Ledger.badPage := by
+  iintro #Hpkg #Hserver
+  icases isServer_db accounts names s $$ Hserver with ⟨#Happ, #Hdb⟩
+  unfold App.does
+  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
+  wp_method_call
+  wp_call
+  wp_auto
+  wp_apply wandler.wp_Lookup $$ [$Hvalues] as -
+  rw [show (Param.values values go!"name").headD [] = segmentOf values (ascii "name") from rfl]
+  wp_apply wp_pageOf $$ [$Hr] as %after %limit %ok ⟨%isPage, %begins⟩
+  dsimp only
+  rw [isPage]
+  cases ok with
+  | false =>
+    wp_auto
+    wp_apply wp_respondError w 400 _ (by omega) $$ [$Hw] as Hw
+    iapply HΦ $$ %Ledger.badPage
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    iframe
+    ipureintro; exact Response.json_valid (by omega) (by omega)
+  | true =>
+    wp_auto
+    simp only [↓reduceIte]
+    wp_apply wp_entries accounts names w _ after limit (begins rfl)
+      $$ [$Hpkg $Happ $Hdb $Hw $Hleft] as %response Hanswer
+    iapply HΦ $$ Hanswer
+
+theorem serveTotal_does (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger -∗
+      isServer accounts names s -∗
+      (app accounts).does names (methods (go.GoType.PointerType Server.ty) go!"serveTotal" #s)
+        fun _ _ => Ledger.act .total := by
+  iintro #Hpkg #Hserver
+  icases isServer_db accounts names s $$ Hserver with ⟨#Happ, #Hdb⟩
+  unfold App.does
+  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
+  wp_method_call
+  wp_call
+  wp_auto
+  wp_apply wp_total $$ [$Hpkg $Happ $Hdb $Hw $Hleft] as %response Hanswer
+  iapply HΦ $$ Hanswer
+
+/-- `serveHealth` answers 200 or 503, as `Serving` says. The model allows both. -/
+theorem serveHealth_does (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger -∗
+      isServer accounts names s -∗
+      (app accounts).does names (methods (go.GoType.PointerType Server.ty) go!"serveHealth" #s)
+        fun _ _ => Ledger.act .health := by
+  iintro #Hpkg #Hserver
+  icases isServer_db accounts names s $$ Hserver with ⟨#Happ, #Hdb⟩
+  icases isServer_health accounts names s $$ Hserver with ⟨%server, #Hs, #Hhealth⟩
+  iStructNamed Hs
+  unfold App.does
+  iintro !> %w %r %requestId %request %vs %values %Φ !> ⟨Hr, Hw, Hvalues, Hleft⟩ HΦ
+  wp_method_call
+  wp_call
+  wp_auto
+  wp_apply wandler.wp_Health_Serving $$ [$Hhealth] as %serving _
+  cases serving with
+  | false =>
+    wp_auto
+    wp_apply wp_unavailable_after $$ [$Happ $Hdb $Hw $Hleft] as ⟨Hw, Hleft⟩
+    iapply HΦ $$ %Ledger.Result.unavailable.response
+    iframe
+    ipureintro; exact Ledger.response_valid _
+  | true =>
+    wp_auto
+    wp_apply json.wp_Bool as %yes #Hyes
+    wp_apply wp_slice_literal
+    isplitr
+    · ipureintro; rfl
+    iintro %sl ⟨Hsl, -⟩
+    wp_auto
+    wp_apply json.wp_Object _ _ _ [(go!"healthy", .bool true)] $$ [$Hsl] as %object #Hobject
+    · iapply json.areMembers_cons
+      iframe Hyes
+      iapply json.areMembers_nil
+    iapply wp_fupd
+    wp_apply json.wp_Respond w 200 object _ (by omega) $$ [$Hw $Hobject] as Hw
+    unfold Ledger.act
+    imod (app accounts).refuse names (Ledger.Stores accounts) requestId .health _ .healthy
+      (fun _ => .health) $$ Hdb Happ Hleft with Hleft
+    imodintro
+    iapply HΦ $$ %Ledger.Result.healthy.response
+    iframe
+    ipureintro; exact Ledger.response_valid _
+
+/-- Each function does what the model says of its route. -/
+theorem serverRoutes_do (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger -∗
+      isServer accounts names s -∗
+      [∗list] route ∈ serverRoutes (GF := GF) s,
+        (app accounts).does names route.handler.1 route.handler.2 := by
+  iintro #Hpkg #Hserver
+  unfold serverRoutes Ledger.routes
+  simp only [List.zipWith, Route.map]
+  iapply BigSepL.bigSepL_cons.2
+  isplitl []
+  · iapply serveTransfer_does accounts names s $$ Hpkg Hserver
+  iapply BigSepL.bigSepL_cons.2
+  isplitl []
+  · iapply serveBalance_does accounts names s $$ Hpkg Hserver
+  iapply BigSepL.bigSepL_cons.2
+  isplitl []
+  · iapply serveEntries_does accounts names s $$ Hpkg Hserver
+  iapply BigSepL.bigSepL_cons.2
+  isplitl []
+  · iapply serveTotal_does accounts names s $$ Hpkg Hserver
+  iapply BigSepL.bigSepL_cons.2
+  isplitl []
+  · iapply serveHealth_does accounts names s $$ Hpkg Hserver
+  iapply BigSepL.bigSepL_nil.2
+  iempintro
+
+/-! ## The server -/
+
+theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) (requestId : ReqId) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger ∗
+        isServer accounts names s ∗ ownRequest r request ∗ ownWriter w .initial ∗
+        (app accounts).remaining names requestId ((app accounts).procedure request) }}
+      (App (App (Val (s @!! go.GoType.PointerType Server.ty @!! go!"ServeHTTP")) (Val #w)) (Val #r))
+    {{ (response : Response), RET #(); ownWriter w response ∗ ⌜response.Valid⌝ ∗
+        (app accounts).remaining names requestId (.respond response) }} := by
+  wp_start as ⟨#Hserver, Hr, Hw, Hleft⟩
+  ihave #Hroutes := serverRoutes_do accounts names s $$ Hpkg Hserver
+  unfold isServer
+  iNamed Hserver
+  ihave #Hhandler := (app accounts).mux_isHandler names server.mux' (serverRoutes s) rfl
+    $$ Hmux Hroutes
+  iStructNamed Hs
+  wp_auto
+  unfold isHandler
+  rw [show (Contract.ofApp (GF := GF) (app accounts) names).pre = fun requestId request =>
+      (app accounts).remaining names requestId ((app accounts).procedure request) from rfl,
+    show (Contract.ofApp (GF := GF) (app accounts) names).post = fun requestId _ response =>
+      (app accounts).remaining names requestId (.respond response) from rfl]
+  wp_apply Hhandler $$ [$Hr $Hw $Hleft] as %response Hanswer
+  iapply HΦ $$ Hanswer
+
+/-- `New` makes a server for a database that holds the state of the model. -/
+theorem wp_New (stop : GoFunc) (health : Loc) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger ∗
+        isStop stop ∗ wandler.isHealth health ∗ (app accounts).isApp names ∗
+        inDatabase accounts names }}
+      (App (App (Val (@! New)) (Val #stop)) (Val #health))
+    {{ (s : Loc), RET #s; isServer accounts names s }} := by
+  wp_start as ⟨#Hstop, #Hhealth, #Happ, #Hdb⟩
+  wp_auto
+  iapply wp_fupd
+  wp_apply wandler.wp_NewMux as %m Hmux
+  irename «$r0» => Hs
+  generalize «$r0_ptr» = server at *
+  wp_apply wandler.wp_Mux_Handle m _ go!"/transfers/{id}"
+    ⟨go!"PUT", [.constant go!"transfers", .named go!"id"],
+      methods (go.GoType.PointerType Server.ty) go!"serveTransfer" #server⟩
+    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
+  wp_apply wandler.wp_Mux_Handle m _ go!"/accounts/{name}"
+    ⟨go!"GET", [.constant go!"accounts", .named go!"name"],
+      methods (go.GoType.PointerType Server.ty) go!"serveBalance" #server⟩
+    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
+  wp_apply wandler.wp_Mux_Handle m _ go!"/accounts/{name}/entries"
+    ⟨go!"GET", [.constant go!"accounts", .named go!"name", .constant go!"entries"],
+      methods (go.GoType.PointerType Server.ty) go!"serveEntries" #server⟩
+    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
+  wp_apply wandler.wp_Mux_Handle m _ go!"/total"
+    ⟨go!"GET", [.constant go!"total"],
+      methods (go.GoType.PointerType Server.ty) go!"serveTotal" #server⟩
+    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
+  wp_apply wandler.wp_Mux_Handle m _ go!"/health"
+    ⟨go!"GET", [.constant go!"health"],
+      methods (go.GoType.PointerType Server.ty) go!"serveHealth" #server⟩
+    rfl (of_decide_eq_true rfl) (of_decide_eq_true rfl) $$ [$Hmux] as Hmux
+  have fold {routes : List (Route GoFunc)}
+      (h : routes = (serverRoutes (GF := GF) server).map (Route.map (·.1))) :
+      wandler.ownMux (GF := GF) m routes ⊢
+        wandler.ownMux m ((serverRoutes (GF := GF) server).map (Route.map (·.1))) := h ▸ .rfl
+  ihave Hmux : wandler.ownMux m ((serverRoutes (GF := GF) server).map (Route.map (·.1))) $$ [Hmux]
+  · iapply fold ?_ $$ Hmux
+    rfl
+  imod wandler.ownMux_isMux $$ Hmux with #Hmux
+  ipersist Hs
+  imodintro
+  iapply HΦ
+  unfold isServer
+  iexists _
+  iframe #
+
+/-- The server is a handler for the contract of the model. -/
+theorem isServer_isHandler (s : Loc) :
+    ⊢ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.examples.ledger -∗
+      isServer accounts names s -∗
+      isHandler (Contract.ofApp (GF := GF) (app accounts) names).pre
+        (Contract.ofApp (GF := GF) (app accounts) names).post
+        (interface.mk (go.PointerType Server.ty) #s) := by
+  iintro #Hpkg #Hserver
+  unfold isHandler
+  rw [show (Contract.ofApp (GF := GF) (app accounts) names).pre = fun requestId request =>
+      (app accounts).remaining names requestId ((app accounts).procedure request) from rfl,
+    show (Contract.ofApp (GF := GF) (app accounts) names).post = fun requestId _ response =>
+      (app accounts).remaining names requestId (.respond response) from rfl]
+  iintro !> %w %r %requestId %request %Φ !> ⟨Hr, Hw, Hleft⟩ HΦ
+  wp_apply wp_ServeHTTP accounts names s w r request requestId $$ [$Hpkg $Hserver $Hr $Hw $Hleft]
+    as %response Hanswer
+  iapply HΦ $$ Hanswer
 
 end proof
 
