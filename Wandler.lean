@@ -129,6 +129,7 @@ import Wandler.Examples.UploadServer
 import Wandler.Spec.Serve
 import Wandler.Spec.ServeAll
 import Wandler.Spec.Uploads
+import Wandler.Spec.UploadsAll
 import Wandler.Proof.Account
 import Wandler.Proof.Clock
 import Wandler.Proof.Dial
@@ -156,6 +157,7 @@ import Wandler.Proof.KvView
 import Wandler.Proof.Url
 import Wandler.Proof.Uploads
 import Wandler.Proof.ServeAll
+import Wandler.Proof.ServeAllUploads
 import Wandler.Proof.TcpH2
 import Wandler.Proof.SnapKv
 import Wandler.SnapKv.Adequacy
