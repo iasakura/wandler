@@ -42,10 +42,10 @@ jobs:
           test -z "$(git status --porcelain)"
       - name: Go tests
         run: |
-          test -z "$(gofmt -l ./*.go internal tcp clock hpack h2 input json kv observe snapkv settings secret account cmd examples)"
+          test -z "$(gofmt -l ./*.go internal tcp browser clock hpack h2 html input json kv observe snapkv settings secret static account cmd examples)"
           go vet ./*.go
-          go vet ./internal/... ./tcp/... ./clock ./hpack ./h2 ./input ./json ./kv/... ./observe ./snapkv/... ./settings ./secret ./account ./cmd/... ./examples/...
-          go test -race . ./tcp/... ./clock ./hpack ./h2 ./input ./json ./kv/... ./observe ./snapkv/... ./settings ./secret ./account ./cmd/... ./examples/...
+          go vet ./internal/... ./tcp/... ./browser ./clock ./hpack ./h2 ./html ./input ./json ./kv/... ./observe ./snapkv/... ./settings ./secret ./static ./account ./cmd/... ./examples/...
+          go test -race . ./tcp/... ./browser ./clock ./hpack ./h2 ./html ./input ./json ./kv/... ./observe ./snapkv/... ./settings ./secret ./static ./account ./cmd/... ./examples/...
         env:
           WANDLER_MODEL: ${{ github.workspace }}/.lake/build/bin/model
       # The database on a real PostgreSQL, whose histories the Lean model has to explain, and two processes
