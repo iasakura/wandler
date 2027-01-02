@@ -138,7 +138,7 @@ theorem tables_differ (room room' : RoomName) :
     | (have := congrArg (·[0]?) same
        simp [bookingsOf, digestsOf, cancelledOf, calendarOf, ascii] at this; done)
     | (have := congrArg (·[2]?) same
-       simp [bookingsOf, digestsOf, cancelledOf, calendarOf, ascii] at this)
+       simp [cancelledOf, calendarOf, ascii] at this)
 
 /-! ## Opening, booking and cancelling -/
 

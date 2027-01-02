@@ -454,15 +454,27 @@ theorem wp_bookingIn (row : GoString) :
   unfold goBooking
   rw [show start = W64 (written.start : Int) by word, show stop = W64 (written.stop : Int) by word]
 
-theorem wp_timeKey (end' : w64) (few : uint.nat end' ≤ Rooms.maxTime) :
+/-- `timeKey` of any number. What a transaction has read is known to be a time only if it commits. -/
+theorem wp_timeKey_of_any (end' : w64) :
     {{ (True : IProp GF) }} (App (Val (@! timeKey)) (Val #end'))
-    {{ RET #(Rooms.timeKey (uint.nat end') : GoString); True }} := by
+    {{ (key : GoString), RET #key;
+        ⌜uint.nat end' ≤ Rooms.maxTime → key = Rooms.timeKey (uint.nat end')⌝ }} := by
   wp_start
   wp_auto
   wp_apply wp_FormatUint
+  iapply HΦ
+  ipureintro
+  intro few
   rw [show uint.nat (W64 10000000000000000 + end') = 10 ^ 16 + uint.nat end' by
-    unfold Rooms.maxTime at few; word,
-    show Bytes.ofNat (10 ^ 16 + uint.nat end') = Rooms.timeKey (uint.nat end') from rfl]
+    unfold Rooms.maxTime at few; word]
+  rfl
+
+theorem wp_timeKey (end' : w64) (few : uint.nat end' ≤ Rooms.maxTime) :
+    {{ (True : IProp GF) }} (App (Val (@! timeKey)) (Val #end'))
+    {{ RET #(Rooms.timeKey (uint.nat end') : GoString); True }} := by
+  iintro %Φ - HΦ
+  wp_apply wp_timeKey_of_any as %key %isKey
+  rw [isKey few]
   iapply HΦ
   itrivial
 
@@ -507,8 +519,7 @@ theorem wp_booking_value (b : Rooms.Booking) (fits : b.start < 2 ^ 63) (fits' : 
 
 /-- `bookingValues` is the page `listed` in JSON, if the rows are those of `listed`. -/
 theorem wp_bookingValues (rows : GoSlice) (listed : List Rooms.Booking)
-    (valid : ∀ b ∈ listed, Rooms.IsName b.id ∧ b.start < 2 ^ 63 ∧ b.stop < 2 ^ 63)
-    (few : listed.length < 2 ^ 63) :
+    (valid : ∀ b ∈ listed, Rooms.IsName b.id ∧ b.start < 2 ^ 63 ∧ b.stop < 2 ^ 63) :
     {{ (rows ↦* (listed.map fun b => (Rooms.timeKey b.stop, b.row)).map KvRow.toGo : IProp GF) }}
       (App (Val (@! bookingValues)) (Val #rows))
     {{ (values : GoSlice) (vs : List Value), RET #values; values ↦* vs ∗
@@ -575,8 +586,7 @@ theorem wp_bookingValues (rows : GoSlice) (listed : List Rooms.Booking)
   ipureintro; exact more
 
 /-- `isFree` looks at the start of the first row, if there is one. -/
-theorem wp_isFree (slice : GoSlice) (rows : List KvRow) (stop : w64)
-    (few : rows.length < 2 ^ 63) :
+theorem wp_isFree (slice : GoSlice) (rows : List KvRow) (stop : w64) :
     {{ (slice ↦* rows.map KvRow.toGo : IProp GF) }}
       (App (App (Val (@! isFree)) (Val #slice)) (Val #stop))
     {{ (free : Bool), RET #free;
@@ -595,7 +605,7 @@ theorem wp_isFree (slice : GoSlice) (rows : List KvRow) (stop : w64)
     iapply HΦ $$ %true
     ipureintro; rfl
   | cons row rest =>
-    simp only [List.length_cons] at rowsLen few
+    simp only [List.length_cons] at rowsLen
     wp_if
     rw [ite_eq_left (by word)]
     wp_apply kv.wp_rows_value slice _ _ _ row (by decide) $$ [$Hrows] as Hrows
