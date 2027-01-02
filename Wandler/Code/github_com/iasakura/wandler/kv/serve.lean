@@ -40,8 +40,8 @@ noncomputable def waitForSignal [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def waitForBalancers [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv/serve.waitForBalancers"
 
-noncomputable def fail [GooseExts] [GoGlobalContext] : GoString :=
-  go!"github.com/iasakura/wandler/kv/serve.fail"
+noncomputable def Fail [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/kv/serve.Fail"
 
 noncomputable def halt [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/kv/serve.halt"
@@ -115,7 +115,7 @@ noncomputable def Run.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoOp GoPlus go.string))) (Pair (Val #(go!"cannot listen on ")) (App (Val (GoInstruction (GoLoad go.string))) (Var "address"))))
-  (App (App (Val (GoInstruction (FuncResolve fail []))) (Val #())) (Var "$a0")))))
+  (App (App (Val (GoInstruction (FuncResolve Fail []))) (Val #())) (Var "$a0")))))
   (App (Val doExecute)
   (Val #()))))))
   (App (Val doExecute)
@@ -193,7 +193,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Run_unfold : FuncUnfold Run [] Run.impl
   waitForSignal_unfold : FuncUnfold waitForSignal [] waitForSignal.impl
   waitForBalancers_unfold : FuncUnfold waitForBalancers [] waitForBalancers.impl
-  fail_unfold : FuncUnfold fail [] fail.impl
+  Fail_unfold : FuncUnfold Fail [] Fail.impl
   halt_unfold : FuncUnfold halt [] halt.impl
   configure_unfold : FuncUnfold configure [] configure.impl
   import_wandler_Assumption : _root_.Perennial.github_com.iasakura.wandler.Assumptions
@@ -203,7 +203,7 @@ attribute [instance] Assumptions.Row_instance
   Assumptions.Run_unfold
   Assumptions.waitForSignal_unfold
   Assumptions.waitForBalancers_unfold
-  Assumptions.fail_unfold
+  Assumptions.Fail_unfold
   Assumptions.halt_unfold
   Assumptions.configure_unfold
   Assumptions.import_wandler_Assumption

@@ -153,7 +153,8 @@ def routes : List (Route (RouteProcedure (CallAction Action) (CallResult Result)
       handler := fun _ _ => act .health } ]
 
 /-- The application that delivers to the server at `target`. At first there is no item. A delivery of any
-name may begin at any time: the program begins one when it has taken an item. -/
+name may begin at any time: the program begins one when it has taken an item, and later again if the item is not
+noted as delivered. -/
 abbrev app (target : Bytes) : App :=
   App.withJobs (⟨[], []⟩ : State) Step (routedProcedure routes) (deliver target)
 

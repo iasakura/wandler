@@ -1,6 +1,7 @@
 /-
 The clock of `clock/clock.go`: its specification and proof. That of `Unix` in `clock/date.go`, the
-computer's date, is here too (`wp_Unix`): it may be any number at any time.
+computer's date, is here too (`wp_Unix`): it may be any number at any time. So is that of `Sleep` in
+`clock/sleep.go` (`wp_Sleep`): it returns.
 
 `Now` never returns less than an earlier call did, so handlers can follow a model with
 `App.withClock`. This holds for every behaviour of the computer's clocks that Perennial's model of
@@ -241,6 +242,19 @@ theorem wp_Unix :
     ipureintro; decide
   · iapply HΦ
     ipureintro; word
+
+omit [ExtSemantics clockExt] [ClockSemOk] [HasExt clockExt] in
+/-- `Sleep` returns: nothing is said of when. -/
+theorem wp_Sleep (seconds : w64) :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.clock }}
+      (App (Val (@! Sleep)) (Val #seconds)) {{ RET #(); True }} := by
+  wp_start as -
+  rw [show longest = #(W64 8589934592) from rfl]
+  wp_auto
+  wp_if_destruct
+  all_goals
+    wp_apply time.wp_Sleep
+    iapply HΦ; itrivial
 
 /-- Initializing the package. Package time uses package errors, which needs the model of types. -/
 theorem wp_initialize' [HasExt reflectExt] (table : GoString → IProp GF)
