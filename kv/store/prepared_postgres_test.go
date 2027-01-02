@@ -25,8 +25,8 @@ func TestPostgresPreparesWhatIsMissing(t *testing.T) {
 	s := &Postgres{DB: db, Table: table}
 	c := newClient(s)
 	forget := func() {
-		for _, p := range s.prepared() {
-			if _, err := db.Exec("DEALLOCATE " + s.name(p.verb)); err != nil {
+		for _, p := range s.undeclared().prepared() {
+			if _, err := db.Exec("DEALLOCATE " + s.undeclared().statement(p.verb)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -81,7 +81,7 @@ func TestPostgresPreparesAtOnce(t *testing.T) {
 	if own, _ := countPrepared(t, s); own != 4 {
 		t.Errorf("%d statements of Commit are prepared", own)
 	}
-	if other := (&Postgres{Table: table + "x"}); other.name(expect) == s.name(expect) {
+	if other := (&Postgres{Table: table + "x"}); other.expect() == s.expect() {
 		t.Error("two tables have one name for a prepared statement")
 	}
 }

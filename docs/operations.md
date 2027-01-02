@@ -324,6 +324,43 @@ it. To remove all sessions, stop the nodes first. Afterwards all users have to l
 DELETE FROM kv WHERE tab = 'sessions';
 ```
 
+### Tables with columns
+
+A service whose program uses package `kv/rows` has tables with columns, and the Store `store.Postgres` keeps each of
+them in SQL tables of its own. The shop has none. For a table `calendar` with an index of the column `room`,
+PostgreSQL has the tables `calendar` and `calendar_by_room`. The other Store, `store.SQL`, keeps everything in the one
+table `kv`, as bytes.
+
+A node makes the SQL tables that are not there when it first uses them, so its user needs the right to make tables
+for the first start. It never changes a table that is there. If the columns, their types or the primary key of a
+table are not what the program declares, or the encoding of the database is not `UTF8`, the node says so in its log
+once, and every request that uses the table gets 503 until the node is started again. Nothing is written then.
+
+What the theorems ask of you, beside what they ask for the table `kv`:
+
+* **Read as you like.** `psql` and other programs may read these tables with plain SQL. A program that reads
+  several of them, or a table and its index, sees them as of one moment if it does so in one statement, or in one
+  transaction at `REPEATABLE READ`.
+* **Do not write.** No other program writes to these tables, as for `kv`: it would not take the locks of the nodes.
+  For a change by hand, stop all nodes, and change a table and the tables of its indexes together: `calendar_by_room`
+  has the same rows as `calendar`. The nodes do not check that.
+* **Do not change the columns while a node runs**, and do not drop or rename a table, add a trigger, or add a
+  constraint that can refuse a row. You may add indexes of PostgreSQL, which change how rows are found and not what
+  they are.
+* **All nodes declare a table in the same way.** To add an index to a table, or a table, the nodes can be replaced
+  one at a time. To add or remove a column, stop all of them. [rows.md](rows.md#changing-a-table-while-servers-run)
+  says what has to hold in each case.
+* **A name that was used without columns stays so** while a node still uses it. A version that declares a table
+  whose name the version before used in the table `kv` does not use it while `kv` has rows of that name, and says so
+  in its log: stop all nodes and move the rows first. A node of a version that does not declare the table does not
+  see the rows of the SQL tables at all, and nothing tells it. So the two versions must not run together.
+* **All nodes find the tables under the same names**: they need the same `search_path`. Two services in one database
+  share a table that both declare, also if each has another table for the rest (`-table`).
+
+A text in such a table is UTF-8 without a zero byte, an int is at most 2^63 − 1, and a time is at most the last second
+of the year 9999. A request that would store something else gets 503 each time, if the program does not refuse it
+before.
+
 ## Several nodes
 
 ### The proxy

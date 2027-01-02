@@ -76,6 +76,8 @@ import Wandler.Kv.ServerAll
 import Wandler.Kv.ReplayFacts
 import Wandler.Kv.NumberKeys
 import Wandler.Kv.Pages
+import Wandler.Kv.RowsIndexes
+import Wandler.Kv.RowsWrites
 import Wandler.Service.Adequacy
 import Wandler.Service.Example
 import Wandler.Service.Jobs
@@ -132,6 +134,8 @@ import Wandler.Proof.Mux
 import Wandler.Proof.Observe
 import Wandler.Proof.Number
 import Wandler.Proof.Program
+import Wandler.Proof.Rows
+import Wandler.Proof.RowsKnown
 import Wandler.Proof.Serve
 import Wandler.Proof.UploadConn
 import Wandler.Proof.Secret
