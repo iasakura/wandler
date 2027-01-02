@@ -509,8 +509,6 @@ class h2Body.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   set_sized : ∀ (x : h2Body) (y : Bool), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"sized") (PairV #x #y) (Val #(({ x with sized' := y } : h2Body)))
   get_length : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"length") #x (Val #(x.length'))
   set_length : ∀ (x : h2Body) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"length") (PairV #x #y) (Val #(({ x with length' := y } : h2Body)))
-  get_taken : ∀ (x : h2Body), go.IsGoStepPureDetTagged under (StructFieldGet h2Body.underlying go!"taken") #x (Val #(x.taken'))
-  set_taken : ∀ (x : h2Body) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet h2Body.underlying go!"taken") (PairV #x #y) (Val #(({ x with taken' := y } : h2Body)))
   method_set : go.MethodSetIs h2Body.ty []
   ptr_method_set : go.MethodSetIs (go.GoType.PointerType h2Body.ty) [(go!"github.com/iasakura/wandler.verdict", (some (go.signature.Signature [] false [go.uint64])))]
   ptr_verdict_unfold : MethodUnfold (go.GoType.PointerType h2Body.ty) go!"verdict" h2Body.verdict.impl
@@ -527,8 +525,6 @@ attribute [instance] h2Body.TypeAssumptions.type_repr
   h2Body.TypeAssumptions.set_sized
   h2Body.TypeAssumptions.get_length
   h2Body.TypeAssumptions.set_length
-  h2Body.TypeAssumptions.get_taken
-  h2Body.TypeAssumptions.set_taken
   h2Body.TypeAssumptions.method_set
   h2Body.TypeAssumptions.ptr_method_set
   h2Body.TypeAssumptions.ptr_verdict_unfold

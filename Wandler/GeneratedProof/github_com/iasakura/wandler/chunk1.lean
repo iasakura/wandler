@@ -951,7 +951,6 @@ noncomputable instance h2Body_typed_pointsto :
     "total" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"total" l) v.total' dq ∗
     "sized" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"sized" l) v.sized' dq ∗
     "length" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"length" l) v.length' dq ∗
-    "taken" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"taken" l) v.taken' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
   typedPointstoDef_timeless := by solve_typed_pointsto_timeless
@@ -1038,22 +1037,6 @@ noncomputable instance h2Body_access_store_length (l : Loc) (v : github_com.iasa
       (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"length" l) v.length' (DFrac.own 1))
       (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"length" l) length' (DFrac.own 1))
       (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with length' := length' } : github_com.iasakura.wandler.h2Body) (DFrac.own 1)) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance h2Body_access_load_taken (l : Loc) (v : github_com.iasakura.wandler.h2Body) (dq : DFrac) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"taken" l) v.taken' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"taken" l) v.taken' dq)
-      (typedPointsto l v dq) (typedPointsto l v dq) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance h2Body_access_store_taken (l : Loc) (v : github_com.iasakura.wandler.h2Body) (taken' : w64) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"taken" l) v.taken' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"taken" l) taken' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with taken' := taken' } : github_com.iasakura.wandler.h2Body) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

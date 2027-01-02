@@ -1098,18 +1098,16 @@ structure h2Body [GooseExts] where
   total' : w64
   sized' : Bool
   length' : w64
-  taken' : w64
 
 noncomputable instance h2Body.zero_val [GooseExts] : ZeroVal h2Body :=
-  ⟨h2Body.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
+  ⟨h2Body.mk zeroValDef zeroValDef zeroValDef zeroValDef zeroValDef⟩
 
 @[reducible] noncomputable def h2Body.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
   [(go.field_decl.FieldDecl go!"state" go.uint64),
 (go.field_decl.FieldDecl go!"content" (go.GoType.SliceType go.byte)),
 (go.field_decl.FieldDecl go!"total" go.uint64),
 (go.field_decl.FieldDecl go!"sized" go.bool),
-(go.field_decl.FieldDecl go!"length" go.uint64),
-(go.field_decl.FieldDecl go!"taken" go.uint64)]
+(go.field_decl.FieldDecl go!"length" go.uint64)]
 
 @[irreducible] noncomputable def h2Body.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
   h2Body.fieldsUnsealed

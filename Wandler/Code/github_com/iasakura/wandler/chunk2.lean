@@ -20,7 +20,7 @@ namespace github_com.iasakura.wandler
     more, the server resets the stream, unless it is over. Its caller holds l.mu, and await gives it up while it
     waits.
 
-    go: h2upload.go:235:18 -/
+    go: h2upload.go:230:18 -/
 noncomputable def h2Link.await.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "job"
@@ -85,7 +85,7 @@ noncomputable def h2Link.await.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- ServeHTTP calls the UploadHandler. Flush sends nothing until it has read the whole body.
 
-    go: h2upload.go:265:26 -/
+    go: h2upload.go:260:26 -/
 noncomputable def arrivingUpload.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -118,7 +118,7 @@ noncomputable def arrivingUpload.ServeHTTP.impl [GooseExts] [GoGlobalContext] : 
 
 /-- ServeHTTP calls the UploadHandler with the body of r as an Upload.
 
-    go: h2upload.go:277:24 -/
+    go: h2upload.go:272:24 -/
 noncomputable def wholeUploads.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
