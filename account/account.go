@@ -29,7 +29,7 @@
 //
 // Nothing here limits how often somebody may try a password. At most half of the CPUs work on passwords at a time.
 //
-// Wandler/Account/Model.lean says what it does.
+// It is verified: Wandler/Account/Model.lean says what it does, and Wandler/Proof/Account.lean has the proofs.
 package account
 
 import (
@@ -74,8 +74,9 @@ func New(lifetime uint64, isSecure bool, stop func()) *Accounts {
 // Without one it returns "", which is the token of no session.
 func Token(r *wandler.Request) string {
 	value, _ := r.Header("authorization")
-	if uint64(len(value)) > 7 && value[:7] == "Bearer " {
-		return value[7:]
+	scheme, token, isCut := wandler.Cut(value, ' ')
+	if isCut && scheme == "Bearer" {
+		return token
 	}
 	return r.Cookie("token")
 }

@@ -240,6 +240,16 @@ theorem commits_issued {isToken : Secret.IsToken token} {seen used generation : 
     · rw [stores.session, show store !! (ascii "sessions", Secret.digest token) = none from unused]; rfl
   others := by simp [KvTxn.write, KvTxn.read, tables]
 
+theorem commits_wrongPassword {seen : Option (Option GoString)}
+    (wrong : ∀ text, seen.join = some text → Secret.fits text password = false) :
+    Commits lifetime (({} : KvTxn).read (ascii "passwords", user) seen) (.login user password) .refused where
+  steps {store state} stores current := by
+    simp only [KvTxn.current_read, KvTxn.current_empty, _root_.true_and] at current
+    subst current
+    exact ⟨state, by simpa using stores, .inl (.wrongPassword fun text has =>
+      wrong text ((stores.text user).symm.trans has))⟩
+  others := nofun
+
 theorem FindsUser.commits_refused {txn : KvTxn} {action : Action} (finds : FindsUser {} txn token now none)
     (uses : action = .logout token ∨ action = .logoutAll token) : Commits lifetime txn action .refused where
   steps stores current := by

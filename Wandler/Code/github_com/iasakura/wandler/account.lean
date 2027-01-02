@@ -130,6 +130,21 @@ noncomputable def Token.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "value" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
+  (Let "$a1" (Val #(W8 32))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.Cut []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Fst (Var "__p")))
+  (Let "$ret1" (Snd (Fst (Var "__p")))
+  (Let "$ret2" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "$r2" (Var "$ret2")
+  (Let "isCut" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "token" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "scheme" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (Val #(go!"token"))
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty) go!"Cookie"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))) (Var "$a0")))
@@ -138,11 +153,8 @@ noncomputable def Token.impl [GooseExts] [GoGlobalContext] : val :=
   (Val #()))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (If (App (Val (GoInstruction (GoOp GoGt go.uint64))) (Pair (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
-  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0")))) (Val #(W64 7)))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (Let "$s" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
-  (App (Val (GoInstruction (Slice go.string))) (Pair (Pair (Var "$s") (Val #(W64 0))) (Val #(W64 7))))) (Val #(go!"Bearer ")))) (Val #false)))
-  (Let "$r0" (Let "$s" (App (Val (GoInstruction (GoLoad go.string))) (Var "value"))
-  (App (Val (GoInstruction (Slice go.string))) (Pair (Pair (Var "$s") (Val #(W64 7))) (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$s")))))
+  (If (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "isCut")) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "scheme")) (Val #(go!"Bearer")))) (Val #false))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "token"))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
@@ -150,6 +162,12 @@ noncomputable def Token.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))
   (App (Val doExecute)
   (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "isCut") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "token") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "scheme") (Var "$r0")))))))))))))))))
   (App (Val doExecute)
   (Var "$r1")))))
   (App (Val doExecute)
@@ -159,7 +177,7 @@ noncomputable def Token.impl [GooseExts] [GoGlobalContext] : val :=
 /-- ServeRegister makes an account with the name {user} of the path and the password in the body. It answers 201, 409 if
     somebody has the name, and 400 if it is no name (input.IsName) or the password is shorter than MinPassword.
 
-    go: account.go:85:20 -/
+    go: account.go:86:20 -/
 noncomputable def Accounts.ServeRegister.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -209,7 +227,7 @@ noncomputable def Accounts.ServeRegister.impl [GooseExts] [GoGlobalContext] : va
     in a cookie, and in the field "Session-Ends" when the session will be over, in seconds since the start of 1970. If the
     password is not right, or nobody has the name, it answers 403.
 
-    go: account.go:97:20 -/
+    go: account.go:98:20 -/
 noncomputable def Accounts.ServeLogin.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -243,7 +261,7 @@ noncomputable def Accounts.ServeLogin.impl [GooseExts] [GoGlobalContext] : val :
 
 /-- ServeLogout ends the session of the request. It answers 200, and 403 if there is none.
 
-    go: account.go:103:20 -/
+    go: account.go:104:20 -/
 noncomputable def Accounts.ServeLogout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -265,7 +283,7 @@ noncomputable def Accounts.ServeLogout.impl [GooseExts] [GoGlobalContext] : val 
 /-- ServeLogoutAll ends all sessions of the user who has sent the request. It answers 200, and 403 if it comes without a
     session.
 
-    go: account.go:109:20 -/
+    go: account.go:110:20 -/
 noncomputable def Accounts.ServeLogoutAll.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -284,7 +302,7 @@ noncomputable def Accounts.ServeLogoutAll.impl [GooseExts] [GoGlobalContext] : v
   (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Accounts.ty) go!"logout"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Accounts.ty)))) (Var "a"))) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))))))
   (Val #()))))))
 
-/-- go: account.go:113:20 -/
+/-- go: account.go:114:20 -/
 noncomputable def Accounts.register.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -377,7 +395,7 @@ noncomputable def Accounts.register.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "text") (Var "$r0"))))))))))))
   (Val #()))))))
 
-/-- go: account.go:135:20 -/
+/-- go: account.go:136:20 -/
 noncomputable def Accounts.login.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -576,7 +594,7 @@ noncomputable def Accounts.login.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore _root_.Perennial.github_com.iasakura.wandler.kv.View.ty))) (Pair (Var "v") (Var "$r0"))))))))))))
   (Val #()))))))
 
-/-- go: account.go:178:20 -/
+/-- go: account.go:179:20 -/
 noncomputable def Accounts.logout.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -719,7 +737,7 @@ noncomputable def Accounts.logout.impl [GooseExts] [GoGlobalContext] : val :=
     If the session is over, UserOf ends it: from the commit of t on it is over for every server, whatever their clocks
     show. So a transaction that finds no user should be committed too.
 
-    go: account.go:214:6 -/
+    go: account.go:215:6 -/
 noncomputable def UserOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "token"
@@ -842,7 +860,7 @@ noncomputable def UserOf.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- UserIn is UserOf in a View. So it cannot end a session that is over.
 
-    go: account.go:232:6 -/
+    go: account.go:233:6 -/
 noncomputable def UserIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "v"
   (Lam "token"
@@ -951,7 +969,7 @@ noncomputable def UserIn.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- generationOf returns, in the transaction t, how many times the user has ended all sessions.
 
-    go: account.go:246:6 -/
+    go: account.go:247:6 -/
 noncomputable def generationOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "user"
@@ -985,7 +1003,7 @@ noncomputable def generationOf.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- numberOf returns the number that text is, or 0 if it is none.
 
-    go: account.go:252:6 -/
+    go: account.go:253:6 -/
 noncomputable def numberOf.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "text"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
@@ -1026,7 +1044,7 @@ noncomputable def numberOf.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- sessionRow returns "ENDS GENERATION NAME".
 
-    go: account.go:261:6 -/
+    go: account.go:262:6 -/
 noncomputable def sessionRow.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "ends"
   (Lam "generation"
@@ -1048,7 +1066,7 @@ noncomputable def sessionRow.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readSession reads what sessionRow has written. For another text, such as "", it returns false.
 
-    go: account.go:266:6 -/
+    go: account.go:267:6 -/
 noncomputable def readSession.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "row"
   (Let "user" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -1169,7 +1187,7 @@ noncomputable def readSession.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "first") (Var "$r0")))))))))))))))))
   (Pair (Pair (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res1"))) (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res2"))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res3")))))))))))))
 
-/-- go: account.go:278:6 -/
+/-- go: account.go:279:6 -/
 noncomputable def respond.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "status"
@@ -1187,7 +1205,7 @@ noncomputable def respond.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))))))
   (Val #())))))
 
-/-- go: account.go:283:6 -/
+/-- go: account.go:284:6 -/
 noncomputable def refuse.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -1199,7 +1217,7 @@ noncomputable def refuse.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (App (Val (GoInstruction (FuncResolve respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
   (Val #())))
 
-/-- go: account.go:287:6 -/
+/-- go: account.go:288:6 -/
 noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)

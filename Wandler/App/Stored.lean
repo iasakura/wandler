@@ -173,6 +173,50 @@ theorem _root_.Wandler.StoredApp.wp_BeginView (requestId : ReqId) (action : S.ap
     iapply HΦ $$ %v %(some store)
     iframe
 
+/-- A view that no request takes as its action: what is read in it may be old when it is used, so a transaction has to
+read it again. -/
+theorem _root_.Wandler.StoredApp.wp_BeginView_only :
+    {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.kv ∗ S.inDatabase names }}
+      (App (Val (@! kv.BeginView)) (Val #()))
+    {{ (v : kv.View) (sees : Option KvStore), RET #v; kv.ownView v sees }} := by
+  iintro %Φ ⟨#Hpkg, #Hstored⟩ HΦ
+  unfold StoredApp.inDatabase
+  icases Hstored with ⟨#Happ, #Hdb⟩
+  iapply kv.wp_BeginView_of (fun _ => iprop(True)) Φ $$ Hpkg []
+  · iintro %Ψ HΨ
+    iapply wp_kvBeginView $$ []
+    · itrivial
+    rw [Std.LawfulSet.diff_empty]
+    inext
+    unfold App.inDatabase
+    imod inv_acc (E := ⊤) (N := kvN) (fun _ _ => CoPset.mem_full) $$ Hdb with ⟨>Hstored, Hclose⟩
+    unfold App.stored
+    icases Hstored with ⟨%db, %state, Hs, Hstate, %stores, Hdoubt⟩
+    iapply fupd_mask_intro Std.LawfulSet.empty_subset
+    iintro Hmask
+    iexists db
+    iframe Hs
+    iintro %db' %sees ⟨-, Hs, %effect⟩
+    have settles : db.Settles db' := by
+      rcases effect with ⟨-, rfl⟩ | ⟨settles, -⟩
+      · exact .none db'
+      · exact settles
+    imod Hmask
+    imod S.app.settle names S.Stores appN_sub_kv settles state stores $$ Happ Hstate Hdoubt
+      with ⟨%state', Hstate, %stores', Hdoubt⟩
+    imod Hclose $$ [Hs Hstate Hdoubt] with -
+    · inext
+      iexists db', state'
+      iframe Hs Hstate Hdoubt
+      ipureintro; exact stores'
+    imodintro
+    iintro %n Hn
+    iapply HΨ $$ %n %sees Hn
+    itrivial
+  · inext
+    iintro %v %sees Hv -
+    iapply HΦ $$ Hv
+
 /-- `Get` in a transaction. It returns the value `seen.join` of the key, if it has one, and the transaction notes
 `seen`. What follows from it is said when the transaction commits (`StoredApp.Commits`). -/
 theorem _root_.Wandler.StoredApp.wp_Get (t : w64) (table key : GoString) (txn : KvTxn) :

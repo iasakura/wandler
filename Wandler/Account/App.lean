@@ -28,8 +28,9 @@ open Perennial
 /-- The token that came with a request: that of the field `Authorization: Bearer TOKEN`, or else that of the cookie
 `token`. Without one it is `[]`. -/
 def tokenOf (request : Request) : Token :=
-  let value := (request.header (ascii "authorization")).headD []
-  if (ascii "Bearer ").isPrefixOf value ∧ 7 < value.length then value.drop 7 else request.cookie (ascii "token")
+  match cutByte Byte.space ((request.header (ascii "authorization")).headD []) with
+  | some (scheme, token) => if scheme = ascii "Bearer" then token else request.cookie (ascii "token")
+  | none => request.cookie (ascii "token")
 
 /-- How many bytes a password must have to register. -/
 def minPassword : Nat := 8
@@ -102,6 +103,8 @@ theorem Result.response_valid (isSecure : Bool) (lifetime : Nat) (result : Resul
     · obtain rfl := List.mem_singleton.1 mem
       exact ⟨endsField_valid _, rfl⟩
   | _ => simp only [Result.response]; decide
+
+theorem badAccount_valid : badAccount.Valid := by decide
 
 end Wandler.Account
 

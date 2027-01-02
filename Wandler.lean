@@ -36,6 +36,7 @@ import Wandler.Framework.Pure
 import Wandler.Framework.Steps
 import Wandler.Account.Model
 import Wandler.Account.Stores
+import Wandler.Account.App
 import Wandler.App.AskHttp
 import Wandler.App.Jobs
 import Wandler.App.JobFacts
@@ -112,6 +113,7 @@ import Wandler.Examples.UploadServer
 import Wandler.Spec.Serve
 import Wandler.Spec.ServeAll
 import Wandler.Spec.Uploads
+import Wandler.Proof.Account
 import Wandler.Proof.Clock
 import Wandler.Proof.Dial
 import Wandler.Proof.Digits
