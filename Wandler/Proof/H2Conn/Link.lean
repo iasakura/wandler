@@ -891,7 +891,7 @@ theorem wp_h2Link_take (mu : internal.sync.LockNames) (l s conn p reader jobs en
   icases Hkeeping with ⟨%streams, %heard, %all, Hserial, Hstreams⟩
   iunfold ownSerial at Hserial
   icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
-  unfold readSize
+  unfold h2ReadSize
   wp_auto
   wp_apply wp_Read_http2 config.words H2.hpack C W c _ seen octets heard $$ [$Hinv $Hc]
     as %d %ok Hc
@@ -954,7 +954,7 @@ theorem wp_h2Link_read (γs : ServerNames) (q : Qp) (mu : internal.sync.LockName
   iunfold isLink at Hfields
   iNamed Hfields
   icases Hrecord with ⟨%log, #log, #Hlog⟩
-  unfold readSize
+  unfold h2ReadSize
   wp_auto
   wp_apply wp_h2Link_isIdle config C W c R total mu l s conn p reader jobs ended maxBlock receiving
     octets $$ [$Hlink $Hkeeping $Hjobs] as %idle ⟨Hkeeping, Hjobs⟩

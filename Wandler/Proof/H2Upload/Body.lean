@@ -113,7 +113,7 @@ theorem wp_h2Link_takeBack (mu : internal.sync.LockNames) (l s conn p reader job
     {{ isLink config C W c R total mu l s conn p reader jobs ended maxBlock ∗ st ↦ v ∗ at' ↦ b }}
       (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"takeBack")) (Val #st)) (Val #at'))
     {{ RET #(); st ↦ { v with progress' := W64 0, job' := null } ∗
-        at' ↦ { b with state' := W64 1, content' := slice.nil } }} := by
+        at' ↦ { b with state' := W64 1, parts' := slice.nil, held' := W64 0 } }} := by
   wp_start as ⟨#Hlink, Hst, Hbody⟩
   iunfold isLink at Hlink
   iNamed Hlink
@@ -159,7 +159,7 @@ theorem wp_h2Link_endBody_refuse (mu : internal.sync.LockNames)
         st ↦ v ∗ ownOthers config C W c heard streams st front back ∗ at' ↦ b }}
       (App (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"endBody")) (Val #st))
         (Val #at')) (Val #(refusedWith why)))
-    {{ (ok : Bool), RET #ok; at' ↦ { b with state' := W64 1, content' := slice.nil } ∗
+    {{ (ok : Bool), RET #ok; at' ↦ { b with state' := W64 1, parts' := slice.nil, held' := W64 0 } ∗
         if ok then ownServed config C W c p octets else True }} := by
   wp_start as ⟨#Hinv, #Hlink, Hserial, Hst, Hothers, Hbody⟩
   ihave #Hfields : (isLink config C W c R total mu l s conn p reader jobs ended maxBlock :
@@ -238,9 +238,9 @@ theorem wp_h2Link_giveBack (mu : internal.sync.LockNames) (l s conn p reader job
     {{ W.inv ∗ isLink config C W c R total mu l s conn p reader jobs ended maxBlock ∗
         ownSerial config C W c p streams receiving octets heard (front ++ kept :: back) ∗
         ownKept config C W c heard st kept ∗ ownOthers config C W c heard streams st front back ∗
-        at' ↦ b ∗ b.content' ↦* content }}
+        at' ↦ b ∗ ownContent b.parts' b.held' content }}
       (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"giveBack")) (Val #st)) (Val #at'))
-    {{ (ok : Bool), RET #ok; at' ↦ b ∗ b.content' ↦* content ∗
+    {{ (ok : Bool), RET #ok; at' ↦ b ∗ ownContent b.parts' b.held' content ∗
         if ok then ∃ kept,
           ownSerial config C W c p streams receiving octets heard (front ++ kept :: back) ∗
           ownKept config C W c heard st kept ∗ ownOthers config C W c heard streams st front back
@@ -249,7 +249,7 @@ theorem wp_h2Link_giveBack (mu : internal.sync.LockNames) (l s conn p reader job
   iunfold isLink at Hlink
   iNamed Hlink
   unfold grantAfter
-  ihave %isLeft := ownSlice_len $$ Hcontent
+  ihave %isLen := ownContent_held $$ Hcontent
   iunfold ownSerial at Hserial
   icases Hserial with ⟨%seen, %serial, Hc, Hp, %agrees, %isReceiving, %isAll⟩
   iunfold ownConn at Hp
@@ -266,25 +266,41 @@ theorem wp_h2Link_giveBack (mu : internal.sync.LockNames) (l s conn p reader job
   have atMost := widened_le v.large'
   wp_auto
   generalize decide (uint.Z large < uint.Z pv.maxLarge') = room
-  have isLen : uint.nat b.content'.len = content.length := by word
   by_cases less : uint.nat v.consumed' < content.length + 32768
-  · rw [decide_true_of (by word)]
-    wp_auto
-    iapply HΦ $$ %true
-    simp only [↓reduceIte]
-    iframe Hbody Hcontent
-    iexists kept
-    iframe Hothers
-    isplitl [Hc Hp Hdecoder Hdates]
-    · iapply ownSerial_intro config C W c same agrees isReceiving isAll
+  · by_cases below : uint.nat v.consumed' < content.length
+    · rw [decide_true_of (by word)]
+      wp_auto
+      iapply HΦ $$ %true
+      simp only [↓reduceIte]
+      iframe Hbody Hcontent
+      iexists kept
+      iframe Hothers
+      isplitl [Hc Hp Hdecoder Hdates]
+      · iapply ownSerial_intro config C W c same agrees isReceiving isAll
+        iframe
+      iapply ownKept_intro config C W c keeps
       iframe
-    iapply ownKept_intro config C W c keeps
-    iframe
+    · rw [decide_false_of (by word)]
+      wp_auto
+      rw [decide_true_of (by word)]
+      wp_auto
+      iapply HΦ $$ %true
+      simp only [↓reduceIte]
+      iframe Hbody Hcontent
+      iexists kept
+      iframe Hothers
+      isplitl [Hc Hp Hdecoder Hdates]
+      · iapply ownSerial_intro config C W c same agrees isReceiving isAll
+        iframe
+      iapply ownKept_intro config C W c keeps
+      iframe
+  rw [decide_false_of (by word)]
+  wp_auto
   rw [decide_false_of (by word)]
   wp_auto
   have read := keeps.consumed
   have small := keeps.stream
-  have isOctets : uint.nat (v.consumed' - b.content'.len) = uint.nat v.consumed' - content.length := by
+  have isOctets : uint.nat (v.consumed' - b.held') = uint.nat v.consumed' - content.length := by
     word
   have isId : uint.nat v.id' = kept.stream := by rw [keeps.id]; word
   have isStream := agrees.isStream (kept := kept) (by rw [isAll]; simp)
@@ -309,8 +325,8 @@ theorem wp_h2Link_giveBack (mu : internal.sync.LockNames) (l s conn p reader job
       wp_auto
       wp_apply wp_h2Conn_enlarge $$ [$Hp $Hst] as %more ⟨%isMore, Hp, Hst⟩
       replace isMore := isMore same.largeWindow
-      have isSum : uint.nat (v.consumed' - b.content'.len + more) =
-        uint.nat (v.consumed' - b.content'.len) + uint.nat more := by word
+      have isSum : uint.nat (v.consumed' - b.held' + more) =
+        uint.nat (v.consumed' - b.held') + uint.nat more := by word
       isplitr
       · itrivial
       iexists _, true
@@ -340,7 +356,7 @@ theorem wp_h2Link_giveBack (mu : internal.sync.LockNames) (l s conn p reader job
     · iapply ownSerial_intro config C W c (seen := seen.withServer server) (same.keep config c _)
         granted isReceiving rfl
       iframe
-    · iapply ownKept_intro config C W c (v := { v with consumed' := b.content'.len, large' })
+    · iapply ownKept_intro config C W c (v := { v with consumed' := b.held', large' })
         (kept := { kept with consumed := kept.consumed - uint.nat increment })
         { keeps with
           consumed := by dsimp only; omega

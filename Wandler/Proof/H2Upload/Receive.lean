@@ -76,7 +76,7 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
         ownConn config c p streams serial ∗ st ↦ v ∗
         ownOthers config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c heard streams st
           front back ∗
-        at' ↦ b ∗ b.content' ↦* content ∗ ownSliceCap w8 b.content' (DFrac.own 1) ∗
+        at' ↦ b ∗ ownContent b.parts' b.held' content ∗
         uploadHalf e false arrived ∗ ghostVar e.got (1 : Qp).half got }}
       (App (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"receiveBody"))
         (Val #((H2.Frame.data kept.stream endStream data padding).toGo settings))) (Val #st))
@@ -84,7 +84,7 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
     {{ (ok : Bool), RET #ok; ownBody config.words C γ (tcpConn GF c) at' e ∗
         if ok then ownServed config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p rest
         else True }} := by
-  wp_start as ⟨#Hinv, #Hlink, #Hentry, #Hhanded, Hturn, Hc, Hp, Hst, Hothers, Hbody, Hcontent, Hcap,
+  wp_start as ⟨#Hinv, #Hlink, #Hentry, #Hhanded, Hturn, Hc, Hp, Hst, Hothers, Hbody, Hcontent,
     Hhalf, Hgot⟩
   ihave #Hfields :
     (isLink config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c R total mu
@@ -324,15 +324,20 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
           (mono _)
         iexact Hothers
   | false =>
+  have isNow : arrived ++ data = got ++ (content ++ data) := by
+    rw [right.taken (by rw [isOpen]; decide), List.append_assoc]
+  have contentFits : content.length + data.length < 2 ^ 64 := by
+    have isSum := congrArg List.length isNow
+    simp only [List.length_append] at isSum moreFits
+    have : config.words.body < 2 ^ 64 := by rw [isMaxBody]; word
+    omega
   have notPast : b.sized' = true → (arrived ++ data).length ≤ uint.nat b.length' := by
     intro isSized
     rw [isSized, Bool.true_and] at past
     exact Nat.not_lt.1 (of_decide_eq_false past)
   wp_auto
-  wp_apply wp_string_to_bytes as %more ⟨Hmore, -⟩
-  wp_apply wp_slice_append $$ [$Hcontent $Hcap $Hmore] as %content' ⟨Hcontent, Hcap, -⟩
-  have isNow : arrived ++ data = got ++ (content ++ data) := by
-    rw [right.taken (by rw [isOpen]; decide), List.append_assoc]
+  wp_apply wp_h2Body_add at' _ content data contentFits
+    $$ [$Hbody $Hcontent] as %parts' %held' ⟨Hbody, Hcontent⟩
   have isPrefix : got <+: arrived ++ data := isNow ▸ List.prefix_append _ _
   -- The stream, when its handler has the request again.
   have active : KeepsStream { v with ended' := endStream, consumed' := v.consumed' + length }
@@ -398,9 +403,9 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
       (uploadsConn config C γ bodies c) c R total mu l s conn p reader jobs ended st at' longest _
       $$ [$Hlink $Hbody] as Hbody
     iapply HΦ $$ %true
-    isplitl [Hbody Hcontent Hcap Hhalf Hgot]
+    isplitl [Hbody Hcontent Hhalf Hgot]
     · iapply ownBody_whole config.words C γ (tcpConn GF c) (at' := at') (e := e)
-        (v := { b with state' := W64 2, total' := b.total' + W64 (data.length : Int), content' })
+        (v := { b with state' := W64 2, total' := b.total' + W64 (data.length : Int), parts', held' })
         (arrived := arrived ++ data) (got := got) (content := content ++ data)
         { right with
           cut := fun is => absurd (show W64 2 = W64 1 from is) (by decide)
@@ -411,7 +416,7 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
           complete := fun _ => rfl
           taken := fun _ => isNow
           prefix' := isPrefix } rfl
-      iframe Hbody Hcontent Hcap Hhalf Hgot Hwhole
+      iframe Hbody Hcontent Hhalf Hgot Hwhole
     simp only [↓reduceIte]
     iapply ownServed_put config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p st
       rest pv.streams' _ front back _
@@ -468,9 +473,9 @@ theorem wp_h2Link_receiveContent (mu : internal.sync.LockNames)
             List.mem_cons_of_mem _ (H2.mem_without.2 ⟨mem, (H2.mem_without.1 mem).2⟩))
         iexact Hothers
     iapply HΦ $$ %ok
-    isplitl [Hbody Hcontent Hcap Hhalf Hgot]
+    isplitl [Hbody Hcontent Hhalf Hgot]
     · iapply ownBody_arriving config.words C γ (tcpConn GF c) (at' := at') (e := e)
-        (v := { b with total' := b.total' + W64 (data.length : Int), content' })
+        (v := { b with total' := b.total' + W64 (data.length : Int), parts', held' })
         (arrived := arrived ++ data) (got := got) (content := content ++ data)
         { right with
           cut := fun is => absurd (isOpen.symm.trans is) (by decide)
@@ -554,7 +559,7 @@ theorem wp_h2Link_receiveTrailers (mu : internal.sync.LockNames)
         ownConn config c p streams serial ∗ st ↦ v ∗
         ownOthers config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c heard streams st
           front back ∗
-        at' ↦ b ∗ b.content' ↦* content ∗ ownSliceCap w8 b.content' (DFrac.own 1) ∗
+        at' ↦ b ∗ ownContent b.parts' b.held' content ∗
         uploadHalf e false arrived ∗ ghostVar e.got (1 : Qp).half got }}
       (App (App (App (Val (l @!! go.GoType.PointerType h2Link.ty @!! go!"receiveBody"))
         (Val #((h2.pieceFrame (.block kept.stream endStream block)).toGo settings))) (Val #st))
@@ -562,7 +567,7 @@ theorem wp_h2Link_receiveTrailers (mu : internal.sync.LockNames)
     {{ (ok : Bool), RET #ok; ownBody config.words C γ (tcpConn GF c) at' e ∗
         if ok then ownServed config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p rest
         else True }} := by
-  wp_start as ⟨#Hinv, #Hlink, #Hentry, #Hhanded, Hturn, Hc, Hp, Hst, Hothers, Hbody, Hcontent, Hcap,
+  wp_start as ⟨#Hinv, #Hlink, #Hentry, #Hhanded, Hturn, Hc, Hp, Hst, Hothers, Hbody, Hcontent,
     Hhalf, Hgot⟩
   ihave #Hfields :
     (isLink config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c R total mu
@@ -668,7 +673,7 @@ theorem wp_h2Link_receiveTrailers (mu : internal.sync.LockNames)
     (uploadsConn config C γ bodies c) c R total mu l s conn p reader jobs ended st at' longest b
     $$ [$Hlink $Hbody] as Hbody
   iapply HΦ $$ %true
-  isplitl [Hbody Hcontent Hcap Hhalf Hgot]
+  isplitl [Hbody Hcontent Hhalf Hgot]
   · iapply ownBody_whole config.words C γ (tcpConn GF c) (at' := at') (e := e)
       (v := { b with state' := W64 2 }) (arrived := arrived) (got := got) (content := content)
       { right with
@@ -678,7 +683,7 @@ theorem wp_h2Link_receiveTrailers (mu : internal.sync.LockNames)
         complete := fun _ => rfl
         taken := fun _ => right.taken (by rw [isOpen]; decide)
         cut := fun is => absurd (show W64 2 = W64 1 from is) (by decide) } rfl
-    iframe Hbody Hcontent Hcap Hhalf Hgot Hwhole
+    iframe Hbody Hcontent Hhalf Hgot Hwhole
   simp only [↓reduceIte]
   iapply ownServed_put config (uploadParts C γ bodies) (uploadsConn config C γ bodies c) c p st rest
     pv.streams' _ front back _

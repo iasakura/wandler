@@ -13,7 +13,7 @@ module
 
 public import Wandler.Framework.StepsUploadsBodies
 public import Wandler.Http.H2.UploadsLength
-public import Wandler.Proof.TcpH2
+public import Wandler.Proof.H2Upload.Parts
 public import Perennial.Golang.Theory.Unsafe
 
 @[expose] public section
@@ -53,8 +53,7 @@ handler has nothing of the body any more, and `ownBody` has both shares of it. -
 def ownBody (at' : Loc) (e : UploadEntry) : IProp GF :=
   iprop(∃ (v : h2Body) (whole : Bool) (arrived got content : Bytes),
     "Hbody" ∷ at' ↦ v ∗
-    "Hcontent" ∷ v.content' ↦* content ∗
-    "Hcap" ∷ ownSliceCap w8 v.content' (DFrac.own 1) ∗
+    "Hcontent" ∷ ownContent v.parts' v.held' content ∗
     "Hhalf" ∷ uploadHalf e whole arrived ∗
     "Hgot" ∷ ghostVar e.got (1 : Qp).half got ∗
     "#Hwhole" ∷ (⌜v.state' ≠ W64 2⌝ ∨ isWhole C γ c e arrived) ∗
@@ -64,10 +63,10 @@ def ownBody (at' : Loc) (e : UploadEntry) : IProp GF :=
 /-- A body of which more is to arrive. -/
 theorem ownBody_arriving {at' : Loc} {e : UploadEntry} {v : h2Body} {arrived got content : Bytes}
     (right : BodyIs limits e v false arrived got content) (isOpen : v.state' = W64 0) :
-    at' ↦ v ∗ v.content' ↦* content ∗ ownSliceCap w8 v.content' (DFrac.own 1) ∗
+    at' ↦ v ∗ ownContent v.parts' v.held' content ∗
         uploadHalf e false arrived ∗ ghostVar e.got (1 : Qp).half got ⊢
       ownBody limits C γ c at' e := by
-  iintro ⟨Hbody, Hcontent, Hcap, Hhalf, Hgot⟩
+  iintro ⟨Hbody, Hcontent, Hhalf, Hgot⟩
   unfold ownBody
   iexists v, false, arrived, got, content
   iframe
@@ -80,7 +79,7 @@ theorem ownBody_arriving {at' : Loc} {e : UploadEntry} {v : h2Body} {arrived got
 /-- A body that the server has taken back from the handler. -/
 theorem ownBody_taken {at' : Loc} {e : UploadEntry} {v : h2Body} {arrived got content : Bytes}
     (right : BodyIs limits e v false arrived got content) (total : w64) :
-    at' ↦ { v with state' := W64 1, content' := slice.nil, total' := total } ∗
+    at' ↦ { v with state' := W64 1, parts' := slice.nil, held' := W64 0, total' := total } ∗
         uploadHalf e false arrived ∗ uploadHalf e false arrived ∗ ghostVar e.got (1 : Qp).half got ⊢
       ownBody limits C γ c at' e := by
   iintro ⟨Hbody, Hhalf, Hhalf', Hgot⟩
@@ -88,9 +87,7 @@ theorem ownBody_taken {at' : Loc} {e : UploadEntry} {v : h2Body} {arrived got co
   iexists _, false, arrived, got, []
   iframe Hbody Hhalf Hgot
   isplitr
-  · iapply ownSlice_nil
-  isplitr
-  · iapply ownSliceCap_nil
+  · iapply ownContent_nil (W64 0) rfl
   isplitr
   · ileft; ipureintro; exact show W64 1 ≠ W64 2 by decide
   isplitl
@@ -108,10 +105,10 @@ theorem ownBody_taken {at' : Loc} {e : UploadEntry} {v : h2Body} {arrived got co
 /-- A body that has arrived. -/
 theorem ownBody_whole {at' : Loc} {e : UploadEntry} {v : h2Body} {arrived got content : Bytes}
     (right : BodyIs limits e v true arrived got content) (isOver : v.state' = W64 2) :
-    at' ↦ v ∗ v.content' ↦* content ∗ ownSliceCap w8 v.content' (DFrac.own 1) ∗
+    at' ↦ v ∗ ownContent v.parts' v.held' content ∗
         uploadHalf e true arrived ∗ ghostVar e.got (1 : Qp).half got ∗ isWhole C γ c e arrived ⊢
       ownBody limits C γ c at' e := by
-  iintro ⟨Hbody, Hcontent, Hcap, Hhalf, Hgot, #Hwhole⟩
+  iintro ⟨Hbody, Hcontent, Hhalf, Hgot, #Hwhole⟩
   unfold ownBody
   iexists v, true, arrived, got, content
   iframe

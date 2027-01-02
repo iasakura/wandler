@@ -1015,7 +1015,8 @@ noncomputable instance h2Body_typed_pointsto :
     TypedPointsto (GF := GF) github_com.iasakura.wandler.h2Body where
   typedPointstoDef l v dq := iprop(
     "state" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"state" l) v.state' dq ∗
-    "content" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"content" l) v.content' dq ∗
+    "parts" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"parts" l) v.parts' dq ∗
+    "held" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"held" l) v.held' dq ∗
     "total" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"total" l) v.total' dq ∗
     "sized" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"sized" l) v.sized' dq ∗
     "length" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"length" l) v.length' dq ∗
@@ -1044,19 +1045,35 @@ noncomputable instance h2Body_access_store_state (l : Loc) (v : github_com.iasak
  by
   solve_pointsto_access_struct
 
-noncomputable instance h2Body_access_load_content (l : Loc) (v : github_com.iasakura.wandler.h2Body) (dq : DFrac) :
+noncomputable instance h2Body_access_load_parts (l : Loc) (v : github_com.iasakura.wandler.h2Body) (dq : DFrac) :
     AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"content" l) v.content' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"content" l) v.content' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"parts" l) v.parts' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"parts" l) v.parts' dq)
       (typedPointsto l v dq) (typedPointsto l v dq) :=
  by
   solve_pointsto_access_struct
 
-noncomputable instance h2Body_access_store_content (l : Loc) (v : github_com.iasakura.wandler.h2Body) (content' : GoSlice) :
+noncomputable instance h2Body_access_store_parts (l : Loc) (v : github_com.iasakura.wandler.h2Body) (parts' : GoSlice) :
     AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"content" l) v.content' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"content" l) content' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with content' := content' } : github_com.iasakura.wandler.h2Body) (DFrac.own 1)) :=
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"parts" l) v.parts' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"parts" l) parts' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with parts' := parts' } : github_com.iasakura.wandler.h2Body) (DFrac.own 1)) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance h2Body_access_load_held (l : Loc) (v : github_com.iasakura.wandler.h2Body) (dq : DFrac) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"held" l) v.held' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"held" l) v.held' dq)
+      (typedPointsto l v dq) (typedPointsto l v dq) :=
+ by
+  solve_pointsto_access_struct
+
+noncomputable instance h2Body_access_store_held (l : Loc) (v : github_com.iasakura.wandler.h2Body) (held' : w64) :
+    AccessStrict (PROP := IProp GF)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"held" l) v.held' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.h2Body go!"held" l) held' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with held' := held' } : github_com.iasakura.wandler.h2Body) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 

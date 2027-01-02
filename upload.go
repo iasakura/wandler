@@ -50,8 +50,9 @@ const cutOff uint64 = 1
 // uploadSize is the most that Upload reads at once. It is the most that tcp.Read returns.
 const uploadSize uint64 = 65536
 
-// Read returns the next part of the body: at least one byte, and as much as has arrived, up to 64 KiB, or over
-// HTTP/2 up to Config.MaxWindow. It waits until something arrives. After the end of the body it returns "" and true.
+// Read returns the next part of the body: at least one byte, and over HTTP/1.1 as much as has arrived, up to
+// 64 KiB. Over HTTP/2 it is the content of one DATA frame, up to 16 KiB, or of several small ones. Read waits until
+// something arrives. After the end of the body it returns "" and true.
 //
 // Read returns false if the rest of the body will not come: the client is gone, or nothing has come from it
 // for too long, or what it has sent is not a body (RFC 9112), or is longer than Config.MaxBody. Then the

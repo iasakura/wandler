@@ -84,6 +84,45 @@ func (s *steps) expect(t *testing.T, want string) {
 	}
 }
 
+// take has the handler read until it has got want.
+func (s *steps) take(t *testing.T, want string) {
+	t.Helper()
+	got := ""
+	for len(got) < len(want) {
+		s.read <- true
+		select {
+		case part := <-s.got:
+			got += part
+		case <-time.After(5 * time.Second):
+			t.Fatal("Read does not return")
+		}
+	}
+	if got != want {
+		t.Fatalf("Read has returned %.100q", got)
+	}
+}
+
+// Read returns the content of a frame, or of several small ones together, and never nothing before the end.
+func TestHTTP2UploadSmallFrames(t *testing.T) {
+	t.Parallel()
+	s := newSteps()
+	p := dialH2(t, serveAllUploads(t, s.serve, wandler.Config{}), setting(4, 65535), headers(1, false, "POST", "/steps"))
+	p.expect(hello, grown, "settings ack")
+	p.send(data(1, false, ""))
+	for range 1500 {
+		p.send(data(1, false, "a"))
+	}
+	large := strings.Repeat("b", 1024)
+	p.send(data(1, false, ""), data(1, false, large), data(1, false, "c"), pingFrame())
+	p.expect(ping8)
+	for _, want := range []string{strings.Repeat("a", 1024), strings.Repeat("a", 476), large, "c"} {
+		s.read <- true
+		s.expect(t, want)
+	}
+	s.read <- false
+	p.expect("head 1 200")
+}
+
 // Clients of both versions get the response of a handler that reads the whole body.
 func TestAllUploadsClient(t *testing.T) {
 	t.Parallel()
@@ -165,30 +204,28 @@ func TestHTTP2UploadWindow(t *testing.T) {
 	others()
 	p.send(pingFrame())
 	p.expect(ping8)
-	s.read <- true
-	s.expect(t, strings.Repeat("x", 65535))
-	p.expect("window 1 1048576") // the request is large
-	for range 1 << 20 / 16384 {
+	s.take(t, strings.Repeat("x", 65535))
+	p.expect("window 1 1031041") // the handler has read 48000 octets, and the request is large
+	const more = 62
+	for range more {
 		p.send(data(1, false, strings.Repeat("y", 16384)))
 	}
-	for {
-		got := p.next()
-		if strings.HasPrefix(got, "window 0 ") {
-			break // the server has read it all
-		}
-		if got == "closed" || got == "timeout" {
+	p.send(pingFrame())
+	for got := p.next(); got != ping8; got = p.next() { // the server has read it all
+		if !strings.HasPrefix(got, "window 0 ") {
 			t.Fatal(got)
 		}
 	}
 	others()
-	s.read <- true
-	s.expect(t, strings.Repeat("y", 1<<20))
-	p.expect("window 1 1048576")
+	s.take(t, strings.Repeat("y", more*16384))
 	p.send(data(1, true, part))
-	s.read <- true
-	s.expect(t, part)
+	s.take(t, part)
 	s.read <- false
-	p.expect("head 1 200")
+	for got := p.next(); got != "head 1 200"; got = p.next() {
+		if !strings.HasPrefix(got, "window 1 ") {
+			t.Fatal(got)
+		}
+	}
 }
 
 // At most Config.MaxLarge requests have a large window. The others go on with the window of the beginning.
@@ -217,8 +254,7 @@ func TestHTTP2UploadOverLargeWindow(t *testing.T) {
 	part := strings.Repeat("x", 16000)
 	p.send(data(1, false, part), data(1, false, part), data(1, false, part), pingFrame())
 	p.expect(ping8)
-	s.read <- true
-	s.expect(t, part+part+part)
+	s.take(t, part+part+part)
 	p.expect("window 1 62465")
 	p.send(data(1, false, part), data(1, false, part), data(1, false, part), data(1, false, part), data(1, false, part), pingFrame())
 	p.expect(ping8)
@@ -404,6 +440,7 @@ func TestHTTP2UploadMemory(t *testing.T) {
 		}
 		w.Write(fmt.Sprint(total))
 	}, wandler.Config{MaxBody: size})
+	runtime.GC() // what other tests have left does not count
 	begin := time.Now()
 	response, err := h2Client(t).Post("http://"+addr+"/", "text/plain", io.LimitReader(zeros{}, size))
 	if got := bodyOf(t, response, err); got != fmt.Sprint(size) {
