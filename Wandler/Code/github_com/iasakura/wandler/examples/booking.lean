@@ -388,28 +388,13 @@ noncomputable def server.serveHealth.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "values" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.Param.ty)))) (Var "values"))
   (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Request.ty)))) (Var "r"))
   (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doExecute)
   (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (Let "$a1" (Val #(W64 200))
-  (Let "$a2" (Let "$a0" (Let "$v0" (Val #(go!"healthy"))
-  (Let "$v1" (Let "$a0" (Val #true)
-  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.Bool' []))) (Val #())) (Var "$a0")))
-  (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType _root_.Perennial.github_com.iasakura.wandler.json.Member.ty)))) (LiteralValue [(KeyedElement none (ElementLiteralValue [(KeyedElement (some (KeyField go!"Name")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"Value")) (ElementExpression _root_.Perennial.github_com.iasakura.wandler.json.Value.ty (Var "$v1")))]))]))))
-  (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.Object []))) (Val #())) (Var "$a0")))
-  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.Respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
-  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty) go!"Serving"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (App (Val (GoInstruction (StructFieldRef server.ty go!"health"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
-  (App (Val doReturn)
-  (Val #()))))
-  (App (Val doExecute)
-  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
-  (App (App (Val (GoInstruction (FuncResolve unavailable []))) (Val #())) (Var "$a0")))))
-  (App (Val doExecute)
-  (Val #())))))))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (App (Val (GoInstruction (StructFieldRef server.ty go!"health"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))))
+  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.RespondHealth []))) (Val #())) (Var "$a0")) (Var "$a1"))))))))))
   (Val #()))))))
 
-/-- go: booking.go:132:6 -/
+/-- go: booking.go:128:6 -/
 noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Seq (App (Val exceptionDo)
@@ -423,7 +408,7 @@ noncomputable def unavailable.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readBooking returns the booking that the body of r describes, and its secret. Other members of the body are ignored.
 
-    go: booking.go:148:6 -/
+    go: booking.go:144:6 -/
 noncomputable def readBooking.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "room"
   (Lam "id"
@@ -584,7 +569,7 @@ noncomputable def readBooking.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- readSecret returns the secret in the body of r.
 
-    go: booking.go:167:6 -/
+    go: booking.go:163:6 -/
 noncomputable def readSecret.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "r"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -637,7 +622,7 @@ noncomputable def readSecret.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- row is the booking as it is in the database. The name is last, as it may have spaces.
 
-    go: booking.go:176:18 -/
+    go: booking.go:172:18 -/
 noncomputable def booking.row.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Lam BAnon
@@ -656,7 +641,7 @@ noncomputable def booking.row.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- bookingIn reads a row that row has written.
 
-    go: booking.go:181:6 -/
+    go: booking.go:177:6 -/
 noncomputable def bookingIn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "row"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc booking.ty))) (App (Val (GoInstruction (GoZeroVal booking.ty))) (Val #())))
@@ -764,7 +749,7 @@ noncomputable def bookingIn.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- value is the booking as it is in responses.
 
-    go: booking.go:191:18 -/
+    go: booking.go:187:18 -/
 noncomputable def booking.value.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "b"
   (Lam BAnon
@@ -795,7 +780,7 @@ noncomputable def booking.value.impl [GooseExts] [GoGlobalContext] : val :=
 /-- timeKey is the key of a booking that ends at time. All keys have 17 digits, so the order of their bytes is that of the
     times.
 
-    go: booking.go:205:6 -/
+    go: booking.go:201:6 -/
 noncomputable def timeKey.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "time"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
@@ -812,7 +797,7 @@ noncomputable def timeKey.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- book makes the booking b unless it is made, in one transaction. digest is that of its secret.
 
-    go: booking.go:225:18 -/
+    go: booking.go:221:18 -/
 noncomputable def server.book.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -829,7 +814,8 @@ noncomputable def server.book.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "result" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (Val tries)
-  (Let "$a1" (Lam "t"
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [] false []))))) (App (Val (GoInstruction (StructFieldRef server.ty go!"stop"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))))
+  (Let "$a2" (Lam "t"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "t" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "t"))
@@ -848,9 +834,8 @@ noncomputable def server.book.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "result") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.retry.Do []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "outcome" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.retry.DoOrStop []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
+  (Let "committed" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -894,7 +879,7 @@ noncomputable def server.book.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.Respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))
   (App (Val doExecute)
   (Val #()))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "outcome")) (Val #(W64 1))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "committed")))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
@@ -903,20 +888,15 @@ noncomputable def server.book.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (FuncResolve unavailable []))) (Val #())) (Var "$a0")))))
   (App (Val doExecute)
   (Val #()))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "outcome")) (Val #(W64 2)))))
   (App (Val doExecute)
-  (App (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [] false []))))) (App (Val (GoInstruction (StructFieldRef server.ty go!"stop"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s")))) (Val #())))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "outcome") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "committed") (Var "$r0")))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "result") (Var "$r0")))))))))))))
   (Val #())))))))
 
 /-- enter makes the booking b in the transaction t. What it returns is so if t commits.
 
-    go: booking.go:254:6 -/
+    go: booking.go:247:6 -/
 noncomputable def enter.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "room"
@@ -1060,7 +1040,7 @@ noncomputable def enter.impl [GooseExts] [GoGlobalContext] : val :=
 /-- isFree says whether a booking that ends at stop overlaps no other. next is the first row of the calendar that ends
     after the booking starts, if there is one: all after it start later than it does, and all before it have ended.
 
-    go: booking.go:279:6 -/
+    go: booking.go:272:6 -/
 noncomputable def isFree.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "next"
   (Lam "stop"
@@ -1090,7 +1070,7 @@ noncomputable def isFree.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- cancel cancels the booking id if digest is that of its secret, in one transaction.
 
-    go: booking.go:287:18 -/
+    go: booking.go:280:18 -/
 noncomputable def server.cancel.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "w"
@@ -1107,7 +1087,8 @@ noncomputable def server.cancel.impl [GooseExts] [GoGlobalContext] : val :=
   (Let "result" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Let "$a0" (Val tries)
-  (Let "$a1" (Lam "t"
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [] false []))))) (App (Val (GoInstruction (StructFieldRef server.ty go!"stop"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s"))))
+  (Let "$a2" (Lam "t"
   (Let "$res0" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (Seq (App (Val exceptionDo)
   (Let "t" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "t"))
@@ -1126,9 +1107,8 @@ noncomputable def server.cancel.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "result") (Var "$r0"))))))))
   (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res0")))))
-  (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.retry.Do []))) (Val #())) (Var "$a0")) (Var "$a1"))))
-  (Let "outcome" (App (Val (GoInstruction (GoAlloc go.uint64))) (App (Val (GoInstruction (GoZeroVal go.uint64))) (Val #())))
-  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.kv.retry.DoOrStop []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
+  (Let "committed" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -1164,7 +1144,7 @@ noncomputable def server.cancel.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (App (App (Val (GoInstruction (FuncResolve _root_.Perennial.github_com.iasakura.wandler.json.Respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))
   (App (Val doExecute)
   (Val #()))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "outcome")) (Val #(W64 1))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "committed")))
   (App (App (Val exceptionSeq) (Lam BAnon
   (App (Val doReturn)
   (Val #()))))
@@ -1173,20 +1153,15 @@ noncomputable def server.cancel.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (FuncResolve unavailable []))) (Val #())) (Var "$a0")))))
   (App (Val doExecute)
   (Val #()))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "outcome")) (Val #(W64 2)))))
   (App (Val doExecute)
-  (App (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [] false []))))) (App (Val (GoInstruction (StructFieldRef server.ty go!"stop"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType server.ty)))) (Var "s")))) (Val #())))
-  (App (Val doExecute)
-  (Val #()))))))
-  (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "outcome") (Var "$r0")))))))))
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "committed") (Var "$r0")))))))))
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.uint64))) (Pair (Var "result") (Var "$r0")))))))))))))
   (Val #())))))))
 
 /-- remove cancels the booking id in the transaction t. What it returns is so if t commits.
 
-    go: booking.go:312:6 -/
+    go: booking.go:302:6 -/
 noncomputable def remove.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "t"
   (Lam "room"
@@ -1305,7 +1280,7 @@ noncomputable def remove.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- list answers with the first limit bookings of the room that end after the time after, as they are at one moment.
 
-    go: booking.go:332:6 -/
+    go: booking.go:322:6 -/
 noncomputable def list.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "room"

@@ -489,12 +489,12 @@ theorem wp_book (s w : Loc) (wanted : Rooms.Made) (valid : wanted.Valid) (reques
   ihave Hresult : (∃ code : w64, result_ptr ↦ code : IProp GF) $$ [result]
   · iexists _
     iframe
-  wp_apply Rooms.stored.wp_Do names requestId (.book wanted) _ _
+  wp_apply Rooms.stored.wp_DoOrStop names requestId (.book wanted) _ _ _
     iprop(∃ code : w64, result_ptr ↦ code)
     (fun result => iprop(∃ code : w64, result_ptr ↦ code ∗
       ⌜resultOf wanted.booking code = some result ∧ (code = W64 1 ∨ code = W64 2 ∨ code = W64 3 ∨ code = W64 4)⌝))
     (fun result => by iintro ⟨%code, result, -⟩; iexists code; iframe)
-    $$ [$Hdb $Hleft $Hresult] as %outcome Hout
+    $$ [$Hdb $Hstop $Hleft $Hresult] as %committed Hout
   · iintro !> %t %Ψ !> ⟨⟨%before, result⟩, Ht⟩ HΨ
     rw [← recv_eq_func_mk BAnon (BNamed "t")]
     wp_call
@@ -510,14 +510,10 @@ theorem wp_book (s w : Loc) (wanted : Rooms.Made) (valid : wanted.Valid) (reques
     iexists code
     iframe
     ipureintro; exact ⟨isResult, known⟩
-  have notUnknown : decide (kvCommitted = W64 2) = false ∧ decide (kvFailed = W64 2) = false ∧
-      decide (retryRefused = W64 2) = false ∧ decide (kvUnknown = W64 2) = true := by decide
-  have notCommitted : decide (kvFailed = W64 1) = false ∧
-      decide (retryRefused = W64 1) = false := by decide
-  icases Hout with (⟨%committed, %result, Hleft, %code, result, %isResult, %known⟩ |
-    ⟨%failed, Hleft, %code, result⟩ | %unknown)
-  · subst committed
-    rw [notUnknown.1]
+  cases committed with
+  | true =>
+    simp only [↓reduceIte]
+    icases Hout with ⟨%result, Hleft, %code, result, %isResult, %known⟩
     wp_auto
     rcases known with rfl | rfl | rfl | rfl <;> cases isResult
     · wp_auto
@@ -533,22 +529,12 @@ theorem wp_book (s w : Loc) (wanted : Rooms.Made) (valid : wanted.Valid) (reques
     · wp_auto
       wp_apply json.wp_RespondError w 409 _ (by omega) $$ [$Hw] as Hw
       stored_answer Rooms.stored (.book wanted) .taken
-  · have other : decide (outcome = W64 2) = false ∧ decide (outcome = W64 1) = false := by
-      rcases failed with rfl | rfl
-      · exact ⟨notUnknown.2.1, notCommitted.1⟩
-      · exact ⟨notUnknown.2.2.1, notCommitted.2⟩
-    rw [other.1]
-    wp_auto
-    rw [other.2]
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    icases Hout with ⟨Hleft, %code, result⟩
     wp_auto
     wp_apply wp_unavailable $$ [$Hw] as Hw
     stored_answer Rooms.stored (.book wanted) .unavailable
-  · subst unknown
-    rw [notUnknown.2.2.2]
-    wp_auto
-    unfold isStop
-    wp_apply Hstop as %Hfalse
-    exact Hfalse.elim
 
 /-- `DELETE /rooms/ROOM/bookings/ID`, with a secret of this digest. -/
 theorem wp_cancel (s w : Loc) (room id digest : GoString) (requestId : ReqId) :
@@ -569,12 +555,12 @@ theorem wp_cancel (s w : Loc) (room id digest : GoString) (requestId : ReqId) :
   ihave Hresult : (∃ code : w64, result_ptr ↦ code : IProp GF) $$ [result]
   · iexists _
     iframe
-  wp_apply Rooms.stored.wp_Do names requestId (.cancel room id digest) _ _
+  wp_apply Rooms.stored.wp_DoOrStop names requestId (.cancel room id digest) _ _ _
     iprop(∃ code : w64, result_ptr ↦ code)
     (fun result => iprop(∃ code : w64, result_ptr ↦ code ∗
       ⌜resultOf default code = some result ∧ (code = W64 5 ∨ code = W64 6 ∨ code = W64 7)⌝))
     (fun result => by iintro ⟨%code, result, -⟩; iexists code; iframe)
-    $$ [$Hdb $Hleft $Hresult] as %outcome Hout
+    $$ [$Hdb $Hstop $Hleft $Hresult] as %committed Hout
   · iintro !> %t %Ψ !> ⟨⟨%before, result⟩, Ht⟩ HΨ
     rw [← recv_eq_func_mk BAnon (BNamed "t")]
     wp_call
@@ -590,14 +576,10 @@ theorem wp_cancel (s w : Loc) (room id digest : GoString) (requestId : ReqId) :
     iexists code
     iframe
     ipureintro; exact ⟨isResult, known⟩
-  have notUnknown : decide (kvCommitted = W64 2) = false ∧ decide (kvFailed = W64 2) = false ∧
-      decide (retryRefused = W64 2) = false ∧ decide (kvUnknown = W64 2) = true := by decide
-  have notCommitted : decide (kvFailed = W64 1) = false ∧
-      decide (retryRefused = W64 1) = false := by decide
-  icases Hout with (⟨%committed, %result, Hleft, %code, result, %isResult, %known⟩ |
-    ⟨%failed, Hleft, %code, result⟩ | %unknown)
-  · subst committed
-    rw [notUnknown.1]
+  cases committed with
+  | true =>
+    simp only [↓reduceIte]
+    icases Hout with ⟨%result, Hleft, %code, result, %isResult, %known⟩
     wp_auto
     rcases known with rfl | rfl | rfl <;> cases isResult
     · wp_auto
@@ -619,22 +601,12 @@ theorem wp_cancel (s w : Loc) (room id digest : GoString) (requestId : ReqId) :
     · wp_auto
       wp_apply json.wp_RespondError w 403 _ (by omega) $$ [$Hw] as Hw
       stored_answer Rooms.stored (.cancel room id digest) .refused
-  · have other : decide (outcome = W64 2) = false ∧ decide (outcome = W64 1) = false := by
-      rcases failed with rfl | rfl
-      · exact ⟨notUnknown.2.1, notCommitted.1⟩
-      · exact ⟨notUnknown.2.2.1, notCommitted.2⟩
-    rw [other.1]
-    wp_auto
-    rw [other.2]
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    icases Hout with ⟨Hleft, %code, result⟩
     wp_auto
     wp_apply wp_unavailable $$ [$Hw] as Hw
     stored_answer Rooms.stored (.cancel room id digest) .unavailable
-  · subst unknown
-    rw [notUnknown.2.2.2]
-    wp_auto
-    unfold isStop
-    wp_apply Hstop as %Hfalse
-    exact Hfalse.elim
 
 /-! ## The functions of the routes -/
 
@@ -743,34 +715,14 @@ theorem serveHealth_does (s : Loc) :
   iNamed Hserver
   iStructNamed Hs
   wp_route
-  wp_apply wandler.wp_Health_Serving $$ [$Hhealth] as %serving _
-  cases serving with
-  | false =>
-    wp_auto
-    iapply wp_fupd
-    wp_apply wp_unavailable $$ [$Hw] as Hw
-    imod Rooms.stored.take names requestId .health .unavailable (fun _ => .unavailable)
-      $$ Hdb Hleft with Hleft
-    imodintro
-    stored_answer Rooms.stored .health .unavailable
-  | true =>
-    wp_auto
-    wp_apply json.wp_Bool as %yes #Hyes
-    wp_apply wp_slice_literal
-    isplitr
-    · ipureintro; rfl
-    iintro %sl ⟨Hsl, -⟩
-    wp_auto
-    wp_apply json.wp_Object _ _ _ [(go!"healthy", .bool true)] $$ [$Hsl] as %object #Hobject
-    · iapply json.areMembers_cons
-      iframe Hyes
-      iapply json.areMembers_nil
-    iapply wp_fupd
-    wp_apply json.wp_Respond w 200 object _ (by omega) $$ [$Hw $Hobject] as Hw
-    imod Rooms.stored.take names requestId .health .healthy (fun _ => .health)
-      $$ Hdb Hleft with Hleft
-    imodintro
-    stored_answer Rooms.stored .health .healthy
+  iapply wp_fupd
+  wp_apply json.wp_RespondHealth $$ [$Hhealth $Hw] as %serving Hw
+  let result : Rooms.Result := if serving then .healthy else .unavailable
+  imod Rooms.stored.take names requestId .health result (fun _ => by cases serving <;> constructor)
+    $$ Hdb Hleft with Hleft
+  imodintro
+  rw [show healthResponse serving = result.response by cases serving <;> rfl]
+  stored_answer Rooms.stored .health result
 
 /-! ## The handler -/
 

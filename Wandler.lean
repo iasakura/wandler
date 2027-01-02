@@ -95,6 +95,7 @@ import Wandler.Examples.ShopNodes
 import Wandler.Examples.ShopGuarantees
 import Wandler.Examples.News
 import Wandler.Examples.NewsServer
+import Wandler.Examples.StarterGuarantees
 import Wandler.Examples.StockServer
 import Wandler.Examples.TicketsHistory
 import Wandler.Examples.TicketsProof

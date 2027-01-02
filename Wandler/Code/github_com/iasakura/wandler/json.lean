@@ -69,6 +69,9 @@ noncomputable def Respond [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def RespondError [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/json.RespondError"
 
+noncomputable def RespondHealth [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/json.RespondHealth"
+
 noncomputable def formatInt [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/json.formatInt"
 
@@ -287,6 +290,39 @@ noncomputable def RespondError.impl [GooseExts] [GoGlobalContext] : val :=
   (App (App (Val (GoInstruction (FuncResolve Object []))) (Val #())) (Var "$a0")))
   (App (App (App (App (Val (GoInstruction (FuncResolve Respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))))
   (Val #())))))
+
+/-- RespondHealth answers GET /health, with which a load balancer asks whether to send requests here: with 200 and
+    {"healthy": true}, or with 503 after health.Stop.
+
+    go: http.go:30:6 -/
+noncomputable def RespondHealth.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "w"
+  (Lam "health"
+  (Seq (App (Val exceptionDo)
+  (Let "health" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (Var "health"))
+  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (Val #(W64 200))
+  (Let "$a2" (Let "$a0" (Let "$v0" (Val #(go!"healthy"))
+  (Let "$v1" (Let "$a0" (Val #true)
+  (App (App (Val (GoInstruction (FuncResolve Bool' []))) (Val #())) (Var "$a0")))
+  (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType Member.ty)))) (LiteralValue [(KeyedElement none (ElementLiteralValue [(KeyedElement (some (KeyField go!"Name")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"Value")) (ElementExpression Value.ty (Var "$v1")))]))]))))
+  (App (App (Val (GoInstruction (FuncResolve Object []))) (Val #())) (Var "$a0")))
+  (App (App (App (App (Val (GoInstruction (FuncResolve Respond []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty) go!"Serving"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.Health.ty)))) (Var "health"))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType _root_.Perennial.github_com.iasakura.wandler.ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (Val #(W64 503))
+  (Let "$a2" (Val #(go!"try again"))
+  (App (App (App (App (Val (GoInstruction (FuncResolve RespondError []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))
+  (App (Val doExecute)
+  (Val #())))))))
+  (Val #()))))
 
 /-- formatInt writes n in decimal.
 
@@ -3843,6 +3879,7 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   Body_unfold : FuncUnfold Body [] Body.impl
   Respond_unfold : FuncUnfold Respond [] Respond.impl
   RespondError_unfold : FuncUnfold RespondError [] RespondError.impl
+  RespondHealth_unfold : FuncUnfold RespondHealth [] RespondHealth.impl
   formatInt_unfold : FuncUnfold formatInt [] formatInt.impl
   formatUint_unfold : FuncUnfold formatUint [] formatUint.impl
   parseInt_unfold : FuncUnfold parseInt [] parseInt.impl
@@ -3894,6 +3931,7 @@ attribute [instance] Assumptions.Value_instance
   Assumptions.Body_unfold
   Assumptions.Respond_unfold
   Assumptions.RespondError_unfold
+  Assumptions.RespondHealth_unfold
   Assumptions.formatInt_unfold
   Assumptions.formatUint_unfold
   Assumptions.parseInt_unfold
