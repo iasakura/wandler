@@ -13,6 +13,7 @@ the database and the machines hold is in [operations.md](operations.md).
 * [Functions that the models say nothing of](#functions-that-the-models-say-nothing-of)
 * [The functions of each main.go](#the-functions-of-each-maingo)
 * [What a reader may expect, and no theorem says](#what-a-reader-may-expect-and-no-theorem-says)
+* [What to read for one theorem](#what-to-read-for-one-theorem)
 
 To see which functions of a package are trusted, read `trusted` in its file `Wandler/Code/…/NAME.toml`. Their models
 are in `Wandler/TrustedCode/…/NAME.lean`. The other functions of Wandler that the programs call are translated by goose.
@@ -137,3 +138,23 @@ execution, so they hold of a process that ends in `fail`, `Fail` or `halt`.
   theorems holds of such messages, and not that the model allows them together (`Wandler/Examples/RelayExample.lean`).
   That an execution of the program has such a history, which
   is the first hypothesis of these theorems, is shown by the tests only, which run the programs.
+
+## What to read for one theorem
+
+Lean checks that a theorem follows from its hypotheses. A person has to check that the theorem says what the
+application should do. For that, one has to read its statement, and each definition that the statement uses. This
+command lists them, with their files and lines:
+
+```
+lake env lean --run Tools/Reading.lean Wandler.Rooms.no_double_booking
+```
+
+It takes several theorems too. For the theorems about clients in the files `Wandler/Examples/…Guarantees.lean` of one
+application, the list has about 1,900 to 2,500 lines, and 4,100 for the shop. All of Wandler is about 150,000 lines
+without the translated Go code. Most of the list is the same for every application: the grammar of HTTP messages (`Wandler/Http`), JSON
+(`Wandler/Json`), and the models of the network and of the database (`Wandler/Net`, `Wandler/Kv`,
+`Wandler/TrustedCode`). Only 100 to 500 lines, and 1,200 for the shop, are about the application itself
+(`Wandler/Examples`, `Wandler/App`).
+
+The list does not have the definitions of Perennial, Iris and Lean, notations, and the lines of the translated Go code,
+which it only counts. CI translates the Go code again and compares, so one can read the Go code instead.
