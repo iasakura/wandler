@@ -56,3 +56,25 @@ func TestBodyAndRespond(t *testing.T) {
 		}
 	}
 }
+
+func TestRespondError(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go wandler.Serve(tcp.AddListener(l), wandler.HandlerFunc(func(w *wandler.ResponseWriter, r *wandler.Request) {
+		json.RespondError(w, 404, `no "x"`)
+	}), wandler.Config{})
+	resp, err := http.Get("http://" + l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	got, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != 404 || string(got) != `{"error":"no \"x\""}` {
+		t.Errorf("RespondError gives %d %q, %v", resp.StatusCode, got, err)
+	}
+	if kind := resp.Header.Get("Content-Type"); kind != "application/json" {
+		t.Errorf("RespondError says that the body is %q", kind)
+	}
+}

@@ -18,6 +18,7 @@ public import Wandler.Examples.DocsProof
 public import Wandler.Examples.ShopTransactions
 public import Wandler.Proof.Clock
 public import Wandler.Proof.Health
+public import Wandler.Proof.Input
 public import Wandler.Proof.Json.Value
 public import Wandler.Proof.Number
 public import Wandler.Proof.Observe

@@ -23,6 +23,7 @@ This file is the whole model, and has no proofs. What clients can rely on is sta
 module
 
 public import Wandler.App.Routes
+public import Wandler.Http.Input
 public import Wandler.Http.Request
 public import Wandler.Json.Http
 
@@ -82,13 +83,7 @@ def entries (done : Done) (name : AccountName) : List Entry :=
     fun (transfer, number) => ⟨number, transfer⟩
 
 /-- Some entries of an account: the first `limit` of those after the entry with the number `after`. -/
-structure Page where
-  after : Nat
-  limit : Nat
-
-/-- What is on the page, of the entries `all` of an account. -/
-def Page.of (page : Page) (all : List Entry) : List Entry :=
-  (all.filter fun entry => page.after < entry.number).take page.limit
+abbrev Page : Type := Wandler.Page Nat
 
 /-! ## The actions -/
 
@@ -145,7 +140,7 @@ inductive Step (accounts : Accounts) (done : Done) :
   /-- The balance and the entries are those of one moment. -/
   | entries {name : AccountName} {page : Page} {has : Int} :
       balance accounts done name = some has →
-      Step accounts done (.entries name page) (.entries has (page.of (entries done name))) done
+      Step accounts done (.entries name page) (.entries has (page.of Entry.number (entries done name))) done
   | entriesMissing {name : AccountName} {page : Page} :
       balance accounts done name = none → Step accounts done (.entries name page) .missing done
   | total : Step accounts done .total (.total (total accounts done)) done
@@ -173,10 +168,6 @@ def entriesJson (has : Int) (listed : List Entry) : Json :=
 /-- `{"total": …}` -/
 def totalJson (sum : Int) : Json := .object [(ascii "total", .int sum)]
 
-/-- `{"error": message}` -/
-def errorResponse (status : Nat) (message : Bytes) : Response :=
-  .json status (.object [(ascii "error", .string message)])
-
 def Result.response : Result → Response
   | .done transfer => .json 200 transfer.toJson
   | .conflict => errorResponse 409 (ascii "another transfer has this ID")
@@ -196,16 +187,9 @@ def badPage : Response :=
 
 /-! ## What a request does -/
 
-/-- 1 to 64 letters, digits, `-` and `_`: the ID of a transfer, or the name of an account. -/
-def IsName (name : Bytes) : Prop :=
-  1 ≤ name.length ∧ name.length ≤ 64 ∧
-    ∀ byte ∈ name, Byte.isAlpha byte ∨ Byte.isDigit byte ∨ byte ∈ ascii "-_"
-
-instance (name : Bytes) : Decidable (IsName name) := by unfold IsName; infer_instance
-
 /-- The transfer with this ID that the body of the request describes: a JSON object with two different
-names as `from` and `to`, and as `amount` an integer from 1 on that fits into 64 bits. Other members do
-not matter. -/
+names (`IsName`) as `from` and `to`, and as `amount` an integer from 1 on that fits into 64 bits. Other
+members do not matter. -/
 def transferOf? (id : TransferId) (request : Request) : Option Transfer := do
   let json ← request.json
   let source ← (json.get (ascii "from")).string?
@@ -215,21 +199,9 @@ def transferOf? (id : TransferId) (request : Request) : Option Transfer := do
     some ⟨id, source, target, amount.toNat⟩
   else none
 
-/-- The value of the parameter `name`, a number up to `max`, or `otherwise` if the client has not sent
-it. A parameter that was sent twice has no value. -/
-def numberOf (params : List Param) (name : Bytes) (otherwise max : Nat) : Option Nat :=
-  match Param.values params name with
-  | [] => some otherwise
-  | [digits] => (Bytes.toNat? digits).filter (· ≤ max)
-  | _ => none
-
 /-- What `?after=N&limit=M` asks for, if it asks for a page. Without `after` the page begins with the first
 entry. `limit` is a number from 1 to 1000, and 100 if it was not sent. -/
-def pageOf (request : Request) : Option Page := do
-  let params ← request.query
-  let after ← numberOf params (ascii "after") 0 (10 ^ 16)
-  let limit ← numberOf params (ascii "limit") 100 1000
-  if 1 ≤ limit then some ⟨after, limit⟩ else none
+def pageOf (request : Request) : Option Page := request.page (10 ^ 16)
 
 /-- Act once, and answer with the result. -/
 abbrev act (action : Action) : Procedure Action Result :=

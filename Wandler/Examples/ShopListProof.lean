@@ -1,6 +1,6 @@
 /-
 The list of orders in examples/shop/shop.go follows the model of `Wandler/Examples/Shop.lean`: the
-query of `GET /orders` (`wp_pageOf`), the view with its answer (`wp_list`), and the lines of the
+query of `GET /orders` (`pageOf_eq`), the view with its answer (`wp_list`), and the lines of the
 answer (`wp_orderLines`). What the two tables that it reads say together is in
 `Wandler/Examples/ShopPages.lean`.
 -/
@@ -8,6 +8,7 @@ module
 
 public import Wandler.Examples.ShopPages
 public import Wandler.Examples.ShopProof
+public import Wandler.Proof.Input
 public import Wandler.Proof.Url
 public import Wandler.Service.JobsView
 
@@ -21,41 +22,36 @@ namespace Wandler.Shop
 
 open Perennial
 
-/-- What `ParseUint` says of a limit is what `pageOf` says of it. -/
-theorem limit_of_parsed {digits : GoString} {number : w64} {ok : Bool}
-    (parsed : if ok then digits ≠ [] ∧ digits.all Byte.isDigit = true ∧
-        uint.nat number = decimalOf digits ∧ uint.nat number ≤ uint.nat (W64 1000)
-      else digits = [] ∨ digits.all Byte.isDigit = false ∨
-        uint.nat (W64 1000) < decimalOf digits) (after : OrderKey) :
-    (Bytes.toNat? digits).bind (fun limit =>
-      if 1 ≤ limit ∧ limit ≤ 1000 then some (⟨after, limit⟩ : Page) else none) =
-        if ok = true ∧ number ≠ W64 0 then some ⟨after, uint.nat number⟩ else none := by
-  have limit : uint.nat (W64 1000) = 1000 := by decide
-  rw [limit] at parsed
-  unfold Bytes.toNat?
-  cases ok with
-  | true =>
-    obtain ⟨nonempty, isNumber, same, small⟩ := parsed
-    rw [ite_eq_left ⟨nonempty, isNumber⟩, Option.bind_some]
-    change (if 1 ≤ decimalOf digits ∧ decimalOf digits ≤ 1000 then
-      some (⟨after, decimalOf digits⟩ : Page) else none) = _
-    rw [← same]
-    by_cases isZero : number = W64 0
-    · subst isZero
-      rw [ite_eq_right (by decide), ite_eq_right (by simp)]
-    · have positive : 1 ≤ uint.nat number := by
-        refine Nat.one_le_iff_ne_zero.2 fun zero => isZero ?_
-        word
-      rw [ite_eq_left ⟨positive, small⟩, ite_eq_left ⟨rfl, isZero⟩]
-  | false =>
-    simp only [Bool.false_eq_true, false_and, ↓reduceIte]
-    rcases parsed with none | notDigits | over
-    · rw [ite_eq_right fun h => h.1 none]; rfl
-    · rw [ite_eq_right fun h => by rw [notDigits] at h; exact Bool.false_ne_true h.2]; rfl
-    · split
-      · rw [Option.bind_some]
-        exact ite_eq_right fun h => absurd h.2 (Nat.not_le.2 over)
-      · rfl
+/-- `pageOf` is `Request.textPage` of the library. -/
+theorem pageOf_eq (request : Request) :
+    pageOf request = request.textPage.map fun page => ⟨page.after, page.limit⟩ := by
+  have isLimit (params : List Param) :
+      ((valueOf params (ascii "limit") (ascii "100")).bind Bytes.toNat?).filter
+        (fun limit => 1 ≤ limit ∧ limit ≤ 1000) = limitOf params := by
+    unfold limitOf numberOf valueOf
+    rcases Param.values params (ascii "limit") with _ | ⟨digits, _ | _⟩
+    · rfl
+    · simp only [Option.bind_some, Option.filter_filter, Bool.decide_and, Bool.and_comm]
+    · rfl
+  unfold pageOf Request.textPage
+  cases request.query with
+  | none => rfl
+  | some params =>
+  simp only [Option.bind_eq_bind, Option.bind_some, ← isLimit]
+  change (valueOf params (ascii "after") []).bind _ = Option.map _ ((valueOf params (ascii "after") []).bind _)
+  cases valueOf params (ascii "after") [] with
+  | none => rfl
+  | some after =>
+  simp only [Option.bind_some]
+  cases valueOf params (ascii "limit") (ascii "100") with
+  | none => rfl
+  | some digits =>
+  simp only [Option.bind_some]
+  cases Bytes.toNat? digits with
+  | none => rfl
+  | some limit =>
+  simp only [Option.bind_some, Option.filter_some]
+  by_cases fits : 1 ≤ limit ∧ limit ≤ 1000 <;> simp [fits]
 
 theorem text_of_orderState {text : Bytes} {orderState : OrderState}
     (isState : orderStateOf text = some orderState) : text = orderState.text := by
@@ -67,26 +63,6 @@ theorem text_of_orderState {text : Bytes} {orderState : OrderState}
     rw [orderStateOf_of_ne (other .placed) (other (.settled .paid)) (other (.settled .declined))]
       at isState
     cases isState
-
-theorem valueOf_eq (params : List Param) (name otherwise : Bytes) :
-    valueOf params name otherwise =
-      if 1 < (Param.values params name).length then none
-      else if (Param.values params name).length = 0 then some otherwise
-      else some ((Param.values params name).headD []) := by
-  unfold valueOf
-  cases Param.values params name with
-  | nil => rfl
-  | cons value values => cases values <;> simp
-
-/-- A parameter that was not sent is read as empty. -/
-theorem valueOf_empty (params : List Param) (name : Bytes) :
-    valueOf params name [] =
-      if 1 < (Param.values params name).length then none
-      else some ((Param.values params name).headD []) := by
-  unfold valueOf
-  cases Param.values params name with
-  | nil => rfl
-  | cons value values => cases values <;> simp
 
 end Wandler.Shop
 
@@ -105,95 +81,6 @@ variable {GF : BundledGFunctors} [hG : HeapGS .hasLC GF]
 variable [sem : go.Semantics]
 variable [package_sem : github_com.iasakura.wandler.examples.shop.Assumptions]
 variable (settings : Shop.Settings) (provider : Shop.Provider) (initial : Shop.State) (names : JobNames)
-
-/-- `pageOf` reads the query of the request as the model does. -/
-theorem wp_pageOf (r : Loc) (request : Wandler.Request) :
-    {{ (ownRequest r request : IProp GF) }}
-      (App (Val (@! pageOf)) (Val #r))
-    {{ (after : GoString) (limit : w64) (isPage : Bool),
-        RET (PairV (PairV #after #limit) #isPage); ownRequest r request ∗
-        ⌜Shop.pageOf request = if isPage then some ⟨after, uint.nat limit⟩ else none⌝ }} := by
-  wp_start as Hr
-  wp_auto
-  wp_apply wp_Request_Query $$ [$Hr] as %sl %isQuery ⟨Hr, Hquery⟩
-  unfold Shop.pageOf
-  cases isQuery with
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte]
-    icases Hquery with %noQuery
-    wp_auto
-    iapply HΦ $$ %_ %_ %false
-    iframe
-    ipureintro; rw [noQuery]; rfl
-  | true =>
-  simp only [↓reduceIte]
-  icases Hquery with ⟨%params, %isQuery, Hparams⟩
-  rw [isQuery]
-  simp only [Option.bind_eq_bind, Option.bind_some, Shop.valueOf_empty,
-    Shop.valueOf_eq params (ascii "limit")]
-  wp_auto
-  wp_apply wandler.wp_Lookup $$ [$Hparams] as ⟨Hparams, %few⟩
-  wp_apply wandler.wp_Lookup $$ [$Hparams] as -
-  rw [show (go!"after" : GoString) = ascii "after" from rfl,
-    show (go!"limit" : GoString) = ascii "limit" from rfl]
-  have fewAfters : (Param.values params (ascii "after")).length ≤ params.length := by
-    unfold Param.values; rw [List.length_map]; exact List.length_filter_le _ _
-  have fewLimits : (Param.values params (ascii "limit")).length ≤ params.length := by
-    unfold Param.values; rw [List.length_map]; exact List.length_filter_le _ _
-  generalize (Param.values params (ascii "after")).headD [] = after
-  generalize (Param.values params (ascii "limit")).headD [] = digits
-  generalize (Param.values params (ascii "after")).length = afters at fewAfters ⊢
-  generalize (Param.values params (ascii "limit")).length = limits at fewLimits ⊢
-  wp_if_destruct
-  · have twice : 1 < afters := by word
-    iapply HΦ $$ %_ %_ %false
-    iframe
-    ipureintro; rw [ite_eq_left twice]; rfl
-  have afterOnce : ¬ 1 < afters := fun h => Hif (by word)
-  rw [ite_eq_right afterOnce, Option.bind_some]
-  clear Hif
-  wp_if_destruct
-  · have twice : 1 < limits := by word
-    iapply HΦ $$ %_ %_ %false
-    iframe
-    ipureintro; rw [ite_eq_left twice]; rfl
-  have limitOnce : ¬ 1 < limits := fun h => Hif (by word)
-  rw [ite_eq_right limitOnce]
-  clear Hif
-  wp_join iprop(∃ sent : GoString, "digits" ∷ digits_ptr ↦ sent ∗
-      "%isSent" ∷ ⌜(if limits = 0 then some (ascii "100") else some digits) = some sent⌝)
-    with [digits] as HJ
-  · have none : limits = 0 := by word
-    iexists _
-    iframe
-    ipureintro; rw [ite_eq_left none]; rfl
-  · iexists _
-    iframe
-    ipureintro; exact ite_eq_right fun none => Hif (by rw [none]; rfl)
-  iNamed HJ
-  rw [isSent, Option.bind_some]
-  wp_auto
-  wp_apply wp_ParseUint as %limit %isNumber %parsed
-  rw [Shop.limit_of_parsed parsed]
-  cases isNumber with
-  | false =>
-    wp_auto
-    iapply HΦ $$ %_ %_ %false
-    iframe
-    ipureintro; simp
-  | true =>
-  wp_auto
-  by_cases isZero : limit = W64 0
-  · rw [decide_true_of isZero]
-    wp_auto
-    iapply HΦ $$ %_ %_ %false
-    iframe
-    ipureintro; simp [isZero]
-  · rw [decide_false_of isZero]
-    wp_auto
-    iapply HΦ $$ %_ %_ %true
-    iframe
-    ipureintro; exact ite_eq_left ⟨rfl, isZero⟩
 
 /-- What `orderLines` makes of a page of the amounts and the same page of the states: the body of
 the answer that the model gives, or false if they do not fit together. -/

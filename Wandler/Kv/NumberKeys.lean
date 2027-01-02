@@ -2,7 +2,7 @@
 Numbers as keys of a table. A database lists keys in the order of their bytes, and `10` comes before
 `9`. Of decimal numbers with equally many digits, the order of the bytes is that of the numbers
 (`Bytes.ofNat_lt_ofNat`). So a program that lists by number may add a power of ten to all its numbers:
-see `Wandler/Examples/LedgerStores.lean`.
+`numberKey` is the key of a number up to `10 ^ 16`.
 -/
 module
 
@@ -86,5 +86,20 @@ theorem Bytes.ofNat_lt_ofNat {n m : Nat} (same : (Bytes.ofNat n).length = (Bytes
   · have := forward same.symm after; omega
   · have := Bytes.ofNat_injective (List.le_antisymm (List.not_lt.1 after) (List.not_lt.1 before))
     omega
+
+/-- The key of a number: the digits of `10 ^ 16 + number`. Up to the number `10 ^ 16` all keys have 17 digits, so they are
+in the order of the numbers (`numberKey_lt`). -/
+def numberKey (number : Nat) : Bytes := Bytes.ofNat (10 ^ 16 + number)
+
+theorem numberKey_injective {n m : Nat} (same : numberKey n = numberKey m) : n = m := by
+  have := Bytes.ofNat_injective same; omega
+
+theorem numberKey_lt {n m : Nat} (hn : n ≤ 10 ^ 16) (hm : m ≤ 10 ^ 16) :
+    numberKey n < numberKey m ↔ n < m := by
+  have length {n : Nat} (hn : n ≤ 10 ^ 16) : (Bytes.ofNat (10 ^ 16 + n)).length = 17 :=
+    ofNat_length (k := 16) (by omega) (by omega) (by omega)
+  unfold numberKey
+  rw [Bytes.ofNat_lt_ofNat (by rw [length hn, length hm])]
+  omega
 
 end Wandler

@@ -438,6 +438,17 @@ func TestEncode(t *testing.T) {
 	}
 }
 
+func TestArrayOf(t *testing.T) {
+	names := []string{"a", "b", "c"}
+	array := ArrayOf(uint64(len(names)), func(i uint64) Value { return String(names[i]) })
+	if text := array.Encode(); text != `["a","b","c"]` {
+		t.Errorf("ArrayOf of three names is %s", text)
+	}
+	if text := ArrayOf(0, func(uint64) Value { panic("no element") }).Encode(); text != `[]` {
+		t.Errorf("ArrayOf of no elements is %s", text)
+	}
+}
+
 func TestAsInt(t *testing.T) {
 	for _, n := range []int64{0, 1, -1, 9, 10, -10, 1 << 53, math.MaxInt64, math.MinInt64} {
 		if got, ok := Int(n).AsInt(); !ok || got != n {

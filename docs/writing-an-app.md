@@ -113,6 +113,20 @@ two things:
 Make a request that changes something repeatable. The client of the ledger chooses the ID of a transfer, so it may send a
 `PUT` again after a crash.
 
+Do not write again what the library has with a theorem:
+
+| Function | What it does | In the model | Rule |
+|---|---|---|---|
+| `input.IsName(s)` | 1 to 64 letters, digits, `-` and `_` | `IsName` | `input.wp_IsName` |
+| `input.Page(r, most)` | `?after=N&limit=M`, for a list whose items have numbers up to `most` | `Request.page` | `input.wp_Page` |
+| `input.TextPage(r)` | `?after=KEY&limit=M`, for a list whose items have texts as keys | `Request.textPage` | `input.wp_TextPage` |
+| `input.Number`, `input.Text` | one parameter of a query | `numberOf`, `textOf` | `input.wp_Number`, `input.wp_Text` |
+| `json.ArrayOf(n, func(i uint64) json.Value { … })` | the JSON of a list, without a loop | `.array (list.map toJson)` | `json.wp_ArrayOf` |
+| `json.RespondError(w, status, message)` | `{"error": message}` | `errorResponse` | `json.wp_RespondError` |
+
+The definitions for the model are in `Wandler/Http/Input.lean` and `Wandler/Json/Http.lean`. What is on a page of a list is
+`page.of key list`.
+
 These habits make the proof short. The first one is needed: no rule in the library fits the other form.
 
 | Write | Not | Why |
@@ -236,21 +250,57 @@ Try the theorems early. If one is false, the model or the sentence is wrong, and
 
 ## Step 6: say what the database holds
 
-`LedgerStores.lean` has two structures:
+`Wandler/Kv/Tables.lean` is made for this step. Name the tables, and give the rows of each as a function of the state
+(`LedgerStores.lean`):
 
-* `Stores accounts store done`: the database `store` holds the state `done`. It has one field for each table, with an equation or
-  an "if and only if" for every key, and also the limits that the code needs, such as `fits : allMoney accounts < 2 ^ 63`.
+```lean
+inductive Table where
+  | accounts
+  | transfers
+  | entries (name : AccountName)
+
+def Table.name : Table → Bytes
+  | .accounts => ascii "accounts"
+  | .transfers => ascii "transfers"
+  | .entries name => ascii "entries/" ++ name
+
+def rows (accounts : Accounts) (done : Done) : Table → List KvRow
+  | .accounts => …
+  | .transfers => done.map fun transfer => (transfer.id, transfer.row)
+  | .entries name => (entries done name).map fun entry => (entryKey entry.number, entry.transfer.row)
+```
+
+A row is a pair of a key and a value, and the order of the rows does not matter. Then there are two structures:
+
+* `Stores accounts store done`: the database `store` holds the state `done`. Its field `holds : store.Holds Table.name (rows
+  accounts done)` says that the tables have these rows and no others. The other fields are `Sound`, and the limits that the code
+  needs, such as `fits : allMoney accounts < 2 ^ 63`.
 * `Opens accounts store`: what you ask of the database before the first start. It implies `Stores` for the first state
   (`Opens.stores`). Give an example of such a database (`opens_example`). If there were none, the theorems would say nothing.
 
 Then prove, still without Go:
 
-* what a row that is there says, and what follows if there is none (`Stores.account_some`, `Stores.account_none`);
-* what a page of a table is (`Stores.page`, from `Wandler/Kv/Pages.lean`). If the keys are numbers, use `Bytes.ofNat_lt_ofNat` in
-  `Wandler/Kv/NumberKeys.lean`. If the model has the rows as a sorted list, `KvStore.IsPage.of_sorted` in
-  `Wandler/Kv/SortedPages.lean` says that the page is the one of the model;
-* that the writes of each transaction lead to the next state (`Stores.transfer_done`);
+* what a row that is there says, and what follows if there is none (`Stores.account_some`, `Stores.account_none`, from
+  `KvStore.Holds.none` and `KvStore.Holds.isSome`);
+* what a page of a table is (`Stores.page`). If the keys are `numberKey` of numbers (`Wandler/Kv/NumberKeys.lean`), and the model
+  has the rows in the order of the numbers, this is `KvStore.Holds.page`. `KvStore.Holds.whole` is for a page that has all rows;
+* that the writes of each transaction lead to the next state (`Stores.transfer_done`, and `Stores.booked` and `Stores.cancel` in
+  `BookingStores.lean`);
 * for the actions that only read, which result the model gives in a state (`look`), and that this is a step (`step_look`).
+
+The proof about the writes always begins like this, where `doBook` is what the transaction makes of the database:
+
+```lean
+  refine ⟨stores.sound.book valid new free, fun table key value => ?_⟩
+  have was := stores.holds table key value
+  unfold doBook
+  simp only [KvStore.lookup_put Table.name_injective]
+  cases table <;> simp only [reduceCtorEq, false_and, ite_false, Table.bookings.injEq, …]
+```
+
+Now there is one goal for each table, which has only the writes to this table. If there is none, and the rows are the same, the
+goal is `was`. If there is one, use `KvStore.added` for a new key, `KvStore.changed` for any key, and `KvStore.removed` for a
+`Delete`. They ask which rows the table has in the next state, which is a fact about the model.
 
 ## Step 7: prove the handlers
 
@@ -277,7 +327,9 @@ Most proofs are only this. Write them from the top, with `sorry` at the end, and
 | `rows[i]`, `rows[i].Key`, `rows[i].Value` | `kv.wp_rows_index`, `kv.wp_rows_key`, `kv.wp_rows_value`; for other slices `wp_load_slice_index` |
 | `append(s, x)`, `[]T{x, y}` | `wp_slice_append`, `wp_slice_literal` |
 | `json.Int`, `json.String`, `json.Array`, `json.Object` | `json.wp_Int` and so on, with `json.areMembers_cons` for the members |
-| `json.Body(r)`, `json.Respond(w, …)` | `json.wp_Body`, `json.wp_Respond` |
+| `json.ArrayOf(n, func(i uint64) json.Value { … })` | `json.wp_ArrayOf _ _ elements R`, where `R` has all that the function reads, also the variables `x_ptr ↦ x` around it. Its proof begins with ``rw [← recv_eq_func_mk BAnon (BNamed "i")]`` and `wp_call` |
+| `json.Body(r)`, `json.Respond(w, …)`, `json.RespondError(w, …)` | `json.wp_Body`, `json.wp_Respond`, `json.wp_RespondError` |
+| `input.IsName(s)`, `input.Page(r, most)` | `input.wp_IsName`, `input.wp_Page` |
 | `wandler.Lookup`, `r.Query()` | `wandler.wp_Lookup`, `wp_Request_Query` |
 | `wandler.Cut`, `FormatUint`, `ParseUint` | `wp_Cut`, `wp_FormatUint`, `wp_ParseUint` |
 | `kv.BeginView()` | `StoredApp.wp_BeginView`: the action of the request is taken here |
@@ -409,6 +461,8 @@ several processes is in [operations.md](operations.md).
 | `failed to unify` after you stored a struct or a string | fold it back: `rw [show … = … from rfl]` |
 | `Invalid pattern: Not enough arguments` | a variable in a pattern has the name of a definition |
 | `failed to synthesize FuncUnfold f …` | the Go function has the name of something in Lean, and is `f'` in the translation, such as `list'` |
+| `wp_call: could not find a function call expression at the head` | the function is a `func` in a call. First ``rw [← recv_eq_func_mk BAnon (BNamed "i")]``, with the name of its parameter |
+| `failed to synthesize IsPkgInit … pkg_id.….input` | import the proofs of the package, here `Wandler.Proof.Input` |
 | `The environment does not contain List.wp_…` | a variable has the name of the package, such as `secret`. Rename it |
 | `unexpected token '#time'` | `#` and the name of a variable are a command of Lean. Rename the variable in the theorem |
 | `decide` or `rfl` fails for `Bytes.ofNat 100` | `simp only [ofNat_literal]` (`Wandler/Proof/Digits.lean`), then `decide` |
@@ -416,23 +470,25 @@ several processes is in [operations.md](operations.md).
 
 ## How much work it is
 
-Counted in lines. The column "ledger, before" is its first version, which was written before the library had `StoredApp`,
-`RouteTable`, `GotPages` and the commands for the packages. The bookings were written with this document, by somebody who had
-not seen Wandler before, in the order of the steps:
+Counted in lines. The ledger was first written before the library had anything for an application with a database (column 1).
+Then came `StoredApp`, `RouteTable`, `GotPages` and the commands for the packages (column 2), and then package `input`,
+`json.ArrayOf`, `json.RespondError` and `Wandler/Kv/Tables.lean` (column 3). The bookings were written with this document, by
+somebody who had not seen Wandler before, in the order of the steps, when the library was as in column 2 (column 4). Column 5 has
+them with the library as it is now.
 
-| Part | Ledger, before | Ledger | Bookings |
-|---|---|---|---|
-| Go: handlers, tests, program | 422, 293, 138 | 413, 293, 138 | 392, 337, 136 |
-| the model, without proofs | 271 | 271 | 280 |
-| theorems for clients, with their explanations (`…Guarantees.lean`) | 168 | 165 | 167 |
-| proofs about the model (`…Facts.lean`, `…History.lean`) | 937 | 882 | 995 |
-| proofs about the database (`…Stores.lean`) | 486 | 419 | 373 |
-| proofs about the handlers (`…RowsProof.lean`, `…Proof.lean`) | 1864 | 1550 | 1436 |
-| `main` and the executions (`…Server.lean`) | 333 | 150 | 150 |
-| all of Lean | 4059 | 3437 | 3401 |
+| Part | 1. Ledger | 2. Ledger | 3. Ledger | 4. Bookings | 5. Bookings |
+|---|---|---|---|---|---|
+| Go: handlers, tests, program | 422, 293, 138 | 413, 293, 138 | 363, 293, 138 | 392, 337, 136 | 344, 337, 136 |
+| the model, without proofs | 271 | 271 | 243 | 280 | 249 |
+| theorems for clients, with their explanations (`…Guarantees.lean`) | 168 | 165 | 167 | 167 | 163 |
+| proofs about the model (`…Facts.lean`, `…History.lean`) | 937 | 882 | 876 | 995 | 970 |
+| proofs about the database (`…Stores.lean`) | 486 | 419 | 346 | 373 | 305 |
+| proofs about the handlers (`…RowsProof.lean`, `…Proof.lean`) | 1864 | 1550 | 1242 | 1436 | 1140 |
+| `main` and the executions (`…Server.lean`) | 333 | 150 | 150 | 150 | 150 |
+| all of Lean | 4059 | 3437 | 3024 | 3401 | 2977 |
 
 The bookings needed 364 more lines that were not there, and that are now in the library: `Wandler/App/Before.lean`,
-`Wandler/Json/Strings.lean` and `Wandler/Kv/SortedPages.lean`. About 400 of the 626 lines of `BookingRowsProof.lean` are those of the
-ledger with other names: `isName`, `numberOf`, `pageOf` and the loop that makes the JSON of a list.
+`Wandler/Json/Strings.lean` and `Wandler/Kv/SortedPages.lean`.
 
-Of `LedgerServer.lean` and `wp_New` only the names are those of the ledger.
+What is still the same in both applications, with other names, is most of `…Server.lean`, `wp_New`, and the proofs for the JSON of
+one object, which have about 20 lines each.
