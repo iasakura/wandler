@@ -1013,9 +1013,10 @@ class Upload.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoS
   get_stream : ∀ (x : Upload), go.IsGoStepPureDetTagged under (StructFieldGet Upload.underlying go!"stream") #x (Val #(x.stream'))
   set_stream : ∀ (x : Upload) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet Upload.underlying go!"stream") (PairV #x #y) (Val #(({ x with stream' := y } : Upload)))
   method_set : go.MethodSetIs Upload.ty []
-  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Upload.ty) [(go!"Read", (some (go.signature.Signature [] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.drop", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.receive", (some (go.signature.Signature [] false [go.string, go.bool])))]
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType Upload.ty) [(go!"Read", (some (go.signature.Signature [] false [go.string, go.bool]))), (go!"github.com/iasakura/wandler.drop", (some (go.signature.Signature [] false [go.uint64]))), (go!"github.com/iasakura/wandler.readAll", (some (go.signature.Signature [go.uint64] false [go.string, go.bool, go.bool]))), (go!"github.com/iasakura/wandler.receive", (some (go.signature.Signature [] false [go.string, go.bool])))]
   ptr_Read_unfold : MethodUnfold (go.GoType.PointerType Upload.ty) go!"Read" Upload.Read.impl
   ptr_drop_unfold : MethodUnfold (go.GoType.PointerType Upload.ty) go!"drop" Upload.drop.impl
+  ptr_readAll_unfold : MethodUnfold (go.GoType.PointerType Upload.ty) go!"readAll" Upload.readAll.impl
   ptr_receive_unfold : MethodUnfold (go.GoType.PointerType Upload.ty) go!"receive" Upload.receive.impl
 
 attribute [instance] Upload.TypeAssumptions.type_repr
@@ -1040,7 +1041,60 @@ attribute [instance] Upload.TypeAssumptions.type_repr
   Upload.TypeAssumptions.ptr_method_set
   Upload.TypeAssumptions.ptr_Read_unfold
   Upload.TypeAssumptions.ptr_drop_unfold
+  Upload.TypeAssumptions.ptr_readAll_unfold
   Upload.TypeAssumptions.ptr_receive_unfold
+
+class UploadMux.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying UploadMux.underlying UploadMux
+  underlying : go.UnderlyingDirectedEq UploadMux.ty UploadMux.underlying
+  get_mux : ∀ (x : UploadMux), go.IsGoStepPureDetTagged under (StructFieldGet UploadMux.underlying go!"mux") #x (Val #(x.mux'))
+  set_mux : ∀ (x : UploadMux) (y : Loc), go.IsGoStepPureDetTagged under (StructFieldSet UploadMux.underlying go!"mux") (PairV #x #y) (Val #(({ x with mux' := y } : UploadMux)))
+  get_uploads : ∀ (x : UploadMux), go.IsGoStepPureDetTagged under (StructFieldGet UploadMux.underlying go!"uploads") #x (Val #(x.uploads'))
+  set_uploads : ∀ (x : UploadMux) (y : GoSlice), go.IsGoStepPureDetTagged under (StructFieldSet UploadMux.underlying go!"uploads") (PairV #x #y) (Val #(({ x with uploads' := y } : UploadMux)))
+  get_maxBody : ∀ (x : UploadMux), go.IsGoStepPureDetTagged under (StructFieldGet UploadMux.underlying go!"maxBody") #x (Val #(x.maxBody'))
+  set_maxBody : ∀ (x : UploadMux) (y : w64), go.IsGoStepPureDetTagged under (StructFieldSet UploadMux.underlying go!"maxBody") (PairV #x #y) (Val #(({ x with maxBody' := y } : UploadMux)))
+  method_set : go.MethodSetIs UploadMux.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType UploadMux.ty) [(go!"Handle", (some (go.signature.Signature [go.string, go.string, (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.SliceType Param.ty)] false []))] false []))), (go!"HandleUpload", (some (go.signature.Signature [go.string, go.string, (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.SliceType Param.ty), (go.GoType.PointerType Upload.ty)] false []))] false []))), (go!"ServeUpload", (some (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.PointerType Upload.ty)] false [])))]
+  ptr_Handle_unfold : MethodUnfold (go.GoType.PointerType UploadMux.ty) go!"Handle" UploadMux.Handle.impl
+  ptr_HandleUpload_unfold : MethodUnfold (go.GoType.PointerType UploadMux.ty) go!"HandleUpload" UploadMux.HandleUpload.impl
+  ptr_ServeUpload_unfold : MethodUnfold (go.GoType.PointerType UploadMux.ty) go!"ServeUpload" UploadMux.ServeUpload.impl
+
+attribute [instance] UploadMux.TypeAssumptions.type_repr
+  UploadMux.TypeAssumptions.underlying
+  UploadMux.TypeAssumptions.get_mux
+  UploadMux.TypeAssumptions.set_mux
+  UploadMux.TypeAssumptions.get_uploads
+  UploadMux.TypeAssumptions.set_uploads
+  UploadMux.TypeAssumptions.get_maxBody
+  UploadMux.TypeAssumptions.set_maxBody
+  UploadMux.TypeAssumptions.method_set
+  UploadMux.TypeAssumptions.ptr_method_set
+  UploadMux.TypeAssumptions.ptr_Handle_unfold
+  UploadMux.TypeAssumptions.ptr_HandleUpload_unfold
+  UploadMux.TypeAssumptions.ptr_ServeUpload_unfold
+
+class uploadRoute.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
+  type_repr : go.TypeReprUnderlying uploadRoute.underlying uploadRoute
+  underlying : go.UnderlyingDirectedEq uploadRoute.ty uploadRoute.underlying
+  get_method : ∀ (x : uploadRoute), go.IsGoStepPureDetTagged under (StructFieldGet uploadRoute.underlying go!"method") #x (Val #(x.method'))
+  set_method : ∀ (x : uploadRoute) (y : GoString), go.IsGoStepPureDetTagged under (StructFieldSet uploadRoute.underlying go!"method") (PairV #x #y) (Val #(({ x with method' := y } : uploadRoute)))
+  get_pattern : ∀ (x : uploadRoute), go.IsGoStepPureDetTagged under (StructFieldGet uploadRoute.underlying go!"pattern") #x (Val #(x.pattern'))
+  set_pattern : ∀ (x : uploadRoute) (y : GoSlice), go.IsGoStepPureDetTagged under (StructFieldSet uploadRoute.underlying go!"pattern") (PairV #x #y) (Val #(({ x with pattern' := y } : uploadRoute)))
+  get_handler : ∀ (x : uploadRoute), go.IsGoStepPureDetTagged under (StructFieldGet uploadRoute.underlying go!"handler") #x (Val #(x.handler'))
+  set_handler : ∀ (x : uploadRoute) (y : GoFunc), go.IsGoStepPureDetTagged under (StructFieldSet uploadRoute.underlying go!"handler") (PairV #x #y) (Val #(({ x with handler' := y } : uploadRoute)))
+  method_set : go.MethodSetIs uploadRoute.ty []
+  ptr_method_set : go.MethodSetIs (go.GoType.PointerType uploadRoute.ty) []
+
+attribute [instance] uploadRoute.TypeAssumptions.type_repr
+  uploadRoute.TypeAssumptions.underlying
+  uploadRoute.TypeAssumptions.get_method
+  uploadRoute.TypeAssumptions.set_method
+  uploadRoute.TypeAssumptions.get_pattern
+  uploadRoute.TypeAssumptions.set_pattern
+  uploadRoute.TypeAssumptions.get_handler
+  uploadRoute.TypeAssumptions.set_handler
+  uploadRoute.TypeAssumptions.method_set
+  uploadRoute.TypeAssumptions.ptr_method_set
 
 class Param.TypeAssumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   type_repr : go.TypeReprUnderlying Param.underlying Param
@@ -1173,6 +1227,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   responseStream_instance : responseStream.TypeAssumptions
   UploadHandler_instance : UploadHandler.TypeAssumptions
   Upload_instance : Upload.TypeAssumptions
+  UploadMux_instance : UploadMux.TypeAssumptions
+  uploadRoute_instance : uploadRoute.TypeAssumptions
   Param_instance : Param.TypeAssumptions
   Handler_instance : Handler.TypeAssumptions
   HandlerFunc_instance : HandlerFunc.TypeAssumptions
@@ -1312,6 +1368,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   respond_unfold : FuncUnfold respond [] respond.impl
   refuse_unfold : FuncUnfold refuse [] refuse.impl
   callUpload_unfold : FuncUnfold callUpload [] callUpload.impl
+  NewUploadMux_unfold : FuncUnfold NewUploadMux [] NewUploadMux.impl
+  uploadOf_unfold : FuncUnfold uploadOf [] uploadOf.impl
   Lookup_unfold : FuncUnfold Lookup [] Lookup.impl
   splitTarget_unfold : FuncUnfold splitTarget [] splitTarget.impl
   cutAuthority_unfold : FuncUnfold cutAuthority [] cutAuthority.impl
@@ -1362,6 +1420,8 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.responseStream_instance
   Assumptions.UploadHandler_instance
   Assumptions.Upload_instance
+  Assumptions.UploadMux_instance
+  Assumptions.uploadRoute_instance
   Assumptions.Param_instance
   Assumptions.Handler_instance
   Assumptions.HandlerFunc_instance
@@ -1501,6 +1561,8 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.respond_unfold
   Assumptions.refuse_unfold
   Assumptions.callUpload_unfold
+  Assumptions.NewUploadMux_unfold
+  Assumptions.uploadOf_unfold
   Assumptions.Lookup_unfold
   Assumptions.splitTarget_unfold
   Assumptions.cutAuthority_unfold

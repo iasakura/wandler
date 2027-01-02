@@ -140,6 +140,16 @@ noncomputable def Upload.ty [GooseExts] [GoGlobalContext] : go.GoType :=
 
 attribute [irreducible] Upload.ty
 
+noncomputable def UploadMux.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler.UploadMux" [])
+
+attribute [irreducible] UploadMux.ty
+
+noncomputable def uploadRoute.ty [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.Named go!"github.com/iasakura/wandler.uploadRoute" [])
+
+attribute [irreducible] uploadRoute.ty
+
 noncomputable def Param.ty [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.Named go!"github.com/iasakura/wandler.Param" [])
 
@@ -679,6 +689,12 @@ noncomputable def refuse [GooseExts] [GoGlobalContext] : GoString :=
 
 noncomputable def callUpload [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.callUpload"
+
+noncomputable def NewUploadMux [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.NewUploadMux"
+
+noncomputable def uploadOf [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.uploadOf"
 
 noncomputable def Lookup [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.Lookup"
@@ -1437,6 +1453,54 @@ noncomputable instance equals_unfold_Upload [GooseExts] [GoGlobalContext] :
 
 @[reducible] noncomputable def Upload.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
   (go.GoType.StructType Upload.fields)
+
+structure UploadMux [GooseExts] where
+  mk ::
+  mux' : Loc
+  uploads' : GoSlice
+  maxBody' : w64
+
+noncomputable instance UploadMux.zero_val [GooseExts] : ZeroVal UploadMux :=
+  ⟨UploadMux.mk zeroValDef zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def UploadMux.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"mux" (go.GoType.PointerType Mux.ty)),
+(go.field_decl.FieldDecl go!"uploads" (go.GoType.SliceType uploadRoute.ty)),
+(go.field_decl.FieldDecl go!"maxBody" go.uint64)]
+
+@[irreducible] noncomputable def UploadMux.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  UploadMux.fieldsUnsealed
+
+noncomputable instance equals_unfold_UploadMux [GooseExts] [GoGlobalContext] :
+    EqualsUnfold UploadMux.fields UploadMux.fieldsUnsealed :=
+  ⟨by unfold UploadMux.fields; rfl⟩
+
+@[reducible] noncomputable def UploadMux.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType UploadMux.fields)
+
+structure uploadRoute [GooseExts] where
+  mk ::
+  method' : GoString
+  pattern' : GoSlice
+  handler' : GoFunc
+
+noncomputable instance uploadRoute.zero_val [GooseExts] : ZeroVal uploadRoute :=
+  ⟨uploadRoute.mk zeroValDef zeroValDef zeroValDef⟩
+
+@[reducible] noncomputable def uploadRoute.fieldsUnsealed [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  [(go.field_decl.FieldDecl go!"method" go.string),
+(go.field_decl.FieldDecl go!"pattern" (go.GoType.SliceType patternSegment.ty)),
+(go.field_decl.FieldDecl go!"handler" (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.SliceType Param.ty), (go.GoType.PointerType Upload.ty)] false [])))]
+
+@[irreducible] noncomputable def uploadRoute.fields [GooseExts] [GoGlobalContext] : List go.field_decl :=
+  uploadRoute.fieldsUnsealed
+
+noncomputable instance equals_unfold_uploadRoute [GooseExts] [GoGlobalContext] :
+    EqualsUnfold uploadRoute.fields uploadRoute.fieldsUnsealed :=
+  ⟨by unfold uploadRoute.fields; rfl⟩
+
+@[reducible] noncomputable def uploadRoute.underlying [GooseExts] [GoGlobalContext] : go.GoType :=
+  (go.GoType.StructType uploadRoute.fields)
 
 structure Param [GooseExts] where
   mk ::
