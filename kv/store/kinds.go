@@ -16,6 +16,12 @@ import (
 // server uses the table with the other one. To change the Store of a table, stop all its servers, and
 // then start them with the other Store.
 //
+// That is not enough for the tables that the program has declared (Declare). Only Postgres keeps them in SQL tables of
+// their own, and SQL would find nothing of them, and put new rows where Postgres does not look. So OpenSerializable
+// returns an error if there are rows in these SQL tables, and a Postgres does not use a declared table that has rows
+// where SQL puts them (create). The rows have to be moved first. OpenSerializable knows only of what is declared
+// when it is called.
+//
 // # How it works
 //
 // Every connection of a Store, when it is made and before it does anything else, asks the database
@@ -59,10 +65,15 @@ var (
 )
 
 // OpenSerializable opens table on the PostgreSQL that the database/sql driver reaches at dsn, for SQL. It returns an
-// error if the database cannot be reached, or if a server uses the table with Postgres.
+// error if the database cannot be reached, if a server uses the table with Postgres, or if a Postgres has left rows of a
+// table that is declared (Declare), as SQL does not read them.
 func OpenSerializable(driverName string, dsn string, table string) (*SQL, error) {
 	db, err := openKind(driverName, dsn, table, serializable, locking, nil)
 	if err != nil {
+		return nil, err
+	}
+	if err := leftByPostgres(db); err != nil {
+		db.Close()
 		return nil, err
 	}
 	return &SQL{DB: db, Table: table, Numbered: true}, nil
