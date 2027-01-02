@@ -744,7 +744,7 @@ that was made before, and to refuse a commit when a transaction that committed s
 of the same keys. `snapkv/store` has only a database in memory: one on `database/sql` is not written.
 
 When the database fails, or refuses a transaction because another one has changed what it has read,
-`cmd/docsdb` does the transaction up to three times, and `cmd/counts`, `cmd/docssnap`, `cmd/ledger` and `cmd/shop` up to four
+`cmd/docsdb` does the transaction up to three times, and `cmd/docssnap`, `cmd/counts`, `cmd/ledger` and `cmd/shop` up to four
 times. If each try fails, the first two answer 403, and the others 503. A list of orders, which others cannot make fail, is
 read once. No theorem says how often that
 is. All five stop when the database cannot say whether it committed a transaction: the models have no
