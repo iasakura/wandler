@@ -2,8 +2,8 @@
 # An example of what clients of examples/starter see
 
 `exampleNetwork` is what one client sent to `cmd/starter`, and what it got back. All hypotheses of the theorem
-`kept_values_are_read` (`Wandler/Examples/StarterGuarantees.lean`) hold of this history, but the first one: that it is the
-history of an execution of the program is no theorem. In its place, `example_serves` says that the model allows it.
+`kept_values_are_read` (`Wandler/Examples/StarterGuarantees.lean`) hold of this history, but the first one: that it is
+the history of an execution of the program is no theorem. In its place, `example_serves` says that the model allows it.
 -/
 module
 

@@ -118,5 +118,7 @@ execution, so they hold of a process that ends in `fail` or `halt`.
   than the RFC.
 * **That executions with answers exist.** Lean proves that the programs can start, with examples in
   `Wandler/Service/Machine.lean`, `Wandler/Kv/Nodes.lean` and `Wandler/Examples/ShopNodes.lean`, and that there are databases
-  to start with (`opens_example`). That a client can be told that a transfer is done, which the theorems have as a
-  hypothesis, is shown by the tests, which run the programs.
+  to start with (`opens_example`). For the starter, the ledger, the bookings, the counts and the shop it proves, of a
+  history with answers that a client of the program saw, that the model allows it and that the hypotheses of the theorems
+  about clients hold of it (`Wandler/Examples/…Example.lean`). That an execution of the program has such a history, which
+  is the first hypothesis of these theorems, is shown by the tests only, which run the programs.

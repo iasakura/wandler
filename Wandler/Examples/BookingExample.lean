@@ -2,8 +2,8 @@
 # An example of what clients of examples/booking see
 
 `exampleNetwork` is what one client sent to `cmd/booking`, and what it got back. The hypotheses of the theorems in
-`Wandler/Examples/BookingGuarantees.lean` hold of this history, but the first one: that it is the history of an execution
-of the program is no theorem. In its place, `example_serves` says that the model allows it.
+`Wandler/Examples/BookingGuarantees.lean` hold of this history, but the first one: that it is the history of an
+execution of the program is no theorem. In its place, `example_serves` says that the model allows it.
 
 The two bookings of the example have a time in common, and clients were told that they have them. `no_double_booking`
 says when this can be: the first was cancelled before.
