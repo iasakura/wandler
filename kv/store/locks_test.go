@@ -86,7 +86,8 @@ func TestBeforeCommit(t *testing.T) {
 		}
 	}
 	for _, err := range []error{errors.New("connection reset"), withState("57014"), withState("57P01"),
-		withState("53200"), withState("08006"), withState("XX000"), withState("")} {
+		withState("53200"), withState("08006"), withState("XX000"), withState("25P04"), withState("40003"),
+		withState("")} {
 		if beforeCommit(err) {
 			t.Errorf("%v is before the COMMIT", err)
 		}

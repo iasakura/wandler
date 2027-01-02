@@ -507,14 +507,20 @@ func outcomeOf(result sql.Result) uint64 {
 // statements before it: about data (class 22), constraints (23), the state of the transaction (25), a deadlock
 // or another rollback (40), names and permissions (26 and 42), and a lock that was not to be had in time (55).
 // Errors that the last statement can have too, as 57014 for a statement that took too long, and all others, say
-// nothing.
+// nothing. Two of the classes have such an error: see mayFollowCommit.
 func beforeCommit(err error) bool {
 	if errors.Is(err, driver.ErrBadConn) {
 		return true
 	}
 	state := stateOf(err)
-	return len(state) == 5 && slices.Contains([]string{"22", "23", "25", "26", "40", "42", "55"}, state[:2])
+	return len(state) == 5 && slices.Contains([]string{"22", "23", "25", "26", "40", "42", "55"}, state[:2]) &&
+		!slices.Contains(mayFollowCommit, state)
 }
+
+// mayFollowCommit has the errors of the classes of beforeCommit that can come after the COMMIT: 25P04, as the last
+// statement is a transaction too, which can take longer than the setting transaction_timeout of PostgreSQL 17 (we saw
+// that with 17.12), and 40003, which says that it is not known whether a statement was completed.
+var mayFollowCommit = []string{"25P04", "40003"}
 
 // notPrepared is the SQLSTATE of an EXECUTE of a statement that is not prepared (invalid_sql_statement_name).
 const notPrepared = "26000"
