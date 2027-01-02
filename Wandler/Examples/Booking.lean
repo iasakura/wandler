@@ -185,14 +185,14 @@ abbrev maxTime : Nat := 10 ^ 16
 
 /-- The booking with this ID that the body of the request describes, and its secret: a JSON object with the
 integers `start` and `end`, `0 ≤ start < end ≤ maxTime`, a string `name`, and a string `secret` of at least 16
-bytes. Other members do not matter. -/
+bytes. The name has no zero byte, as a column of text of PostgreSQL cannot have one. Other members do not matter. -/
 def bookingOf? (room : RoomName) (id : BookingId) (request : Request) : Option (Booking × Bytes) := do
   let json ← request.json
   let start ← (json.get (ascii "start")).int64?
   let stop ← (json.get (ascii "end")).int64?
   let name ← (json.get (ascii "name")).string?
   let secret ← (json.get (ascii "secret")).string?
-  if IsName room ∧ IsName id ∧ 0 ≤ start ∧ start < stop ∧ stop ≤ maxTime ∧ 16 ≤ secret.length then
+  if IsName room ∧ IsName id ∧ 0 ≤ start ∧ start < stop ∧ stop ≤ maxTime ∧ 16 ≤ secret.length ∧ 0 ∉ name then
     some (⟨id, start.toNat, stop.toNat, name⟩, secret)
   else none
 
