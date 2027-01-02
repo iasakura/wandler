@@ -8,7 +8,7 @@ a connection only as the last thing. So on any other connection `h₀` has the s
 (`Settled.same`), and the theorems of `Wandler/Http/Progress.lean` and `Wandler/Http/Parts.lean`
 about `h₀` are used as they are.
 
-`SentEarly` is `Sent` for the responses as `uploadsOf` reads them, and `uploadsAt_send_early` is the
+`SentForUploads` is `Sent` for the responses as `uploadsOf` reads them, and `uploadsAt_send_early` is the
 step for a piece of an early answer.
 -/
 module
@@ -266,7 +266,7 @@ theorem arrivedIn_grows {h : List NetEvent} {c : Conn} {d : Bytes} {i : ReqId} {
 /-! ## What has been sent -/
 
 /-- `Sent`, for the responses as `uploadsOf` reads them. -/
-structure SentEarly (limits : Limits) (rs buf ss : Bytes) (n : Nat) (told : Bool) : Prop where
+structure SentForUploads (limits : Limits) (rs buf ss : Bytes) (n : Nat) (told : Bool) : Prop where
   read : ∃ read : List Response, read.length = n ∧
     (∀ later x, responses (earlyTurns limits (rs ++ later)) (ss ++ x) =
       read.map some ++ responses (earlyTurns limits (buf ++ later)) (interim told ++ x)) ∧
@@ -274,24 +274,24 @@ structure SentEarly (limits : Limits) (rs buf ss : Bytes) (n : Nat) (told : Bool
       read.map .complete ++ seenAll (earlyTurns limits (buf ++ later)) (interim told ++ x)
   may : told = true → expectsContinue limits buf = true
 
-theorem sentEarly_nil : SentEarly limits [] [] [] 0 false :=
+theorem sentForUploads_nil : SentForUploads limits [] [] [] 0 false :=
   ⟨⟨[], rfl, fun _ _ => rfl, fun _ _ => rfl⟩, by simp⟩
 
 /-- More bytes are received. -/
-theorem SentEarly.recv {rs buf ss : Bytes} {n : Nat} {told : Bool}
-    (h : SentEarly limits rs buf ss n told) (d : Bytes) :
-    SentEarly limits (rs ++ d) (buf ++ d) ss n told := by
+theorem SentForUploads.recv {rs buf ss : Bytes} {n : Nat} {told : Bool}
+    (h : SentForUploads limits rs buf ss n told) (d : Bytes) :
+    SentForUploads limits (rs ++ d) (buf ++ d) ss n told := by
   obtain ⟨⟨read, hn, h, parts⟩, may⟩ := h
   exact ⟨⟨read, hn, fun later x => by rw [List.append_assoc, List.append_assoc, h],
       fun later x => by rw [List.append_assoc, List.append_assoc, parts]⟩,
     fun t => expectsContinue_append d (may t)⟩
 
 /-- A whole response is sent. -/
-theorem SentEarly.next {rs buf rest ss : Bytes} {n : Nat} {told : Bool} {r : Request} {v : Response}
-    {bytes : Bytes} (h : SentEarly limits rs buf ss n told)
+theorem SentForUploads.next {rs buf rest ss : Bytes} {n : Nat} {told : Bool} {r : Request} {v : Response}
+    {bytes : Bytes} (h : SentForUploads limits rs buf ss n told)
     (hbuf : parseRequest limits buf = .done r rest)
     (hr : Renders (questionOf (.ok r)) v bytes) :
-    SentEarly limits rs rest (ss ++ bytes) (n + 1) false := by
+    SentForUploads limits rs rest (ss ++ bytes) (n + 1) false := by
   obtain ⟨⟨read, hn, h, parts⟩, may⟩ := h
   refine ⟨⟨read ++ [v], by simp [hn], fun later x => ?_, fun later x => ?_⟩, by simp⟩
   · rw [List.append_assoc, h, earlyTurns_done (parseRequest_stable.done later hbuf),
@@ -304,9 +304,9 @@ theorem SentEarly.next {rs buf rest ss : Bytes} {n : Nat} {told : Bool} {r : Req
     simp [interim]
 
 /-- `continueResponse` is sent. -/
-theorem SentEarly.tell {rs buf ss : Bytes} {n : Nat} (h : SentEarly limits rs buf ss n false)
+theorem SentForUploads.tell {rs buf ss : Bytes} {n : Nat} (h : SentForUploads limits rs buf ss n false)
     (expects : expectsContinue limits buf = true) :
-    SentEarly limits rs buf (ss ++ continueResponse) n true := by
+    SentForUploads limits rs buf (ss ++ continueResponse) n true := by
   obtain ⟨⟨read, hn, h, parts⟩, -⟩ := h
   exact ⟨⟨read, hn, fun later x => by rw [List.append_assoc, h]; rfl,
     fun later x => by rw [List.append_assoc, parts]; rfl⟩, fun _ => expects⟩
@@ -320,7 +320,7 @@ what has arrived of the request, after `n` complete ones. The history may get th
 how much has left, and it gets it after the last piece. -/
 theorem uploadsAt_send_early {h : List NetEvent} {c : Conn} {rs buf ss a d b : Bytes} {n : Nat}
     {told : Bool} {r : Request} {v : Response} (hrs : received c h = rs) (hs : sent c h = ss ++ a)
-    (hsent : SentEarly limits rs buf ss n told) (count : (requests limits rs).length = n)
+    (hsent : SentForUploads limits rs buf ss n told) (count : (requests limits rs).length = n)
     (found : arriving limits buf = some r)
     (hr : Renders (questionOf (.ok r)) v (a ++ d ++ b)) (hd : d ≠ [])
     (right : ¬ SentWrong limits c h) :

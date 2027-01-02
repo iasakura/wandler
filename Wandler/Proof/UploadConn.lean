@@ -239,7 +239,7 @@ requests have arrived before it and were answered, and `r` is what has arrived o
 has read `seen` of it. After this response the connection can only be closed. -/
 theorem wp_WriteParts_early (c : w64) (rs buf ss : Bytes) (head body tail : GoString) (n : Nat)
     (told : Bool) (r seen : Wandler.Request) (v : Response)
-    (hsent : SentEarly limits rs buf ss n told) (after : afterMessages limits rs = buf)
+    (hsent : SentForUploads limits rs buf ss n told) (after : afterMessages limits rs = buf)
     (count : (requests limits rs).length = n) (found : arriving limits buf = some r)
     (begins : seen.Begins r) (hr : Renders (questionOf (.ok r)) v (head ++ body ++ tail)) :
     {{ uploadInvAt limits γ C ∗ ownUpload limits γ (tcpConn GF c) rs ss ∗
