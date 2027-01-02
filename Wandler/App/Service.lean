@@ -25,6 +25,9 @@ application has three kinds of things to show:
 * for each transaction, `S.Commits`: an ordinary proposition about the model and `Stores`;
 * for each job, `S.Works`: its function takes the steps of the job, as far as it gets.
 
+`S.works_any` then says that the function of a job can be called at any time, in a thread of its own or in a
+handler, and `S.answer` ends the proof of a route.
+
 The machine is the one of `Wandler/Service/Machine.lean`, which has the network, the database, `tcp.Dial`, the
 clocks, the settings and package `secret`. `Wandler/App/ServiceNodes.lean` has what follows for every execution.
 -/
@@ -126,15 +129,11 @@ abbrev ServiceApp.Answers (package : GoString) [IsPkgInit (IProp GF) package] (w
     {{ (response : Response), RET #(); ownWriter (GF := GF) w response ∗ ⌜response.Valid⌝ ∗
         S.left names (.request requestId) (.respond response) }}
 
-/-- `call`, a function of `package`, does a round of the job `job`: it takes the steps of `S.work job`, in
-their order, as far as it gets. -/
-abbrev ServiceApp.Works (package : GoString) [IsPkgInit (IProp GF) package] (job : S.Job)
-    (call : Expr) : Prop :=
+/-- `call` does a round of the job `job`, with `Needs`, which it can use any number of times: it takes the
+steps of `S.work job`, in their order, as far as it gets. -/
+abbrev ServiceApp.Works (Needs : IProp GF) (job : S.Job) (call : Expr) : Prop :=
   ∀ number : Nat,
-    {{ isPkgInit (PROP := IProp GF) package ∗ S.shared names ∗
-        S.left names (.job number) (S.work job) }}
-      call
-    {{ RET #(); True }}
+    {{ Needs ∗ S.left names (.job number) (S.work job) }} call {{ RET #(); True }}
 
 /-- The server starts a round of the job `job`. -/
 theorem ServiceApp.startJob (job : S.Job) :
@@ -145,12 +144,33 @@ theorem ServiceApp.startJob (job : S.Job) :
   iapply App.startJob names _ job $$ Hcalls Happ Hdb
 
 /-- A function that does a round of a job can be called at any time: the round starts then. -/
-theorem ServiceApp.works_any (package : GoString) [IsPkgInit (IProp GF) package] (job : S.Job)
-    (call : Expr) (works : S.Works (GF := GF) names package job call) :
-    {{ isPkgInit (PROP := IProp GF) package ∗ S.shared names }} call {{ RET #(); True }} := by
-  iintro %Φ ⟨#Hpkg, #Hshared⟩ HΦ
+theorem ServiceApp.works_any (Needs : IProp GF) [Persistent Needs] (job : S.Job) (call : Expr)
+    (works : S.Works (GF := GF) names Needs job call) :
+    {{ Needs ∗ S.shared names }} call {{ RET #(); True }} := by
+  iintro %Φ ⟨#Hneeds, #Hshared⟩ HΦ
   imod S.startJob names job $$ Hshared with ⟨%number, Hleft⟩
-  wp_apply works number $$ [$Hpkg $Hshared $Hleft] HΦ
+  wp_apply works number $$ [$Hneeds $Hleft] HΦ
+
+/-- The response that is left has been written. -/
+theorem ServiceApp.answer (w : Loc) (requestId : ReqId) (written response : Response)
+    (Φ : val → IProp GF) (same : written = response) (valid : response.Valid) :
+    ⊢ (∀ response : Response, ownWriter w response ∗ ⌜response.Valid⌝ ∗
+        S.left names (.request requestId) (.respond response) -∗ Φ #()) -∗
+      ownWriter w written -∗ S.left names (.request requestId) (.respond response) -∗ Φ #() := by
+  subst same
+  iintro HΦ Hw Hleft
+  iapply HΦ $$ %written
+  iframe
+  ipureintro; exact valid
+
+/-- `service_answer S valid` ends the proof of a route: `Hw : ownWriter w response` and
+`Hleft : S.left names (.request requestId) (.respond response)`, and `valid` says that this response is one. -/
+macro "service_answer " S:term:max valid:term:max : tactic => do
+  let id (name : Lean.Name) := Lean.mkIdent name
+  `(tactic| (
+    iapply ServiceApp.answer $S _ $(id `w) $(id `requestId) _ _ _ ?_ $valid
+      $$ $(id `HΦ):ident $(id `Hw):ident $(id `Hleft):ident
+    rfl))
 
 /-- An action that does not change the state, with a result that the model allows in every state. -/
 theorem ServiceApp.take (actor : Actor) (action : S.Action) (next : S.Result → S.Steps)
