@@ -52,6 +52,7 @@ import Wandler.App.UploadNodes
 import Wandler.Dial.Adequacy
 import Wandler.Dial.CallsAdequacy
 import Wandler.Examples.CountsGuarantees
+import Wandler.Examples.CountsExample
 import Wandler.Examples.DocsDbNodes
 import Wandler.Examples.DocsDbProof
 import Wandler.Examples.DocsDbServer
@@ -82,6 +83,7 @@ import Wandler.Examples.HeraldServer
 import Wandler.Examples.LedgerGuarantees
 import Wandler.Examples.LedgerExample
 import Wandler.Examples.BookingGuarantees
+import Wandler.Examples.BookingExample
 import Wandler.Examples.ShopOrderProof
 import Wandler.Examples.ShopJobsProof
 import Wandler.GeneratedProof.github_com.iasakura.wandler.cmd.shop
