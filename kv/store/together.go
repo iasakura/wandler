@@ -3,6 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
 )
 
 // Most of the time for a small statement goes into the round trip, for PostgreSQL as for the program, and a request does
@@ -20,6 +24,9 @@ import (
 //
 // It would be wrong to give an answer to a call that came after its statement was sent: what it reads may have changed
 // before the call.
+//
+// Keys of tables that are declared are in other SQL tables (columns.go). Then the statement has a SELECT for each of
+// these tables, and all of them use its one snapshot. The text is the same for the same tables.
 //
 // The calls are of different requests. None of them sees more than what it has asked for. If the statement fails, each
 // call asks again alone, so that no call fails because of another one.
@@ -46,6 +53,12 @@ type question struct {
 
 // contents returns what the places hold at one moment between the call and the return.
 func (s *Postgres) contents(places []place) ([]content, error) {
+	for _, p := range places {
+		// Before it waits for its turn: to get the tables of a declaration ready takes a connection too.
+		if _, err := s.locate(p.table); err != nil {
+			return nil, err
+		}
+	}
 	q := &question{places: places, turn: make(chan bool, 1)}
 	questions := s.turns.enter(q, s.limit())
 	if questions != nil {
@@ -108,25 +121,75 @@ func (s *Postgres) readAll(places []place) ([]content, error) {
 		value, found, err := s.read(s.DB, places[0].table, places[0].key)
 		return []content{{value, found}}, err
 	}
-	var tables, keys []string
-	for _, p := range places {
-		tables = append(tables, arrayElement(p.table))
-		keys = append(keys, arrayElement(p.key))
+	positions := map[*relation][]int{} // in places, of those that a relation has
+	locations := make([]location, len(places))
+	for i, p := range places {
+		in, err := s.locate(p.table)
+		if err != nil {
+			return nil, err
+		}
+		if in.canHave(p.key) { // otherwise it has no value
+			locations[i] = in
+			positions[in.relation] = append(positions[in.relation], i)
+		}
 	}
-	rows, err := s.DB.QueryContext(context.Background(), "SELECT p.number, "+s.valueOf("p.tab", "p.k")+
-		" FROM unnest($1::bytea[], $2::bytea[]) WITH ORDINALITY AS p (tab, k, number)", array(tables), array(keys))
+	// In the order of the names, so that the same relations always make the same text.
+	relations := slices.SortedFunc(maps.Keys(positions), func(a, b *relation) int {
+		return strings.Compare(a.name, b.name)
+	})
+	var selects []string
+	var arguments []any
+	var order []int // what positions has, one relation after the other
+	for _, r := range relations {
+		elements := make([][]string, len(r.id))
+		for _, i := range positions[r] {
+			for j, value := range locations[i].at(places[i].key) {
+				elements[j] = append(elements[j], arrayElement(value))
+			}
+		}
+		selects = append(selects, r.selectAll(len(arguments)))
+		for _, column := range elements {
+			arguments = append(arguments, array(column))
+		}
+		if len(order) > 0 {
+			arguments = append(arguments, int64(len(order)))
+		}
+		order = append(order, positions[r]...)
+	}
+	contents := make([]content, len(places))
+	if len(selects) == 0 {
+		return contents, nil
+	}
+	rows, err := s.DB.QueryContext(context.Background(), strings.Join(selects, "\nUNION ALL "), arguments...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	contents := make([]content, len(places))
 	for rows.Next() {
 		var number int64 // from 1
 		var value sql.Null[[]byte]
 		if err := rows.Scan(&number, &value); err != nil {
 			return nil, err
 		}
-		contents[number-1] = content{string(value.V), value.Valid}
+		contents[order[number-1]] = content{string(value.V), value.Valid}
 	}
 	return contents, rows.Err()
+}
+
+// selectAll returns a query for the values of some keys, with their numbers, from 1. The keys are in an array for each
+// column of the id. These are parameters, and before says how many others come before them. If there are others, one
+// more parameter comes after the arrays: what to add to the numbers.
+func (r *relation) selectAll(before int) string {
+	columns := []string{"tab", "k"}[2-len(r.id):]
+	var arrays, at []string
+	for i, name := range columns {
+		arrays = append(arrays, "$"+strconv.Itoa(before+i+1)+"::bytea[]")
+		at = append(at, "p."+name)
+	}
+	number := "p.number"
+	if before > 0 {
+		number += " + $" + strconv.Itoa(before+len(columns)+1) + "::bigint"
+	}
+	return "SELECT " + number + ", " + r.valueOf(at) + " FROM unnest(" + strings.Join(arrays, ", ") +
+		") WITH ORDINALITY AS p (" + strings.Join(columns, ", ") + ", number)"
 }

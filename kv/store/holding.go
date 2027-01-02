@@ -51,7 +51,7 @@ func (h *holding) GetForUpdate(table string, key string) (string, bool, error) {
 		h.begun = true
 		// With expect, so that Commit does not find that the prepared statements are missing, when it is too late.
 		_, err = h.store.start(h.conn, begin+h.store.expect()+
-			"SET LOCAL idle_in_transaction_session_timeout = '"+idleLimit+"';\n"+lock)
+			"SET LOCAL idle_in_transaction_session_timeout = '"+idleLimit+"';\n"+lock, "ROLLBACK")
 	}
 	if err != nil {
 		return "", false, err
@@ -71,7 +71,8 @@ func (h *holding) List(table string, after string, limit uint64) ([]Row, error) 
 
 // Commit implements Holder.
 func (h *holding) Commit(reads []Read, pages []Page, writes []Write) uint64 {
-	result, err := h.conn.ExecContext(context.Background(), h.store.checkAndWrite(reads, pages, writes))
+	// The statements for a declared table can be missing even now. Then start must not give the locks up.
+	result, err := h.store.start(h.conn, h.store.checkAndWrite(reads, pages, writes), toSavepoint)
 	return h.store.finish(h.conn, result, err)
 }
 

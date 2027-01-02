@@ -273,6 +273,10 @@ var (
 	level = "ISOLATION LEVEL READ COMMITTED"
 )
 
+// declaredToo at the end of the name of a Store says that its processes also use a declared table, and one of its
+// indexes.
+const declaredToo = ", declared"
+
 // storeNamed returns the Store that the tests call name, on table.
 func storeNamed(name string, db *sql.DB, table string) Store {
 	locking := &Postgres{DB: db, Table: table}
@@ -331,6 +335,11 @@ func TestHistoryProcess(t *testing.T) {
 		t.Skip("only for TestPostgresHistories")
 	}
 	table, process := os.Getenv("WANDLER_HISTORY_TABLE"), os.Getenv("WANDLER_HISTORY_PROCESS")
+	rows := ""
+	if before, isDeclared := strings.CutSuffix(name, declaredToo); isDeclared {
+		name, rows = before, table+"_rows"
+		Declare(everyKind(rows))
+	}
 	config, err := pgx.ParseConfig(os.Getenv("WANDLER_PG_DSN"))
 	if err != nil {
 		t.Fatal(err)
@@ -341,9 +350,9 @@ func TestHistoryProcess(t *testing.T) {
 	connector := stdlib.GetConnector(*config)
 	switch name {
 	case "SQL":
-		connector = guarded{connector, table, serializable, locking, ""}
+		connector = guarded{connector, table, serializable, locking, nil}
 	case "Postgres":
-		connector = guarded{connector, table, locking, serializable, ""}
+		connector = guarded{connector, table, locking, serializable, nil}
 	}
 	db := sql.OpenDB(connector)
 	defer db.Close()
@@ -380,7 +389,7 @@ func TestHistoryProcess(t *testing.T) {
 			for {
 				now := clock() / int64(slice)
 				for range inSlice {
-					randomTransaction(c, rng, fmt.Sprint(now, "-"), fmt.Sprint(process, ".", g), &counter)
+					randomTransaction(c, rng, targets{fmt.Sprint(now, "-"), rows}, fmt.Sprint(process, ".", g), &counter)
 				}
 				time.Sleep(time.Duration((now+1)*int64(slice) - clock())) // not at all if that is over
 			}
@@ -433,6 +442,36 @@ func TestPostgresHistoriesOfKilled(t *testing.T) {
 	}
 }
 
+// namesInSlice returns the table and the key as the history of a slice of time has them, where the table begins with
+// the number of the slice. The rows of all slices are in one declared table: the number is at the start of their
+// keys, and it is the value of which an index has the rows.
+func namesInSlice(table string, key string) (string, string) {
+	if at := strings.LastIndex(table, "/"); at >= 0 {
+		return table[at+1:] + "-index", key
+	}
+	if isName(table) {
+		slice, rest, _ := strings.Cut(key, "-")
+		return slice + "-rows", rest
+	}
+	return table, key
+}
+
+// pageInSlice does the same with a page. In the declared table, rows of later slices can come after those of its own.
+// Then the page has all rows of its slice from After on, and so it still has them without the others, with the same
+// limit.
+func pageInSlice(p Page) Page {
+	out := Page{Limit: p.Limit}
+	out.Table, out.After = namesInSlice(p.Table, p.After)
+	for _, row := range p.Rows {
+		table, key := namesInSlice(p.Table, row.Key)
+		if table != out.Table {
+			break
+		}
+		out.Rows = append(out.Rows, Row{key, row.Value})
+	}
+	return out
+}
+
 // historiesIn reads the files of the processes. It returns the calls of each slice of time.
 func historiesIn(t *testing.T, dir string) map[string][]call {
 	files, err := filepath.Glob(filepath.Join(dir, "*-*"))
@@ -457,7 +496,7 @@ func historiesIn(t *testing.T, dir string) map[string][]call {
 			last[n.ID] = n
 		}
 		for _, n := range last {
-			c := call{start: n.Start, finish: n.Finish, kind: n.Kind, pages: n.Pages}
+			c := call{start: n.Start, finish: n.Finish, kind: n.Kind}
 			if n.Kind == "" {
 				if len(n.Writes) == 0 {
 					continue // no answer and no effect
@@ -465,10 +504,15 @@ func historiesIn(t *testing.T, dir string) map[string][]call {
 				c.kind, c.finish = didNotTellIt, noFinish
 			}
 			for _, r := range n.Reads {
-				c.reads = append(c.reads, bind(r.Table, r.Key, r.Value, !r.Delete))
+				table, key := namesInSlice(r.Table, r.Key)
+				c.reads = append(c.reads, bind(table, key, r.Value, !r.Delete))
 			}
 			for _, w := range n.Writes {
-				c.writes = append(c.writes, bind(w.Table, w.Key, w.Value, !w.Delete))
+				table, key := namesInSlice(w.Table, w.Key)
+				c.writes = append(c.writes, bind(table, key, w.Value, !w.Delete))
+			}
+			for _, p := range n.Pages {
+				c.pages = append(c.pages, pageInSlice(p))
 			}
 			tables := append(c.reads, c.writes...)
 			for _, p := range c.pages {
@@ -489,6 +533,7 @@ func historiesIn(t *testing.T, dir string) map[string][]call {
 // replaces.
 func runProcesses(t *testing.T, name string, duration time.Duration, cuts bool) [][]call {
 	db, table := openPostgres(t)
+	t.Cleanup(func() { dropTables(t, db, everyKind(table+"_rows")) })
 	dir := t.TempDir()
 	started := 0
 	type process struct {
@@ -549,7 +594,8 @@ func runProcesses(t *testing.T, name string, duration time.Duration, cuts bool) 
 }
 
 func TestPostgresHistories(t *testing.T) {
-	for _, name := range []string{"SQL", "Postgres", "Postgres, together"} {
+	for _, name := range []string{"SQL", "Postgres", "Postgres, together", "Postgres" + declaredToo,
+		"Postgres, together" + declaredToo} {
 		for _, cuts := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/cuts=%t", name, cuts), func(t *testing.T) {
 				for _, err := range unexplained(t, runProcesses(t, name, *historiesFor/2, cuts)) {
@@ -564,7 +610,7 @@ func TestPostgresHistories(t *testing.T) {
 // SQL and Postgres on one table, for which the guard is.
 func TestPostgresHistoriesFindErrors(t *testing.T) {
 	for _, name := range []string{"no locks", "no lock of a table", "old snapshot", "both",
-		"answers from before the call",
+		"answers from before the call", "no locks" + declaredToo, "no lock of a table" + declaredToo,
 		"view of many moments", "view that begins late", "SQL with the view of Postgres"} {
 		t.Run(name, func(t *testing.T) {
 			// Some errors are rare on a computer with few processors: then one history in a hundred has one, or none.

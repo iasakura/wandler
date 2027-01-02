@@ -184,6 +184,9 @@ of these relations that Wandler supports.
 | **Every execution of several processes of `cmd/starter`**, which keep a value for each name in one database, each with any number of crashes and restarts, for a database that is empty at first. A value that a client was told is kept is what every later `GET` answers, if it is not a 503, until another `PUT` for the name (`kept_values_are_read` in `Wandler/Examples/StarterGuarantees.lean`) | proved |
 | **Every execution of several processes of `cmd/booking`**, which book rooms in one database, each with any number of crashes and restarts, for a database that has no booking at first. If clients are told that they have two bookings of one room which overlap, one of the two was cancelled before the client of the other was told. The bookings on a page of a list do not overlap. A booking that a client is told it has is in every list that is begun later, until it is cancelled, and then in none. Only who sends the secret with which a booking was made cancels it, where two secrets count as the same if they have the same SHA-256. No answer has a secret (`Wandler/Examples/BookingGuarantees.lean`, from `StoredApp.nodes_serve`; the model is `Wandler/Examples/Booking.lean`). That no row of a table is in the way of a booking is a part of what its transaction has read (`StoredApp.wp_List`) | proved |
 | The tables of an application with a database, whose rows are a function of the state of its model: what a put and a delete change, and what a page of a table is (`KvStore.Holds` in `Wandler/Kv/Tables.lean`) | proved |
+| Rows with typed columns for an application with a database, and indexes of them (`kv/rows`). The rows are keys and values of `kv/`, so the model of the database is as it was. An application says which rows a table has in a state of its model, and `Rows.Table.Holds` in `Wandler/Kv/Rows.lean` says how a database holds them: the table, and for each column with an index and each value the rows that have it. A row is read as it was written, whatever bytes its texts have (`Rows.Table.rowOf_fields` in `Wandler/Kv/RowsFacts.lean`). After `Put` and `Delete` the database holds the new rows and their indexes (`put_puts`, `delete_deletes` in `Wandler/Kv/RowsWrites.lean`), and after `Insert` and `Remove`, which do not read, if there was no row with the key, or the row that was given (`insert_inserts`, `remove_removes` in `Wandler/Kv/RowsKnown.lean`). What a transaction has read is a row of the table, and a page of an index is the page of the rows with the value (`Rows.Table.Holds.found`, `pageBy`). `Put` and `Delete` of a table with more indexes keep the table with fewer, for a new version of a program that adds an index (`Wandler/Kv/RowsIndexes.lean`) | proved |
+| The Go functions of package `kv/rows` build these transactions, and return the rows that the bytes are (`Wandler/Proof/Rows.lean`, `Wandler/Proof/RowsKnown.lean`) | proved |
+| With `store.Postgres`, a table of `kv/rows` is an SQL table with these columns, of the types `text`, `bigint`, `timestamptz` and `boolean`, and each index a second one. What is put into it is read back as the same bytes, also by other processes, while connections are cut and processes are killed (`kv/store/columns_postgres_test.go`, `TestPostgresHistories`) | tested, with `model` |
 | From an answer in a history of a model to the state in which its request acted, and the order of these states (`App.Explains`, `App.Run.prefix_follows` in `Wandler/App/Moments.lean`), and what a client has that read a list page by page (`GotPages` in `Wandler/App/Pages.lean`), for theorems about what clients see. Which requests had arrived when an answer left (`App.Explains.before_answer` in `Wandler/App/Before.lean`) | proved |
 | What an application with its state in a database needs beside its model, if it answers each request after one action (`StoredApp` in `Wandler/App/Stored.lean`): the rules for its requests that read and that write, its `Mux` from the functions of its routes (`App.serves_of_routes` in `Wandler/App/RouteTable.lean`), and every execution of any number of its processes (`StoredApp.nodes_serve`, `nodes_parts` and `nodes_safe` in `Wandler/App/StoredNodes.lean`) | proved |
 | What an application needs beside its model if it has its state in a database and also asks other servers, starts jobs, or depends on its settings (`ServiceApp` in `Wandler/App/Service.lean`): one set of rules for what a request or a job does next, which are a transaction (`wp_BeginView`, `wp_DoOrStop`), a question to another server (`wp_Ask`) and the start of a job (`startJob`, `works_any`), so that an application shows three kinds of things: each route answers as its procedure says (`Answers`), each transaction is a step of the model (`Commits`), and each job does its work (`Works`). Every execution of any number of its processes on the machine of services is one run of its model, for clients and for what the network carried to other servers, and no thread panics (`ServiceApp.nodes_serve` and `nodes_safe` in `Wandler/App/ServiceNodes.lean`). For proofs about such models, where requests and jobs act between the actions of a job: `App.Run.sound_trace` in `Wandler/App/JobsSound.lean` | proved |
@@ -248,6 +251,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `account/` | users who register and log in with a password, and their sessions, in the database of `kv/`: [docs/writing-an-app.md](docs/writing-an-app.md#add-a-login) says how an application has them |
 | `kv/` | a database of keys and values with transactions, and with views, which only read, trusted. `kv/store` has the interface to a database, and implementations in memory, on PostgreSQL and on `database/sql` |
 | `kv/retry/` | transactions that are done again if they fail |
+| `kv/rows/` | rows with typed columns in the tables of `kv/`, and indexes of them: [docs/writing-an-app.md](docs/writing-an-app.md#rows-with-columns) says how an application uses them, and [docs/rows.md](docs/rows.md) why they are made so |
 | `snapkv/` | the same for a database with snapshot isolation, trusted. `snapkv/store` has the interface to a database, and an implementation in memory |
 | `examples/docs/`, `cmd/docs/` | an application where users log in to read and share documents, and a program that serves it |
 | `cmd/docstls/` | a program that serves the same application to clients that speak HTTP/1.1 or HTTP/2 inside TLS |
@@ -263,6 +267,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `docs/writing-an-app.md` | how to write and prove a new application, step by step |
 | `docs/operations.md` | how to run a service so that the assumptions of its theorems hold |
 | `docs/trusted.md` | what the theorems trust, and which tests look for errors in it |
+| `docs/rows.md` | the design of `kv/rows`: where the rows are in the database, what is proved and trusted, what it costs, and what must hold when the columns or indexes of a table change while servers run |
 | `cmd/provider/` | a stand-in for the payment provider of `cmd/shop`, for tests and demonstrations: a server with the HTTP API that `Provider` in `examples/shop/provider.go` describes |
 | `internal/shopload/`, `internal/plainshop/` | a program that measures how fast `cmd/shop` answers, and the same shop with `net/http` and pgx, to compare with |
 | `cmd/balance/` | sends orders to several servers of `cmd/shop` as a load balancer does, and counts those without a response |
@@ -284,7 +289,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `Wandler/Json/` | what JSON texts mean, next to RFC 8259, with a reader and a writer. Plain Lean |
 | `Wandler/Net/` | the model of the network, and its Iris specifications |
 | `Wandler/Dial/` | the same for the connections that a program opens to other servers, and the rules for applications whose model has calls of other servers |
-| `Wandler/Kv/` | the model of the database, its Iris specifications, and the rules for applications that keep their state in it. `Pages.lean`: every range of a table has exactly one page, and pages read one after another are one longer page. `Replay.lean` checks histories of a real database against the model |
+| `Wandler/Kv/` | the model of the database, its Iris specifications, and the rules for applications that keep their state in it. `Pages.lean`: every range of a table has exactly one page, and pages read one after another are one longer page. `Replay.lean` checks histories of a real database against the model. `Rows.lean` and the files beside it: rows with columns, and their indexes |
 | `Wandler/SnapKv/` | the model of the database with snapshot isolation, its Iris specifications, and its operations as actions of `Snapshot.app` |
 | `Wandler/Settings/` | the model of the settings of a process, and its Iris specification |
 | `Wandler/Service/` | services, which use the database and call other servers on several nodes: the machine, the rule for applications that keep their own state in the database, and what a proof in Iris says of executions |
@@ -321,7 +326,9 @@ for which route gets a request, `Wandler/Http/Routes.lean`. For the program, rea
 `Wandler/App/Adequacy.lean` and the last section of `Wandler/Examples/DocsServer.lean`. For the
 database, read `Wandler/Kv/Impl.lean`, the statements of `wp_kvCommit` in `Wandler/Kv/Specs.lean`
 and `App.wp_commitTxn` in `Wandler/Kv/App.lean`, `Stores` in `Wandler/Examples/DocsDbStores.lean`, and the
-last section of `Wandler/Examples/DocsDbServer.lean`. For logins, read `Wandler/Account/Model.lean`, and
+last section of `Wandler/Examples/DocsDbServer.lean`. For rows with columns, read `Wandler/Kv/Rows.lean` up to
+`Table.Deletes`, the definitions in `Wandler/Kv/RowsKnown.lean`, and the statements of `wp_Put` and `wp_ListBy` in
+`Wandler/Proof/Rows.lean`. For logins, read `Wandler/Account/Model.lean`, and
 `Wandler/Examples/DocsDbModel.lean` for an application that has them. For several servers with one database, read
 `DbNodesExecution` in `Wandler/Kv/Nodes.lean` and `Wandler/Examples/DocsDbNodes.lean`. For the
 database with snapshot isolation, read
@@ -696,6 +703,15 @@ There are two ways to get that from a real database, and what is trusted differs
   which the transactions that write to the table share. One that only reads takes no lock. Reads of several
   requests that wait at the same time are sent as one statement (`kv/store/together.go`). That trusts that a
   statement has one snapshot, and that the code gives each request its own part of the answer.
+
+For a program that uses `kv/rows`, also: the function `declare` of that package, which tells `kv/store` the columns of
+a table and does nothing in the model, and `kv/store/columns.go`, by which `store.Postgres` keeps such a table in SQL
+tables with these columns. What is trusted of it is that the database of `kv/` is the same with it: a value that was
+put is the value that is read. `store.Postgres` carries out a put to such a table only if the value is a row of the
+table as SQL will write it again, and otherwise the transaction does not commit, which the model allows at any time. So
+with `store.Postgres` a text is UTF-8 without a zero byte, an int at most 2^63 − 1, a time at most the last second of
+the year 9999, and a bool 0 or 1. That the indexes of a table agree with it is proved, not trusted. Other programs may
+read these SQL tables, and must not write to them or change their columns while a server runs.
 
 The model has views, which are transactions that only read (`kv.BeginView`, `KvViewStep` in
 `Wandler/Kv/Impl.lean`). `store.Postgres` trusts that a transaction of PostgreSQL at `REPEATABLE READ`
