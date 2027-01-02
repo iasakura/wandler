@@ -199,7 +199,8 @@ to where the server has read. -/
 structure Uploading.Holds (limits : Limits) (c : Conn) (uploading : Uploading Table)
     (uploads : List UploadEvent) (before : Reading Table) (stream : Nat) (body : UploadBody) : Prop where
   whole : body.whole = true →
-    ∃ method, before.state.client.requests stream = some (.ended method)
+    (∃ method, before.state.client.requests stream = some (.ended method)) ∧
+      arrivedEvent c (stream, .ok body.far) ∈ wholeOf (streamIn uploads)
   arriving : body.whole = false → before.state.server.responses stream = .none →
     ∃ fields, before.state.client.requests stream = some (.started fields body.arrived) ∧
       Begins limits fields body.arrived body.far
@@ -362,8 +363,8 @@ theorem Uploading.Hears.step
       have opened := behind.isHanded.client.opened stream _ isHanded
       refine ⟨body, isBody, isRequest, isHanded, fun isWhole => ?_, fun notWhole none => ?_,
         fun notWhole some => ?_⟩
-      · obtain ⟨method, isEnded⟩ := holds.whole isWhole
-        exact ⟨method, stays stream method isEnded opened⟩
+      · obtain ⟨⟨method, isEnded⟩, event⟩ := holds.whole isWhole
+        exact ⟨⟨method, stays stream method isEnded opened⟩, event⟩
       · rw [serverAfter] at none
         obtain ⟨fields, isStarted, begins⟩ := holds.arriving notWhole none
         refine ⟨fields, ?_, begins⟩
@@ -445,7 +446,9 @@ theorem Uploading.Hears.receive
   · obtain ⟨event, isEnded⟩ := h.complete stream request mem notStandIn
     exact ⟨mono _ event, isEnded⟩
   · obtain ⟨body, isBody, isRequest, isHanded, holds⟩ := h.holds stream request mem isStandIn
-    refine ⟨body, isBody, isRequest, isHanded, holds.whole, holds.arriving, fun notWhole some => ?_⟩
+    refine ⟨body, isBody, isRequest, isHanded,
+      fun isWhole => ⟨(holds.whole isWhole).1, mono _ (holds.whole isWhole).2⟩, holds.arriving,
+      fun notWhole some => ?_⟩
     obtain ⟨isEarly, r, isArrived, begins⟩ := holds.answered notWhole some
     obtain ⟨r', isArrived', begins'⟩ := arrive.arrivedIn isArrived
     exact ⟨isEarly, r', isArrived', begins.trans begins'⟩
@@ -609,7 +612,7 @@ theorem Uploading.Hears.able
         by_cases isStandIn : r.IsStandIn
         · obtain ⟨body, -, -, -, holds⟩ := h.holds _ r isHeard isStandIn
           cases isWhole : body.whole with
-          | true => obtain ⟨method, isEnded⟩ := holds.whole isWhole; exact ended method isEnded
+          | true => obtain ⟨⟨method, isEnded⟩, -⟩ := holds.whole isWhole; exact ended method isEnded
           | false =>
             obtain ⟨fields, isStarted, -⟩ := holds.arriving isWhole isNone
             rw [isStarted] at isRequest; cases isRequest; trivial
@@ -658,8 +661,8 @@ theorem Uploading.Hears.send
       rw [arrivedIn_partEvents, Option.none_or]
     refine ⟨body, isBody, isRequest, isHanded, fun isWhole => ?_, fun notWhole isNone => ?_,
       fun notWhole goesOn => ?_⟩
-    · obtain ⟨method, isEnded⟩ := holds.whole isWhole
-      exact ⟨method, stays stream method isEnded⟩
+    · obtain ⟨⟨method, isEnded⟩, event⟩ := holds.whole isWhole
+      exact ⟨⟨method, stays stream method isEnded⟩, mono _ event⟩
     · have isNone : server.responses stream = .none := isNone
       have noPart : ¬ (seen.state.server.responses stream ≠ .none ∨ stream ∈ parts.map (·.1)) :=
         fun goesOn => (maySend.begun stream).1 goesOn isNone
