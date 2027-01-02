@@ -663,6 +663,391 @@ noncomputable def requestReader.readTrailers.impl [GooseExts] [GoGlobalContext] 
   (Val #())))))
   (App (Val (GoInstruction (GoLoad go.uint64))) (Var "$res0"))))))
 
+/-- NewUploadMux returns an UploadMux without routes. maxBody is the length of the longest body that the
+    functions added with Handle take: a request with a longer one is answered with 413. The functions
+    added with HandleUpload may read all that Config.MaxBody allows.
+
+    go: uploadmux.go:28:6 -/
+noncomputable def NewUploadMux.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "maxBody"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType UploadMux.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.PointerType UploadMux.ty)))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "maxBody" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "maxBody"))
+  (Let "$r0" (App (Val (GoInstruction (GoAlloc UploadMux.ty))) (Let "$v0" (App (App (Val (GoInstruction (FuncResolve NewMux []))) (Val #())) (Val #()))
+  (Let "$v1" (App (Val (GoInstruction (GoLoad go.uint64))) (Var "maxBody"))
+  (App (Val (GoInstruction (CompositeLiteral UploadMux.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"mux")) (ElementExpression (go.GoType.PointerType Mux.ty) (Var "$v0"))), (KeyedElement (some (KeyField go!"maxBody")) (ElementExpression go.uint64 (Var "$v1")))])))))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.PointerType UploadMux.ty)))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val (GoInstruction (GoLoad (go.GoType.PointerType UploadMux.ty)))) (Var "$res0")))))
+
+/-- Handle adds a route whose function is called when the whole body has arrived, and finds it in r.Body.
+    Otherwise it is Mux.Handle.
+
+    go: uploadmux.go:34:21 -/
+noncomputable def UploadMux.Handle.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "m"
+  (Lam "method"
+  (Lam "pattern"
+  (Lam "handler"
+  (Seq (App (Val exceptionDo)
+  (Let "m" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType UploadMux.ty)))) (Var "m"))
+  (Let "handler" (App (Val (GoInstruction (GoAlloc (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.SliceType Param.ty)] false []))))) (Var "handler"))
+  (Let "pattern" (App (Val (GoInstruction (GoAlloc go.string))) (Var "pattern"))
+  (Let "method" (App (Val (GoInstruction (GoAlloc go.string))) (Var "method"))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "pattern"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.SliceType Param.ty)] false []))))) (Var "handler"))
+  (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Mux.ty) go!"Handle"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Mux.ty)))) (App (Val (GoInstruction (StructFieldRef UploadMux.ty go!"mux"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType UploadMux.ty)))) (Var "m"))))) (Var "$a0")) (Var "$a1")) (Var "$a2")))))))))))
+  (Val #()))))))
+
+/-- HandleUpload adds a route whose function is called when the head of the request has arrived. It gets
+    the body from body.Read, and r.Body is empty. The rules for it are those of an UploadHandler, and those for
+    method and pattern are those of Mux.Handle.
+
+    go: uploadmux.go:41:21 -/
+noncomputable def UploadMux.HandleUpload.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "m"
+  (Lam "method"
+  (Lam "pattern"
+  (Lam "handler"
+  (Seq (App (Val exceptionDo)
+  (Let "m" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType UploadMux.ty)))) (Var "m"))
+  (Let "handler" (App (Val (GoInstruction (GoAlloc (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.SliceType Param.ty), (go.GoType.PointerType Upload.ty)] false []))))) (Var "handler"))
+  (Let "pattern" (App (Val (GoInstruction (GoAlloc go.string))) (Var "pattern"))
+  (Let "method" (App (Val (GoInstruction (GoAlloc go.string))) (Var "method"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "pattern"))
+  (App (App (Val (GoInstruction (FuncResolve parsePattern []))) (Val #())) (Var "$a0")))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "segments" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType patternSegment.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType patternSegment.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType uploadRoute.ty)))) (App (Val (GoInstruction (StructFieldRef UploadMux.ty go!"uploads"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType UploadMux.ty)))) (Var "m"))))
+  (Let "$a1" (Let "$sl0" (Let "$v0" (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))
+  (Let "$v1" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType patternSegment.ty)))) (Var "segments"))
+  (Let "$v2" (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.SliceType Param.ty), (go.GoType.PointerType Upload.ty)] false []))))) (Var "handler"))
+  (App (Val (GoInstruction (CompositeLiteral uploadRoute.ty))) (LiteralValue [(KeyedElement (some (KeyField go!"method")) (ElementExpression go.string (Var "$v0"))), (KeyedElement (some (KeyField go!"pattern")) (ElementExpression (go.GoType.SliceType patternSegment.ty) (Var "$v1"))), (KeyedElement (some (KeyField go!"handler")) (ElementExpression (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.SliceType Param.ty), (go.GoType.PointerType Upload.ty)] false [])) (Var "$v2")))])))))
+  (App (Val (GoInstruction (CompositeLiteral (go.GoType.SliceType uploadRoute.ty)))) (LiteralValue [(KeyedElement none (ElementExpression uploadRoute.ty (Var "$sl0")))])))
+  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType uploadRoute.ty)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType uploadRoute.ty)))) (Pair (App (Val (GoInstruction (StructFieldRef UploadMux.ty go!"uploads"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType UploadMux.ty)))) (Var "m"))) (Var "$r0")))))))
+  (App (Val doExecute)
+  (Var "$r1")))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType patternSegment.ty)))) (Pair (Var "segments") (Var "$r0")))))))))))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "method"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (Var "pattern"))
+  (Let "$a2" (App (Val (GoInstruction (Convert go.untypedNil (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.SliceType Param.ty)] false []))))) (Val UntypedNil))
+  (App (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Mux.ty) go!"Handle"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Mux.ty)))) (App (Val (GoInstruction (StructFieldRef UploadMux.ty go!"mux"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType UploadMux.ty)))) (Var "m"))))) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))))))
+  (Val #()))))))
+
+/-- ServeUpload answers r with the function of its route, or without one.
+
+    go: uploadmux.go:48:21 -/
+noncomputable def UploadMux.ServeUpload.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "m"
+  (Lam "w"
+  (Lam "r"
+  (Lam "body"
+  (Seq (App (Val exceptionDo)
+  (Let "m" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType UploadMux.ty)))) (Var "m"))
+  (Let "body" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Upload.ty)))) (Var "body"))
+  (Let "r" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (Let "w" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
+  (Let "__p" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Request.ty) go!"PathSegments"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))) (Val #()))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "readable" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "segments" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType go.string)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType go.string)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType route.ty)))) (App (Val (GoInstruction (StructFieldRef Mux.ty go!"routes"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Mux.ty)))) (App (Val (GoInstruction (StructFieldRef UploadMux.ty go!"mux"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType UploadMux.ty)))) (Var "m"))))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Request.ty go!"Method"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.string)))) (Var "segments"))
+  (App (App (App (App (Val (GoInstruction (FuncResolve choose []))) (Val #())) (Var "$a0")) (Var "$a1")) (Var "$a2")))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "found" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "chosen" (App (Val (GoInstruction (GoAlloc route.ty))) (App (Val (GoInstruction (GoZeroVal route.ty))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType patternSegment.ty)))) (App (Val (GoInstruction (StructFieldRef route.ty go!"pattern"))) (Var "chosen")))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.string)))) (Var "segments"))
+  (App (App (App (Val (GoInstruction (FuncResolve namedSegments []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "values" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType Param.ty)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType Param.ty)))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType uploadRoute.ty)))) (App (Val (GoInstruction (StructFieldRef UploadMux.ty go!"uploads"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType UploadMux.ty)))) (Var "m"))))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad route.ty))) (Var "chosen"))
+  (App (App (App (Val (GoInstruction (FuncResolve uploadOf []))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "isUpload" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "upload" (App (Val (GoInstruction (GoAlloc uploadRoute.ty))) (App (Val (GoInstruction (GoZeroVal uploadRoute.ty))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "__p" (Let "$a0" (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef UploadMux.ty go!"maxBody"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType UploadMux.ty)))) (Var "m"))))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Upload.ty) go!"readAll"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Upload.ty)))) (Var "body"))) (Var "$a0")))
+  (Let "$ret0" (Fst (Fst (Var "__p")))
+  (Let "$ret1" (Snd (Fst (Var "__p")))
+  (Let "$ret2" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "$r2" (Var "$ret2")
+  (Let "ok" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "fits" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "content" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (Var "content"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Param.ty)))) (Var "values"))
+  (App (App (App (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.SliceType Param.ty)] false []))))) (App (Val (GoInstruction (StructFieldRef route.ty go!"handler"))) (Var "chosen"))) (Var "$a0")) (Var "$a1")) (Var "$a2"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (App (Val (GoInstruction (StructFieldRef Request.ty go!"Body"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))) (Var "$r0"))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "fits")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(go!"Content Too Large\n"))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType ResponseWriter.ty) go!"Write"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))))
+  (App (Val doExecute)
+  (Let "$a0" (Val #(W64 413))
+  (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType ResponseWriter.ty) go!"WriteHeader"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))) (Var "$a0")))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "ok")))
+  (App (Val doReturn)
+  (Val #()))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "ok") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "fits") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "content") (Var "$r0")))))))))))))))))
+  (If (App (Val (GoInstruction (GoLoad go.bool))) (Var "isUpload"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (Let "$a2" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType Param.ty)))) (Var "values"))
+  (Let "$a3" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Upload.ty)))) (Var "body"))
+  (App (App (App (App (App (Val (GoInstruction (GoLoad (go.GoType.FunctionType (go.signature.Signature [(go.GoType.PointerType ResponseWriter.ty), (go.GoType.PointerType Request.ty), (go.GoType.SliceType Param.ty), (go.GoType.PointerType Upload.ty)] false []))))) (App (Val (GoInstruction (StructFieldRef uploadRoute.ty go!"handler"))) (Var "upload"))) (Var "$a0")) (Var "$a1")) (Var "$a2")) (Var "$a3"))))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "isUpload") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore uploadRoute.ty))) (Pair (Var "upload") (Var "$r0"))))))))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType Param.ty)))) (Pair (Var "values") (Var "$r0")))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "found")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Mux.ty) go!"ServeHTTP"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Mux.ty)))) (App (Val (GoInstruction (StructFieldRef UploadMux.ty go!"mux"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType UploadMux.ty)))) (Var "m"))))) (Var "$a0")) (Var "$a1"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "found") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore route.ty))) (Pair (Var "chosen") (Var "$r0"))))))))))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "readable")))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (Var "w"))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Request.ty)))) (Var "r"))
+  (App (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Mux.ty) go!"ServeHTTP"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Mux.ty)))) (App (Val (GoInstruction (StructFieldRef UploadMux.ty go!"mux"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType UploadMux.ty)))) (Var "m"))))) (Var "$a0")) (Var "$a1"))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "readable") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.string)))) (Pair (Var "segments") (Var "$r0")))))))))))))))))
+  (Val #()))))))
+
+/-- uploadOf returns the upload route that was added as r. It returns false if r was added with Handle.
+
+    go: uploadmux.go:79:6 -/
+noncomputable def uploadOf.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "uploads"
+  (Lam "r"
+  (Let "$res0" (App (Val (GoInstruction (GoAlloc uploadRoute.ty))) (App (Val (GoInstruction (GoZeroVal uploadRoute.ty))) (Val #())))
+  (Let "$res1" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Seq (App (Val exceptionDo)
+  (Let "r" (App (Val (GoInstruction (GoAlloc route.ty))) (Var "r"))
+  (Let "uploads" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType uploadRoute.ty)))) (Var "uploads"))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (App (Val (GoInstruction (CompositeLiteral uploadRoute.ty))) (LiteralValue []))
+  (Let "$r1" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore uploadRoute.ty))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (Let "$range" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType uploadRoute.ty)))) (Var "uploads"))
+  (Let "u" (App (Val (GoInstruction (GoAlloc uploadRoute.ty))) (App (Val (GoInstruction (GoZeroVal uploadRoute.ty))) (Val #())))
+  (App (App (Val (slice.forRange uploadRoute.ty)) (Var "$range"))
+  (Lam "$key"
+  (Lam "$value"
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (If (If (If (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef uploadRoute.ty go!"method"))) (Var "u"))) (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef route.ty go!"method"))) (Var "r"))))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType patternSegment.ty)))) (App (Val (GoInstruction (StructFieldRef uploadRoute.ty go!"pattern"))) (Var "u")))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType patternSegment.ty)))) (App (Val (GoInstruction (StructFieldRef route.ty go!"pattern"))) (Var "r")))
+  (App (App (App (Val (GoInstruction (FuncResolve within []))) (Val #())) (Var "$a0")) (Var "$a1")))) (Val #false)) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType patternSegment.ty)))) (App (Val (GoInstruction (StructFieldRef route.ty go!"pattern"))) (Var "r")))
+  (Let "$a1" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType patternSegment.ty)))) (App (Val (GoInstruction (StructFieldRef uploadRoute.ty go!"pattern"))) (Var "u")))
+  (App (App (App (Val (GoInstruction (FuncResolve within []))) (Val #())) (Var "$a0")) (Var "$a1")))) (Val #false))
+  (Let "$r0" (App (Val (GoInstruction (GoLoad uploadRoute.ty))) (Var "u"))
+  (Let "$r1" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore uploadRoute.ty))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val doExecute)
+  (Val #())))))
+  (App (Val doExecute)
+  (Var "$key")))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore uploadRoute.ty))) (Pair (Var "u") (Var "$value"))))))))))))))
+  (Pair (App (Val (GoInstruction (GoLoad uploadRoute.ty))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))))))))
+
+/-- readAll reads the body to its end. fits is false if it is longer than max: then readAll has not read the
+    rest. ok is false if Read returns false.
+
+    go: uploadmux.go:90:18 -/
+noncomputable def Upload.readAll.impl [GooseExts] [GoGlobalContext] : val :=
+  (LamV "u"
+  (Lam "max"
+  (Let "content" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (Let "$res0" (Var "content")
+  (Let "fits" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "$res1" (Var "fits")
+  (Let "ok" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "$res2" (Var "ok")
+  (Seq (App (Val exceptionDo)
+  (Let "u" (App (Val (GoInstruction (GoAlloc (go.GoType.PointerType Upload.ty)))) (Var "u"))
+  (Let "max" (App (Val (GoInstruction (GoAlloc go.uint64))) (Var "max"))
+  (Let "all" (App (Val (GoInstruction (GoAlloc (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoZeroVal (go.GoType.SliceType go.byte)))) (Val #())))
+  (App (App (App (Val doFor) (Lam BAnon
+  (Val #true))) (Lam BAnon
+  (Let "__p" (App (App (Val (GoInstruction (MethodResolve (go.GoType.PointerType Upload.ty) go!"Read"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Upload.ty)))) (Var "u"))) (Val #()))
+  (Let "$ret0" (Fst (Var "__p"))
+  (Let "$ret1" (Snd (Var "__p"))
+  (Let "$r0" (Var "$ret0")
+  (Let "$r1" (Var "$ret1")
+  (Let "more" (App (Val (GoInstruction (GoAlloc go.bool))) (App (Val (GoInstruction (GoZeroVal go.bool))) (Val #())))
+  (Let "part" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "all"))
+  (Let "$a1" (App (Val (GoInstruction (Convert go.string (go.GoType.SliceType go.byte)))) (App (Val (GoInstruction (GoLoad go.string))) (Var "part")))
+  (App (App (App (Val (GoInstruction (FuncResolve go.append [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0")) (Var "$a1"))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore (go.GoType.SliceType go.byte)))) (Pair (Var "all") (Var "$r0")))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoGt go.uint64))) (Pair (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (Var "part"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0")))) (App (Val (GoInstruction (GoOp GoSub go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (Var "max")) (App (Val (GoInstruction (Convert go.int go.uint64))) (Let "$a0" (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "all"))
+  (App (App (Val (GoInstruction (FuncResolve go.len [(go.GoType.SliceType go.byte)]))) (Val #())) (Var "$a0")))))))))
+  (Let "$r0" (Val #(go!""))
+  (Let "$r1" (Val #false)
+  (Let "$r2" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "part")) (Val #(go!"")))))
+  (Let "$r0" (App (Val (GoInstruction (Convert (go.GoType.SliceType go.byte) go.string))) (App (Val (GoInstruction (GoLoad (go.GoType.SliceType go.byte)))) (Var "all")))
+  (Let "$r1" (Val #true)
+  (Let "$r2" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (If (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "more")))
+  (Let "$r0" (Val #(go!""))
+  (Let "$r1" (Val #false)
+  (Let "$r2" (Val #false)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (App (Val doReturn)
+  (Val #()))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res2") (Var "$r2")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0"))))))))
+  (App (Val doExecute)
+  (Val #()))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "more") (Var "$r1")))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "part") (Var "$r0"))))))))))))))
+  (Lam BAnon
+  (Val #())))))))
+  (Pair (Pair (App (Val (GoInstruction (GoLoad go.string))) (Var "$res0")) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res1"))) (App (Val (GoInstruction (GoLoad go.bool))) (Var "$res2"))))))))))))
+
 /-- Header returns the value of the first header field of r with this name, in upper or lower case, and
     how many there are. If there is none it returns "".
 

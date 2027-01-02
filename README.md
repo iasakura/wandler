@@ -127,6 +127,8 @@ of these relations that Wandler supports.
 | `json.Body` and `json.Respond`, for handlers that speak JSON, compute `Request.json` and `Response.json`, for models that do (`wp_Body`, `wp_Respond` in `Wandler/Proof/Json/Http.lean`) | proved |
 | Where two routes of a `Mux` match a request, the more specific one gets it, and the order of the routes does not matter (`chosenRoute_eq_some`, `routing_perm` in `Wandler/Http/RoutesFacts.lean`) | proved |
 | **A `Mux` is a handler if the function of each route handles the requests that go to it** (`isMux_isHandler` in `Wandler/Proof/Mux.lean`). With a model, each route is proved on its own, without mention of the others (`App.mux_isHandler` in `Wandler/App/Mux.lean`) | proved |
+| **An `UploadMux` is a handler for `ServeUploads`** if the function of each route handles the requests that go to it, those of `HandleUpload` while the body arrives and those of `Handle` when it is complete (`isUploadMux_isUploadHandler` in `Wandler/Proof/UploadMux.lean`). With a model, each route is proved on its own (`App.servesUploads_of_routes` in `Wandler/App/UploadMux.lean`), and the theorem for a function of `Handle` is the same as with a `Mux` | proved |
+| What holds for every execution of a program that calls `ServeUploads`, for every model: clients see what one run of the model produces, and each answer to a request that is not complete is one that the model gives to every request that begins so (`App.ProducesUploads` and `HttpServer.uploads` in `Wandler/App/UploadApp.lean`). The same with a database, its crashes, and any number of processes (`StoredApp.uploads_serve` and `uploads_safe` in `Wandler/App/UploadNodes.lean`) | proved |
 | Every history of a server with the contract of a model is one that the model produces (`ofApp_good`), as clients see it (`ofApp_wire_good`) | proved, from the framework's invariant |
 | The contract of a model, and what holds for every model, do not use the order of HTTP/1.1: they need `Wf` only, which also holds where responses leave in any order, as in HTTP/2 (`Contract.ofApp`, `Wandler/App/Facts.lean`) | proved |
 | Specifications of the database operations against the model (`Wandler/Kv/Specs.lean`), and the rule by which a transaction is one action of a model whose state is in the database (`App.wp_commitTxn` in `Wandler/Kv/App.lean`) | proved |
@@ -216,6 +218,7 @@ token tells nothing about the document (`login_may_return_content`).
 | Path | |
 |---|---|
 | `wandler.go`, `stream.go`, `upload.go`, `server.go`, `reader.go`, `message.go`, `chunked.go`, `address.go` | the server and the HTTP/1.1 parser |
+| `uploadmux.go` | routes for a server that reads bodies while they arrive |
 | `log.go` | what `Config.Log` hears of each response |
 | `observe/` | functions for it, which write a line for each response and count them for Prometheus, and one that counts what else happens in a program, trusted |
 | `health.go` | what a server says to a load balancer that asks whether to send it requests |
@@ -294,7 +297,8 @@ read the first section of `Wandler/Examples/News.lean`, `Explains` there, and th
 `Wandler/Examples/NewsServer.lean`. For handlers that read the body while it arrives, read
 the definitions in `Wandler/Http/Uploads.lean`, `UploadContract` in `Wandler/Framework/Uploads.lean`,
 `Wandler/Spec/Uploads.lean`, `UploadRules` in `Wandler/App/Uploads.lean`, and the last section of
-`Wandler/Examples/UploadServer.lean`.
+`Wandler/Examples/UploadServer.lean`. For such a handler of a model, read `App.ProducesUploads` in
+`Wandler/App/UploadApp.lean`.
 For applications, read `Wandler/App/Model.lean`, the statement of `ofApp_good` in `Wandler/App/Contract.lean`, and
 `Wandler/Examples/Docs.lean`. For what a target or a form means, read `Wandler/Http/Url.lean`, and
 for which route gets a request, `Wandler/Http/Routes.lean`. For the program, read `Execution` in
@@ -416,8 +420,12 @@ not come, `Upload.Read` returns false, and nothing of what the handler has writt
 from the connection only when the handler asks for more, 64 KiB at most, so a slow handler slows the client
 down. `Config.MaxBody` limits the length of a body here too, and not the memory, so a program that does not
 keep the bodies may set a large one. `Config.RequestSeconds` is for the head of a request, and then for
-each part that the handler waits for. `ServeUploads` is for clients that speak HTTP/1.1, and for programs
-where one handler takes all requests: a `Mux` has no paths for such handlers.
+each part that the handler waits for. `ServeUploads` is for clients that speak HTTP/1.1.
+
+An `UploadMux` (`uploadmux.go`) is a `Mux` for `ServeUploads`. A program says for each route whether its
+function reads the body while it arrives (`HandleUpload`) or gets the complete request, as with a `Mux`
+(`Handle`). The functions of the second kind have a limit for the body of their own, the argument of
+`NewUploadMux`: a longer one gets a 413, and the function is not called.
 
 `ServeAll` serves clients that speak HTTP/2 too, if they start with its preface: there is no change
 from HTTP/1.1 to HTTP/2 on a connection. Inside TLS (below) a client learns from the handshake that it
