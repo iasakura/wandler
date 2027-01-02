@@ -2,10 +2,11 @@
 module
 
 public import Perennial.Proof.ProofPrelude
-public import Wandler.ManualProof.github_com.iasakura.wandler.cmd.docsdb
 public import Wandler.GeneratedProof.github_com.iasakura.wandler
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.account
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.examples.docsdb
-public import Wandler.GeneratedProof.github_com.iasakura.wandler.tcp
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv.serve
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.secret
 public import Perennial.Golang.Theory
 public import Wandler.Code.github_com.iasakura.wandler.cmd.docsdb
 

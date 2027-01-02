@@ -1,6 +1,7 @@
 /-
-The document application with its data in a database (examples/docsdb): how a database holds a
-state of the model of `Wandler/Examples/Docs.lean`.
+The document application with its data in a database: how a database holds a state of the model of
+`Wandler/Examples/Docs.lean`. The server of examples/docssnap keeps its data so. That of examples/docsdb has the same
+tables for its documents, but the accounts of package account (`Wandler/Examples/DocsDbStores.lean`).
 
 The model is that of examples/docs, unchanged, so its theorems hold for this application too.
 What is new is `Stores settings store state`: the tables of the database `store` say what the

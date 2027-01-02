@@ -82,7 +82,7 @@ does not hold of programs that run in this way: the models have one database, an
 | Part | What is believed | What looks for errors |
 |---|---|---|
 | `settings/` | `Get` returns the same string for a name each time, until the process ends | `settings/*_test.go` |
-| `secret/` | `Fits` and `Digest` return the same for the same arguments each time. In no theorem: that only the right password fits, and that two tokens have two digests | `secret/*_test.go` |
+| `secret/` | `Fits` and `Digest` return the same for the same arguments each time. A password fits what `Hash` returns for it. `NewToken` returns 26 letters and digits. In no theorem: that only the right password fits, that two tokens have two digests, and that nobody guesses a token | `secret/*_test.go` |
 | `clock/` and Perennial's models of Go's package `time` | The monotonic clock does not go back while the process runs. The date is any number. `no_order_after_lifetime` says itself what it assumes of the clocks | `clock/*_test.go`, `cmd/shop/lifetime_test.go` |
 
 ## Functions that the models say nothing of
@@ -98,16 +98,16 @@ What is believed of the first three is that they return or wait, and change noth
 
 ## The functions of each main.go
 
-`cmd/ledger`, `cmd/booking` and `cmd/starter` have theirs in `kv/serve/serve.go`.
+`cmd/ledger`, `cmd/booking`, `cmd/docsdb` and `cmd/starter` have theirs in `kv/serve/serve.go`.
 
 | Function | In the model | Programs |
 |---|---|---|
-| `random` | Any number. That it is hard to guess is in no theorem | `docs`, `docstls`, `docsdb`, `docssnap`, `shop`, `shopv1`, `tickets` |
+| `random` | Any number. That it is hard to guess is in no theorem | `docs`, `docstls`, `docssnap`, `shop`, `shopv1`, `tickets` |
 | `fail` | It returns. In fact the process ends | All |
-| `halt` | It never returns and does nothing. In fact the process ends | `docsdb`, `docssnap`, `shop`, `shopv1`, `ledger`, `booking`, `starter`, `counts` |
+| `halt` | It never returns and does nothing. In fact the process ends | `docssnap`, `shop`, `shopv1`, `ledger`, `booking`, `docsdb`, `starter`, `counts` |
 | `waitForSignal`, `waitForBalancers`, `waitAnHour`, `waitAWhile`, `pause` | They return at any time | Those that stop when asked to, and those with jobs |
-| `connect` | Nothing. In fact it chooses the database, before the first transaction | `docsdb`, `docssnap`, `shop`, `shopv1` |
-| `configure` | It returns any string. In fact it reads the flags, chooses the database, and returns the address | `ledger`, `booking`, `starter`, `counts` |
+| `connect` | Nothing. In fact it chooses the database, before the first transaction | `docssnap`, `shop`, `shopv1` |
+| `configure` | It returns any string. In fact it reads the flags, chooses the database, and returns the address | `ledger`, `booking`, `docsdb`, `starter`, `counts` |
 
 A process that ends has done the start of what the model goes on to do. The theorems hold at every moment of an
 execution, so they hold of a process that ends in `fail` or `halt`.

@@ -1,11 +1,11 @@
 /-
-The function of package secret, for the proofs of programs that check passwords.
-
-`Fits(stored, password)` returns `Secret.fits stored password` (`Wandler/Secret/Impl.lean`).
+The functions of package secret, for the proofs of programs that let users log in. What is known of `Secret.fits`,
+`Secret.digest` and `Secret.IsToken` is in `Wandler/Secret/Impl.lean`.
 -/
 module
 
 public import Perennial.Proof.ProofPrelude
+public import Wandler.Http.Bytes
 public import Wandler.Secret.Specs
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.secret
 
@@ -54,6 +54,34 @@ theorem wp_Fits (stored password : GoString) :
   iapply wp_secretFits
   iapply HΦ
   itrivial
+
+/-- `Hash` returns a text that the password fits. -/
+theorem wp_Hash (password : GoString) :
+    {{ (True : IProp GF) }} (App (Val (@! Hash)) (Val #password))
+    {{ (stored : GoString), RET #stored; ⌜Secret.fits stored password = true⌝ }} := by
+  wp_start
+  iapply wp_secretHash
+  iintro %stored %fits
+  iapply HΦ
+  ipureintro; exact fits
+
+/-- `NewToken` returns some token. It may be one that it has returned before. -/
+theorem wp_NewToken :
+    {{ (True : IProp GF) }} (App (Val (@! NewToken)) (Val #()))
+    {{ (token : GoString), RET #token; ⌜Secret.IsToken token⌝ }} := by
+  wp_start
+  iapply wp_secretNewToken
+  iintro %token %isToken
+  iapply HΦ
+  ipureintro; exact isToken
+
+omit [GooseExts] [GooseSemantics] [GooseInterp] [HasExt secretExt] go_gctx hG sem package_sem in
+/-- A cookie or a field of a header may have a token as its value. -/
+theorem isToken_all {token : GoString} (isToken : Secret.IsToken token) : token.all Wandler.Byte.isToken := by
+  have all : ∀ c : Byte, 65 ≤ c.toNat ∧ c.toNat ≤ 90 ∨ 50 ≤ c.toNat ∧ c.toNat ≤ 55 →
+      Wandler.Byte.isToken c = true := by
+    decide +kernel
+  exact List.all_eq_true.2 fun c h => all c (isToken.2 c h)
 
 theorem wp_Digest (token : GoString) :
     {{ (True : IProp GF) }} (App (Val (@! Digest)) (Val #token))

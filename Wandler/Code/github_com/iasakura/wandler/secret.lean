@@ -34,6 +34,9 @@ opaque sumSize [GooseExts] [GoGlobalContext] : val
 noncomputable def Digest [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/secret.Digest"
 
+noncomputable def NewToken [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler/secret.NewToken"
+
 noncomputable def Hash [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler/secret.Hash"
 
@@ -54,11 +57,11 @@ goose config): no Lean name, allocation or initialization step, so no translated
 them. Trusted: not running each one's Go initializer is unobservable (it terminates, cannot
 panic, and has no effect beyond the variable), for the reason given.
 
-- `slots` (`var slots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))`): The limit of how many calls of Fits work at a time. Making it terminates and cannot panic, and only Fits uses it.
+- `slots` (`var slots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))`): The limit of how many calls of Fits and Hash work at a time. Making it terminates and cannot panic, and only they use it.
 
 -/
 noncomputable def skipped' : List go.SkippedVar := [
-  ⟨"github.com/iasakura/wandler/secret.slots", "The limit of how many calls of Fits work at a time. Making it terminates and cannot panic, and only Fits uses it.\n", "var slots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))"⟩]
+  ⟨"github.com/iasakura/wandler/secret.slots", "The limit of how many calls of Fits and Hash work at a time. Making it terminates and cannot panic, and only they use it.\n", "var slots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))"⟩]
 
 noncomputable instance info' : PkgInfo pkg_id.github_com.iasakura.wandler.secret where
   pkgImportedPkgs := []
@@ -74,9 +77,13 @@ noncomputable def initialize' [GooseExts] [GoGlobalContext] : val :=
 
 class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFunctions] : Prop where
   Digest_unfold : FuncUnfold Digest [] Digest.impl
+  NewToken_unfold : FuncUnfold NewToken [] NewToken.impl
+  Hash_unfold : FuncUnfold Hash [] Hash.impl
   Fits_unfold : FuncUnfold Fits [] Fits.impl
 
 attribute [instance] Assumptions.Digest_unfold
+  Assumptions.NewToken_unfold
+  Assumptions.Hash_unfold
   Assumptions.Fits_unfold
 
 end github_com.iasakura.wandler.secret

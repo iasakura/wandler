@@ -71,9 +71,10 @@ example [GoGlobalContext] [lctx : GoLocalContext] (program : Expr) (store : KvSt
     ∃ system : DistCfg, DbNodesExecution program store [] system ∧
       system.nodes.length = count := by
   let first (node : Nat) : state :=
-    { heap := ∅, goState := ⟨lctx, ∅⟩, world := (⟨node, 0⟩, (⟨∅, ∅⟩, (default, ⟨⟩))),
+    { heap := ∅, goState := ⟨lctx, ∅⟩, world := (⟨node, 0⟩, (⟨∅, ∅⟩, (default, (default, (default, ⟨⟩))))),
       threads := 1 }
-  let g : GlobalState := { globalWorld := ([], ({ store := store }, (default, ⟨⟩))), usedProphId := ∅ }
+  let g : GlobalState :=
+    { globalWorld := ([], ({ store := store }, (default, (default, (default, ⟨⟩))))), usedProphId := ∅ }
   refine ⟨distInit (((List.range count).map first).map fun σ => (program, σ)) g,
     ⟨(List.range count).map first, g, 0, [], ?_, ⟨rfl, rfl⟩, .refl _, rfl⟩, by simp [distInit]⟩
   intro node σ h
@@ -106,7 +107,7 @@ theorem HttpServer.invariants_alloc {A : App} [Pos.Countable A.State] [Pos.Count
           server.Parts (extGlobal tcpExt w)⌝) := by
   iintro Hg
   -- a local ghost state, only to state the invariants with
-  imod goose_local_init (G := G) 2 (by omega) default g ⟨trivial, trivial, trivial, trivial⟩
+  imod goose_local_init (G := G) 2 (by omega) default g ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩
     with ⟨%L, -⟩
   letI hG : HeapGS .hasLC serverGF := ⟨G, L⟩
   icases dbStart g.globalWorld $$ Hg with ⟨Hh, Hs⟩
@@ -164,7 +165,7 @@ theorem HttpServer.adequacy_database_nodes {A : App} [Pos.Countable A.State]
     obtain ⟨node, hnode, -, rfl⟩ := hi
     exact oneThread node (List.mem_of_getElem? hnode)
   have initLocal : ∀ node, node ∈ nodes → extsInitP node.2.world g.globalWorld :=
-    fun _ _ => ⟨trivial, trivial, trivial, trivial⟩
+    fun _ _ => ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩
   -- the first run of every node: the invariants, which all nodes share
   have first [G : GooseGlobalGS .hasLC serverGF] (names : AppNames)
       (L : GooseLocalGS serverGF) :
@@ -183,7 +184,7 @@ theorem HttpServer.adequacy_database_nodes {A : App} [Pos.Countable A.State]
       (fun w => (Wf (server.history (extGlobal tcpExt w)) ∧
         A.ProducesOnWire (server.history (extGlobal tcpExt w))) ∧
         server.Parts (extGlobal tcpExt w))
-      ⟨trivial, trivial, trivial, trivial⟩ initLocal (fun {_} _ => server.restart Stores) ?_ ?_ n κs
+      ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩ initLocal (fun {_} _ => server.restart Stores) ?_ ?_ n κs
       system steps (by omega) oneThread below
     · intro G _
       iintro Hg
@@ -203,7 +204,7 @@ theorem HttpServer.adequacy_database_nodes {A : App} [Pos.Countable A.State]
       iintro %v _; itrivial
   · have := goose_dist_crash_adequacy (GF := serverGF) (n + 1) (n + 2) nodes g
       (fun _ v => v = #()) (fun _ p h => intoVal_ne_PanicV () p h.symm)
-      ⟨trivial, trivial, trivial, trivial⟩ initLocal (fun {_} _ => server.restart Stores) ?_ ?_ n κs
+      ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩ initLocal (fun {_} _ => server.restart Stores) ?_ ?_ n κs
       system steps (by omega) oneThread below
     · intro node threads σ at_node thread h
       obtain ⟨-, notStuck, noPanic⟩ := this node threads σ at_node

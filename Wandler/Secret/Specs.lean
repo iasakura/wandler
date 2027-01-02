@@ -1,5 +1,5 @@
 /-
-Reasoning principles for passwords: `Fits(stored, password)` returns `Secret.fits stored password`.
+Reasoning principles for passwords and tokens: what `Fits`, `Hash`, `Digest` and `NewToken` return.
 -/
 module
 
@@ -78,6 +78,50 @@ theorem wp_secretFits (stored password : GoString) (Φ : val → IProp GF) :
   iframe Hheap Hl Hg
   iapply wp_value'
   iexact HΦ
+
+theorem wp_secretHash (password : GoString) (Φ : val → IProp GF) :
+    (∀ stored : GoString, ⌜Secret.fits stored password = true⌝ -∗ Φ #stored)
+    ⊢ WP (ExternalOp secretExt.name "Hash" (Val #password)) @ s; E {{ Φ }} := by
+  iintro HΦ
+  iapply wp_extStep "Hash" #password Φ (by simp)
+  iintro %σ %l %g Hheap Hl Hg
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hclose
+  isplitr
+  · ipureintro
+    obtain ⟨stored, fits⟩ := Secret.exists_fits password
+    exact ⟨_, σ, _, g, rfl, rfl, rfl, password, stored, rfl, fits, rfl⟩
+  inext
+  iintro %e' %σ' %l' %g' %Hst _
+  obtain ⟨rfl, rfl, rfl, password', stored, Hargs, fits, rfl⟩ := Hst
+  obtain rfl := go.intoVal_inj (V := GoString) Hargs
+  imod Hclose
+  imodintro
+  iframe Hheap Hl Hg
+  iapply wp_value'
+  iapply HΦ
+  ipureintro; exact fits
+
+theorem wp_secretNewToken (Φ : val → IProp GF) :
+    (∀ token : GoString, ⌜Secret.IsToken token⌝ -∗ Φ #token)
+    ⊢ WP (ExternalOp secretExt.name "NewToken" (Val #())) @ s; E {{ Φ }} := by
+  iintro HΦ
+  iapply wp_extStep "NewToken" #() Φ (by simp)
+  iintro %σ %l %g Hheap Hl Hg
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hclose
+  isplitr
+  · ipureintro
+    exact ⟨_, σ, _, g, rfl, rfl, rfl, List.replicate 26 65, rfl, by unfold Secret.IsToken; decide, rfl⟩
+  inext
+  iintro %e' %σ' %l' %g' %Hst _
+  obtain ⟨rfl, rfl, rfl, token, _, isToken, rfl⟩ := Hst
+  imod Hclose
+  imodintro
+  iframe Hheap Hl Hg
+  iapply wp_value'
+  iapply HΦ
+  ipureintro; exact isToken
 
 theorem wp_secretDigest (token : GoString) (Φ : val → IProp GF) :
     Φ #(Secret.digest token)

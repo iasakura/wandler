@@ -11,8 +11,9 @@ connection that the shop opened, to `cmd/provider`. The hypotheses of the theore
   `Wandler/Examples/ShopExample.lean` has one.
 * `refused_without_login` is about a request whose token is from no login. There is none here.
 
-The database has a text for the password of the user (`exampleStore`). Nothing is known of `Secret.fits`, so that the
-password fits the text is a hypothesis here. The text of the run was one that `secret.Hash` gave for the password.
+The database has a text for the password of the user (`exampleStore`). Of `Secret.fits` it is known only that there is a
+text for each password (`Secret.exists_fits`), so the example is for any text that the password fits. The text of the
+run was one that `secret.Hash` gave for the password.
 -/
 module
 
