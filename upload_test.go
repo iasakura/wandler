@@ -396,6 +396,7 @@ func TestUploadMemory(t *testing.T) {
 	}, wandler.Config{MaxBody: size})
 	for _, known := range []bool{true, false} {
 		most = 0
+		runtime.GC() // what other tests have left does not count
 		body := io.LimitReader(zeros{}, size)
 		request, err := http.NewRequest("POST", "http://"+addr+"/", bufio.NewReader(body))
 		if err != nil {

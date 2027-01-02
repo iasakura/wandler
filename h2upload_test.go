@@ -440,6 +440,7 @@ func TestHTTP2UploadMemory(t *testing.T) {
 		}
 		w.Write(fmt.Sprint(total))
 	}, wandler.Config{MaxBody: size})
+	runtime.GC() // what other tests have left does not count
 	begin := time.Now()
 	response, err := h2Client(t).Post("http://"+addr+"/", "text/plain", io.LimitReader(zeros{}, size))
 	if got := bodyOf(t, response, err); got != fmt.Sprint(size) {
