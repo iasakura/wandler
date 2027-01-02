@@ -117,21 +117,22 @@ var bombs = []struct {
 func TestDecodeTime(t *testing.T) {
 	const factor = 64
 	for _, c := range bombs {
-		best := func(block string, limit time.Duration) time.Duration {
+		// The best of five, or the first that takes at most enough: other programs can make each of them longer.
+		best := func(block string, enough time.Duration) time.Duration {
 			least := time.Hour
 			for range 5 {
 				start := time.Now()
 				if _, _, ok := NewDecoder().Decode(block, maxList); !ok {
 					t.Fatalf("%s: refused", c.name)
 				}
-				if least = min(least, time.Since(start)); least > limit {
+				if least = min(least, time.Since(start)); least <= enough {
 					break
 				}
 			}
 			return least
 		}
 		const size = 1 << 13
-		short := best(c.block(size), time.Hour)
+		short := best(c.block(size), 0)
 		limit := 10 * factor * short
 		took := best(c.block(factor*size), limit)
 		t.Logf("%s: %v, and %v for %d times the length", c.name, short, took, factor)
