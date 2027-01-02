@@ -33,6 +33,8 @@ jobs:
           lint: false
       - name: No sorry, no extra axioms
         run: lake env lean Tools/Audit.lean
+      - name: No two rules about the translated code contradict each other
+        run: lake env lean Tools/Overlap.lean
       - name: The Lean translation is that of the Go code
         run: |
           scripts/translate.sh
