@@ -21,7 +21,8 @@ import (
 // its tables and makes the values.
 //
 // A declaration changes only where the rows are. A table of kv is still a map from keys to values, as the model has it,
-// also for a program that writes what is no row. Memory and SQL ignore declarations.
+// also for a program that writes what is no row. Memory and SQL ignore declarations: SQL keeps the rows with all others,
+// and never looks into the SQL tables described here (kinds.go).
 //
 // # Where the rows are
 //
@@ -468,12 +469,16 @@ func (s *Postgres) use(d *declaration) error {
 
 // useDeclared makes the tables ready of all that is declared. What cannot be used is in the log.
 func (s *Postgres) useDeclared() {
-	declared.mu.Lock()
-	all := slices.Collect(maps.Values(declared.tables))
-	declared.mu.Unlock()
-	for _, d := range all {
+	for _, d := range allDeclared() {
 		s.use(d)
 	}
+}
+
+// allDeclared returns the declarations that there are now.
+func allDeclared() []*declaration {
+	declared.mu.Lock()
+	defer declared.mu.Unlock()
+	return slices.Collect(maps.Values(declared.tables))
 }
 
 // prepareTables carries out the attempt u.
@@ -542,6 +547,31 @@ func (s *Postgres) create(d *declaration) error {
 	}
 	if isInUse {
 		return fmt.Errorf("%w: %s has rows of %q, from before it was declared", errWrong, s.Table, d.shape.Name)
+	}
+	return nil
+}
+
+// leftByPostgres returns an error if there are rows in the SQL tables of what is declared. A table of another program
+// that has such a name, but other columns, does not matter.
+func leftByPostgres(db *sql.DB) error {
+	for _, d := range allDeclared() {
+		for _, r := range d.relations {
+			var has sql.NullString
+			if err := db.QueryRow(definitionOf, r.name).Scan(&has); err != nil {
+				return err
+			}
+			if has.String != r.definition() {
+				continue
+			}
+			var hasRows bool
+			if err := db.QueryRow("SELECT EXISTS (SELECT FROM " + r.name + ")").Scan(&hasRows); err != nil {
+				return err
+			}
+			if hasRows {
+				return fmt.Errorf("store: the SQL table %s has rows of the declared table %q, which %s does not read: "+
+					"move them, and empty the SQL tables, before you change the Store", r.name, d.shape.Name, serializable.name)
+			}
+		}
 	}
 	return nil
 }

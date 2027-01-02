@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -984,4 +985,193 @@ func TestPostgresColumnsUseTheIndex(t *testing.T) {
 	if most := rounds * 3 * (1 + 3*page + 3*3 + 1) * 2; got > most {
 		t.Errorf("%d rows were looked at, more than %d", got, most)
 	}
+}
+
+// Every character that a text can have comes back with the same bytes, and keys are in the order of their bytes.
+func TestPostgresColumnsEveryCharacter(t *testing.T) {
+	s, name := openDeclared(t)
+	texts := []string{"", " ", "a", "a ", "a  ", "A", "\t", "a\n", "é", "e\u0301", strings.Repeat("é ", 1<<20)}
+	var text strings.Builder
+	for r := rune(1); r <= utf8.MaxRune; r++ {
+		if utf8.ValidRune(r) {
+			text.WriteRune(r)
+		}
+		if r%5000 == 0 || r == utf8.MaxRune {
+			texts = append(texts, text.String())
+			text.Reset()
+		}
+	}
+	var writes []Write
+	var reads []Read
+	for i, text := range texts {
+		value := valueOfRow(text, "1", "1", "1")
+		writes = append(writes, Write{Table: name, Key: fmt.Sprint("text ", i), Value: value})
+		reads = append(reads, Read{name, fmt.Sprint("text ", i), value, true})
+	}
+	if got := s.Commit(nil, nil, writes); got != Committed {
+		t.Fatalf("Commit = %d", got)
+	}
+	for i, r := range reads {
+		if value, found, err := s.Get(name, r.Key); value != r.Value || !found || err != nil {
+			t.Errorf("the text %d, of %d bytes, comes back as another one: %t, %v", i, len(texts[i]), found, err)
+		}
+	}
+	if got := s.Commit(reads, nil, []Write{{Table: "other", Key: "x"}}); got != Committed {
+		t.Errorf("Commit with what was put = %d", got)
+	}
+
+	keys := []string{"a", "a ", "a/", "a/b", "a0", "A", "é", "e\u0301", "\u007f", "\u0080", "\uffff", "\U00010000"}
+	for r := rune(1); r <= utf8.MaxRune; r += 397 {
+		if utf8.ValidRune(r) {
+			keys = append(keys, string(r), string(r)+"/1")
+		}
+	}
+	slices.Sort(keys)
+	keys = slices.Compact(keys)
+	writes = nil
+	for _, key := range keys {
+		writes = append(writes, putRow(name, key, "b/c", "7", "7", "0")...)
+	}
+	if got := s.Commit(nil, nil, writes); got != Committed {
+		t.Fatalf("Commit = %d", got)
+	}
+	for _, table := range []string{"/user/b/c", "/total/7", "/end/7", "/open/0"} {
+		got := []string{}
+		for after, isLast := "", false; !isLast; {
+			rows, err := s.List(name+table, after, 1000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range rows {
+				got = append(got, row.Key)
+				after = row.Key
+			}
+			isLast = len(rows) < 1000
+		}
+		if !slices.Equal(got, keys) {
+			t.Errorf("%s: the pages have %d keys, and not the %d keys in the order of their bytes", table, len(got), len(keys))
+		}
+	}
+}
+
+// A declared table may have a name that means something in SQL. The other tables go on with it, also on new connections.
+func TestPostgresColumnsNames(t *testing.T) {
+	for _, name := range []string{"excluded", "select", "user", "t", "p", "page", "text"} {
+		t.Run(name, func(t *testing.T) {
+			db, table := openPostgres(t)
+			if got := textOf(t, db, "SELECT to_regclass('public.\""+name+"\"')"); got != "()" {
+				t.Skip("the database has a table with this name")
+			}
+			declareFor(t, db, everyKind(name))
+			s, err := OpenPostgres("pgx", os.Getenv("WANDLER_PG_DSN"), table)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.DB.Close()
+			s.DB.SetMaxIdleConns(0) // each call has a new connection
+			row := putRow(name, "a", "anna", "1", "1", "1")
+			for range 2 {
+				if got := s.Commit(nil, nil, append(row, Write{Table: "other", Key: "x"})); got != Committed {
+					t.Errorf("Commit = %d", got)
+				}
+			}
+			if value, found, err := s.Get(name+"/user/anna", "a"); value != row[0].Value || !found || err != nil {
+				t.Errorf("Get = %q, %t, %v", value, found, err)
+			}
+			if got := s.Commit(nil, nil, []Write{{Table: "other", Key: "x"}}); got != Committed {
+				t.Errorf("Commit without the table = %d", got)
+			}
+		})
+	}
+}
+
+// A server that ends while it makes the tables leaves none of them. The next call makes them all.
+func TestPostgresColumnsHalfMade(t *testing.T) {
+	logged := logOf(t)
+	s, name := openDeclared(t)
+	// Somebody makes the last table, so that s waits there.
+	blocker, err := s.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback()
+	if _, err := blocker.Exec(`CREATE TABLE "` + name + `_by_open" (x int)`); err != nil {
+		t.Fatal(err)
+	}
+	row := putRow(name, "a", "anna", "1", "1", "1")
+	outcome := make(chan uint64, 1)
+	go func() { outcome <- s.Commit(nil, nil, row) }()
+	waiting := " FROM pg_stat_activity WHERE application_name = '" + s.Table + "' AND wait_event_type = 'Lock'"
+	waitFor(t, func() bool { return textOf(t, s.DB, "SELECT count(*)"+waiting) == "(1)" })
+	textOf(t, s.DB, "SELECT pg_terminate_backend(pid, 5000)"+waiting)
+	if got := <-outcome; got != Failed {
+		t.Errorf("Commit = %d", got)
+	}
+	tables := "SELECT count(*) FROM pg_class WHERE relkind = 'r' AND relname LIKE '" + name + "%'"
+	if got := textOf(t, s.DB, tables); got != "(0)" {
+		t.Errorf("%s tables are left", got)
+	}
+	blocker.Rollback()
+	if got := s.Commit(nil, nil, row); got != Committed {
+		t.Errorf("Commit = %d, and the log has %q", got, logged)
+	}
+	if got := textOf(t, s.DB, tables); got != "(5)" {
+		t.Errorf("there are %s tables", got)
+	}
+}
+
+// The Store of a database with declared tables cannot be changed while the one Store has rows that the other does not
+// read.
+func TestPostgresColumnsKinds(t *testing.T) {
+	db, table := openPostgres(t)
+	name := table + "_rows"
+	declareFor(t, db, everyKind(name))
+	dsn := os.Getenv("WANDLER_PG_DSN")
+	stopped := func() { // PostgreSQL ends a session a moment after its connection is closed
+		waitFor(t, func() bool {
+			return textOf(t, db, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 2 AND objid = '"+
+				table+"'::regclass::oid") == "(0)"
+		})
+	}
+	commit := func(s Store, writes []Write) {
+		t.Helper()
+		if got := s.Commit(nil, nil, writes); got != Committed {
+			t.Errorf("Commit = %d", got)
+		}
+	}
+
+	locks, err := OpenPostgres("pgx", dsn, table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit(locks, putRow(name, "a", "anna", "1", "1", "1"))
+	locks.DB.Close()
+	stopped()
+	for _, r := range everyKind(name).relations() {
+		if _, err := OpenSerializable("pgx", dsn, table); err == nil || !strings.Contains(err.Error(), r.name) {
+			t.Errorf("OpenSerializable with rows in %s: %v", r.name, err)
+		}
+		stopped()
+		if _, err := db.Exec("DELETE FROM " + r.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serial, err := OpenSerializable("pgx", dsn, table)
+	if err != nil {
+		t.Fatalf("OpenSerializable when the tables are empty: %v", err)
+	}
+	commit(serial, putRow(name, "b", "anna", "1", "1", "1"))
+	serial.DB.Close()
+	stopped()
+
+	// The other way round, the Postgres opens, as the other tables can be used.
+	logged := logOf(t)
+	if locks, err = OpenPostgres("pgx", dsn, table); err != nil {
+		t.Fatal(err)
+	}
+	defer locks.DB.Close()
+	if _, _, err := locks.Get(name, "b"); err == nil || !strings.Contains(logged.String(), "has rows of") {
+		t.Errorf("Get of a row that SQL has put: %v, and the log has %q", err, logged)
+	}
+	commit(locks, []Write{{Table: "other", Key: "x"}})
 }

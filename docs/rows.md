@@ -220,8 +220,14 @@ the new version starts (`Rows.Table.Holds.empty`), and the model of the new vers
    `Rows.Table.put_puts_fewer` and `Rows.Table.delete_deletes_fewer` (`Wandler/Kv/RowsIndexes.lean`): `Put` and
    `Delete` of a table keep `Holds` of the table with fewer indexes. The proofs of V1 use them with `wp_Put_exact`
    and `wp_Delete_exact` (`Wandler/Proof/Rows.lean`).
-2. *Fill the index.* When no process of the old version is left, put every row again, as it is. A transaction that
-   does so is an action of the model that changes nothing.
+2. *Empty the index, and then fill it.* First wait until no process of the old version is left. The index can have
+   rows that are not in the table then: while both versions ran, the old one has changed and removed rows that V1 had
+   put, and has left the index as it was. To put the row again does not help, as `Put` removes from the index only
+   what the table has now. So remove all rows of the index. With `store.Postgres` that is
+   `DELETE FROM orders_by_status`, and with `store.SQL`, at the level `SERIALIZABLE`,
+   `DELETE FROM kv WHERE tab >= 'orders/status/' AND tab < 'orders/status0'`. V1 may run meanwhile: it does not read
+   the index, and its `Stores` says nothing about it. What V1 puts after that is right. If the statement fails because
+   of a transaction of V1, send it again. Then put every row again, as it is. A transaction that does so is an action of the model that changes nothing.
 3. *V2 reads the index.* Its `Stores` has `Holds` with the index. V1 keeps that too, so prove V1 for it as well: the
    proofs of its handlers are the same, as they use `Put`, `Delete` and `Get` only. Then V1 and V2 have one `Stores`.
    The theorem then starts from a database that holds a state with the index filled, which step 2 has made true. No
@@ -241,11 +247,17 @@ old version that puts a row drops the new column, and `Holds` asks for the exact
 such a mix. What would be needed is a `Holds` that allows both forms of a row, and a new version that is proved for
 it and does not yet rely on the new column.
 
-**Removing a column or an index, and changing a kind.** As adding a column: stop all servers.
+**Removing a column or an index, and changing a kind.** As adding a column: stop all servers. The SQL table of an index
+that is no longer declared stays, with the rows that it had. Drop it, so that a version that declares the index again
+does not find old rows there.
 
-In all cases `store.Postgres` keeps a mistake from doing harm: a server whose declaration does not fit the SQL tables
-fails its transactions on that table, and a name that was used without a declaration cannot be declared while rows
-are left under it.
+**Changing the Store.** `store.SQL` does not read the SQL tables with columns, and `store.Postgres` does not read the
+rows of a declared table in the table `kv`. So stop all servers, and move the rows, before you change the one for the
+other. `store.OpenSerializable` refuses to open a database with rows in the SQL tables of what is declared by then.
+
+`store.Postgres` keeps a mistake with the columns or the name from doing harm: a server whose declaration does not fit
+the SQL tables fails its transactions on that table, and a name that was used without a declaration cannot be
+declared while rows are left under it. Nothing notices an index that does not agree with its table.
 
 ## What is left
 
