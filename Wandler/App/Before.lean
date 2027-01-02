@@ -7,6 +7,8 @@ only that the request is in the history, but that it came first.
 
 * `App.Explains.before_answer`: the requests that arrived before the action of `answerId` arrived before its
   answer;
+* `App.Explains.answer_of_action`: if a request acts once, its answer is made from the result of whichever action of
+  it is in the run. `App.Explains.acted` in `Wandler/App/Moments.lean` begins with the answer, this with the action;
 * `split_order`: of two items of a run one is before the other, or they are the same.
 
 `Wandler/Examples/BookingHistory.lean` uses them.
@@ -73,5 +75,104 @@ theorem App.Explains.before_answer {A : App} {trace : List (TraceItem A)} {histo
     runAfter, fun otherId other arrived => ⟨seenBefore, seenAfter, response, split, ?_⟩⟩
   rw [← isBefore, mem_wire_req, httpEvents_append]
   exact List.mem_append_left _ arrived
+
+/-- A request whose procedure acts once has one action in a run: whichever is found there, the request has still to be
+answered from its result, or was answered from it. -/
+theorem App.Run.acts_once {A : App} {trace : List (TraceItem A)} {state : A.State} {pending : A.Pending}
+    (run : A.Run trace state pending) (wf : Wf (httpEvents trace)) {requestId : ReqId} {request : Request}
+    {action : A.Action} {respond : A.Result → Response}
+    (does : A.procedure request = .perform action fun result => .respond (respond result))
+    (arrived : .req requestId request ∈ httpEvents trace) {found : A.Action} {result : A.Result}
+    {stateBefore : A.State} (here : .action requestId found result stateBefore ∈ trace) :
+    pending requestId = some (.respond (respond result)) ∨
+      (pending requestId = none ∧
+        ∀ answer, .resp requestId answer ∈ httpEvents trace → answer = respond result) := by
+  induction run generalizing found result stateBefore with
+  | start => cases here
+  | @requestArrives trace _ _ otherId other run ih =>
+    have here : .action requestId found result stateBefore ∈ trace := by simpa using here
+    obtain ⟨before, after, split⟩ := List.append_of_mem here
+    have earlier : ∃ request, .req requestId request ∈ httpEvents trace := by
+      rw [split] at run
+      obtain ⟨_, _, _, run, isPending, -⟩ := run.at_action
+      obtain ⟨request, arrived, -⟩ := run.pending_follows isPending
+      exact ⟨request, by rw [split, httpEvents_append]; exact List.mem_append_left _ arrived⟩
+    obtain ⟨_, earlier⟩ := earlier
+    rw [httpEvents_append, httpEvents_http] at wf arrived ⊢
+    have differ : requestId ≠ otherId := by
+      rintro rfl; exact (req_fresh wf).1 _ earlier
+    have arrived : .req requestId request ∈ httpEvents trace := by simpa [differ] using arrived
+    simpa [App.Pending.set, differ] using ih ((wf_snoc _ _).1 wf).1 arrived here
+  | @actionHappens trace _ _ _ otherId _ next got run isPending step ih =>
+    rw [httpEvents_append, httpEvents_action, List.append_nil] at wf arrived ⊢
+    by_cases isOther : requestId = otherId
+    · subst isOther
+      rcases List.mem_append.1 here with here | here
+      · rcases ih wf arrived here with isPending' | ⟨isPending', -⟩
+        · rw [isPending] at isPending'; cases isPending'
+        · rw [isPending] at isPending'; cases isPending'
+      · cases List.mem_singleton.1 here
+        obtain ⟨request', arrived', follows⟩ := run.pending_follows isPending
+        cases req_unique wf arrived arrived'
+        rw [does] at follows
+        have isNext : next = fun result => .respond (respond result) := by
+          rcases Procedure.Follows.head follows with h | ⟨_, -, h⟩
+          · cases h; rfl
+          · cases Procedure.Follows.of_respond h
+        subst isNext
+        exact .inl (by simp [App.Pending.set])
+    · have here : .action requestId found result stateBefore ∈ trace := by
+        rcases List.mem_append.1 here with here | here
+        · exact here
+        · cases List.mem_singleton.1 here; exact absurd rfl isOther
+      simpa [App.Pending.set, isOther] using ih wf arrived here
+  | @responseLeaves trace _ _ otherId response run isPending ih =>
+    have here : .action requestId found result stateBefore ∈ trace := by simpa using here
+    rw [httpEvents_append, httpEvents_http] at wf arrived ⊢
+    have arrived : .req requestId request ∈ httpEvents trace := by simpa using arrived
+    have known := ih ((wf_snoc _ _).1 wf).1 arrived here
+    by_cases isOther : requestId = otherId
+    · subst isOther
+      rcases known with isPending' | ⟨isPending', -⟩
+      · rw [isPending] at isPending'
+        cases isPending'
+        refine .inr ⟨by simp [App.Pending.set], fun answer sent => ?_⟩
+        rcases List.mem_append.1 sent with sent | sent
+        · rw [run.answered_done ((wf_snoc _ _).1 wf).1 sent] at isPending; cases isPending
+        · cases List.mem_singleton.1 sent; rfl
+      · rw [isPending] at isPending'; cases isPending'
+    · simpa [App.Pending.set, isOther] using known
+  | @refusedArrives trace _ _ _ _ run ih =>
+    have here : .action requestId found result stateBefore ∈ trace := by simpa using here
+    rw [httpEvents_append, httpEvents_http] at wf arrived ⊢
+    have arrived : .req requestId request ∈ httpEvents trace := by simpa using arrived
+    simpa using ih ((wf_snoc _ _).1 wf).1 arrived here
+  | @refusalLeaves trace _ _ otherId why run refused ih =>
+    have here : .action requestId found result stateBefore ∈ trace := by simpa using here
+    rw [httpEvents_append, httpEvents_http] at wf arrived ⊢
+    have arrived' : .req requestId request ∈ httpEvents trace := by simpa using arrived
+    have wf' := ((wf_snoc _ _).1 wf).1
+    have differ : requestId ≠ otherId := by
+      rintro rfl; exact not_bad_of_req wf' arrived' why refused
+    simpa [differ] using ih wf' arrived' here
+  | @environmentActs trace _ _ _ run change ih =>
+    have here : .action requestId found result stateBefore ∈ trace := by simpa using here
+    rw [httpEvents_append, httpEvents_environment, List.append_nil] at wf arrived ⊢
+    exact ih wf arrived here
+
+/-- What the answer to a request is, if the request acts once and its action had the result `result`. -/
+theorem App.Explains.answer_of_action {A : App} {trace : List (TraceItem A)} {history : List Event}
+    (explains : A.Explains trace history) {requestId : ReqId} {request : Request} {response : Response}
+    {action : A.Action} {respond : A.Result → Response}
+    (does : A.procedure request = .perform action fun result => .respond (respond result))
+    (arrived : .req requestId request ∈ history) (notHead : request.method ≠ ascii "HEAD")
+    {found : A.Action} {result : A.Result} {stateBefore : A.State}
+    (here : .action requestId found result stateBefore ∈ trace) (sent : .resp requestId response ∈ history) :
+    response.status = (respond result).status ∧ response.body = (respond result).body := by
+  obtain ⟨answer, sent, status, body⟩ := explains.answer arrived notHead sent
+  obtain ⟨_, _, run⟩ := explains.run
+  rcases run.acts_once explains.wf does (explains.arrived_iff.1 arrived) here with isPending | ⟨-, isAnswer⟩
+  · rw [run.answered_done explains.wf sent] at isPending; cases isPending
+  · rw [← isAnswer answer sent]; exact ⟨status, body⟩
 
 end Wandler

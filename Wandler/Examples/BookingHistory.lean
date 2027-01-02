@@ -76,17 +76,25 @@ def ToldCancelled (history : List Event) (cancelId : ReqId) (room : RoomName) (i
 That different secrets have different digests is true of SHA-256 as far as anybody knows, and is not assumed. -/
 def Fits (sent secret : Bytes) : Prop := Secret.digest sent = Secret.digest secret
 
-/-- A `DELETE` for the booking `id` has arrived, with a secret that fits. -/
-def CancelAsked (history : List Event) (room : RoomName) (id : BookingId) (secret : Bytes) : Prop :=
-  ∃ (cancelId : ReqId) (cancel : Request) (sent : Bytes),
-    .req cancelId cancel ∈ history ∧ IsCancel cancel room id sent ∧ Fits sent secret
+/-- `cancelId` is a `DELETE` for the booking `id`, with a secret that fits, and it got no answer that is not 200. So
+either a client was told that the booking is cancelled, or the `DELETE` has no answer: it may be under way, or the
+connection or the server was lost before the answer. -/
+def CancelAccepted (history : List Event) (cancelId : ReqId) (cancel : Request) (room : RoomName)
+    (id : BookingId) (secret : Bytes) : Prop :=
+  (∃ sent, IsCancel cancel room id sent ∧ Fits sent secret) ∧
+    ∀ answer, .resp cancelId answer ∈ history → answer.status = 200
 
-/-- A `DELETE` for the booking `id` had arrived, with a secret that fits, when the answer to the request
+/-- A `DELETE` has arrived that cancels the booking `id`, which was made with `secret`. -/
+def Cancelled (history : List Event) (room : RoomName) (id : BookingId) (secret : Bytes) : Prop :=
+  ∃ (cancelId : ReqId) (cancel : Request),
+    .req cancelId cancel ∈ history ∧ CancelAccepted history cancelId cancel room id secret
+
+/-- A `DELETE` that cancels the booking `id`, which was made with `secret`, had arrived when the answer to the request
 `answerId` left. -/
-def CancelAskedBefore (history : List Event) (answerId : ReqId) (room : RoomName) (id : BookingId)
+def CancelledBefore (history : List Event) (answerId : ReqId) (room : RoomName) (id : BookingId)
     (secret : Bytes) : Prop :=
-  ∃ (cancelId : ReqId) (cancel : Request) (sent : Bytes),
-    ArrivedBefore history cancelId cancel answerId ∧ IsCancel cancel room id sent ∧ Fits sent secret
+  ∃ (cancelId : ReqId) (cancel : Request),
+    ArrivedBefore history cancelId cancel answerId ∧ CancelAccepted history cancelId cancel room id secret
 
 /-- A `PUT` of this booking in this room has arrived, with the secret `secret`. -/
 def BookingAsked (history : List Event) (room : RoomName) (booking : Booking) (secret : Bytes) : Prop :=
@@ -287,29 +295,33 @@ end requests
 section runs
 variable {trace : List (TraceItem app)} {history : List Event}
 
-/-- What holds of the state after the requests in `events`: it is sound, and clients have asked for all that is
-in it. -/
-structure Known (events : List Event) (state : State) : Prop where
+/-- What holds of the state after the run `trace`: it is sound, and clients have asked for all that is in it. -/
+structure Known (trace : List (TraceItem app)) (state : State) : Prop where
   sound : Sound state
   made : ∀ made ∈ state.made, ∃ (putId : ReqId) (put : Request) (secret : Bytes),
-    .req putId put ∈ events ∧ IsPut put made.room made.booking secret ∧ made.digest = Secret.digest secret
+    .req putId put ∈ httpEvents trace ∧ IsPut put made.room made.booking secret ∧
+      made.digest = Secret.digest secret
   cancelled : ∀ one ∈ state.cancelled, ∃ made ∈ state.made, (made.room, made.booking.id) = one ∧
-    ∃ (cancelId : ReqId) (cancel : Request) (sent : Bytes), .req cancelId cancel ∈ events ∧
-      IsCancel cancel made.room made.booking.id sent ∧ made.digest = Secret.digest sent
+    ∃ (cancelId : ReqId) (cancel : Request) (sent : Bytes) (before : State),
+      .req cancelId cancel ∈ httpEvents trace ∧ IsCancel cancel made.room made.booking.id sent ∧
+      made.digest = Secret.digest sent ∧
+      .action cancelId (.cancel made.room made.booking.id made.digest) .cancelled before ∈ trace
 
-theorem Known.more {events events' : List Event} {state : State} (known : Known events state)
-    (sub : ∀ requestId request, .req requestId request ∈ events → .req requestId request ∈ events') :
-    Known events' state where
+theorem Known.more {state : State} (known : Known trace state) (item : TraceItem app) :
+    Known (trace ++ [item]) state where
   sound := known.sound
   made made mem := by
     obtain ⟨putId, put, secret, arrived, h⟩ := known.made made mem
-    exact ⟨putId, put, secret, sub _ _ arrived, h⟩
+    exact ⟨putId, put, secret, by rw [httpEvents_append]; exact List.mem_append_left _ arrived, h⟩
   cancelled one mem := by
-    obtain ⟨made, isMade, same, cancelId, cancel, sent, arrived, h⟩ := known.cancelled one mem
-    exact ⟨made, isMade, same, cancelId, cancel, sent, sub _ _ arrived, h⟩
+    obtain ⟨made, isMade, same, cancelId, cancel, sent, before, arrived, isCancel, isDigest, here⟩ :=
+      known.cancelled one mem
+    exact ⟨made, isMade, same, cancelId, cancel, sent, before,
+      by rw [httpEvents_append]; exact List.mem_append_left _ arrived, isCancel, isDigest,
+      List.mem_append_left _ here⟩
 
 theorem of_run {state : State} {pending : app.Pending} (run : app.Run trace state pending) :
-    Known (httpEvents trace) state := by
+    Known trace state := by
   induction trace using snocInduction generalizing state pending with
   | nil =>
     generalize hU : ([] : List (TraceItem app)) = U at run
@@ -318,8 +330,7 @@ theorem of_run {state : State} {pending : app.Pending} (run : app.Run trace stat
     | _ => simp at hU
   | snoc trace last ih =>
     obtain ⟨before, _, runBefore, moves⟩ := run.snoc
-    have known : Known (httpEvents (trace ++ [last])) before :=
-      (ih runBefore).more fun _ _ mem => by rw [httpEvents_append]; exact List.mem_append_left _ mem
+    have known : Known (trace ++ [last]) before := (ih runBefore).more last
     cases last with
     | http _ => cases moves; exact known
     | environment _ _ => exact moves.2.2.elim
@@ -344,7 +355,8 @@ theorem of_run {state : State} {pending : app.Pending} (run : app.Run trace stat
         rcases List.mem_append.1 mem with mem | mem
         · exact known.cancelled one mem
         · cases List.mem_singleton.1 mem
-          exact ⟨made, isMade, rfl, requestId, request, sent, arrived, isCancel, isDigest⟩
+          exact ⟨made, isMade, rfl, requestId, request, sent, _, arrived, isCancel, isDigest,
+            List.mem_append_right _ (List.mem_singleton.2 rfl)⟩
       | _ => exact known
 
 theorem not_head {method : Bytes} {request : Request} (same : request.method = method)
@@ -358,7 +370,7 @@ structure KnownBefore (history : List Event) (answerId : ReqId) (state : State) 
     made.digest = Secret.digest secret
   cancelled : ∀ made ∈ state.made, (made.room, made.booking.id) ∈ state.cancelled →
     ∀ secret, made.digest = Secret.digest secret →
-      CancelAskedBefore history answerId made.room made.booking.id secret
+      CancelledBefore history answerId made.room made.booking.id secret
 
 /-- What an answered request has done: its action, in the state `state`, which it left as `after`. -/
 theorem acted (explains : app.Explains trace history) {requestId : ReqId} {request : Request}
@@ -379,11 +391,15 @@ theorem acted (explains : app.Explains trace history) {requestId : ReqId} {reque
     fun made mem isCancelled secret isDigest => ?_⟩, (of_run runAfter).sound, ⟨pending, run⟩, status, body⟩
   · obtain ⟨putId, put, secret, mem, isPut, isDigest⟩ := known.made made mem
     exact ⟨secret, ⟨putId, put, (before _ _ mem).arrived, isPut⟩, isDigest⟩
-  · obtain ⟨made', mem', same, cancelId, cancel, sent, mem'', isCancel, isDigest'⟩ :=
+  · obtain ⟨made', mem', same, cancelId, cancel, sent, _, mem'', isCancel, isDigest', here⟩ :=
       known.cancelled _ isCancelled
     simp only [Prod.mk.injEq] at same
     cases known.sound.unique mem' mem same.1 same.2
-    exact ⟨cancelId, cancel, sent, before _ _ mem'', isCancel, isDigest'.symm.trans isDigest⟩
+    refine ⟨cancelId, cancel, before _ _ mem'', ⟨sent, isCancel, isDigest'.symm.trans isDigest⟩,
+      fun answer sent => ?_⟩
+    exact (explains.answer_of_action (respond := Result.response) (procedure_cancel isCancel)
+      (before _ _ mem'').arrived (not_head isCancel.1 (by decide))
+      (by rw [split]; exact List.mem_append_left _ here) sent).1
 
 /-- A state comes after all that an action before it has left. -/
 theorem before_of_run {past rest : List (TraceItem app)} {requestId : ReqId} {action : Action}
@@ -499,7 +515,7 @@ theorem cancelled_between {made made' : Made} {told told' : Booking}
     (step' : Step state' (.book made') (.booked told') after') (sound' : Sound after')
     (sameRoom : made.room = made'.room) (differ : made ≠ made')
     (overlaps : made.booking.Overlaps made'.booking) (isDigest : made.digest = Secret.digest secret) :
-    CancelAskedBefore history otherId made.room made.booking.id secret := by
+    CancelledBefore history otherId made.room made.booking.id secret := by
   obtain ⟨left, step, before⟩ := before_of_run run
   have mem := before.made (stands_of_booked sound step).1
   have mem' := (step_before step').made mem
@@ -510,8 +526,8 @@ theorem cancelled_between {made made' : Made} {told told' : Booking}
 theorem no_overlap (serves : Serves history) (told : ToldBooked history putId room booking secret)
     (told' : ToldBooked history otherId room other secret') (differ : booking ≠ other)
     (overlaps : booking.Overlaps other) :
-    CancelAskedBefore history otherId room booking.id secret ∨
-      CancelAskedBefore history putId room other.id secret' := by
+    CancelledBefore history otherId room booking.id secret ∨
+      CancelledBefore history putId room other.id secret' := by
   obtain ⟨trace, explains⟩ := serves.2.explained serves.1
   obtain ⟨state, after, past, rest, split, step, known, sound, -, _, run⟩ := acted_put explains told
   obtain ⟨state', after', past', rest', split', step', known', sound', -, _, run'⟩ := acted_put explains told'
@@ -537,7 +553,7 @@ theorem page_apart (serves : Serves history) (got : GotPage history room request
 /-- On a page that begins before the end of a booking that stands then, and that is not full or reaches it, the
 booking is. -/
 theorem page_has (serves : Serves history) (told : ToldBooked history putId room booking secret)
-    (notAsked : ¬ CancelAsked history room booking.id secret)
+    (notCancelled : ¬ Cancelled history room booking.id secret)
     (got : GotPage history room requestId page listed) (isLater : ArrivesAfter history requestId putId)
     (begins : page.after < booking.stop)
     (reaches : listed.length < page.limit ∨ ∃ last ∈ listed, ¬ last.stop < booking.stop) :
@@ -548,19 +564,19 @@ theorem page_has (serves : Serves history) (told : ToldBooked history putId room
   obtain ⟨left, step, before⟩ := in_order explains isLater
     (by rw [split]; exact List.mem_append_right _ List.mem_cons_self) here'
   have mem := before.made (stands_of_booked known.sound step).1
-  refine known'.sound.mem_page_of (mem_standing.2 ⟨_, ⟨mem, fun isCancelled => notAsked ?_⟩, rfl, rfl⟩)
+  refine known'.sound.mem_page_of (mem_standing.2 ⟨_, ⟨mem, fun isCancelled => notCancelled ?_⟩, rfl, rfl⟩)
     begins reaches
-  obtain ⟨cancelId, cancel, sent, arrived, h⟩ := known'.cancelled _ mem isCancelled secret rfl
-  exact ⟨cancelId, cancel, sent, arrived.arrived, h⟩
+  obtain ⟨cancelId, cancel, arrived, h⟩ := known'.cancelled _ mem isCancelled secret rfl
+  exact ⟨cancelId, cancel, arrived.arrived, h⟩
 
 theorem booking_listed (serves : Serves history) (told : ToldBooked history putId room booking secret)
-    (notAsked : ¬ CancelAsked history room booking.id secret)
+    (notCancelled : ¬ Cancelled history room booking.id secret)
     (got : GotAll history room firstId after listed) (isLater : ArrivesAfter history firstId putId)
     (inRange : after < booking.stop) : booking ∈ listed := by
   obtain ⟨_, mem, rfl⟩ := GotPages.has (less := fun n m : Nat => n < m) (Wanted := fun item => item = booking)
     (key := booking.stop) serves.1
     (fun got isLater begins reaches =>
-      ⟨booking, page_has serves told notAsked got isLater begins reaches, rfl⟩) got isLater inRange
+      ⟨booking, page_has serves told notCancelled got isLater begins reaches, rfl⟩) got isLater inRange
   exact mem
 
 theorem page_was_asked (serves : Serves history) (got : GotPage history room requestId page listed)
@@ -600,7 +616,7 @@ theorem later_page {items items' : List Booking} {page' : Page} (serves : Serves
     (got' : GotPage history room otherId page' items') (mem' : other ∈ items')
     (isLater : ArrivesAfter history otherId requestId) (order : booking.stop < other.stop) :
     booking.stop ≤ other.start ∨
-      ∃ secret, BookingAsked history room booking secret ∧ CancelAsked history room booking.id secret := by
+      ∃ secret, BookingAsked history room booking secret ∧ Cancelled history room booking.id secret := by
   obtain ⟨trace, explains⟩ := serves.2.explained serves.1
   obtain ⟨state, here, known, rfl⟩ := acted_page explains got
   obtain ⟨state', here', known', rfl⟩ := acted_page explains got'
@@ -610,8 +626,8 @@ theorem later_page {items items' : List Booking} {page' : Page} (serves : Serves
   by_cases isCancelled : (made.room, made.booking.id) ∈ state'.cancelled
   · right
     obtain ⟨secret, asked, isDigest⟩ := known.made made stands.1
-    obtain ⟨cancelId, cancel, sent, arrived, h⟩ := known'.cancelled made isMade isCancelled secret isDigest
-    exact ⟨secret, asked, cancelId, cancel, sent, arrived.arrived, h⟩
+    obtain ⟨cancelId, cancel, arrived, h⟩ := known'.cancelled made isMade isCancelled secret isDigest
+    exact ⟨secret, asked, cancelId, cancel, arrived.arrived, h⟩
   · left
     have standing := mem_standing.2 ⟨made, ⟨isMade, isCancelled⟩, rfl, rfl⟩
     have standing' := mem_calendar.1 (mem_page mem').1
@@ -624,7 +640,7 @@ theorem later_page {items items' : List Booking} {page' : Page} (serves : Serves
 
 theorem all_apart (serves : Serves history) (got : GotAll history room firstId after listed) :
     listed.Pairwise fun booking later => booking.stop ≤ later.start ∨
-      ∃ secret, BookingAsked history room booking secret ∧ CancelAsked history room booking.id secret := by
+      ∃ secret, BookingAsked history room booking secret ∧ Cancelled history room booking.id secret := by
   have stops {firstId : ReqId} {after : Nat} {listed : List Booking}
       (got : GotAll history room firstId after listed) := GotPages.in_order
     (less := fun n m : Nat => n < m) Nat.lt_trans (fun got => by

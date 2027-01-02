@@ -174,7 +174,8 @@ of these relations that Wandler supports.
 | **Every execution of the program `cmd/herald`**, which starts a thread that tells another server that it is up, on several nodes, each with any number of crashes and restarts: the history of all of them together is what clients see of a history of the model, no thread panics, also not that of the job, and on every connection that a node opened it has sent the line "up", or the start of it, to `localhost:8081` (`Wandler/Examples/HeraldServer.lean`) | proved |
 | **Every execution of several processes of `cmd/shop`**, which use one database and ask a payment provider, each with any number of crashes and restarts. The HTTP history of all of them together and the connections that they opened come from one run of the model of the shop, and no thread panics (`nodes_correct`, `nodes_safe` in `Wandler/Examples/ShopNodes.lean`, from `App.adequacy_service_jobs_database_of`). The processes also go on by themselves with orders that the provider has not answered, and all this holds whichever of these orders they ask about, and whenever. For a shop without sessions and orders at first: nobody is told of an order without a login with the right password, or with a token after its logout; users are shown only the orders of their own tenant, and cannot tell that there are others; who reads the list of the orders page by page misses none that was there before, and sees none twice; an order has one amount, is not both `paid` and `declined`, and once a user is told of it, it is not lost in a crash; the shop says `paid` only if the provider has said so, in the JSON of a whole HTTP response with the status 200 or 201 to the request for this order; and the provider is asked only to charge orders that users have sent, with one HTTP request for each order, the same bytes each time (`Wandler/Examples/ShopGuarantees.lean`). All this also holds while the service is updated one process at a time, when some processes run `cmd/shop` and others its first version `cmd/shopv1`, and whatever address each process listens on, if all ask the same payment provider and let a session last as long (`ShopExecution`) | proved |
 | **Every execution of several processes of `cmd/ledger`**, which move money between accounts in one database, each with any number of crashes and restarts, for a database that has the accounts and no transfer at first. The sum of all balances never changes, and no balance is negative. Once a client is told that a transfer is done, every list of the entries of its two accounts that is begun later has it. A listed transfer is one that a client asked for, and no list has one transfer ID twice. The first balance and the entries of a list add up to the balance on its last page, also if transfers happen while a client reads page by page (`Wandler/Examples/LedgerGuarantees.lean`, from `StoredApp.nodes_serve`; the model is `Wandler/Examples/Ledger.lean`). There is no authentication | proved |
-| From an answer in a history of a model to the state in which its request acted, and the order of these states (`App.Explains`, `App.Run.prefix_follows` in `Wandler/App/Moments.lean`), and what a client has that read a list page by page (`GotPages` in `Wandler/App/Pages.lean`), for theorems about what clients see | proved |
+| **Every execution of several processes of `cmd/booking`**, which book rooms in one database, each with any number of crashes and restarts, for a database that has no booking at first. If clients are told that they have two bookings of one room which overlap, one of the two was cancelled before the client of the other was told. The bookings on a page of a list do not overlap. A booking that a client is told it has is in every list that is begun later, until it is cancelled, and then in none. Only who sends the secret with which a booking was made cancels it, where two secrets count as the same if they have the same SHA-256. No answer has a secret (`Wandler/Examples/BookingGuarantees.lean`, from `StoredApp.nodes_serve`; the model is `Wandler/Examples/Booking.lean`). That no row of a table is in the way of a booking is a part of what its transaction has read (`StoredApp.wp_List`) | proved |
+| From an answer in a history of a model to the state in which its request acted, and the order of these states (`App.Explains`, `App.Run.prefix_follows` in `Wandler/App/Moments.lean`), and what a client has that read a list page by page (`GotPages` in `Wandler/App/Pages.lean`), for theorems about what clients see. Which requests had arrived when an answer left (`App.Explains.before_answer` in `Wandler/App/Before.lean`) | proved |
 | What an application with its state in a database needs beside its model, if it answers each request after one action (`StoredApp` in `Wandler/App/Stored.lean`): the rules for its requests that read and that write, its `Mux` from the functions of its routes (`App.serves_of_routes` in `Wandler/App/RouteTable.lean`), and every execution of any number of its processes (`StoredApp.nodes_serve`, `nodes_parts` and `nodes_safe` in `Wandler/App/StoredNodes.lean`) | proved |
 | **Every execution of the program `cmd/news`**, which calls `ServeAll`, and whose clients get messages while the response goes on (Server-Sent Events): the history is what clients see of one run of the model, also of the responses that are not complete, and it does not panic. At every moment there is one list of messages, each posted by a request of its own, and whoever reads along has a beginning of the events of this list (`one_board` in `Wandler/Examples/NewsServer.lean`). A client that asks again, after the last message that it got, misses none and gets none twice (`Explains.ask_again` in `Wandler/Examples/News.lean`) | proved |
 | The clock for handlers (`clock/`) never goes back, whatever happens to the computer's date (`wp_Clock_Now` in `Wandler/Proof/Clock.lean`); times in models of applications (`App.withClock`) | proved |
@@ -236,6 +237,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `examples/docssnap/`, `cmd/docssnap/` | the same application on a database with snapshot isolation, and a program that serves it |
 | `examples/shop/`, `cmd/shop/` | an application where users of several tenants place orders that another server charges, asked over HTTP or HTTPS and with JSON, and read them page by page, with all its data in the database, and a program that serves it. The model and the proofs are `Wandler/Examples/Shop*.lean`; what users and the payment provider can rely on is in `Wandler/Examples/ShopGuarantees.lean`. `scripts/demo-shop.sh` runs two of these servers on one PostgreSQL, kills one, and updates one, and shows that an order whose server was killed is paid without another request. `scripts/update-shop.sh` replaces them one after the other under load |
 | `examples/ledger/`, `cmd/ledger/` | an application that moves money between accounts, whose requests and responses are JSON, with all its data in the database, and a program that serves it. `scripts/demo-ledger.sh` runs two of these servers on one PostgreSQL, kills them again and again while clients move money, and shows that the sum of all balances stays the same. `docs/writing-an-app.md` shows how it was made |
+| `examples/booking/`, `cmd/booking/` | an application that books rooms, so that no two bookings of one room overlap, whose requests and responses are JSON, with all its data in the database, and a program that serves it. It was made by following `docs/writing-an-app.md` |
 | `cmd/shopv1/` | the first version of `cmd/shop`, kept as an example of an update: both versions may run together |
 | `docs/writing-an-app.md` | how to write and prove a new application, step by step |
 | `docs/operations.md` | how to run a service so that the assumptions of its theorems hold |
@@ -593,7 +595,7 @@ For a program that reads its settings, also: that `settings/` does nothing that
 every time. What the settings of a process are is not in the model: a theorem holds for the processes
 whose settings are as it says.
 
-For a program that checks passwords and finds sessions with `secret/`, as `cmd/shop` and `cmd/shopv1` do, also:
+For a program that checks passwords or compares digests with `secret/`, as `cmd/shop`, `cmd/shopv1` and `cmd/booking` do, also:
 that `secret/` does nothing that `Wandler/Secret/Impl.lean` does not allow, which is that `Fits` returns the same
 answer for the same two strings every time, and `Digest` the same digest for the same token. That `Fits` returns
 true for the right password only is in no theorem, nor that two tokens have two digests. The two
@@ -612,8 +614,8 @@ For a program that uses the database, also: that `kv/` and the database behind i
 `Wandler/Kv/Impl.lean` does not allow, and for `cmd/docsdb`, `cmd/shop` and `cmd/shopv1` the models of
 `random`, `waitForSignal`, `fail`, `halt` and `connect` in their `main.go`, for the last two that of
 `waitForBalancers`, and for `cmd/shop` that of `pause`. For `cmd/ledger` they are `configure`, which reads the
-flags and returns any string in the model, `waitForSignal`, `waitForBalancers`, `fail` and `halt`. All four built
-with the tag `pgx` also have the driver
+flags and returns any string in the model, `waitForSignal`, `waitForBalancers`, `fail` and `halt`. For `cmd/booking`
+they are the same five. All five programs built with the tag `pgx` also have the driver
 [pgx](https://github.com/jackc/pgx) for PostgreSQL, which is trusted as the database is; without the
 tag, nothing here needs another module. The model of `kv/` asks the database to be strict serializable
 and to keep what it has committed. The model has no crash of the database, no other program that writes
@@ -694,6 +696,12 @@ send it requests can move all the money. They are about a database in which the 
 (`Ledger.Opens`), and nothing in the program opens an account. An account has at most 10^16 entries: a transfer
 from or to one that has them gets 503.
 
+Nor do the theorems about `cmd/booking` say that a request is answered. It has no users: whoever can send it requests can
+book, and can read the names of all bookings. They are about a database that has no booking at first (`Rooms.Opens`). Who
+has the secret of a booking can cancel it, and the theorems do not say that nobody finds a text with the same SHA-256. The
+database has only this digest, without a salt: a secret must be made at random, and one that a person has thought of
+can be found from it. That `secret.Digest` is a function of its argument is trusted, as for the shop.
+
 For a program that uses the database with snapshot isolation, instead: that `snapkv/` and the
 database behind it do nothing that `Wandler/SnapKv/Impl.lean` does not allow, and for
 `cmd/docssnap` the models of `random`, `waitForSignal`, `fail`, `halt` and `connect` in its
@@ -703,10 +711,10 @@ that was made before, and to refuse a commit when a transaction that committed s
 of the same keys. `snapkv/store` has only a database in memory: one on `database/sql` is not written.
 
 When the database fails, or refuses a transaction because another one has changed what it has read,
-`cmd/docsdb` does the transaction up to three times, and `cmd/docssnap`, `cmd/ledger` and `cmd/shop` up to four
-times. If each try fails, the first two answer 403, and the others 503. A list of orders, which others cannot make fail, is
+`cmd/docsdb` does the transaction up to three times, and `cmd/booking`, `cmd/docssnap`, `cmd/ledger` and `cmd/shop` up
+to four times. If each try fails, `cmd/docsdb` and `cmd/docssnap` answer 403, and the others 503. A list of orders, which others cannot make fail, is
 read once. No theorem says how often that
-is. All four stop when the database cannot say whether it committed a transaction: the models have no
+is. All five stop when the database cannot say whether it committed a transaction: the models have no
 response for a request whose action may or may not have happened.
 
 ## Building

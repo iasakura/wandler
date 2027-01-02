@@ -16,11 +16,12 @@ What the theorems assume:
 What the theorems say:
 
 * `no_double_booking`: if clients were told that they have two different bookings of one room which overlap, then one of
-  the two was cancelled before the client of the other was told: a `DELETE` with its secret had arrived.
+  the two was cancelled before the client of the other was told: a `DELETE` with its secret had arrived, and that
+  `DELETE` got no answer that is not 200 (`CancelledBefore`).
 * `a_page_has_no_overlap`, `a_list_has_no_overlap`: of the bookings on a page each ends before the next begins. Over
-  several pages this is so too, except for a booking for which a `DELETE` with its secret arrived.
+  several pages this is so too, except for a booking that was cancelled (`Cancelled`).
 * `bookings_stay`: a booking that a client was told it has is in every list that is begun later, whichever nodes
-  answer, and whatever crashed in between, unless a `DELETE` with its secret arrived.
+  answer, and whatever crashed in between, unless it was cancelled. Without a `DELETE` with its secret it was not.
 * `cancelled_bookings_are_gone`: a booking that a client was told is cancelled is in no list that is begun later.
 * `only_the_secret_cancels`: if a client was told that it cancelled a booking, it sent the secret with which the
   booking was made.
@@ -28,6 +29,9 @@ What the theorems say:
   clients asked for, as JSON that has the ID, the times and the name.
 * `listed_bookings_were_asked`, `one_id_is_one_booking`: nothing is made up, and a client that got no answer can send its
   `PUT` again.
+
+A `DELETE` that got no answer counts as a cancellation, because the server may have cancelled the booking before it
+crashed. One that was answered 503 does not: it has changed nothing.
 
 "Its secret" means a text with the same digest (`Fits`). That nobody finds another text with the digest of a secret is
 true of SHA-256 as far as anybody knows. It is not proved, and nothing here assumes it.
@@ -68,15 +72,15 @@ variable [GoGlobalContext] [GoLocalContext] [go.Semantics] [Assumptions]
   {store : KvStore} {history : List NetEvent} {system : DistCfg}
 
 /-- **No double booking.** Clients were told that they have `booking` and `other`, two different bookings of the same
-room, and there is a time that is in both. Then a `DELETE` with the secret of `booking` had arrived before the answer
-to the `PUT` of `other` left, or the other way round. -/
+room, and there is a time that is in both. Then a `DELETE` that cancels `booking` had arrived before the answer to the `PUT` of
+`other` left, or the other way round. -/
 theorem no_double_booking (execution : DbNodesExecution program store history system)
     (opens : Opens store) {putId otherId : ReqId} {room : RoomName} {booking other : Booking}
     {secret otherSecret : Bytes} (told : ToldBooked (seen history) putId room booking secret)
     (toldOther : ToldBooked (seen history) otherId room other otherSecret) (differ : booking ≠ other)
     (overlaps : booking.Overlaps other) :
-    CancelAskedBefore (seen history) otherId room booking.id secret ∨
-      CancelAskedBefore (seen history) putId room other.id otherSecret :=
+    CancelledBefore (seen history) otherId room booking.id secret ∨
+      CancelledBefore (seen history) putId room other.id otherSecret :=
   no_overlap (nodes_serves execution opens) told toldOther differ overlaps
 
 /-- **A page has no overlap.** On a page, each booking ends before the next ones begin, or when they begin. Each has a
@@ -89,27 +93,26 @@ theorem a_page_has_no_overlap (execution : DbNodesExecution program store histor
   page_apart (nodes_serves execution opens) got
 
 /-- **A list has no overlap.** A client read all bookings of a room, page by page. Then each booking ends before the
-later ones begin, unless it was made with a secret with which a `DELETE` for it has arrived: others may cancel and book
-between two pages. -/
+later ones begin, unless it was cancelled: others may cancel and book between two pages. -/
 theorem a_list_has_no_overlap (execution : DbNodesExecution program store history system)
     (opens : Opens store) {firstId : ReqId} {room : RoomName} {after : Nat} {listed : List Booking}
     (got : GotAll (seen history) room firstId after listed) :
     listed.Pairwise fun booking later => booking.stop ≤ later.start ∨
       ∃ secret, BookingAsked (seen history) room booking secret ∧
-        CancelAsked (seen history) room booking.id secret :=
+        Cancelled (seen history) room booking.id secret :=
   all_apart (nodes_serves execution opens) got
 
-/-- **Bookings stay.** A client was told that it has the booking, and no `DELETE` with its secret has arrived. Later a
-client, the same or another, began to read all bookings that end after the time `after`. If the booking is one of these, it
-is in the list. -/
+/-- **Bookings stay.** A client was told that it has the booking, and no `DELETE` has cancelled it. Later a client, the same
+or another, began to read all bookings that end after the time `after`. If the booking is one of these, it is in the
+list. -/
 theorem bookings_stay (execution : DbNodesExecution program store history system)
     (opens : Opens store) {putId firstId : ReqId} {room : RoomName} {booking : Booking} {secret : Bytes}
     {after : Nat} {listed : List Booking} (told : ToldBooked (seen history) putId room booking secret)
-    (notAsked : ¬ CancelAsked (seen history) room booking.id secret)
+    (notCancelled : ¬ Cancelled (seen history) room booking.id secret)
     (isLater : ArrivesAfter (seen history) firstId putId)
     (got : GotAll (seen history) room firstId after listed) (inRange : after < booking.stop) :
     booking ∈ listed :=
-  booking_listed (nodes_serves execution opens) told notAsked got isLater inRange
+  booking_listed (nodes_serves execution opens) told notCancelled got isLater inRange
 
 /-- **What was cancelled is gone.** A client was told that the booking with the ID `id` is cancelled. Then no list that
 is begun later has a booking with this ID. -/
