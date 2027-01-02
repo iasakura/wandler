@@ -9,6 +9,7 @@ connection that the shop opened, to `cmd/provider`. The hypotheses of the theore
   model allows them.
 * `no_order_after_lifetime` is about a request that comes when the session is over. `exampleHistory` in
   `Wandler/Examples/ShopExample.lean` has one.
+* `refused_without_login` is about a request whose token is from no login. There is none here.
 
 The database has a text for the password of the user (`exampleStore`). Nothing is known of `Secret.fits`, so that the
 password fits the text is a hypothesis here. The text of the run was one that `secret.Hash` gave for the password.
@@ -411,13 +412,16 @@ theorem example_answered :
 /-- The line of the order in the list. -/
 def orderLine : Bytes := ascii "/orders/k1 paid 100"
 
-/-- Each of them says that the order `k1` with the amount 100 is paid, and the list goes as far as `k1`. -/
+/-- Each of them says that the order `k1` with the amount 100 is paid, and the list goes as far as `k1`. The first one
+also says that there is the order. -/
 theorem example_says :
-    SaysSettled (ascii "k1") (ascii "100") .paid place saysPaid ∧
+    SaysPlaced (ascii "k1") (ascii "100") place saysPaid ∧
+      SaysSettled (ascii "k1") (ascii "100") .paid place saysPaid ∧
       SaysSettled (ascii "k1") (ascii "100") .paid read saysOrder ∧
       SaysSettled (ascii "k1") (ascii "100") .paid list saysList ∧ InRange list saysList (ascii "k1") := by
   have inList : linesOf saysList = [Order.listed (ascii "k1") ⟨ascii "100", .settled .paid⟩] := by decide +kernel
-  refine ⟨.inl ⟨place_isPlace, rfl, by decide +kernel⟩, .inr (.inl ⟨read_isRead, by decide +kernel⟩),
+  refine ⟨.inl ⟨place_isPlace, rfl, by decide⟩, .inl ⟨place_isPlace, rfl, by decide +kernel⟩,
+    .inr (.inl ⟨read_isRead, by decide +kernel⟩),
     .inr (.inr ⟨list_isList, by rw [inList]; simp⟩), list_isList, ⟨[], 10⟩, list_page, by decide, .inl ?_⟩
   rw [inList]; decide
 
