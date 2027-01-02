@@ -49,3 +49,14 @@ func Do(tries uint64, f func(t uint64) bool) uint64 {
 		}
 	}
 }
+
+// DoOrStop is Do for a program that ends when it does not know whether a transaction was committed: then it calls stop,
+// which must not return. Whoever starts the program again finds out from the database. DoOrStop returns whether the
+// transaction was committed. If not, nothing was written.
+func DoOrStop(tries uint64, stop func(), f func(t uint64) bool) bool {
+	outcome := Do(tries, f)
+	if outcome == kv.Unknown {
+		stop()
+	}
+	return outcome == kv.Committed
+}
