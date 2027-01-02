@@ -135,6 +135,8 @@ structure Serial.AgreesWithout (state : State Table) (serial : Serial Table) : P
   started : state.client.started = serial.started
   decoder : state.client.decoder = serial.decoder
   last : state.client.lastStream = serial.last
+  /-- 3.4: the client opens no stream before its first SETTINGS frame. -/
+  first : serial.started = false → serial.last = 0
   greeted : state.server.started = true
   noGoaway : state.server.goaway = none
   reset : ∀ stream ∈ state.server.reset, stream ≤ serial.last
@@ -231,6 +233,17 @@ theorem Serial.Agrees.stream_le {state : State Table} {serial : Serial Table}
     (agrees : serial.Agrees state) {kept : Kept} (mem : kept ∈ serial.streams) :
     kept.stream ≤ serial.last :=
   Nat.not_lt.1 (agrees.last ▸ (not_idle_iff.1 (agrees.streams kept mem).opened).2)
+
+/-- A server that keeps a stream has read the first SETTINGS frame of the client. -/
+theorem Serial.Agrees.isStarted {state : State Table} {serial : Serial Table}
+    (agrees : serial.Agrees state) {kept : Kept} (mem : kept ∈ serial.streams) :
+    serial.started = true := by
+  cases started : serial.started with
+  | true => rfl
+  | false =>
+    have below := agrees.stream_le mem
+    rw [agrees.first started] at below
+    exact absurd (Nat.le_zero.1 below) (agrees.streams kept mem).ne_zero
 
 /-- 6.5.3: the settings of the client bind the server as soon as it has read them. -/
 theorem Serial.AgreesWithout.peer {state : State Table} {serial : Serial Table}
@@ -434,6 +447,7 @@ theorem Serial.Agrees.settings {state : State hpack.Table} {serial : Serial hpac
     exact
       { agrees.toAgreesWithout with
         started := rfl
+        first := nofun
         acknowledged := by simp [agrees.acknowledged]
         initial := by simp
         maxFrame := by simp
@@ -784,6 +798,7 @@ theorem Serial.Agrees.opens (unique : hpack.Unique) {state : State hpack.Table}
       { agrees.toAgreesWithout with
         decoder := rfl
         last := rfl
+        first := fun is => absurd (started.symm.trans is) (by decide)
         reset := fun other mem => Nat.le_trans (agrees.reset other mem) (Nat.le_of_lt isNew)
         continued := fun other mem =>
           Nat.le_trans (agrees.continued other mem) (Nat.le_of_lt isNew)

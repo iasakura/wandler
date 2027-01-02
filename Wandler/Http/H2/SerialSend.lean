@@ -64,6 +64,7 @@ theorem Serial.Agrees.start (hpack : Compression) {streams : Nat} (small : strea
       { started := rfl
         decoder := rfl
         last := rfl
+        first := fun _ => rfl
         greeted := rfl
         noGoaway := rfl
         reset := by simp [State.initial]
