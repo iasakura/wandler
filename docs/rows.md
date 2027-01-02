@@ -96,7 +96,9 @@ The reasons, by what was asked of the design:
 
 1. *The application writer shows as little as possible.* This is the same for A and for the way taken, and better than
    B would be without a library: the writer gives the rows of each table as a function of the state, and uses the
-   theorems of `Wandler/Kv/RowsFacts.lean`. The formats, the indexes and their proofs are in the library, once.
+   theorems of `Wandler/Kv/RowsFacts.lean`. The formats, the indexes and their proofs are in the library, once. The
+   first application that was written so does not have fewer lines of proof than before, though: see
+   [What it costs](#what-it-costs).
 2. *What is trusted is small, and can be read.* The model does not change at all. What is added to the trusted code is
    one claim about `kv/store/columns.go`: a value that it stores is read back as the same bytes. It is local (no locks,
    no order of statements), and a test compares the two for many rows. In B the whole meaning of rows and indexes would
@@ -170,6 +172,15 @@ only note what to write, as in `kv`, with one exception:
   That this is so is a hypothesis in the proof of the caller (`Rows.Table.Inserts`, `Rows.Table.Removes` in
   `Wandler/Kv/RowsKnown.lean`), so a transaction that has read what it needs pays nothing for an index.
 
+The example `examples/booktable` is `examples/booking` with its data in package `kv/rows`. Counted in the Go code, a
+new booking reads the database 3 times in both, and a repeated booking and a cancellation 2 times where the first
+version reads 4 times: a row has all columns of a booking, where the first version has three tables for them.
+
+Lines of proof. The example has more lines of Lean than the first version, 2138 against 1652, and not fewer.
+[writing-an-app.md](writing-an-app.md#with-package-kvrows) has the counts and the reasons. The formats of rows and
+their proofs are gone. In their place the application says how the rows of a state change with each write, and about
+250 lines of what it proves now are general and belong in the library.
+
 Storage. A row is in the table and once more in each index. An application that kept a second table by hand had the
 same.
 
@@ -237,14 +248,16 @@ are left under it.
 
 ## What is left
 
+* What `examples/booktable` had to prove and that is not about bookings: the rules for `row[i].Text` and
+  `row[i].Number`, a row with one value changed, keys of two parts, a page of rows as a page of the model, and the
+  rules in the words of `StoredApp`. They are in its files, and should move to the library.
 * The key is one column of text. A table for each parent, such as the entries of an account, is written as a key
-  `PARENT/CHILD` with an index on the parent. A key of several columns, and a key that is a number, would make that
-  direct.
+  `PARENT/CHILD` with an index on the parent, as `calendar` in `examples/booktable`. A key of several columns, and a
+  key that is a number, would make that direct.
 * `ListBy` is for one value of one column, in the order of the keys. There is no range of values, and no index of two
   columns.
 * A table that other programs write to cannot be used, with or without columns: every program that writes must take
   the locks of `store.Postgres`.
-* No application is written with the package yet, so how much shorter its proofs are is not measured.
 * A rule for `Insert` and `Remove` that keeps a table with fewer indexes, as `Put` and `Delete` have, and steps 2
   and 3 of *Adding an index* as theorems. Nothing is proved for a mix of versions with different columns.
 

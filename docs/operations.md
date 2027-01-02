@@ -327,9 +327,9 @@ DELETE FROM kv WHERE tab = 'sessions';
 ### Tables with columns
 
 A service whose program uses package `kv/rows` has tables with columns, and the Store `store.Postgres` keeps each of
-them in SQL tables of its own. The shop has none. For a table `calendar` with an index of the column `room`,
-PostgreSQL has the tables `calendar` and `calendar_by_room`. The other Store, `store.SQL`, keeps everything in the one
-table `kv`, as bytes.
+them in SQL tables of its own. The shop has none. `cmd/booktable` has two, and for its table `calendar`, which has an
+index of the column `room`, PostgreSQL has the tables `calendar` and `calendar_by_room`. The other Store, `store.SQL`,
+keeps everything in the one table `kv`, as bytes.
 
 A node makes the SQL tables that are not there when it first uses them, so its user needs the right to make tables
 for the first start. It never changes a table that is there. If the columns, their types or the primary key of a
