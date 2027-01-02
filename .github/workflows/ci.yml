@@ -35,6 +35,8 @@ jobs:
         run: lake env lean Tools/Audit.lean
       - name: No two rules about the translated code contradict each other
         run: lake env lean Tools/Overlap.lean
+      - name: The list of what to read for a theorem can be made
+        run: lake env lean --run Tools/Reading.lean Wandler.Rooms.no_double_booking
       - name: The Lean translation is that of the Go code
         run: |
           scripts/translate.sh
