@@ -434,10 +434,12 @@ func (r *relation) prepared() []prepared {
 	if len(updates) == 0 {
 		update = "NOTHING"
 	}
+	// In ON CONFLICT, excluded is the row that is to be put. The t is there for a declared table with the name excluded:
+	// without it PostgreSQL would not know which of the two is meant, and prepare nothing on any connection.
 	return []prepared{
 		{expect, "", "SELECT set_config('wandler.committed', 'yes', false)"},
 		{look, types(id + 1), refuse + " WHERE " + r.valueOf(placeholders(id)) + " IS DISTINCT FROM $" + strconv.Itoa(id+1)},
-		{put, types(len(columns)), "INSERT INTO " + r.name + " (" + names(columns) + ") SELECT " +
+		{put, types(len(columns)), "INSERT INTO " + r.name + " AS t (" + names(columns) + ") SELECT " +
 			strings.Join(values, ", ") + " WHERE " + isAsRead + " ON CONFLICT (" + names(r.id) + ") DO " + update},
 		{remove, types(id), "DELETE FROM " + r.name + " WHERE " + r.where("", "=", placeholders(id)) + " AND " + isAsRead},
 	}
