@@ -1,0 +1,147 @@
+/-
+The requests about accounts, their responses, and what an application with its state in a database says to have them.
+
+    POST /users/NAME     the body is the password; 201, 409 if somebody has the name
+    POST /login/NAME     the body is the password; the response sets the cookie `token`
+    POST /logout         ends the session of the request
+    POST /logout-all     ends all sessions of its user
+
+The paths are for the application to choose. `registers`, `logsIn`, `logsOut` and `logsOutAll` are what the handlers of
+package `account` do with a request (`Wandler/Proof/Account.lean`).
+-/
+module
+
+public import Wandler.Account.Stores
+public import Wandler.App.Stored
+public import Wandler.Http.Request
+
+@[expose] public section
+
+noncomputable section
+
+namespace Wandler.Account
+
+open Perennial
+
+/-! ## Requests -/
+
+/-- The token that came with a request: that of the field `Authorization: Bearer TOKEN`, or else that of the cookie
+`token`. Without one it is `[]`. -/
+def tokenOf (request : Request) : Token :=
+  let value := (request.header (ascii "authorization")).headD []
+  if (ascii "Bearer ").isPrefixOf value ∧ 7 < value.length then value.drop 7 else request.cookie (ascii "token")
+
+/-- How many bytes a password must have to register. -/
+def minPassword : Nat := 8
+
+/-! ## Responses -/
+
+/-- The cookie that a login sets. If `isSecure`, a browser sends it only over TLS. -/
+def sessionCookie (isSecure : Bool) (token : Token) : Field :=
+  ⟨ascii "set-cookie", ascii "token=" ++ token ++ (ascii "; Path=/; HttpOnly; SameSite=Strict" ++
+    if isSecure then ascii "; Secure" else [])⟩
+
+/-- When the session will be over. -/
+def endsField (ends : Seconds) : Field := ⟨ascii "session-ends", Bytes.ofNat ends⟩
+
+def Result.response (isSecure : Bool) (lifetime : Nat) : Result → Response
+  | .registered => { status := 201, body := ascii "Registered\n" }
+  | .taken => { status := 409, body := ascii "Taken\n" }
+  | .issued token _ now =>
+    { status := 200, fields := [sessionCookie isSecure token, endsField (now + lifetime)], body := ascii "Logged in\n" }
+  | .loggedOut => { status := 200, body := ascii "Logged out\n" }
+  | .refused => { status := 403, body := ascii "Forbidden\n" }
+  | .unavailable => { status := 503, body := ascii "Service Unavailable\n" }
+
+def badAccount : Response := { status := 400, body := ascii "Bad name or password\n" }
+
+theorem trim_ends {first last : Byte} {middle : Bytes} (isFirst : Byte.isBlank first = false)
+    (isLast : Byte.isBlank last = false) :
+    Bytes.trim (first :: (middle ++ [last])) = first :: (middle ++ [last]) := by
+  simp [Bytes.trim, isFirst, isLast]
+
+theorem sessionCookie_valid (isSecure : Bool) {token : Token} (isToken : Secret.IsToken token) :
+    (sessionCookie isSecure token).Addable := by
+  have field : ∀ c : Byte, 65 ≤ c.toNat ∧ c.toNat ≤ 90 ∨ 50 ≤ c.toNat ∧ c.toNat ≤ 55 → Byte.isFieldValue c = true := by
+    decide +kernel
+  refine ⟨⟨List.cons_ne_nil _ _, rfl, ?_, ?_⟩, rfl⟩
+  · simp only [sessionCookie, List.all_append, Bool.and_eq_true]
+    refine ⟨⟨rfl, List.all_eq_true.2 fun c h => field c (isToken.2 c h)⟩, rfl, ?_⟩
+    cases isSecure <;> rfl
+  · unfold sessionCookie
+    dsimp only
+    cases isSecure with
+    | false =>
+      rw [show ascii "token=" ++ token ++ (ascii "; Path=/; HttpOnly; SameSite=Strict" ++
+          if false = true then ascii "; Secure" else []) =
+        116 :: ((ascii "oken=" ++ token ++ ascii "; Path=/; HttpOnly; SameSite=Stric") ++ [116]) by
+          simp [ascii]]
+      exact trim_ends rfl rfl
+    | true =>
+      rw [show ascii "token=" ++ token ++ (ascii "; Path=/; HttpOnly; SameSite=Strict" ++
+          if true = true then ascii "; Secure" else []) =
+        116 :: ((ascii "oken=" ++ token ++ ascii "; Path=/; HttpOnly; SameSite=Strict; Secur") ++ [101]) by
+          simp [ascii]]
+      exact trim_ends rfl rfl
+
+theorem endsField_valid (ends : Seconds) : (endsField ends).Addable := by
+  refine ⟨⟨List.cons_ne_nil _ _, rfl, List.all_eq_true.2 fun byte mem => ?_,
+    trim_digits fun _ => Bytes.ofNat_digit⟩, rfl⟩
+  have digit := Bytes.ofNat_digit mem
+  simp only [Byte.isDigit, Bool.and_eq_true, decide_eq_true_eq] at digit
+  simp only [Byte.isFieldValue, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  omega
+
+theorem Result.response_valid (isSecure : Bool) (lifetime : Nat) (result : Result) :
+    (result.response isSecure lifetime).Valid := by
+  cases result with
+  | issued token isToken now =>
+    refine ⟨by simp [Result.response, Response.noBody], fun field mem => ?_⟩
+    rcases List.mem_cons.1 mem with rfl | mem
+    · exact ⟨sessionCookie_valid isSecure isToken, rfl⟩
+    · obtain rfl := List.mem_singleton.1 mem
+      exact ⟨endsField_valid _, rfl⟩
+  | _ => simp only [Result.response]; decide
+
+end Wandler.Account
+
+namespace Wandler
+open Account Perennial
+
+/-- The application `S`, with its state in a database, has accounts. The sessions last `lifetime` seconds.
+
+To have them, an application takes `Account.State` into its state, `Account.Action` and `Account.Result` into its
+actions and results, and a case for `Account.Step` and one for `Account.Expires` into its steps. Then
+`App.HasAccounts` is a matter of looking at each case, and `commits` is so if the application keeps its own rows in
+other tables (`Account.Stores.congr`, `Account.Commits.others`). -/
+structure StoredApp.HasAccounts (S : StoredApp) (isSecure : Bool) (lifetime : Nat) where
+  app : S.app.HasAccounts lifetime
+  /-- If a transaction does an action on accounts, the application takes it. -/
+  commits : ∀ {txn : KvTxn} {did : Account.Action} {got : Account.Result}, Account.Commits lifetime txn did got →
+    S.app.Commits S.Stores txn (app.action did) (app.result got)
+  response : ∀ (did : Account.Action) (got : Account.Result),
+    S.response (app.action did) (app.result got) = got.response isSecure lifetime
+  unavailable : app.result .unavailable = S.unavailable
+
+section requests
+variable {S : StoredApp} {isSecure : Bool} {lifetime : Nat} (has : S.HasAccounts isSecure lifetime)
+
+/-- What a request does that wants the name `name` of its path. -/
+def StoredApp.HasAccounts.registers (request : Request) (values : List Param) :
+    Procedure S.app.Action S.app.Result :=
+  let user := segmentOf values (ascii "user")
+  if IsName user ∧ minPassword ≤ request.body.length then S.act (has.app.action (.register user request.body))
+  else .respond badAccount
+
+def StoredApp.HasAccounts.logsIn (request : Request) (values : List Param) : Procedure S.app.Action S.app.Result :=
+  S.act (has.app.action (.login (segmentOf values (ascii "user")) request.body))
+
+def StoredApp.HasAccounts.logsOut (request : Request) (_ : List Param) : Procedure S.app.Action S.app.Result :=
+  S.act (has.app.action (.logout (tokenOf request)))
+
+def StoredApp.HasAccounts.logsOutAll (request : Request) (_ : List Param) : Procedure S.app.Action S.app.Result :=
+  S.act (has.app.action (.logoutAll (tokenOf request)))
+
+end requests
+
+end Wandler

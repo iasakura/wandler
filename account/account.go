@@ -134,7 +134,7 @@ func (a *Accounts) register(w *wandler.ResponseWriter, user string, password str
 
 func (a *Accounts) login(w *wandler.ResponseWriter, user string, password string) {
 	v := kv.BeginView()
-	text, isUser := v.Get("passwords", user)
+	text, _ := v.Get("passwords", user)
 	if !v.End() {
 		unavailable(w)
 		return
@@ -142,17 +142,18 @@ func (a *Accounts) login(w *wandler.ResponseWriter, user string, password string
 	// No transaction is open meanwhile, as it takes long. It is done also for a name that nobody has, so that the time
 	// does not tell who is a user.
 	isRight := secret.Fits(text, password)
-	if !isRight || !isUser {
-		refuse(w)
-		return
-	}
 	token := secret.NewToken()
 	digest := secret.Digest(token)
 	ends := clock.Unix() + a.lifetime
+	isIssued := false
 	committed := retry.DoOrStop(tries, a.stop, func(t uint64) bool {
-		now, _ := kv.Get(t, "passwords", user)
-		if now != text {
+		stored, isUser := kv.Get(t, "passwords", user)
+		if stored != text {
 			return false
+		}
+		isIssued = isRight && isUser
+		if !isIssued {
+			return true
 		}
 		_, isUsed := kv.Get(t, "sessions", digest)
 		if isUsed {
@@ -163,6 +164,10 @@ func (a *Accounts) login(w *wandler.ResponseWriter, user string, password string
 	})
 	if !committed {
 		unavailable(w)
+		return
+	}
+	if !isIssued {
+		refuse(w)
 		return
 	}
 	w.AddHeader("Set-Cookie", "token="+token+a.attributes)

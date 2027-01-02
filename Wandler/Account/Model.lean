@@ -94,7 +94,7 @@ inductive Result where
   | registered
   /-- Somebody has the name. -/
   | taken
-  | issued (token : Token) (now : Seconds)
+  | issued (token : Token) (isToken : Secret.IsToken token) (now : Seconds)
   | loggedOut
   /-- The password does not fit, or the token is not one of a session. -/
   | refused
@@ -110,10 +110,11 @@ inductive Step (lifetime : Nat) (state : State) : (action : Action) → (result 
       Step lifetime state (.register user password) .registered { state with texts := <[user := text]> state.texts }
   | taken {user : UserName} {password : Password} {text : Text} :
       state.texts !! user = some text → Step lifetime state (.register user password) .taken state
-  | login {user : UserName} {password : Password} {text : Text} {token : Token} {now : Seconds} :
+  | login {user : UserName} {password : Password} {text : Text} {token : Token} {isToken : Secret.IsToken token}
+      {now : Seconds} :
       state.texts !! user = some text → Secret.fits text password = true →
       state.sessions !! Secret.digest token = none →
-      Step lifetime state (.login user password) (.issued token now)
+      Step lifetime state (.login user password) (.issued token isToken now)
         { state with sessions :=
             <[Secret.digest token := .of user (now + lifetime) (state.generation user)]> state.sessions }
   | logout {token : Token} {user : UserName} {now : Seconds} :
@@ -230,15 +231,16 @@ theorem Step.session_from {action : Action} {result : Result} (step : Step lifet
     {digest : Digest} {user : UserName} {ends : Seconds} {generation : Nat}
     (has : after.sessions !! digest = some (.of user ends generation)) :
     before.sessions !! digest = some (.of user ends generation) ∨
-    ∃ (password : Password) (text : Text) (token : Token) (now : Seconds), action = .login user password ∧
-      result = .issued token now ∧ Secret.digest token = digest ∧ before.texts !! user = some text ∧
+    ∃ (password : Password) (text : Text) (token : Token) (isToken : Secret.IsToken token) (now : Seconds),
+      action = .login user password ∧ result = .issued token isToken now ∧ Secret.digest token = digest ∧
+      before.texts !! user = some text ∧
       Secret.fits text password = true ∧ ends = now + lifetime := by
   cases step with
   | login hasText fits _ =>
     dsimp only at has
     rw [GMap.lookup_insert_eq_iff] at has
     split at has
-    · next same => cases has; exact .inr ⟨_, _, _, _, rfl, rfl, same, hasText, fits, rfl⟩
+    · next same => cases has; exact .inr ⟨_, _, _, _, _, rfl, rfl, same, hasText, fits, rfl⟩
     · exact .inl has
   | logout _ =>
     dsimp only at has
@@ -378,9 +380,10 @@ theorem logged_in {trace : List (TraceItem A)} {state : A.State} {pending : A.Pe
     {token : Token} {now : Seconds} {user : UserName} (isUser : (has.accounts state).userAt token now = some user) :
     (∃ (ends : Seconds) (generation : Nat), now < ends ∧
       (has.accounts A.initial).sessions !! Secret.digest token = some (.of user ends generation)) ∨
-    ∃ (requestId : ReqId) (password : Password) (text : Text) (issued : Token) (loginTime : Seconds)
-      (before : A.State),
-      .action requestId (has.action (.login user password)) (has.result (.issued issued loginTime)) before ∈ trace ∧
+    ∃ (requestId : ReqId) (password : Password) (text : Text) (issued : Token) (isToken : Secret.IsToken issued)
+      (loginTime : Seconds) (before : A.State),
+      .action requestId (has.action (.login user password)) (has.result (.issued issued isToken loginTime)) before ∈
+        trace ∧
       (has.accounts before).texts !! user = some text ∧ Secret.fits text password = true ∧
       Secret.digest issued = Secret.digest token ∧ now < loginTime + lifetime := by
   obtain ⟨ends, early, session⟩ := State.userAt_iff.1 isUser
@@ -395,8 +398,9 @@ theorem logged_in {trace : List (TraceItem A)} {state : A.State} {pending : A.Pe
   | snoc trace item ih =>
     obtain ⟨before, _, run, itemMoves⟩ := run.snoc
     have origin : (has.accounts before).sessions !! Secret.digest token = some (.of user ends generation) ∨
-        ∃ (i : ReqId) (password : Password) (text : Text) (issued : Token) (loginTime : Seconds),
-          item = .action i (has.action (.login user password)) (has.result (.issued issued loginTime)) before ∧
+        ∃ (i : ReqId) (password : Password) (text : Text) (issued : Token) (isToken : Secret.IsToken issued)
+          (loginTime : Seconds),
+          item = .action i (has.action (.login user password)) (has.result (.issued issued isToken loginTime)) before ∧
           (has.accounts before).texts !! user = some text ∧ Secret.fits text password = true ∧
           Secret.digest issued = Secret.digest token ∧ ends = loginTime + lifetime := by
       cases item with
@@ -407,19 +411,19 @@ theorem logged_in {trace : List (TraceItem A)} {state : A.State} {pending : A.Pe
         · obtain ⟨own, rfl⟩ := isOwn
           obtain ⟨_, rfl, step | ⟨_, expires⟩⟩ := has.own step
           · refine (step.session_from session).imp id ?_
-            rintro ⟨password, text, issued, loginTime, rfl, rfl, same, hasText, fits, ends⟩
-            exact ⟨i, password, text, issued, loginTime, rfl, hasText, fits, same, ends⟩
+            rintro ⟨password, text, issued, isToken, loginTime, rfl, rfl, same, hasText, fits, ends⟩
+            exact ⟨i, password, text, issued, isToken, loginTime, rfl, hasText, fits, same, ends⟩
           · exact .inl (expires.session_from session)
         · exact .inl ((has.others (fun own same => isOwn ⟨own, same⟩) step).elim (·.session_from session)
             (· ▸ session))
       | environment _ _ =>
         obtain ⟨rfl, rfl, change⟩ := itemMoves
         exact .inl (has.environment change ▸ session)
-    rcases origin with session | ⟨i, password, text, issued, loginTime, rfl, hasText, fits, same, rfl⟩
-    · exact (ih run session).imp id fun ⟨i, p, t, k, l, s, h, rest⟩ =>
-        ⟨i, p, t, k, l, s, List.mem_append_left _ h, rest⟩
-    · exact .inr ⟨i, password, text, issued, loginTime, before, List.mem_append_right _ (List.mem_singleton.2 rfl),
-        hasText, fits, same, early⟩
+    rcases origin with session | ⟨i, password, text, issued, isToken, loginTime, rfl, hasText, fits, same, rfl⟩
+    · exact (ih run session).imp id fun ⟨i, p, t, k, f, l, s, h, rest⟩ =>
+        ⟨i, p, t, k, f, l, s, List.mem_append_left _ h, rest⟩
+    · exact .inr ⟨i, password, text, issued, isToken, loginTime, before,
+        List.mem_append_right _ (List.mem_singleton.2 rfl), hasText, fits, same, early⟩
 
 /-- The text of a user is one that the password of the registration fits, or it was there at the start. -/
 theorem text_from {trace : List (TraceItem A)} {state : A.State} {pending : A.Pending}
@@ -474,7 +478,8 @@ theorem after_action {before : List (TraceItem A)} {state stateBefore : A.State}
 theorem registered_once {before between later : List (TraceItem A)} {state firstState secondState : A.State}
     {pending : A.Pending} {firstId secondId : ReqId} {user : UserName} {password other : Password}
     (run : A.Run (before ++
-      .action firstId (has.action (.register user password)) (has.result .registered) firstState :: (between ++ .action secondId (has.action (.register user other)) (has.result .registered) secondState :: later))
+      .action firstId (has.action (.register user password)) (has.result .registered) firstState :: (between ++
+        .action secondId (has.action (.register user other)) (has.result .registered) secondState :: later))
       state pending) : False := by
   rw [List.append_cons, ← List.append_assoc] at run
   rw [List.append_cons] at run

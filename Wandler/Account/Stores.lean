@@ -219,13 +219,14 @@ theorem commits_registered {seen : Option (Option GoString)} (isNew : seen.join 
     exact stores.setText user text
   others := by simp [KvTxn.write, KvTxn.read, tables]
 
-theorem commits_issued {seen used generation : Option (Option GoString)} (here : seen.join = some text)
+theorem commits_issued {isToken : Secret.IsToken token} {seen used generation : Option (Option GoString)}
+    (here : seen.join = some text)
     (fits : Secret.fits text password = true) (unused : used.join = none) (endsFits : now + lifetime < 2 ^ 64)
     (row : Bytes) (isRow : row = sessionRow (now + lifetime) (numberOf (generation.join.getD [])) user) :
     Commits lifetime ((((({} : KvTxn).read (ascii "passwords", user) seen).read
         (ascii "sessions", Secret.digest token) used).read (ascii "generations", user) generation).write
         (ascii "sessions", Secret.digest token) (some row))
-      (.login user password) (.issued token now) where
+      (.login user password) (.issued token isToken now) where
   steps {store state} stores current := by
     simp only [KvTxn.current_write, KvTxn.current_read, KvTxn.current_empty, _root_.true_and] at current
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := current
