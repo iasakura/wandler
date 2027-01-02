@@ -51,6 +51,11 @@ the name. This holds for any number of processes on one database. The script als
 `scripts/translate.sh`, `Wandler.lean` and the tests with PostgreSQL in CI, so nothing has to be done for step 3. CI builds
 `examples/starter` every time, and makes a copy and builds that too.
 
+For an application that asks another server, works without a request, or reads settings, begin with a copy of `examples/relay`:
+`scripts/new-app.sh --service orders`. It is written with `ServiceApp`, and has four theorems about what the other server gets
+and what clients are told. [Ask other servers, and work without a request](#ask-other-servers-and-work-without-a-request) says what
+is different in it.
+
 Write the sentences of step 1 for your application. Then change the copy in small steps, and prove everything again after each. Read the
 steps below when you come to them: they have the reasons, and the rules. The ledger has an example for each:
 
@@ -618,8 +623,9 @@ that (`docs/trusted.md`). Nothing limits how often somebody may try a password, 
 
 It is one set of rules for all of these, and one theorem about every execution. The example is the relay: `examples/relay` takes
 items (`PUT /items/NAME`), keeps them in the database, delivers each to another server (`POST /items/NAME` there), and notes which
-ones that server took. Read `examples/relay/relay.go` and `Wandler/Examples/Relay*.lean` beside this section. The steps are those
-of this document. What is different in each:
+ones that server took. Read `examples/relay/relay.go` and `Wandler/Examples/Relay*.lean` beside this section.
+`scripts/new-app.sh --service NAME` makes a copy of it to begin with. The steps are those of this document. What is different in
+each:
 
 ### In Go
 
