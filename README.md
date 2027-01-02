@@ -234,6 +234,7 @@ token tells nothing about the document (`login_may_return_content`).
 | `cmd/shopv1/` | the first version of `cmd/shop`, kept as an example of an update: both versions may run together |
 | `docs/operations.md` | how to run a service so that the assumptions of its theorems hold |
 | `cmd/provider/` | a stand-in for the payment provider of `cmd/shop`, for tests and demonstrations: a server with the HTTP API that `Provider` in `examples/shop/provider.go` describes |
+| `internal/shopload/`, `internal/plainshop/` | a program that measures how fast `cmd/shop` answers, and the same shop with `net/http` and pgx, to compare with |
 | `cmd/balance/` | sends orders to several servers of `cmd/shop` as a load balancer does, and counts those without a response |
 | `cmd/expiry/` | a program that shows a document for an hour |
 | `cmd/first/` | a program that tells one request that it is the first, for clients that speak HTTP/1.1 or HTTP/2 |
@@ -623,7 +624,9 @@ There are two ways to get that from a real database, and what is trusted differs
   `kv.GetForUpdate` a transaction takes the lock of a key when it reads it, so that others who change the same
   key wait instead of fail (`kv/store/holding.go`). The model has no locks: for proofs it is `kv.Get`.
   A transaction that has listed a table (`kv.List`) and writes takes a lock of the whole table at its commit,
-  which the transactions that write to the table share. One that only reads takes no lock.
+  which the transactions that write to the table share. One that only reads takes no lock. Reads of several
+  requests that wait at the same time are sent as one statement (`kv/store/together.go`). That trusts that a
+  statement has one snapshot, and that the code gives each request its own part of the answer.
 
 The model has views, which are transactions that only read (`kv.BeginView`, `KvViewStep` in
 `Wandler/Kv/Impl.lean`). `store.Postgres` trusts that a transaction of PostgreSQL at `REPEATABLE READ`

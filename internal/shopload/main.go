@@ -10,8 +10,8 @@
 //	the CPU time of the servers and of PostgreSQL for one request (µs), the load average of the computer, errors
 //
 // Each client has a connection of its own to one of the nodes, and sends a request when the last one is
-// answered. Client I is the user uN with the token tokenN, where N is I modulo 100: these sessions must be in the
-// database, with the orders o0 to o999 of each user's tenant.
+// answered. Client I is the user uN with the token tokenN, where N is I modulo 100. fill.sql makes a table with these
+// users, and with the orders that they read.
 //
 // With -proxy=ADDRESS -to=ADDRESS it stands between servers and PostgreSQL instead, and counts the round trips: how
 // many times PostgreSQL says that it is ready for more. Each connection to the address -count gets the number. With
