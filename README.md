@@ -598,7 +598,8 @@ not that it advances. Linux's stops while the computer sleeps, so what expires t
 
 [docs/trusted.md](docs/trusted.md) has a table of all that is trusted, with the tests that look for errors in
 it. The theorems also have hypotheses about the meaning of Go, such as `[go.Semantics]`. No proof shows that these do
-not contradict each other, and `Tools/Audit.lean`, which looks at axioms, does not see them. The model of Go
+not contradict each other, and `Tools/Audit.lean`, which looks at axioms, does not see them. `Tools/Overlap.lean`
+looks for the simplest contradictions in the rules that goose generates. The model of Go
 is for linux/amd64. Programs with the database in memory, which is what they have without `-driver`,
 lose it when they end, so the theorems about crashes and about several nodes are not about them.
 
