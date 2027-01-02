@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -174,7 +175,14 @@ func serveCharges(t *testing.T, charge func(w http.ResponseWriter, line string))
 
 // lineOf returns the line that names the order of a request.
 func lineOf(t *testing.T, r *http.Request) (string, bool) {
-	path := strings.Split(r.URL.Path, "/")
+	path := strings.Split(r.URL.EscapedPath(), "/")
+	for i := range path {
+		segment, err := url.PathUnescape(path[i])
+		if err != nil {
+			t.Error(err)
+		}
+		path[i] = segment
+	}
 	body, err := io.ReadAll(r.Body)
 	amount, before := strings.CutPrefix(string(body), `{"amount":"`)
 	amount, after := strings.CutSuffix(amount, `"}`)
@@ -466,8 +474,9 @@ func TestOrders(t *testing.T) {
 
 	// No answer, or none that the shop understands.
 	for i, answer := range []string{"", "paid", `"paid"`, `{}`, `{"state":"PAID"}`, `{"state":["paid"]}`, `{"State":"paid"}`,
-		`{"state":"paid"`, `{"state":"paid"}{"state":"paid"}`, `{"state":"paid","id":1}`, `{"id":1,"state":"paid"}`,
-		`{"state":"declined","state":"paid"}`, `[{"state":"paid"}]`, strings.Repeat("[", 100000)} {
+		`{"state":"paid"`, `{"state":"paid"}{"state":"paid"}`, `{"state":true}`, `{"state":null,"id":"paid"}`,
+		`{"charge":{"state":"paid"}}`, `{"state":"declined","state":"paid"}`, `{"state":"paid","id":1,"state":"paid"}`,
+		`{"state":"paid","st\u0061te":"declined"}`, `[{"state":"paid"}]`, strings.Repeat("[", 100000)} {
 		key := fmt.Sprint("k3-", i)
 		line := "charge north " + key + " 300\n"
 		p.answer(line, answer)
@@ -480,6 +489,20 @@ func TestOrders(t *testing.T) {
 		check("GET", "/orders/"+key, alice, "", 200, "paid 300\n")
 		calls(line)
 	}
+
+	// Other members do not matter, and neither does the order of the members.
+	for i, answer := range []string{`{"state":"paid","id":1}`, `{"id":"ch_1","amount":"400","state":"paid"}`,
+		`{"created":1.5e9,"fees":[{"state":"declined"}],"state":"paid","note":null}`, `{ "st\u0061te" : "p\u0061id" }`} {
+		key := fmt.Sprint("k4-", i)
+		line := "charge north " + key + " 400\n"
+		p.answer(line, answer)
+		check("PUT", "/orders/"+key, alice, "400", 200, "paid\n")
+		calls(line)
+	}
+	p.answer("charge north k5 500\n", `{"state":"declined","reason":"paid"}`)
+	check("PUT", "/orders/k5", alice, "500", 402, "declined\n")
+	calls("charge north k5 500\n")
+
 	for _, c := range [][3]string{{"amounts/north", "k1", "100"}, {"states/north", "k1", "paid"},
 		{"amounts/south", "k1", "7"}, {"states/north", "k2", "declined"}} {
 		if got := db.get(c[0], c[1]); got != c[2] {

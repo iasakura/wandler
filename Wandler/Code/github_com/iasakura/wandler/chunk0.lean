@@ -685,6 +685,12 @@ noncomputable def decodeParam [GooseExts] [GoGlobalContext] : GoString :=
 noncomputable def percentDecode [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.percentDecode"
 
+noncomputable def PercentEncode [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.PercentEncode"
+
+noncomputable def upperHexDigit [GooseExts] [GoGlobalContext] : GoString :=
+  go!"github.com/iasakura/wandler.upperHexDigit"
+
 noncomputable def hexDigit [GooseExts] [GoGlobalContext] : GoString :=
   go!"github.com/iasakura/wandler.hexDigit"
 

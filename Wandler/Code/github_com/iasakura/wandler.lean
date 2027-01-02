@@ -1239,6 +1239,8 @@ class Assumptions [GooseExts] [GoGlobalContext] [GoLocalContext] [GoSemanticsFun
   decodeForm_unfold : FuncUnfold decodeForm [] decodeForm.impl
   decodeParam_unfold : FuncUnfold decodeParam [] decodeParam.impl
   percentDecode_unfold : FuncUnfold percentDecode [] percentDecode.impl
+  PercentEncode_unfold : FuncUnfold PercentEncode [] PercentEncode.impl
+  upperHexDigit_unfold : FuncUnfold upperHexDigit [] upperHexDigit.impl
   hexDigit_unfold : FuncUnfold hexDigit [] hexDigit.impl
   isFormType_unfold : FuncUnfold isFormType [] isFormType.impl
   lowerCase_unfold : FuncUnfold lowerCase [] lowerCase.impl
@@ -1420,6 +1422,8 @@ attribute [instance] Assumptions.Config_instance
   Assumptions.decodeForm_unfold
   Assumptions.decodeParam_unfold
   Assumptions.percentDecode_unfold
+  Assumptions.PercentEncode_unfold
+  Assumptions.upperHexDigit_unfold
   Assumptions.hexDigit_unfold
   Assumptions.isFormType_unfold
   Assumptions.lowerCase_unfold

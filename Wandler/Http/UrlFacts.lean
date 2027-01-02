@@ -1,8 +1,9 @@
 /-
 Whatever a client encodes in a request, it is read as that (`Wandler/Http/Url.lean`).
 
-The first section says how a client encodes segments and parameters. The Go code has nothing for it. The
-theorems are at the end: `read_encoded_target`, `read_encoded_form` and `splitTarget_url`.
+The first section says how a client encodes parameters. How it encodes the segments of a path is in
+`Wandler/Http/Url.lean`. The theorems are at the end: `read_encoded_target`, `read_encoded_form` and
+`splitTarget_url`.
 -/
 module
 
@@ -14,19 +15,6 @@ public import Wandler.Http.Url
 namespace Wandler
 
 /-! ## Encoding -/
-
-def Byte.hexDigit (n : Nat) : Byte := (ascii "0123456789ABCDEF").getD n 0
-
-/-- `%XX`. -/
-def Byte.escape (b : Byte) : Bytes :=
-  [Byte.percent, hexDigit (b.toNat / 16), hexDigit (b.toNat % 16)]
-
-/-- The unreserved bytes need no encoding anywhere in a URL (RFC 3986, section 2.3). -/
-def percentEncode (bs : Bytes) : Bytes :=
-  bs.flatMap fun b => if b.isUnreserved then [b] else b.escape
-
-def encodePath (segments : List Bytes) : Bytes :=
-  segments.flatMap fun segment => Byte.slash :: percentEncode segment
 
 /-- A name or a value, as a browser encodes it (URL Standard, section 5.2). -/
 def encodeFormText (bs : Bytes) : Bytes :=
@@ -226,6 +214,48 @@ theorem decodeForm_encodeForm (params : List Param) : decodeForm (encodeForm par
     simp [encode, ascii]
 
 /-! ## The theorems -/
+
+theorem isEncoded_cons {extra : Bytes} {b : Byte} (h : b ≠ 37) (bs : Bytes) :
+    isEncoded extra (b :: bs) =
+      ((b.isUnreserved || b.isSubDelim || extra.contains b) && isEncoded extra bs) := by
+  rw [isEncoded.eq_def]; simp only [h, ↓reduceIte]
+
+theorem isEncoded_percentEncode {extra : Bytes} (bs rest : Bytes) :
+    isEncoded extra (percentEncode bs ++ rest) = isEncoded extra rest := by
+  have isHex : ∀ n < 16, (Byte.hexDigit n).isHex = true := by decide
+  induction bs with
+  | nil => rfl
+  | cons b bs ih =>
+    rw [percentEncode, List.flatMap_cons, ← percentEncode, List.append_assoc]
+    split
+    · next unreserved =>
+      have notPercent : b ≠ 37 := by rintro rfl; revert unreserved; decide
+      rw [List.singleton_append, isEncoded_cons notPercent, unreserved, ih]; simp
+    · rw [Byte.escape, List.cons_append, List.cons_append, List.cons_append, List.nil_append, isEncoded,
+        ite_eq_left rfl]
+      simp only [isHex _ (show b.toNat / 16 < 16 by omega), isHex _ (show b.toNat % 16 < 16 by omega), ih,
+        Bool.true_and]
+
+/-- Whatever the segments are, `encodePath` makes a path that a request can have. -/
+theorem isOriginForm_encodePath {segments : List Bytes} (h : segments ≠ []) :
+    isOriginForm (encodePath segments) = true := by
+  have noQuery : Byte.questionMark ∉ encodePath segments := fun mem => by
+    obtain ⟨segment, -, mem⟩ := List.mem_flatMap.1 mem
+    rcases List.mem_cons.1 mem with mem | mem
+    · exact absurd mem (by decide)
+    · exact not_mem_percentEncode segment (by decide) (by decide) mem
+  have isPath : ∀ segments : List Bytes, isEncoded (ascii ":@/") (encodePath segments) = true := by
+    intro segments
+    induction segments with
+    | nil => rfl
+    | cons segment segments ih =>
+      rw [encodePath, List.flatMap_cons, ← encodePath, List.cons_append,
+        isEncoded_cons (by decide), isEncoded_percentEncode, ih]
+      decide
+  obtain ⟨segment, rest, rfl⟩ := List.exists_cons_of_ne_nil h
+  rw [isOriginForm, cutByte_eq_none.2 noQuery]
+  simp only [isPath, Bool.and_true]
+  simp [encodePath]
 
 /-- Whatever segments and parameters a client puts in a target, the handler finds these. -/
 theorem read_encoded_target {r : Request} {segments : List Bytes} {params : List Param}

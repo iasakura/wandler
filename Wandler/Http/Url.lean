@@ -58,6 +58,23 @@ def percentDecode : (encoded : Bytes) → Option Bytes
         | _, _ => none
       | _ => none
 
+/-- The hexadecimal digit for `n`, in upper case, as RFC 3986 asks (section 2.1). -/
+def Byte.hexDigit (n : Nat) : Byte := (ascii "0123456789ABCDEF").getD n 0
+
+/-- `%XX`. -/
+def Byte.escape (b : Byte) : Bytes :=
+  [Byte.percent, hexDigit (b.toNat / 16), hexDigit (b.toNat % 16)]
+
+/-- `bs` in a URL, as the Go function `PercentEncode` writes it. The unreserved bytes need no encoding
+anywhere in a URL (RFC 3986, section 2.3). -/
+def percentEncode (bs : Bytes) : Bytes :=
+  bs.flatMap fun b => if b.isUnreserved then [b] else b.escape
+
+/-- The path with these segments: a slash and then the segment, for each of them. `decodePath` gives them
+back (`decodePath_encodePath` in `Wandler/Http/UrlFacts.lean`). -/
+def encodePath (segments : List Bytes) : Bytes :=
+  segments.flatMap fun segment => Byte.slash :: percentEncode segment
+
 /-! ## The target of a request (RFC 9112, section 3.2) -/
 
 /-- A target without the scheme, the host and the port, if it is a URL (RFC 9110, section 4.2). A
