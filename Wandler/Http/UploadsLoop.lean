@@ -16,14 +16,14 @@ variable {limits : Limits}
 structure Spoken (limits : Limits) (rs buf ss : Bytes) (n : Nat) (told : Bool) : Prop where
   left : Left limits rs buf n
   sent : Sent limits rs buf ss n told
-  early : SentEarly limits rs buf ss n told
+  early : SentForUploads limits rs buf ss n told
   after : ∀ x : Bytes, afterMessages limits (rs ++ x) = afterMessages limits (buf ++ x)
 
 namespace Spoken
 variable {rs buf ss : Bytes} {n : Nat} {told : Bool}
 
 theorem nil : Spoken limits [] [] [] 0 false :=
-  ⟨left_nil, ⟨⟨[], rfl, fun _ _ => rfl, fun _ _ => rfl⟩, by simp⟩, sentEarly_nil, fun _ => rfl⟩
+  ⟨left_nil, ⟨⟨[], rfl, fun _ _ => rfl, fun _ _ => rfl⟩, by simp⟩, sentForUploads_nil, fun _ => rfl⟩
 
 theorem recv (h : Spoken limits rs buf ss n told) (d : Bytes) :
     Spoken limits (rs ++ d) (buf ++ d) ss n told :=

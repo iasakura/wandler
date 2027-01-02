@@ -540,7 +540,7 @@ theorem ownUpload_early (c : Conn) (rs ss : Bytes) :
 `n` complete requests have arrived on `c` and were answered, and `r` is what has arrived of the next
 one. The handler has read `seen` of it. What is owed for `v` is taken when the last piece leaves. -/
 theorem upload_early (c : Conn) (rs buf ss a d b : Bytes) (n : Nat) (told : Bool)
-    (r seen : Request) (v : Response) (hsent : SentEarly limits rs buf ss n told)
+    (r seen : Request) (v : Response) (hsent : SentForUploads limits rs buf ss n told)
     (after : afterMessages limits rs = buf) (count : (requests limits rs).length = n)
     (found : arriving limits buf = some r) (begins : seen.Begins r)
     (hr : Renders (questionOf (.ok r)) v (a ++ d ++ b)) (hd : d ≠ []) :
