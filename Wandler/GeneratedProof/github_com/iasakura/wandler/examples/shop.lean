@@ -4,6 +4,7 @@ module
 public import Perennial.Proof.ProofPrelude
 public import Wandler.GeneratedProof.github_com.iasakura.wandler
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.clock
+public import Wandler.GeneratedProof.github_com.iasakura.wandler.input
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.json
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv
 public import Wandler.GeneratedProof.github_com.iasakura.wandler.kv.retry

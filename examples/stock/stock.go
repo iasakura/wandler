@@ -37,13 +37,13 @@ func (s *Store) ServeHTTP(w *wandler.ResponseWriter, r *wandler.Request) {
 		s.list(w)
 		return
 	}
-	respondError(w, 404, "not found")
+	json.RespondError(w, 404, "not found")
 }
 
 func (s *Store) add(w *wandler.ResponseWriter, r *wandler.Request) {
 	item, ok := readItem(r)
 	if !ok {
-		respondError(w, 400, "the body must be a JSON object with a name and a quantity")
+		json.RespondError(w, 400, "the body must be a JSON object with a name and a quantity")
 		return
 	}
 	s.mu.Lock()
@@ -75,9 +75,4 @@ func (s *Store) list(w *wandler.ResponseWriter) {
 	items := append([]json.Value{}, s.items...)
 	s.mu.Unlock()
 	json.Respond(w, 200, json.Array(items))
-}
-
-// respondError answers with the status and {"error": message}.
-func respondError(w *wandler.ResponseWriter, status uint64, message string) {
-	json.Respond(w, status, json.Object([]json.Member{{Name: "error", Value: json.String(message)}}))
 }

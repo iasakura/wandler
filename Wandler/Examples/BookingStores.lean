@@ -9,9 +9,10 @@ for each room
     cancelled/ROOM   ID     there, if it was cancelled
     calendar/ROOM    END    ID START END NAME: the bookings that stand, with the end as `timeKey` writes it
 
-`Stores store state` says that these tables say the same as the two lists. `Opens store` is what the program
-needs of the database when it first starts: the tables are empty. It is `Stores` for the first state
-(`Opens.stores`), and the two transactions that write keep `Stores` (`Stores.booked`, `Stores.cancel`).
+`rows state` are the rows of these tables in the state `state`, and `Stores store state` says that the database `store`
+has them. `Opens store` is what the program needs of the database when it first starts: the tables are empty. It is
+`Stores` for the first state (`Opens.stores`), and the two transactions that write keep `Stores` (`Stores.booked`,
+`Stores.cancel`).
 
 A booking overlaps another one in the calendar if and only if it overlaps the first one that ends after it starts
 (`Stores.free`, `Stores.taken`). So a transaction has to read one row to find out.
@@ -21,8 +22,7 @@ module
 public import Wandler.Examples.BookingFacts
 public import Wandler.Http.Cut
 public import Wandler.Kv.Impl
-public import Wandler.Kv.NumberKeys
-public import Wandler.Kv.SortedPages
+public import Wandler.Kv.Tables
 
 @[expose] public section
 
@@ -39,48 +39,40 @@ def Booking.row (booking : Booking) : Bytes :=
   booking.id ++ ascii " " ++ Bytes.ofNat booking.start ++ ascii " " ++ Bytes.ofNat booking.stop ++
     ascii " " ++ booking.name
 
-/-- The key of a booking that ends at this time. All have 17 digits, so their bytes are in the order of the
-times. -/
-def timeKey (time : Nat) : Bytes := Bytes.ofNat (10 ^ 16 + time)
+/-- The key of a booking that ends at this time. -/
+abbrev timeKey (time : Nat) : Bytes := numberKey time
 
-/-- The tables of the room `room`. -/
-def bookingsOf (room : RoomName) : Bytes := ascii "bookings/" ++ room
-def digestsOf (room : RoomName) : Bytes := ascii "digests/" ++ room
-def cancelledOf (room : RoomName) : Bytes := ascii "cancelled/" ++ room
-def calendarOf (room : RoomName) : Bytes := ascii "calendar/" ++ room
+/-- The tables: four for each room. -/
+inductive Table where
+  | bookings (room : RoomName)
+  | digests (room : RoomName)
+  | cancelled (room : RoomName)
+  | calendar (room : RoomName)
+
+def Table.name : Table → Bytes
+  | .bookings room => ascii "bookings/" ++ room
+  | .digests room => ascii "digests/" ++ room
+  | .cancelled room => ascii "cancelled/" ++ room
+  | .calendar room => ascii "calendar/" ++ room
+
+/-- The rows of each table, as pairs of a key and a value. -/
+def rows (state : State) : Table → List KvRow
+  | .bookings room => (state.made.filter fun made => made.room = room).map fun made =>
+      (made.booking.id, made.booking.row)
+  | .digests room => (state.made.filter fun made => made.room = room).map fun made =>
+      (made.booking.id, made.digest)
+  | .cancelled room => (state.cancelled.filter fun gone => gone.1 = room).map fun gone => (gone.2, [])
+  | .calendar room => (state.calendar room).map fun booking => (timeKey booking.stop, booking.row)
 
 /-- The database `store` has no booking. It may have other tables. -/
-structure Opens (store : KvStore) : Prop where
-  bookings (room : RoomName) (key : Bytes) : store !! (bookingsOf room, key) = none
-  digests (room : RoomName) (key : Bytes) : store !! (digestsOf room, key) = none
-  cancelled (room : RoomName) (key : Bytes) : store !! (cancelledOf room, key) = none
-  calendar (room : RoomName) (key : Bytes) : store !! (calendarOf room, key) = none
+def Opens (store : KvStore) : Prop := ∀ (table : Table) (key : Bytes), store !! (table.name, key) = none
 
 /-- The database `store` holds the state `state`. -/
 structure Stores (store : KvStore) (state : State) : Prop where
   sound : Sound state
-  bookings (room : RoomName) (id : BookingId) (row : Bytes) :
-    store !! (bookingsOf room, id) = some row ↔
-      ∃ made ∈ state.made, (made.room = room ∧ made.booking.id = id) ∧ row = made.booking.row
-  digests (room : RoomName) (id : BookingId) (row : Bytes) :
-    store !! (digestsOf room, id) = some row ↔
-      ∃ made ∈ state.made, (made.room = room ∧ made.booking.id = id) ∧ row = made.digest
-  cancelled (room : RoomName) (id : BookingId) :
-    (store !! (cancelledOf room, id)).isSome ↔ (room, id) ∈ state.cancelled
-  calendar (room : RoomName) (key row : Bytes) :
-    store !! (calendarOf room, key) = some row ↔
-      ∃ booking ∈ state.standing room, key = timeKey booking.stop ∧ row = booking.row
+  holds : store.Holds Table.name (rows state)
 
 /-! ## Facts about rows and keys -/
-
-theorem not_mem_name {name : Bytes} (isName : IsName name) : Byte.space ∉ name := fun mem => by
-  have no : ¬ (Byte.isAlpha Byte.space ∨ Byte.isDigit Byte.space ∨ Byte.space ∈ ascii "-_") := by
-    decide
-  exact no (isName.2.2 _ mem)
-
-theorem not_mem_ofNat (n : Nat) : Byte.space ∉ Bytes.ofNat n := fun mem => by
-  have := Bytes.ofNat_digit mem
-  revert this; decide
 
 theorem Booking.cut {booking : Booking} (isName : IsName booking.id) :
     cutByte Byte.space booking.row =
@@ -94,11 +86,11 @@ theorem Booking.cut {booking : Booking} (isName : IsName booking.id) :
   refine ⟨?_, ?_, ?_⟩
   · unfold Booking.row
     simp only [List.append_assoc]
-    exact cutByte_append (not_mem_name isName) _
+    exact cutByte_append isName.no_space _
   · simp only [List.append_assoc]
-    exact cutByte_append (not_mem_ofNat _) _
+    exact cutByte_append (Bytes.ofNat_no_space _) _
   · simp only [List.append_assoc]
-    exact cutByte_append (not_mem_ofNat _) _
+    exact cutByte_append (Bytes.ofNat_no_space _) _
 
 /-- A row is of one booking. -/
 theorem Booking.row_injective {booking other : Booking} (isName : IsName booking.id)
@@ -111,52 +103,43 @@ theorem Booking.row_injective {booking other : Booking} (isName : IsName booking
   cases booking; cases other
   cases a.1; cases c.2; cases Bytes.ofNat_injective b.1; cases Bytes.ofNat_injective c.1; rfl
 
-theorem timeKey_injective {n m : Nat} (same : timeKey n = timeKey m) : n = m := by
-  have := Bytes.ofNat_injective same; omega
-
-theorem timeKey_lt {n m : Nat} (hn : n ≤ maxTime) (hm : m ≤ maxTime) :
-    timeKey n < timeKey m ↔ n < m := by
-  have length {n : Nat} (hn : n ≤ maxTime) : (Bytes.ofNat (10 ^ 16 + n)).length = 17 :=
-    ofNat_length (k := 16) (by omega) (by omega) (by unfold maxTime at hn; omega)
-  unfold timeKey
-  rw [Bytes.ofNat_lt_ofNat (by rw [length hn, length hm])]
-  omega
-
-theorem tables_same {room room' : RoomName} :
-    (bookingsOf room = bookingsOf room' ↔ room = room') ∧ (digestsOf room = digestsOf room' ↔ room = room') ∧
-      (cancelledOf room = cancelledOf room' ↔ room = room') ∧
-      (calendarOf room = calendarOf room' ↔ room = room') := by
-  simp [bookingsOf, digestsOf, cancelledOf, calendarOf]
-
-/-- The names of tables of different kinds differ. -/
-theorem tables_differ (room room' : RoomName) :
-    bookingsOf room ≠ digestsOf room' ∧ bookingsOf room ≠ cancelledOf room' ∧
-      bookingsOf room ≠ calendarOf room' ∧ digestsOf room ≠ cancelledOf room' ∧
-      digestsOf room ≠ calendarOf room' ∧ cancelledOf room ≠ calendarOf room' := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intro same <;>
-    first
-    | (have := congrArg (·[0]?) same
-       simp [bookingsOf, digestsOf, cancelledOf, calendarOf, ascii] at this; done)
-    | (have := congrArg (·[2]?) same
-       simp [cancelledOf, calendarOf, ascii] at this)
+theorem Table.name_injective {table table' : Table} (same : table.name = table'.name) : table = table' := by
+  cases table <;> cases table' <;> simp_all [Table.name, ascii]
 
 /-! ## Opening, booking and cancelling -/
 
 theorem Opens.stores {store : KvStore} (opens : Opens store) : Stores store ⟨[], []⟩ where
   sound := .start
-  bookings room id row := by rw [opens.bookings]; simp
-  digests room id row := by rw [opens.digests]; simp
-  cancelled room id := by rw [opens.cancelled]; simp
-  calendar room key row := by rw [opens.calendar]; simp [State.standing]
+  holds table key value := by
+    rw [opens]; cases table <;> simp [rows, State.calendar, State.standing]
 
 section stores
 variable {store : KvStore} {state : State}
 
+/-- A row of the calendar. -/
+theorem mem_calendar_rows {room : RoomName} {key value : Bytes} : (key, value) ∈ rows state (.calendar room) ↔
+    ∃ booking ∈ state.standing room, key = timeKey booking.stop ∧ value = booking.row := by
+  simp [rows, mem_calendar, eq_comm]
+
+theorem Stores.bookings (stores : Stores store state) (room : RoomName) (id : BookingId) (row : Bytes) :
+    store !! ((Table.bookings room).name, id) = some row ↔
+      ∃ made ∈ state.made, (made.room = room ∧ made.booking.id = id) ∧ row = made.booking.row := by
+  rw [stores.holds]; simp [rows, and_assoc, eq_comm]
+
+theorem Stores.digests (stores : Stores store state) (room : RoomName) (id : BookingId) (row : Bytes) :
+    store !! ((Table.digests room).name, id) = some row ↔
+      ∃ made ∈ state.made, (made.room = room ∧ made.booking.id = id) ∧ row = made.digest := by
+  rw [stores.holds]; simp [rows, and_assoc, eq_comm]
+
+theorem Stores.cancelled (stores : Stores store state) (room : RoomName) (id : BookingId) :
+    (store !! ((Table.cancelled room).name, id)).isSome ↔ (room, id) ∈ state.cancelled := by
+  rw [stores.holds.isSome]; simp [rows]; grind
+
 /-- What the transaction of a new booking writes. -/
 def doBook (wanted : Made) (store : KvStore) : KvStore :=
-  <[(calendarOf wanted.room, timeKey wanted.booking.stop) := wanted.booking.row]>
-  (<[(digestsOf wanted.room, wanted.booking.id) := wanted.digest]>
-  (<[(bookingsOf wanted.room, wanted.booking.id) := wanted.booking.row]> store))
+  <[((Table.calendar wanted.room).name, timeKey wanted.booking.stop) := wanted.booking.row]>
+  (<[((Table.digests wanted.room).name, wanted.booking.id) := wanted.digest]>
+  (<[((Table.bookings wanted.room).name, wanted.booking.id) := wanted.booking.row]> store))
 
 theorem standing_book {wanted : Made} (sound : Sound state)
     (new : ∀ other ∈ state.made, other.room = wanted.room → other.booking.id ≠ wanted.booking.id)
@@ -189,64 +172,32 @@ theorem Stores.booked (stores : Stores store state) {wanted : Made} (valid : wan
     (new : ∀ other ∈ state.made, other.room = wanted.room → other.booking.id ≠ wanted.booking.id)
     (free : ∀ other ∈ state.standing wanted.room, ¬ wanted.booking.Overlaps other) :
     Stores (doBook wanted store) { state with made := state.made ++ [wanted] } := by
-  -- a row with the ID of the new booking, in the table of bookings or of digests
-  have byId {room : RoomName} {id : BookingId} {row : Bytes} {old : Option Bytes} {value : Made → Bytes}
-      (stored : old = some row ↔
-        ∃ made ∈ state.made, (made.room = room ∧ made.booking.id = id) ∧ row = value made) :
-      (if wanted.room = room ∧ wanted.booking.id = id then some (value wanted) else old) = some row ↔
-        ∃ made ∈ state.made ++ [wanted], (made.room = room ∧ made.booking.id = id) ∧ row = value made := by
-    simp only [List.mem_append, List.mem_singleton]
-    by_cases same : wanted.room = room ∧ wanted.booking.id = id
-    · rw [ite_eq_left same, Option.some.injEq]
-      constructor
-      · rintro rfl; exact ⟨wanted, .inr rfl, same, rfl⟩
-      · rintro ⟨made, mem | rfl, same', rfl⟩
-        · exact absurd (same'.2.trans same.2.symm) (new made mem (same'.1.trans same.1.symm))
-        · rfl
-    · rw [ite_eq_right same, stored]
-      constructor
-      · rintro ⟨made, mem, h⟩; exact ⟨made, .inl mem, h⟩
-      · rintro ⟨made, mem | rfl, same', h⟩
-        · exact ⟨made, mem, same', h⟩
-        · exact absurd same' same
-  have differ := tables_differ
-  refine ⟨stores.sound.book valid new free, fun room id row => ?_, fun room id row => ?_, fun room id => ?_,
-    fun room key row => ?_⟩
-  · unfold doBook
-    simp only [GMap.lookup_insert_eq_iff, Prod.mk.injEq, Ne.symm (differ room wanted.room).2.2.1,
-      Ne.symm (differ room wanted.room).1, false_and, ite_false, tables_same]
-    exact byId (stores.bookings room id row)
-  · unfold doBook
-    simp only [GMap.lookup_insert_eq_iff, Prod.mk.injEq, Ne.symm (differ room wanted.room).2.2.2.2.1,
-      (differ wanted.room room).1, false_and, ite_false, tables_same]
-    exact byId (stores.digests room id row)
-  · unfold doBook
-    simp only [GMap.lookup_insert_eq_iff, Prod.mk.injEq, Ne.symm (differ room wanted.room).2.2.2.2.2,
-      (differ wanted.room room).2.1, (differ wanted.room room).2.2.2.1, false_and, ite_false, tables_same]
-    exact stores.cancelled room id
-  · unfold doBook
-    simp only [GMap.lookup_insert_eq_iff, Prod.mk.injEq, (differ wanted.room room).2.2.1,
-      (differ wanted.room room).2.2.2.2.1, false_and, ite_false, tables_same]
-    simp only [standing_book stores.sound new]
-    by_cases same : wanted.room = room ∧ timeKey wanted.booking.stop = key
-    · obtain ⟨rfl, rfl⟩ := same
-      rw [ite_eq_left ⟨rfl, rfl⟩, Option.some.injEq]
-      constructor
-      · rintro rfl; exact ⟨_, .inr ⟨rfl, rfl⟩, rfl, rfl⟩
-      · rintro ⟨booking, mem | ⟨-, rfl⟩, isKey, rfl⟩
-        · exact absurd (timeKey_injective isKey).symm (stores.sound.stop_new valid free booking mem)
-        · rfl
-    · rw [ite_eq_right same, stores.calendar]
-      constructor
-      · rintro ⟨booking, mem, h⟩; exact ⟨booking, .inl mem, h⟩
-      · rintro ⟨booking, mem | ⟨rfl, rfl⟩, rfl, h⟩
-        · exact ⟨booking, mem, rfl, h⟩
-        · exact absurd ⟨rfl, rfl⟩ same
+  refine ⟨stores.sound.book valid new free, fun table key value => ?_⟩
+  have was := stores.holds table key value
+  unfold doBook
+  simp only [KvStore.lookup_put Table.name_injective]
+  cases table <;> simp only [reduceCtorEq, false_and, ite_false, Table.bookings.injEq, Table.digests.injEq,
+    Table.calendar.injEq]
+  case bookings room =>
+    refine KvStore.added was (fun ⟨isRoom, isId⟩ mem => ?_) (by simp [rows]; grind)
+    obtain ⟨other, isOther, same, -⟩ := (stores.bookings room key value).1 (was.2 mem)
+    exact new other isOther (same.1.trans isRoom.symm) (same.2.trans isId.symm)
+  case digests room =>
+    refine KvStore.added was (fun ⟨isRoom, isId⟩ mem => ?_) (by simp [rows]; grind)
+    obtain ⟨other, isOther, same, -⟩ := (stores.digests room key value).1 (was.2 mem)
+    exact new other isOther (same.1.trans isRoom.symm) (same.2.trans isId.symm)
+  case cancelled => exact was
+  case calendar room =>
+    refine KvStore.added was (fun ⟨isRoom, isKey⟩ mem => ?_)
+      (by simp only [mem_calendar_rows, standing_book stores.sound new]; grind)
+    obtain ⟨other, isOther, isKey', -⟩ := mem_calendar_rows.1 mem
+    subst isRoom
+    exact stores.sound.stop_new valid free other isOther (numberKey_injective (isKey'.symm.trans isKey.symm))
 
 /-- What the transaction of a cancellation writes. -/
 def doCancel (made : Made) (store : KvStore) : KvStore :=
-  (<[(cancelledOf made.room, made.booking.id) := []]> store).delete
-    (calendarOf made.room, timeKey made.booking.stop)
+  (<[((Table.cancelled made.room).name, made.booking.id) := []]> store).delete
+    ((Table.calendar made.room).name, timeKey made.booking.stop)
 
 theorem standing_cancel {made : Made} (sound : Sound state) (isMade : made ∈ state.made)
     {room : RoomName} {booking : Booking} :
@@ -264,95 +215,76 @@ theorem Stores.cancel (stores : Stores store state) {made : Made} (isMade : made
     (stands : (made.room, made.booking.id) ∉ state.cancelled) :
     Stores (doCancel made store)
       { state with cancelled := state.cancelled ++ [(made.room, made.booking.id)] } := by
-  have differ := tables_differ
-  refine ⟨stores.sound.cancel isMade, fun room id row => ?_, fun room id row => ?_, fun room id => ?_,
-    fun room key row => ?_⟩
-  · unfold doCancel
-    simp only [GMap.lookup_delete_iff, GMap.lookup_insert_eq_iff, Prod.mk.injEq,
-      Ne.symm (differ room made.room).2.2.1, Ne.symm (differ room made.room).2.1, false_and, ite_false, tables_same]
-    exact stores.bookings room id row
-  · unfold doCancel
-    simp only [GMap.lookup_delete_iff, GMap.lookup_insert_eq_iff, Prod.mk.injEq,
-      Ne.symm (differ room made.room).2.2.2.2.1, Ne.symm (differ room made.room).2.2.2.1, false_and, ite_false, tables_same]
-    exact stores.digests room id row
-  · unfold doCancel
-    simp only [GMap.lookup_delete_iff, GMap.lookup_insert_eq_iff, Prod.mk.injEq,
-      Ne.symm (differ room made.room).2.2.2.2.2, false_and, ite_false, tables_same, List.mem_append, List.mem_singleton]
-    by_cases same : made.room = room ∧ made.booking.id = id
-    · rw [ite_eq_left same]; exact ⟨fun _ => .inr ⟨same.1.symm, same.2.symm⟩, fun _ => rfl⟩
-    · rw [ite_eq_right same, stores.cancelled]
-      exact ⟨.inl, fun h => h.resolve_right fun h => same ⟨h.1.symm, h.2.symm⟩⟩
-  · unfold doCancel
-    simp only [GMap.lookup_delete_iff, GMap.lookup_insert_eq_iff, Prod.mk.injEq,
-      (differ made.room room).2.2.2.2.2, false_and, ite_false, tables_same]
-    simp only [standing_cancel stores.sound isMade]
-    have standing : made.booking ∈ state.standing made.room := mem_standing.2 ⟨made, ⟨isMade, stands⟩, rfl, rfl⟩
-    by_cases same : made.room = room ∧ timeKey made.booking.stop = key
-    · obtain ⟨rfl, rfl⟩ := same
-      rw [ite_eq_left ⟨rfl, rfl⟩]
-      refine ⟨nofun, fun ⟨booking, ⟨mem, other⟩, isKey, _⟩ => ?_⟩
+  refine ⟨stores.sound.cancel isMade, fun table key value => ?_⟩
+  have was := stores.holds table key value
+  unfold doCancel
+  simp only [KvStore.lookup_remove Table.name_injective, KvStore.lookup_put Table.name_injective]
+  cases table <;> simp only [reduceCtorEq, false_and, ite_false, Table.cancelled.injEq, Table.calendar.injEq]
+  case bookings => exact was
+  case digests => exact was
+  case cancelled room => exact KvStore.changed was (by simp [rows]; grind)
+  case calendar room =>
+    refine KvStore.removed was ?_
+    simp only [mem_calendar_rows, standing_cancel stores.sound isMade]
+    constructor
+    · rintro ⟨booking, ⟨mem, other⟩, isKey, isRow⟩
+      refine ⟨⟨booking, mem, isKey, isRow⟩, fun ⟨isRoom, isKey'⟩ => other ⟨isRoom, ?_⟩⟩
       -- two bookings that stand in one room do not end at the same time
-      have stop := timeKey_injective isKey
-      have apart := stores.sound.standing_apart mem standing fun same => other ⟨rfl, same⟩
-      have length := (stores.sound.standing_valid mem).1
-      have length' := (stores.sound.standing_valid standing).1
-      rw [overlaps_iff length length'] at apart
-      omega
-    · rw [ite_eq_right same, stores.calendar]
-      constructor
-      · rintro ⟨booking, mem, rfl, h⟩
-        exact ⟨booking, ⟨mem, fun ⟨isRoom, isSame⟩ => same ⟨isRoom, by rw [isSame]⟩⟩, rfl, h⟩
-      · rintro ⟨booking, ⟨mem, -⟩, h⟩; exact ⟨booking, mem, h⟩
+      subst isRoom
+      exact stores.sound.standing_unique mem (mem_standing.2 ⟨made, ⟨isMade, stands⟩, rfl, rfl⟩)
+        (numberKey_injective (isKey'.trans isKey).symm)
+    · rintro ⟨⟨booking, mem, isKey, isRow⟩, other⟩
+      exact ⟨booking, ⟨mem, fun ⟨isRoom, same⟩ => other ⟨isRoom, by rw [isKey, same]⟩⟩, isKey, isRow⟩
 
 /-! ## What the transactions read -/
 
 /-- The page of a table `calendar/ROOM` is the page of the model. -/
-theorem Stores.page (stores : Stores store state) {room : RoomName} {page : Page}
-    (begins : page.after ≤ maxTime) {rows : List KvRow}
-    (isPage : store.IsPage ⟨calendarOf room, timeKey page.after, page.limit⟩ rows) :
-    rows = (page.of (state.calendar room)).map fun booking => (timeKey booking.stop, booking.row) :=
-  isPage.of_sorted timeKey_lt (stores.sound.calendar_stops room)
-    (fun _ mem => (stores.sound.standing_valid (mem_calendar.1 mem)).2.1) begins fun name value => by
-      simp only [mem_calendar]; exact stores.calendar room name value
+theorem Stores.page (stores : Stores store state) {room : RoomName} {page : Page Nat}
+    (begins : page.after ≤ maxTime) {found : List KvRow}
+    (isPage : store.IsPage ⟨(Table.calendar room).name, timeKey page.after, page.limit⟩ found) :
+    found = (page.of Booking.stop (state.calendar room)).map fun booking =>
+      (timeKey booking.stop, booking.row) :=
+  stores.holds.page isPage rfl (stores.sound.calendar_stops room)
+    (fun _ mem => (stores.sound.standing_valid (mem_calendar.1 mem)).2.1) begins
 
 /-- No booking ends after `start`, so none overlaps one that begins then. -/
 theorem Stores.free_of_none (stores : Stores store state) {room : RoomName} {booking : Booking}
     (length : booking.start < booking.stop) (begins : booking.start ≤ maxTime)
-    (isPage : store.IsPage ⟨calendarOf room, timeKey booking.start, 1⟩ []) :
+    (isPage : store.IsPage ⟨(Table.calendar room).name, timeKey booking.start, 1⟩ []) :
     ∀ other ∈ state.standing room, ¬ booking.Overlaps other := by
   intro other mem overlaps
   obtain ⟨length', most, -⟩ := stores.sound.standing_valid mem
   rw [overlaps_iff length length'] at overlaps
-  have := (isPage.mem_iff Nat.zero_lt_one _ _).2 ⟨(stores.calendar room _ _).2 ⟨other, mem, rfl, rfl⟩,
-    (timeKey_lt begins most).2 overlaps.1⟩
+  have := (isPage.mem_iff Nat.zero_lt_one _ _).2 ⟨(stores.holds _ _ _).2 (mem_calendar_rows.2 ⟨other, mem, rfl, rfl⟩),
+    (numberKey_lt begins most).2 overlaps.1⟩
   cases this
 
 /-- `row` is the row of the first booking of the calendar that ends after `booking` starts. If it starts before `booking`
 ends the two overlap, and otherwise `booking` overlaps none. -/
 theorem Stores.first (stores : Stores store state) {room : RoomName} {booking : Booking}
     (length : booking.start < booking.stop) (begins : booking.start ≤ maxTime) {row : KvRow}
-    (isPage : store.IsPage ⟨calendarOf room, timeKey booking.start, 1⟩ [row]) :
+    (isPage : store.IsPage ⟨(Table.calendar room).name, timeKey booking.start, 1⟩ [row]) :
     ∃ first ∈ state.standing room, row.2 = first.row ∧
       (first.start < booking.stop → booking.Overlaps first) ∧
       (booking.stop ≤ first.start → ∀ other ∈ state.standing room, ¬ booking.Overlaps other) := by
   obtain ⟨found, isAfter⟩ := isPage.isHere row.1 row.2 List.mem_cons_self
-  obtain ⟨first, mem, isKey, isRow⟩ := (stores.calendar room _ _).1 found
+  obtain ⟨first, mem, isKey, isRow⟩ := mem_calendar_rows.1 ((stores.holds _ _ _).1 found)
   obtain ⟨length', most, -⟩ := stores.sound.standing_valid mem
   have isAfter : timeKey booking.start < row.1 := isAfter
-  rw [isKey, timeKey_lt begins most] at isAfter
+  rw [isKey, numberKey_lt begins most] at isAfter
   refine ⟨first, mem, isRow, fun before => (overlaps_iff length length').2 ⟨isAfter, before⟩,
     fun free other mem' overlaps => ?_⟩
   obtain ⟨length'', most', -⟩ := stores.sound.standing_valid mem'
   rw [overlaps_iff length length''] at overlaps
   -- the other one ends after `booking` starts, so it is the first one or after it
   have order : first.stop ≤ other.stop := by
-    rcases isPage.complete _ _ ((stores.calendar room _ _).2 ⟨other, mem', rfl, rfl⟩)
-      ((timeKey_lt begins most').2 overlaps.1) with here | ⟨-, before⟩
+    rcases isPage.complete _ _ ((stores.holds _ _ _).2 (mem_calendar_rows.2 ⟨other, mem', rfl, rfl⟩))
+      ((numberKey_lt begins most').2 overlaps.1) with here | ⟨-, before⟩
     · have same : (timeKey other.stop, other.row) = row := List.mem_singleton.1 here
       rw [← same] at isKey
-      exact Nat.le_of_eq (timeKey_injective isKey).symm
+      exact Nat.le_of_eq (numberKey_injective isKey).symm
     · have less := before row List.mem_cons_self
-      rw [isKey, timeKey_lt most most'] at less
+      rw [isKey, numberKey_lt most most'] at less
       omega
   by_cases same : first = other
   · subst same; omega
@@ -363,9 +295,9 @@ theorem Stores.first (stores : Stores store state) {room : RoomName} {booking : 
 /-! ## Actions that only read -/
 
 /-- The result of a request for a page, in the state `state`. -/
-def look (room : RoomName) (page : Page) (state : State) : Result := .listed (page.of (state.calendar room))
+def look (room : RoomName) (page : Page Nat) (state : State) : Result := .listed (page.of Booking.stop (state.calendar room))
 
-theorem step_look (room : RoomName) (page : Page) (state : State) :
+theorem step_look (room : RoomName) (page : Page Nat) (state : State) :
     Step state (.list room page) (look room page state) state := .list
 
 end stores

@@ -693,11 +693,11 @@ theorem serveList_does (s : Loc) :
     ipureintro; decide
   · simp only [Shop.withToken, isEmpty, ↓reduceIte, _root_.decide_false, Bool.not_false]
     wp_auto
-    wp_apply wp_pageOf $$ [$Hr] as %after %limit %isPage ⟨Hr, %Hpage⟩
-    rw [Hpage]
+    wp_apply input.wp_TextPage $$ [$Hr] as %after %limit %isPage ⟨Hr, %Hpage⟩
+    rw [Shop.pageOf_eq, Hpage]
     cases isPage with
     | true =>
-      simp only [↓reduceIte]
+      simp only [↓reduceIte, Option.map_some]
       wp_auto
       icases isServer_db settings provider initial names s $$ Hserver with ⟨#Happ, #Hcalls, #Hdb⟩
       unfold Shop.actOnce
@@ -706,7 +706,7 @@ theorem serveList_does (s : Loc) :
       wp_apply wp_list $$ [$Hpkg $Hserver $Hw $Hleft] as %response Hanswer
       iapply HΦ $$ Hanswer
     | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte]
+      simp only [Bool.false_eq_true, ↓reduceIte, Option.map_none]
       wp_auto
       wp_apply wp_reject $$ [$Hw] as Hw
       iapply HΦ $$ %Shop.badRequest

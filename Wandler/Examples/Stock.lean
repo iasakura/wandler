@@ -61,10 +61,6 @@ instance (request : Request) : Decidable (IsAdd request) := by unfold IsAdd; inf
 
 instance (request : Request) : Decidable (IsList request) := by unfold IsList; infer_instance
 
-/-- `{"error": message}` -/
-def errorResponse (status : Nat) (message : Bytes) : Response :=
-  .json status (.object [(ascii "error", .string message)])
-
 def badItem : Response :=
   errorResponse 400 (ascii "the body must be a JSON object with a name and a quantity")
 

@@ -84,28 +84,6 @@ instance isStore_persistent (s : Loc) : Persistent (isStore (GF := GF) names s) 
 
 /-! ## The handlers -/
 
-theorem wp_respondError (w : Loc) (status : Nat) (message : GoString)
-    (hstatus : 200 ≤ status ∧ status ≤ 599) :
-    {{ (ownWriter w .initial : IProp GF) }}
-      (App (App (App (Val (@! respondError)) (Val #w)) (Val #(W64 (status : Int)))) (Val #message))
-    {{ RET #(); ownWriter w (errorResponse status message) }} := by
-  wp_start as Hw
-  wp_auto
-  wp_apply json.wp_String as %text #Htext
-  wp_apply wp_slice_literal
-  isplitr
-  · ipureintro; rfl
-  iintro %sl ⟨Hsl, -⟩
-  wp_auto
-  wp_apply json.wp_Object _ _ _ [(go!"error", .string message)] $$ [$Hsl] as %v #Hv
-  · iapply json.areMembers_cons
-    iframe Htext
-    iapply json.areMembers_nil
-  wp_apply json.wp_Respond w status v _ hstatus $$ [$Hw $Hv] as Hw
-  iapply HΦ
-  rw [errorResponse, show ascii "error" = go!"error" by decide]
-  iframe Hw
-
 /-- `readItem(r)` returns the item that the body of the request describes, if there is one. -/
 theorem wp_readItem (r : Loc) (request : Wandler.Request) :
     {{ (ownRequest r request : IProp GF) }} (App (Val (@! readItem)) (Val #r))
@@ -195,7 +173,7 @@ theorem wp_add (s w r : Loc) (request : Wandler.Request) (requestId : ReqId) :
     icases Hitem with %Hitem
     subst Hitem
     wp_auto
-    wp_apply wp_respondError w 400 _ (by omega) $$ [$Hw] as Hw
+    wp_apply json.wp_RespondError w 400 _ (by omega) $$ [$Hw] as Hw
     iapply HΦ $$ %badItem
     iframe
     ipureintro
@@ -308,7 +286,7 @@ theorem wp_ServeHTTP (s w r : Loc) (request : Wandler.Request) (requestId : ReqI
     iapply HΦ $$ Hanswer
   rw [decide_false_of Hthis, ite_eq_right fun h => Hthis (Hlist.1 h)]
   wp_auto
-  wp_apply wp_respondError w 404 _ (by omega) $$ [$Hw] as Hw
+  wp_apply json.wp_RespondError w 404 _ (by omega) $$ [$Hw] as Hw
   iapply HΦ $$ %Stock.notFound
   iframe
   ipureintro

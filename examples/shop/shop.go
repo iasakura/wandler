@@ -73,6 +73,7 @@ import (
 
 	"github.com/iasakura/wandler"
 	"github.com/iasakura/wandler/clock"
+	"github.com/iasakura/wandler/input"
 	"github.com/iasakura/wandler/kv"
 	"github.com/iasakura/wandler/kv/retry"
 	"github.com/iasakura/wandler/observe"
@@ -148,7 +149,7 @@ func (s *Server) serveList(w *wandler.ResponseWriter, r *wandler.Request, values
 	if !ok {
 		return
 	}
-	after, limit, isPage := pageOf(r)
+	after, limit, isPage := input.TextPage(r)
 	if !isPage {
 		reject(w)
 		return
@@ -249,28 +250,6 @@ func requireToken(w *wandler.ResponseWriter, r *wandler.Request) (string, bool) 
 		return "", false
 	}
 	return token, true
-}
-
-// pageOf returns the "after" and the "limit" in the query of r. It returns false if the limit is not a number from 1
-// to 1000, if one of the two was sent twice, or if the query cannot be decoded. Other names are ignored.
-func pageOf(r *wandler.Request) (string, uint64, bool) {
-	params, isQuery := r.Query()
-	if !isQuery {
-		return "", 0, false
-	}
-	after, afters := wandler.Lookup(params, "after")
-	digits, limits := wandler.Lookup(params, "limit")
-	if afters > 1 || limits > 1 {
-		return "", 0, false
-	}
-	if limits == 0 {
-		digits = "100"
-	}
-	limit, isNumber := wandler.ParseUint(digits, 1000)
-	if !isNumber || limit == 0 {
-		return "", 0, false
-	}
-	return after, limit, true
 }
 
 // isKey says whether key may be the key of an order.

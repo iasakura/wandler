@@ -77,7 +77,9 @@ theorem opens_example : Opens [(ascii "alice", 100), (ascii "bob", 50)]
     have tables : ascii "accounts" ≠ ascii "transfers" := by decide
     simp [GMap.lookup_insert_eq_iff, tables]
   entry name key := by
-    simp [GMap.lookup_insert_eq_iff, Ne.symm (entries_ne_accounts name)]
+    have tables : ascii "accounts" ≠ ascii "entries/" ++ name := fun same =>
+      nomatch Table.name_injective (table := .accounts) (table' := .entries name) same
+    simp [GMap.lookup_insert_eq_iff, tables]
 
 section executions
 attribute [local instance] dbExts dbExtsSemantics dbExtsInterp dbExts_hasTcp dbExts_hasKv

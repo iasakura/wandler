@@ -24,6 +24,7 @@ This file is the whole model, and has no proofs. What clients can rely on is sta
 module
 
 public import Wandler.App.Routes
+public import Wandler.Http.Input
 public import Wandler.Http.Request
 public import Wandler.Json.Http
 public import Wandler.Secret.Impl
@@ -73,22 +74,13 @@ def State.standing (state : State) (room : RoomName) : List Booking :=
 def State.calendar (state : State) (room : RoomName) : List Booking :=
   (state.standing room).mergeSort fun booking later => booking.start ≤ later.start
 
-/-- Some bookings of a room: the first `limit` of those that end after the time `after`. -/
-structure Page where
-  after : Nat
-  limit : Nat
-
-/-- What is on the page, of the bookings `all` of a room. -/
-def Page.of (page : Page) (all : List Booking) : List Booking :=
-  (all.filter fun booking => page.after < booking.stop).take page.limit
-
 /-! ## The actions -/
 
 inductive Action where
   | book (wanted : Made)
   /-- Cancel a booking, with a secret that has this digest. -/
   | cancel (room : RoomName) (id : BookingId) (digest : Bytes)
-  | list (room : RoomName) (page : Page)
+  | list (room : RoomName) (page : Page Nat)
   /-- A load balancer asks whether to send requests here. -/
   | health
 
@@ -149,8 +141,8 @@ inductive Step (state : State) : (action : Action) → (result : Result) → (af
       made ∈ state.made → digest ≠ made.digest →
       Step state (.cancel made.room made.booking.id digest) .refused state
   /-- All bookings of a page are those of one moment. -/
-  | list {room : RoomName} {page : Page} :
-      Step state (.list room page) (.listed (page.of (state.calendar room))) state
+  | list {room : RoomName} {page : Page Nat} :
+      Step state (.list room page) (.listed (page.of Booking.stop (state.calendar room))) state
   | health : Step state .health .healthy state
   | unavailable {action : Action} : Step state action .unavailable state
 
@@ -164,10 +156,6 @@ def Booking.toJson (booking : Booking) : Json :=
 /-- `{"bookings": […]}` -/
 def listJson (listed : List Booking) : Json :=
   .object [(ascii "bookings", .array (listed.map Booking.toJson))]
-
-/-- `{"error": message}` -/
-def errorResponse (status : Nat) (message : Bytes) : Response :=
-  .json status (.object [(ascii "error", .string message)])
 
 def Result.response : Result → Response
   | .booked booking => .json 200 booking.toJson
@@ -192,13 +180,6 @@ def badPage : Response :=
 
 /-! ## What a request does -/
 
-/-- 1 to 64 letters, digits, `-` and `_`: the ID of a booking, or the name of a room. -/
-def IsName (name : Bytes) : Prop :=
-  1 ≤ name.length ∧ name.length ≤ 64 ∧
-    ∀ byte ∈ name, Byte.isAlpha byte ∨ Byte.isDigit byte ∨ byte ∈ ascii "-_"
-
-instance (name : Bytes) : Decidable (IsName name) := by unfold IsName; infer_instance
-
 /-- The last time at which a booking may end. -/
 abbrev maxTime : Nat := 10 ^ 16
 
@@ -220,21 +201,9 @@ def secretOf? (request : Request) : Option Bytes := do
   let json ← request.json
   (json.get (ascii "secret")).string?
 
-/-- The value of the parameter `name`, a number up to `max`, or `otherwise` if the client has not sent
-it. A parameter that was sent twice has no value. -/
-def numberOf (params : List Param) (name : Bytes) (otherwise max : Nat) : Option Nat :=
-  match Param.values params name with
-  | [] => some otherwise
-  | [digits] => (Bytes.toNat? digits).filter (· ≤ max)
-  | _ => none
-
 /-- What `?after=N&limit=M` asks for, if it asks for a page. Without `after` the page begins with the first
 booking. `limit` is a number from 1 to 1000, and 100 if it was not sent. -/
-def pageOf (request : Request) : Option Page := do
-  let params ← request.query
-  let after ← numberOf params (ascii "after") 0 maxTime
-  let limit ← numberOf params (ascii "limit") 100 1000
-  if 1 ≤ limit then some ⟨after, limit⟩ else none
+def pageOf (request : Request) : Option (Page Nat) := request.page maxTime
 
 /-- Act once, and answer with the result. -/
 abbrev act (action : Action) : Procedure Action Result :=

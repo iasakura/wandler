@@ -48,6 +48,7 @@ package ledger
 
 import (
 	"github.com/iasakura/wandler"
+	"github.com/iasakura/wandler/input"
 	"github.com/iasakura/wandler/json"
 	"github.com/iasakura/wandler/kv"
 	"github.com/iasakura/wandler/kv/retry"
@@ -80,7 +81,7 @@ func (s *server) serveTransfer(w *wandler.ResponseWriter, r *wandler.Request, va
 	id, _ := wandler.Lookup(values, "id")
 	x, ok := readTransfer(id, r)
 	if !ok {
-		respondError(w, 400, "the body must be a JSON object with from, to and amount")
+		json.RespondError(w, 400, "the body must be a JSON object with from, to and amount")
 		return
 	}
 	s.transfer(w, x)
@@ -93,9 +94,9 @@ func (s *server) serveBalance(w *wandler.ResponseWriter, r *wandler.Request, val
 
 func (s *server) serveEntries(w *wandler.ResponseWriter, r *wandler.Request, values []wandler.Param) {
 	name, _ := wandler.Lookup(values, "name")
-	after, limit, ok := pageOf(r)
+	after, limit, ok := input.Page(r, maxEntries)
 	if !ok {
-		respondError(w, 400, "after and limit must be numbers, and limit from 1 to 1000")
+		json.RespondError(w, 400, "after and limit must be numbers, and limit from 1 to 1000")
 		return
 	}
 	entries(w, name, after, limit)
@@ -113,13 +114,8 @@ func (s *server) serveHealth(w *wandler.ResponseWriter, r *wandler.Request, valu
 	json.Respond(w, 200, json.Object([]json.Member{{Name: "healthy", Value: json.Bool(true)}}))
 }
 
-// respondError answers with the status and {"error": message}.
-func respondError(w *wandler.ResponseWriter, status uint64, message string) {
-	json.Respond(w, status, json.Object([]json.Member{{Name: "error", Value: json.String(message)}}))
-}
-
 func unavailable(w *wandler.ResponseWriter) {
-	respondError(w, 503, "try again")
+	json.RespondError(w, 503, "try again")
 }
 
 // A transfer moves amount from the account source to the account target. The two differ, and amount is from 1 to
@@ -143,24 +139,10 @@ func readTransfer(id string, r *wandler.Request) (transfer, bool) {
 	if !hasSource || !hasTarget || !hasAmount {
 		return transfer{}, false
 	}
-	if !isName(id) || !isName(source) || !isName(target) || source == target || amount < 1 {
+	if !input.IsName(id) || !input.IsName(source) || !input.IsName(target) || source == target || amount < 1 {
 		return transfer{}, false
 	}
 	return transfer{id: id, source: source, target: target, amount: uint64(amount)}, true
-}
-
-// isName says whether name may be the ID of a transfer or the name of an account.
-func isName(name string) bool {
-	for i := uint64(0); i < uint64(len(name)); i++ {
-		if !isNameByte(name[i]) {
-			return false
-		}
-	}
-	return name != "" && uint64(len(name)) <= 64
-}
-
-func isNameByte(b byte) bool {
-	return 'A' <= b && b <= 'Z' || 'a' <= b && b <= 'z' || '0' <= b && b <= '9' || b == '-' || b == '_'
 }
 
 // row is the transfer as it is in the database.
@@ -219,14 +201,14 @@ func (s *server) transfer(w *wandler.ResponseWriter, x transfer) {
 		return
 	}
 	if result == resultConflict {
-		respondError(w, 409, "another transfer has this ID")
+		json.RespondError(w, 409, "another transfer has this ID")
 		return
 	}
 	if result == resultMissing {
-		respondError(w, 404, "there is no such account")
+		json.RespondError(w, 404, "there is no such account")
 		return
 	}
-	respondError(w, 402, "the balance is less than the amount")
+	json.RespondError(w, 402, "the balance is less than the amount")
 }
 
 // move does x in the transaction t. What it returns is so if t commits.
@@ -315,36 +297,11 @@ func balance(w *wandler.ResponseWriter, name string) {
 		return
 	}
 	if !found {
-		respondError(w, 404, "there is no such account")
+		json.RespondError(w, 404, "there is no such account")
 		return
 	}
 	balance, _ := accountIn(row)
 	json.Respond(w, 200, json.Object([]json.Member{{Name: "balance", Value: json.Int(int64(balance))}}))
-}
-
-// pageOf returns the "after" and the "limit" in the query of r. It returns false if one of the two is not a number as
-// the package says, if it was sent twice, or if the query cannot be decoded. Other names are ignored.
-func pageOf(r *wandler.Request) (uint64, uint64, bool) {
-	params, isQuery := r.Query()
-	if !isQuery {
-		return 0, 0, false
-	}
-	after, hasAfter := numberOf(params, "after", 0, maxEntries)
-	limit, hasLimit := numberOf(params, "limit", 100, 1000)
-	return after, limit, hasAfter && hasLimit && limit != 0
-}
-
-// numberOf returns the value of the parameter name, or otherwise if the client has not sent it. It returns false if
-// the value is not a number, if it is more than max, or if the parameter was sent twice.
-func numberOf(params []wandler.Param, name string, otherwise uint64, max uint64) (uint64, bool) {
-	digits, times := wandler.Lookup(params, name)
-	if times == 0 {
-		return otherwise, true
-	}
-	if times > 1 {
-		return 0, false
-	}
-	return wandler.ParseUint(digits, max)
 }
 
 // entries answers with a page of the entries of an account, and its balance, as they were at one moment.
@@ -357,26 +314,19 @@ func entries(w *wandler.ResponseWriter, name string, after uint64, limit uint64)
 		return
 	}
 	if !found {
-		respondError(w, 404, "there is no such account")
+		json.RespondError(w, 404, "there is no such account")
 		return
 	}
 	balance, _ := accountIn(row)
 	json.Respond(w, 200, json.Object([]json.Member{
 		{Name: "balance", Value: json.Int(int64(balance))},
-		{Name: "entries", Value: json.Array(entryValues(rows, after))},
+		{Name: "entries", Value: json.ArrayOf(uint64(len(rows)), func(i uint64) json.Value {
+			return json.Object([]json.Member{
+				{Name: "number", Value: json.Int(int64(after + i + 1))},
+				{Name: "transfer", Value: transferIn(rows[i].Value).value()},
+			})
+		})},
 	}))
-}
-
-// entryValues makes the JSON of a page that comes after the entry after.
-func entryValues(rows []kv.Row, after uint64) []json.Value {
-	var values []json.Value
-	for i := uint64(0); i < uint64(len(rows)); i++ {
-		values = append(values, json.Object([]json.Member{
-			{Name: "number", Value: json.Int(int64(after + i + 1))},
-			{Name: "transfer", Value: transferIn(rows[i].Value).value()},
-		}))
-	}
-	return values
 }
 
 // atOnce is how many accounts total reads at once.
