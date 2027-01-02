@@ -54,8 +54,8 @@ theorem wp_waitForBalancers :
 
 omit [HasExt tcpExt] [HasExt kvExt] in
 /-- `halt` does not return. -/
-theorem halt_isStop : ⊢ examples.ledger.isStop (GF := GF) (functions halt []) := by
-  unfold examples.ledger.isStop
+theorem halt_isStop : ⊢ isStop (GF := GF) (functions halt []) := by
+  unfold isStop
   iintro !> %Φ !> - HΦ
   wp_func_call
   iloeb as IH
@@ -75,11 +75,10 @@ theorem wp_configure :
 theorem wp_main (accounts : Ledger.Accounts) (names : AppNames) :
     {{ isPkgInit (PROP := IProp GF) pkg_id.github_com.iasakura.wandler.cmd.ledger ∗
         httpInv Limits.default (Contract.ofApp (Ledger.app accounts) names).toOrdered.onWire ∗
-        (Ledger.app accounts).isApp names ∗
-        (Ledger.app accounts).inDatabase names (Ledger.Stores accounts) }}
+        (Ledger.stored accounts).inDatabase names }}
       (App (Val (@! main)) (Val #()))
     {{ RET #(); True }} := by
-  wp_start as ⟨#Hhttp, #Happ, #Hdb⟩
+  wp_start as ⟨#Hhttp, #Hdb⟩
   wp_apply wp_configure as %address -
   wp_apply wandler.wp_Listen as %l %ok _
   cases ok
@@ -96,17 +95,17 @@ theorem wp_main (accounts : Ledger.Accounts) (names : AppNames) :
     wp_apply wp_waitForBalancers
     wp_apply wandler.wp_CloseListener
     ipureintro; simp
-  wp_apply examples.ledger.wp_New accounts names (functions halt []) health $$ [] as %s #Hserver
+  wp_apply examples.ledger.wp_New accounts names (functions halt []) health $$ [] as %m #Hserves
   · iframe #
     iapply halt_isStop
   wp_apply wandler.wp_Serve (Contract.ofApp (Ledger.app accounts) names).toOrdered l
-    (interface.mk (go.PointerType examples.ledger.Server.ty) #s) _ $$ []
+    (interface.mk (go.PointerType wandler.Mux.ty) #m) _ $$ []
   · rw [limitsOf_zero]
     ihave #Hlog := isLog_nil
     iframe #
     rw [Contract.toOrdered_pre, Contract.toOrdered_post]
-    iapply examples.ledger.isServer_isHandler accounts names s $$ [] Hserver
-    iPkgInit
+    unfold App.serves
+    iexact Hserves
   iapply HΦ; itrivial
 
 /-! ## The whole program: the packages, then `main` -/
@@ -125,7 +124,8 @@ theorem wp_program (accounts : Ledger.Accounts) (names : AppNames) :
   iapply wp_goProgram main (by init_table) wp_initialize' $$ Hgs
   iintro #Hpkg
   wp_apply wp_main accounts names $$ []
-  · iframe #
+  · unfold StoredApp.inDatabase
+    iframe #
   ipureintro; rfl
 
 end proof

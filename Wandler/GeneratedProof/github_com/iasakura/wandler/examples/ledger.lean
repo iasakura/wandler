@@ -20,7 +20,7 @@ open Iris Iris.BI
 noncomputable section
 namespace github_com.iasakura.wandler.examples.ledger
 
-namespace Server
+namespace server
 section def_
 
 variable [GooseExts] [GooseSemantics] [GooseInterp] [go_gctx : GoGlobalContext]
@@ -28,71 +28,54 @@ variable {hlc : HasLC} {GF : BundledGFunctors} [hG : HeapGS hlc GF]
 variable [sem : go.Semantics]
 variable [package_sem' : github_com.iasakura.wandler.examples.ledger.Assumptions]
 
-noncomputable instance Server_typed_pointsto :
-    TypedPointsto (GF := GF) github_com.iasakura.wandler.examples.ledger.Server where
+noncomputable instance server_typed_pointsto :
+    TypedPointsto (GF := GF) github_com.iasakura.wandler.examples.ledger.server where
   typedPointstoDef l v dq := iprop(
-    "mux" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"mux" l) v.mux' dq ∗
-    "stop" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"stop" l) v.stop' dq ∗
-    "health" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"health" l) v.health' dq ∗
+    "stop" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.server go!"stop" l) v.stop' dq ∗
+    "health" ∷ typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.server go!"health" l) v.health' dq ∗
     "_" ∷ True)
   typedPointstoDef_dfractional := by solve_typed_pointsto_dfractional
   typedPointstoDef_timeless := by solve_typed_pointsto_timeless
   typedPointsto_agree := by solve_typed_pointsto_agree
 
-noncomputable instance Server_into_val_typed :
-    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.examples.ledger.Server github_com.iasakura.wandler.examples.ledger.Server.underlying := by
+noncomputable instance server_into_val_typed :
+    IntoValTypedUnderlying (GF := GF) github_com.iasakura.wandler.examples.ledger.server github_com.iasakura.wandler.examples.ledger.server.underlying := by
   solve_into_val_typed_struct
 
-noncomputable instance Server_access_load_mux (l : Loc) (v : github_com.iasakura.wandler.examples.ledger.Server) (dq : DFrac) :
+noncomputable instance server_access_load_stop (l : Loc) (v : github_com.iasakura.wandler.examples.ledger.server) (dq : DFrac) :
     AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"mux" l) v.mux' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"mux" l) v.mux' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.server go!"stop" l) v.stop' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.server go!"stop" l) v.stop' dq)
       (typedPointsto l v dq) (typedPointsto l v dq) :=
  by
   solve_pointsto_access_struct
 
-noncomputable instance Server_access_store_mux (l : Loc) (v : github_com.iasakura.wandler.examples.ledger.Server) (mux' : Loc) :
+noncomputable instance server_access_store_stop (l : Loc) (v : github_com.iasakura.wandler.examples.ledger.server) (stop' : GoFunc) :
     AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"mux" l) v.mux' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"mux" l) mux' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with mux' := mux' } : github_com.iasakura.wandler.examples.ledger.Server) (DFrac.own 1)) :=
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.server go!"stop" l) v.stop' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.server go!"stop" l) stop' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with stop' := stop' } : github_com.iasakura.wandler.examples.ledger.server) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 
-noncomputable instance Server_access_load_stop (l : Loc) (v : github_com.iasakura.wandler.examples.ledger.Server) (dq : DFrac) :
+noncomputable instance server_access_load_health (l : Loc) (v : github_com.iasakura.wandler.examples.ledger.server) (dq : DFrac) :
     AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"stop" l) v.stop' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"stop" l) v.stop' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.server go!"health" l) v.health' dq)
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.server go!"health" l) v.health' dq)
       (typedPointsto l v dq) (typedPointsto l v dq) :=
  by
   solve_pointsto_access_struct
 
-noncomputable instance Server_access_store_stop (l : Loc) (v : github_com.iasakura.wandler.examples.ledger.Server) (stop' : GoFunc) :
+noncomputable instance server_access_store_health (l : Loc) (v : github_com.iasakura.wandler.examples.ledger.server) (health' : Loc) :
     AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"stop" l) v.stop' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"stop" l) stop' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with stop' := stop' } : github_com.iasakura.wandler.examples.ledger.Server) (DFrac.own 1)) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance Server_access_load_health (l : Loc) (v : github_com.iasakura.wandler.examples.ledger.Server) (dq : DFrac) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"health" l) v.health' dq)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"health" l) v.health' dq)
-      (typedPointsto l v dq) (typedPointsto l v dq) :=
- by
-  solve_pointsto_access_struct
-
-noncomputable instance Server_access_store_health (l : Loc) (v : github_com.iasakura.wandler.examples.ledger.Server) (health' : Loc) :
-    AccessStrict (PROP := IProp GF)
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"health" l) v.health' (DFrac.own 1))
-      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.Server go!"health" l) health' (DFrac.own 1))
-      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with health' := health' } : github_com.iasakura.wandler.examples.ledger.Server) (DFrac.own 1)) :=
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.server go!"health" l) v.health' (DFrac.own 1))
+      (typedPointsto (structFieldRef github_com.iasakura.wandler.examples.ledger.server go!"health" l) health' (DFrac.own 1))
+      (typedPointsto l v (DFrac.own 1)) (typedPointsto l ({ v with health' := health' } : github_com.iasakura.wandler.examples.ledger.server) (DFrac.own 1)) :=
  by
   solve_pointsto_access_struct
 
 end def_
-end Server
+end server
 
 namespace transfer
 section def_
