@@ -116,6 +116,18 @@ theorem inParts_head (config : Config) (p request : Loc) (bs : Bytes) (r : Wandl
   · ipureintro; exact ⟨_, _, facts.2.2.choose_spec.1⟩
 
 omit package_sem in
+/-- A `uint64` can count the bytes that `part` has returned. -/
+theorem inParts_length (config : Config) (p request : Loc) (bs : Bytes) (r : Wandler.Request)
+    (got : Bytes) :
+    (inParts config p request bs r got : IProp GF) ⊢ ⌜got.length < 2 ^ 64⌝ := by
+  have max : config.words.body < 2 ^ 64 := config.MaxBody'.isLt
+  unfold inParts inLength inChunkParts
+  iintro (⟨%buf, %n, %left, %ended, %size, -, %facts⟩ |
+    ⟨%searched, %left, %size, %ended, %buf, -, %facts⟩)
+  · ipureintro; have := facts.1; have := facts.2.1; omega
+  · ipureintro; have := facts.1; omega
+
+omit package_sem in
 /-- What `part` has returned is the beginning of what has arrived, as the history shows it. -/
 theorem inParts_arriving (config : Config) (p request : Loc) (bs : Bytes) (r : Wandler.Request)
     (got : Bytes) (more : Wandler.parseRequest config.words bs = .more) :

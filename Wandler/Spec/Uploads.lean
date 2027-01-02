@@ -37,7 +37,7 @@ def _root_.Wandler.UploadContract.mayGiveEarly (C : UploadContract GF) (i : ReqI
 /-- What `body.Read()` does for the handler of the request `i`, whose head is that of `r`.
 
 `reading got` says that the handler has read `got`, which is the beginning of the body. `Read` returns
-the next part. At the end of the body it returns "" and true, and then `got` is the whole body: the
+the next part, and a `uint64` can count the bytes that it has returned so far. At the end of the body it returns "" and true, and then `got` is the whole body: the
 handler gets `C.pre`, and from now on it may call `Flush`. `taken got` is what the server needs to go
 on, as in `ownStreamWriter`. If the rest of the body will not come, `Read` returns false, and the handler
 gets `lost`. It is enough to return. The server chooses `reading`, `taken` and `lost`. -/
@@ -49,7 +49,7 @@ def canRead (C : UploadContract GF) (i : ReqId) (r : Wandler.Request)
       (App (Val (body @!! go.GoType.PointerType github_com.iasakura.wandler.Upload.ty @!! go!"Read"))
         (Val #()))
     {{ (part : GoString) (ok : Bool), RET (PairV #part #ok);
-        (⌜ok = true ∧ part ≠ []⌝ ∗ reading (got ++ part)) ∨
+        (⌜ok = true ∧ part ≠ [] ∧ (got ++ part).length < 2 ^ 64⌝ ∗ reading (got ++ part)) ∨
         (⌜ok = true ∧ part = []⌝ ∗ C.pre i { r with body := got } ∗ taken got none ∗
           canFlush C.mayGive i { r with body := got } (taken got) lost w) ∨
         (⌜ok = false⌝ ∗ lost) }})
