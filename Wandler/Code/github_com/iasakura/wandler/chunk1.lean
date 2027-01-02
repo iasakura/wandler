@@ -6723,6 +6723,10 @@ noncomputable def Upload.readHTTP2.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (Val #()))))))
   (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.uint64))) (Pair (App (Val (GoInstruction (GoLoad go.uint64))) (App (Val (GoInstruction (StructFieldRef Upload.ty go!"state"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Upload.ty)))) (Var "u")))) (Val complete)))))
+  (Let "$r0" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
+  (Let "$r0" (Val #true)
+  (App (App (Val exceptionSeq) (Lam BAnon
   (Let "$r0" (Val #(go!""))
   (Let "$r1" (Val #false)
   (App (App (Val exceptionSeq) (Lam BAnon
@@ -6732,10 +6736,15 @@ noncomputable def Upload.readHTTP2.impl [GooseExts] [GoGlobalContext] : val :=
   (App (Val doExecute)
   (App (Val (GoInstruction (GoStore go.bool))) (Pair (Var "$res1") (Var "$r1")))))))
   (App (Val doExecute)
-  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))
+  (App (Val (GoInstruction (GoStore go.string))) (Pair (Var "$res0") (Var "$r0")))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"lost"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (App (Val (GoInstruction (StructFieldRef Upload.ty go!"writer"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Upload.ty)))) (Var "u"))))) (Var "$r0"))))))))
+  (App (Val doExecute)
+  (App (Val (GoInstruction (GoStore go.bool))) (Pair (App (Val (GoInstruction (StructFieldRef ResponseWriter.ty go!"begun"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType ResponseWriter.ty)))) (App (Val (GoInstruction (StructFieldRef Upload.ty go!"writer"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Upload.ty)))) (Var "u"))))) (Var "$r0"))))))
   (App (Val doExecute)
   (Val #()))))))
-  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.string))) (Pair (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Upload.ty go!"ready"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Upload.ty)))) (Var "u")))) (Val #(go!""))))))
+  (If (App (Val (GoInstruction (Convert go.untypedBool go.bool))) (App (Val (GoInstruction (GoUnOp GoNot go.bool))) (App (Val (GoInstruction (GoOp GoEquals go.int))) (Pair (Let "$a0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Upload.ty go!"ready"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Upload.ty)))) (Var "u"))))
+  (App (App (Val (GoInstruction (FuncResolve go.len [go.string]))) (Val #())) (Var "$a0"))) (Val #(W64 0))))))
   (Let "$r0" (App (Val (GoInstruction (GoLoad go.string))) (App (Val (GoInstruction (StructFieldRef Upload.ty go!"ready"))) (App (Val (GoInstruction (GoLoad (go.GoType.PointerType Upload.ty)))) (Var "u"))))
   (Let "data" (App (Val (GoInstruction (GoAlloc go.string))) (App (Val (GoInstruction (GoZeroVal go.string))) (Val #())))
   (App (App (Val exceptionSeq) (Lam BAnon

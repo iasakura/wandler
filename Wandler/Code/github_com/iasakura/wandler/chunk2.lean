@@ -20,7 +20,7 @@ namespace github_com.iasakura.wandler
     needMore. Otherwise it returns the state at the end of the content: complete, or cutOff if the rest will not
     come, or does not come within seconds.
 
-    go: h2upload.go:203:18 -/
+    go: h2upload.go:206:18 -/
 noncomputable def h2Link.takeBody.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "job"
@@ -120,7 +120,7 @@ noncomputable def h2Link.takeBody.impl [GooseExts] [GoGlobalContext] : val :=
     more, the server resets the stream, unless it is over. Its caller holds l.mu, and await gives it up while it
     waits.
 
-    go: h2upload.go:232:18 -/
+    go: h2upload.go:235:18 -/
 noncomputable def h2Link.await.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "job"
@@ -177,7 +177,7 @@ noncomputable def h2Link.await.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- ServeHTTP calls the UploadHandler.
 
-    go: h2upload.go:260:26 -/
+    go: h2upload.go:263:26 -/
 noncomputable def arrivingUpload.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"
@@ -200,7 +200,7 @@ noncomputable def arrivingUpload.ServeHTTP.impl [GooseExts] [GoGlobalContext] : 
 
 /-- ServeHTTP calls the UploadHandler with the body of r as an Upload.
 
-    go: h2upload.go:270:24 -/
+    go: h2upload.go:273:24 -/
 noncomputable def wholeUploads.ServeHTTP.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "a"
   (Lam "w"

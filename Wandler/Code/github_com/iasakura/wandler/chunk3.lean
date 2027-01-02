@@ -4417,7 +4417,7 @@ noncomputable def Request.Cookie.impl [GooseExts] [GoGlobalContext] : val :=
     must be final: from 200 to 599. A response with the status 204 or 304 has no body: what the
     handler writes with Write is not sent. WriteHeader panics after Flush.
 
-    go: wandler.go:84:26 -/
+    go: wandler.go:86:26 -/
 noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "status"
@@ -4457,7 +4457,7 @@ noncomputable def ResponseWriter.WriteHeader.impl [GooseExts] [GoGlobalContext] 
     The name is kept and sent in lower case. The case of a name has no meaning (RFC 9110, 5.1), and
     HTTP/2 allows lower case only (RFC 9113, 8.2), so a response is the same in every version.
 
-    go: wandler.go:107:26 -/
+    go: wandler.go:109:26 -/
 noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "name"
@@ -4499,7 +4499,7 @@ noncomputable def ResponseWriter.AddHeader.impl [GooseExts] [GoGlobalContext] : 
 
 /-- ValidHeader says whether AddHeader accepts this name and this value.
 
-    go: wandler.go:119:6 -/
+    go: wandler.go:121:6 -/
 noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "name"
   (Lam "value"
@@ -4520,7 +4520,7 @@ noncomputable def ValidHeader.impl [GooseExts] [GoGlobalContext] : val :=
 
 /-- Write appends p to the body. The body is not sent if the status is 204 or 304.
 
-    go: wandler.go:124:26 -/
+    go: wandler.go:126:26 -/
 noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam "p"
@@ -4547,7 +4547,7 @@ noncomputable def ResponseWriter.Write.impl [GooseExts] [GoGlobalContext] : val 
 
 /-- size returns the length of what was written and not sent.
 
-    go: wandler.go:133:26 -/
+    go: wandler.go:135:26 -/
 noncomputable def ResponseWriter.size.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam BAnon
@@ -4566,7 +4566,7 @@ noncomputable def ResponseWriter.size.impl [GooseExts] [GoGlobalContext] : val :
 
 /-- content returns what was written and not sent. It is the string of Write itself if there was one only.
 
-    go: wandler.go:138:26 -/
+    go: wandler.go:140:26 -/
 noncomputable def ResponseWriter.content.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam BAnon
@@ -4583,7 +4583,7 @@ noncomputable def ResponseWriter.content.impl [GooseExts] [GoGlobalContext] : va
 
 /-- take is content for a caller that sends it: w does not have it any more.
 
-    go: wandler.go:143:26 -/
+    go: wandler.go:145:26 -/
 noncomputable def ResponseWriter.take.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "w"
   (Lam BAnon
@@ -4623,7 +4623,7 @@ noncomputable def ResponseWriter.take.impl [GooseExts] [GoGlobalContext] : val :
     a request with a head that is too long with 431, and one with a body that is too long with 413. Then
     the connection is closed. h does not see them.
 
-    go: wandler.go:164:6 -/
+    go: wandler.go:166:6 -/
 noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "l"
   (Lam "h"
@@ -4687,7 +4687,7 @@ noncomputable def Serve.impl [GooseExts] [GoGlobalContext] : val :=
 /-- serveConn answers the requests that arrive on c one after the other, until the client or
     the server ends the connection.
 
-    go: wandler.go:180:18 -/
+    go: wandler.go:182:18 -/
 noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -4725,7 +4725,7 @@ noncomputable def server.serveConn.impl [GooseExts] [GoGlobalContext] : val :=
     nothing was sent. The time of the first request is running (tcp.SetReadDeadline). The caller
     closes c.
 
-    go: wandler.go:189:18 -/
+    go: wandler.go:191:18 -/
 noncomputable def server.serveRequests.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "s"
   (Lam "c"
@@ -5114,7 +5114,7 @@ noncomputable def server.serveRequests.impl [GooseExts] [GoGlobalContext] : val 
 /-- callHandler calls h, and says whether it returned. If it panics, callHandler logs the panic and
     returns false.
 
-    go: wandler.go:274:6 -/
+    go: wandler.go:276:6 -/
 noncomputable def callHandler.impl [GooseExts] [GoGlobalContext] : val :=
   (LamV "h"
   (Lam "w"

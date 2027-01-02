@@ -182,12 +182,15 @@ func (u *Upload) readHTTP2() (string, bool) {
 	if u.state == needMore {
 		u.state, u.ready = u.link.takeBody(u.job, u.seconds)
 	}
-	if u.ready != "" {
+	if len(u.ready) != 0 {
 		data := u.ready
 		u.ready = ""
 		return data, true
 	}
 	if u.state != complete {
+		// Nothing is sent of the response, and Config.Log does not hear of it.
+		u.writer.begun = true
+		u.writer.lost = true
 		return "", false
 	}
 	if u.job != nil && !u.job.headOnly {

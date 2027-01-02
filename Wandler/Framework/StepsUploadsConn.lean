@@ -343,7 +343,7 @@ theorem uploadConn_leaves (c : Conn) (uploading : H2.Uploading hpack.Table)
             have arrived := (holds.whole isWholeBody).2
             rw [isFar] at arrived
             icases lc_succ.1 $$ Hlc with ⟨Hlc1, Hlc2⟩
-            imod isWhole_take C γ c e body.arrived $$ Hstate Hright Hlc1 with Hq
+            imod isWhole_take C γ c e body.arrived $$ Hstate Hright Hlc1 with ⟨Hq, -⟩
             iunfold isWhole at Hstate
             icases Hstate with ⟨#Hi, #Hended, #Hinv'⟩
             imod uploadAll_decided limits hpack C γ ⟨c, e.stream⟩ (e.far body.arrived) (e.far got)

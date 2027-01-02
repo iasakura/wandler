@@ -239,11 +239,11 @@ def partsTaken (job w : Loc) (request : Wandler.Request) (taken : Option Respons
       ownTurn job (turnOf request.method response response.body (sentInParts request response)))
 
 /-- What the server has for a writer whose response does not become complete, because the client is
-gone or the server has given up. -/
+gone or the server has given up. It reads the status only if `begun` is false. -/
 def partsLost (w : Loc) : IProp GF :=
-  iprop(∃ (status : w64) (begun : Bool), structFieldRef ResponseWriter go!"status" w ↦ status ∗
-    structFieldRef ResponseWriter go!"begun" w ↦ begun ∗
-    structFieldRef ResponseWriter go!"lost" w ↦ true)
+  iprop(∃ begun : Bool, structFieldRef ResponseWriter go!"begun" w ↦ begun ∗
+    structFieldRef ResponseWriter go!"lost" w ↦ true ∗
+    (⌜begun = true⌝ ∨ ∃ status : w64, structFieldRef ResponseWriter go!"status" w ↦ status))
 
 /-- `part` sends the rest of what the handler has written, as much of it as the windows allow. The
 header section leaves with the first part. Then the handler waits, and the connection has what permits
@@ -1198,8 +1198,11 @@ theorem wp_h2Link_flush (mu : internal.sync.LockNames) (l s conn p reader jobs e
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
     unfold partsLost
-    iexists status, begun'
-    iframe
+    iexists begun'
+    iframe Hbegun Hlost
+    iright
+    iexists status
+    iexact Hstatus
   | true =>
   simp only [↓reduceIte]
   icases Hafter with ⟨Hw, Hbegun, Hturn⟩
@@ -1214,10 +1217,10 @@ theorem wp_h2Link_flush (mu : internal.sync.LockNames) (l s conn p reader jobs e
     wp_apply wp_h2Log_tell $$ [$Hlog $Hover]
     iapply HΦ $$ %false
     simp only [Bool.false_eq_true, ↓reduceIte]
-    unfold partsLost ownWriterAfter
-    iNamed Hw
-    iexists _, true
+    unfold partsLost
+    iexists true
     iframe
+    ileft; ipureintro; rfl
   | true =>
     simp only [↓reduceIte]
     wp_apply wp_h2Log_take $$ Hlog as %over Hover

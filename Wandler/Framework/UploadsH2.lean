@@ -97,29 +97,34 @@ instance isEnded_persistent (e : UploadEntry) : Persistent (isEnded (GF := GF) e
   unfold isEnded; infer_instance
 
 /-- The whole body of the entry `e` has arrived, and it is `body`. Whoever has `right` can take what the
-application has queued for the request. -/
+application has queued for the request. Then a half of `right` is here instead. -/
 def isWhole (c : Conn) (e : UploadEntry) (body : Bytes) : IProp GF :=
   iprop(isComplete γ ⟨c, e.stream⟩ (e.far body) ∗ isEnded e ∗
-    inv uploadN iprop(C.queued ⟨c, e.stream⟩ (e.far body) ∨ ghostVar e.right 1 ()))
+    inv uploadN iprop(C.queued ⟨c, e.stream⟩ (e.far body) ∨ ghostVar e.right (1 : Qp).half ()))
 
 instance isWhole_persistent (c : Conn) (e : UploadEntry) (body : Bytes) :
     Persistent (isWhole C γ c e body) := by unfold isWhole; infer_instance
 
-/-- The handler takes what the application has queued for its request. -/
+/-- The handler takes what the application has queued for its request. It keeps a half of `right`, so that
+nobody can take that again. -/
 theorem isWhole_take (c : Conn) (e : UploadEntry) (body : Bytes) :
     ⊢ isWhole C γ c e body -∗ ghostVar e.right 1 () -∗ £ 1 ={⊤}=∗
-      C.queued ⟨c, e.stream⟩ (e.far body) := by
+      C.queued ⟨c, e.stream⟩ (e.far body) ∗ ghostVar e.right (1 : Qp).half () := by
   unfold isWhole
   iintro ⟨-, -, #Hinv⟩ Hright Hlc
+  have halves := (ghostVar_fractional (GF := GF) e.right ()).fractional (1 : Qp).half (1 : Qp).half
+  rw [Qp.half_add_half] at halves
+  icases halves.1 $$ Hright with ⟨Hright, Hkept⟩
   imod inv_acc (E := ⊤) (N := uploadN) (fun _ _ => CoPset.mem_full) $$ Hinv with ⟨H, Hclose⟩
   imod lc_fupd_elim_later $$ Hlc H with H
   icases H with (Hq | Hright')
   · imod Hclose $$ [Hright] with -
     · inext; iright; iexact Hright
     imodintro
-    iexact Hq
-  · icases ghostVar_valid_2 $$ Hright Hright' with %H
-    have : (1 + 1 : Rat) ≤ 1 := H.1
+    iframe
+  · ihave Hright := halves.2 $$ [$Hright $Hkept]
+    icases ghostVar_valid_2 $$ Hright Hright' with %H
+    have : (1 + 1 / 2 : Rat) ≤ 1 := H.1
     grind
 
 /-! ## The contract of the connection -/

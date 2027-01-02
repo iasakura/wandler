@@ -96,19 +96,24 @@ omit [HasExt tcpExt] package_sem in
 /-- The fields of the writer that `conclude` reads. -/
 theorem ownReturned_fields (job w : Loc) (i : ReqId) (request : Wandler.Request) :
     ownReturned C job w i request ⊢
-      (∃ (status : w64) (begun : Bool), structFieldRef ResponseWriter go!"status" w ↦ status ∗
-        structFieldRef ResponseWriter go!"begun" w ↦ begun ∗
-        (structFieldRef ResponseWriter go!"status" w ↦ status -∗
-          structFieldRef ResponseWriter go!"begun" w ↦ begun -∗
-          ownReturned C job w i request) : IProp GF) := by
+      (∃ begun : Bool, structFieldRef ResponseWriter go!"begun" w ↦ begun ∗
+        ((⌜begun = true⌝ ∗ (structFieldRef ResponseWriter go!"begun" w ↦ begun -∗
+            ownReturned C job w i request)) ∨
+          ∃ status : w64, structFieldRef ResponseWriter go!"status" w ↦ status ∗
+            (structFieldRef ResponseWriter go!"status" w ↦ status -∗
+              structFieldRef ResponseWriter go!"begun" w ↦ begun -∗
+              ownReturned C job w i request)) : IProp GF) := by
   unfold ownReturned partsLost
   iintro H
   icases H with (⟨%response, %flushed, %begun, %before, %rest, %right, Hw, Hbegun, Hlost, Hturn,
-    Howed⟩ | ⟨%status, %begun, Hstatus, Hbegun, Hlost⟩)
+    Howed⟩ | ⟨%begun, Hbegun, Hlost, Hstatus⟩)
   · unfold ownWriterAfter
     iNamed Hw
-    iexists _, begun
-    iframe Hstatus Hbegun
+    iexists begun
+    iframe Hbegun
+    iright
+    iexists _
+    iframe Hstatus
     iintro Hstatus Hbegun
     ileft
     iexists response, flushed, begun, before, rest
@@ -117,12 +122,27 @@ theorem ownReturned_fields (job w : Loc) (i : ReqId) (request : Wandler.Request)
     · ipureintro; exact right
     iexists fields
     iframe
-  · iexists status, begun
-    iframe Hstatus Hbegun
-    iintro Hstatus Hbegun
-    iright
-    iexists status, begun
-    iframe
+  · iexists begun
+    iframe Hbegun
+    icases Hstatus with (%isBegun | ⟨%status, Hstatus⟩)
+    · ileft
+      isplitr
+      · ipureintro; exact isBegun
+      iintro Hbegun
+      iright
+      iexists begun
+      iframe
+      ileft; ipureintro; exact isBegun
+    · iright
+      iexists status
+      iframe Hstatus
+      iintro Hstatus Hbegun
+      iright
+      iexists begun
+      iframe Hbegun Hlost
+      iright
+      iexists status
+      iexact Hstatus
 
 /-- `deliver` sends the response of a handler that has returned, or what is left of it, if its stream
 still waits for it. The server keeps the request of the stream as the one that the handler has got
@@ -172,7 +192,7 @@ theorem wp_h2Conn_deliver (p job w : Loc) (stream : w64) (request : Wandler.Requ
   rotate_left
   · -- The response does not become complete.
     iunfold partsLost at Hgone
-    icases Hgone with ⟨%status, %begun, Hstatus, Hbegun, Hlost⟩
+    icases Hgone with ⟨%begun, Hbegun, Hlost, -⟩
     wp_auto
     wp_apply wp_h2Log_end $$ Hlog
     iapply HΦ $$ %true
@@ -306,12 +326,13 @@ theorem wp_h2Link_isIdle (mu : internal.sync.LockNames) (l s conn p reader jobs 
 
 /-! ## The goroutine of a handler -/
 
-/-- `w` has the fields that `conclude` reads, and `P`. -/
+/-- `w` has the fields that `conclude` reads, and `P`. It reads the status only if `begun` is false. -/
 def HasFields (w : Loc) (P : IProp GF) : Prop :=
-  P ⊢ (∃ (status : w64) (begun : Bool), structFieldRef ResponseWriter go!"status" w ↦ status ∗
-      structFieldRef ResponseWriter go!"begun" w ↦ begun ∗
-      (structFieldRef ResponseWriter go!"status" w ↦ status -∗
-        structFieldRef ResponseWriter go!"begun" w ↦ begun -∗ P) : IProp GF)
+  P ⊢ (∃ begun : Bool, structFieldRef ResponseWriter go!"begun" w ↦ begun ∗
+      ((⌜begun = true⌝ ∗ (structFieldRef ResponseWriter go!"begun" w ↦ begun -∗ P)) ∨
+        ∃ status : w64, structFieldRef ResponseWriter go!"status" w ↦ status ∗
+          (structFieldRef ResponseWriter go!"status" w ↦ status -∗
+            structFieldRef ResponseWriter go!"begun" w ↦ begun -∗ P)) : IProp GF)
 
 /-- `deliver` takes the response of the handler of `job`, for which the server has `P`. -/
 def Delivers (p job w : Loc) (P : IProp GF) : Prop :=
@@ -339,10 +360,12 @@ theorem wp_h2Link_conclude_dead (mu : internal.sync.LockNames)
   icases Hrecord with ⟨%log, #log, #Hlog⟩
   iunfold isJob at HisJob
   icases HisJob with ⟨#Hstream, -, %entry, #Hentry⟩
-  icases show P ⊢ _ from fields $$ Hw with ⟨%status, %begun, Hstatus, Hbegun, -⟩
+  icases show P ⊢ _ from fields $$ Hw with ⟨%begun, Hbegun, Hstatus⟩
   wp_auto
   cases begun with
   | false =>
+    icases Hstatus with (⟨%no, -⟩ | ⟨%status, Hstatus, -⟩)
+    · cases no
     wp_auto
     wp_apply wp_h2Log_begin $$ Hlog
     wp_apply wp_h2Log_end $$ Hlog
@@ -382,18 +405,34 @@ theorem wp_h2Link_conclude_alive (mu : internal.sync.LockNames)
   · iexact HisJob
   iunfold isJob at Hjob
   icases Hjob with ⟨#Hstream, -, %entry, #Hentry⟩
-  icases show P ⊢ _ from fields $$ Hw with ⟨%status, %begun, Hstatus, Hbegun, Hback⟩
+  icases show P ⊢ _ from fields $$ Hw with ⟨%begun, Hbegun, Hstatus⟩
   wp_auto
   generalize isFirst : (!begun) = first
   wp_join iprop("l" ∷ l_ptr ↦ l ∗ "w" ∷ w_ptr ↦ w ∗ "job" ∷ job_ptr ↦ job ∗
-      "returned" ∷ returned_ptr ↦ true ∗
-      "Hstatus" ∷ structFieldRef ResponseWriter go!"status" w ↦ status)
-    with [l w job returned Hstatus] as Hnext
-  · wp_apply wp_h2Log_begin $$ Hlog
-    iframe
-    ipureintro; rfl
+      "returned" ∷ returned_ptr ↦ true ∗ "Hw" ∷ P)
+    at (if: _ then _ else _) with [l w job returned Hstatus Hbegun] as Hnext
+  · cases begun with
+    | false =>
+      obtain rfl := isFirst
+      rw [Bool.not_false]
+      icases Hstatus with (⟨%no, -⟩ | ⟨%status, Hstatus, Hback⟩)
+      · cases no
+      wp_auto
+      wp_apply wp_h2Log_begin $$ Hlog
+      ihave Hw := Hback $$ Hstatus Hbegun
+      iframe
+      ipureintro; rfl
+    | true =>
+      obtain rfl := isFirst
+      rw [Bool.not_true]
+      wp_auto
+      iframe l w job returned
+      isplitr
+      · ipureintro; rfl
+      icases Hstatus with (⟨-, Hback⟩ | ⟨%status, Hstatus, Hback⟩)
+      · iapply Hback $$ Hbegun
+      · iapply Hback $$ Hstatus Hbegun
   iNamed Hnext
-  ihave Hw := Hback $$ Hstatus Hbegun
   wp_auto
   wp_apply delivers receiving octets calm $$ [$Hinv $Hkeeping $Hw] as %ok Hafter
   cases ok with
@@ -488,11 +527,10 @@ theorem wp_h2Link_conclude (mu : internal.sync.LockNames)
     (by
       unfold HasFields
       iintro ⟨#HisJob, #Hhanded, Hw⟩
-      icases ownReturned_fields C job w _ request $$ Hw with ⟨%status, %begun, Hstatus, Hbegun,
-        Hback⟩
-      iexists status, begun
-      iframe Hstatus Hbegun HisJob Hhanded
-      iexact Hback)
+      icases ownReturned_fields C job w _ request $$ Hw with ⟨%begun, Hbegun, Hstatus⟩
+      iexists begun
+      iframe Hbegun HisJob Hhanded
+      iexact Hstatus)
     (fun receiving octets calm =>
       wp_h2Conn_deliver config C W c p job w stream request share receiving octets calm)
     $$ [$Hinit $Hinv $Hlink $Hinside $HisJob $Hhanded $Hw] as Hinside
@@ -712,10 +750,10 @@ theorem ownAnswered_fields (job : Loc) (stream : w64) (share : Qp) (request : Wa
     (w : Loc) : HasFields w (ownAnswered C c job stream share request w : IProp GF) := by
   unfold HasFields ownAnswered
   iintro ⟨#HisJob, #Hhanded, Hw⟩
-  icases ownReturned_fields C job w _ request $$ Hw with ⟨%status, %begun, Hstatus, Hbegun, Hback⟩
-  iexists status, begun
-  iframe Hstatus Hbegun HisJob Hhanded
-  iexact Hback
+  icases ownReturned_fields C job w _ request $$ Hw with ⟨%begun, Hbegun, Hstatus⟩
+  iexists begun
+  iframe Hbegun HisJob Hhanded
+  iexact Hstatus
 
 /-- A writer that a handler gets, if it may send parts of the response: it can be given to a handler
 that `isStreamHandler` speaks of. -/
