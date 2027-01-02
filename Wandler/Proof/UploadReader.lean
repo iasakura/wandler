@@ -1223,6 +1223,43 @@ theorem wp_requestReader_end (config : Config) (p : Loc) (rest : Bytes) :
     iframe
     ipureintro; exact searched_zero _
 
+/-- `add`, when no head has been read. -/
+theorem wp_requestReader_add_head (config : Config) (p : Loc) (bs : Bytes) (data : GoString) :
+    {{ (beforeHead config p bs : IProp GF) }}
+      (App (Val (p @!! go.GoType.PointerType requestReader.ty @!! go!"add")) (Val #data))
+    {{ RET #(); beforeHead config p (bs ++ data) }} := by
+  wp_start as Hp
+  unfold beforeHead
+  icases Hp with ⟨%s, %searched, %length, %chunked, %left, %ended, %size, Hp, Hs, Hcap,
+    %Hsearched⟩
+  wp_auto
+  wp_apply wp_missing $$ Hp as %m ⟨Hp, %Hm⟩
+  obtain rfl : m = W64 0 := Classical.byContradiction fun h => (Hm h).1 rfl
+  rw [decide_true_of rfl]
+  wp_auto
+  wp_apply wp_string_to_bytes as %none ⟨Hnone, -⟩
+  wp_apply wp_slice_append $$ [$Hs $Hcap $Hnone] as %s0 ⟨Hs, Hcap, -⟩
+  rw [List.append_nil]
+  wp_apply wp_string_to_bytes as %bytes ⟨Hbytes, -⟩
+  wp_apply wp_slice_append $$ [$Hs $Hcap $Hbytes] as %s' ⟨Hs, Hcap, -⟩
+  iapply HΦ
+  iexists s', searched, length, chunked, left, ended, size
+  iframe
+  ipureintro; exact Hsearched.append data
+
+/-- `isEmpty`, when no head has been read. -/
+theorem wp_requestReader_isEmpty_head (config : Config) (p : Loc) (bs : Bytes) :
+    {{ (beforeHead config p bs : IProp GF) }}
+      (App (Val (p @!! go.GoType.PointerType requestReader.ty @!! go!"isEmpty")) (Val #()))
+    {{ (empty : Bool), RET #empty; beforeHead config p bs }} := by
+  wp_start as Hp
+  unfold beforeHead
+  icases Hp with ⟨%s, %searched, %length, %chunked, %left, %ended, %size, Hp, Hrest⟩
+  wp_auto
+  iapply HΦ
+  iexists s, searched, length, chunked, left, ended, size
+  iframe
+
 end github_com.iasakura.wandler
 
 end proof
