@@ -27,6 +27,7 @@ import Wandler.Http.VersionsTests
 import Wandler.Http.VersionsStreamTests
 import Wandler.Http.H2.UploadsSteps
 import Wandler.Http.H2.UploadsTracks
+import Wandler.Http.H2.UploadsSend
 import Wandler.Http.VersionsUploadsFacts
 import Wandler.Http.VersionsUploadsTests
 import Wandler.Json.Agree

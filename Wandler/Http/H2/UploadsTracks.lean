@@ -420,6 +420,43 @@ theorem ClientSide.completed_arrived {client : ClientSide Table} {stream : Nat}
   | started => exact absurd arrived id
   | _ => rfl
 
+/-- The server has begun to answer only requests that are over. -/
+def Uploading.Begun (uploading : Uploading Table) : Prop :=
+  ∀ stream, uploading.reading.state.server.responses stream ≠ .none →
+    ∃ request, uploading.reading.state.client.requests stream = some request ∧ request.Arrived
+
+/-- What the server may send when the requests that are arriving are taken for complete, it may send
+when only those are over that it answers. -/
+theorem Uploading.Begun.answered {uploading : Uploading hpack.Table} (old : uploading.Begun)
+    {piece : Piece} {server : ServerSide hpack.Table} {parts : List (Nat × Part)}
+    (sends : Sends hpack
+      { uploading.reading.state with
+        client := uploading.reading.state.client.completed limits } piece server parts) :
+    Sends hpack
+      { uploading.reading.state with
+        client := uploading.reading.state.client.answering limits (parts.map (·.1)) }
+      piece server parts := by
+  refine sends.with_requests
+    (requests := (uploading.reading.state.client.answering limits (parts.map (·.1))).requests)
+    fun stream method responds shows answers => ⟨answers.opened, ?_, answers.heard⟩
+  have same : (uploading.reading.state.client.answering limits (parts.map (·.1))).requests
+      stream = (uploading.reading.state.client.completed limits).requests stream := by
+    unfold ClientSide.answering
+    dsimp only
+    split
+    · rfl
+    · next notMem =>
+      have begun : uploading.reading.state.server.responses stream ≠ .none := by
+        refine shows.resolve_left fun one => ?_
+        obtain ⟨its, _, isIts, _, all, -⟩ := sends.parts_of one
+        cases isIts.symm.trans responds
+        obtain ⟨part, more, rfl⟩ := List.exists_cons_of_ne_nil one
+        exact notMem (List.mem_map.2 ⟨part, List.mem_cons_self, all part List.mem_cons_self⟩)
+      obtain ⟨request, isRequest, arrived⟩ := old stream begun
+      rw [isRequest, ClientSide.completed_arrived isRequest arrived]
+  obtain ⟨request, isRequest, rest⟩ := answers.arrived
+  exact ⟨request, same.trans isRequest, rest⟩
+
 /-- What a piece of the server does, if it may send the piece by the requests that are arriving, taken
 for complete. The responses to complete requests keep the history well-formed. -/
 theorem Uploading.Tracks.sends {connection : Conn} {uploading : Uploading hpack.Table}
@@ -438,30 +475,8 @@ theorem Uploading.Tracks.sends {connection : Conn} {uploading : Uploading hpack.
           (partEvents connection uploading.reading.state.client uploading.early parts).2)) ∧
       WfFrom H (wholeOf (streamIn
         (partEvents connection uploading.reading.state.client uploading.early parts).2)) := by
-  have onAnswered : Sends hpack
-      { uploading.reading.state with
-        client := uploading.reading.state.client.answering limits (parts.map (·.1)) }
-      piece server parts := by
-    refine sends.with_requests
-      (requests := (uploading.reading.state.client.answering limits (parts.map (·.1))).requests)
-      fun stream method responds shows answers => ⟨answers.opened, ?_, answers.heard⟩
-    have same : (uploading.reading.state.client.answering limits (parts.map (·.1))).requests
-        stream = (uploading.reading.state.client.completed limits).requests stream := by
-      unfold ClientSide.answering
-      dsimp only
-      split
-      · rfl
-      · next notMem =>
-        have begun : uploading.reading.state.server.responses stream ≠ .none := by
-          refine shows.resolve_left fun one => ?_
-          obtain ⟨its, _, isIts, _, all, -⟩ := sends.parts_of one
-          cases isIts.symm.trans responds
-          obtain ⟨part, more, rfl⟩ := List.exists_cons_of_ne_nil one
-          exact notMem (List.mem_map.2 ⟨part, List.mem_cons_self, all part List.mem_cons_self⟩)
-        obtain ⟨-, request, isRequest, arrived⟩ := old.begun stream begun
-        rw [isRequest, ClientSide.completed_arrived isRequest arrived]
-    obtain ⟨request, isRequest, rest⟩ := answers.arrived
-    exact ⟨request, same.trans isRequest, rest⟩
+  have onAnswered := Uploading.Begun.answered (uploading := uploading)
+    (fun stream some => (old.begun stream some).2) sends
   have begun : ∀ stream, server.responses stream ≠ .none →
       ¬ uploading.reading.state.client.Idle stream ∧
         ∃ request, (uploading.reading.state.client.answering limits (parts.map (·.1))).requests
