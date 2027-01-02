@@ -12,10 +12,12 @@ these processes may use one PostgreSQL. Read the files named here beside this te
   users belong to tenants, read `examples/shop` and `Wandler/Examples/Shop*.lean`;
 * asks whether there is *no* row in some range, or gives each client a secret, read `examples/booking` and
   `Wandler/Examples/Booking*.lean`. It is the second application that was made in the way of this document;
+* has rows with several columns, or finds rows by something else than their key, read [Rows with columns](#rows-with-columns),
+  and `examples/booktable` and `Wandler/Examples/BookTable*.lean`: the bookings again, with tables that PostgreSQL shows
+  with their columns;
 * asks other servers, starts work by itself, or needs settings, read
   [Ask other servers, and work without a request](#ask-other-servers-and-work-without-a-request), and `examples/relay` and
   `Wandler/Examples/Relay*.lean`. The shop does all of this too, with parts that are older and longer.
-* has rows with several columns, or finds rows by something else than their key, read [Rows with columns](#rows-with-columns);
 
 * [Begin with a copy](#begin-with-a-copy)
 * [The result](#the-result)
@@ -811,9 +813,9 @@ attribute [local instance] serviceExts serviceExtsSemantics serviceExtsInterp se
 Package `kv/rows` keeps rows with typed columns in the tables of package `kv`, and indexes of them. With it you write no
 function that makes a row into a string, prove nothing about such formats, and keep no second table by hand to find rows
 by a column. It is verified, and its theorems hold in every application that uses it. With `store.Postgres`, a table
-is an SQL table with these columns, which `psql` and other programs read. `kv/rows/rows_test.go` shows the functions
-in use. [rows.md](rows.md) has the design, what is trusted, and what must hold when a table changes. The pieces of
-code below are for a calendar of the bookings of `examples/booking`.
+is an SQL table with these columns, which `psql` and other programs read. `examples/booktable` is the bookings of
+`examples/booking` with this package: read `booktable.go` and `Wandler/Examples/BookTableStores.lean` beside this
+section. [rows.md](rows.md) has the design, what is trusted, and what must hold when a table changes.
 
 ### In Go
 
@@ -931,12 +933,27 @@ at `t` is the Lean table `table`. Put it into `isServer`. A row `row : Rows.Row`
 | `rows.List`, `rows.ListBy` | `kv.rows.wp_List`, `wp_ListBy`: a page of `kv`, as `StoredApp.wp_List` gives it |
 | `rows.GetIn`, `rows.ListIn`, `rows.ListByIn` | `kv.rows.wp_GetIn`, `wp_ListIn`, `wp_ListByIn` |
 | `rows.Read(table, page[i])` | `kv.rows.wp_Read` |
-| `row[i]` of a row | `wp_load_slice_index`, and then the field of the value |
+| `row[i].Text`, `row[i].Number` | `wp_row_text` and `wp_row_number` in `Wandler/Examples/BookTableRowsProof.lean`, which are for any table: they give `textAt row i` and `numberAt row i` of `BookTableStores.lean` |
 
 The rules that read in a transaction are for a model `A` with `A.inDatabase names Stores ∗ A.isApp names`. With a
-`StoredApp` these two are `S.inDatabase names`. As for package `kv`, what a transaction has read is known to be a row
-of the state only when it commits. `table.rowOf` reads a row off any bytes, so the code before the commit needs no
-such knowledge, and the proof of `S.Commits` uses the table above.
+`StoredApp` these two are `S.inDatabase names` (`stored_open` in `BookTableProof.lean` opens it). As for package `kv`,
+what a transaction has read is known to be a row of the state only when it commits. `table.rowOf` reads a row off any
+bytes, so the code before the commit needs no such knowledge. A function that makes a new row of what was read, such
+as `calendarRow(room, bookingIn(old))`, gets a rule for every value: a row that fits, and the row of the model if the
+values are those of a booking (`wp_calendarRow_of_any`).
+
+Put what each way through a transaction reads and writes into theorems of plain Lean, as the section *The transactions*
+of `BookTableStores.lean` does: `commits_booked` says that the transaction of a new booking is the action of the model
+and that `Stores` holds after it. The proof of the Go function then ends with it.
+
+Small things that cost time:
+
+* Give the list to `wp_slice_literal`, as in `wp_apply wp_slice_literal ((bookingRow wanted false).map goValue)`.
+* Fold the name of the table before `wp_NewTable`: `rw [show go!"bookings" = bookingsTable.name from rfl]`.
+* `wp_ListBy` leaves `(Rows.Value.text room).plain` where you expect `room`. They are the same by definition, and a
+  later `iframe` does not see it: give the lemma about the page its arguments by name.
+* Two tables need one step for the other table after each write: `Rows.Table.Holds.congr` with the field `others`, and
+  that a table of the database is of one of them only (`apart`, from `Rows.Table.Has.same`).
 
 ### What you do not get
 
@@ -999,14 +1016,14 @@ server, a thread that starts this job for the items that are left, and a setting
 |---|---|---|
 | Go: handlers, tests, program | 197, 123, 42 | 113, 59, 29 |
 | the model, without proofs | 160 | 114 |
-| theorems for clients and about the other server, with their explanations (`…Guarantees.lean`) | 107 | 56 |
+| theorems for clients and about the other server, with their explanations (`…Guarantees.lean`) | 109 | 56 |
 | proofs about the model (`…Facts.lean`, `…History.lean`) | 483 | 168 |
 | proofs about the database (`…Stores.lean`) | 119 | 66 |
-| proofs about the handlers and the jobs (`…Proof.lean`) | 716 | 380 |
+| proofs about the handlers and the jobs (`…Proof.lean`) | 718 | 380 |
 | `main` and the executions (`…Server.lean`) | 93 | 66 |
-| all of Lean | 1678 | 850 |
+| all of Lean, without `…Example.lean` | 1682 | 850 |
 
-Of the 1493 lines of Lean that are not empty, 413 are the same as in the starter after the names are changed. What the job, the
+Of the 1497 lines of Lean that are not empty, about 410 are the same as in the starter after the names are changed. What the job, the
 question to the other server and the setting took:
 
 | For | Lines |
@@ -1023,3 +1040,39 @@ The largest part that is new is the last one. For a model without jobs it is sho
 nothing that another request can make false. Before `ServiceApp`, the shop needed `Wandler/Examples/ShopNodes.lean` (267 lines) for
 `runs` and the executions, and `cmd/herald`, whose job sends one line and uses no database, needed 347 lines for its job, `main` and
 the executions.
+
+### With package `kv/rows`
+
+`examples/booktable` is the bookings once more, for the same model and with the same theorems for clients, with its data
+in two tables of package `kv/rows` (column 2). The model, its proofs and the words of the theorems are those of the
+bookings, and are not counted twice.
+
+| Part | 1. Bookings, `kv` | 2. Bookings, `kv/rows` |
+|---|---|---|
+| Go: handlers, tests, program | 334, 337, 33 | 405, 371, 39 |
+| theorems for clients (`…Guarantees.lean`) | 163 | 166 |
+| proofs about the database (`…Stores.lean`) | 305 | 637 |
+| proofs about the handlers (`…RowsProof.lean`, `…Proof.lean`) | 1092 | 1243 |
+| `main` and the executions (`…Server.lean`) | 92 | 92 |
+| these files of Lean | 1652 | 2138 |
+| reads of the database for a new booking, a repeated one, a cancellation | 3, 4, 4 | 3, 2, 2 |
+
+So the second one is not shorter: it has 486 lines more. What is different:
+
+* The formats are gone: `Booking.row`, its three lemmas about cutting a row, that a row is of one booking, and the
+  proofs of the Go functions that write and read a row. `BookTableStores.lean` says which values the columns have, in 35
+  lines, and the Go functions that read a row are proved to compute plain equations.
+* About 250 lines of the second one are not about bookings, and should be in the library: the rule for `row[i].Text`
+  and `row[i].Number` (`wp_row_text`, `wp_row_number`, `textAt`, `numberAt`, `numberAt_lt`), that a row with one value
+  changed still fits (`fits_set`), keys of two parts (`eq_of_slash`, `calendarKey_lt`), a page of rows as a page of the
+  model (`Stores.page`), and the rules of package `kv/rows` in the words of `StoredApp` (`stored_open`). An
+  application that is written after they have moved there does not write them.
+* 175 lines are the theorems `commits_…`, one for each way through a transaction. The first version has this reasoning
+  inside the proofs of the handlers, which are shorter for it in the second one.
+* One table for all rooms needs keys `ROOM/ID` and `ROOM/END`, where the first version has a table for each room. That
+  is what a key of one column costs.
+* That the rows of a state after a write are the rows that `Put` leaves is shown by hand for each table
+  (`Rows.Table.Holds.of_mem`), in about 15 lines each.
+
+The second version asks the database less often, because a row has all columns of a booking, and `Insert` and `Remove`
+do not read.
