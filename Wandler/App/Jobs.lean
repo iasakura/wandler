@@ -73,6 +73,14 @@ theorem Procedure.AllActions.after {Action Result : Type} {allowed : Action → 
 def Procedure.done {Action Result : Type} : Procedure Action Result :=
   .respond { status := 200, body := [] }
 
+/-- Take the action `action` of the application itself, and go on with its result. -/
+def Procedure.act {Action Result : Type} (action : Action)
+    (next : (result : Result) → Procedure (CallAction Action) (CallResult Result)) :
+    Procedure (CallAction Action) (CallResult Result) :=
+  .perform (.own action) fun
+    | .own result => next result
+    | _ => .done
+
 /-! ## Models -/
 
 /-- The state of an application, and the jobs that it has started, the first one first: for each,
