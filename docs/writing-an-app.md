@@ -12,6 +12,7 @@ these processes may use one PostgreSQL. Read the files named here beside this te
   users belong to tenants, read `examples/shop` and `Wandler/Examples/Shop*.lean`;
 * asks whether there is *no* row in some range, or gives each client a secret, read `examples/booking` and
   `Wandler/Examples/Booking*.lean`. It is the second application that was made in the way of this document;
+* has rows with several columns, or finds rows by something else than their key, read [Rows with columns](#rows-with-columns);
 * asks other servers, or needs settings or the computer's date in its model, also read the shop: its machine is the
   one of `Wandler/Service/`, and steps 8 and 9 are different.
 
@@ -29,6 +30,7 @@ these processes may use one PostgreSQL. Read the files named here beside this te
 * [Step 9: connect to every execution](#step-9-connect-to-every-execution)
 * [Step 10: check everything](#step-10-check-everything)
 * [Add a login](#add-a-login)
+* [Rows with columns](#rows-with-columns)
 * [Errors and what they mean](#errors-and-what-they-mean)
 * [How much work it is](#how-much-work-it-is)
 
@@ -159,6 +161,7 @@ Do not write again what the library has with a theorem:
 | `json.RespondError(w, status, message)` | `{"error": message}` | `errorResponse` | `json.wp_RespondError` |
 | `json.RespondHealth(w, health)` | the answer to `GET /health` | `healthResponse` | `json.wp_RespondHealth` |
 | `serve.Run(New, first)` of `kv/serve` | all that `main` does: flags, the choice of the database, signals, and the server | nothing | `StoredApp.wp_Run` |
+| `rows.Put`, `rows.Get`, `rows.ListBy` and the others of `kv/rows` | rows with columns in the tables of `kv`, and their indexes | `Rows.Table.Holds` | see [Rows with columns](#rows-with-columns) |
 
 The definitions for the model are in `Wandler/Http/Input.lean` and `Wandler/Json/Http.lean`. What is on a page of a list is
 `page.of key list`.
@@ -171,7 +174,7 @@ These habits make the proof short. The first one is needed: no rule in the libra
 | `for i := uint64(0); i < uint64(len(s)); i++` | `for _, x := range s` | the examples to copy from have this loop |
 | `New` makes the server and returns the `*wandler.Mux` with its routes | a server with its own `ServeHTTP` | then the proof is about the functions of the routes only |
 | one function for each loop and for each text format | a long handler | each function gets one theorem |
-| a writer and a reader for each row format, side by side | formats in the handlers | they get one lemma: what is written is read |
+| a writer and a reader for each row format, side by side, or package `kv/rows`, which needs neither | formats in the handlers | they get one lemma: what is written is read |
 | numbers in keys with a fixed count of digits | `"1"`, `"10"`, `"2"` | `kv.List` is in the order of the bytes |
 | `source`, `target`, `stop` | `from`, `to`, `end`, `open`, `at` | these are words of Lean, and the translation keeps the names |
 | `secret.NewToken()` for a text that nobody can guess, and `secret.Digest` of it in the database | the text itself in the database | whoever reads the database could use the text |
@@ -289,7 +292,7 @@ Try the theorems early. If one is false, the model or the sentence is wrong, and
 ## Step 6: say what the database holds
 
 `Wandler/Kv/Tables.lean` is made for this step. Name the tables, and give the rows of each as a function of the state
-(`LedgerStores.lean`):
+(`LedgerStores.lean`). For tables of package `kv/rows` this step is shorter: see [Rows with columns](#rows-with-columns).
 
 ```lean
 inductive Table where
@@ -603,6 +606,143 @@ The proofs need `[HasExt secretExt]`, `[ExtSemantics clockExt]`, `[ClockSemOk]` 
 
 No theorem says that nobody can guess a token, or that only the right password fits the text in the database: `secret/` is trusted for
 that (`docs/trusted.md`). Nothing limits how often somebody may try a password, and there is no function to change one.
+
+## Rows with columns
+
+Package `kv/rows` keeps rows with typed columns in the tables of package `kv`, and indexes of them. With it you write no
+function that makes a row into a string, prove nothing about such formats, and keep no second table by hand to find rows
+by a column. It is verified, and its theorems hold in every application that uses it. With `store.Postgres`, a table
+is an SQL table with these columns, which `psql` and other programs read. `kv/rows/rows_test.go` shows the functions
+in use. [rows.md](rows.md) has the design, what is trusted, and what must hold when a table changes. The pieces of
+code below are for a calendar of the bookings of `examples/booking`.
+
+### In Go
+
+`New` makes each table once, and the server keeps them:
+
+```go
+type server struct {
+	stop     func()
+	health   *wandler.Health
+	calendar *rows.Table
+}
+
+func newCalendar() *rows.Table {
+	return rows.NewTable("calendar", []rows.Column{
+		{Name: "key", Kind: rows.KindText},
+		{Name: "room", Kind: rows.KindText},
+		{Name: "id", Kind: rows.KindText},
+		{Name: "start", Kind: rows.KindInt},
+		{Name: "stop", Kind: rows.KindInt},
+		{Name: "name", Kind: rows.KindText},
+	}, []uint64{1}) // the column room has an index
+}
+```
+
+The first column is the key. It is of text, and a table has one row for each key. A row is a `[]rows.Value` with a value
+for each column: `rows.Text(s)`, `rows.Number(n)` for an int or a time, `rows.Bool(b)`. Read them as `row[i].Text` and
+`row[i].Number`.
+
+| Function | What it does | Round trips |
+|---|---|---|
+| `rows.Get(t, table, key)`, `rows.GetForUpdate` | the row of a key, and whether there is one | 1 |
+| `rows.Put(t, table, row)` | sets the row of its key, in the table and in every index | 0, and 1 if the table has an index |
+| `rows.Delete(t, table, key)` | removes the row of a key, from the table and from every index | 0, and 1 if the table has an index |
+| `rows.Insert(t, table, row)` | `Put` for a key that has no row | 0 |
+| `rows.Remove(t, table, old)` | `Delete` for a row that the caller has | 0 |
+| `rows.List(t, table, after, limit)` | a page of the table, in the order of the keys | 1 |
+| `rows.ListBy(t, table, column, value, after, limit)` | a page of the rows with `value` in a column that has an index, in the order of the keys | 1 |
+| `rows.GetIn`, `rows.ListIn`, `rows.ListByIn` | the same in a view | 1 |
+| `rows.Read(table, page[i])` | the row that a row of a page is | 0 |
+
+`Put` and `Delete` read the row that is there if the table has an index, because they have to take it out of the
+indexes. `Insert` and `Remove` do not read. They are for a transaction that knows what is there: in the proof you show
+that the key has no row, or that the row is the one you give. So there is no way to use them wrongly and have a proof.
+
+Keep in mind:
+
+* To list the rows of a parent in an order, such as the bookings of a room by their end, give the rows the key
+  `PARENT/ORDER` and an index on the column of the parent. A page of `ListBy` for the parent is then in that order.
+* A transaction puts or deletes a key of a table once. `Put` reads the row as it was before the transaction, so a
+  second `Put` of the key would not take the first one out of the indexes. The rule of `Put` asks you to show that
+  the transaction has not written the row before.
+* With `store.Postgres` a text is UTF-8 without a zero byte, an int is at most 2^63 − 1, a time at most the last second
+  of the year 9999, and a bool 0 or 1. A transaction that puts another value never commits, and the client gets 503. To
+  answer 400 instead, refuse such input before the transaction: `_, _, hasZero := wandler.Cut(name, 0)` finds a zero
+  byte, with the rule `wp_Cut`.
+* The names of a table and of its columns are a lower-case letter, and then lower-case letters, digits and `_`. Do not
+  use the name of a table, or a name that begins with it and `/`, for a table of your own in package `kv`.
+* Give an index to columns with short values. The value of an indexed column and the key have at most about 1900
+  bytes together (`store.MaxKey`): a row with more cannot be put.
+
+### In step 6
+
+Write the table again in Lean, and say which rows it has in a state of the model. There is nothing to prove about
+bytes:
+
+```lean
+def calendarTable : Rows.Table where
+  name := ascii "calendar"
+  columns := [⟨ascii "key", .text⟩, ⟨ascii "room", .text⟩, ⟨ascii "id", .text⟩, ⟨ascii "start", .int⟩,
+    ⟨ascii "stop", .int⟩, ⟨ascii "name", .text⟩]
+  indexes := [1]
+
+theorem calendarTable_valid : calendarTable.Valid := ⟨by decide, by decide, by decide, by decide, by decide⟩
+
+def calendarRow (room : RoomName) (booking : Booking) : Rows.Row :=
+  [.text (calendarKey room booking.stop), .text room, .text booking.id, .number booking.start,
+    .number booking.stop, .text booking.name]
+```
+
+`Stores` then has a field `table.Holds store (the rows of the state)` for each table, where the rows are a list in any
+order. `Rows.Table.Holds` says that the table of the database has these rows, and each index the rows with its value.
+`Opens` says that the tables of the database which the table uses are empty (`Rows.Table.Has`), and
+`Rows.Table.Holds.empty` gives `Holds` of no rows.
+
+| You have | You want | Use |
+|---|---|---|
+| a `Get` of a key found `text`, and the transaction commits | the row that was returned is a row of the state | `Rows.Table.Holds.found` |
+| a `Get` found nothing | no row of the state has the key | `Rows.Table.Holds.missing` |
+| two rows of the state with one key | they are the same | `Rows.Table.Holds.unique` |
+| a page of `ListBy` or `ListByIn` | it is the page of the rows with the value, given in the order of their keys | `Rows.Table.Holds.pageBy` |
+| a page of `List` or `ListIn` | the same for all rows | `Rows.Table.Holds.page` |
+| the key and the fields of a row of a page | the row | `Rows.Table.rowOf_fields` |
+| `table.Puts row txn after`, from `Put` | `Holds` of `Rows.put row rows` after the transaction | its field `holds` |
+| `table.Deletes`, `table.Inserts`, `table.Removes` | the same for `Rows.delete key rows` and `row :: rows` | their field `holds` |
+| a write to one table | another table has what it had | the field `others`, with `Rows.Table.Holds.congr` |
+| what the transaction had read before a write | it is still what it has read | the field `current` |
+| the rows of the new state, in another order or form | `Holds` of them | `Rows.Table.Holds.of_mem` |
+
+A row fits its table (`Rows.Table.Fits`) if each value is of the kind of its column, and a number is below 2^64. The
+rules of `Put`, `Insert` and `Remove` ask for that. For a row that is written out as above it is one line.
+
+### In step 7
+
+The rules are in `Wandler/Proof/Rows.lean` and `Wandler/Proof/RowsKnown.lean`. `isTable t table` says that the Go value
+at `t` is the Lean table `table`. Put it into `isServer`. A row `row : Rows.Row` is the Go slice of
+`row.map goValue`.
+
+| Go | Rule |
+|---|---|
+| `rows.NewTable(name, columns, indexes)` | `kv.rows.wp_NewTable`, after `wp_slice_literal` for the two slices. It gives `isTable` |
+| `rows.Text(s)`, `rows.Number(n)`, `rows.Bool(b)` | `kv.rows.wp_Text`, `wp_Number`, `wp_Bool` |
+| `rows.Get`, `rows.GetForUpdate` | `kv.rows.wp_Get`, `wp_GetForUpdate`: the slice has `table.rowOf key` of what the transaction has noted |
+| `rows.Put`, `rows.Delete` | `kv.rows.wp_Put`, `wp_Delete`: the transaction after them, with `table.Puts` or `table.Deletes` |
+| `rows.Insert`, `rows.Remove` | `kv.rows.wp_Insert`, `wp_Remove`, with `table.Inserts` or `table.Removes` |
+| `rows.List`, `rows.ListBy` | `kv.rows.wp_List`, `wp_ListBy`: a page of `kv`, as `StoredApp.wp_List` gives it |
+| `rows.GetIn`, `rows.ListIn`, `rows.ListByIn` | `kv.rows.wp_GetIn`, `wp_ListIn`, `wp_ListByIn` |
+| `rows.Read(table, page[i])` | `kv.rows.wp_Read` |
+| `row[i]` of a row | `wp_load_slice_index`, and then the field of the value |
+
+The rules that read in a transaction are for a model `A` with `A.inDatabase names Stores ∗ A.isApp names`. With a
+`StoredApp` these two are `S.inDatabase names`. As for package `kv`, what a transaction has read is known to be a row
+of the state only when it commits. `table.rowOf` reads a row off any bytes, so the code before the commit needs no
+such knowledge, and the proof of `S.Commits` uses the table above.
+
+### What you do not get
+
+A key of several columns, a key that is a number, a range of values of an index, and an index of two columns are not
+there. `ListBy` is for one value, in the order of the keys. A table that another program writes to cannot be used.
 
 ## Errors and what they mean
 
